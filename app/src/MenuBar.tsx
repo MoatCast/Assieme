@@ -5,7 +5,7 @@ import {
   type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { ago } from "./Terminals";
-import { tokens } from "./listModel";
+import { and, tokens } from "./listModel";
 import "./tokens.css";
 import "./MenuBar.css";
 import { AgentFace } from "./band";
@@ -65,8 +65,6 @@ function today(m: MenuState) {
   const spend = m.spend_tokens === null ? "" : m.spend_tokens ? `Today: ${tokens(m.spend_tokens)} tokens` : "No tokens used yet today";
   return [spend, fixes].filter(Boolean).join(" · ");
 }
-
-const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** What Quit Assieme… asks while agents run (Paper "v3 — Menu bar: quitting while agents run"). `agents`: each one's team. */
 export function quitQuestion(agents: string[], teams: MenuTeam[]): string {

@@ -270,7 +270,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, onNewTeam, 
       {offline && <Offline team />}
       <div className="board-body">
         <div className="board-head">
-          <h1>{data.title || "Tasks"}</h1>
+          <h1>{data.title || "Board"}</h1>
           {cards.length === 0 ? <span>No tasks yet</span> : (
             <span>
               {plural(cards.length, "task")}
@@ -280,12 +280,12 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, onNewTeam, 
           )}
           <span className="grow" />
           {data.spend && <span>Today: <b>{tokens(data.spend.tokens)} tokens</b></span>}
-          <button type="button" className="btn-secondary board-new" onClick={onNewTask}>
+          {cards.length > 0 && <button type="button" className="btn-secondary board-new" onClick={onNewTask}>
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M6 1.5v9M1.5 6h9" fill="none" stroke="var(--quiet-ink)" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
             New task
-          </button>
+          </button>}
         </div>
         <div className="board-columns">
           {COLUMNS.map(([id, label]) => (

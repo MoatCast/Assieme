@@ -1,10 +1,10 @@
 /* Activity, from Paper "v2 — Activity". */
-.activity { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 12px; box-sizing: border-box; overflow: auto; }
-.activity-sheet { width: 816px; max-width: 100%; align-self: stretch; min-height: min-content; display: flex; flex-direction: column; gap: 28px; padding: 28px; box-sizing: border-box;
-  background: var(--quiet-surface); border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-sheet); box-shadow: var(--quiet-sheet-shadow); }
+/* In the panel, left-aligned like Board and the overview (Paper "v3 — Activity in the panel"). */
+.activity { flex: 1; min-height: 0; display: flex; box-sizing: border-box; overflow: auto; }
+.activity-sheet { width: 100%; min-height: min-content; display: flex; flex-direction: column; gap: 24px; padding: 24px; box-sizing: border-box; }
 .activity-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .activity-head > div:first-child { display: flex; flex-direction: column; gap: 6px; }
-.activity-head h1 { margin: 0; font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; color: var(--quiet-ink); }
+.activity-head h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 700; letter-spacing: -0.02em; color: var(--quiet-ink); }
 .activity-head p { margin: 0; font-size: 14px; line-height: 18px; color: var(--quiet-slate); }
 .activity-filters { display: flex; gap: 6px; flex-shrink: 0; }
 .activity-filters button { padding: 6px 12px; background: none; border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-control); color: var(--quiet-slate);

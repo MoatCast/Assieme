@@ -74,7 +74,7 @@ test("the one-time notice shows until OK", async () => {
 
 test("a herdr team not handed over yet can be", async () => {
   const props = await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
-  expect(screen.getByText("Assieme can fix this team's problems on its own too. Until then they stay with you.")).toBeTruthy();
+  expect(screen.getByText("Assieme only watches this team. Let it run the team to fix problems on its own.")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Let Assieme run this team" })); });
   expect(b.runFound).toHaveBeenCalledWith("shop", true);
   expect(props.onRefresh).toHaveBeenCalled();
@@ -92,13 +92,12 @@ test("a map node selects its agent; the map opens full height", async () => {
 
 test("other teams' work to review sits at the bottom, only when there is some", async () => {
   const props = await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2), waitingFor("docs-writer", 3, "website")] });
-  expect(screen.getByText("Ready to review in other teams:")).toBeTruthy();
-  expect(screen.getByText("docs-writer · website · 3 commits")).toBeTruthy();
+  expect(screen.getByText("1 change ready to review in website")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(props.onReview).toHaveBeenCalledWith("website", "docs-writer");
   cleanup();
   await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2)] });
-  expect(screen.queryByText("Ready to review in other teams:")).toBeNull();
+  expect(screen.queryByText(/ready to review in/)).toBeNull();
 });
 
 test("the savings tip is gone", async () => {

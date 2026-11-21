@@ -33,7 +33,7 @@ test("filters ask the brain", async () => {
 test("rows are grouped by day", async () => {
   await open([row("1"), row("2", { day: "2026-01-02" })]);
   expect(screen.getByText("Today")).toBeTruthy();
-  expect(screen.getByText("2026-01-02")).toBeTruthy();
+  expect(screen.getByText("2 Jan")).toBeTruthy(); // an earlier day reads as the sidebar writes it
   expect(screen.getByText("Because 1")).toBeTruthy();
 });
 

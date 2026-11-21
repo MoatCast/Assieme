@@ -1,7 +1,7 @@
 /* The Paper "C · Quiet v2" look (file "Assieme"), light and dark ("C · Quiet dark").
    A colour that changes is written once as `var(--light, L) var(--dark, D)`. The mode below sets one of --light and
    --dark to `initial` (so its fallback, the colour, is used) and the other to a space (so it adds nothing). This
-   works on any WebKit, unlike the newer light-dark function. Appearance.tsx sets data-theme; with none, the Mac's setting decides.
+   works on any WebKit, unlike the newer light-dark function. The Mac's own setting decides.
    Terminals look the same in both. */
 :root {
   --quiet-bg: var(--light, #ebeff5) var(--dark, #131519);
@@ -79,11 +79,10 @@
   --quiet-font-mono: "Geist Mono", ui-monospace, monospace;
 }
 
-/* The mode, in one place: light by default, dark when chosen or when the Mac is dark and nothing else was chosen. */
+/* The mode, in one place: light by default, dark when the Mac is dark (Apple: don't repeat a system setting). */
 :root { --light: initial; --dark: ; color-scheme: light; }
-:root[data-theme="dark"] { --light: ; --dark: initial; color-scheme: dark; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --light: ; --dark: initial; color-scheme: dark; }
+  :root { --light: ; --dark: initial; color-scheme: dark; }
 }
 
 html,

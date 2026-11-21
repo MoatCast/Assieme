@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { getSettings, runFound, setSetting, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits from "./DailyLimits";
 import FixRow, { AssiemeMark } from "./FixRow";
-import { today, tokens } from "./listModel";
+import { and, today, tokens } from "./listModel";
 import Stage, { StageToggle, useStageShown } from "./Stage";
 import { AgentsMap, GroupsMap } from "./TeamMap";
 import "./TeamOverview.css";
@@ -80,7 +80,7 @@ export default function TeamOverview({ team, map, waiting, onSelectAgent, onSeeA
       )}
       {map.found && !map.run_by_assieme && (
         <AssiemeNotice action={<button type="button" className="notice-ok" onClick={handOver}>Let Assieme run this team</button>}>
-          Assieme can fix this team's problems on its own too. Until then they stay with you.
+          Assieme only watches this team. Let it run the team to fix problems on its own.
         </AssiemeNotice>
       )}
       <div className="overview-head">
@@ -143,8 +143,7 @@ export default function TeamOverview({ team, map, waiting, onSelectAgent, onSeeA
         {others.length > 0 && (
           <div className="overview-others">
             <span className="grow">
-              <span>Ready to review in other teams:</span>{" "}
-              {others.map((w, i) => <span key={`${w.team}/${w.role}`}>{i ? ", " : ""}{`${w.role} · ${w.team} · ${plural(w.ahead, "commit")}`}</span>)}
+              {`${others.length === 1 ? "1 change" : `${others.length} changes`} ready to review in ${and([...new Set(others.map((w) => w.team))])}`}
             </span>
             <button type="button" className="btn-outline small" onClick={() => onReview(others[0].team, others[0].role)}>Review changes</button>
           </div>

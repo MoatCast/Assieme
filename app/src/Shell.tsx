@@ -3,7 +3,6 @@ import { onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, t
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import BringOver from "./BringOver";
-import Appearance from "./Appearance";
 import { NewTask } from "./Board";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
@@ -132,10 +131,12 @@ export default function Shell() {
     </button>
   );
 
+  // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
+  const covered = creating || bringing || adding || briefing || tasking || settings;
   return (
     <div className="shell">
       {shown !== "first-run" && (
-        <div className="shell-bar" data-tauri-drag-region>
+        <div className="shell-bar" data-tauri-drag-region inert={covered}>
           <div className="shell-left" data-tauri-drag-region>
             <img className="brand" src="/mark.svg" width="16" height="16" alt="" />
             {names.length > 0 && (
@@ -162,19 +163,18 @@ export default function Shell() {
                 Add agent
               </button>
             )}
-            <Appearance />
             {settingsButton}
           </div>
         </div>
       )}
-      {shown === "first-run" && <div className="window-strip" data-tauri-drag-region>{settingsButton}</div>}
+      {shown === "first-run" && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
-      <div className="shell-page" hidden={shown !== "first-run"}>
+      <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
         <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} shown={shown === "first-run"}
           onOpenSettings={(section) => { setSettingsAt(section); setSettings(true); }} />
       </div>
       {shown === "window" && (
-        <div className="shell-page">
+        <div className="shell-page" inert={covered}>
           <Window team={team} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
             onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} onBringOver={() => setBringing(true)}

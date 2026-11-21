@@ -155,9 +155,11 @@ test("New team… in the team picker opens New team and keeps the team shown", a
   snap.current = SNAP([row("alpha", "a")]);
   render(<Shell />);
   await flush();
+  expect(screen.getByLabelText("Team").closest("[inert]")).toBeNull();
   fireEvent.change(screen.getByLabelText("Team"), { target: { value: "new" } });
   expect(screen.getByText("new team screen")).toBeTruthy();
   expect((screen.getByLabelText("Team") as HTMLSelectElement).value).toBe("alpha");
+  expect(screen.getByLabelText("Team").closest("[inert]")).toBeTruthy(); // the window behind can't be reached
 });
 
 test("New Team (⌘N) in the File menu opens New team", async () => {

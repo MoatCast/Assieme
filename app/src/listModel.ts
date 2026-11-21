@@ -183,3 +183,6 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
   }
   return [...out, ...rows.filter((r) => !taken.has(r.role))];
 }
+
+/** "a", "a and b", "a, b and c". */
+export const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);

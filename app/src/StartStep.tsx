@@ -3,11 +3,10 @@ import Details, { splitDetail } from "./Details";
 import Explain from "./Explain";
 import type { Practices, RoleDraft, Settings } from "./bridge";
 import { kindName } from "./kinds";
+import { and } from "./listModel";
 import { rulesLine, teamSummary, whileTheyWork } from "./newTeamSteps";
 import { AlwaysOnSheet, RESEARCHER, agentCount, type Choice } from "./Practices";
 import StepPanel, { type PanelProps } from "./StepPanel";
-
-const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** New team, Start: what Assieme does for this team, the team line, and the only Start button.
  *  Paper "v3 — New team: Start, what Assieme does" (and its dark twin). */

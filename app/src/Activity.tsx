@@ -13,7 +13,8 @@ function dayLabel(day: string, now = new Date()) {
   yesterday.setDate(now.getDate() - 1);
   if (day === pad(now)) return "Today";
   if (day === pad(yesterday)) return "Yesterday";
-  return day;
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); // "8 Nov", as the sidebar says
 }
 
 /** Everything Assieme did, and why, with Undo where it really undoes something. */
