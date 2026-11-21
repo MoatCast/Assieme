@@ -54,7 +54,7 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
         <div className="activity-head">
           <div>
             <h1>Activity</h1>
-            <p>Everything Assieme did, and why. Where something can be undone, you have 24 hours.</p>
+            <p>What Assieme did, and why. An action you can undo keeps its Undo for 24 hours.</p>
           </div>
           <div className="activity-filters">
             {FILTERS.map(([id, label]) => (

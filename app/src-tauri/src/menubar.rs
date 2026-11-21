@@ -88,6 +88,8 @@ pub fn open_window<R: Runtime>(
     role: Option<&str>,
     view: Option<&str>,
 ) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular); // the Dock icon is back with the window
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -267,6 +269,17 @@ pub fn run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
     {
         open_window(app, None, None, None);
     }
+}
+
+/// ⌘Q while agents run: the window and the Dock icon go, the menu bar icon stays.
+pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
+    for label in ["main", "menu"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.hide();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 /// The panel asks to fit what it's showing, up to a limit past which it scrolls.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  menuFit, menuState, notificationSettingsOpen, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, paneAct, windowOpen,
+  confirmStopAndQuit, menuFit, menuState, notificationSettingsOpen, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState,
+  paneAct, quitApp, quitCheck, windowOpen,
   type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { ago } from "./Terminals";
@@ -63,6 +64,23 @@ function today(m: MenuState) {
   const fixes = m.auto_fixes === 1 ? "1 fix runs automatically" : m.auto_fixes ? `${m.auto_fixes} fixes run automatically` : "";
   const spend = m.spend_tokens === null ? "" : m.spend_tokens ? `Today: ${tokens(m.spend_tokens)} tokens` : "No tokens used yet today";
   return [spend, fixes].filter(Boolean).join(" · ");
+}
+
+const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** What Quit Assieme… asks while agents run (Paper "v3 — Menu bar: quitting while agents run"). `agents`: each one's team. */
+export function quitQuestion(agents: string[], teams: MenuTeam[]): string {
+  const n = agents.length;
+  const here = `${n === 1 ? "1 agent" : `${n} agents`} in ${and([...new Set(agents)])} ${n === 1 ? "is" : "are"} running on this Mac.`;
+  const away = teams.filter((t) => t.where !== "This Mac").map((t) => `${t.name} keeps running on ${t.where}.`);
+  return [`${here} Quitting stops them and Assieme’s background service. Their work stays on their branches.`, ...away].join("\n\n");
+}
+
+/** Quit Assieme…: asks first while agents run on this Mac, because quitting then stops them. */
+async function quitAssieme(teams: MenuTeam[]) {
+  const agents = await quitCheck();
+  if (!agents.length) return quitApp(false);
+  if (await confirmStopAndQuit(quitQuestion(agents, teams))) await quitApp(true);
 }
 
 /** The panel under the menu bar icon (Paper "v2 — Menu bar and notifications"). */
@@ -129,6 +147,8 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         : <button type="button" className="mb-item" disabled={!m} onClick={() => void pause(notificationsPause)}>Pause notifications for 1 hour</button>}
       {m?.limits && <div className="mb-limits"><PlanBars limits={m.limits} /></div>}
       {line && <div className="mb-foot">{line}</div>}
+      <div className="mb-line" />
+      <button type="button" className="mb-item" onClick={() => void quitAssieme(m?.teams ?? []).catch((e) => setNote(String(e)))}>Quit Assieme…</button>
     </div>
   );
 }

@@ -6,6 +6,7 @@ const b = vi.hoisted(() => ({
   menuState: vi.fn(), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
   notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
   notificationsPause: vi.fn(), notificationsResume: vi.fn(),
+  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), confirmStopAndQuit: vi.fn(),
   onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
@@ -13,7 +14,8 @@ vi.mock("./bridge", () => b);
 vi.mock("./Terminals", () => ({ ago: (s: number | null) => (s ? `${Math.round(s / 60)}m` : "") }));
 vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
-import MenuBar from "./MenuBar";
+import MenuBar, { quitQuestion } from "./MenuBar";
+import type { MenuTeam } from "./bridge";
 
 const ASKING = {
   role: "planner", state: "asking", since_s: 5, text: "Behind a flag, or to main?", says: "", fix: "f1",
@@ -138,4 +140,30 @@ test("faces: the opened menu shows each agent's musician", async () => { // step
   await flush();
   expect(screen.getByRole("img", { name: "planner, piano, needs you" })).toBeTruthy();
   expect(screen.getByRole("img", { name: "builder-3, bass, needs you" })).toBeTruthy();
+});
+
+test("quitting asks first only while agents run on this Mac, and stops them only on yes", async () => {
+  // (agents running, the person's answer, what quit is called with; null: not called)
+  const table: [string[], boolean, boolean | null][] = [[[], false, false], [["docs-site"], false, null], [["docs-site"], true, true]];
+  for (const [agents, yes, stop] of table) {
+    vi.clearAllMocks();
+    b.menuState.mockResolvedValue(STATE);
+    b.quitCheck.mockResolvedValue(agents);
+    b.confirmStopAndQuit.mockResolvedValue(yes);
+    render(<MenuBar />);
+    await flush();
+    fireEvent.click(screen.getByText("Quit Assieme…"));
+    await flush();
+    expect(b.confirmStopAndQuit).toHaveBeenCalledTimes(agents.length ? 1 : 0);
+    expect(b.quitApp.mock.calls).toEqual(stop === null ? [] : [[stop]]);
+    cleanup();
+  }
+});
+
+test("the quit question names the agents here and the teams that keep running elsewhere", () => {
+  const teams = [{ name: "ml-pipeline", where: "gpu-box", need: 0, items: [] }, ...STATE.teams] as MenuTeam[];
+  expect(quitQuestion(["checkout-service", "checkout-service", "docs-site"], teams)).toBe(
+    "3 agents in checkout-service and docs-site are running on this Mac. Quitting stops them and Assieme’s background service. " +
+    "Their work stays on their branches.\n\nml-pipeline keeps running on gpu-box.");
+  expect(quitQuestion(["docs-site"], STATE.teams as MenuTeam[])).toMatch(/^1 agent in docs-site is running on this Mac\./);
 });

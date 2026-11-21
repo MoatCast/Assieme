@@ -176,6 +176,65 @@ async fn cli_remove(app: tauri::AppHandle) -> Result<cli_install::CliStatus, Str
     cli_install::remove(&asm, &home, "osascript")
 }
 
+/// The team of each agent running on this Mac: the core's live terminals that belong to a team.
+fn live_agents() -> Vec<String> {
+    let list = bridge::call_at_with(
+        &bridge::core_socket("assieme"),
+        "terminal.list",
+        serde_json::json!({}),
+        std::time::Duration::from_secs(1),
+    );
+    let rows = list
+        .ok()
+        .and_then(|v| v["terminals"].as_array().cloned())
+        .unwrap_or_default();
+    rows.iter()
+        .filter(|t| t["state"] == "live")
+        .filter_map(|t| t["labels"]["assieme.team"].as_str().map(String::from))
+        .collect()
+}
+
+#[tauri::command]
+async fn quit_check() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(live_agents)
+        .await
+        .unwrap_or_default()
+}
+
+/// "Stop agents and quit?", as an alert of the app's own: one attached to the panel would hide with the panel.
+#[tauri::command]
+async fn quit_ask(app: tauri::AppHandle, text: String) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    menubar::hide_panel(&app);
+    app.dialog()
+        .message(text)
+        .title("Stop agents and quit?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Stop agents and quit".into(),
+            "Keep them running".into(),
+        ))
+        .blocking_show()
+}
+
+/// Quit Assieme… in the menu bar panel. `stop`: the person chose to stop the agents, so the service stops too.
+#[tauri::command]
+async fn quit(app: tauri::AppHandle, stop: bool) -> Result<(), String> {
+    if stop {
+        tauri::async_runtime::spawn_blocking(|| {
+            bridge::call_at(
+                &bridge::core_socket("assieme"),
+                "server.stop",
+                serde_json::json!({}),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 async fn window_open(
     app: tauri::AppHandle,
@@ -223,6 +282,19 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                 2,
             )?;
             sub.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+            // macOS's own Quit ends the app outright; Assieme's decides whether agents keep it in the menu bar
+            let quit = sub.items()?.into_iter().position(|x| {
+                x.as_predefined_menuitem()
+                    .and_then(|p| p.text().ok())
+                    .is_some_and(|t| t.starts_with("Quit"))
+            });
+            if let Some(at) = quit {
+                sub.remove_at(at)?;
+                sub.insert(
+                    &MenuItem::with_id(app, "quit", "Quit Assieme", true, Some("CmdOrCtrl+Q"))?,
+                    at,
+                )?;
+            }
         } else if sub.text()? == "File" {
             sub.insert(
                 &MenuItem::with_id(app, "new-team", "New Team", true, Some("CmdOrCtrl+N"))?,
@@ -271,6 +343,15 @@ pub fn run() {
             Ok(menubar::setup(app.handle())?)
         })
         .on_menu_event(|app, event| {
+            if event.id().as_ref() == "quit" {
+                // ⌘Q while agents run: Assieme stays in the menu bar, so it never runs out of sight
+                if live_agents().is_empty() {
+                    app.exit(0);
+                } else {
+                    menubar::to_background(app);
+                }
+                return;
+            }
             let to = match event.id().as_ref() {
                 "settings" => "assieme-settings",
                 "new-team" => "assieme-new-team",
@@ -305,7 +386,10 @@ pub fn run() {
             notification_settings_open,
             cli_status,
             cli_install,
-            cli_remove
+            cli_remove,
+            quit_check,
+            quit_ask,
+            quit
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

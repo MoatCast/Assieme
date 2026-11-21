@@ -185,6 +185,12 @@ export const bringOverImport = (id: string, ticked: string[]) => brain<TeamDraft
 /** The app's own dialog: `window.confirm` shows nothing in its web view, so it would replace without asking. */
 export const confirmDiscard = () =>
   ask("Discard this new team?", { title: "New team", kind: "warning", okLabel: "Discard", cancelLabel: "Keep setting up" });
+/** Asked by the app itself, not the panel: a question attached to the panel would hide with it. */
+export const confirmStopAndQuit = (text: string) => invoke<boolean>("quit_ask", { text });
+/** The team of each agent running on this Mac. */
+export const quitCheck = () => invoke<string[]>("quit_check");
+/** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
+export const quitApp = (stop: boolean) => invoke<void>("quit", { stop });
 export const confirmReplace = () =>
   ask("Replace the agents you've edited?", { title: "New team", kind: "warning", okLabel: "Replace", cancelLabel: "Keep them" });
 
