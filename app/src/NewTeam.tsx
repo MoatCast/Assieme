@@ -426,8 +426,8 @@ export default function NewTeam({ clis, draft, retryMs = 3000, recheckMs = 3000,
 
   let body: React.ReactNode;
   if (offline) body = <div className="newteam"><div className="panel"><div className="body"><Offline afterMs={0} /></div></div></div>;
-  else if (at === "tools") body = <ToolsStep panel={panel} status={setup.status} onNext={next} />;
-  else if (at === "agent") body = <AgentStep panel={panel} status={setup.status} onNext={next} onBack={back} />;
+  else if (at === "tools") body = <ToolsStep panel={panel} status={setup.status} onNext={next} onLater={() => void cancel()} />;
+  else if (at === "agent") body = <AgentStep panel={panel} status={setup.status} onNext={next} onBack={back} onLater={() => void cancel()} />;
   else if (at === "where") body = (
     <WhereStep panel={panel} machine={machine} there={there} onAgents={setThere} onNext={next} onCancel={() => void cancel()}
       onMachine={(m) => {

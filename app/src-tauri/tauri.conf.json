@@ -21,7 +21,8 @@
           "x": 20,
           "y": 28
         },
-        "visible": false
+        "visible": false,
+        "zoomHotkeysEnabled": true
       },
       {
         "label": "menu",

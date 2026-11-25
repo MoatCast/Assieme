@@ -206,45 +206,6 @@
   background: var(--quiet-term);
   border-radius: var(--quiet-radius-inner);
 }
-.service-ask {
-  position: fixed;
-  top: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 520px;
-  padding: 16px 20px;
-  background: var(--quiet-surface);
-  border: 1px solid var(--quiet-line);
-  border-radius: var(--quiet-radius-card);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--quiet-shade) 8%, transparent);
-  font-size: 14px;
-  line-height: 20px;
-  z-index: 10;
-}
-.service-ask p {
-  margin: 0 0 12px;
-}
-.service-error {
-  color: var(--quiet-needs-you-text);
-}
-.service-actions {
-  display: flex;
-  gap: 8px;
-}
-.service-actions button {
-  padding: 8px 16px;
-  border-radius: var(--quiet-radius-control);
-  border: 1px solid var(--quiet-line-strong);
-  background: var(--quiet-surface);
-  color: var(--quiet-ink);
-  font-size: 14px;
-  cursor: pointer;
-}
-.service-actions button.primary {
-  background: var(--quiet-ink);
-  color: var(--quiet-on-ink);
-  border-color: var(--quiet-ink);
-}
 .first-run .panel-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .first-run .new-team { font: inherit; font-size: 13px; font-weight: 500; line-height: 16px; cursor: pointer;
   background: var(--quiet-ink); color: var(--quiet-on-ink); border: 0; border-radius: 999px; padding: 7px 14px; }
@@ -281,3 +242,4 @@
 
 /* Moving from herdr, from Paper "v2 — First run: moving from herdr". */
 .cli .cli-import { color: var(--quiet-ink); font-size: 13px; font-weight: 500; line-height: 16px; white-space: nowrap; }
+.signin-plain code { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

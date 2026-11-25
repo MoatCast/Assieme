@@ -7,9 +7,13 @@ const b = vi.hoisted(() => ({
   terminalState: vi.fn(), installStop: vi.fn(), openLink: vi.fn(),
 }));
 vi.mock("./bridge", () => b);
-vi.mock("./Terminal", () => ({ default: ({ address }: { address: string }) => <div data-testid="terminal">{address}</div> }));
+const printed = vi.hoisted(() => ({ say: (_t: string) => {} }));
+vi.mock("./Terminal", () => ({ default: ({ address, onText }: { address: string; onText?: (t: string) => void }) => {
+  if (onText) printed.say = onText;
+  return <div data-testid="terminal">{address}</div>;
+} }));
 
-import InstallFlow from "./InstallFlow";
+import InstallFlow, { signinHints } from "./InstallFlow";
 
 const COMMANDS = { claude: { name: "Claude Code", install: "curl -fsSL https://example.test/x.sh | bash", signin: "claude auth login", status: "s" } };
 const status = (installed: boolean, signed_in: boolean): SetupStatus => ({ git: true, agents: { claude: { installed, signed_in } } } as SetupStatus);
@@ -86,4 +90,18 @@ test("an install that finished without the agent offers Try again", async () => 
   await tick(1000);
   screen.getByText("Claude Code didn’t install");
   expect(h.last()).toMatchObject({ label: "Try again" });
+});
+
+test("signinHints finds the last link and a one-time code through the terminal's colours", () => {
+  const out = "\x1b[1mVisit\x1b[0m https://old.example/a\r\nthen \x1b[36mhttps://auth.example.test/device?x=1\x1b[0m\r\nEnter code \x1b[1mWDJB-MJHT7\x1b[0m";
+  expect(signinHints(out)).toEqual({ url: "https://auth.example.test/device?x=1", code: "WDJB-MJHT7" });
+  expect(signinHints("Welcome to CLAUDE-CODE")).toEqual({ url: undefined, code: undefined }); // words with no digit aren't codes
+});
+
+test("the sign-in link and code show as plain text outside the terminal", async () => {
+  flow("signin", status(true, false));
+  await flush();
+  act(() => printed.say("Open https://auth.example.test/device and enter ABCD-1234"));
+  screen.getByText("ABCD-1234");
+  screen.getByText("https://auth.example.test/device");
 });

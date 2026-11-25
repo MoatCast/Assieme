@@ -135,7 +135,11 @@
 .newteam .option { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; text-align: left;
   border: 1px solid var(--quiet-line-strong); border-radius: 16px; padding: 15px 19px; gap: 16px; min-height: 28px; }
 .newteam .option:hover { border-color: var(--quiet-control); }
-.newteam .option:focus-visible, .newteam .option.on { outline: none; border: 2px solid var(--quiet-ink); padding: 13px 17px; }
+.newteam .option.on { border: 2px solid var(--quiet-ink); padding: 13px 17px; }
+/* Focus is a ring outside the card, so it never reads as the selected card's border. */
+.newteam .option:focus-visible, .newteam .kind-card:focus-visible { outline: 2px solid var(--quiet-accent); outline-offset: 3px; }
+.newteam .kind-card:focus:not(:focus-visible) { outline: none; }
+.newteam .later-note { margin: 0; color: var(--quiet-slate); font-size: 12px; line-height: 16px; }
 .newteam .option b { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--quiet-ink); }
 .newteam .option small { font-size: 13px; line-height: 18px; color: var(--quiet-slate); }
 .newteam .option .count { margin-left: auto; flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--quiet-slate); }

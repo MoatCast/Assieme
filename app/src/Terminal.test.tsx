@@ -26,6 +26,14 @@ const h = vi.hoisted(() => {
       this.dataHandler = f;
       return { dispose() {} };
     }
+    keyHandler: (e: KeyboardEvent) => boolean = () => true;
+    attachCustomKeyEventHandler(f: (e: KeyboardEvent) => boolean) {
+      this.keyHandler = f;
+    }
+    blurred = false;
+    blur() {
+      this.blurred = true;
+    }
     dispose() {}
   }
   return { state, xterms, FakeXterm };
@@ -183,4 +191,26 @@ test("the terminal's ground and text come from the --quiet-term tokens", async (
   expect([theme.foreground, theme.cursor, theme.white]).toEqual(["#040506", "#040506", "#040506"]);
   document.documentElement.style.removeProperty("--quiet-term");
   document.documentElement.style.removeProperty("--quiet-term-text");
+});
+
+test("reads to VoiceOver, and ⌘L leaves the terminal while Escape still reaches the agent", async () => {
+  render(<Terminal session="assieme" address="t1" typing />);
+  await flush();
+  const term = xterms[0];
+  expect((term.options as { screenReaderMode?: boolean }).screenReaderMode).toBe(true);
+  screen.getByText("⌘L leaves the terminal");
+  const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
+  expect(term.keyHandler(key({ key: "Escape" }))).toBe(true);
+  expect(term.keyHandler(key({ key: "Tab" }))).toBe(true);
+  expect(term.keyHandler(key({ key: "l", metaKey: true }))).toBe(false);
+  expect(term.blurred).toBe(true);
+  expect(document.activeElement?.className).toBe("terminal");
+});
+
+test("hands what the agent prints to onText", async () => {
+  const onText = vi.fn();
+  render(<Terminal session="assieme" address="t1" onText={onText} />);
+  await flush();
+  lastOpen!.onData(new TextEncoder().encode("code ABCD-1234"));
+  expect(onText).toHaveBeenCalledWith("code ABCD-1234");
 });

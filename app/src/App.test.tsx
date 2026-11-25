@@ -1,60 +1,44 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const serviceRunning = vi.fn<() => Promise<boolean>>();
-const serviceInstall = vi.fn<() => Promise<void>>();
-vi.mock("./bridge", () => ({
-  serviceRunning: () => serviceRunning(),
-  serviceInstall: () => serviceInstall(),
-  snapshot: () => new Promise(() => {}),
-}));
+const appMisplaced = vi.fn<() => Promise<boolean>>();
+const appMove = vi.fn<() => Promise<void>>();
+vi.mock("./bridge", () => ({ appMisplaced: () => appMisplaced(), appMove: () => appMove() }));
 vi.mock("./Shell", () => ({ default: () => <div>first run</div> }));
 
 import App from "./App";
 
 const flush = () => act(async () => {});
-const QUESTION = "Assieme runs a small background service so it can watch your agents while this window is closed. Start it?";
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
-test("asks before starting the service", async () => {
-  serviceRunning.mockResolvedValue(false);
-  serviceInstall.mockResolvedValue(undefined);
+test("in place, the app opens with no question about its service", async () => {
+  appMisplaced.mockResolvedValue(false);
   render(<App />);
   await flush();
-  expect(screen.getByText(QUESTION)).toBeTruthy();
-  expect(serviceInstall).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Start it"));
-  await flush();
-  expect(serviceInstall).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText(QUESTION)).toBeNull();
+  screen.getByText("first run");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("no question when the service already runs", async () => {
-  serviceRunning.mockResolvedValue(true);
+test("run from Downloads or a disk image, it offers to move to Applications before the service installs", async () => {
+  appMisplaced.mockResolvedValue(true);
+  appMove.mockReturnValue(new Promise(() => {}));
   render(<App />);
   await flush();
-  expect(screen.queryByText(QUESTION)).toBeNull();
-  expect(screen.getByText("first run")).toBeTruthy();
+  expect(screen.queryByText("first run")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Move to Applications" }));
+  await flush();
+  expect(appMove).toHaveBeenCalledTimes(1);
+  expect((screen.getByRole("button", { name: "Moving…" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("not now keeps the app usable", async () => {
-  serviceRunning.mockResolvedValue(false);
+test("a failed move says how to do it by hand", async () => {
+  appMisplaced.mockResolvedValue(true);
+  appMove.mockRejectedValue("couldn't copy Assieme to /Applications");
   render(<App />);
   await flush();
-  fireEvent.click(screen.getByText("Not now"));
-  expect(screen.queryByText(QUESTION)).toBeNull();
-  expect(serviceInstall).not.toHaveBeenCalled();
-});
-
-test("a failed start shows the error and the log path", async () => {
-  serviceRunning.mockResolvedValue(false);
-  serviceInstall.mockRejectedValue("launchctl bootstrap failed (5)");
-  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Move to Applications" }));
   await flush();
-  fireEvent.click(screen.getByText("Start it"));
-  await flush();
-  expect(screen.getByText(/launchctl bootstrap failed \(5\)/)).toBeTruthy();
-  expect(screen.getByText(/~\/\.local\/state\/assieme\/brain\.log/)).toBeTruthy();
+  screen.getByText(/couldn't copy Assieme to \/Applications\. Drag Assieme to Applications in Finder/);
 });

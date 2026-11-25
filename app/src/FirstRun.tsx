@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { bringOverFind, snapshot, type Agent, type BringOverProject, type Snapshot, type TeamDraft } from "./bridge";
+import { bringOverFind, serviceInstalling, snapshot, type Agent, type BringOverProject, type Snapshot, type TeamDraft } from "./bridge";
 import { installedOf } from "./kinds";
 import ChangeGroups from "./ChangeGroups";
 import BringOver, { TOOL_NAMES } from "./BringOver";
@@ -32,16 +32,20 @@ function Check({ ok }: { ok: boolean }) {
 
 /** First run: the agents found on this Mac, grouped by project folder, and a live terminal for any of them. */
 /** onSnapshot: the shell reuses this poll for its team list (one snapshot poll for the whole app). */
-export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpenSettings, shown = true }: {
+export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpenSettings, onCovering, shown = true }: {
   pollMs?: number;
   /** false while the shell keeps this screen mounted behind another one: the checklist then stops polling. */
   shown?: boolean;
   onSnapshot?: (s: Snapshot) => void;
   onOpenTeam?: () => void;
   onOpenSettings?: (section: string) => void;
+  /** True while setup or a sheet covers this screen: the shell's Settings strip behind it is then inert. */
+  onCovering?: (covering: boolean) => void;
 }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [offline, setOffline] = useState(false);
+  // The service is still being installed (the app moved or updated): that is not a fault to offer a fix for.
+  const [readying, setReadying] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
   const [creating, setCreating] = useState(false);
   const [grouping, setGrouping] = useState(false);
@@ -61,19 +65,29 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpen
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let misses = 0;
     // One call at a time: the next poll is scheduled only after this one answers.
     const poll = async () => {
+      let next = pollMs;
       try {
         const s = await snapshot();
         if (!stopped) {
           setSnap(s);
           report.current?.(s);
           setOffline(false);
+          setReadying(false);
+          misses = 0;
         }
       } catch {
-        if (!stopped) setOffline(true);
+        const installing = await serviceInstalling().catch(() => false);
+        if (stopped) return;
+        setReadying(installing);
+        if (installing) misses = 0;
+        // A first miss retries once on its own before the screen says the service can't be reached.
+        else if (misses++ === 0) next = Math.min(pollMs, 1000);
+        else setOffline(true);
       }
-      if (!stopped) timer = setTimeout(poll, pollMs);
+      if (!stopped) timer = setTimeout(poll, next);
     };
     void poll();
     return () => {
@@ -119,6 +133,10 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpen
   // session, which the next snapshot lists as an agent, and that must not unmount the steps and lose their answers.
   const [inSteps, setInSteps] = useState(false);
   if (newUser && !inSteps) setInSteps(true);
+  const covering = newUser || inSteps || creating || importing;
+  const covers = useRef(onCovering);
+  covers.current = onCovering;
+  useEffect(() => { covers.current?.(covering); }, [covering]);
   const privacy = onOpenSettings ? (
     <button type="button" className="link-btn" onClick={() => onOpenSettings("privacy")}>Settings, Privacy</button>
   ) : "Settings, Privacy";
@@ -142,7 +160,7 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpen
       ) : (<>
       <section className="intro">
         <div className="eyebrow">Welcome to Assieme</div>
-        <h1>{!snap ? (offline ? "Can’t reach Assieme’s service." : "Looking for your agents…") : agents.length ? "We found your agents. They’re ready." : "No agents found yet."}</h1>
+        <h1>{!snap ? (readying ? "Getting Assieme ready…" : offline ? "Can’t reach Assieme’s service." : "Looking for your agents…") : agents.length ? "We found your agents. They’re ready." : "No agents found yet."}</h1>
         <p className="lede">
           Assieme reads what Claude Code and Codex already save on this Mac. It tells you when an agent needs you, and
           helps your team waste less.

@@ -94,3 +94,27 @@ test("Back goes back", () => {
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(h.onBack).toHaveBeenCalled();
 });
+
+test("any kind newly signed in moves on, not only the chosen one; kinds signed in before stay put", async () => {
+  const claudeIn: SetupStatus = { git: true, agents: { claude: { installed: true, signed_in: true } } };
+  const h = step(claudeIn);
+  await flush();
+  expect(h.onNext).not.toHaveBeenCalled(); // already signed in when the step opened
+  fireEvent.click(screen.getByRole("button", { name: /Claude Code/ }));
+  await flush();
+  h.onNext.mockClear();
+  h.rerender({ git: true, agents: { ...claudeIn.agents, codex: { installed: true, signed_in: true } } });
+  await flush();
+  expect(h.onNext).toHaveBeenCalled();
+});
+
+test("the chosen card takes focus; Set up later leaves the step", async () => {
+  const onLater = vi.fn();
+  render(<AgentStep panel={PANEL} status={none} onNext={() => {}} onBack={() => {}} onLater={onLater} />);
+  later();
+  fireEvent.click(screen.getByRole("button", { name: /Codex/ }));
+  await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+  expect(document.activeElement).toHaveAccessibleName("Codex, chosen");
+  fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
+  expect(onLater).toHaveBeenCalledTimes(1);
+});

@@ -56,3 +56,12 @@ test("an installer that can't open says so", async () => {
   await flush();
   screen.getByText("xcode-select: not found");
 });
+
+test("Set up later leaves before any install and says where setup comes back", () => {
+  const onLater = vi.fn();
+  render(<ToolsStep panel={PANEL} status={st(false)} onNext={() => {}} onLater={onLater} />);
+  screen.getByText("Set up later: New team, or Settings, General, Show First run, brings these steps back.");
+  fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
+  expect(onLater).toHaveBeenCalledTimes(1);
+  expect(b.installTools).not.toHaveBeenCalled();
+});

@@ -71,11 +71,13 @@ vi.mock("./Board", () => ({
 vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
 const setSetting = vi.hoisted(() => vi.fn());
 const takeDraft = vi.hoisted(() => vi.fn());
+const notificationsAsk = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
+const notificationSettingsOpen = vi.hoisted(() => vi.fn());
 let opened: (r: { team: string; role: string | null; view: string | null }) => void = () => {};
 let settingsAsked: () => void = () => {};
 let newTeamAsked: () => void = () => {};
 vi.mock("./bridge", () => ({
-  setSetting, reviewUndo: undo, takeDraft, windowTheme: () => Promise.resolve(),
+  setSetting, reviewUndo: undo, takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
   onOpen: (run: typeof opened) => { opened = run; return Promise.resolve(() => {}); },
   onOpenSettings: (run: () => void) => { settingsAsked = run; return Promise.resolve(() => {}); },
   onNewTeam: (run: () => void) => { newTeamAsked = run; return Promise.resolve(() => {}); },
@@ -346,4 +348,19 @@ test("Bring your team over from the empty window opens its sheet, and an import 
   fireEvent.click(screen.getByRole("button", { name: "bring over" }));
   fireEvent.click(screen.getByRole("button", { name: "import it" }));
   expect(screen.getByText("new team screen, drafted: from conductor")).toBeTruthy();
+});
+
+test("notifications are asked for at Open my team, once; refused, the window offers macOS's settings", async () => {
+  notificationsAsk.mockResolvedValue(false);
+  snap.current = SNAP([], { first_run_done: false });
+  render(<Shell />);
+  await act(async () => {});
+  expect(notificationsAsk).not.toHaveBeenCalled(); // not at launch
+  fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
+  await act(async () => {});
+  expect(notificationsAsk).toHaveBeenCalledTimes(1);
+  screen.getByText("Notifications are off, so Assieme can’t tell you when an agent needs you.");
+  fireEvent.click(screen.getByRole("button", { name: "Open notification settings" }));
+  expect(notificationSettingsOpen).toHaveBeenCalled();
+  notificationsAsk.mockResolvedValue(true);
 });

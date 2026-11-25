@@ -1,51 +1,49 @@
 import { useEffect, useState } from "react";
 import Shell from "./Shell";
-import { serviceInstall, serviceRunning } from "./bridge";
+import { appMisplaced, appMove } from "./bridge";
 import "./tokens.css";
 import "./Sheets.css";
+import "./FirstRun.css";
 
-type Ask = "checking" | "ask" | "starting" | "done" | { error: string };
-
-export default function App() {
-  const [ask, setAsk] = useState<Ask>("checking");
-
-  useEffect(() => {
-    serviceRunning()
-      .then((up) => setAsk(up ? "done" : "ask"))
-      .catch(() => setAsk("ask"));
-  }, []);
-
-  const start = async () => {
-    setAsk("starting");
+/** Run from Downloads or a disk image, macOS gives the app a temporary place that its service can't outlive: it moves
+ *  to Applications first, before the service is installed. */
+function MoveToApplications() {
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState("");
+  const move = async () => {
+    setMoving(true);
+    setError("");
     try {
-      await serviceInstall();
-      setAsk("done");
+      await appMove(); // the copy in Applications opens and this one quits
     } catch (e) {
-      setAsk({ error: String(e) });
+      setError(e instanceof Error ? e.message : String(e));
+      setMoving(false);
     }
   };
-
   return (
-    <>
-      {(ask === "ask" || ask === "starting" || typeof ask === "object") && (
-        <div className="service-ask" role="dialog">
-          <p>Assieme runs a small background service so it can watch your agents while this window is closed. Start it?</p>
-          {typeof ask === "object" && (
-            <p className="service-error">
-              It didn’t start: {ask.error}. Details are in ~/.local/state/assieme/brain.log.
-            </p>
-          )}
-          <div className="service-actions">
-            <button type="button" className="primary" disabled={ask === "starting"} onClick={start}>
-              Start it
-            </button>
-            <button type="button" onClick={() => setAsk("done")}>
-              Not now
-            </button>
-          </div>
+    <div className="first-run">
+      <section className="intro">
+        <div className="eyebrow">Welcome to Assieme</div>
+        <h1>Move Assieme to Applications</h1>
+        <p className="lede">
+          Assieme is running from Downloads or a disk image, where macOS keeps it only until you restart. Its background
+          service needs a lasting place, so Assieme moves itself to Applications and opens from there.
+        </p>
+        <div className="open-team">
+          <button type="button" disabled={moving} onClick={move}>{moving ? "Moving…" : "Move to Applications"}</button>
         </div>
-      )}
-      <Shell />
-    </>
+        {error && (
+          <p className="start-error" role="alert">
+            It didn’t move: {error}. Drag Assieme to Applications in Finder, then open it from there.
+          </p>
+        )}
+      </section>
+    </div>
   );
+}
+
+export default function App() {
+  const [misplaced, setMisplaced] = useState(false);
+  useEffect(() => { appMisplaced().then(setMisplaced, () => {}); }, []);
+  return misplaced ? <MoveToApplications /> : <Shell />;
 }

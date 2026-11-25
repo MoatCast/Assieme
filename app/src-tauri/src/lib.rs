@@ -140,13 +140,46 @@ async fn service_running(app: tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// True while the start-up install runs: First run says "Getting Assieme ready…" instead of offering to start it.
+#[tauri::command]
+fn service_installing() -> bool {
+    INSTALLING.load(Ordering::Relaxed)
+}
+
 /// Install Assieme's service: the login job and its brain, with the runtime bundled inside the app.
 #[tauri::command]
 async fn service_install(app: tauri::AppHandle) -> Result<(), String> {
     let layout = layout(&app)?;
+    if assieme_service::misplaced(&layout.resources) {
+        return Err("move Assieme to Applications first".into());
+    }
     tauri::async_runtime::spawn_blocking(move || install_service(&layout))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// The app runs from Downloads or a disk image (see `assieme_service::misplaced`).
+#[tauri::command]
+fn app_misplaced(app: tauri::AppHandle) -> bool {
+    layout(&app).is_ok_and(|l| assieme_service::misplaced(&l.resources))
+}
+
+/// Move to Applications: copy this app there, open the copy and quit this one.
+#[tauri::command]
+async fn app_move(app: tauri::AppHandle) -> Result<(), String> {
+    let res = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let dest = tauri::async_runtime::spawn_blocking(move || {
+        assieme_service::move_to(&res, std::path::Path::new("/Applications"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    std::process::Command::new("open")
+        .arg("-n")
+        .arg(&dest)
+        .status()
+        .map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
 }
 
 /// Command line tools (Settings › General): the launcher, which runs `asm cli` from this app.
@@ -251,6 +284,12 @@ async fn menu_fit(app: tauri::AppHandle, height: f64) -> Result<(), String> {
     menubar::fit_panel(&app, height)
 }
 
+/// macOS's notification question, asked at the first Open my team or Start rather than at launch. True if allowed.
+#[tauri::command]
+async fn notifications_ask() -> bool {
+    menubar::notifications_ask().await
+}
+
 #[tauri::command]
 async fn notifications_off() -> bool {
     menubar::notifications_off().await
@@ -332,6 +371,7 @@ pub fn run() {
             app_menu(app.handle())?;
             // The app moved or updated: the job or brain.json names another Resources folder.
             if let Ok(layout) = layout(app.handle())
+                && !assieme_service::misplaced(&layout.resources) // First run offers Move to Applications first
                 && assieme_service::needs_install(&layout)
             {
                 INSTALLING.store(true, Ordering::Relaxed);
@@ -380,6 +420,10 @@ pub fn run() {
             terminal_read,
             service_running,
             service_install,
+            service_installing,
+            app_misplaced,
+            app_move,
+            notifications_ask,
             window_open,
             menu_fit,
             notifications_off,

@@ -44,6 +44,18 @@ const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName: strin
 };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+// Escape sequences: colours, cursor moves, titles and links. What's left is the text the person sees.
+const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g;
+
+/** The last sign-in link and one-time code a sign-in terminal printed, to repeat as plain text outside it.
+ *  shortcut: a link the agent wraps over several lines is cut at the first line end; upgrade if an agent does that. */
+export function signinHints(printed: string): { url?: string; code?: string } {
+  const text = printed.replace(ESCAPES, "");
+  const url = text.match(/https?:\/\/[^\s"'<>]+/g)?.pop();
+  const code = text.match(/\b[A-Z0-9]{4,}-[A-Z0-9]{4,}\b/g)?.filter((c) => /\d/.test(c)).pop();
+  return { url, code };
+}
+
 export type FlowAction = { label: string; act: () => void; busy: boolean } | null;
 
 /** Installing an agent, then signing in to it, in a terminal the person can see. It sits in the Agent step's panel
@@ -70,6 +82,8 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
   const [commands, setCommands] = useState<SetupCommands | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [printed, setPrinted] = useState(""); // the sign-in terminal's text, for its link and code
+  const hints = step === "signin" ? signinHints(printed) : {};
   const name = commands?.[agent]?.name ?? kindName(agent);
 
   useEffect(() => { void setupCommands().then(setCommands).catch((e) => setError(message(e))); }, []);
@@ -80,6 +94,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
     if (kind === "signin") {
       setStep("signin");
       setAddress(null);
+      setPrinted("");
     }
     try {
       const { address: a } = await (kind === "install" ? install : signin)(agent);
@@ -153,7 +168,15 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
 
   const terminal = address && (
     <div className="sheet-terminal">
-      <Terminal key={address} session="assieme" address={address} typing />
+      <Terminal key={address} session="assieme" address={address} typing
+        onText={(t) => setPrinted((p) => (p + t).slice(-8000))} />
+    </div>
+  );
+  // VoiceOver and the keyboard can't easily get text out of a terminal: the link and code are repeated here.
+  const plain = (hints.url || hints.code) && (
+    <div className="sheet-command signin-plain">
+      {hints.code && <p>Code: <code>{hints.code}</code></p>}
+      {hints.url && <p>Link: <code>{hints.url}</code></p>}
     </div>
   );
   const note = <span className="sheet-note" role="status">{error}</span>;
@@ -199,6 +222,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
         <p className="big">{heading[1]}</p>
       </div>
       {terminal}
+      {plain}
       {row(<>
         {step === "installing" && <>{note}{own}</>}
         {step === "failed" && <>{note}{inSheet && <button type="button" className={quiet} onClick={onSkip}>Close</button>}{own}</>}

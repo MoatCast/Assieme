@@ -559,6 +559,10 @@ export const assistantsRemove = (app: AssistantApp["app"]) =>
   invoke<Assistants>("brain_call", { method: "assistants.remove", params: { app }, timeoutS: 120 });
 export const serviceRunning = () => invoke<boolean>("service_running");
 export const serviceInstall = () => invoke<void>("service_install");
+export const serviceInstalling = () => invoke<boolean>("service_installing");
+export const appMisplaced = () => invoke<boolean>("app_misplaced");
+export const appMove = () => invoke<void>("app_move");
+export const notificationsAsk = () => invoke<boolean>("notifications_ask");
 
 export type SetupStatus = { git: boolean; agents: Partial<Record<AgentKind, { installed: boolean; signed_in: boolean; connected?: boolean }>> };
 export type SetupCommands = Record<AgentKind, { name: string; install: string; signin: string; status: string }>;

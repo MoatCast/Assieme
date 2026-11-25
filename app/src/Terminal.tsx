@@ -6,8 +6,8 @@ import { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
 import { openTerminal, readTerminal, type TerminalHandle } from "./bridge";
 
-/** typing: open ready to type (focus and Reply) instead of watch-only. */
-type Props = { session: string; address: string; typing?: boolean };
+/** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text. */
+type Props = { session: string; address: string; typing?: boolean; onText?: (text: string) => void };
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
@@ -27,8 +27,11 @@ function theme() {
   return { ...PALETTE, background: ground, cursorAccent: ground, black: ground, foreground: text, cursor: text, white: text };
 }
 
-export default function Terminal({ session, address, typing: startTyping = false }: Props) {
+export default function Terminal({ session, address, typing: startTyping = false, onText }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const outer = useRef<HTMLDivElement>(null);
+  const said = useRef(onText);
+  said.current = onText;
   const [typing, setTyping] = useState(startTyping);
   const [slowDrawing, setSlowDrawing] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -38,7 +41,24 @@ export default function Terminal({ session, address, typing: startTyping = false
   typingNow.current = typing;
 
   useEffect(() => {
-    const term = new Xterm({ fontFamily: "Geist Mono, ui-monospace, monospace", fontSize: 12.5, convertEol: false, theme: theme() });
+    const term = new Xterm({
+      fontFamily: "Geist Mono, ui-monospace, monospace", fontSize: 12.5, convertEol: false, theme: theme(),
+      screenReaderMode: true, // VoiceOver reads what the agent prints
+    });
+    // ⌘L leaves the terminal, which otherwise keeps Tab, Shift-Tab and Escape for the agent. (In the main window,
+    // Window's own ⌘L takes it first and goes to the list.)
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown" || !e.metaKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== "l") return true;
+      e.preventDefault();
+      term.blur();
+      outer.current?.focus();
+      return false;
+    });
+    const decoder = new TextDecoder();
+    const write = (b: Uint8Array) => {
+      term.write(b);
+      said.current?.(decoder.decode(b, { stream: true }));
+    };
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(box.current!);
@@ -73,7 +93,7 @@ export default function Terminal({ session, address, typing: startTyping = false
     const connect = async () => {
       try {
         // Never watch-only: only an attach that sizes the terminal lets the agent draw for this pane (it starts at 200 columns).
-        handle = await openTerminal(address, term.cols, term.rows, false, (b) => term.write(b), () => {
+        handle = await openTerminal(address, term.cols, term.rows, false, write, () => {
           if (stopped) return;
           void handle?.close(); // release the bridge's side of the lost stream
           handle = null;
@@ -124,13 +144,14 @@ export default function Terminal({ session, address, typing: startTyping = false
   }, [session, address, live]);
 
   return (
-    <div className="terminal">
+    <div className="terminal" ref={outer} tabIndex={-1}>
       <div className="terminal-bar">
         {live && !typing && !finished && (
           <button type="button" onClick={() => setTyping(true)}>
             Type here
           </button>
         )}
+        {live && typing && !finished && <span className="terminal-note">⌘L leaves the terminal</span>}
         {reconnecting && <span className="terminal-note">Reconnecting…</span>}
         {finished && <span className="terminal-note">This agent has finished.</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}

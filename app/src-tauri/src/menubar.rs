@@ -161,8 +161,7 @@ fn show<R: Runtime>(app: &AppHandle<R>, event: &Value) {
 }
 
 fn poll_forever<R: Runtime>(app: AppHandle<R>) {
-    // First, so nothing is sent before the person has answered macOS's question. Later runs return at once.
-    let _ = tauri::async_runtime::block_on(request_auth());
+    // macOS's question is asked at the first Open my team or Start (`notifications_ask`): until then banners aren't sent.
     let mut shown = 0;
     loop {
         // A brain that isn't running shows no count; First run deals with that.
@@ -290,6 +289,12 @@ pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), Stri
         height.clamp(60.0, PANEL_MAX_HEIGHT),
     ))
     .map_err(|e| e.to_string())
+}
+
+/// Ask macOS for notifications (it shows its question once; later calls return at once). True if banners can show.
+pub async fn notifications_ask() -> bool {
+    let _ = request_auth().await;
+    !notifications_off().await
 }
 
 /// Whether banners can't reach the person. A failed read counts as on: no false alarm.

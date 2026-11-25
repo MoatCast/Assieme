@@ -123,6 +123,47 @@ struct BrainJson {
     path: String,
 }
 
+/// The app runs from a place that won't last: macOS's temporary copy of an app opened from Downloads or a disk image
+/// (App Translocation), or the disk image itself. A service installed from there breaks after a restart.
+pub fn misplaced(resources: &Path) -> bool {
+    let p = resources.to_string_lossy();
+    p.contains("/AppTranslocation/") || p.starts_with("/Volumes/")
+}
+
+/// Copy the app bundle that holds `resources` into `apps` (replacing an older copy there) and return the new bundle.
+/// The copy loses the download quarantine, as a Finder move does, so macOS runs it in place.
+pub fn move_to(resources: &Path, apps: &Path) -> Result<PathBuf, String> {
+    let bundle = resources
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("this app isn't in an app bundle")?;
+    let name = bundle
+        .file_name()
+        .ok_or("this app isn't in an app bundle")?;
+    let dest = apps.join(name);
+    let tmp = apps.join(format!(".{}.moving", name.to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let copied = Command::new("ditto")
+        .arg(bundle)
+        .arg(&tmp)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !copied.success() {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(format!("couldn't copy Assieme to {}", apps.display()));
+    }
+    let _ = Command::new("xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(&tmp)
+        .status();
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest)
+            .map_err(|e| format!("can't replace {}: {e}", dest.display()))?;
+    }
+    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
 /// The app moved, was renamed or updated: the job or `brain.json` names another Resources folder.
 pub fn needs_install(layout: &Layout) -> bool {
     let job_ok = std::fs::read_to_string(layout.plist())
@@ -355,6 +396,44 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn translocated_and_disk_image_copies_are_misplaced() {
+        for (path, want) in [
+            (
+                "/private/var/folders/x/T/AppTranslocation/ABC/d/Assieme.app/Contents/Resources",
+                true,
+            ),
+            ("/Volumes/Assieme/Assieme.app/Contents/Resources", true),
+            ("/Applications/Assieme.app/Contents/Resources", false),
+            (
+                "/Users/me/Applications/Assieme.app/Contents/Resources",
+                false,
+            ),
+        ] {
+            assert_eq!(misplaced(Path::new(path)), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn moving_copies_the_bundle_and_replaces_an_older_one() {
+        let r = std::env::temp_dir().join(format!("assieme-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        let res = r.join("dl/Assieme.app/Contents/Resources");
+        std::fs::create_dir_all(&res).unwrap();
+        std::fs::write(res.join("new"), "1").unwrap();
+        std::fs::create_dir_all(r.join("apps/Assieme.app/Contents")).unwrap();
+        std::fs::write(r.join("apps/Assieme.app/Contents/old"), "0").unwrap();
+        let dest = move_to(&res, &r.join("apps")).unwrap();
+        assert_eq!(dest, r.join("apps/Assieme.app"));
+        assert!(dest.join("Contents/Resources/new").exists());
+        assert!(
+            !dest.join("Contents/old").exists(),
+            "the older copy is replaced, not merged"
+        );
+        assert!(!r.join("apps/.Assieme.app.moving").exists());
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     fn layout(root: &Path, app: &str) -> Layout {

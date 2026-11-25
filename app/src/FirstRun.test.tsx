@@ -5,7 +5,11 @@ import type { SetupStatus, Snapshot } from "./bridge";
 const snapshot = vi.fn<() => Promise<Snapshot>>();
 const setupStatus = vi.fn<() => Promise<SetupStatus>>();
 const bringOverFind = vi.fn(() => Promise.resolve({ projects: [] as unknown[], unreadable: [], problems: [], looked_for: [] }));
-vi.mock("./bridge", () => ({ snapshot: () => snapshot(), setupStatus: () => setupStatus(), bringOverFind: () => bringOverFind() }));
+const serviceInstalling = vi.fn(() => Promise.resolve(false));
+vi.mock("./bridge", () => ({
+  snapshot: () => snapshot(), setupStatus: () => setupStatus(), bringOverFind: () => bringOverFind(),
+  serviceInstalling: () => serviceInstalling(),
+}));
 vi.mock("./ChangeGroups", () => ({ default: () => <div>change the groups sheet</div> }));
 vi.mock("./NewTeam", () => ({
   default: ({ clis, draft, onClose, onStarted }: { clis: { codex: boolean }; draft?: { task: string } | null; onClose: () => void; onStarted?: () => void }) => (
@@ -112,6 +116,8 @@ test("with no answer at all it doesn't claim to be looking", async () => {
   snapshot.mockRejectedValue(new Error("no brain"));
   render(<FirstRun pollMs={5000} onOpenTeam={() => {}} />);
   await flush();
+  expect(screen.queryByText("Can’t reach Assieme’s service.")).toBeNull(); // a first miss retries once on its own
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(screen.getByText("Can’t reach Assieme’s service.")).toBeTruthy();
   expect(screen.queryByText("Looking for your agents…")).toBeNull();
   expect(screen.queryByText("Open my team")).toBeNull();
@@ -121,6 +127,7 @@ test("offline with no snapshot shows only Offline: no herdr row, no side panel, 
   snapshot.mockRejectedValue(new Error("no brain"));
   render(<FirstRun pollMs={5000} />);
   await flush();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); // one quiet retry
   await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   screen.getByText("Assieme’s service isn’t running. Start it to continue. Any agents you have running keep going.");
   expect(screen.queryByTestId("cli-herdr")).toBeNull();
@@ -131,10 +138,23 @@ test("offline with no snapshot shows only Offline: no herdr row, no side panel, 
   expect(setupStatus).not.toHaveBeenCalled();
 });
 
-test("reconnecting then recovers", async () => {
-  snapshot.mockRejectedValueOnce(new Error("no brain")).mockResolvedValue(SNAP);
+test("while the service installs it says so, with no offer to start it", async () => {
+  snapshot.mockRejectedValue(new Error("no brain"));
+  serviceInstalling.mockResolvedValue(true);
   render(<FirstRun pollMs={5000} />);
   await flush();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+  screen.getByText("Getting Assieme ready…");
+  expect(screen.queryByText("Can’t reach Assieme’s service.")).toBeNull();
+  expect(screen.queryByText("Start it")).toBeNull();
+  serviceInstalling.mockResolvedValue(false);
+});
+
+test("reconnecting then recovers", async () => {
+  snapshot.mockRejectedValueOnce(new Error("no brain")).mockRejectedValueOnce(new Error("no brain")).mockResolvedValue(SNAP);
+  render(<FirstRun pollMs={5000} />);
+  await flush();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(screen.getByText("Reconnecting…")).toBeTruthy();
   await act(async () => {
     vi.advanceTimersByTime(5000);
@@ -386,4 +406,14 @@ test("found agents: the headline says they're ready", async () => {
   screen.getByRole("heading", { name: "We found your agents. They’re ready." });
   expect(screen.queryByText(/nothing/)).toBeNull();
   screen.getByRole("button", { name: "Change the groups ›" });
+});
+
+test("tells the shell while setup covers it, so the Settings strip behind takes no Tab stop", async () => {
+  snapshot.mockResolvedValue(NEW_USER);
+  const onCovering = vi.fn();
+  render(<FirstRun pollMs={5000} onCovering={onCovering} />);
+  await flush();
+  expect(onCovering).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByText("close new team"));
+  expect(onCovering).toHaveBeenLastCalledWith(false);
 });

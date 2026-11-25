@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
+import { useEffect, useRef, useState } from "react";
+import { notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import BringOver from "./BringOver";
@@ -49,6 +49,16 @@ export default function Shell() {
   const [merged, setMerged] = useState<MergeResult | null>(null);
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<TeamDraft | null>(null);
+  // First run's setup steps cover the window: its Settings strip behind them takes no Tab stop.
+  const [firstRunCovered, setFirstRunCovered] = useState(false);
+  // macOS asks about notifications at the first Open my team or Start, not at launch; refused, the window says so once.
+  const [notifyOff, setNotifyOff] = useState(false);
+  const asked = useRef(false);
+  const askNotifications = () => {
+    if (asked.current) return;
+    asked.current = true;
+    void notificationsAsk().then((ok) => setNotifyOff(!ok), () => {});
+  };
   const { names, neediest } = liveTeams(snap);
   const team = picked && names.includes(picked) ? picked : neediest; // a pick sticks until that team stops
   const started = (snap?.teams ?? []).some((t) => t.team === team && t.state === "live");
@@ -87,6 +97,7 @@ export default function Shell() {
 
   const openTeam = () => {
     setTab("window");
+    askNotifications();
     void setSetting("first_run_done", true).catch(() => {}); // only a convenience: it asks again next time
   };
 
@@ -167,10 +178,10 @@ export default function Shell() {
           </div>
         </div>
       )}
-      {shown === "first-run" && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
+      {shown === "first-run" && <div className="window-strip" data-tauri-drag-region inert={covered || firstRunCovered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
-        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} shown={shown === "first-run"}
+        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} shown={shown === "first-run"} onCovering={setFirstRunCovered}
           onOpenSettings={(section) => { setSettingsAt(section); setSettings(true); }} />
       </div>
       {shown === "window" && (
@@ -189,10 +200,16 @@ export default function Shell() {
           Merged <strong>{merged.role}</strong> into {merged.base}. {merged.problem ?? `Its copy was cleaned up${merged.preview_stopped ? " and its preview stopped" : ""}.`}
         </Notice>
       )}
+      {notifyOff && (
+        <Notice ms={30_000} onDone={() => setNotifyOff(false)}
+          action={<button type="button" onClick={() => void notificationSettingsOpen()}>Open notification settings</button>}>
+          Notifications are off, so Assieme can’t tell you when an agent needs you.
+        </Notice>
+      )}
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
         <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft}
-          onClose={() => { setCreating(false); setDraft(null); }} onStarted={setJustStarted} />
+          onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }} />
       )}
       {bringing && (
         <BringOver onClose={() => setBringing(false)} onImported={(d) => { setBringing(false); setDraft(d); setCreating(true); }} />
