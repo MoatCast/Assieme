@@ -1,0 +1,16 @@
+{"coral": "#E8735A", "accents": ["#9DB8E0", "#8CC79A"],
+ "pairs": [
+  ["#F1E7D6", "#17130F", "ink on ground", "normal"],
+  ["#F1E7D6", "#211B16", "ink on surface", "normal"],
+  ["#BFB2A0", "#211B16", "slate on surface", "normal"],
+  ["#A39582", "#211B16", "mute on surface", "normal"],
+  ["#A39582", "#2D251E", "mute on selected row", "normal"],
+  ["#F29A85", "#3A211A", "needs-you text on tint", "normal"],
+  ["#F1E7D6", "#3A211A", "ink on needs-you tint", "normal"],
+  ["#9DB8E0", "#211B16", "Assieme text on surface", "normal"],
+  ["#8CC79A", "#211B16", "working text on surface", "normal"],
+  ["#17130F", "#F1E7D6", "primary key text", "normal"],
+  ["#F1E7D6", "#3A3028", "secondary key text", "normal"],
+  ["#E6DDCD", "#12100E", "terminal text", "normal"],
+  ["#958A7C", "#12100E", "terminal dim", "normal"]
+ ]}

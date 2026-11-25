@@ -1,0 +1,70 @@
+{
+ "pianist": {
+  "union_width": 39,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "reviewer": {
+  "union_width": 25,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "violin": {
+  "union_width": 31,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "cello": {
+  "union_width": 42,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 3
+ },
+ "bass": {
+  "union_width": 43,
+  "resting": 0,
+  "stopped": 8,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "timpani": {
+  "union_width": 39,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "flute": {
+  "union_width": 35,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "clarinet": {
+  "union_width": 31,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "trumpet": {
+  "union_width": 40,
+  "resting": 0,
+  "stopped": 0,
+  "needs-you": 0,
+  "playing": 0
+ },
+ "conductor": {
+  "union_width": 41,
+  "resting": 0,
+  "playing": 1
+ }
+}

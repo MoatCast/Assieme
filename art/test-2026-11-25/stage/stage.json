@@ -1,0 +1,7 @@
+{
+ "stage": "create_image_pro 1a45abf3 (seed 3), stage-a.png",
+ "conductor_side": "edit_image_pro_flash 7023fe8e",
+ "conductor_beat": "animate_image_pixminimax e4a14a5f (cond-d)",
+ "note": "create_image_pro 6d736b87 option 21 (note.png; note-faded.png is it at 45% alpha)",
+ "conductor_hold": "edit_image_pro_flash 0d8439de (hold-b.png -> cond-hold.png)"
+}

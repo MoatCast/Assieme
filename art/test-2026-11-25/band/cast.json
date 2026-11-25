@@ -1,0 +1,31 @@
+{
+ "note": "PixelLab characters, 56x56, side view; east rotation used. Generated 25 Nov 2026 with the pianist as style_image and the Assieme palette without coral.",
+ "planner (piano)": "ac9f03ee-9c0b-45bc-a857-3ce043206a93",
+ "reviewer (score)": "f4f87dbd-0a94-45ba-922b-15b562bd2457",
+ "builder (violin)": {
+  "art": "violin-pick.png (create_image_pro job 5c8c1e6c-fe51-4132-8c1c-1d9b50b3be03, option 0)",
+  "character_for_animation": "8b98fa85-c711-42f1-ae19-202e72b13b35 (its east rotation redraws the pose; use the pick as the art)"
+ },
+ "builder (cello)": {
+  "art": "cello-pick.png (create_image_pro job 2186c414-572f-480e-8e8f-144388081378, option 1)",
+  "character_for_animation": "3e6f0aa1-6ca8-4aff-baf5-29049fd74fb8 (same caveat)"
+ },
+ "builder (double bass)": "9a8e654b-5b9b-435c-b437-f8977d4533a5",
+ "tester (timpani)": "26867b18-5683-4dd2-9b4c-20c38155c0f9",
+ "spare (flute) v2": "6d88cf99-0f81-443b-9480-35e66dd60cb8",
+ "spare (trumpet)": "2795a9e5-14d1-4197-b9c5-bbf061ab6810",
+ "rejected": {
+  "flute v1 (held like a recorder)": "aa70caca-fd53-4d5b-8ae1-14134bc3d3ae",
+  "clarinet v1 (shirt read as bare skin)": "aee34f8e-044b-407c-839c-da513f06ebe0",
+  "conductor v1 (navy jacket vanished on dark, baton unreadable)": "ba3d1963-adb5-456d-b88d-2f8d312a61d3",
+  "violin v1, v2a, v2b": "instrument unreadable",
+  "cello v1, v2a, v2b": "cello too small or unclear",
+  "clarinet v2, v3a": "clarinet not readable",
+  "conductor v2, v3a": "static, looked bored",
+  "conductor v3b (older woman)": "c118e3a7-57c2-4443-8bef-6f6635809c0b; owner asked for a young man"
+ },
+ "spare (clarinet)": "713c22ef-41fa-418f-9c9b-e9048975c2b0 (v3b)",
+ "Assieme (conductor)": {
+  "art": "conductor-pick.png (create_image_pro job 76244ff9-33ab-4871-8a38-3e8178b7c766, option 2): young man, pale blue jacket"
+ }
+}

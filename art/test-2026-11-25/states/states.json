@@ -1,0 +1,116 @@
+{
+ "note": "Band states, 25 Nov 2026. Character-backed musicians: create_character_state (Resting, Needs you, Stopped) + animate_character pixminimax 4-frame east loop. Violin, cello, conductor (picked images): edit_image_pro_flash on the pick + animate_image_pixminimax from the pick. Pianist states are in ../pianist/. Round 2 (owner feedback): Needs you is a bubble-free raised hand (create_character_state 'Needs you v2' / edit_image_pro_flash) plus ONE badge (create_image_pro bc039da2 option 1) placed by badge.py beside the hand; Stopped v2 puts the instrument down; the clarinet loop is v3 with his head locked to frame 0 (the model kept dropping his grey hair). First versions are kept as *-v1.png. Round 3 (design review G): final 1x files are built by build.py into final/<name>/ (one 40x52 window per musician; needs-you 56x66 with the window at 8,14). Stopped v3/v4 are seated with the instrument put away; loops play forward and back.",
+ "reviewer": {
+  "character": "f4f87dbd-0a94-45ba-922b-15b562bd2457",
+  "resting": "76ac911b-2a3f-4d08-9c0a-47719d425ed1",
+  "needs_you": "a1b548fc-b035-4344-86ec-6f3c3f2a76b0",
+  "stopped": "7cf5ea24-2f46-49ab-aeb6-417e2b72c3af",
+  "playing_group": "fd8457b0-c6ca-40b1-836f-43e4ad7336d3",
+  "needs_you_raise_v2": "12ef4918-5488-455d-9580-4b7c1381268d",
+  "stopped_v2": "4ce47053-34fa-4276-bbcc-8978699947d0",
+  "stopped_v3": "c261f03c-37c2-41de-9106-33027b359b99"
+ },
+ "bass": {
+  "character": "9a8e654b-5b9b-435c-b437-f8977d4533a5",
+  "resting": "e8a87b7d-579f-4f6c-bf79-8a4b9028bed3",
+  "needs_you": "a021408a-11c7-46fb-be45-db59d2b40da0",
+  "stopped": "c3e7be2b-e8d4-4d83-9eb5-542e272906e6",
+  "playing_group": "21ca2a33-508d-44fc-9f71-81b810f8e430",
+  "needs_you_raise_v2": "a59e0810-14f8-4723-a390-c2ad17dbc6a4",
+  "stopped_v2": "1b663ab7-c9b0-4a9f-be7d-d2e090173a3c",
+  "stopped_v4": "01d504fb-1147-4c4f-ac91-771dde641ae4"
+ },
+ "timpani": {
+  "character": "26867b18-5683-4dd2-9b4c-20c38155c0f9",
+  "resting": "90c722c9-44f9-4f0a-9220-0472fa644cb2",
+  "needs_you": "eca6cdd8-b93e-479b-bf65-9b2c2a6617ec",
+  "stopped": "74065763-9ea4-4018-a9bb-1b294882573c",
+  "playing_group": "8e52ce6d-7b8c-450a-90fb-ebbe89fdaac6",
+  "needs_you_raise_v2": "2954f9ad-6014-4093-bad6-617efec0db32",
+  "stopped_v2": "b0a7d988-4400-423e-81cd-08903dd12dbe",
+  "stopped_v3": "ab8a4dc8-cce9-4f5c-87a7-7ab4784a6e5a"
+ },
+ "flute": {
+  "character": "6d88cf99-0f81-443b-9480-35e66dd60cb8",
+  "resting": "992437f6-112e-4f15-86b7-35c6d4a20fb0",
+  "needs_you": "79d49937-35dc-4fb0-a484-e91a90560c70",
+  "stopped": "f8c76871-a9a4-4e4a-9af5-a816be8cb427",
+  "playing_group": "bd2c49d1-94da-4612-94b3-08d234f40a42",
+  "needs_you_raise_v2": "2df9331a-38ff-4dbb-b88e-710093b6a5fc",
+  "stopped_v2": "2fbad18b-e28b-454f-8662-54cfded87c82",
+  "stopped_v3": "0e9a4300-aeda-4e9c-9fa0-7e2fb5c13044",
+  "long_flute_pose": "job 40898325-956e-48c3-a857-2b10ce691955",
+  "playing": "job 1475bf4b-8bbb-4ba9-b799-c94c392fec5e (from the long-flute pose; old loop in flute/v1/)"
+ },
+ "trumpet": {
+  "character": "2795a9e5-14d1-4197-b9c5-bbf061ab6810",
+  "resting": "0873aead-bc6f-4c99-ad6c-7e616ff330bf",
+  "needs_you": "40750405-091c-4a04-a218-2012ac84dca4",
+  "stopped": "f45a03df-adf7-41f7-8c09-9e0e801807ec",
+  "playing_group": "2746f369-fb86-4e6e-9f52-ec1f3f95512e",
+  "needs_you_raise_v2": "f59ccf6b-56e0-4663-a8e1-2dcfd70ca5d2",
+  "stopped_v2": "86230d77-0436-4bfd-a5d5-1ffba0489746",
+  "stopped_v3": "61b88bbe-0ffc-4c7a-8ae9-cc54135479aa"
+ },
+ "clarinet": {
+  "character": "713c22ef-41fa-418f-9c9b-e9048975c2b0",
+  "resting": "3ef22b5d-6789-4b65-9696-6e7d2c064206",
+  "needs_you": "ce75b5bc-725b-4d2a-a6d7-170f4ce82814",
+  "stopped": "703b8b61-613e-4274-abf2-0ca3a6538519",
+  "playing_group": "3107364a-0186-4707-b103-42db333a393c (v3, head locked to frame 0)",
+  "needs_you_raise_v2": "f54c981b-ba04-42f0-b65f-b5a4cd01f0b3",
+  "stopped_v2": "a56e31b4-4d48-4b17-9957-b31cbe1ece9d",
+  "stopped_v3": "2047a925-68be-4675-b81d-74d54d4f4462"
+ },
+ "violin": {
+  "resting": "job d6f34fc8-b9e8-4bd8-b80f-9614242003d4",
+  "needs_you": "job 09a1627a-782a-4286-a3a3-8013bdf3a8af",
+  "stopped": "job 56fdbcee-85d4-4197-819e-5afe31629a53",
+  "playing": "job 4e1e6d8f-c8b1-4b04-b51a-b2e3102a57d5",
+  "needs_you_raise_v2": "job ffb4ee7c-6564-4df9-a0ae-56b52878e01b",
+  "stopped_v2": "job ead8f78a-fd87-4144-afe3-e08070c64994",
+  "stopped_v3": "job e29ac00a-86a5-4cf6-a946-45d5f13dab38"
+ },
+ "cello": {
+  "resting": "job 7b7c999c-37d0-4418-9fd1-bdb8b4564f8a",
+  "needs_you": "job cf566426-f3d5-4cbc-9eb6-82014c5ad086",
+  "stopped": "job 1d3c0156-2c67-44a6-ad13-349439b219ae",
+  "playing": "job 916cba6a-dd82-4cbf-9349-e691942c4030",
+  "needs_you_raise_v2": "job 4d9fea08-088a-43d5-8d1b-d2f81dc6acba",
+  "resting_v3": "job 84eed63a-82e4-4c7e-8316-d71fa41cee42",
+  "stopped_v4": "job 4030233f-efdb-4ae1-9420-fef3c4a3f7f7"
+ },
+ "conductor": {
+  "resting": "job a1bb64eb-500c-48dd-8b5f-4d2c83b185d3",
+  "conducting": "job 764a32a2-f120-491e-ac09-68ddea249d15",
+  "resting_v3": "job a8e59b1f-afe6-4391-acda-9f9af64fa4ac"
+ },
+ "pianist": {
+  "needs_you_raise_v2": "60d68f5a-2cb9-483f-b19f-5aeaf9f17be2",
+  "stopped_v3": "cc1b2478-05bd-4724-bc5c-abf22929784e",
+  "needs_you_raise_v3": "1c3ef78a-bee2-4282-bde3-ea47d68d7be8"
+ },
+ "badge": "create_image_pro job bc039da2-8e23-43b2-9301-c24ec9d510aa option 1 (tries/badge/1.png)",
+ "harp": {
+  "character": "4d2a9ba8-b9b6-4639-b4f9-730fd9d6bcf2",
+  "resting": "e1355989-1b41-4552-ac5d-ae8bdcfc502b",
+  "needs_you_raise_v2": "793d153b-5f15-4b23-81ae-84e58e2a4718",
+  "stopped_v3": "d1415aca-32fa-46c6-b31f-9a2f1c60f7c4",
+  "playing_group": "6c0345f8-9a29-4c12-a300-1a1375ef74aa (v2, palette locked to her own 13 colours; v1 41b5aab5 turned the sweater teal, kept in harp/v1/)"
+ },
+ "horn": {
+  "character": "438d85ec-52c3-426b-bbb3-c88777e92718",
+  "resting": "bba36741-baa5-41ed-bf9c-459b88db04fc",
+  "needs_you_raise_v2": "650496a3-de45-424a-98a7-b0d963a22fc0",
+  "stopped_v3": "50bcf133-da50-45bd-86f4-c96651eaf415",
+  "playing_group": "4615a590-1a69-4f6f-8c85-8ff239ea7e60"
+ },
+ "tuba": {
+  "character": "b072f8e8-047b-4c94-b83a-b9b4ef84b496 (v2; v1 22df5f7d hid his face behind the bell)",
+  "resting": "fd5f5433-fda0-4a1d-9554-6dc1774d15dd",
+  "needs_you_raise_v2": "c5aff348-94b1-4042-8cb7-1153c611e0c3",
+  "stopped_v3": "92bae4ba-de2e-4851-a12f-81c81b962bd8",
+  "playing_group": "f65792b9-0ab1-418e-8cc8-806e5b2e73a7",
+  "rejected": "trombone e94a0db3-265c-45af-aef8-81d3aebf0dc8: the short slide read as a second trumpet"
+ }
+}
