@@ -255,7 +255,9 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
             api.prevent_close();
             let _ = w.hide();
         }
-        ("menu", WindowEvent::Focused(false)) if !SHEET_OPEN.load(std::sync::atomic::Ordering::SeqCst) => {
+        ("menu", WindowEvent::Focused(false))
+            if !SHEET_OPEN.load(std::sync::atomic::Ordering::SeqCst) =>
+        {
             *w.state::<LastHidden>().0.lock().unwrap() = Some(Instant::now());
             let _ = w.hide();
         }
