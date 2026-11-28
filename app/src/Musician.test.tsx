@@ -124,6 +124,26 @@ describe("the PixelLab sprites", () => {
     vi.useRealTimers();
   });
 
+  test("a musician that is not drawn (hidden, or scrolled away) takes no part in the clock", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const seen: { cb: (e: { isIntersecting: boolean }[]) => void; el: Element }[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+      observe(el: Element) { seen.push({ cb: this.cb, el }); }
+      disconnect() {}
+    });
+    const { container } = render(<div hidden><Musician instrument="violin" state="working" role="a" /></div>);
+    const src = () => container.querySelector("img")!.getAttribute("src")!;
+    act(() => seen[0].cb([{ isIntersecting: false }]));
+    act(() => vi.advanceTimersByTime(FRAME_MS * 3));
+    expect(src()).toContain("playing-0");
+    act(() => seen[0].cb([{ isIntersecting: true }])); // shown again: it joins the band
+    act(() => vi.advanceTimersByTime(FRAME_MS));
+    expect(src()).not.toContain("playing-0");
+    vi.useRealTimers();
+  });
+
   test("still when the window is not in front", () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hasFocus").mockReturnValue(false);

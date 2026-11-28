@@ -76,6 +76,19 @@ function useBandFrame(playing: boolean) {
   return useSyncExternalStore(playing ? subscribe : noop, () => (playing && clock.timer ? LOOP[clock.frame] : 0));
 }
 
+/** Whether the element is drawn: one inside a `hidden` or `display: none` subtree, or scrolled away, never intersects.
+ *  Where there is no IntersectionObserver it counts as shown. */
+function useShown(el: Element | null) {
+  const [shown, setShown] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => setShown(entries.some((e) => e.isIntersecting)));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [el]);
+  return shown;
+}
+
 /** One rect per run of the same letter in a row, in that letter's colour token. */
 export function Frame({ grid, colour, className }: { grid: string[]; colour: (k: string) => string; className?: string }) {
   const rects = [];
@@ -102,7 +115,9 @@ export default function Musician({ instrument, state, role, scale = 1, size, pal
   const mode = useMusicianMode();
   const pose = poseFor(state);
   const playing = pose === "play" && !reduced && mode === "animated"; // Still, or Reduce Motion: first frame
-  const frame = useBandFrame(playing && size === undefined);
+  const [el, setEl] = useState<HTMLSpanElement | null>(null);
+  const shown = useShown(el);
+  const frame = useBandFrame(playing && size === undefined && shown);
   const label = musicianLabel(role, instrument, state);
   if (mode === "off") return noDot ? null : <span className={`dot state-${state}`} role="img" aria-label={label} />; // as before
   if (size !== undefined) return <OldMusician {...{ instrument, pose, size, palette, label, playing }} />;
@@ -110,7 +125,7 @@ export default function Musician({ instrument, state, role, scale = 1, size, pal
   const hand = pose === "hand";
   const file = hand ? "needs-you" : pose === "grey" ? "stopped" : pose === "rest" ? "resting" : `playing-${frame}`;
   return (
-    <span className={`musician sprite${pose === "grey" ? " stopped" : ""}${playing ? " playing" : ""}`} role="img" aria-label={label}
+    <span ref={setEl} className={`musician sprite${pose === "grey" ? " stopped" : ""}${playing ? " playing" : ""}`} role="img" aria-label={label}
       style={{ width: SPRITE_W * scale, height: SPRITE_H * scale }}>
       <img src={sprite(name, file)} alt="" draggable={false} width={(hand ? HAND.w : SPRITE_W) * scale} height={(hand ? HAND.h : SPRITE_H) * scale}
         style={hand ? { left: -HAND.x * scale, top: -HAND.y * scale } : undefined} />
