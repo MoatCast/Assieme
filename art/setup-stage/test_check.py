@@ -1,4 +1,4 @@
-"""Tests for check.py and clean.py. Run: python3 -I art/setup-stage/test_check.py"""
+"""Tests for check.py and clean.py. Run: python3 art/setup-stage/test_check.py"""
 import json
 import os
 import sys
@@ -149,6 +149,48 @@ def test_manifest_covers_every_stage_moment_and_passes_the_check():
         assert check.check_manifest(f.name) == [], check.check_manifest(f.name)
     finally:
         os.remove(f.name)
+
+
+def _variants():
+    import manifest
+    m = manifest.build()
+    return m, [(f, n, v) for f, mo in m["moments"].items() for n, v in mo["variants"].items()]
+
+
+def test_manifest_conductor_layers_trim_their_own_podium():
+    _, vs = _variants()
+    cond = [l for _, _, v in vs for l in v["layers"] if l.get("who") == "conductor"]
+    assert cond and all(l.get("trim_bottom") == 2 for l in cond)
+
+
+def test_manifest_layers_are_in_draw_order():
+    m, _ = _variants()
+    six = [l.get("prop") or l.get("who") for l in m["moments"]["6"]["variants"]["default"]["layers"]]
+    assert six.index("chair") > six.index("codex"), six          # chairs stand in front of the players
+    two = [l.get("prop") or l.get("who") for l in m["moments"]["2"]["variants"]["default"]["layers"]]
+    assert two.index("mark") < two.index("claude-code"), two     # tape under the feet
+    four = [l.get("prop") or l.get("who") for l in m["moments"]["4"]["variants"]["default"]["layers"]]
+    assert four[-1] == "conductor" and four.index("podium") < four.index("conductor"), four
+
+
+def test_manifest_once_motions_end_on_their_hold():
+    _, vs = _variants()
+    once = [l for _, _, v in vs for l in v["layers"] if l.get("kind") == "once"]
+    assert once and all(l["frames"][-1] == l["hold"] for l in once), [l["hold"] for l in once if l["frames"][-1] != l["hold"]]
+
+
+def test_manifest_light_states_exist():
+    _, vs = _variants()
+    lights = json.load(open(os.path.join(HERE, "backdrop", "lights.json")))
+    bad = [(f, n, s["state"]) for f, n, v in vs for s in v["lights"] if "state" in s and s["state"] not in lights]
+    assert not bad, bad
+
+
+def test_backdrops_and_podium_in_palette():
+    import glob
+    errs = [(p, check.check_frame(p, check.BACKDROP_PAL, size=None)) for p in glob.glob(os.path.join(HERE, "backdrop", "*.png"))]
+    errs.append(("podium", check.check_frame(os.path.join(HERE, "props", "podium.png"), PAL, size=None)))
+    assert not [e for e in errs if e[1]], [(os.path.basename(p), e[:3]) for p, e in errs if e]
 
 
 def test_order():

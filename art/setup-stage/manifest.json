@@ -116,7 +116,6 @@
      "backdrop": "backstage",
      "lights": [
       {
-       "state": "work-light",
        "dim": 1.0
       }
      ],
@@ -127,7 +126,8 @@
         "props/board-lit.png"
        ],
        "x": 422,
-       "y": 318
+       "y": 318,
+       "z": 0
       },
       {
        "who": "stagehand",
@@ -154,7 +154,8 @@
         "final/stagehand/throw-switches-15.png"
        ],
        "x": 362,
-       "y": 318
+       "y": 318,
+       "z": 1
       }
      ]
     },
@@ -162,7 +163,6 @@
      "backdrop": "backstage",
      "lights": [
       {
-       "state": "work-light",
        "dim": 1.0
       }
      ],
@@ -173,7 +173,8 @@
         "props/board-lit.png"
        ],
        "x": 422,
-       "y": 318
+       "y": 318,
+       "z": 0
       },
       {
        "who": "stagehand",
@@ -200,7 +201,8 @@
         "final/stagehand/check-watch-15.png"
        ],
        "x": 362,
-       "y": 318
+       "y": 318,
+       "z": 1
       }
      ]
     }
@@ -212,7 +214,6 @@
      "backdrop": "backstage",
      "lights": [
       {
-       "state": "work-light",
        "dim": 0.7
       }
      ],
@@ -223,7 +224,8 @@
         "props/board-dark.png"
        ],
        "x": 422,
-       "y": 318
+       "y": 318,
+       "z": 0
       },
       {
        "who": "stagehand",
@@ -236,7 +238,8 @@
         "final/stagehand/idle-1.png"
        ],
        "x": 358,
-       "y": 318
+       "y": 318,
+       "z": 1
       }
      ]
     },
@@ -244,7 +247,6 @@
      "backdrop": "backstage",
      "lights": [
       {
-       "state": "work-light",
        "dim": 0.7
       }
      ],
@@ -255,7 +257,8 @@
         "props/board-dark.png"
        ],
        "x": 422,
-       "y": 318
+       "y": 318,
+       "z": 0
       },
       {
        "who": "stagehand",
@@ -266,12 +269,11 @@
        "frames": [
         "final/stagehand/shrug-0.png",
         "final/stagehand/shrug-1.png",
-        "final/stagehand/shrug-2.png",
-        "final/stagehand/shrug-3.png",
-        "final/stagehand/shrug-4.png"
+        "final/stagehand/shrug-2.png"
        ],
        "x": 358,
-       "y": 318
+       "y": 318,
+       "z": 1
       }
      ]
     }
@@ -283,7 +285,6 @@
      "backdrop": "backstage",
      "lights": [
       {
-       "state": "work-light",
        "dim": 1.0
       }
      ],
@@ -294,7 +295,8 @@
         "props/stage-door.png"
        ],
        "x": 318,
-       "y": 288
+       "y": 288,
+       "z": 0
       },
       {
        "prop": "crate",
@@ -302,7 +304,8 @@
         "props/crate.png"
        ],
        "x": 436,
-       "y": 320
+       "y": 320,
+       "z": 1
       },
       {
        "prop": "crate",
@@ -310,7 +313,8 @@
         "props/crate.png"
        ],
        "x": 436,
-       "y": 272
+       "y": 272,
+       "z": 2
       },
       {
        "who": "stagehand",
@@ -329,7 +333,8 @@
         "final/stagehand/lift-crate-7.png"
        ],
        "x": 376,
-       "y": 318
+       "y": 318,
+       "z": 3
       }
      ]
     }
@@ -346,15 +351,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "prop": "mark",
        "frames": [
         "props/mark.png"
@@ -363,7 +359,8 @@
        "y": 345,
        "dim": 0.55,
        "sprite_scale": 1,
-       "flat": true
+       "flat": true,
+       "z": 0
       },
       {
        "prop": "mark",
@@ -374,7 +371,18 @@
        "y": 345,
        "dim": 0.55,
        "sprite_scale": 1,
-       "flat": true
+       "flat": true,
+       "z": 1
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "claude-code",
@@ -384,7 +392,8 @@
         "final/claude-code/stand-case.png"
        ],
        "x": 384,
-       "y": 344
+       "y": 344,
+       "z": 3
       },
       {
        "who": "codex",
@@ -398,7 +407,8 @@
        ],
        "x": 446,
        "y": 344,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 4
       }
      ]
     }
@@ -415,15 +425,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "who": "gemini-cli",
        "motion": "wait",
        "kind": "loop",
@@ -435,7 +436,8 @@
        ],
        "x": 356,
        "y": 312,
-       "dim": 0.6
+       "dim": 0.6,
+       "z": 0
       },
       {
        "who": "opencode",
@@ -449,7 +451,8 @@
        ],
        "x": 388,
        "y": 312,
-       "dim": 0.6
+       "dim": 0.6,
+       "z": 1
       },
       {
        "who": "cursor",
@@ -463,7 +466,18 @@
        ],
        "x": 420,
        "y": 312,
-       "dim": 0.6
+       "dim": 0.6,
+       "z": 2
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 3
       },
       {
        "who": "claude-code",
@@ -479,7 +493,8 @@
         "final/claude-code/step-forward-4.png"
        ],
        "x": 456,
-       "y": 344
+       "y": 344,
+       "z": 4
       }
      ]
     }
@@ -496,15 +511,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "prop": "mark",
        "frames": [
         "props/mark.png"
@@ -513,7 +519,8 @@
        "y": 313,
        "dim": 0.55,
        "sprite_scale": 1,
-       "flat": true
+       "flat": true,
+       "z": 0
       },
       {
        "who": "codex",
@@ -527,7 +534,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 1
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "claude-code",
@@ -546,7 +564,8 @@
         "final/claude-code/tune-7.png"
        ],
        "x": 384,
-       "y": 344
+       "y": 344,
+       "z": 3
       }
      ]
     },
@@ -559,15 +578,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "prop": "mark",
        "frames": [
         "props/mark.png"
@@ -576,7 +586,8 @@
        "y": 313,
        "dim": 0.55,
        "sprite_scale": 1,
-       "flat": true
+       "flat": true,
+       "z": 0
       },
       {
        "who": "codex",
@@ -590,7 +601,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 1
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "claude-code",
@@ -610,7 +632,8 @@
         "final/claude-code/open-case-8.png"
        ],
        "x": 380,
-       "y": 344
+       "y": 344,
+       "z": 3
       }
      ]
     },
@@ -623,15 +646,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -643,7 +657,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "claude-code",
@@ -656,14 +681,11 @@
         "final/claude-code/close-case-1.png",
         "final/claude-code/close-case-2.png",
         "final/claude-code/close-case-3.png",
-        "final/claude-code/close-case-4.png",
-        "final/claude-code/close-case-5.png",
-        "final/claude-code/close-case-6.png",
-        "final/claude-code/close-case-7.png",
-        "final/claude-code/close-case-8.png"
+        "final/claude-code/close-case-4.png"
        ],
        "x": 384,
-       "y": 344
+       "y": 344,
+       "z": 2
       }
      ]
     },
@@ -676,15 +698,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -696,7 +709,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "claude-code",
@@ -723,7 +747,8 @@
         "final/claude-code/check-watch-15.png"
        ],
        "x": 384,
-       "y": 344
+       "y": 344,
+       "z": 2
       }
      ]
     },
@@ -736,15 +761,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -756,7 +772,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "claude-code",
@@ -769,7 +796,8 @@
         "final/claude-code/turn-away-1.png"
        ],
        "x": 378,
-       "y": 344
+       "y": 344,
+       "z": 2
       }
      ]
     }
@@ -786,15 +814,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -806,7 +825,18 @@
        ],
        "x": 452,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "claude-code",
@@ -816,7 +846,8 @@
         "final/claude-code/sit-case.png"
        ],
        "x": 384,
-       "y": 344
+       "y": 344,
+       "z": 2
       }
      ]
     }
@@ -833,23 +864,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 432,
-       "y": 314
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -861,7 +875,27 @@
        ],
        "x": 462,
        "y": 312,
-       "dim": 0.8
+       "dim": 0.8,
+       "z": 0
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 432,
+       "y": 314,
+       "z": 1
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "stagehand",
@@ -880,7 +914,8 @@
         "final/stagehand/carry-chairs-7.png"
        ],
        "x": 372,
-       "y": 344
+       "y": 344,
+       "z": 3
       }
      ]
     }
@@ -903,7 +938,8 @@
        ],
        "x": 524,
        "y": 328,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "conductor",
@@ -922,8 +958,10 @@
         "final/conductor/open-score-7.png",
         "final/conductor/open-score-8.png"
        ],
+       "trim_bottom": 2,
        "x": 522,
-       "y": 304
+       "y": 304,
+       "z": 1
       }
      ]
     }
@@ -946,7 +984,8 @@
        ],
        "x": 524,
        "y": 328,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "prop": "score-stack",
@@ -954,7 +993,8 @@
         "props/score-stack.png"
        ],
        "x": 470,
-       "y": 344
+       "y": 344,
+       "z": 1
       },
       {
        "who": "conductor",
@@ -967,14 +1007,12 @@
         "final/conductor/pick-score-1.png",
         "final/conductor/pick-score-2.png",
         "final/conductor/pick-score-3.png",
-        "final/conductor/pick-score-4.png",
-        "final/conductor/pick-score-5.png",
-        "final/conductor/pick-score-6.png",
-        "final/conductor/pick-score-7.png",
-        "final/conductor/pick-score-8.png"
+        "final/conductor/pick-score-4.png"
        ],
+       "trim_bottom": 2,
        "x": 522,
-       "y": 304
+       "y": 304,
+       "z": 2
       }
      ]
     }
@@ -999,7 +1037,8 @@
        ],
        "x": 104,
        "y": 118,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "band",
@@ -1010,7 +1049,8 @@
        ],
        "x": 132,
        "y": 136,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "conductor",
@@ -1019,18 +1059,13 @@
        "fps": 8,
        "hold": "final/conductor/downbeat-0.png",
        "frames": [
-        "final/conductor/downbeat-0.png",
-        "final/conductor/downbeat-1.png",
-        "final/conductor/downbeat-2.png",
-        "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png",
-        "final/conductor/downbeat-5.png",
-        "final/conductor/downbeat-6.png",
-        "final/conductor/downbeat-7.png"
+        "final/conductor/downbeat-0.png"
        ],
+       "trim_bottom": 2,
        "x": 178,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 2
       }
      ]
     },
@@ -1051,7 +1086,8 @@
        ],
        "x": 104,
        "y": 118,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "band",
@@ -1063,7 +1099,8 @@
        "x": 132,
        "y": 136,
        "dim": 0.35,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "conductor",
@@ -1072,23 +1109,19 @@
        "fps": 8,
        "hold": "final/conductor/downbeat-0.png",
        "frames": [
-        "final/conductor/downbeat-0.png",
-        "final/conductor/downbeat-1.png",
-        "final/conductor/downbeat-2.png",
-        "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png",
-        "final/conductor/downbeat-5.png",
-        "final/conductor/downbeat-6.png",
-        "final/conductor/downbeat-7.png"
+        "final/conductor/downbeat-0.png"
        ],
+       "trim_bottom": 2,
        "x": 178,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "seat": "reviewer",
        "light": "blink",
-       "ms": 400
+       "ms": 400,
+       "z": 3
       }
      ]
     }
@@ -1113,16 +1146,8 @@
        ],
        "x": 104,
        "y": 118,
-       "sprite_scale": 1
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 132,
-       "y": 138,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "prop": "folder",
@@ -1131,7 +1156,18 @@
        ],
        "x": 132,
        "y": 126,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 132,
+       "y": 138,
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "conductor",
@@ -1140,18 +1176,13 @@
        "fps": 8,
        "hold": "final/conductor/downbeat-0.png",
        "frames": [
-        "final/conductor/downbeat-0.png",
-        "final/conductor/downbeat-1.png",
-        "final/conductor/downbeat-2.png",
-        "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png",
-        "final/conductor/downbeat-5.png",
-        "final/conductor/downbeat-6.png",
-        "final/conductor/downbeat-7.png"
+        "final/conductor/downbeat-0.png"
        ],
+       "trim_bottom": 2,
        "x": 178,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     }
@@ -1176,7 +1207,8 @@
        ],
        "x": 92,
        "y": 118,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "band",
@@ -1187,7 +1219,8 @@
        ],
        "x": 118,
        "y": 136,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "stagehand",
@@ -1201,7 +1234,8 @@
        ],
        "x": 150,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 2
       },
       {
        "who": "conductor",
@@ -1210,18 +1244,13 @@
        "fps": 8,
        "hold": "final/conductor/downbeat-0.png",
        "frames": [
-        "final/conductor/downbeat-0.png",
-        "final/conductor/downbeat-1.png",
-        "final/conductor/downbeat-2.png",
-        "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png",
-        "final/conductor/downbeat-5.png",
-        "final/conductor/downbeat-6.png",
-        "final/conductor/downbeat-7.png"
+        "final/conductor/downbeat-0.png"
        ],
+       "trim_bottom": 2,
        "x": 178,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     }
@@ -1244,7 +1273,8 @@
        ],
        "x": 524,
        "y": 328,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "conductor",
@@ -1257,21 +1287,12 @@
         "final/conductor/turn-page-1.png",
         "final/conductor/turn-page-2.png",
         "final/conductor/turn-page-3.png",
-        "final/conductor/turn-page-4.png",
-        "final/conductor/turn-page-5.png",
-        "final/conductor/turn-page-6.png",
-        "final/conductor/turn-page-7.png",
-        "final/conductor/turn-page-8.png",
-        "final/conductor/turn-page-9.png",
-        "final/conductor/turn-page-10.png",
-        "final/conductor/turn-page-11.png",
-        "final/conductor/turn-page-12.png",
-        "final/conductor/turn-page-13.png",
-        "final/conductor/turn-page-14.png",
-        "final/conductor/turn-page-15.png"
+        "final/conductor/turn-page-4.png"
        ],
+       "trim_bottom": 2,
        "x": 522,
-       "y": 304
+       "y": 304,
+       "z": 1
       }
      ]
     }
@@ -1288,31 +1309,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 404,
-       "y": 346
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 458,
-       "y": 346
-      },
-      {
        "who": "claude-code",
        "motion": "wait",
        "kind": "loop",
@@ -1323,7 +1319,8 @@
         "final/claude-code/wait-1.png"
        ],
        "x": 392,
-       "y": 312
+       "y": 312,
+       "z": 0
       },
       {
        "who": "codex",
@@ -1336,7 +1333,36 @@
         "final/codex/wait-1.png"
        ],
        "x": 446,
-       "y": 312
+       "y": 312,
+       "z": 1
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 2
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 404,
+       "y": 346,
+       "z": 3
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 458,
+       "y": 346,
+       "z": 4
       }
      ]
     }
@@ -1353,31 +1379,6 @@
      ],
      "layers": [
       {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
-       ],
-       "x": 524,
-       "y": 328,
-       "sprite_scale": 1
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 428,
-       "y": 346
-      },
-      {
-       "prop": "chair",
-       "frames": [
-        "props/chair.png"
-       ],
-       "x": 478,
-       "y": 346
-      },
-      {
        "who": "codex",
        "motion": "wait",
        "kind": "loop",
@@ -1389,7 +1390,18 @@
        ],
        "x": 350,
        "y": 312,
-       "dim": 0.7
+       "dim": 0.7,
+       "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "claude-code",
@@ -1403,7 +1415,26 @@
        ],
        "x": 372,
        "y": 344,
-       "dim": 0.7
+       "dim": 0.7,
+       "z": 2
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 428,
+       "y": 346,
+       "z": 3
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 478,
+       "y": 346,
+       "z": 4
       }
      ]
     }
@@ -1420,29 +1451,23 @@
      ],
      "layers": [
       {
+       "prop": "dust-sheet",
+       "frames": [
+        "props/dust-sheet.png"
+       ],
+       "x": 420,
+       "y": 314,
+       "z": 0
+      },
+      {
        "prop": "podium",
        "frames": [
         "props/podium.png"
        ],
        "x": 524,
        "y": 328,
-       "sprite_scale": 1
-      },
-      {
-       "prop": "dust-sheet",
-       "frames": [
-        "props/dust-sheet.png"
-       ],
-       "x": 420,
-       "y": 314
-      },
-      {
-       "prop": "dust-sheet",
-       "frames": [
-        "props/dust-sheet.png"
-       ],
-       "x": 452,
-       "y": 346
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "stagehand",
@@ -1454,15 +1479,20 @@
         "final/stagehand/uncover-0.png",
         "final/stagehand/uncover-1.png",
         "final/stagehand/uncover-2.png",
-        "final/stagehand/uncover-3.png",
-        "final/stagehand/uncover-4.png",
-        "final/stagehand/uncover-5.png",
-        "final/stagehand/uncover-6.png",
-        "final/stagehand/uncover-7.png",
-        "final/stagehand/uncover-8.png"
+        "final/stagehand/uncover-3.png"
        ],
        "x": 374,
-       "y": 344
+       "y": 344,
+       "z": 2
+      },
+      {
+       "prop": "dust-sheet",
+       "frames": [
+        "props/dust-sheet.png"
+       ],
+       "x": 452,
+       "y": 346,
+       "z": 3
       }
      ]
     }
@@ -1496,7 +1526,8 @@
        ],
        "x": 50,
        "y": 136,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "prop": "chair-folded",
@@ -1505,7 +1536,8 @@
        ],
        "x": 78,
        "y": 138,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
       }
      ]
     }
@@ -1530,7 +1562,8 @@
        ],
        "x": 104,
        "y": 118,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 0
       },
       {
        "who": "band",
@@ -1541,7 +1574,8 @@
        ],
        "x": 132,
        "y": 136,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "conductor",
@@ -1554,14 +1588,13 @@
         "final/conductor/downbeat-1.png",
         "final/conductor/downbeat-2.png",
         "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png",
-        "final/conductor/downbeat-5.png",
-        "final/conductor/downbeat-6.png",
-        "final/conductor/downbeat-7.png"
+        "final/conductor/downbeat-4.png"
        ],
+       "trim_bottom": 2,
        "x": 178,
        "y": 143,
-       "sprite_scale": 1
+       "sprite_scale": 1,
+       "z": 2
       }
      ]
     }

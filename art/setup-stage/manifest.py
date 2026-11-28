@@ -5,7 +5,11 @@ python3 art/setup-stage/manifest.py   -> manifest.json (paths relative to art/se
 Built from the same scene tables the stills are rendered from, so the positions cannot drift:
 service.SCENES (backstage, full window), service.STAGE (stage, full window) and, for the Team and start
 moments that have no stage in Paper yet, still.SCENES on the old 206 x 167 stage crop.
-A layer's x and y are its feet (bottom centre) in its backdrop's 1x art px.
+A layer's x and y are its feet (bottom centre) in its backdrop's 1x art px. Layers are listed in draw order
+(back to front, also given as z). "hold" is the frame the moment rests on: a "once" motion plays its frames and
+stays on the last one, which is the hold; with reduced motion, show the hold alone. "trim_bottom": clear that many
+rows at the bottom of each frame before drawing (the conductor's frames carry a small podium of their own).
+"flat": a floor mark, drawn at half its height after cropping to its pixels, under everyone.
 """
 import glob
 import json
@@ -63,12 +67,17 @@ def layer(who, name, x, y, dim=None, sprite_scale=None):
         m = re.fullmatch(r"(.+)-(\d+)", name)
         if m:
             motion = m.group(1)
-            out = {"who": who, "motion": motion, "kind": KIND[motion], "fps": FPS,
-                   "hold": rel(os.path.join(HERE, "final", who, f"{name}.png")), "frames": frames_of(who, motion)}
+            hold = rel(os.path.join(HERE, "final", who, f"{name}.png"))
+            frames = frames_of(who, motion)
+            if KIND[motion] == "once":  # play up to the frame the moment rests on
+                frames = frames[:frames.index(hold) + 1]
+            out = {"who": who, "motion": motion, "kind": KIND[motion], "fps": FPS, "hold": hold, "frames": frames}
         else:
             out = {"who": who, "pose": name, "kind": "pose", "frames": [rel(os.path.join(HERE, "final", who, f"{name}.png"))]}
         if flip:
             out["flip"] = True
+    if who == "conductor":
+        out["trim_bottom"] = 2
     out.update(x=x, y=y)
     if dim is not None:
         out["dim"] = dim
@@ -88,21 +97,24 @@ def variant(scene):
             else:
                 who, name = rest.split("/")
                 ls.append(layer(who, name.removesuffix(".png"), x, y))
-        return {"backdrop": "backstage", "lights": [{"state": "work-light", "dim": dim}], "layers": ls}
+        return {"backdrop": "backstage", "lights": [{"dim": dim}], "layers": z(ls)}  # drawn in list order
     if scene in service.STAGE:
         lights, layers = service.STAGE[scene]
-        ls = [layer("prop", "podium", *service.PODIUM_AT, sprite_scale=1)]
-        for l in layers:
-            if l[1] == "mark":  # flat tape on the floor, at the backdrop's own scale
-                ls.append(dict(layer("prop", "mark", l[2], l[3], dim=0.55, sprite_scale=1), flat=True))
-            else:
-                ls.append(layer(*l))
-        return {"backdrop": "stage", "lights": [{"state": lights}], "layers": ls}
+        marks = [dict(layer("prop", "mark", l[2], l[3], dim=0.55, sprite_scale=1), flat=True)
+                 for l in layers if l[1] == "mark"]  # flat tape on the floor, under everyone
+        rest = [l for l in layers if l[1] != "mark"] + [("prop", "podium", *service.PODIUM_AT)]
+        rest = sorted(rest, key=lambda l: (l[0] == "conductor", l[3]))  # as service.compose_stage draws them
+        ls = marks + [layer(*l[:4], sprite_scale=1) if l[1] == "podium" else layer(*l) for l in rest]
+        return {"backdrop": "stage", "lights": [{"state": lights}], "layers": z(ls)}
     backdrop, lights, layers = still.SCENES[scene]
-    ls = [layer(*l, sprite_scale=1) for l in layers]
+    ls = [layer(*l, sprite_scale=1) for l in sorted(layers, key=lambda l: l[3])]  # as still.compose draws them
     if scene == "5-blink":  # the changed seat's light blinks
         ls.append({"seat": "reviewer", "light": "blink", "ms": 400})
-    return {"backdrop": "stage-crop", "lights": [{"state": lights}], "layers": ls}
+    return {"backdrop": "stage-crop", "lights": [{"state": lights}], "layers": z(ls)}
+
+
+def z(layers):
+    return [dict(l, z=i) for i, l in enumerate(layers)]
 
 
 def seats():

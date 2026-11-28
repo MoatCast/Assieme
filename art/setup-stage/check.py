@@ -2,6 +2,7 @@
 
 python3 art/setup-stage/check.py <png>...            frames, 40 x 52 each
 python3 art/setup-stage/check.py --props <png>...    props and backdrops, any size
+python3 art/setup-stage/check.py --backdrop <png>... backdrops, any size, ground and curtain colours allowed
 python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames
 python3 art/setup-stage/check.py --manifest <json>
 Exits 1 and lists every failure.
@@ -16,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 HEX = [l.strip() for l in open(os.path.join(REPO, "art/palette/assieme.hex")) if l.strip()]
 PAL = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in HEX]
+# Backdrops may also use the window ground (--color-ground, which they fade into) and the stage curtain's reds.
+BACKDROP_PAL = PAL + [(0x17, 0x13, 0x0F), (0x4A, 0x15, 0x19), (0x6B, 0x1F, 0x24), (0x8E, 0x2A, 0x30)]
 
 
 def check_frame(path, pal, size=(40, 52)):
@@ -63,12 +66,14 @@ if __name__ == "__main__":
     if args[:1] == ["--manifest"]:
         errs = check_manifest(args[1])
     else:
-        size = (40, 52)
-        if args[:1] == ["--props"]:
+        size, pal = (40, 52), PAL
+        if args[:1] == ["--backdrop"]:
+            size, pal, args = None, BACKDROP_PAL, args[1:]
+        elif args[:1] == ["--props"]:
             size, args = None, args[1:]
         elif args[:1] == ["--size"]:
             size, args = tuple(int(v) for v in args[1].split("x")), args[2:]
         for p in args:
-            errs += [f"{p}: {e}" for e in check_frame(p, PAL, size=size)]
+            errs += [f"{p}: {e}" for e in check_frame(p, pal, size=size)]
     print("\n".join(errs) or "ok")
     sys.exit(1 if errs else 0)
