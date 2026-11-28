@@ -35,7 +35,7 @@ test("pick a host, test, Assieme installs itself there with progress, then start
   const steps = (state: string) => (["runtime", "assieme", "brain"] as const).map((id, i) => ({ id, state: i === 0 ? "done" : i === 1 ? state : "waiting" }));
   const job = (done: boolean) => ({ job: { target: "gpu-box", machine: "gpu-box", done, error: null, steps: steps(done ? "done" : "doing") } });
   r.remoteSetup.mockResolvedValue(job(false));
-  r.remoteJob.mockResolvedValueOnce(job(false));
+  r.remoteJob.mockResolvedValue(job(false)); // every poll (pollMs 1) answers "still installing" until the test says otherwise, however many fit before the asserts
   r.remoteTest.mockResolvedValueOnce({ result: "not_set_up", target: "gpu-box" });
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
   await flush();
