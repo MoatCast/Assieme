@@ -6,35 +6,35 @@ version = 2
 
 [[group]]
 id = "messages"
-title = "Fewer, cheaper messages"
-summary = "Short notes, long briefs saved as files, a fresh start between tasks."
-detail = "Every message an agent receives wakes it and re-reads its whole memory. These keep that rare and small."
+title = "Fewer, smaller messages"
+summary = "Short notes, long instructions saved as files, a fresh start between tasks."
+detail = "Every message an agent receives makes it re-read its whole memory. These keep that rare and small."
 
 [[group.rule]]
 id = "brief-file"
-title = "Long briefs go in a file"
-detail = "The message just says “Read the brief and do it”. Also avoids rules that block words inside a message."
-note = "Learned from a real team: long briefs sent as text were resent in full every time."
+title = "Long instructions go in a file"
+detail = "The message says only “Read the instructions and do it”. Also avoids rules that block words inside a message."
+note = "Long instructions sent as text were resent in full every time."
 text = "Put anything longer than a few lines in a file and send a short note that says \"Read <file> and do it\"."
 
 [[group.rule]]
 id = "fresh-start"
 title = "Fresh start between tasks"
-detail = "A builder is restarted once it’s idle, so the next task doesn’t carry the last one’s memory."
+detail = "A builder’s instructions ask it to start fresh once it’s idle, so the next task doesn’t carry the last one’s memory."
 note = "Only between tasks, never mid-work."
 text = "Treat each task as a fresh start: never rely on an earlier conversation; every brief you write must stand on its own."
 
 [[group.rule]]
 id = "report-line"
-title = "Every brief ends with a report line"
-detail = "“When done or stuck, tell planner your commit or the blocker.” A finished turn wakes nobody, so this does."
+title = "Every agent’s instructions end with a report line"
+detail = "“When done or stuck, tell your lead your changes or the blocker.” The lead is the agent it reports to, or you. Finishing work does not notify any other agent, so this line does."
 note = "Becomes automatic once agents report through Assieme directly."
 text = "End every report with one line: done, blocked, or needs a decision."
 
 [[group]]
 id = "safety"
 title = "Safe by default"
-summary = "One command at a time, no pushes or downloads, rules that match the program run."
+summary = "Runs one command at a time, never pushes or downloads, and blocks programs by name, not by wording."
 detail = "An agent does only what its rules allow, and a refusal is reported, never worked around."
 
 [[group.rule]]
@@ -60,7 +60,7 @@ text = "A rule about a program is about running it, not mentioning it: you may d
 [[group]]
 id = "reviews"
 title = "Careful reviews"
-summary = "Fresh read-only reviewers, a fixed handoff, tests never weakened to pass."
+summary = "Fresh read-only reviewers, a set way to hand work over, tests never weakened to pass."
 detail = "A review is worth it only when the reviewer is fresh, can’t change the code, and the bar never moves."
 
 [[group.rule]]
@@ -84,7 +84,7 @@ text = "Hand off with: the commit, the commands run with their results, the test
 [[group]]
 id = "stopping"
 title = "Know when to stop"
-summary = "Two fix attempts, clear stop rules, a notification when work stops."
+summary = "Two tries at a fix, then it stops and tells you."
 detail = "An agent that keeps trying burns time and money. These make it stop and tell you."
 
 [[group.rule]]
@@ -107,8 +107,8 @@ text = "Begin every stop report with the word \"Stopped:\" and the reason, so yo
 
 [[group]]
 id = "machine"
-title = "Easy on your Mac"
-summary = "Leave 2 cores free, offline installs, only the relevant tests until the end."
+title = "Light on your Mac"
+summary = "Leaves 2 cores free, installs only what is already downloaded and runs only the relevant tests until the end."
 detail = "Agents share your Mac with you. These keep it usable while they work."
 
 [[group.rule]]
@@ -128,11 +128,11 @@ title = "No agent pushes; you merge"
 detail = "Builders save versions on their own copy, and reviewers only read. You decide what gets merged."
 
 [[basic]]
-title = "Each agent works on its own copy"
+title = "Each agent works in its own copy"
 detail = "Builders work on their own branch; the planner and reviewers only read, so no two agents edit the same files."
 
 [[basic]]
-title = "Agents tell the planner when they stop or get stuck"
+title = "Agents tell their lead when they stop or get stuck"
 detail = "When an agent stops, is blocked or hits an error, the planner hears about it."
 
 [[basic]]
@@ -140,7 +140,7 @@ title = "No message until an agent has finished starting"
 detail = "An agent gets its brief only after it reports its first status, so nothing is lost while it starts."
 
 [[basic]]
-title = "Waiting agents wake on a change, not on a timer"
+title = "Waiting agents react to a change, not to a timer"
 detail = "Assieme checks every 5 minutes and tells the agent whether the change came, the wait ran out, or it failed."
 
 [[basic]]
@@ -148,11 +148,11 @@ title = "Read an agent’s latest output before acting"
 detail = "On every wake its state and recent output come first; a brief is never resent unread."
 
 [[basic]]
-title = "Shared resources queue themselves"
+title = "Assieme asks agents to take turns with heavy jobs"
 detail = "One heavy test run at a time, behind a lock the test command waits on."
 
 [[basic]]
-title = "A lost terminal never comes back without its rules"
+title = "A lost terminal comes back as a plain terminal, never as an agent without its instructions"
 detail = "It comes back as a shell, never as an agent without its brief."
 
 [[basic]]

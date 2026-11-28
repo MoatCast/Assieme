@@ -1,5 +1,6 @@
 import type { BiggerPreset, PracticeGroup, Practices, RoleDraft } from "./bridge";
 import useModal from "./useModal";
+import { Toggle as Switch } from "./ui";
 import "./Settings.css";
 import "./Practices.css";
 
@@ -20,15 +21,11 @@ export function agentCount(roles: RoleDraft[], v: Choice) {
   return roles.length + critics + (v.steward === true && !names.has("steward") ? 1 : 0);
 }
 
-function Toggle({ label, on, disabled, onChange }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return <input type="checkbox" role="switch" className="pswitch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
-}
-
 /** The chevron that opens a group's rules. */
 export function Chevron({ title, onClick }: { title: string; onClick: () => void }) {
   return (
     <button type="button" className="pchevron" aria-label={`${title}: each rule`} onClick={onClick}>
-      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3l4 4-4 4" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3l4 4-4 4" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>
   );
 }
@@ -44,7 +41,7 @@ export function GroupSheet({ group, value, onChange, onClose }: { group: Practic
           <span className="pkicker">Team rules</span>
           <div className="pcard-title">
             <h2>{group.title}</h2>
-            <Toggle label={group.title} on={groupOn} onChange={(on) => onChange(group.id, on)} />
+            <Switch label={group.title} checked={groupOn} onChange={(on) => onChange(group.id, on)} />
           </div>
           <p>{group.detail}</p>
         </div>
@@ -56,7 +53,7 @@ export function GroupSheet({ group, value, onChange, onClose }: { group: Practic
                 <span>{r.detail}</span>
                 {r.note && <small>{r.note}</small>}
               </div>
-              <Toggle label={r.title} on={groupOn && value[r.id] !== false} disabled={!groupOn} onChange={(on) => onChange(r.id, on)} />
+              <Switch label={r.title} checked={groupOn && value[r.id] !== false} disabled={!groupOn} onChange={(on) => onChange(r.id, on)} />
             </div>
           ))}
         </div>
@@ -87,7 +84,7 @@ export function AlwaysOnSheet({ basics, onClose }: { basics: Practices["basics"]
 }
 
 export function Shield() {
-  return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.5 2v4c0 3.5-2.4 6-5.5 7-3.1-1-5.5-3.5-5.5-7v-4z" fill="none" stroke="var(--quiet-working)" strokeWidth="1.6" /></svg>;
+  return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.5 2v4c0 3.5-2.4 6-5.5 7-3.1-1-5.5-3.5-5.5-7v-4z" fill="none" stroke="var(--color-working)" strokeWidth="1.6" /></svg>;
 }
 
 /** Steward agent and Research pairs. Paper "v2 — New team: recommended setup" and "v2 — Settings: team practices, bigger teams". */
@@ -102,7 +99,7 @@ export function BiggerTeams({ bigger, value, note, onChange }: { bigger: BiggerP
               <b>{b.title}</b>
               <small>{b.summary}</small>
             </span>
-            <Toggle label={b.title} on={value[b.id] === true} onChange={(on) => onChange(b.id, on)} />
+            <Switch label={b.title} checked={value[b.id] === true} onChange={(on) => onChange(b.id, on)} />
           </label>
         ))}
       </div>

@@ -1,35 +1,41 @@
 import { useEffect, useState } from "react";
 import {
-  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, listTeams, quietPairs, quietSet, serviceInstall, serviceRunning, setSetting, stopTeam, teamPresets,
-  type AssistantApp, type Assistants, type CliStatus, type Practices, type QuietPair, type Settings as Values, type TeamDraft, type TeamListing,
+  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, isNotAvailableYet, keepAwake, listTeams, quietPairs, quietSet, readyCheck,
+  serviceInstall, serviceRunning, setSetting, setTeamDefaults, stopTeam, teamPresets,
+  type AgentKind, type AssistantApp, type Assistants, type CliStatus, type FixMode, type Level, type Practices, type QuietPair, type ReadyRow, type Settings as Values,
+  type TeamDefaults, type TeamDraft, type TeamListing,
 } from "./bridge";
+import { guessSeat } from "./band";
 import ChangeGroups from "./ChangeGroups";
 import ImproveTeam from "./ImproveTeam";
+import Musician from "./Musician";
 import PhoneGuide from "./PhoneGuide";
-import { AlwaysOnSheet, BiggerTeams, Chevron, GroupSheet, Shield, ruleCount } from "./Practices";
+import { ruleCount } from "./Practices";
 import Schedules from "./Schedules";
 import "./Settings.css";
-import { type MusicianMode, setMusicianMode, useMusicianMode } from "./musicianMode";
+import { CheckRow, Key, MenuButton, MenuItem, Segmented, Sheet, Toggle } from "./ui";
 
 const SECTIONS = [
-  ["general", "General"], ["fixes", "Fixes"], ["practices", "Team practices"],
+  ["general", "General"], ["fixes", "Fixes"], ["practices", "Team rules"],
   ["notifications", "Notifications"], ["teams", "Teams"], ["schedules", "Scheduled runs"], ["privacy", "Privacy"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
 
 const FIXES = [
-  ["nudge", "Ask stuck agents to try another way", "When an agent repeats the same thing or goes quiet for {quiet_minutes} minutes."],
-  ["compact", "Free up memory between tasks", "When a team agent is idle and its memory is over {memory_full} full."],
-  ["tell", "Explain blocked commands", "When an agent keeps retrying something your rules don’t allow."],
-  ["quiet", "Hold routine notes until the receiver is free", "When an agent keeps waking another with notes that need no answer."],
+  ["nudge", "No progress", "Ask the agent to try another way when it repeats a command or makes no progress for {quiet_minutes} min."],
+  ["compact", "Memory full", "Free up an agent’s memory when it is idle and its memory is over {memory_full} full."],
+  ["tell", "Refused commands", "Explain why a command is blocked when an agent keeps retrying it."],
+  ["quiet", "Messages with no new work", "Hold routine messages until the other agent is free."],
 ] as const;
+const MODES: { mode: FixMode; label: string; says: string }[] = [
+  { mode: "auto", label: "Automatic", says: "Assieme fixes it and lists it in Activity" },
+  { mode: "ask", label: "Ask first", says: "Assieme asks you before it acts" },
+  { mode: "off", label: "Off", says: "Assieme does not act; it lists the problem in Activity" },
+];
 const plural = (n: number) => (n === 1 ? "1 agent" : `${n} agents`);
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function Switch({ label, on, disabled, onChange }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return <input type="checkbox" role="switch" className="switch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
-}
-
-function Row({ title, sub, children }: { title: string; sub?: React.ReactNode; children?: React.ReactNode }) {
+function Row({ title, sub, children }: { title: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="set-row">
       <div className="set-text"><b>{title}</b>{sub && <span>{sub}</span>}</div>
@@ -89,26 +95,25 @@ function YourAssistants() {
   return (
     <div className="assistants">
       <Row title="Your assistants" sub={sub}>
-        {outdated && <button type="button" className="btn-small primary" disabled={busy} onClick={update}>Update it</button>}
+        {outdated && <Key kind="primary" size="sm" disabled={busy} onClick={update}>Update it</Key>}
       </Row>
       {!outdated && apps.length > 0 && (
         <ul className="assistant-apps">
           {apps.map((a: AssistantApp) => (
             <li key={a.app}>
               <div className="assistant-app">
-                <span>{a.label} <span className="kind">{`· ${a.kind}`}</span></span>
+                <span>{a.label} <span className="kind">{a.kind}</span></span>
                 {a.problem && <span className="problem">{a.problem}</span>}
               </div>
               {!a.available ? <span className="absent">Not on this Mac</span>
                 : a.installed ? (
                   <>
-                    <span className="state good"><i />Installed</span>
+                    <span className="state good">✓ Installed</span>
                     <button type="button" className="link-small" disabled={busy} aria-label={`Remove Assieme from ${a.label}`}
                       onClick={() => run(() => assistantsRemove(a.app))}>Remove</button>
                   </>
                 ) : (
-                  <button type="button" className="btn-small primary" disabled={busy} aria-label={`Install Assieme in ${a.label}`}
-                    onClick={() => run(() => assistantsInstall(a.app))}>Install</button>
+                  <Key size="sm" disabled={busy} aria-label={`Install Assieme in ${a.label}`} onClick={() => run(() => assistantsInstall(a.app))}>Install</Key>
                 )}
             </li>
           ))}
@@ -116,31 +121,12 @@ function YourAssistants() {
       )}
       {!outdated && (
         <div className="assistant-phone">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <rect x="3.5" y="1" width="7" height="12" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-            <circle cx="7" cy="10.6" r="0.8" fill="currentColor" />
-          </svg>
           <span>Use your session from your phone, while this Mac is awake and online.</span>
           <button type="button" className="link-small strong" onClick={() => setGuide(true)}>How it works…</button>
         </div>
       )}
-      {error && <p className="set-error assistants-error">{error}</p>}
+      {error && <p className="set-error">{error}</p>}
       {guide && <PhoneGuide apps={apps} onClose={() => setGuide(false)} />}
-    </div>
-  );
-}
-
-const MODES: [MusicianMode, string][] = [["animated", "Animated"], ["still", "Still"], ["off", "Off"]];
-
-/** Step 31: Animated, Still or Off (Paper "v2 — Musicians: Settings, General"). Applies at once in every window. */
-function Musicians() {
-  const mode = useMusicianMode();
-  return (
-    <div className="two-way" role="group" aria-label="Musicians">
-      {MODES.map(([m, label]) => (
-        <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m}
-          onClick={() => setMusicianMode(m)}>{label}</button>
-      ))}
     </div>
   );
 }
@@ -163,14 +149,14 @@ function CommandLineTools() {
   useEffect(() => { void run(cliStatus); }, []);
   return (
     <>
-      <Row title="Command line tools" sub="Run assieme in Terminal, for scripts and quick checks. Installing adds it to your PATH.">
+      <Row title="Command line tools" sub={<>Run <span className="set-code">assieme</span> in Terminal, for scripts and one-off commands. Installing adds it to your PATH.</>}>
         {got?.state === "installed" ? (
           <>
-            <span className="state good"><i />Installed</span>
+            <span className="state good">✓ Installed</span>
             <button type="button" className="link-small" disabled={busy} aria-label="Remove the command line tools" onClick={() => run(cliRemove)}>Remove</button>
           </>
         ) : got && (
-          <button type="button" className="btn-small" disabled={busy} onClick={() => run(cliInstall)}>{got.state === "moved" ? "Reinstall" : "Install"}</button>
+          <Key size="sm" disabled={busy} onClick={() => run(cliInstall)}>{got.state === "moved" ? "Reinstall" : "Install"}</Key>
         )}
       </Row>
       {error && <p className="set-error">{error}</p>}
@@ -178,7 +164,37 @@ function CommandLineTools() {
   );
 }
 
-function General({ onShowFirstRun }: { onShowFirstRun: () => void }) {
+/** Ready check: look again at the developer tools, the coding agents and the projects. */
+function ReadyCheck() {
+  const [rows, setRows] = useState<ReadyRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setRows((await readyCheck()).rows);
+    } catch (e) {
+      setError(message(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <Row title="Ready check" sub="Check again which coding agents are installed and signed in on this Mac.">
+        <Key size="sm" disabled={busy} onClick={run}>{busy ? "Checking…" : "Run ready check"}</Key>
+      </Row>
+      {rows && (
+        <div className="ready-rows">
+          {rows.map((r) => <CheckRow key={r.id} state={r.state === "ok" ? "done" : r.state === "bad" ? "failed" : "warn"} detail={r.detail || undefined}>{r.text}</CheckRow>)}
+        </div>
+      )}
+      {error && <p className="set-error">{error}</p>}
+    </>
+  );
+}
+
+function General({ values, onValues }: { values: Values | null; onValues: (v: Values) => void }) {
   const [running, setRunning] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const check = () => serviceRunning().then(setRunning).catch(() => setRunning(false));
@@ -192,20 +208,26 @@ function General({ onShowFirstRun }: { onShowFirstRun: () => void }) {
     }
     void check();
   };
+  const awake = async (on: boolean) => {
+    try {
+      onValues(await keepAwake(on));
+      setError("");
+    } catch (e) {
+      setError(isNotAvailableYet(e) ? message(e) : String(e));
+    }
+  };
   return (
     <>
       <Head title="General">How Assieme runs on this Mac. Agents keep working when you close this window.</Head>
       <div className="set-list">
         <Row title="Background service" sub={running === false ? "Your agents keep running, but nothing is watching them: no fixes, no notifications." : "Watches your agents and carries out fixes, even with this window closed."}>
-          {running !== null && <span className={running ? "state good" : "state bad"}><i />{running ? "Running" : "Stopped"}</span>}
-          {running === false && <button type="button" className="btn-small primary" onClick={start}>Start it</button>}
+          {running !== null && <span className={running ? "state good" : "state bad"}>{running ? "✓ Running" : "Stopped"}</span>}
+          {running === false && <Key kind="primary" size="sm" onClick={start}>Start it</Key>}
         </Row>
-        <Row title="First run" sub="See the agents and projects Assieme found on this Mac.">
-          <button type="button" className="btn-small" onClick={onShowFirstRun}>Show First run</button>
-        </Row>
+        <ReadyCheck />
         <CommandLineTools />
-        <Row title="Musicians" sub="Agents appear as musicians. Still stops the motion; Off shows a dot.">
-          <Musicians />
+        <Row title="Keep this Mac awake while agents run" sub="So agents and your phone session keep going on power. The display can still sleep.">
+          <Toggle label="Keep this Mac awake while agents run" checked={values?.keep_awake === true} disabled={!values} onChange={awake} />
         </Row>
         <YourAssistants />
       </div>
@@ -275,25 +297,32 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
       <Head title="Fixes">Assieme fixes these problems on its own and lists what it did. If a fix doesn't work, it pauses the agent and asks you.</Head>
       <div className="set-list">
         {FIXES.map(([id, title, sub]) => {
-          const auto = values.fixes[id] === "auto";
+          const mode = values.fixes[id] ?? "ask";
+          const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
           return (
             <Row key={id} title={title} sub={withField(sub, values, set)}>
-              <span className={auto ? "mode auto" : "mode"}>{auto ? "Automatic" : "Ask first"}</span>
-              <Switch label={title} on={auto} onChange={(on) => set(`fixes.${id}`, on ? "auto" : "ask")} />
+              <MenuButton className="mode-menu" label={`${current.label} ⌄`} ariaLabel={`${title}: ${current.label}`} align="end" width={300}>
+                {MODES.map((m) => (
+                  <MenuItem key={m.mode} checked={m.mode === mode} onSelect={() => set(`fixes.${id}`, m.mode)}>
+                    <span className="mode-item">{m.label}<small>{m.says}</small></span>
+                  </MenuItem>
+                ))}
+              </MenuButton>
             </Row>
           );
         })}
       </div>
       <div className="set-block">
         <div className="set-sub">
-          <h2>Notes that can wait</h2>
-          <p>Routine notes between these agents are held until the receiver’s next turn, so they don’t wake it for nothing. Questions always go straight through.</p>
+          <h2>Messages that can wait</h2>
+          <p>Routine messages between these agents are held until the other agent is free, so they don’t interrupt it needlessly. Questions always go straight through.</p>
         </div>
         <div className="set-list">
           {pairs.map((p) => (
             <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
+              {team && <span className="where">In <code>{team}</code></span>}
               <code>{p.label.replace(/ (to|->) /, " → ")}</code>
-              <span className="grow">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
+              <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
               <button type="button" className="text" onClick={() => remove(p)}>Remove</button>
             </div>
           ))}
@@ -310,12 +339,11 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
               </select>
               <span className="grow" />
               <button type="button" className="text" onClick={() => setAdding(false)}>Cancel</button>
-              <button type="button" className="btn-small" disabled={!from || !to} onClick={add}>Add</button>
+              <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
             </div>
           ) : (
             <button type="button" className="pair add-pair" disabled={!choices.length} onClick={() => setAdding(true)}>
-              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.5" strokeLinecap="round" /></svg>
-              {choices.length ? "Add a pair" : "Start a team in Assieme to add a pair"}
+              {choices.length ? "+ Add a pair" : "Start a team in Assieme to add a pair"}
             </button>
           )}
         </div>
@@ -324,71 +352,148 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
   );
 }
 
+/** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
 function PracticesPane({ values, set, onDraft }: { values: Values; set: (k: string, v: unknown) => void; onDraft: (d: TeamDraft) => void }) {
   const [practices, setPractices] = useState<Practices | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [basics, setBasics] = useState(false);
   const [improving, setImproving] = useState(false);
-  useEffect(() => { void teamPresets().then((p) => setPractices(p.practices)).catch(() => {}); }, []);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(message(e)));
+  }, []);
   const change = (key: string, on: boolean) => set(`practices.${key}`, on);
-  const group = practices?.groups.find((g) => g.id === open);
   return (
     <>
-      <Head title="Team practices">Habits from teams that ran for weeks. New teams start with all of them; turn any off here. Changes reach each agent at its next task.</Head>
+      <Head title="Team rules">Rules from teams that ran for weeks. New teams start with all of them; turn any off here. Changes reach each agent at its next task.</Head>
+      {error && <p className="set-error">{error}</p>}
+      {!practices && !error && <p className="set-empty">Loading the rules…</p>}
       {practices && (
         <>
-          <div className="set-list">
-            {practices.groups.map((g) => (
-              <Row key={g.id} title={g.title} sub={g.summary}>
-                <span className="mode">{ruleCount(g.rules.length)}</span>
-                <Switch label={g.title} on={values.practices[g.id] !== false} onChange={(on) => change(g.id, on)} />
-                <Chevron title={g.title} onClick={() => setOpen(g.id)} />
-              </Row>
-            ))}
-          </div>
-          <div className="basics">
-            <Shield />
-            <span className="grow">Plus <b>{practices.basics.length} basics that are always on</b>, like never answering an agent’s permission prompt for it.</span>
-            <button type="button" className="text strong" onClick={() => setBasics(true)}>See all</button>
-          </div>
-          <BiggerTeams bigger={practices.bigger} value={values.practices} note="these add agents to the next team you start" onChange={change} />
-          <div className="set-list">
-            <div className="set-row note-row">
-              <span className="grow">Started a team outside Assieme? Compare it with these practices and apply what’s missing.</span>
-              <button type="button" className="btn-small" onClick={() => setImproving(true)}>Improve this team</button>
+          <div className="rules-layout">
+            <div className="set-list">
+              {practices.groups.map((g) => {
+                const isOpen = open === g.id;
+                const groupOn = values.practices[g.id] !== false;
+                return (
+                  <div key={g.id} className={`rule-group${isOpen ? "" : " closed"}`}>
+                    <Row title={<>{g.title}{!isOpen && <button type="button" className="rule-count" aria-label={`${g.title}: each rule`} aria-expanded={false} onClick={() => setOpen(g.id)}>{`${ruleCount(g.rules.length)} ›`}</button>}</>}
+                      sub={isOpen ? g.detail : g.summary}>
+                      <Toggle label={g.title} checked={groupOn} onChange={(on) => change(g.id, on)} />
+                    </Row>
+                    {isOpen && g.rules.map((r) => (
+                      <div className="rule-nested" key={r.id}>
+                        <div className="set-text">
+                          <b>{r.title}</b>
+                          <span>{r.detail}</span>
+                          {r.note && <span className="set-note">{r.note}</span>}
+                        </div>
+                        <Toggle label={r.title} checked={groupOn && values.practices[r.id] !== false} disabled={!groupOn} onChange={(on) => change(r.id, on)} />
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
+            <aside className="always-card" aria-label="Always on">
+              <h2>Always on</h2>
+              <p>Built into how Assieme runs every team. They can’t be turned off.</p>
+              <ul>{practices.basics.map((b) => <li key={b.title}>{b.title.endsWith(".") ? b.title : `${b.title}.`}</li>)}</ul>
+            </aside>
+          </div>
+          {practices.bigger.length > 0 && (
+            <div className="set-block">
+              <span className="set-small-label">For bigger teams: these add agents to the next team you start</span>
+              <div className="set-list">
+                {practices.bigger.map((b) => (
+                  <Row key={b.id} title={b.title} sub={b.summary}>
+                    <Toggle label={b.title} checked={values.practices[b.id] === true} onChange={(on) => change(b.id, on)} />
+                  </Row>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="set-foot">
+            <span className="grow">To check a team you started outside Assieme, compare it with these rules and apply what’s missing.</span>
+            <Key onClick={() => setImproving(true)}>Improve this team</Key>
           </div>
         </>
       )}
-      {group && <GroupSheet group={group} value={values.practices} onChange={change} onClose={() => setOpen(null)} />}
-      {basics && practices && <AlwaysOnSheet basics={practices.basics} onClose={() => setBasics(false)} />}
       {improving && <ImproveTeam onClose={() => setImproving(false)} onDraft={onDraft} />}
     </>
   );
 }
 
 function Notifications({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
+  const rows = [
+    ["needs_you", "When an agent needs you", "A question, a permission prompt or a plan to approve."],
+    ["stalls", "When a team stalls", "Agents are waiting on each other and no agent is moving."],
+    ["finished", "When work finishes, or a fix didn’t work", "Ready to review, an agent hit a stop rule, or Assieme paused an agent after a fix."],
+  ] as const;
   return (
     <>
-      <Head title="Notifications">A Mac notification when something needs you, or when work finishes or stops. Routine progress never notifies.</Head>
+      <Head title="Notifications">A Mac notification when an agent needs you, when a team stalls, when work finishes, or when a fix didn’t work. Routine progress and fixes that worked never notify.</Head>
       <div className="set-list">
-        <Row title="When an agent needs you" sub="A question, a permission prompt or a plan to approve.">
-          <Switch label="When an agent needs you" on={values.notify.needs_you} onChange={(on) => set("notify.needs_you", on)} />
-        </Row>
-        <Row title="When a team stalls" sub="Agents are waiting on each other and nothing is moving.">
-          <Switch label="When a team stalls" on={values.notify.stalls} onChange={(on) => set("notify.stalls", on)} />
-        </Row>
-        <Row title="When work finishes or stops" sub="Ready to review, or an agent stopped.">
-          <Switch label="When work finishes or stops" on={values.notify.finished} onChange={(on) => set("notify.finished", on)} />
-        </Row>
+        {rows.map(([key, title, sub]) => (
+          <Row key={key} title={title} sub={sub}>
+            <Toggle label={title} checked={values.notify[key]} onChange={(on) => set(`notify.${key}`, on)} />
+          </Row>
+        ))}
       </div>
     </>
   );
 }
 
-function Teams({ onChangeGroups }: { onChangeGroups: () => void }) {
+/** One line for a team: where it started and who is on it. */
+function teamLine(t: TeamListing) {
+  const n = plural(t.agents);
+  if (t.host) return `On ${t.host}: ${t.agents === 1 ? "1 agent" : n} working`;
+  if (t.kind !== "assieme") return `Started outside Assieme: ${n}`;
+  return `Started in Assieme: ${n}`;
+}
+
+const DEFAULT_ROWS = {
+  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${d?.agent ? KIND_NAMES[d.agent] : "Claude Code"}${d?.model ? `, ${d.model}` : ""}` : "Claude Code, Opus, high effort; reviewers use Sonnet",
+  level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
+};
+const KIND_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
+const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
+
+/** Change… for the agent, model and permissions a new team starts with. */
+function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | "level"; current: TeamDefaults; onClose: () => void; onSaved: (v: Values) => void }) {
+  const [draft, setDraft] = useState<TeamDefaults>(current);
+  const [error, setError] = useState("");
+  const save = async () => {
+    try {
+      onSaved(await setTeamDefaults(draft));
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <Sheet title={field === "agent" ? "Coding agent and model" : "Permissions"} onClose={onClose}
+      actions={<><Key onClick={onClose}>Cancel</Key><Key kind="primary" onClick={save}>Save</Key></>}>
+      {field === "agent" ? (
+        <div className="set-block">
+          <Segmented<"claude" | "codex"> label="Coding agent" value={draft.agent === "codex" ? "codex" : "claude"}
+            options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} onChange={(agent) => setDraft({ ...draft, agent })} />
+          <label className="set-text"><span>Model</span>
+            <input className="threshold" style={{ textAlign: "left", width: "100%" }} aria-label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
+              onChange={(e) => setDraft({ ...draft, model: e.target.value || null })} />
+          </label>
+        </div>
+      ) : (
+        <Segmented<Level> label="Permissions" value={draft.level ?? "safe"}
+          options={(Object.keys(LEVEL_WORDS) as Level[]).map((value) => ({ value, label: LEVEL_WORDS[value] }))} onChange={(level) => setDraft({ ...draft, level })} />
+      )}
+      {error && <p className="set-error">{error}</p>}
+    </Sheet>
+  );
+}
+
+function Teams({ values, onValues, onChangeGroups }: { values: Values | null; onValues: (v: Values) => void; onChangeGroups: () => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
   const [stopping, setStopping] = useState<TeamListing | null>(null);
+  const [editing, setEditing] = useState<"agent" | "level" | null>(null);
   const [error, setError] = useState("");
   const load = () => listTeams().then((r) => setTeams(r.teams)).catch((e) => setError(String(e)));
   useEffect(() => { void load(); }, []);
@@ -401,67 +506,89 @@ function Teams({ onChangeGroups }: { onChangeGroups: () => void }) {
     setStopping(null);
     void load();
   };
+  const defaults = values?.defaults ?? { agent: null, model: null, level: null, container: false };
   return (
     <>
-      <Head title="Teams">Every team Assieme can see. Stopping a team ends its agents; their branches stay.</Head>
+      <Head title="Teams">Every team Assieme can see. Stopping a team ends its agents; their copies stay.</Head>
       {teams && (teams.length ? (
         <div className="set-list">
           {teams.map((t) => (
-            <Row key={t.name} title={t.name} sub={t.kind === "assieme" ? `Started in Assieme · ${plural(t.agents)} running` : `Found on this Mac · ${t.agents === 1 ? "1 agent, working alone" : plural(t.agents)}`}>
-              {t.kind === "assieme" && <button type="button" className="btn-small" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop</button>}
-            </Row>
+            <div className="team-row" key={t.name}>
+              <div className="set-text">
+                <b>{t.name}</b>
+                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : t.kind === "assieme" && !t.host && t.need === 0 ? ", all quiet" : null}</span>
+              </div>
+              <div className="team-band">
+                {(t.roles ?? []).map((role, i) => <Musician key={`${role}${i}`} instrument={guessSeat(role).musician} state="idle" role={role} scale={1} noDot />)}
+              </div>
+              <span className="team-stop">
+                {t.kind === "assieme" && !t.host && <Key size="sm" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop…</Key>}
+              </span>
+            </div>
           ))}
         </div>
       ) : <p className="set-empty">No teams are running.</p>)}
-      <div className="set-list note-row">
-        <span className="grow">Agents you started yourself are grouped by project folder. Not right?</span>
-        <button type="button" className="btn-small" onClick={onChangeGroups}>Change the groups</button>
+      <div className="note-row">
+        <span className="grow">Agents you started yourself are grouped by project folder.</span>
+        <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
+      </div>
+      <div className="set-block">
+        <div className="set-sub">
+          <h2>Defaults for new teams</h2>
+          <p>Used by every new team. Set them here, or with “Set as default for new teams” while you set up a team.</p>
+        </div>
+        <div className="set-list">
+          <div className="default-row"><span className="what">Coding agent and model</span><span className="is">{DEFAULT_ROWS.agent(values?.defaults)}</span>
+            <Key size="sm" disabled={!values} onClick={() => setEditing("agent")}>Change…</Key></div>
+          <div className="default-row"><span className="what">Permissions</span><span className="is">{DEFAULT_ROWS.level(values?.defaults)}</span>
+            <Key size="sm" disabled={!values} onClick={() => setEditing("level")}>Change…</Key></div>
+          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span>
+            <Key size="sm" disabled title="Set these while you set up a team">Change…</Key></div>
+        </div>
       </div>
       {error && <p className="set-error">{error}</p>}
+      {editing && <DefaultsSheet field={editing} current={defaults} onClose={() => setEditing(null)} onSaved={(v) => { onValues(v); setEditing(null); }} />}
       {stopping && (
-        <div className="modal-dim">
-          <div className="modal small" role="dialog" aria-label={`Stop ${stopping.name}?`}>
-            <div className="modal-head">
-              <h2>Stop {stopping.name}?</h2>
-              <p className="big">This ends its {plural(stopping.agents)} and anything they’re doing right now. Their branches and files stay, so no committed or saved work is lost.</p>
-            </div>
-            <div className="sheet-actions">
-              <button type="button" className="btn-quiet" onClick={() => setStopping(null)}>Keep it running</button>
-              <button type="button" className="btn-primary" onClick={stop}>Stop the team</button>
-            </div>
-          </div>
-        </div>
+        <Sheet title={`Stop ${stopping.name}?`} onClose={() => setStopping(null)}
+          actions={<><Key onClick={() => setStopping(null)}>Keep it running</Key><Key kind="primary" onClick={stop}>Stop the team</Key></>}>
+          <p className="set-empty">This ends its {plural(stopping.agents)} and anything they’re doing right now. Their copies and files stay, so no committed or saved work is lost.</p>
+        </Sheet>
       )}
     </>
   );
 }
 
 function Privacy({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
+  const keeps = [
+    ["Activity", "Which agent, what was done and why. Not what your agents said or asked."],
+    ["Messages that can wait", "Held as written until delivered, then removed."],
+    ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],
+    ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it opens in New team."],
+    ["Your assistants", "Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work."],
+  ];
   return (
     <>
       <Head title="Privacy">Assieme runs on this Mac and has no server of its own. It reads the logs Claude Code and Codex already save. Suggested answers go through your own Claude Code or Codex, so your agent’s question goes wherever those normally send your work.</Head>
       <div className="set-list">
-        <Row title="Show commands in full" sub="Off, you see program and file names only. Commands can hold secrets.">
-          <Switch label="Show commands in full" on={values.show_commands} onChange={(on) => set("show_commands", on)} />
+        <Row title="Show commands in full" sub="When off, you see only program and file names. Commands can hold secrets.">
+          <Toggle label="Show commands in full" checked={values.show_commands} onChange={(on) => set("show_commands", on)} />
         </Row>
       </div>
       <div className="set-block">
         <div className="set-sub"><h2>What Assieme keeps</h2></div>
         <div className="set-list">
-          <Row title="Activity" sub="Which agent, what was done and why. Not what your agents said or asked." />
-          <Row title="Notes that can wait" sub="Held as written until they’re delivered, then removed." />
-          <Row title="Suggested answers" sub="Assieme holds them in memory for a day. Your Claude Code or Codex logs the question as it logs any session." />
-          <Row title="Agent reports and drafts" sub="What an agent said is blocking it, until its next turn. A team an assistant drafted, until it opens in New team." />
-          <Row title="Your assistants" sub="Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work." />
+          {keeps.map(([title, sub]) => <Row key={title} title={title} sub={sub} />)}
         </div>
       </div>
     </>
   );
 }
 
-/** Settings: a sheet over the whole window, from the gear. */
-export default function Settings({ team, section: first, onClose, onShowFirstRun, onOpenTeam = () => {}, onDraft = () => {} }: {
-  team: string | null; section?: string; onClose: () => void; onShowFirstRun: () => void;
+/** Settings: the whole window, from the gear. */
+export default function Settings({ team, section: first, onClose, onOpenTeam = () => {}, onDraft = () => {} }: {
+  team: string | null; section?: string; onClose: () => void;
+  /** First run's page is gone from Settings; Shell still passes the old prop until it is cleaned up. */
+  onShowFirstRun?: () => void;
   /** Improve this team's "Open in New team": the same agents as a New team draft. */
   onDraft?: (d: TeamDraft) => void;
   /** A scheduled run's Open (its terminals) or Review (role's branch). */
@@ -474,7 +601,10 @@ export default function Settings({ team, section: first, onClose, onShowFirstRun
 
   useEffect(() => { void getSettings().then(setValues).catch((e) => setError(String(e))); }, []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !grouping) onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      // A sheet, panel or menu over Settings takes the Escape; Settings closes on the next one.
+      if (e.key === "Escape" && !grouping && !document.querySelector('.ui-sheet, .ui-side, .ui-menu, .modal, [role="dialog"][aria-modal="true"]')) onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, grouping]);
@@ -485,23 +615,23 @@ export default function Settings({ team, section: first, onClose, onShowFirstRun
 
   return (
     <div className="settings" role="dialog" aria-label="Settings">
-      <div className="settings-drag" data-tauri-drag-region />
-      <nav className="settings-nav">
-        <div className="settings-sections">
+      <div className="settings-bar" data-tauri-drag-region>
+        <button type="button" className="settings-back" onClick={onClose}>‹ Back</button>
+      </div>
+      <div className="settings-body">
+        <nav className="settings-nav" aria-label="Settings sections">
+          <div className="settings-label">Settings</div>
           {SECTIONS.map(([id, label]) => (
             <button key={id} type="button" className={section === id ? "on" : ""} aria-current={section === id} onClick={() => setSection(id)}>{label}</button>
           ))}
-        </div>
-        <button type="button" className="settings-back" onClick={onClose}>‹ Back</button>
-      </nav>
-      <div className="settings-ground">
+        </nav>
         <div className="settings-sheet">
           {error && <p className="set-error">{error}</p>}
-          {section === "general" && <General onShowFirstRun={onShowFirstRun} />}
+          {section === "general" && <General values={values} onValues={setValues} />}
           {section === "fixes" && values && <Fixes values={values} set={set} team={team} />}
           {section === "practices" && values && <PracticesPane values={values} set={set} onDraft={onDraft} />}
           {section === "notifications" && values && <Notifications values={values} set={set} />}
-          {section === "teams" && <Teams onChangeGroups={() => setGrouping(true)} />}
+          {section === "teams" && <Teams values={values} onValues={setValues} onChangeGroups={() => setGrouping(true)} />}
           {section === "schedules" && <Schedules onOpen={onOpenTeam} />}
           {section === "privacy" && values && <Privacy values={values} set={set} />}
         </div>

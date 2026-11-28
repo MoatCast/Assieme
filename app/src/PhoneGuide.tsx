@@ -1,4 +1,6 @@
-import type { AssistantApp } from "./bridge";
+import { useEffect, useState } from "react";
+import { getSettings, isNotAvailableYet, keepAwake, type AssistantApp } from "./bridge";
+import { Key, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./PhoneGuide.css";
 
@@ -7,7 +9,7 @@ import "./PhoneGuide.css";
 const SESSIONS = [
   {
     app: "claude-code", title: "Claude Code", experimental: false, steps: [
-      "In your session on this Mac, type /remote-control",
+      ["In your session on this Mac, type ", "/remote-control"],
       "On your phone, open the Claude app, signed in to the same account, and go to Code",
       "Open the session and ask, for example: “What needs me?”",
     ],
@@ -23,6 +25,11 @@ const SESSIONS = [
 
 export default function PhoneGuide({ apps, onClose }: { apps: AssistantApp[]; onClose: () => void }) {
   const { ref, onKeyDown } = useModal(onClose, []);
+  const [awake, setAwake] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch(() => {}); }, []);
+  const toggle = (on: boolean) => keepAwake(on).then((v) => { setAwake(v.keep_awake === true); setError(""); })
+    .catch((e) => setError(isNotAvailableYet(e) ? e.message : String(e)));
   const installed = (app: string) => apps.some((a) => a.app === app && a.installed);
   return (
     <div className="modal-dim">
@@ -31,35 +38,34 @@ export default function PhoneGuide({ apps, onClose }: { apps: AssistantApp[]; on
         <div className="modal-head">
           <h2>Use your session from your phone</h2>
           <p className="big">
-            Carry on in the Claude Code or Codex session you designed your team in. Assieme is already there, so from
-            your phone you can do what you do here. Every change asks you first.
+            Carry on in the Claude Code or Codex session you designed your team in. Assieme is
+            already there, so from your phone you can do what you do here. Every change asks you first.
           </p>
         </div>
         {SESSIONS.map((s) => (
           <section key={s.app} className="phone-session">
             <div className="phone-session-head">
-              <i className={installed(s.app) ? "tick on" : "tick"} aria-hidden="true" />
+              <span className="tick" aria-hidden="true">{installed(s.app) ? "✓" : ""}</span>
               <b>{s.title}</b>
-              <span className="mono">{`${installed(s.app) ? "plugin installed" : "not installed"}${s.experimental ? " · experimental" : ""}`}</span>
+              <span className="note">{`${installed(s.app) ? "plugin installed" : "not installed"}${s.experimental ? ", experimental" : ""}`}</span>
             </div>
             <ol>
-              {s.steps.map((step) => <li key={step}><span>{step}</span></li>)}
+              {s.steps.map((step) => <li key={String(step)}><span>{typeof step === "string" ? step : <>{step[0]}<code>{step[1]}</code></>}</span></li>)}
             </ol>
           </section>
         ))}
         <section className="phone-awake">
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-            <path d="M12.5 11.8A5.5 5.5 0 0 1 6.2 5.5a5.5 5.5 0 1 0 6.3 6.3z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-          </svg>
-          <div>
-            <b>Your phone reaches this Mac only while it’s awake and online</b>
-            <p>If it sleeps or loses the internet, your phone loses the session until the Mac is back. Your agents keep their place.</p>
-            <p className="small">To keep it awake on power: System Settings → Battery → Options → Prevent automatic sleeping on power adapter when the display is off.</p>
+          <b>Your phone reaches this Mac only while it’s awake and online</b>
+          <p>If it sleeps or loses the internet, your phone loses the session until the Mac is back. Your agents keep their progress.</p>
+          <div className="phone-awake-row">
+            <span>Keep this Mac awake while agents run</span>
+            <Toggle label="Keep this Mac awake while agents run" checked={awake === true} disabled={awake === null} onChange={toggle} />
           </div>
+          {error && <p className="set-error">{error}</p>}
         </section>
-        <div className="sheet-actions phone-foot">
-          <span>Plugins and connectors are in Settings → Your assistants.</span>
-          <button type="button" className="btn-primary" onClick={onClose}>Done</button>
+        <div className="phone-foot">
+          <span>Plugins and connectors are in Settings › General › Your assistants.</span>
+          <Key kind="primary" onClick={onClose}>Done</Key>
         </div>
       </div>
     </div>
