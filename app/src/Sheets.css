@@ -10,12 +10,6 @@
 .dim { position: fixed; inset: 53px 0 0 0; background: var(--quiet-scrim); z-index: 5; }
 .sheet { position: fixed; top: 53px; right: 0; bottom: 0; width: 440px; max-width: 100%; z-index: 6; display: flex; flex-direction: column; gap: 24px; padding: 24px 28px; box-sizing: border-box; overflow: auto;
   background: var(--quiet-surface); border-left: 1px solid var(--quiet-line); box-shadow: -8px 0 24px color-mix(in srgb, var(--quiet-shade) 15%, transparent); font-size: 13px; line-height: 16px; color: var(--quiet-ink); }
-.sheet-head { display: flex; align-items: flex-start; gap: 12px; }
-.sheet-head > div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
-.sheet-head h2 { margin: 0; font-size: 20px; line-height: 24px; font-weight: 600; color: var(--quiet-ink); }
-.sheet-head h2.mono { font-family: var(--quiet-font-mono); }
-.sheet-head p { margin: 0; color: var(--quiet-slate); }
-.sheet-close { display: flex; padding: 0; background: none; border: 0; }
 .sheet section { display: flex; flex-direction: column; gap: 10px; }
 .sheet section > b { font-weight: 600; }
 .detail-fix { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--quiet-needs-you-tint); border-radius: var(--quiet-radius-inner); }
@@ -49,8 +43,7 @@
 .field input, .field select, .field textarea { padding: 8px 12px; border: 1px solid var(--quiet-control); border-radius: 10px; background: var(--quiet-surface); color: var(--quiet-ink); font: inherit; line-height: 18px; }
 .field textarea { resize: vertical; line-height: 19px; }
 /* Team brief, from Paper "v2 — Team: team brief". */
-.decisions-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.decisions-head span { font-size: 12px; color: var(--quiet-slate); }
+
 .decision { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--quiet-line); }
 .decision > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 .decision p { margin: 0; line-height: 18px; color: var(--quiet-slate); }
@@ -63,14 +56,6 @@
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pills button { padding: 6px 12px; background: none; border: 1px solid var(--quiet-line-strong); border-radius: var(--quiet-radius-control); color: var(--quiet-ink); line-height: 16px; }
 .pills button.on { background: var(--quiet-ink); border-color: var(--quiet-ink); color: var(--quiet-on-ink); font-weight: 500; }
-.two-way { display: inline-flex; align-self: flex-start; gap: 2px; padding: 2px; background: var(--quiet-fog); border-radius: var(--quiet-radius-control); }
-.two-way button { padding: 3px 9px; background: none; border: 0; border-radius: var(--quiet-radius-control); color: var(--quiet-slate); line-height: 16px; }
-.two-way button.on { background: var(--quiet-raised); color: var(--quiet-ink); font-weight: 500; box-shadow: 0 1px 2px color-mix(in srgb, var(--quiet-shade) 10%, transparent); }
-.two-fields { display: flex; gap: 12px; }
-.two-fields .field { flex: 1; min-width: 0; }
-.sheet-foot { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; }
-.sheet-foot p { margin: 0; line-height: 19px; color: var(--quiet-slate); }
-.sheet-foot .error { color: var(--quiet-needs-you-text); }
 .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
 /* Daily limits: Paper "v2 — Team: daily limit set", "daily limits sheet", "paused at the limit". */
@@ -79,16 +64,6 @@
 .meter { display: flex; width: 72px; height: 4px; border-radius: 2px; background: var(--quiet-line); overflow: hidden; }
 .meter > i { background: var(--quiet-control); border-radius: 2px; }
 .meter.full > i { background: var(--quiet-waste); }
-.limit-team { display: flex; align-items: center; gap: 10px; color: var(--quiet-slate); }
-.limit-team input { width: 96px; box-sizing: border-box; }
-.limit-agents { display: flex; flex-direction: column; gap: 8px; }
-.limit-agents p { margin: 0; color: var(--quiet-slate); line-height: 18px; }
-.limit-row { display: flex; flex-direction: row; align-items: center; gap: 10px; color: var(--quiet-slate); }
-.limit-row .mono { flex: 1; min-width: 0; font-family: var(--quiet-font-mono); color: var(--quiet-ink); overflow: hidden; text-overflow: ellipsis; }
-.limit-row small { width: 80px; flex-shrink: 0; text-align: right; font-size: 12px; }
-.limit-row input { width: 96px; flex-shrink: 0; box-sizing: border-box; padding: 6px 10px; border-color: var(--quiet-line-strong); }
-.limit-row input:not(:placeholder-shown) { border-color: var(--quiet-control); }
-.sheet-head > .musician { margin-top: -4px; }
 /* Step 31: Agent details › Instrument. Tiles hold the musician at 2×; the chosen one has the accent ring. */
 .detail-instrument { display: flex; flex-direction: column; gap: 10px; }
 .instrument-tiles { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -104,7 +79,6 @@
 .sp-row.top { align-items: flex-start; }
 .sp-row:last-child { border-bottom: 0; }
 .sp-label { flex-shrink: 0; width: 104px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-label.stack { width: auto; line-height: var(--leading-sm); }
 .sp-grow { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
 .sp-wrap { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--spacing-1_5); }
 .sp-text { color: var(--color-text); }
@@ -133,7 +107,6 @@ textarea.sp-input { resize: vertical; }
 .sp-pick:disabled { color: var(--color-text-mute); cursor: default; }
 .sp-pick .caret { color: var(--color-text-mute); }
 .sp-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-menu-wide { width: 352px; }
 .sp-switch { display: flex; flex: 1; align-items: flex-start; justify-content: space-between; gap: var(--spacing-3); }
 .sp-note-line { margin: auto 0 0; padding-top: var(--spacing-3_5); color: var(--color-text-mute); font: var(--text-sm)/19px var(--font-ui); }
 /* Container states under the switch. */
@@ -161,6 +134,3 @@ textarea.sp-input { resize: vertical; }
 .sp-limit .sp-input { width: 104px; }
 .sp-warn { margin: 0; padding: var(--spacing-1_5) 0 var(--spacing-2) 50px; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-sm); }
 .sp-warn code { font-family: var(--font-code); }
-.sp-limit-question { display: flex; flex-direction: column; gap: var(--spacing-3); }
-.sp-limit-question p { margin: 0; color: var(--color-text); }
-.sp-limit-answers { display: flex; flex-wrap: wrap; gap: var(--spacing-3); }

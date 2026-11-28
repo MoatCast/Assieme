@@ -91,7 +91,6 @@
 .ready-row .what { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
 .ready-row .act { flex-shrink: 0; width: 96px; display: flex; justify-content: flex-end; }
 .ready-error { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.setup-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3_5); }
 
 /* The sheets of 2a, 2b, 2c: 560 wide, a header with ×, a checklist, one card per step. */
 .setup-sheet { width: 560px; gap: var(--spacing-3_5); padding: var(--spacing-5_5) var(--spacing-7) var(--spacing-5); }

@@ -4,7 +4,10 @@ import ConnectSheet from "./ConnectSheet";
 import InstallFlow, { type FlowAction } from "./InstallFlow";
 import { AGENT_KINDS } from "./kinds";
 import StepPanel, { type PanelProps } from "./StepPanel";
-import { LATER_NOTE, LOCAL_NOTE } from "./ToolsStep";
+
+const LOCAL_NOTE = "Assieme runs on this Mac and has no server of its own.";
+/** Where the setup steps come back after "Set up later". */
+const LATER_NOTE = "Set up later: New team, or Settings, General, Show First run, brings these steps back.";
 
 const PLAN: Record<AgentKind, string> = {
   claude: "Anthropic · paid Claude plan", codex: "OpenAI · ChatGPT, limits on the free plan",

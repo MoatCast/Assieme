@@ -40,10 +40,4 @@
 
 /* A preview on a Terminals pane and a Board card. */
 .terminals .fix-reason.bad { color: var(--color-needs-you-text); }
-.terminals .preview-foot { flex-wrap: wrap; gap: var(--spacing-1_5); row-gap: var(--spacing-1_5); font-size: var(--text-xs); }
-.terminals .preview-foot .fix-reason { flex: 1 0 auto; } /* a narrow pane wraps its buttons rather than cut the port */
-.terminals .preview-foot button { font-size: var(--text-xs); line-height: var(--leading-xs); }
-.terminals .preview-foot .primary { padding: 4px 9px; }
-.terminals .preview-foot .secondary { padding: 3px 9px; }
-.terminals .preview-foot .quiet { padding: 4px 2px; }
 .terminals .fix-reason .mono { font-family: var(--font-code); color: var(--color-text); }
