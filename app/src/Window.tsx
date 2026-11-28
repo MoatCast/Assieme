@@ -82,7 +82,7 @@ const localDay = (t: Date) =>
   `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam }: {
   team: string | null;
   starting: Starting[];
   /** A link from outside (menu bar, notification): select that agent, or open its review. */
@@ -104,6 +104,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onSettings?: () => void;
   /** The palette's "Add a builder to this team"; left out while no team runs. */
   onAddAgent?: () => void;
+  /** The palette's "Stop team…": Shell's stop sheet. */
+  onStopTeam?: () => void;
 }) {
   const { map, waiting, offline, refresh } = useTeamMap(team, pollMs);
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
@@ -236,8 +238,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     review: toReview ? reviewNow : undefined,
     sendHeld: team && selectedRole ? sendHeld : undefined,
   }, !palette);
-  // shortcut: Stop team… reaches Shell's ⌘. handler as a key press, until Shell passes Window a callback for it.
-  const stopTeam = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }));
+  const stopTeam = () => onStopTeam?.();
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
     ...(team && onAddAgent && !map?.stopped ? [{ label: "Add a builder to this team", run: onAddAgent }] : []),
@@ -409,7 +410,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             checking={Object.fromEntries(map.done.filter((r) => r.agent && r.outcome === "checking").reverse().map((r) => [r.agent!, r]))} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "board" && (
-          <Board team={team} pollMs={5000} refreshKey={boardKey} onNewTeam={onNewTeam} onNewTask={onNewTask}
+          <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map?.nodes.map((n) => n.role)} onNewTeam={onNewTeam} onNewTask={onNewTask}
             onOpenTerminal={(role) => select({ kind: "agent", role })} onReview={onReview} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "activity" && <Activity team={team} />}

@@ -484,7 +484,9 @@ export type ReviewData = {
   agent: { live: boolean; working: boolean; address: string | null };
 };
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number };
-export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean };
+export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
+  /** "Set them aside and merge": the git stash that holds the person's own changes. */
+  stash?: string };
 
 const slow = <T>(method: string, params: object, timeoutS: number) => invoke<T>("brain_call", { method, params, timeoutS });
 

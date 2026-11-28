@@ -7,6 +7,7 @@
   font: 600 var(--text-md)/var(--leading-sm) var(--font-ui); }
 .ui-key-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
 .ui-key-secondary { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
+.ui-key-outline { background: none; color: var(--color-text); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .ui-key-sm { padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-key-sm); font-size: var(--text-sm); }
 .ui-key-sm.ui-key-primary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
 .ui-key-sm.ui-key-secondary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge); }
@@ -44,6 +45,7 @@
   width: var(--size-side-panel); max-width: calc(100vw - 2 * var(--spacing-4)); box-sizing: border-box; background: var(--color-raised);
   border-radius: var(--radius-panel); box-shadow: var(--color-border-strong) 0 0 0 1px inset; outline: none; }
 .ui-side-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); }
+.ui-side-icon { flex-shrink: 0; display: flex; align-items: flex-end; width: 40px; height: 52px; }
 .ui-side-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-4_5) var(--spacing-5) var(--spacing-4);
   border-bottom: 1px solid var(--color-border); }
 .ui-side-head > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
@@ -72,7 +74,7 @@
 .ui-menu-item:disabled { color: var(--color-text-mute); cursor: default; }
 .ui-menu-item .check { flex-shrink: 0; width: 14px; }
 .ui-menu-item .label { flex: 1; min-width: 0; }
-.ui-menu-item .hint { flex-shrink: 0; color: var(--color-text-mute); }
+.ui-menu-item .hint { flex-shrink: 0; max-width: 160px; color: var(--color-text-mute); text-align: right; } /* a long hint wraps */
 .ui-menu-item:disabled .hint { font-size: var(--text-xs); }
 
 /* Segmented control and the Off/On toggle: the chosen part is a small ivory key. */

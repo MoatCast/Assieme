@@ -2,7 +2,7 @@
 // the task and the day's tokens, the stage as the team map, what Assieme did today, then "Today, agent by agent".
 import { useEffect, useState } from "react";
 import { getSettings, runFound, setSetting, teamTask, type ReviewWaiting, type TeamMap } from "./bridge";
-import DailyLimits from "./DailyLimits";
+import DailyLimits, { earlyWarning } from "./DailyLimits";
 import FixRow from "./FixRow";
 import { today, tokens } from "./listModel";
 import { useMusicianMode } from "./musicianMode";
@@ -119,6 +119,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
               <button type="button" className="overview-change" onClick={() => setLimits(true)}>Change…</button>
             </div>
           )}
+          {budget && team && earlyWarning(team, budget.used, cap, budget.warn_at) && <p className="overview-warning">{earlyWarning(team, budget.used, cap, budget.warn_at)}</p>}
         </div>
         {stage && stageShown && <Key size="sm" className="stage-hide" onClick={() => setStageShown(false)}>Hide the stage</Key>}
       </div>

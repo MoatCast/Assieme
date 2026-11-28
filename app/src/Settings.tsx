@@ -602,8 +602,6 @@ function Privacy({ values, set }: { values: Values; set: (k: string, v: unknown)
 /** Settings: the whole window, from the gear. */
 export default function Settings({ team, section: first, onClose, onOpenTeam = () => {}, onDraft = () => {} }: {
   team: string | null; section?: string; onClose: () => void;
-  /** First run's page is gone from Settings; Shell still passes the old prop until it is cleaned up. */
-  onShowFirstRun?: () => void;
   /** Improve this team's "Open in New team": the same agents as a New team draft. */
   onDraft?: (d: TeamDraft) => void;
   /** A scheduled run's Open (its terminals) or Review (role's branch). */

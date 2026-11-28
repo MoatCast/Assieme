@@ -8,6 +8,8 @@
 .shell-bar .brand { flex-shrink: 0; image-rendering: pixelated; }
 .shell-bar .team-name { color: var(--color-text); font-weight: 600; }
 .shell-bar .where { margin-left: var(--spacing-1_5); color: var(--color-text-mute); white-space: nowrap; }
+/* Paper "another team needs you": a coral dot by the machine name. Coral is needs you only. */
+.shell-bar .needs-dot { display: inline-block; width: 7px; height: 7px; margin-right: var(--spacing-1_5); border-radius: 50%; background: var(--color-needs-you); vertical-align: 1px; }
 .shell-actions { display: flex; align-items: center; gap: var(--spacing-1_5); }
 .bar-action { min-height: var(--size-hit); padding: var(--spacing-1_5) var(--spacing-2_5); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }

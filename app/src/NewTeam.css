@@ -27,7 +27,6 @@
   padding: var(--spacing-5_5) 56px 26px; border-top: 1px solid var(--color-border); background: var(--color-ground); }
 .setup-foot-note { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-code) var(--font-ui); }
 .setup-foot-keys { display: flex; flex-shrink: 0; gap: var(--spacing-3); }
-.ui-key.outline { background: none; color: var(--color-text); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .inline-action { display: inline; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit;
   text-decoration: underline 1px; text-underline-position: from-font; }
 .inline-action.soft, .ui-text-action.soft { color: var(--color-text-soft); }

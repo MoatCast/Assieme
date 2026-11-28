@@ -11,7 +11,7 @@ vi.mock("./Stage", () => ({
   useStageShown: () => [stage.shown, stage.setShown],
 }));
 vi.mock("./TeamMap", () => ({ default: () => <section data-testid="timeline">Today, agent by agent</section> }));
-vi.mock("./DailyLimits", () => ({ default: () => <div data-testid="limits-sheet" /> }));
+vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
 import TeamOverview from "./TeamOverview";
 

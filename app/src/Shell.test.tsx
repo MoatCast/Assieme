@@ -59,8 +59,8 @@ vi.mock("./NewTeam", () => ({ default: ({ draft, onClose, onStarted }: { draft?:
   <div><span>new team screen{draft ? `, drafted: ${draft.why}` : ""}</span><button type="button" onClick={onClose}>close new team</button>
     <button type="button" onClick={() => { onStarted?.("delta"); onClose(); }}>start delta</button></div>
 ) }));
-vi.mock("./Settings", () => ({ default: ({ onClose, onShowFirstRun, section, onOpenTeam }: { onClose: () => void; onShowFirstRun: () => void; section?: string; onOpenTeam: (t: string, r: string | null) => void }) => (
-  <div><span>settings screen{section ? ` at ${section}` : ""}</span><button type="button" onClick={onClose}>close settings</button><button type="button" onClick={onShowFirstRun}>first run again</button>
+vi.mock("./Settings", () => ({ default: ({ onClose, section, onOpenTeam }: { onClose: () => void; section?: string; onOpenTeam: (t: string, r: string | null) => void }) => (
+  <div><span>settings screen{section ? ` at ${section}` : ""}</span><button type="button" onClick={onClose}>close settings</button>
     <button type="button" onClick={() => onOpenTeam("gamma", "r")}>open nightly review</button></div>
 ) }));
 vi.mock("./Board", () => ({
@@ -249,16 +249,13 @@ test("Add agent is there for a team started in Assieme, not a found one", async 
   expect(screen.queryByRole("button", { name: "+ Add agent" })).toBeNull();
 });
 
-test("Settings opens from the gear, closes, and can show First run", async () => {
+test("Settings opens from the gear and closes", async () => {
   render(<Shell />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(screen.getByText("settings screen")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "close settings" }));
   expect(screen.queryByText("settings screen")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "first run again" }));
-  expect(screen.getByText("first run screen")).toBeTruthy();
 });
 
 test("Privacy on First run opens Settings at Privacy, and the gear opens it plain", async () => {
@@ -326,7 +323,7 @@ test("a merge returns to the window with the notice, and Undo reports back", asy
   undo.mockResolvedValue({ role: "builder-1", base: "main" });
   await openReview();
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
-  expect(screen.getByTestId("notice").textContent).toBe("Merged builder-1 into main. Its copy was cleaned up.");
+  expect(screen.getByTestId("notice").textContent).toBe("Merged builder-1 into main. Its copy was cleaned up. You can undo it for 24 hours.");
   expect(screen.getByText("window for beta")).toBeTruthy();
   expect(screen.getByRole("button", { name: "notice ends after 120000" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));

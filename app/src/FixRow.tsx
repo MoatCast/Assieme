@@ -100,7 +100,7 @@ export default function FixRow({ row, compact = false, team, panel, onChanged }:
           <span className="fix-after">
             <OutcomeTag row={row} />
             {held && team && <SendNow team={team} role={held} onChanged={onChanged} />}
-            {row.undo && onChanged && <UndoButton row={row} className="link" onDone={onChanged} onNote={setNote} />}
+            {row.undo && onChanged && <UndoButton row={row} onDone={onChanged} onNote={setNote} />}
           </span>
         )}
       </span>

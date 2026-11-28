@@ -37,3 +37,4 @@
 .overview-others { display: flex; align-items: center; gap: var(--spacing-2_5); margin: auto var(--spacing-7) var(--spacing-2); padding: var(--spacing-3) 0; border-top: 1px solid var(--color-border);
   color: var(--color-text-soft); font-size: var(--text-sm); line-height: 18px; }
 .overview-others code { color: var(--color-text); font-family: var(--font-code); }
+.overview-title .overview-warning { margin: 0; padding-top: var(--spacing-1_5); color: var(--color-note-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }

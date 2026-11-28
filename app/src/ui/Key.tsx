@@ -3,9 +3,10 @@ import "./ui.css";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
 
-/** A key from Paper "key states (A)". One primary (ivory) key per place; pressed, focused and disabled come from CSS. */
+/** A key from Paper "key states (A)". One primary (ivory) key per place; pressed, focused and disabled come from CSS.
+ *  `outline`: no fill, a control-edge ring (Paper Setup flow "Other teams"). */
 export function Key({ kind = "secondary", size = "md", className = "", type = "button", ...rest }:
-  ButtonProps & { kind?: "primary" | "secondary"; size?: "md" | "sm" }) {
+  ButtonProps & { kind?: "primary" | "secondary" | "outline"; size?: "md" | "sm" }) {
   return <button type={type} className={`ui-key ui-key-${kind}${size === "sm" ? " ui-key-sm" : ""} ${className}`.trim()} {...rest} />;
 }
 

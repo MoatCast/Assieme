@@ -511,7 +511,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         ? `${planNote(roles, []).split(". ")[0]}. Once the team stops in ${imported!.tool ?? "herdr"}, you can start its ${agentsCount(roles.length)} here.`
         : planNote(roles, waiting)}</span>
       <span className="setup-foot-keys">
-        <Key className="outline" onClick={() => setPage("other")}>Other teams</Key>
+        <Key kind="outline" onClick={() => setPage("other")}>Other teams</Key>
         <Key kind="primary" disabled={blocked || !startCount || pending} onClick={() => void start()}>
           {pending ? "Starting…" : `Start ${agentsCount(blocked ? roles.length : startCount)}`}</Key>
       </span>
@@ -601,7 +601,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     <div ref={root} className="newteam-root">
       {body}
       {kept && asking && loaded && (
-        <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
+        <Sheet width={540} title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
           <p>{`You started a team here ${keptWhen(kept.savedAt)} and closed the window at ${kept.at === "task" ? "Task" : "Team and start"}.${kept.task ? ` Your answers are kept: “${kept.task}”.` : " Your answers are kept."}`}</p>
         </Sheet>

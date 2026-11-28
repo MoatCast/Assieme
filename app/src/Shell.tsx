@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
 import { installedOf } from "./kinds";
@@ -53,6 +53,8 @@ export function teamsByMachine(snap: Snapshot | null, names: string[]) {
 }
 
 const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
+/** "a", "a and b", "a, b and c" with each name as its own node. */
+const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 0 && (i === items.length - 1 ? " and " : ", ")}{n}</Fragment>);
 
 /** The app's frame: the top bar with its team picker, the one window (list and panel), and First run until
  * "Open my team" is pressed. */
@@ -159,6 +161,11 @@ export default function Shell() {
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
   const covered = creating || bringing || adding || briefing || tasking || settings || stopping || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
+  // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
+  const asking = (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
+  const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
+  // Another team needs you: a coral dot by the machine name (Paper "another team needs you").
+  const otherNeeds = teamsByMachine(snap, names).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
   const canStop = shown === "window" && started && !away && !covered;
   useEffect(() => {
     if (!canStop) return;
@@ -182,7 +189,7 @@ export default function Shell() {
           <MenuButton className="team-switch" width={360} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `Choose a team, ${HERE}`} label={<>
             <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
             <span className="team-name">{team ?? "Choose a team"}</span>
-            <span className="where">{row?.machine ?? HERE} ⌄</span>
+            <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
           </>}>
             {teamsByMachine(snap, names).map(([machine, g], i) => (
               <div key={machine} role="group" aria-label={`On ${machine}`}>
@@ -220,10 +227,10 @@ export default function Shell() {
           </div>
         </div>
       )}
-      {shown === "first-run" && <div className="window-strip" data-tauri-drag-region inert={covered || firstRunCovered}>{settingsButton}</div>}
+      {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
-        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} shown={shown === "first-run"} onCovering={setFirstRunCovered}
+        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
           onOpenSettings={(section) => { setSettingsAt(section); setSettings(true); }} />
       </div>
       {shown === "window" && (
@@ -233,13 +240,15 @@ export default function Shell() {
             onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} onBringOver={() => setBringing(true)}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
-            onAddAgent={started && !away ? () => setAdding(true) : undefined} />
+            onAddAgent={started && !away ? () => setAdding(true) : undefined}
+            onStopTeam={canStop ? () => setStopping(true) : undefined} />
         </div>
       )}
       {merged && (
         <Notice key={merged.undo} ms={120_000} onDone={() => setMerged(null)}
           action={<button type="button" onClick={() => undo(merged)}>Undo</button>}>
           Merged <strong>{merged.role}</strong> into {merged.base}. {merged.problem ?? `Its copy was cleaned up${merged.preview_stopped ? " and its preview stopped" : ""}.`}
+          {merged.stash && <> Your own changes were set aside as “{merged.stash}”.</>} You can undo it for 24 hours.
         </Notice>
       )}
       {notifyOff && (
@@ -272,8 +281,8 @@ export default function Shell() {
       {stopping && team && (
         <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
           actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>Keep them running</Key></>}>
-          <p>{agents(agentsHere)} stop. Their work stays in their own copies, ready to review.
-            {names.length > 1 && " Other teams keep running."}</p>
+          <p>{agents(agentsHere)} stop. Their work stays in their own copies, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
+            {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
         </Sheet>
       )}
       {connecting && createPortal(
@@ -282,7 +291,6 @@ export default function Shell() {
       {settings && (
         <Settings team={team} section={settingsAt} onClose={() => setSettings(false)}
           onDraft={(d) => { setSettings(false); setDraft(d); setCreating(true); }}
-          onShowFirstRun={() => { setSettings(false); setTab("first-run"); }}
           onOpenTeam={(t, role) => {
             setSettings(false);
             setPicked(t);
