@@ -1,123 +1,94 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { containerBuild, containerOpen, containerStatus, openLink, setupStatus, terminalState, type AgentKind, type ContainerState } from "./bridge";
 import ConnectSheet from "./ConnectSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
+import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, TextAction } from "./ui";
+import "./Sheets.css";
 import "./AgentMenu.css";
 
 const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
 const toolName = (t: ContainerState["tool"]) => (t === "container" ? "Apple’s container tool" : "Docker");
 
-const Chevron = () => (
-  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.4" strokeLinecap="round" />
-  </svg>
-);
-const Tick = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3 8.5l3 3 7-7" fill="none" stroke="var(--quiet-ink)" strokeWidth="1.8" strokeLinecap="round" />
-  </svg>
-);
 export const Box = () => (
   <svg width="13" height="13" viewBox="0 0 14 14" aria-label="In a container" role="img">
     <path d="M7 1.8l4.7 2.6v5.2L7 12.2 2.3 9.6V4.4L7 1.8zM2.5 4.5L7 7l4.5-2.5M7 7v5" fill="none"
-      stroke="var(--quiet-slate)" strokeWidth="1.2" strokeLinejoin="round" />
+      stroke="var(--color-text-mute)" strokeWidth="1.2" strokeLinejoin="round" />
   </svg>
 );
 
-/** Which agent runs it, Paper "v2 — Add agent: choosing which agent" and New team's agent pills: installed kinds
- *  first, the others under "Not on this Mac yet" with Install…. New team's pill also holds "Run sealed off". */
-export default function AgentMenu({ value, installed, look, container, team, onChange, onInstall }: {
+/** What the menu says beside each kind (Paper "Add agent: choosing which agent"); Claude Code has none. */
+const HINT: Partial<Record<AgentKind, string>> = {
+  claude: "", codex: "OpenAI: ChatGPT plan, limited on the free plan", antigravity: "Google: free plan available", gemini: "Google: paid key only",
+};
+
+/** Which agent runs it, Paper "Add agent: choosing which agent" and New team's agent pills: installed kinds
+ *  first, the others under "Not on this Mac yet" with Install…. New team's pill also holds "Run sealed off".
+ *  `label` replaces the button's text ("Claude Code, Opus, High"); `children` are more menu sections below the kinds. */
+export default function AgentMenu({ value, installed, look, container, team, label, children, onChange, onInstall }: {
   value: AgentKind;
   installed: Partial<Record<AgentKind, boolean>>;
   look: "pill" | "field";
-  /** Only New team's pill offers the container here; Add agent has its own "Where it works". */
+  /** Only New team's pill offers the container here; Add agent has its own switch. */
   container?: boolean;
   team?: string;
+  label?: string;
+  children?: ReactNode;
   onChange: (c: { agent?: AgentKind; container?: boolean }) => void;
   onInstall: (k: AgentKind) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setOpen(false));
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc, true);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc, true); };
-  }, [open]);
-
   const here = AGENT_KINDS.filter((k) => installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !installed[k.id]);
-  const pick = (c: { agent?: AgentKind; container?: boolean }) => { onChange(c); setOpen(false); };
   const [connecting, setConnecting] = useState(false);
   // Antigravity's team tools come from Assieme's plugin: until it's in, picking it asks to connect first.
   const choose = async (agent: AgentKind) => {
-    if (agent !== "antigravity" || agent === value) return pick({ agent });
-    setOpen(false);
+    if (agent !== "antigravity" || agent === value) return onChange({ agent });
     const connected = await setupStatus().then((s) => !!s.agents.antigravity?.connected, () => false);
     if (connected) onChange({ agent });
     else setConnecting(true);
   };
+  const text = label ?? kindName(value);
 
   return (
-    <div className={`agent-menu-box ${look}`} ref={box}>
-      <button type="button" className={look === "pill" ? "agent-pill" : "agent-field"} aria-haspopup="menu"
-        aria-expanded={open} aria-label={`Agent: ${kindName(value)}${container ? ", in a container" : ""}`}
-        onClick={() => setOpen(!open)}>
-        <span className="agent-pill-name">{kindName(value)}</span>
-        {look === "pill" && container && <Box />}
-        <Chevron />
-      </button>
-      {open && (
-        <div className="agent-menu" role="menu">
-          {here.map((k) => (
-            <button key={k.id} type="button" role="menuitemradio" aria-checked={k.id === value}
-              onClick={() => void choose(k.id)}>
-              <span className="slot">{k.id === value && <Tick />}</span>
-              <span className="what">{k.name}</span>
-              <span className="side">{k.maker}</span>
+    <>
+      <MenuButton className={`sp-pick ${look === "field" ? "field" : "pill"}`} width={look === "field" ? 352 : undefined}
+        ariaLabel={`Agent: ${kindName(value)}${container ? ", in a container" : ""}`}
+        label={<><span className="name">{text}</span>{look === "pill" && container && <Box />}<span className="caret" aria-hidden="true">▾</span></>}>
+        <MenuHeading>Coding agent</MenuHeading>
+        {here.map((k) => (
+          <MenuItem key={k.id} checked={k.id === value} hint={HINT[k.id] ?? k.maker} onSelect={() => void choose(k.id)}>{k.name}</MenuItem>
+        ))}
+        {missing.length > 0 && (
+          <>
+            <MenuDivider />
+            <MenuHeading>Not on this Mac yet</MenuHeading>
+            {missing.map((k) => (
+              <MenuItem key={k.id} hint={<u>Install…</u>} onSelect={() => onInstall(k.id)}>{k.name}</MenuItem>
+            ))}
+          </>
+        )}
+        {look === "pill" && (
+          <>
+            <MenuDivider />
+            <button type="button" role="menuitemcheckbox" aria-checked={!!container} tabIndex={-1} className="ui-menu-item sealed"
+              onClick={() => onChange({ container: !container })}>
+              <span className="check" aria-hidden="true">{container ? "✓" : ""}</span>
+              <span className="label">Run sealed off<small>Sees only its copy of {team || "the project"}. Uses Docker.</small></span>
             </button>
-          ))}
-          {missing.length > 0 && (
-            <>
-              <div className="sep" />
-              <div className="group-label">Not on this Mac yet</div>
-              {missing.map((k) => (
-                <button key={k.id} type="button" role="menuitem" className="absent"
-                  onClick={() => { setOpen(false); onInstall(k.id); }}>
-                  <span className="slot" />
-                  <span className="what">{k.name}</span>
-                  <span className="side install">Install…</span>
-                </button>
-              ))}
-            </>
-          )}
-          {look === "pill" && (
-            <>
-              <div className="sep" />
-              <button type="button" role="menuitemcheckbox" aria-checked={!!container} className="tall"
-                onClick={() => pick({ container: !container })}>
-                <span className="slot">{container && <Tick />}</span>
-                <span className="what">
-                  Run sealed off
-                  <small>Sees only its copy of {team || "the project"}. Uses Docker.</small>
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
+          </>
+        )}
+        {children}
+      </MenuButton>
       {connecting && createPortal(
         <ConnectSheet onClose={() => setConnecting(false)}
           onConnected={() => { setConnecting(false); onChange({ agent: "antigravity" }); }} />, document.body)}
-    </div>
+    </>
   );
 }
 
-/** The one line under "A container", Paper "v2 — Container: states". onReady: whether an agent can start in one now. */
-export function ContainerLine({ agent, onReady, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; pollMs?: number }) {
+/** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
+ *  unavailable meanwhile. onReady: whether an agent can start in one now. */
+export function ContainerLine({ agent, onReady, action = "Add agent", pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; action?: string; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
   const [error, setError] = useState("");
@@ -152,43 +123,36 @@ export function ContainerLine({ agent, onReady, pollMs = 3000 }: { agent: AgentK
 
   if (!state) return null;
   const tool = toolName(state.tool);
+  const unavailable = (why: string) => <span className="status">{why}: {action} is unavailable</span>;
   return (
-    <div className="container-line">
+    <div className="container-line sp-container">
       {!state.tool ? (
-        <div className="cl-row top">
-          <span className="cl-dot mute" />
-          <span className="cl-text">Containers need Docker, and it isn’t on this Mac.
-            <button type="button" className="cl-link" onClick={() => void openLink(GET_DOCKER)}>How to get one</button>
-          </span>
-        </div>
+        <>
+          <span>Containers need Docker, and it isn’t on this Mac.{" "}
+            <TextAction onClick={() => void openLink(GET_DOCKER)}>How to get Docker</TextAction></span>
+          {unavailable("Docker missing")}
+        </>
       ) : !state.running ? (
-        <div className="cl-row">
-          <span className="cl-dot waste" />
-          <span className="cl-text">{tool} is on this Mac but not running.</span>
-          {state.tool === "docker" && <button type="button" className="cl-button" onClick={() => void act(containerOpen)}>Open Docker</button>}
-        </div>
+        <>
+          <span className="actions"><span>{tool} is on this Mac but not running.</span>
+            {state.tool === "docker" && <Key size="sm" onClick={() => void act(containerOpen)}>Open Docker</Key>}</span>
+          {unavailable(`${tool} not running`)}
+        </>
       ) : build ? (
-        <div className="cl-row">
-          <span className="cl-dot working" />
-          <span className="cl-text">Building the container… Add the agent when this is done.</span>
-        </div>
+        <>
+          <span>Building the container… {action} is available when this finishes.</span>
+          <span className="status">Building: {action} is unavailable</span>
+        </>
       ) : !state.image_ready ? (
-        <div className="cl-row">
-          <span className="cl-dot mute" />
-          <span className="cl-text">Uses {tool}. The first time, it downloads and builds the container, about 1.5 GB.</span>
-          <button type="button" className="cl-button" onClick={() => void act(async () => setBuild((await containerBuild(agent)).address))}>
-            Download and build
-          </button>
-        </div>
+        <>
+          <span className="actions"><span>Uses {tool}. The first time, it downloads and builds the container, about 1.5 GB.</span>
+            <Key size="sm" onClick={() => void act(async () => setBuild((await containerBuild(agent)).address))}>Download and build</Key></span>
+          {unavailable("Not built yet")}
+        </>
       ) : (
-        <div className="cl-row">
-          <svg className="cl-tick" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <path d="M3 7.2l2.6 2.6L11 4.4" fill="none" stroke="var(--quiet-working)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span className="cl-text">Uses {tool}, already on this Mac. Takes a little longer to start.</span>
-        </div>
+        <span>Uses {tool}, already on this Mac. Takes a little longer to start.</span>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && <span className="sp-error">{error}</span>}
     </div>
   );
 }
