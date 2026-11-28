@@ -402,7 +402,7 @@ impl Board {
     pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
         let (was, replaced) = restore(team, id, None)?;
         let mut out = shown(&was);
-        let reopened = replaced.is_some_and(|r| r["status"] == "done") && was["status"] != "done";
+        let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
         let text = format!(
             "The person moved card {} back out of Done ({}): {}.",
             s_of(&was, "id"),
@@ -411,6 +411,16 @@ impl Board {
         );
         out["told"] =
             json!(reopened && self.tell(team, was["role"].as_str(), &text, "You took its task back out of Done.")?);
+        // Undo of Give it to…: the agent it was given to is told the card is no longer its.
+        let given = replaced.as_ref().and_then(|r| r["role"].as_str()).filter(|r| Some(*r) != was["role"].as_str());
+        if let Some(given) = given {
+            let text = format!(
+                "The person took card {} back: {}. It is no longer yours; stop working on it.",
+                s_of(&was, "id"),
+                s_of(&was, "title")
+            );
+            self.tell(team, Some(given), &text, "You took the task back.")?;
+        }
         Ok(out)
     }
 
