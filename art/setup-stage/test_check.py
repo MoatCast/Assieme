@@ -32,6 +32,11 @@ def test_rejects_wrong_size():
     assert check.check_frame(saved(frame((41, 52), PAL[0])), PAL) == ["size 41x52, want 40x52"]
 
 
+def test_rejects_figure_touching_top_edge():
+    errs = check.check_frame(saved(frame((56, 56), PAL[0], at=(20, 0))), PAL, size=(56, 56))
+    assert "touches the top edge: head cut off" in errs, errs
+
+
 def test_size_none_skips_size():
     assert check.check_frame(saved(frame((48, 48), PAL[0])), PAL, size=None) == []
 
@@ -68,6 +73,19 @@ def test_manifest_missing_file():
 
 def test_import_does_not_shadow():
     assert clean.states_build.W == 40
+
+
+def test_clean_slot_size():
+    base = os.path.join(HERE, "chars", "claude-code", "east.png")
+    out = clean.clean(base, [base], size=(56, 56))
+    assert out[0].size == (56, 56)
+    assert out[0].getbbox() is not None
+
+
+def test_clean_output_in_palette():
+    base = os.path.join(HERE, "chars", "opencode", "east.png")
+    out = clean.clean(base, [base], size=(56, 56))[0]
+    assert {p[:3] for p in out.getdata() if p[3]} <= set(PAL)
 
 
 def test_order():

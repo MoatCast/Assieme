@@ -4,7 +4,7 @@ python3 art/setup-stage/clean.py <who> <motion> <src_dir> --base <png> [--loop] 
 
 Each source frame in <src_dir> (sorted by name) is placed on the 96 px working canvas, matched
 onto --base (a pose with the same posture: a walk is matched to stand-case, never a seated pose),
-cut to the 40 x 52 slot with the base's feet on the slot floor, and finished (palette remap to the
+cut to the slot (--size, 56 x 56 for the setup cast) with the base's feet on the slot floor, and finished (palette remap to the
 base's colours plus the band palette, lit edge). Writes final/<who>/<motion>-<n>.png.
 """
 import argparse
@@ -31,18 +31,19 @@ def order(frames, loop=False, reverse=False):
     return f + f[-2:0:-1] if loop else f
 
 
-def clean(base_path, sources, loop=False, reverse=False):
+def clean(base_path, sources, loop=False, reverse=False, size=None):
     sb = states_build
     base = sb.rgba(base_path)
-    pal = sorted(sb.colours(base) | set(sb.PAL))
+    pal = sb.PAL  # the band palette only: PixelLab rotations add shades outside it
     placed_base = sb.place(base, (0, 0))
     l, t, r, b = placed_base.getbbox()
-    origin = ((l + r) // 2 - sb.W // 2, b - sb.H)
+    w, h = size or (sb.W, sb.H)  # the band uses 40 x 52; the setup cast uses 56 x 56 so an open case fits
+    origin = ((l + r) // 2 - w // 2, b - h)
     out = []
     for s in order(sources, loop, reverse):
         im = sb.rgba(s)
-        img, _lost = sb.cut(sb.place(im, sb.match(base, im)), origin)
-        out.append(sb.finish(img, pal))
+        img, _lost = sb.cut(sb.place(im, sb.match(base, im)), origin, w, h)
+        out.append(sb.remap(sb.finish(img, pal), pal))  # the lit edge lifts dark pixels off the palette; snap them back
     return out
 
 
@@ -54,10 +55,12 @@ if __name__ == "__main__":
     a.add_argument("--base", required=True)
     a.add_argument("--loop", action="store_true")
     a.add_argument("--reverse", action="store_true")
+    a.add_argument("--size", default="56x56", help="slot WxH (56x56 for the setup cast)")
     o = a.parse_args()
     src = sorted(os.path.join(o.src_dir, f) for f in os.listdir(o.src_dir) if f.endswith(".png"))
     d = os.path.join(HERE, "final", o.who)
     os.makedirs(d, exist_ok=True)
-    for n, im in enumerate(clean(o.base, src, o.loop, o.reverse)):
+    size = tuple(int(v) for v in o.size.split("x"))
+    for n, im in enumerate(clean(o.base, src, o.loop, o.reverse, size)):
         im.save(os.path.join(d, f"{o.motion}-{n}.png"))
     print(f"{o.who}/{o.motion}: {n + 1} frames")

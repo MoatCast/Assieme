@@ -6,16 +6,20 @@
   "option": 2,
   "image_job": "87987fc5-cd20-4a63-9f31-4efc5e898956",
   "rejects": [
-   "profile view, clean coat; others have a speckled coat texture (0,4,8,13,15) or lost the case (7)"
-  ]
+   "profile view, clean coat; others have a speckled coat texture (0,4,8,13,15) or lost the case (7)",
+   "character 2c6cc18a-219b-403e-ac81-dd4ef98abdf2: head cut off at the top edge"
+  ],
+  "character": "01a4be56-3735-408a-8e70-f15f6135b142"
  },
  "codex": {
   "pick": "picks/codex.png",
   "option": 0,
   "image_job": "261af11d-5d89-4e7f-bafa-08ccfef7f1ee",
   "rejects": [
-   "dark case reads against the tan coat; 1-14 draw the case in the coat's colour; most face the viewer more than the band does"
-  ]
+   "dark case reads against the tan coat; 1-14 draw the case in the coat's colour; most face the viewer more than the band does",
+   "character c66385e1-2ce9-4799-8839-2e45be7211a2: head cut off at the top edge"
+  ],
+  "character": "8f594342-f59c-44b2-911f-c04ff2ff2dbf"
  },
  "gemini-cli": {
   "pick": "picks/gemini-cli.png",
@@ -23,7 +27,8 @@
   "image_job": "ecb571d5-0df8-4a05-a75b-47d26d054eca",
   "rejects": [
    "case in hand, calm stance; 4-7, 12-15 have no case; 1, 14 gesture"
-  ]
+  ],
+  "character": "2020fd56-e22b-4586-92a9-ae526925fb04"
  },
  "opencode": {
   "pick": "picks/opencode.png",
@@ -31,15 +36,18 @@
   "image_job": "edbdde38-a521-43b5-8ae7-5dad5e4a8d39",
   "rejects": [
    "clean face and case; 9, 10, 15 have uneven hair; the navy came out near charcoal in all 16"
-  ]
+  ],
+  "character": "f1b6d2cb-e477-4463-bd5e-8dca3dc89dbb"
  },
  "cursor": {
   "pick": "picks/cursor.png",
   "option": 7,
   "image_job": "888bf38f-5a0f-4786-92d2-df9f1394e20a",
   "rejects": [
-   "clear profile and case; 11, 15 have a heavy beard that reads as a mask at 1x"
-  ]
+   "clear profile and case; 11, 15 have a heavy beard that reads as a mask at 1x",
+   "character a6c32766-08ae-4370-8175-b2aba1302749: dark hair on the back of the head read as half the head missing"
+  ],
+  "character": "77d5fed8-5c87-4c90-ac46-1259d8b4330e"
  },
  "antigravity": {
   "pick": "picks/antigravity.png",
@@ -47,7 +55,8 @@
   "image_job": "7066751d-5ea1-4a74-a3bd-106e888472d3",
   "rejects": [
    "plain grey coat; 3, 5, 11, 13, 15 have brown speckles on the coat"
-  ]
+  ],
+  "character": "914ba6c0-97d2-4864-8e09-872d522419d0"
  },
  "stagehand": {
   "pick": "picks/stagehand.png",
@@ -55,6 +64,49 @@
   "image_job": "62a2986a-9499-4317-8d6d-45a75f31c385",
   "rejects": [
    "brown apron, distinct from gemini-cli's mustard; 0, 1, 4, 8, 12 have a mustard apron; 3, 7, 11, 14, 15 longer hair"
-  ]
+  ],
+  "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b"
+ },
+ "poses": {
+  "claude-code-kneel-open": "536f23c5-7d34-4168-b340-5c02821526eb",
+  "claude-code-tune": "93b6d439-7db3-4b56-84ab-7bc11628440a",
+  "claude-code-sit-case": "02da5734-15be-4451-a7e2-a11fa5ad61a3",
+  "codex-kneel-open": "7ea79be5-7702-4a01-8f0a-b19e47fb00f9",
+  "codex-tune": "90821daf-6c95-40e3-8da5-10f0a9ff5084",
+  "codex-sit-case": "2eee4fb0-5d50-46d0-b9b3-979dad60dd47",
+  "gemini-cli-kneel-open": "06418410-aa4c-4268-b91d-71ebb3832276",
+  "gemini-cli-tune": "90281fba-ccfe-4b85-b032-76e5ad4f3729",
+  "gemini-cli-sit-case": "9814c6e9-2a96-4ba7-84f0-e9d5affb5e16",
+  "opencode-kneel-open": "a5770ce1-4c52-44c7-b9fe-bcd3c6405b22",
+  "opencode-tune": "2b83cde9-7e9d-4b1b-bb22-87d0b42c60d3",
+  "opencode-sit-case": "16824a26-d2ae-42c6-89ff-9ca5a5408d2f",
+  "cursor-kneel-open": "2968f58e-ec53-4db5-8b98-99b53711c2e4",
+  "cursor-tune": "1c121360-c507-481d-8235-9cd5688bac57",
+  "cursor-sit-case": "1f13fbeb-aeae-4f75-a31e-bb4ee96d413e",
+  "antigravity-kneel-open": "53c625e2-fc93-4160-83ea-c76c1ebba8da",
+  "antigravity-tune": "614e6fe6-fc4d-41e5-87d8-8c3ddc6fa3e3",
+  "antigravity-sit-case": "5b03bd55-4ea9-451f-bec8-8815940b02e2",
+  "stagehand-at-board": "ffc42ad7-5c8a-43f6-be4e-2da5c3db1e4c",
+  "stagehand-crate": "24ed91c4-f056-4db2-b4af-fef988b46c33",
+  "stagehand-carry-chairs": "01bf3e95-2dab-457b-b935-0ebc01c02423",
+  "stagehand-hold-sheet": "0158c0c2-0fa7-4a88-a897-18bf84d9b4b0",
+  "conductor-score-shut": "90971350-355f-47c2-bae2-d6386a951700",
+  "conductor-score-open": "0dd03dc9-4acb-4371-9065-42b0ed8385af",
+  "conductor-baton-raised": "43218330-d779-4ed0-9884-90f4e03a1fa4",
+  "claude-code-east-v2": "15165673-2e4a-405c-baa8-bcbb497591d3",
+  "codex-east-v2": "c715fed7-760c-4084-b830-46cdf57787ab",
+  "cursor-east-v2": "f2bcd7de-bba3-4eb3-ad58-002321effdc9"
+ },
+ "pose_rejects": {
+  "conductor v1 (ab72948f, 5513c62a, 10adcde6)": "the figure came out smaller than the conductor today; redone with seed 7 and \"same size and position\""
+ },
+ "slot": "56 x 56 for the setup cast (an open case is wider than the band's 40 x 52)",
+ "balance_after_task3": 497.9,
+ "hand_fixes": {
+  "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png."
+ },
+ "unused_jobs": {
+  "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",
+  "c762dd5a-58ec-444b-848c-aca50dc0f6bd": "cello redraw at 48x64, superseded by the hand fix (10 generations)"
  }
 }

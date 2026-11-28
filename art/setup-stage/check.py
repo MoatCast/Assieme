@@ -2,6 +2,7 @@
 
 python3 art/setup-stage/check.py <png>...            frames, 40 x 52 each
 python3 art/setup-stage/check.py --props <png>...    props and backdrops, any size
+python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames
 python3 art/setup-stage/check.py --manifest <json>
 Exits 1 and lists every failure.
 """
@@ -22,6 +23,8 @@ def check_frame(path, pal, size=(40, 52)):
     errs = []
     if size and im.size != tuple(size):
         errs.append(f"size {im.width}x{im.height}, want {size[0]}x{size[1]}")
+    if size and any(im.getpixel((x, 0))[3] for x in range(im.width)):
+        errs.append("touches the top edge: head cut off")
     allowed = set(pal)
     for c in sorted({p[:3] for p in im.getdata() if p[3]} - allowed):
         errs.append("stray colour #%02x%02x%02x" % c)
@@ -60,8 +63,12 @@ if __name__ == "__main__":
     if args[:1] == ["--manifest"]:
         errs = check_manifest(args[1])
     else:
-        props = args[:1] == ["--props"]
-        for p in args[1:] if props else args:
-            errs += [f"{p}: {e}" for e in check_frame(p, PAL, size=None if props else (40, 52))]
+        size = (40, 52)
+        if args[:1] == ["--props"]:
+            size, args = None, args[1:]
+        elif args[:1] == ["--size"]:
+            size, args = tuple(int(v) for v in args[1].split("x")), args[2:]
+        for p in args:
+            errs += [f"{p}: {e}" for e in check_frame(p, PAL, size=size)]
     print("\n".join(errs) or "ok")
     sys.exit(1 if errs else 0)
