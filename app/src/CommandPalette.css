@@ -1,7 +1,7 @@
 .palette-scrim { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 120px;
-  background: color-mix(in srgb, var(--quiet-ink) 20%, transparent); }
+  background: var(--color-scrim); }
 .palette { display: flex; flex-direction: column; width: 560px; max-width: calc(100% - 32px); overflow: clip; border: 1px solid var(--quiet-line);
-  border-radius: 16px; background: var(--quiet-surface); box-shadow: 0 12px 40px color-mix(in srgb, var(--quiet-ink) 20%, transparent); }
+  border-radius: 16px; background: var(--quiet-surface); box-shadow: var(--shadow-sheet); }
 .palette-search { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--quiet-line); }
 .palette-search svg { flex-shrink: 0; }
 .palette-search input { flex-grow: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--quiet-ink); font: inherit; font-size: 15px; line-height: 20px; }

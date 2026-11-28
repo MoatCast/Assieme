@@ -133,21 +133,23 @@
   --quiet-line-strong: var(--color-border-strong);
   --quiet-control: var(--color-control-edge);
   --quiet-edge: var(--color-text-mute);
-  --quiet-edge-waste: var(--color-note-text);
+  --quiet-edge-waste: var(--quiet-waste);
   --quiet-idle: var(--color-text-mute);
   --quiet-track: var(--color-raised);
   --quiet-ink: var(--color-text);
   --quiet-on-ink: var(--color-key-text);
-  --quiet-on-ink-accent: var(--color-key);
-  --quiet-on-ink-ok: var(--color-working);
+  --quiet-on-ink-accent: var(--color-key-text); /* a text button on an ivory notice */
+  --quiet-on-ink-ok: var(--color-working-tint); /* the tick on an ivory notice: dark green on ivory */
   --quiet-slate: var(--color-text-soft);
   --quiet-mute: var(--color-text-mute);
   --quiet-accent: var(--color-assieme);
   --quiet-working: var(--color-working);
   --quiet-working-text: var(--color-working);
-  --quiet-working-line: var(--color-working-tint);
-  --quiet-waste: var(--color-note-text);
-  --quiet-waste-text: var(--color-note-text);
+  --quiet-working-line: var(--color-working);
+  /* Look A has no warning colour yet: the old dark amber (Paper --quiet-dark-waste, --quiet-dark-waste-text) until the
+     screens that show limits and noise move in Wave 2. */
+  --quiet-waste: #D9A441;
+  --quiet-waste-text: #E0B45E;
   --quiet-needs-you: var(--color-needs-you);
   --quiet-needs-you-text: var(--color-needs-you-text);
   --quiet-needs-you-tint: var(--color-needs-you-tint);
@@ -165,14 +167,14 @@
   --quiet-diff-del-bg: var(--color-diff-del);
   --quiet-diff-del-text: var(--color-diff-del-text);
   --quiet-diff-del-number: var(--color-text-mute);
-  --quiet-musician-d: var(--color-assieme-border);
+  --quiet-musician-d: var(--color-text-mute); /* old 16 x 18 drawing only: readable on the ground */
   --quiet-musician-l: var(--color-text);
   --quiet-musician-m: var(--color-assieme);
   --quiet-musician-c: var(--color-text-soft);
   --quiet-musician-k: var(--color-note-text);
   --quiet-musician-b: var(--color-key-edge);
   --quiet-musician-w: var(--color-text);
-  --quiet-musician-e: var(--color-text-mute);
+  --quiet-musician-e: var(--color-text-soft);
   --quiet-musician-grey: var(--color-text-mute);
   --quiet-select: var(--color-raised);
   --quiet-fixed-tint: var(--color-working-tint);

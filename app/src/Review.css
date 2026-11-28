@@ -61,7 +61,7 @@
 
 /* react-diff-view, to Paper's values: one line-number column, then the code with its + or −. */
 .review-diff { --diff-background-color: transparent; --diff-font-family: var(--quiet-font-mono); font-size: 12px;
-  --diff-text-color: var(--quiet-ink); --diff-selection-background-color: color-mix(in srgb, var(--quiet-accent) 25%, transparent); }
+  --diff-text-color: var(--quiet-ink); --diff-selection-background-color: var(--color-raised); }
 .review-diff col.diff-gutter-col { width: 0; }
 .review-diff col.diff-gutter-col + col.diff-gutter-col { width: 60px; }
 .review-diff .diff-line { line-height: 22px; }

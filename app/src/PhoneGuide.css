@@ -5,7 +5,10 @@
 .phone-session-head b { flex: 1; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--quiet-ink); }
 .phone-session-head .mono { font-family: var(--quiet-font-mono); font-size: 12px; line-height: 16px; color: var(--quiet-mute); }
 .phone-session .tick { width: 20px; height: 20px; flex-shrink: 0; border-radius: 10px; border: 1.5px solid var(--quiet-line-strong); box-sizing: border-box; }
-.phone-session .tick.on { border: none; background: var(--quiet-working) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.2l2.6 2.6L14 7.4' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat; }
+.phone-session .tick.on { position: relative; border: none; background: var(--quiet-working); }
+.phone-session .tick.on::after { content: ""; position: absolute; inset: 0; background: var(--color-key-text); /* the tick, cut from the mask */
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.2l2.6 2.6L14 7.4' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.2l2.6 2.6L14 7.4' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat; }
 .phone-session ol { margin: 0 0 0 30px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; list-style: none; counter-reset: step;
   background: var(--quiet-fog); border-radius: var(--quiet-radius-inner); }
 .phone-session li { display: flex; gap: 10px; counter-increment: step; font-size: 12px; line-height: 16px; color: var(--quiet-slate); }

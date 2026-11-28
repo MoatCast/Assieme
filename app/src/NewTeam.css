@@ -137,7 +137,7 @@
 .newteam .option:hover { border-color: var(--quiet-control); }
 .newteam .option.on { border: 2px solid var(--quiet-ink); padding: 13px 17px; }
 /* Focus is a ring outside the card, so it never reads as the selected card's border. */
-.newteam .option:focus-visible, .newteam .kind-card:focus-visible { outline: 2px solid var(--quiet-accent); outline-offset: 3px; }
+.newteam .option:focus-visible, .newteam .kind-card:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
 .newteam .kind-card:focus:not(:focus-visible) { outline: none; }
 .newteam .later-note { margin: 0; color: var(--quiet-slate); font-size: 12px; line-height: 16px; }
 .newteam .option b { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--quiet-ink); }

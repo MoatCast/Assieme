@@ -41,18 +41,47 @@ test("dark only: no light/dark switch", () => {
   expect(css).not.toMatch(/prefers-color-scheme|var\(--light|var\(--dark|light-dark\(/);
 });
 
-test("every --quiet-* alias points at a token", () => {
+// Old names with no look A token yet (Paper --quiet-dark-waste and --quiet-dark-waste-text), until Wave 2.
+const LEGACY_VALUES: Record<string, string> = { "--quiet-waste": "#D9A441", "--quiet-waste-text": "#E0B45E" };
+
+test("every --quiet-* alias points at a declared token", () => {
   const aliases = [...css.matchAll(/^\s*(--quiet-[\w-]+):\s*([^;]+);/gm)];
   expect(aliases.length).toBeGreaterThan(60);
-  for (const [, name, value] of aliases) expect(value, name).toMatch(/^(var\(--(color|radius|font)-[\w-]+\)|none)$/);
+  for (const [, name, value] of aliases) {
+    if (name in LEGACY_VALUES) {
+      expect(value, name).toBe(LEGACY_VALUES[name]);
+      continue;
+    }
+    expect(value, name).toMatch(/^(var\(--[\w-]+\)|none)$/);
+    if (value !== "none") expect(declared(value.slice(4, -1)), `${name} -> ${value}`).toBeDefined();
+  }
+});
+
+test("every var() in tokens.css names a declared property", () => {
+  for (const [, target] of css.matchAll(/var\((--[\w-]+)\)/g)) expect(declared(target), target).toBeDefined();
 });
 
 // Wave 2 moves these into tokens; no new file may join the list.
 const STILL_TO_MOVE = new Set(["AgentPanel.css", "FixRow.css", "Terminal.tsx"]);
 
+// Hex, colour functions, and named colours given to a colour property or attribute.
+const COLOUR = new RegExp([
+  String.raw`#[0-9a-fA-F]{3,8}\b(?![\w-])`,
+  String.raw`\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(`,
+  String.raw`\b(fill|stroke|color|background(-color)?|border(-\w+)?(-color)?|outline(-color)?|stop-color)\s*[:=]\s*['"]?(white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|silver|navy|maroon|teal)\b`,
+  String.raw`\b(fill|stroke)=\\?['"](white|black|red|green|blue|gray|grey)\b`,
+].join("|"));
+
+test("the colour check catches each form", () => {
+  for (const bad of ["color: #fff;", "fill: rgb(1,2,3)", "c: oklch(0.5 0.1 20)", "c: lab(50 2 3)", "c: color(display-p3 1 0 0)",
+    "stroke='white'", 'fill="black"', "background: red;"]) expect(COLOUR.test(bad), bad).toBe(true);
+  for (const fine of ["color: var(--color-text);", "color-mix(in srgb, var(--color-key-text) 60%, transparent)", "stroke='currentColor'",
+    "#root", "white-space: nowrap"]) expect(COLOUR.test(fine), fine).toBe(false);
+});
+
 test("no colour outside tokens.css", () => {
   const offenders = fs.readdirSync("src", { recursive: true })
     .filter((f) => /\.(css|tsx?)$/.test(f) && !/\.test\.|tokens\.css|musicians\.gen/.test(f) && !STILL_TO_MOVE.has(f))
-    .filter((f) => /#[0-9a-fA-F]{3,8}\b(?![\w-])|rgba?\(|hsla?\(/.test(fs.readFileSync(`src/${f}`, "utf8")));
+    .filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")));
   expect(offenders).toEqual([]);
 });
