@@ -1,0 +1,84 @@
+"""Copy the setup stage into the app: pre-faded backdrops, the frames SetupStage plays, and each frame's box.
+
+python3 art/setup-stage/app_export.py   -> app/src/assets/setup-stage/ and app/src/setupScene.gen.json
+
+The backdrops are faded exactly as service.py fades the Paper stills (lights, veil, dither into --color-ground) but
+without figures: the app draws the figures on top, so they can arrive, blink and play. Figures stand right of the
+text column (x >= 376), where the fade is all but clear, so drawing them unfaded matches the stills.
+"""
+import json
+import os
+import shutil
+import sys
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import service  # noqa: E402
+import still  # noqa: E402
+
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+OUT = os.path.join(ROOT, "app", "src", "assets", "setup-stage")
+GEN = os.path.join(ROOT, "app", "src", "setupScene.gen.json")
+STAGE_LIGHTS = ["work", "spot-wide", "full", "half"]
+EDGES = {"task": service.TEXT_EDGE, "team": 362}
+
+
+def stage_backdrop(lights, edge):
+    art = Image.open(os.path.join(HERE, "backdrop", "stage-big.png")).convert("RGBA")
+    top = (96, 136) if edge == 362 else service.TOP_BAR
+    art = service.veil(still.light(art, lights), edge)
+    art = service.dither_fade(art, service.opacity_for(art.width, art.height, *service.STAGE_LIT, text_edge=edge,
+                                                       bottom=service.FLOOR_FRONT, top=top), service.GROUND)
+    return art.crop((0, 0, art.width - service.SHIFT, art.height))
+
+
+def backstage_backdrop(dim):
+    art = Image.open(os.path.join(HERE, "backdrop", "backstage-big.png")).convert("RGBA")
+    if dim < 1:
+        art = Image.blend(art, Image.new("RGBA", art.size, service.GROUND + (255,)), 1 - dim)
+    return service.dither_fade(art, service.opacity_for(art.width, art.height, service.LIT_X, service.FLOOR_Y - 30),
+                               service.GROUND)
+
+
+def main():
+    if os.path.isdir(OUT):
+        shutil.rmtree(OUT)
+    os.makedirs(OUT)
+    boxes = {}
+    for lights in STAGE_LIGHTS:
+        for name, edge in EDGES.items():
+            stage_backdrop(lights, edge).save(os.path.join(OUT, f"stage-{lights}-{name}.png"))
+    for dim, name in ((1.0, "lit"), (0.7, "dark")):
+        backstage_backdrop(dim).save(os.path.join(OUT, f"backstage-{name}.png"))
+    for who in sorted(os.listdir(os.path.join(HERE, "final"))):
+        src = os.path.join(HERE, "final", who)
+        if who == "rejected" or not os.path.isdir(src):
+            continue
+        os.makedirs(os.path.join(OUT, who))
+        for f in sorted(os.listdir(src)):
+            if not f.endswith(".png"):
+                continue
+            im = still.sprite(who, f[:-4])  # the conductor loses the small podium drawn into his frames
+            im.save(os.path.join(OUT, who, f))
+            boxes[f"{who}/{f[:-4]}"] = [*im.size, *im.getbbox()]
+    os.makedirs(os.path.join(OUT, "props"))
+    for f in sorted(os.listdir(os.path.join(HERE, "props"))):
+        im = Image.open(os.path.join(HERE, "props", f)).convert("RGBA")
+        im.save(os.path.join(OUT, "props", f))
+        boxes[f"props/{f[:-4]}"] = [*im.size, *im.getbbox()]
+    band = os.path.join(ROOT, "app", "src", "assets", "musicians")
+    for inst in sorted(os.listdir(band)):
+        p = os.path.join(band, inst, "resting.png")
+        if os.path.exists(p):
+            im = Image.open(p).convert("RGBA")
+            boxes[f"band/{inst}"] = [*im.size, *im.getbbox()]
+    with open(GEN, "w") as fh:
+        json.dump({"note": "Written by art/setup-stage/app_export.py: [w, h, left, top, right, bottom] per frame.",
+                   "boxes": boxes}, fh, separators=(",", ":"))
+        fh.write("\n")
+
+
+if __name__ == "__main__":
+    main()

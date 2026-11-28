@@ -1,61 +1,40 @@
-import "@testing-library/jest-dom/vitest";
-import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import TeamRules from "./TeamRules";
 import { PRACTICES } from "./practicesFixture";
+import TeamRules, { rulesOn } from "./TeamRules";
 
 afterEach(cleanup);
-const PANEL = { steps: ["project", "task", "team", "start"] as ("project" | "task" | "team" | "start")[], at: "start" as const, answers: {}, onGo: () => {} };
-
-function rules(start: Record<string, boolean> = {}) {
-  const h = { onChange: vi.fn(), onDone: vi.fn() };
-  function Harness() {
-    const [v, setV] = useState(start);
-    return <TeamRules panel={PANEL} practices={PRACTICES} project="/Users/me/checkout-service" value={v} onDone={h.onDone}
-      onChange={(x) => { h.onChange(x); setV(x); }} />;
-  }
-  render(<Harness />);
-  return h;
+function Harness({ onDone, seen }: { onDone: () => void; seen: (v: Record<string, boolean>) => void }) {
+  const [v, setV] = useState<Record<string, boolean>>({});
+  return <TeamRules practices={PRACTICES} value={v} onChange={(x) => { setV(x); seen(x); }} onDone={onDone} />;
 }
 
-test("groups are on and switch off, for this team only", () => {
-  const h = rules();
-  screen.getByRole("heading", { name: "Team rules for checkout-service" });
-  screen.getByText("All on. Each one came from a problem on a real team. Turning one off changes this team only.");
-  const switches = screen.getAllByRole("switch") as HTMLInputElement[];
-  expect(switches.map((s) => s.checked)).toEqual([true, true, true, true, true]); // no bigger-team switches here
-  fireEvent.click(screen.getByRole("switch", { name: "Careful reviews" }));
-  expect(h.onChange).toHaveBeenLastCalledWith({ reviews: false });
-  expect(screen.getAllByText("2 rules").length).toBe(5);
+test("rulesOn counts a rule while it and its group are on", () => {
+  expect(rulesOn(PRACTICES, {})).toBe(10);
+  expect(rulesOn(PRACTICES, { messages: false, "safety-a": false })).toBe(7);
 });
 
-test("a group's chevron opens its rules, each with a switch that follows the group", () => {
-  const h = rules();
-  fireEvent.click(screen.getByRole("button", { name: "Careful reviews: each rule" }));
-  fireEvent.click(screen.getByRole("switch", { name: "reviews rule a" }));
-  const sheet = screen.getByRole("dialog", { name: "Careful reviews" });
-  fireEvent.click(sheet.querySelector<HTMLInputElement>("input[aria-label='Careful reviews']")!);
-  expect((screen.getByRole("switch", { name: "reviews rule b" }) as HTMLInputElement).disabled).toBe(true);
-  expect(h.onChange).toHaveBeenLastCalledWith({ "reviews-a": false, reviews: false });
+test("one group open at a time, each switch changes this team, Discard changes puts back what was there", () => {
+  const onDone = vi.fn();
+  const seen = vi.fn();
+  render(<Harness onDone={onDone} seen={seen} />);
+  screen.getByText("The 10 rules you can change, in five groups. 5 more are always on. Changes here apply to this team only. Defaults for new teams are in Settings › Team rules.");
+  screen.getByText("messages rule a");
+  fireEvent.click(screen.getByRole("button", { name: /Safe by default/ }));
+  screen.getByText("safety rule a");
+  expect(screen.queryByText("messages rule a")).toBeNull();
+  fireEvent.click(screen.getByRole("switch", { name: "safety rule a" }));
+  expect(seen).toHaveBeenLastCalledWith({ "safety-a": false });
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(seen).toHaveBeenLastCalledWith({});
+  expect(onDone).toHaveBeenCalled();
 });
 
-test("the always-on count comes from the list", () => {
-  rules();
-  expect(document.querySelector(".basics")?.textContent).toMatch(/^Plus 5 that are always on/);
-  fireEvent.click(screen.getByRole("button", { name: "See all" }));
-  expect(screen.getByRole("dialog", { name: "Always on" }).textContent).toContain("3Basic 3");
-});
-
-test("Done returns", () => {
-  const h = rules();
-  screen.getByText("You can change these any time in Settings.");
-  fireEvent.click(screen.getByRole("button", { name: "Done" }));
-  expect(h.onDone).toHaveBeenCalled();
-});
-
-test("a group's sheet is labelled Team rules", () => {
-  rules();
-  fireEvent.click(screen.getByRole("button", { name: "Careful reviews: each rule" }));
-  screen.getByText("Team rules");
+test("a rule's switch is off-limits while its group is off; the always-on list is numbered", () => {
+  render(<Harness onDone={() => {}} seen={() => {}} />);
+  fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
+  expect((screen.getByRole("switch", { name: "messages rule a" }) as HTMLButtonElement).disabled).toBe(true);
+  screen.getByText("Basic 5");
+  screen.getByText("5.");
 });

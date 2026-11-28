@@ -1,0 +1,50 @@
+/* The setup stage: full-window art, right-aligned and top-aligned, behind the page's text column. */
+.setup-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--color-ground);
+}
+.setup-stage-art {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.setup-backdrop,
+.setup-figure {
+  position: absolute;
+  image-rendering: pixelated;
+  user-select: none;
+}
+.setup-backdrop {
+  left: 0;
+  top: 0;
+}
+
+/* Lights dip and come up: the stage fades towards the ground and back. */
+.setup-stage-art.dip {
+  animation: setup-dip var(--dip-ms) ease-in-out;
+}
+@keyframes setup-dip {
+  40%, 55% { opacity: 0.15; }
+}
+/* A tool's player walks in from the right wing to its mark. */
+.setup-figure.arrive {
+  animation: setup-arrive var(--arrive-ms) linear;
+}
+@keyframes setup-arrive {
+  from { translate: 240px 0; }
+}
+/* A changed seat's light blinks; the seat changes while it is dark. */
+.setup-figure.blink {
+  animation: setup-blink var(--blink-ms) steps(2, jump-none);
+}
+@keyframes setup-blink {
+  50% { opacity: 0.2; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-stage-art.dip, .setup-figure.arrive, .setup-figure.blink { animation: none; }
+}

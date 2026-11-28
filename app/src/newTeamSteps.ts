@@ -71,3 +71,112 @@ export function whileTheyWork(fixes: Pick<Settings["fixes"], "nudge" | "compact"
     ? `${start} fixes it on its own and lists the result. If a fix doesn’t work, it pauses the agent and asks you.`
     : `${start} tells you and offers a fix. Change this in Settings › Fixes.`;
 }
+
+// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Other teams, Team rules. ----
+
+const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const agentsCount = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
+
+/** "Builder and reviewer", "Builder, reviewer and tester", "Two builders, a reviewer and a tester". */
+export function teamTitle(roles: Pick<RoleDraft, "name">[]): string {
+  const counts = new Map<string, number>();
+  for (const r of roles) {
+    const b = r.name.replace(/-\d+$/, "");
+    counts.set(b, (counts.get(b) ?? 0) + 1);
+  }
+  const many = [...counts.values()].some((n) => n > 1);
+  const parts = [...counts].map(([b, n]) => (n > 1 ? `${NUMBER[n] ?? n} ${b}s` : many ? `${/^[aeiou]/.test(b) ? "an" : "a"} ${b}` : b));
+  return cap(and(parts));
+}
+
+/** The row's description: the role's job as a phrase ("writes the change in its own copy."). */
+export const jobPhrase = (job: string) => {
+  const j = job.trim();
+  return !j ? "" : `${j.charAt(0).toLowerCase()}${j.slice(1)}${/[.!?]$/.test(j) ? "" : "."}`;
+};
+
+/** Whose plan each coding agent's tokens come from. */
+export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Cursor" };
+
+/** One agent that can't start yet, and why: "needs Docker Desktop", "waits for Codex sign-in". */
+export type Waiting = { name: string; why: string };
+
+/** Team and start's footer note: whose plan the starting agents use, and who can't start yet. */
+export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Waiting[]): string {
+  const out = new Set(waiting.map((w) => w.name));
+  const starting = roles.filter((r) => !out.has(r.name));
+  const plans = [...new Set(starting.map((r) => PLAN[r.agent]).filter(Boolean))] as string[];
+  const parts: string[] = [];
+  if (!waiting.length && plans.length === 1) {
+    parts.push(starting.length === 1 ? `This agent uses tokens from your ${plans[0]} plan.`
+      : `These agents use tokens from your ${plans[0]} plan.`);
+    if (starting.length > 1) parts.push(`${cap(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
+  } else if (waiting.length && starting.length) {
+    for (const p of plans) {
+      const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
+      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+    }
+    parts.push(`Only ${and(starting.map((r) => r.name))} can start.`);
+  } else if (!waiting.length) {
+    for (const p of plans) {
+      const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
+      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+    }
+  }
+  for (const w of waiting) parts.push(`${w.name} ${w.why}.`);
+  return parts.join(" ");
+}
+
+/** What an edit in the person's own words changed, as the card's report, and which settings to ring. */
+export function editReport(before: RoleDraft[], after: RoleDraft[], kindName: (k: string) => string): { text: string; changed: string[] } {
+  const was = new Map(before.map((r) => [r.name, r]));
+  const now = new Set(after.map((r) => r.name));
+  const lines: string[] = [];
+  const changed: string[] = [];
+  const added = after.filter((r) => !was.has(r.name)).map((r) => r.name);
+  const removed = before.filter((r) => !now.has(r.name)).map((r) => r.name);
+  if (added.length) lines.push(`Added ${and(added)}.`);
+  if (removed.length) lines.push(`Removed ${and(removed)}.`);
+  for (const r of after) {
+    const o = was.get(r.name);
+    if (!o) continue;
+    if (o.agent !== r.agent) { lines.push(`${r.name} now uses ${kindName(r.agent)}.`); changed.push(`${r.name}:agent`); }
+    else if (o.model !== r.model || o.effort !== r.effort) changed.push(`${r.name}:agent`);
+    if ((o.level ?? null) !== (r.level ?? null)) changed.push(`${r.name}:level`);
+    if ((o.kind ?? null) !== (r.kind ?? null)) changed.push(`${r.name}:kind`);
+  }
+  return { text: lines.join(" ") || "The team is the same.", changed };
+}
+
+/** Settings › Defaults for new teams, applied to a preset's agent as New team opens. A read-only agent keeps its level. */
+export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, installed: (k: string) => boolean): RoleDraft {
+  if (!d) return r;
+  const agent = d.agent && installed(d.agent) ? d.agent : r.agent;
+  return {
+    ...r, agent,
+    ...(agent !== r.agent ? { model: null, effort: null } : {}),
+    ...(d.agent && agent === d.agent && d.model ? { model: d.model } : {}),
+    ...(d.level && r.checkout === "branch" ? { level: d.level } : {}),
+    ...(d.container ? { container: true } : {}),
+  };
+}
+
+/** "today", "yesterday" or "on 12 November": when a draft was kept. */
+export function keptWhen(at: number | undefined, now = Date.now()): string {
+  if (!at) return "earlier";
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`;
+}
+
+/** The agents a Start sends: all but those that can't start yet. An agent whose lead is left out reports to that lead's
+ *  own lead, or to the person. */
+export function startingRoles(roles: RoleDraft[], out: Set<string>): RoleDraft[] {
+  const byName = new Map(roles.map((r) => [r.name, r]));
+  const lead = (p: string | null): string | null => {
+    for (let seen = 0; p && out.has(p) && seen < roles.length; seen++) p = byName.get(p)?.parent ?? null;
+    return p && !out.has(p) ? p : null;
+  };
+  return roles.filter((r) => !out.has(r.name)).map((r) => (r.parent && out.has(r.parent) ? { ...r, parent: lead(r.parent) } : r));
+}

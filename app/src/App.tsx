@@ -25,7 +25,7 @@ function MoveToApplications() {
   };
   return (
     <div className="setup service standalone" data-tauri-drag-region>
-      <StageSlot step="service" git={false} tools={{}} />
+      <StageSlot step="service" service="move" git={false} tools={{}} />
       <div className="service-col">
         <h1 className="setup-title">Move Assieme to Applications</h1>
         <p className="setup-lede">Assieme is running from the disk image. Move it to Applications so it keeps working after a restart.</p>

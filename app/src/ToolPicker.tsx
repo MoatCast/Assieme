@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { ToolChoice, ToolItem } from "./bridge";
+import type { RoleDraft, ToolChoice, ToolItem } from "./bridge";
+import { AssiemeBadge, MenuDivider, MenuHeading, MenuItem, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./ToolPicker.css";
 
@@ -119,6 +120,58 @@ export default function ToolPicker({ items, value, suggested, roleName, roleKind
           <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
           <button type="button" className="btn-primary" onClick={() => onDone({ tools_off: off, tools_new: fresh })}>Done</button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** How many tools are on for an agent: what its kind lets Assieme choose and is not turned off. */
+export const toolsOn = (items: ToolItem[], r: Pick<RoleDraft, "tools_off">) => counted(items).filter((i) => !(r.tools_off ?? []).includes(i.id)).length;
+
+/** Team and start's tools menu (Paper 5a, the fourth menu): servers one by one, plugins through the picker, skills
+ *  together, and whether tools installed later start on. Each switch applies at once. */
+export function ToolsMenu({ items, role, onChange, onChoose }: {
+  items: ToolItem[]; role: Pick<RoleDraft, "tools_off" | "tools_new">; onChange: (c: ToolChoice) => void; onChoose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const off = role.tools_off ?? [];
+  const fresh = role.tools_new ?? true;
+  const free = counted(items);
+  const set = (ids: string[], on: boolean) => onChange({ tools_off: on ? off.filter((x) => !ids.includes(x)) : [...new Set([...off, ...ids])], tools_new: fresh });
+  const q = query.trim().toLowerCase();
+  const servers = free.filter((i) => i.type === "server" && (!q || i.name.toLowerCase().includes(q)));
+  const plugins = free.filter((i) => i.type === "plugin" || i.type === "extension");
+  const skills = free.filter((i) => i.type === "skill");
+  const onCount = (xs: ToolItem[]) => xs.filter((i) => !off.includes(i.id)).length;
+  return (
+    <div className="tools-menu">
+      <input className="tools-search" aria-label="Search tools" value={query} onChange={(e) => setQuery(e.target.value)}
+        placeholder={`Search tools (${onCount(free)} of ${free.length} on)`} />
+      {servers.length > 0 && <>
+        <MenuHeading>Servers</MenuHeading>
+        {servers.map((i) => (
+          <div className="tools-row" key={i.id}>
+            <code>{i.name}</code>
+            <Toggle label={i.name} checked={!off.includes(i.id)} onChange={(on) => set([i.id], on)} />
+          </div>
+        ))}
+      </>}
+      {(plugins.length > 0 || skills.length > 0) && <MenuHeading>Tools: servers, plugins and skills</MenuHeading>}
+      {plugins.length > 0 && (
+        <MenuItem hint="Choose…" onSelect={onChoose}>{`Plugins: ${onCount(plugins)} of ${plugins.length} on`}</MenuItem>
+      )}
+      {skills.length > 0 && (
+        <div className="tools-row">
+          <span className="tools-two"><span>{onCount(skills) === skills.length ? `Skills: all ${skills.length}` : `Skills: ${onCount(skills)} of ${skills.length}`}</span>
+            <small>Only tools that are on are used, so fewer tools cost less.</small></span>
+          <Toggle label="Skills" checked={onCount(skills) > 0} onChange={(on) => set(skills.map((i) => i.id), on)} />
+        </div>
+      )}
+      <div className="tools-note"><AssiemeBadge /><span>Assieme’s team tools are always on.</span></div>
+      <MenuDivider />
+      <div className="tools-row">
+        <span>Turn on tools I install later</span>
+        <Toggle label="Turn on tools I install later" checked={fresh} onChange={(on) => onChange({ tools_off: off, tools_new: on })} />
       </div>
     </div>
   );

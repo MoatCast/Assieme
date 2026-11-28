@@ -55,87 +55,90 @@ async function open() {
 
 test("lists what other tools left, grouped by tool, and says when a team still runs there", async () => {
   await open();
-  for (const h of ["From Conductor", "From Claude Squad", "From herdr", "Other agent work found"]) expect(screen.getByText(h)).toBeTruthy();
-  expect(screen.getByText("from its branches and agent history")).toBeTruthy();
-  expect(screen.getByText("3 workspaces · Claude Code, Codex · 2 with unmerged work")).toBeTruthy();
-  expect(screen.getAllByText("Still running in herdr: stop it there first.")).toHaveLength(1);
-  expect(screen.getAllByText("Bring over")).toHaveLength(4);
+  for (const h of ["From Conductor", "From Claude Squad and herdr", "Other agent work found in its copies and agent history"]) screen.getByText(h);
+  screen.getByText(": 3 workspaces, Claude Code, Codex, 2 with unmerged work");
+  screen.getByText("Still running in herdr: stop it there first.");
+  screen.getByText("+7");
 });
 
-test("a herdr team goes straight to New team, as before", async () => {
+test("A new team goes back to New team", async () => {
+  const { onClose } = await open();
+  fireEvent.click(screen.getByRole("button", { name: /A new team/ }));
+  expect(onClose).toHaveBeenCalled();
+});
+
+test("a herdr team shows what it becomes; untick its agents and only the kept ones go over", async () => {
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api", task: "Add a cart",
+    roles: ["lead", "builder-1", "builder-2"].map((name) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" })) });
   const { onImported } = await open();
-  fireEvent.click(screen.getAllByText("Bring over")[2]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[2]);
   await flush();
   expect(b.herdrImport).toHaveBeenCalledWith("running:shop-api");
+  screen.getByText(/shop-api is still running in herdr/);
+  screen.getByText("2 agents keep their names");
+  fireEvent.click(screen.getByRole("button", { name: "Show all 2 ›" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "builder-2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with 2 agents" }));
+  expect(onImported.mock.calls[0][0].roles.map((r: { name: string }) => r.name)).toEqual(["lead", "builder-1"]);
+});
+
+test("what it becomes: ticks follow the person, builders renumber, scripts are each a choice, and Back returns", async () => {
+  const { onImported } = await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  await flush();
+  screen.getByText("Claude Code, Opus: 4 commits not merged");
+  screen.getByText("Tick it to bring it anyway.", { exact: false });
+  fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
+  screen.getByText("builder-1");  // lisbon is now the first builder
+  fireEvent.click(screen.getByRole("checkbox", { name: "npm ci" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with 1 agent" }));
+  await flush();
+  expect(b.bringOverImport).toHaveBeenCalledWith("conductor:/p/shop", ["lisbon"]);
+  expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ allow_scripts: [] }));
+  cleanup();
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
+  screen.getByRole("heading", { name: "Bring your team over" });
+});
+
+test("nothing ticked can't be brought over", async () => {
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  await flush();
+  fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
+  expect((screen.getByRole("button", { name: "Continue with 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("nothing found names the tools; a project folder is looked in", async () => {
+  b.bringOverFind.mockResolvedValueOnce({ ...FOUND, projects: [] });
+  b.pickFolder.mockResolvedValue("/p/shop");
+  await open();
+  screen.getByText(/No agent work from other tools on this Mac. Assieme looks for Conductor, Vibe Kanban, Claude Squad and herdr/);
+  fireEvent.click(screen.getByRole("button", { name: "Choose a project folder" }));
+  await flush();
+  expect(b.bringOverFind).toHaveBeenLastCalledWith("/p/shop");
+});
+
+test("a launch script imports through herdr's reader, and a failure says why", async () => {
+  b.pickScript.mockResolvedValue("/p/start.sh");
+  b.herdrImport.mockRejectedValueOnce(new Error("That script starts no agents."));
+  const { onImported } = await open();
+  fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
+  await flush();
+  screen.getByText("That script starts no agents.");
+  fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
+  await flush();
+  expect(b.herdrImport).toHaveBeenLastCalledWith("script:/p/start.sh");
   expect(onImported).toHaveBeenCalled();
 });
 
-test("what it becomes: ticks follow the person, builders renumber, scripts asked once, and Back returns", async () => {
-  const { onImported } = await open();
-  fireEvent.click(screen.getAllByText("Bring over")[0]);
-  await flush();
-  expect(screen.getByText("Bring over checkout-service")).toBeTruthy();
-  expect(screen.getByText("Scripts from conductor.json")).toBeTruthy();
-  expect(screen.getByText("Left out: nothing new on its branch. Tick it to bring it anyway.")).toBeTruthy();
-  expect(screen.getByText("Bring over 2 agents")).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("checkbox")[0]); // untick tokyo: lisbon becomes builder-1
-  expect(screen.getByText("Becomes builder-1 · Codex · 1 commit not merged")).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("checkbox")[2]); // tick osaka
-  expect(screen.getByText("Becomes builder-2 · Claude Code · nothing new yet")).toBeTruthy();
-  expect(screen.queryByLabelText("Run this before a copy is archived")).toBeNull(); // no archive script here
-  fireEvent.click(screen.getByLabelText("Run this setup in each new agent’s copy"));
-  fireEvent.click(screen.getByText("Bring over 2 agents"));
-  await flush();
-  expect(b.bringOverImport).toHaveBeenCalledWith("conductor:/p/shop", ["lisbon", "osaka"]);
-  expect(onImported).toHaveBeenCalledWith({ ...DRAFT, allow_scripts: ["setup"] });
-});
-
-test("work from a tool Assieme doesn't know says where it was found, not a tool name", async () => {
-  b.bringOverWorkspaces.mockResolvedValue({ ...WORKSPACES, label: "billing-web", tool: "another tool" });
-  await open();
-  fireEvent.click(screen.getAllByText("Bring over")[3]);
-  await flush();
-  expect(screen.getByText(/^Found from its branches and agent history\..*nothing in the tool it came from changes\.$/)).toBeTruthy();
-});
-
-test("Back returns to the list, and nothing ticked can't be brought over", async () => {
-  await open();
-  fireEvent.click(screen.getAllByText("Bring over")[0]);
-  await flush();
-  fireEvent.click(screen.getAllByRole("checkbox")[0]);
-  fireEvent.click(screen.getAllByRole("checkbox")[1]);
-  expect((screen.getByText("Bring over 0 agents") as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByText("Back"));
-  expect(screen.getByText("Bring your team over")).toBeTruthy();
-});
-
-test("nothing found names the tools and offers a project folder, which is looked in", async () => {
-  b.bringOverFind.mockResolvedValueOnce({ ...FOUND, projects: [] });
-  b.pickFolder.mockResolvedValue("/Users/me/code/shop");
-  await open();
-  expect(screen.getByText(/No agent work from other tools on this Mac. Assieme looks for Conductor, Vibe Kanban, Claude Squad and herdr/)).toBeTruthy();
-  expect(screen.getByText("Know where your team’s work is?")).toBeTruthy();
-  fireEvent.click(screen.getByText("Choose a project folder…"));
-  await flush();
-  expect(b.bringOverFind).toHaveBeenLastCalledWith("/Users/me/code/shop");
-  expect(screen.getByText("checkout-service")).toBeTruthy();
-});
-
-test("a launch script still imports through herdr's reader, and a failure says why", async () => {
-  b.pickScript.mockResolvedValue("/Users/me/notes.txt");
-  b.herdrImport.mockRejectedValue(new Error("No Claude Code or Codex agents were found in it."));
-  const { onImported } = await open();
-  fireEvent.click(screen.getByText("a launch script…"));
-  await flush();
-  expect(b.herdrImport).toHaveBeenCalledWith("script:/Users/me/notes.txt");
-  expect(screen.getByRole("alert").textContent).toContain("No Claude Code or Codex agents");
-  expect(onImported).not.toHaveBeenCalled();
-});
-
 test("a tool that couldn't be read says so, and Escape closes", async () => {
-  b.bringOverFind.mockResolvedValue({ ...FOUND, problems: ["Couldn't read Claude Squad's sessions. Its agents' copies are still listed under Other agent work."] });
+  b.bringOverFind.mockResolvedValueOnce({ ...FOUND, unreadable: ["Vibe Kanban"] });
   const { onClose } = await open();
-  expect(screen.getByText(/Couldn't read Claude Squad's sessions/)).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  screen.getByText("Couldn’t read Vibe Kanban.");
+  fireEvent.keyDown(window, { key: "Escape" });
   expect(onClose).toHaveBeenCalled();
 });

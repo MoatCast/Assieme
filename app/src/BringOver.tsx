@@ -1,32 +1,40 @@
 import { useEffect, useState } from "react";
+import { assignMusicians } from "./band";
 import {
   bringOverFind, bringOverImport, bringOverWorkspaces, herdrImport, pickFolder, pickScript,
-  type BringOverFound, type BringOverProject, type BringOverWorkspaces, type ScriptKind, type TeamDraft,
+  type AgentKind, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
 } from "./bridge";
-import useModal from "./useModal";
+import Musician from "./Musician";
+import type { Instrument } from "./musicians.gen";
+import SetupStage from "./SetupStage";
+import { SetupPage } from "./TaskStep";
+import { Key } from "./ui";
 import "./BringOver.css";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-/** Each tool's heading, in the order the sheet lists them (Paper "v2 — Bring your team over"). */
-export const GROUPS: [string, string][] = [
-  ["conductor", "From Conductor"], ["vibe-kanban", "From Vibe Kanban"], ["claude-squad", "From Claude Squad"],
-  ["herdr", "From herdr"], ["other", "Other agent work found"],
-];
 export const TOOL_NAMES: Record<string, string> = {
   conductor: "Conductor", "vibe-kanban": "Vibe Kanban", "claude-squad": "Claude Squad", herdr: "herdr",
 };
-const ASK: Partial<Record<ScriptKind, string>> = {
-  setup: "Run this setup in each new agent’s copy", archive: "Run this before a copy is archived",
-};
+/** Each tool's heading, in the order the page lists them (Paper 3). */
+export const GROUPS: [string[], string][] = [
+  [["conductor"], "From Conductor"], [["vibe-kanban"], "From Vibe Kanban"], [["claude-squad", "herdr"], "From Claude Squad and herdr"],
+  [["other"], "Other agent work found in its copies and agent history"],
+];
+const groupName = (tools: string[], present: string[]) =>
+  tools.length > 1 && present.length === 1 ? `From ${TOOL_NAMES[present[0]]}` : GROUPS.find(([t]) => t === tools)![1];
+const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
+const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
+const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
 type Picking = { id: string; w: BringOverWorkspaces; ticked: string[]; allow: ScriptKind[] };
+type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean };
 
-/** Bring your team over (step 30): agent work from other tools on this Mac, then what each workspace becomes, then
- *  New team filled in. Nothing is started, and nothing in the other tool changes. From Paper "v2 — Bring your team
- *  over", "… : what it becomes" and "… : nothing found". */
+/** Bring your team over (Paper 3), then what each part becomes (6 for workspaces, 6b for a herdr team), then Team and
+ *  start filled in. Nothing is started, and the other tool's files stay as they are. */
 export default function BringOver({ onClose, onImported }: { onClose: () => void; onImported: (draft: TeamDraft) => void }) {
   const [found, setFound] = useState<BringOverFound | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
+  const [herdr, setHerdr] = useState<FromHerdr | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
 
@@ -38,7 +46,6 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     });
   };
   useEffect(() => look(), []);
-
   const run = async (key: string, work: () => Promise<void>) => {
     setBusy(key);
     setError("");
@@ -51,9 +58,12 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     }
   };
   const open = (p: BringOverProject) => run(p.id, async () => {
-    if (p.tool === "herdr") return onImported(await herdrImport(p.id.slice("herdr:".length)));
+    if (p.tool === "herdr") {
+      const d = await herdrImport(p.id.slice("herdr:".length));
+      return setHerdr({ draft: d, kept: d.roles.map((r) => r.name), list: false });
+    }
     const w = await bringOverWorkspaces(p.id);
-    setPicking({ id: p.id, w, ticked: w.rows.filter((r) => r.ticked).map((r) => r.name), allow: [] });
+    setPicking({ id: p.id, w, ticked: w.rows.filter((r) => r.ticked).map((r) => r.name), allow: w.scripts.filter((s) => s.which !== "run").map((s) => s.which) });
   });
   const folder = () => run("folder", async () => {
     const path = await pickFolder().catch(() => null);
@@ -63,142 +73,189 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     const path = await pickScript().catch(() => null);
     if (path) onImported(await herdrImport(`script:${path}`));
   });
-  const bring = (p: Picking) => run("bring", async () => {
-    const ticked = p.w.rows.map((r) => r.name).filter((n) => p.ticked.includes(n)); // the sheet's order
-    const d = await bringOverImport(p.id, ticked);
-    onImported({ ...d, allow_scripts: p.allow });
-  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[aria-modal='true']") || busy) return;
+      if (picking) setPicking(null); else if (herdr) setHerdr(null); else onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking, herdr, busy, onClose]);
 
-  const { ref, onKeyDown } = useModal(() => busy || (picking ? setPicking(null) : onClose()), [found !== null, !!picking]);
+  if (picking) return <Workspaces p={picking} busy={busy} error={error} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
+    onContinue={() => run("bring", async () => {
+      const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
+      onImported({ ...(await bringOverImport(picking.id, ticked)), allow_scripts: picking.allow });
+    })} />;
+  if (herdr) return <Herdr h={herdr} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
+    onContinue={() => onImported({ ...herdr.draft, roles: herdr.draft.roles.filter((r) => herdr.kept.includes(r.name)) })} />;
+
   const projects = found?.projects ?? [];
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
-
-  if (picking) {
-    const { w } = picking;
-    const n = picking.ticked.length;
-    let k = 0;
-    const toggle = (name: string) => setPicking({ ...picking, ticked: picking.ticked.includes(name)
-      ? picking.ticked.filter((x) => x !== name) : [...picking.ticked, name] });
-    const allow = (which: ScriptKind) => setPicking({ ...picking, allow: picking.allow.includes(which)
-      ? picking.allow.filter((x) => x !== which) : [...picking.allow, which] });
-    return (
-      <div className="modal-dim">
-        <div className="modal bring" role="dialog" aria-modal="true" aria-label={`Bring over ${w.label}`} tabIndex={-1}
-          ref={ref} onKeyDown={onKeyDown}>
-          <div className="modal-head">
-            <h2>{`Bring over ${w.label}`}</h2>
-            <p className="big">{w.tool === "another tool"
-              ? "Found from its branches and agent history. Each workspace becomes an agent on its own branch, in its folder as it is. Nothing is copied, and nothing in the tool it came from changes."
-              : `From ${w.tool}. Each workspace becomes an agent on its own branch, in its folder as it is. Nothing is copied, and nothing in ${w.tool} changes.`}</p>
-          </div>
-          <div className="bring-group">
-            <p className="bring-heading">Workspaces</p>
-            <ul>
-              {w.rows.map((r) => {
-                const on = picking.ticked.includes(r.name);
-                if (on) k += 1;
-                return (
-                  <li key={r.name}>
-                    <label className="bring-pick">
-                      <input type="checkbox" checked={on} onChange={() => toggle(r.name)} />
-                      <span className="bring-row">
-                        <strong>{r.name} <code>{r.branch}</code></strong>
-                        <span>{on ? r.becomes.replace(/builder-\d+/, `builder-${k}`) : r.note || "Left out."}</span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-          {!!w.scripts.length && (
-            <div className="bring-group">
-              <p className="bring-heading">{`Scripts from ${w.tool === "Conductor" ? "conductor.json" : w.tool}`}</p>
-              <ul className="bring-scripts">
-                {w.scripts.map((s) => (
-                  <li key={s.which}>
-                    <span className="bring-which">{s.which[0].toUpperCase() + s.which.slice(1)}</span>
-                    <code>{s.line}</code>
-                    <span className="bring-becomes">{s.becomes}</span>
-                    {ASK[s.which] && (
-                      <label className="bring-allow">
-                        <input type="checkbox" checked={picking.allow.includes(s.which)} onChange={() => allow(s.which)} />
-                        {ASK[s.which]}
-                      </label>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <p className="bring-note">New team opens with these agents filled in. They start only when you click Start, and pick up their conversations where the agent allows it. You can undo this from Activity.</p>
-          {error && <p className="bring-error" role="alert">{error}</p>}
-          <div className="sheet-actions">
-            <button type="button" className="btn-quiet" disabled={!!busy} onClick={() => setPicking(null)}>Back</button>
-            <button type="button" className="btn-primary" disabled={!n || !!busy} onClick={() => bring(picking)}>
-              {busy === "bring" ? "Bringing over…" : `Bring over ${n === 1 ? "1 agent" : `${n} agents`}`}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const link = (label: string, onClick: () => void) => (
-    <button type="button" className="link-btn" disabled={!!busy} onClick={onClick}>{label}</button>
-  );
+  const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;
   return (
-    <div className="modal-dim">
-      <div className="modal bring" role="dialog" aria-modal="true" aria-label="Bring your team over" tabIndex={-1}
-        ref={ref} onKeyDown={onKeyDown}>
-        <div className="modal-head">
-          <h2>Bring your team over</h2>
-          <p className="big">{found && !projects.length
+    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} onBack={onClose} onCancel={onClose}
+      footer={<span className="setup-foot-note">{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span>}>
+      <div className="setup-body bring">
+        <div className="setup-head">
+          <h1>Bring your team over</h1>
+          <p>{found && !projects.length
             ? `No agent work from other tools on this Mac. Assieme looks for ${(found.looked_for.length ? found.looked_for : ["Conductor", "Vibe Kanban", "Claude Squad", "herdr"]).join(", ").replace(/, ([^,]*)$/, " and $1")}, and for any project with agent branches and history.`
-            : "Agent work from other tools on this Mac. Pick a project to see what each part becomes before anything changes. Nothing in the other tool changes."}</p>
+            : "Assieme looked for teams in other tools on this Mac. The other tool’s files stay as they are."}</p>
         </div>
-        {notices.map((n) => <p className="bring-error" role="status" key={n}>{n}</p>)}
-        {found === null ? <p className="bring-heading">Looking for agent work…</p> : projects.length ? (
-          GROUPS.map(([tool, heading]) => {
-            const its = projects.filter((p) => p.tool === tool);
-            return its.length ? (
-              <div className="bring-group" key={tool}>
-                <div className="bring-heading-row">
-                  <p className="bring-heading">{heading}</p>
-                  {tool === "other" && <p className="bring-aside">from its branches and agent history</p>}
-                </div>
-                <ul>
-                  {its.map((p) => (
-                    <li key={p.id}>
-                      <div className="bring-row">
-                        <strong>{p.label}</strong>
-                        <span>{p.summary}</span>
-                        {p.running && <span className="bring-running">{p.running}</span>}
-                      </div>
-                      <button type="button" className="btn-secondary" disabled={!!busy} onClick={() => open(p)}>
-                        {busy === p.id ? "Reading…" : "Bring over"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+        <div className="bring-list">
+          <button type="button" className="bring-new" onClick={onClose}><span>A new team</span><span className="mute">›</span></button>
+          {notices.map((n) => <p className="bring-notice" role="status" key={n}>{n}</p>)}
+          {found === null && <p className="bring-notice" role="status">Looking for agent work…</p>}
+          {GROUPS.map(([tools]) => {
+            const its = projects.filter((p) => tools.includes(p.tool));
+            if (!its.length) return null;
+            return (
+              <div key={tools.join()} role="group" aria-label={groupName(tools, [...new Set(its.map((p) => p.tool))])}>
+                <div className="bring-section">{groupName(tools, [...new Set(its.map((p) => p.tool))])}</div>
+                {its.map((p) => (
+                  <div className="bring-source" key={p.id}>
+                    <span className="bring-sprites">
+                      {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} scale={1} noDot />)}
+                      {p.count > 3 && <span className="bring-more">{`+${p.count - 2}`}</span>}
+                    </span>
+                    <span className="bring-text">
+                      <span><code>{p.label}</code>{`: ${p.summary.replace(/ · /g, ", ")}`}</span>
+                      {p.running && <span className="bring-running">{p.running}</span>}
+                    </span>
+                    <button type="button" className="bring-go" disabled={!!busy} onClick={() => void open(p)}>
+                      {busy === p.id ? "Reading…" : "Bring over ›"}
+                    </button>
+                  </div>
+                ))}
               </div>
-            ) : null;
-          })
-        ) : (
-          <div className="bring-empty">
-            <strong>Know where your team’s work is?</strong>
-            <p>Choose the project folder. Assieme reads its branches and the copies agents worked in, and the agent history saved for it, and shows what it finds before anything changes.</p>
-            <button type="button" className="btn-secondary" disabled={!!busy} onClick={folder}>Choose a project folder…</button>
+            );
+          })}
+        </div>
+        {error && <p className="row-error" role="alert">{error}</p>}
+      </div>
+    </SetupPage>
+  );
+}
+
+function Box({ on, onChange, label, kind = "agent" }: { on: boolean; onChange: () => void; label: string; kind?: "agent" | "key" }) {
+  return <input type="checkbox" className={`bring-box ${kind}`} checked={on} onChange={onChange} aria-label={label} />;
+}
+
+/** What it becomes (Paper 6): each workspace kept becomes an agent; the tool's scripts, each its own choice. */
+function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: {
+  p: Picking; busy: string; error: string; onChange: (p: Picking) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
+}) {
+  const { w } = p;
+  const n = p.ticked.length;
+  let k = 0;
+  const toggle = (name: string) => onChange({ ...p, ticked: p.ticked.includes(name) ? p.ticked.filter((x) => x !== name) : [...p.ticked, name] });
+  const allow = (which: ScriptKind) => onChange({ ...p, allow: p.allow.includes(which) ? p.allow.filter((x) => x !== which) : [...p.allow, which] });
+  const file = w.tool === "Conductor" ? "conductor.json" : w.tool;
+  return (
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} onBack={onBack} onCancel={onCancel}
+      footer={<>
+        <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
+        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : `Continue with ${agents(n)}`}</Key>
+      </>}>
+      <div className="setup-body becomes">
+        <div className="setup-head">
+          <h1>Bring over <code>{w.label}</code></h1>
+          <p>{`Found ${w.rows.length} workspace${w.rows.length === 1 ? "" : "s"} in ${w.tool}. Each workspace you keep becomes an agent that keeps working where it already is. No files are copied, and agents keep their memory where the coding agent allows it.`}</p>
+        </div>
+        <div className="becomes-list">
+          {w.rows.map((r) => {
+            const on = p.ticked.includes(r.name);
+            if (on) k += 1;
+            const [role, ...rest] = r.becomes.replace(/^Becomes /, "").split(" · ");
+            return (
+              <label className={`becomes-row${on ? "" : " out"}`} key={r.name}>
+                <Box on={on} onChange={() => toggle(r.name)} label={r.name} />
+                {on && <Musician instrument={SPRITES[(k - 1) % 2]} state="idle" role={r.name} scale={1} noDot />}
+                <span className="becomes-text">
+                  <b>{on ? <><code>{r.name}</code> becomes <code>{role.replace(/builder-\d+/, `builder-${k}`)}</code></> : <><code>{r.name}</code> left out</>}</b>
+                  <span>{on ? rest.join(": ") : r.note.replace(/^Left out: /, "") || "Tick it to bring it anyway."}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="becomes-block">
+          <b>What doesn’t carry over</b>
+          <span>{`${agents(n)} will start with safe permissions. Each edits its own copy and you merge changes. Environment variables don’t carry over.`}</span>
+        </div>
+        {w.scripts.length > 0 && (
+          <div className="becomes-scripts">
+            <span className="becomes-caption">Scripts from <code>{file}</code></span>
+            {w.scripts.map((s) => s.which === "run" ? (
+              <span className="becomes-script note" key={s.which}>Preview: <code>{s.line}</code>, set as the preview command</span>
+            ) : (
+              <label className="becomes-script" key={s.which}>
+                <Box kind="key" on={p.allow.includes(s.which)} onChange={() => allow(s.which)} label={s.line} />
+                <span>Run <code>{s.line}</code>{s.which === "setup" ? " in each new agent’s copy" : " before a copy is archived"}</span>
+              </label>
+            ))}
           </div>
         )}
-        {error && <p className="bring-error" role="alert">{error}</p>}
-        <div className="sheet-actions">
-          {found && (projects.length
-            ? <span className="bring-foot">Not listed? {link("Choose a project folder…", folder)} or {link("a launch script…", script)}</span>
-            : <span className="bring-foot">Start your team with a script? {link("Choose a launch script…", script)}</span>)}
-          <button type="button" className="btn-quiet" disabled={!!busy} onClick={onClose}>Cancel</button>
+        {error && <p className="row-error" role="alert">{error}</p>}
+      </div>
+    </SetupPage>
+  );
+}
+
+/** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one. */
+function Herdr({ h, onChange, onBack, onCancel, onContinue }: {
+  h: FromHerdr; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
+}) {
+  const { draft: d } = h;
+  const [lead, ...rest] = d.roles;
+  const seats = assignMusicians(d.roles.map((r) => ({ name: r.name, kind: r.kind ?? guessKind(r.name) })));
+  const n = h.kept.length;
+  const toggle = (name: string) => onChange({ ...h, kept: h.kept.includes(name) ? h.kept.filter((x) => x !== name) : [...h.kept, name] });
+  const restKept = rest.filter((r) => h.kept.includes(r.name)).length;
+  const kinds = [...new Set(d.roles.map((r) => r.agent))] as AgentKind[];
+  const row = (r: RoleDraft, i: number) => (
+    <label className="becomes-row" key={r.name}>
+      <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
+      <Musician instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />
+      <span className="becomes-text"><b><code>{r.name}</code></b><span>{r.job}</span></span>
+    </label>
+  );
+  return (
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} onBack={onBack} onCancel={onCancel}
+      footer={<>
+        <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
+        <Key kind="primary" disabled={!n} onClick={onContinue}>{`Continue with ${agents(n)}`}</Key>
+      </>}>
+      <div className="setup-body becomes">
+        <div className="setup-head">
+          <h1>Bring over <code>{d.label ?? d.project.split("/").pop()}</code> from herdr</h1>
+          <p>{`herdr ran ${agents(d.roles.length)} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
+        </div>
+        {d.running && <p className="warn-note" role="alert">{`${d.running} is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.`}</p>}
+        <div className="becomes-list">
+          {lead && row(lead, 0)}
+          {rest.length > 0 && !h.list && (
+            <div className="becomes-row group">
+              <Box on={restKept === rest.length} label={`${rest.length} agents`}
+                onChange={() => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] })} />
+              <span className="becomes-text"><b>{`${agents(rest.length)} keep their names`}</b>
+                <button type="button" className="inline-action soft" onClick={() => onChange({ ...h, list: true })}>{`Show all ${rest.length} ›`}</button></span>
+              <span className="becomes-strip">{rest.map((r, i) => <Musician key={r.name} instrument={seats[i + 1].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
+            </div>
+          )}
+          {rest.length > 0 && h.list && (<>
+            <div className="becomes-row head"><span className="becomes-text"><b>Choose which agents to keep</b>
+              <button type="button" className="inline-action soft" onClick={() => onChange({ ...h, list: false })}>Hide list</button></span></div>
+            <div className="becomes-nested">{rest.map((r, i) => row(r, i + 1))}</div>
+          </>)}
+        </div>
+        <div className="becomes-block">
+          <b>What doesn’t carry over</b>
+          <span>{`${agents(n)} will start with safe permissions. Environment variables and per-agent settings from herdr don’t carry over.`}</span>
+          {(d.notes ?? []).map((note) => <span key={note.text}>{note.agents.length ? `${note.text} (${note.agents.join(", ")})` : note.text}</span>)}
         </div>
       </div>
-    </div>
+    </SetupPage>
   );
 }
