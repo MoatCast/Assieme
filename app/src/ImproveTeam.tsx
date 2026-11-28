@@ -184,10 +184,10 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
               </span>
             ) : f.kind === "apply" ? (
               <Key size="sm" disabled={busy} onClick={() => void apply([f.id])}>Apply</Key>
-            ) : open.includes(f.id) ? (
-              <TextAction aria-expanded onClick={() => toggle(f.id)}>Hide</TextAction>
             ) : (
-              <Key size="sm" aria-expanded={false} onClick={() => toggle(f.id)}>Review</Key>
+              <Key size="sm" className={open.includes(f.id) ? "improve-hide" : ""} aria-expanded={open.includes(f.id)} onClick={() => toggle(f.id)}>
+                {open.includes(f.id) ? "Hide" : "Review"}
+              </Key>
             )}
           </div>
         ))}

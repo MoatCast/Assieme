@@ -154,7 +154,7 @@ test("a reviewer starts read-only, its tools are sent, and a service without the
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Reviewer" }));
   await act(async () => {});
   expect(screen.getByRole("button", { name: "Permissions" }).textContent).toContain("Read-only");
-  expect(screen.getByRole("button", { name: "Tools" }).textContent).toContain("1 tools");
+  expect(screen.getByRole("button", { name: "Tools" }).textContent).toContain("1 tool");
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
   expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ kind: "reviewer", level: "read-only" }), null, { tools_off: ["s2"], tools_new: true });

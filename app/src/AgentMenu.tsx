@@ -88,7 +88,7 @@ export default function AgentMenu({ value, installed, look, container, team, lab
 
 /** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
  *  unavailable meanwhile. onReady: whether an agent can start in one now. */
-export function ContainerLine({ agent, onReady, action = "Add agent", pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; action?: string; pollMs?: number }) {
+export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; action?: string; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
   const [error, setError] = useState("");
@@ -123,7 +123,7 @@ export function ContainerLine({ agent, onReady, action = "Add agent", pollMs = 3
 
   if (!state) return null;
   const tool = toolName(state.tool);
-  const unavailable = (why: string) => <span className="status">{why}: {action} is unavailable</span>;
+  const unavailable = (why: string) => <span className="status">{action ? `${why}: ${action} is unavailable` : why}</span>;
   return (
     <div className="container-line sp-container">
       {!state.tool ? (
@@ -140,8 +140,8 @@ export function ContainerLine({ agent, onReady, action = "Add agent", pollMs = 3
         </>
       ) : build ? (
         <>
-          <span>Building the container… {action} is available when this finishes.</span>
-          <span className="status">Building: {action} is unavailable</span>
+          <span>Building the container…{action ? ` ${action} is available when this finishes.` : ""}</span>
+          <span className="status">{action ? `Building: ${action} is unavailable` : "Building"}</span>
         </>
       ) : !state.image_ready ? (
         <>

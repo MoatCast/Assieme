@@ -6,7 +6,7 @@ const b = vi.hoisted(() => ({ setupStatus: vi.fn(), connectAntigravity: vi.fn(),
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import AgentMenu from "./AgentMenu";
+import AgentMenu, { ContainerLine } from "./AgentMenu";
 
 const flush = () => act(async () => {});
 const status = (connected: boolean) => ({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected } } });
@@ -34,4 +34,14 @@ test("Antigravity already connected is picked straight away", async () => {
   await flush();
   expect(onChange).toHaveBeenCalledWith({ agent: "antigravity" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the container line names the unavailable action only when it is given one", async () => {
+  b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
+  const { rerender } = render(<ContainerLine agent="claude" pollMs={1e9} />);
+  await flush();
+  screen.getByText("Docker missing");
+  rerender(<ContainerLine agent="claude" action="Add agent" pollMs={1e9} />);
+  await flush();
+  screen.getByText("Docker missing: Add agent is unavailable");
 });

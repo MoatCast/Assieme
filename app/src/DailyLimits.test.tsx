@@ -67,7 +67,7 @@ test("a service without the new limits says so plainly instead of failing", asyn
   fireEvent.change(screen.getByLabelText("Tell me at"), { target: { value: "80" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await act(async () => {});
-  screen.getByText("This action isn't available yet. Update Assieme to use it.");
+  screen.getByText(/The limits were saved\. “Tell me at” was not: This action isn't available yet/);
 });
 
 test("Allow 1M more raises that agent's limit; keeping it paused changes nothing", async () => {
@@ -88,4 +88,16 @@ test("the early warning line appears from the chosen share of the limit", () => 
   expect(earlyWarning("shop", 7.9e6, 10e6, 80)).toBeNull();
   expect(earlyWarning("shop", 9e6, null, 80)).toBeNull();
   expect(earlyWarning("shop", 9e6, 10e6, null)).toBeNull();
+});
+
+test("two quick presses of Allow 1M more add 1M once", async () => {
+  let release!: () => void;
+  b.budgetAllowMore.mockReturnValue(new Promise<void>((r) => { release = r; }));
+  render(<LimitQuestion team="shop" role="builder-1" limit={3e6} />);
+  const allow = screen.getByRole("button", { name: /Allow 1M more/ });
+  fireEvent.click(allow);
+  fireEvent.click(allow);
+  fireEvent.keyDown(window, { key: "1" });
+  expect(b.budgetAllowMore).toHaveBeenCalledTimes(1);
+  await act(async () => release());
 });

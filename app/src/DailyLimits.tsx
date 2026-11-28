@@ -23,20 +23,28 @@ export function earlyWarning(team: string, used: number, limit: number | null, w
  *  "Allow 1M more" raises that agent's limit for today; "Keep it paused until midnight" changes nothing. */
 export function LimitQuestion({ team, role, limit, onDone }: { team: string; role: string; limit: number; onDone?: () => void }) {
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false); // a second press before React re-renders must not add 1M twice
   const answer = async (i: number) => {
+    if (busy.current) return;
     setError("");
     if (i === 1) return onDone?.();
+    busy.current = true;
+    setPending(true);
     try {
       await budgetAllowMore(team, role, 1e6);
       onDone?.();
     } catch (e) {
       setError(plain(e));
+    } finally {
+      busy.current = false;
+      setPending(false);
     }
   };
   return (
     <div className="sp-limit-question">
       <p>“<code>{role}</code> reached its {tokens(limit)} limit for today.”</p>
-      <div className="sp-limit-answers"><AnswerKeys answers={["Allow 1M more", "Keep it paused until midnight"]} onAnswer={(i) => void answer(i)} /></div>
+      <div className="sp-limit-answers"><AnswerKeys disabled={pending} answers={["Allow 1M more", "Keep it paused until midnight"]} onAnswer={(i) => void answer(i)} /></div>
       {error && <p className="sp-error" role="alert">{error}</p>}
     </div>
   );
@@ -78,7 +86,14 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
     setError("");
     try {
       await budgetSet(team, limits, mode);
-      if (percent !== (budget.warn_at ?? null)) await budgetWarnAt(team, percent);
+      if (percent !== (budget.warn_at ?? null)) {
+        try {
+          await budgetWarnAt(team, percent);
+        } catch (e) {
+          setError(`The limits were saved. “Tell me at” was not: ${plain(e)}`);
+          return;
+        }
+      }
       onClose();
     } catch (e) {
       setError(plain(e));

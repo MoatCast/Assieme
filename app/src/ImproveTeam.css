@@ -28,3 +28,4 @@
 .improve-team .grow { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .improve-team b { color: var(--color-text); font: 500 var(--text-sm)/var(--leading-sm) var(--font-code); }
 .improve-team small { color: var(--color-text-soft); font-size: var(--text-sm); }
+.improve .improve-hide { background: none; box-shadow: none; color: var(--color-text); text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; font-weight: 400; }

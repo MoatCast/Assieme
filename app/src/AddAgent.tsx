@@ -170,7 +170,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <span className="sp-label">Tools</span>
             <div className="sp-wrap">
               <button type="button" className="sp-pick" disabled={!items.length} aria-label="Tools" onClick={() => setPicking(true)}>
-                <span className="name">{items.length ? `${enabled(items, tools)} tools` : "All tools"}</span><Caret />
+                <span className="name">{items.length ? `${enabled(items, tools)} ${enabled(items, tools) === 1 ? "tool" : "tools"}` : "All tools"}</span><Caret />
               </button>
             </div>
           </div>
@@ -198,7 +198,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                 </div>
                 <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />
               </div>
-              {inContainer && <ContainerLine agent={agent} onReady={setContainerReady} />}
+              {inContainer && <ContainerLine key={agent} agent={agent} action="Add agent" onReady={setContainerReady} />}
               {inContainer && SHAREABLE.includes(agent) && (
                 <div className="sp-switch">
                   <div className="sp-grow" style={{ gap: 2 }}>
