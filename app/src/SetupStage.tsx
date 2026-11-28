@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from "react";
+import type { AgentKind } from "./bridge";
+import { useMusicianMode } from "./musicianMode";
+import { box, lightAt, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage } from "./setupScene";
+import "./SetupStage.css";
+
+export type { SetupScene, SeatOnStage, ToolOnStage, ToolState } from "./setupScene";
+
+const FILES = import.meta.glob<string>("./assets/setup-stage/**/*.png", { eager: true, query: "?url", import: "default" });
+const BAND = import.meta.glob<string>("./assets/musicians/*/resting.png", { eager: true, query: "?url", import: "default" });
+const url = (frame: string) => frame.startsWith("band/")
+  ? BAND[`./assets/musicians/${frame.slice(5)}/resting.png`]
+  : FILES[`./assets/setup-stage/${frame}.png`];
+
+const FPS = 8;
+const WIN = 2;          // window px per stage art px
+const ARRIVE_MS = 1600; // a tool's player walking in from the right wing
+const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
+const BLINK_MS = 400;
+
+function useReducedMotion() {
+  const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const [reduced, setReduced] = useState(!!query?.matches);
+  useEffect(() => {
+    if (!query?.addEventListener) return;
+    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
+    query.addEventListener("change", on);
+    return () => query.removeEventListener("change", on);
+  }, [query]);
+  return reduced;
+}
+
+/** The frame a layer shows: a once motion plays to its last frame and holds; a loop plays while it is the moving
+ *  layer. Still (Reduce Motion, Musicians Still): a once motion shows its last frame, a loop its first. */
+function useFrame(layer: Layer, moving: boolean) {
+  const n = layer.frames.length;
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    setI(0);
+    if (!moving || n < 2 || layer.kind === "pose") return;
+    const t = setInterval(() => setI((f) => {
+      if (layer.kind === "once" && f >= n - 1) { clearInterval(t); return f; }
+      return (f + 1) % n;
+    }), 1000 / FPS);
+    return () => clearInterval(t);
+  }, [moving, n, layer.kind, layer.frames[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!moving && layer.kind === "once") return n - 1;
+  return Math.min(i, n - 1);
+}
+
+function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: boolean }) {
+  const frame = layer.frames[useFrame(layer, !!layer.play && !still)];
+  const b = box(frame);
+  const src = url(frame);
+  if (!b || !src) return null;
+  const [w, h, l, , r, bottom] = b;
+  const s = layer.scale * WIN;  // window px per sprite px
+  const sy = layer.squash ? s / 2 : s;
+  const cx = layer.flip ? w - (l + r) / 2 : (l + r) / 2;
+  const light = lightAt(stage.lights, layer.x, layer.y) * (layer.dim ?? 1);
+  return (
+    <img className={`setup-figure${layer.arrive && !still ? " arrive" : ""}${layer.blink && !still ? " blink" : ""}`}
+      src={src} alt="" draggable={false} width={w * s} height={h * sy}
+      style={{
+        left: layer.x * WIN - cx * s, top: layer.y * WIN - bottom * sy,
+        zIndex: layer.onPodium ? 1000 + layer.y : layer.y,
+        transform: layer.flip ? "scaleX(-1)" : undefined,
+        filter: light < 1 ? `brightness(${light.toFixed(2)})` : undefined,
+      }} />
+  );
+}
+
+const roster = (seats: SeatOnStage[]) => seats.map((s) => `${s.role}:${s.instrument}:${!!s.blocked}`);
+
+/** The stage behind every Setup page but Team rules, drawn from setup state. Place it first inside a page that is
+ *  `position: relative`; it fills the page, right-aligned, and never takes clicks. Musicians Off hides it. */
+export default function SetupStage({ scene }: { scene: SetupScene }) {
+  const mode = useMusicianMode();
+  const reduced = useReducedMotion();
+  const still = reduced || mode === "still";
+
+  // A tool that becomes ready walks in, one at a time.
+  const readyNow = scene.at === "ready" ? scene.tools.filter((t) => t.state === "ready").map((t) => t.kind) : [];
+  const wasReady = useRef<AgentKind[] | null>(null);
+  const [arriving, setArriving] = useState<AgentKind | undefined>();
+  const readyKey = readyNow.join(",");
+  useEffect(() => {
+    const before = wasReady.current;
+    wasReady.current = readyNow;
+    const fresh = before && readyNow.find((k) => !before.includes(k));  // none on the first draw: those were already there
+    if (!fresh) return;
+    setArriving(fresh);
+    const t = setTimeout(() => setArriving(undefined), ARRIVE_MS);
+    return () => clearTimeout(t);
+  }, [readyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Seats: entering step 5, or a new seating (5c), dips the lights; one seat added or changed blinks its light.
+  const seats = scene.at === "team" && !scene.imported && !scene.reading ? roster(scene.seats) : null;
+  const seatKey = seats?.join("|") ?? "";
+  const wasSeats = useRef<string[] | null>(null);
+  const [dip, setDip] = useState(0);
+  const [blink, setBlink] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const before = wasSeats.current;
+    wasSeats.current = seats;
+    if (!seats) return;
+    const changed = before ? seats.filter((s) => !before.includes(s)) : [];
+    const gone = before ? before.filter((s) => !seats.includes(s)) : [];
+    if (!before || changed.length + gone.length > 2) setDip((d) => d + 1);
+    else if (changed.length) {
+      setBlink(new Set(changed.map((s) => s.split(":")[0])));
+      const t = setTimeout(() => setBlink(new Set()), BLINK_MS);
+      return () => clearTimeout(t);
+    }
+  }, [seatKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (mode === "off") return null;
+  const stage = stageFor(scene, { blink, arriving });
+  const backdrop = url(stage.backdrop);
+  return (
+    <div className="setup-stage" aria-hidden="true">
+      <div key={dip} className={`setup-stage-art${dip && !still ? " dip" : ""}`}
+        style={{ width: stage.origin * WIN, height: 400 * WIN, ["--dip-ms" as string]: `${DIP_MS}ms`,
+          ["--arrive-ms" as string]: `${ARRIVE_MS}ms`, ["--blink-ms" as string]: `${BLINK_MS}ms` }}>
+        {backdrop && <img className="setup-backdrop" src={backdrop} alt="" draggable={false} width={stage.origin * WIN} height={400 * WIN} />}
+        {stage.layers.map((l) => <Figure key={`${l.key}:${l.frames[0]}`} layer={l} stage={stage} still={still} />)}
+      </div>
+    </div>
+  );
+}

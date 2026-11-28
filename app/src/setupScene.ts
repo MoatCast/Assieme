@@ -1,0 +1,202 @@
+import type { AgentKind } from "./bridge";
+import GEN from "./setupScene.gen.json";
+
+/** The setup stage (spec 2026-11-28-setup-stage-design.md): what stands where for each setup moment, from setup state.
+ *  Positions are feet (bottom centre) in the stage art's 1x pixels, as art/setup-stage/service.py places them. */
+
+/** The tools the app supports, each with its own player. */
+export const PLAYER: Record<string, string> = {
+  claude: "claude-code", codex: "codex", gemini: "gemini-cli", opencode: "opencode", cursor: "cursor", antigravity: "antigravity",
+};
+
+export type ToolState = "ready" | "waiting" | "installing" | "signing-in" | "cancelled" | "timed-out" | "not-in-plan" | "failed";
+export type ToolOnStage = { kind: AgentKind; state: ToolState };
+/** One draft agent's seat: its musician (assignMusicians' instrument) and whether it is blocked (Docker, sign-in). */
+export type SeatOnStage = { role: string; instrument: string; blocked?: boolean };
+
+export type SetupScene =
+  | { at: "service"; state: "working" | "longer" | "stopped" | "failed" | "move" }                 // 0a, 0b, 0c
+  | { at: "ready"; tools: ToolOnStage[]; offer?: { kinds: AgentKind[]; highlight?: AgentKind } }   // 2, 2a-2c
+  | { at: "bring"; found: AgentKind[] }                                                            // 3
+  | { at: "becomes"; chairs: number; waiting?: AgentKind[] }                                       // 6, 6b
+  | { at: "task"; later?: boolean }                                                                // 4, 4d
+  | { at: "team"; seats: SeatOnStage[]; reading?: boolean; imported?: boolean }                    // 5 family
+  | { at: "kept"; seats: SeatOnStage[] }                                                           // 8a
+  | { at: "discard"; seats: SeatOnStage[] }                                                        // 8b
+  | { at: "start"; seats: SeatOnStage[] };
+
+/** once: plays when it appears, then holds its last frame. loop: plays while it is the scene's one moving layer. */
+export type Kind = "pose" | "once" | "loop";
+export type Layer = {
+  key: string; frames: string[]; kind: Kind; x: number; y: number;
+  scale: 1 | 2; dim?: number; flip?: boolean; squash?: boolean; onPodium?: boolean;
+  play?: boolean;      // the scene's one moving layer (spec: at most one loop at a time)
+  arrive?: boolean;    // walks in from the right wing to its mark, then holds
+  blink?: boolean;
+};
+export type Lights = "work" | "spot-wide" | "full" | "half";
+export type Stage = { backdrop: string; origin: number; lights: Lights | "backstage"; layers: Layer[] };
+
+const BOXES = (GEN as { boxes: Record<string, number[]> }).boxes;
+export const box = (frame: string) => BOXES[frame] as [number, number, number, number, number, number] | undefined;
+
+/** "codex/wait" → its frames in order; a single pose ("codex/stand-case") is itself. */
+export function framesOf(motion: string): string[] {
+  if (BOXES[motion]) return [motion];
+  const n = Object.keys(BOXES).filter((k) => k.startsWith(`${motion}-`) && /^\d+$/.test(k.slice(motion.length + 1))).length;
+  return Array.from({ length: n }, (_, i) => `${motion}-${i}`);
+}
+
+const FRONT = 344, BACK = 312;           // feet lines: the front of the stage and a row further back
+const PODIUM_AT = [524, 328] as const;   // the podium's feet
+const PODIUM = [522, 304] as const;      // the conductor's feet on it
+const STAGE_W = 576, BACKSTAGE_W = 632;  // art px shown (the stage's right 56 px sit past the window edge)
+const FLOOR_Y = 318;                     // backstage floor
+
+const prop = (name: string, x: number, y: number, scale: 1 | 2 = 2, extra: Partial<Layer> = {}): Layer =>
+  ({ key: `${name}@${x},${y}`, frames: [`props/${name}`], kind: "pose", x, y, scale, ...extra });
+/** A once motion holds the frame the manifest names (art/setup-stage/manifest.json), so it plays up to that frame. */
+const HOLD: Record<string, number> = { "pick-score": 4, downbeat: 4, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
+  "close-case": 1, "turn-away": 1 };
+const who = (key: string, motion: string, kind: Kind, x: number, y: number, extra: Partial<Layer> = {}): Layer => {
+  const hold = kind === "once" ? HOLD[motion.split("/")[1]] : undefined;
+  return { key, frames: framesOf(motion).slice(0, hold === undefined ? undefined : hold + 1), kind, x, y, scale: 2, ...extra };
+};
+const podium = (covered = false) => prop(covered ? "podium-covered" : "podium", ...PODIUM_AT, 1);
+const conductor = (motion: string, kind: Kind, extra: Partial<Layer> = {}) =>
+  who("conductor", `conductor/${motion}`, kind, ...PODIUM, { onPodium: true, ...extra });
+
+/** Front-row instruments sit nearest the podium; then the middle, then the back (Stage.tsx's SEATS). */
+const ROW: Record<string, number> = { piano: 0, pianist: 0, violin: 0, cello: 0, bass: 0, harp: 0,
+  reviewer: 1, flute: 1, clarinet: 1, trumpet: 2, horn: 2, tuba: 2, timpani: 2 };
+
+/** Seats in two rows facing the podium, alternating back and front from the podium out, closing up as the team grows
+ *  so the band stays right of the text column (x >= 336). */
+export function seatSpots(n: number): { x: number; y: number }[] {
+  const back = Math.ceil(n / 2), front = Math.floor(n / 2);
+  const step = (count: number) => (count > 1 ? Math.min(46, 84 / (count - 1)) : 0);
+  return Array.from({ length: n }, (_, i) => (i % 2 === 0
+    ? { x: Math.round(420 - step(back) * (i / 2)), y: BACK }
+    : { x: Math.round(462 - step(front) * ((i - 1) / 2)), y: FRONT }));
+}
+const ordered = (seats: SeatOnStage[]) =>
+  seats.map((s, i) => ({ s, i })).sort((a, b) => (ROW[a.s.instrument] ?? 1) - (ROW[b.s.instrument] ?? 1) || a.i - b.i).map((x) => x.s);
+const art = (instrument: string) => (instrument === "piano" ? "pianist" : BOXES[`band/${instrument}`] ? instrument : "violin");
+
+function band(seats: SeatOnStage[], blink: Set<string> = new Set()): Layer[] {
+  const spots = seatSpots(seats.length);
+  return ordered(seats).flatMap((s, i) => {
+    const { x, y } = spots[i];
+    if (s.blocked) return [  // an empty chair with its closed case on it, the seat's light down
+      prop("chair", x, y + 2, 2, { key: `seat:${s.role}`, dim: 0.6 }),
+      prop("case-small", x + 12, y + 1, 1, { key: `case:${s.role}`, dim: 0.6 }),
+    ];
+    return [{ key: `seat:${s.role}`, frames: [`band/${art(s.instrument)}`], kind: "pose" as const, x, y, scale: 2 as const,
+      blink: blink.has(s.role) }];
+  });
+}
+
+const PLACES = [[448, FRONT], [392, BACK], [404, FRONT], [436, BACK], [360, FRONT], [480, BACK]] as const;
+
+function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: AgentKind } | undefined, arriving?: AgentKind): Layer[] {
+  const layers: Layer[] = [prop("stand", 508, PODIUM[1], 1, { onPodium: true })];
+  if (offer) {
+    offer.kinds.filter((k) => k !== offer.highlight).forEach((k, i) =>
+      layers.push(who(k, `${PLAYER[k]}/wait`, "loop", 412 + 44 * i, BACK, { dim: 0.6 })));
+    if (offer.highlight) layers.push(who(offer.highlight, `${PLAYER[offer.highlight]}/step-forward`, "once", 500, FRONT, { play: true }));
+    return layers;
+  }
+  let main = false;  // one moving layer: the first tool doing anything
+  tools.slice(0, PLACES.length).forEach((t, i) => {
+    const [x, y] = PLACES[i];
+    const p = PLAYER[t.kind];
+    if (!p) return;
+    layers.push(prop("mark", x, y + 1, 1, { key: `mark:${t.kind}`, dim: 0.55, squash: true }));
+    const at = (motion: string, kind: Kind, extra: Partial<Layer> = {}) => {
+      const moving = kind !== "pose" && !main;
+      if (moving) main = true;
+      layers.push(who(t.kind, `${p}/${motion}`, kind, x, y, { play: moving, ...extra }));
+    };
+    if (t.state === "ready") at(arriving === t.kind ? "walk" : "stand-case", arriving === t.kind ? "loop" : "pose", { arrive: arriving === t.kind });
+    else if (t.state === "waiting") layers.push(who(t.kind, `${p}/wait`, "loop", x, y, { dim: 0.75 }));
+    else if (t.state === "installing") at("open-case", "once");
+    else if (t.state === "signing-in") { at("tune", "loop"); layers.push(prop("case-small", x + 34, y + 1)); }
+    else if (t.state === "cancelled") at("close-case", "once");
+    else if (t.state === "timed-out") at("check-watch", "loop");
+    else if (t.state === "not-in-plan") at("turn-away", "once");
+    else at("sit-case", "pose");
+  });
+  return layers;
+}
+
+/** Chairs in two rows facing the podium, the back row running left into the dark (service.py's chairs()). */
+const chairs = (n: number) => [
+  ...Array.from({ length: Math.ceil(n / 2) }, (_, i) => prop("chair", 484 - 40 * i, BACK - 6)),
+  ...Array.from({ length: Math.floor(n / 2) }, (_, i) => prop("chair", 464 - 40 * i, FRONT + 2)),
+];
+
+const SERVICE = {
+  working: { lit: true, board: "board-lit", motion: "throw-switches", kind: "loop", x: 352 },
+  longer: { lit: true, board: "board-lit", motion: "check-watch", kind: "loop", x: 352 },
+  stopped: { lit: false, board: "board-dark", motion: "idle", kind: "loop", x: 348 },
+  failed: { lit: false, board: "board-dark", motion: "shrug", kind: "once", x: 348 },
+  move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 384 },
+} as const;
+
+/** The stage for a moment. blink: roles whose seat just changed. arriving: the tool walking in. */
+export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind } = {}): Stage {
+  const stage = (lights: Lights, layers: Layer[], edge: "task" | "team" = "task", covered = false): Stage =>
+    ({ backdrop: `stage-${lights}-${edge}`, origin: STAGE_W, lights, layers: [...layers, podium(covered)] });
+  switch (scene.at) {
+    case "service": {
+      const s = SERVICE[scene.state];
+      const layers = scene.state === "move"
+        ? [prop("stage-door", 316, 272, 2), prop("crate", 424, FLOOR_Y + 2, 1), prop("crate", 424, FLOOR_Y - 27, 1)]
+        : [prop(s.board, 422, FLOOR_Y)];
+      return { backdrop: s.lit ? "backstage-lit" : "backstage-dark", origin: BACKSTAGE_W, lights: "backstage",
+        layers: [...layers, who("stagehand", `stagehand/${s.motion}`, s.kind, s.x, FLOOR_Y, { play: true })] };
+    }
+    case "ready": return stage("work", ready(scene.tools, scene.offer, opts.arriving));
+    case "bring": return stage("work", [
+      prop("chair", 450, BACK + 2),
+      ...scene.found.slice(0, 4).map((k, i) => who(k, `${PLAYER[k]}/wait`, "loop", [480, 524, 500, 548][i], [BACK, FRONT, BACK, FRONT][i], { dim: 0.8 })),
+      who("stagehand", "stagehand/carry-chairs", "loop", 392, FRONT, { play: true }),
+    ]);
+    case "becomes": return stage("work", [
+      ...chairs(scene.chairs),
+      ...(scene.waiting ?? []).slice(0, 2).map((k, i) =>
+        who(k, `${PLAYER[k]}/wait`, "loop", 520 + 32 * i, FRONT, { dim: 0.75, flip: true, play: i === 0 })),
+    ]);
+    case "task": return stage("spot-wide", scene.later
+      ? [prop("score-stack", 474, FRONT - 8), conductor("pick-score", "once", { flip: true, play: true })]
+      : [conductor("open-score", "once", { play: true })]);
+    case "team":
+      if (scene.imported) return stage("half", [conductor("score-shut", "pose"), ...chairs(scene.seats.length)], "team");
+      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true })], "team");
+      return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose")], "team");
+    case "kept": {
+      if (!scene.seats.length) return stage("half", [who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true })], "task", true);
+      const spots = seatSpots(scene.seats.length);
+      return stage("half", [...spots.map(({ x, y }) => prop("dust-sheet", x, y + 2)),
+        who("stagehand", "stagehand/uncover", "once", 500, FRONT, { play: true })], "team");
+    }
+    case "discard": {
+      const spots = seatSpots(Math.max(1, scene.seats.length));
+      return stage("half", [...spots.map(({ x, y }, i) => prop(i === 0 ? "dust-sheet" : "chair", x, y + 2)),
+        who("stagehand", "stagehand/uncover", "once", 498, FRONT, { flip: true, play: true, frames: framesOf("stagehand/uncover").slice(0, 2) })], "team");
+    }
+    case "start": return stage("full", [...band(scene.seats), conductor("downbeat", "once", { play: true })], "team");
+  }
+}
+
+const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** How bright a figure stands under the scene's light (backdrop/lights.json), as a CSS brightness. */
+export function lightAt(lights: Stage["lights"], x: number, y: number): number {
+  if (lights === "work") return 0.75;
+  if (lights === "half") return 0.55;
+  if (lights === "spot-wide") {  // dark outside a soft circle round the podium
+    const d = Math.hypot(x - 522, y - 40 - 262);
+    return 1 - 0.65 * smooth(78, 78 + 26, d);
+  }
+  return 1;
+}

@@ -1,41 +1,44 @@
-/* Bring your team over, from Paper "v2 — Bring your team over" and its "what it becomes" and "nothing found" frames.
-   Colours only from tokens.css, so the dark frames follow. */
-.modal.bring { width: 560px; max-height: calc(100vh - 80px); overflow-y: auto; }
-.modal.bring p { margin: 0; }
-.modal.bring .bring-group { display: flex; flex-direction: column; gap: 8px; }
-.modal.bring .bring-heading-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.modal.bring .bring-heading { font-size: 13px; line-height: 16px; color: var(--quiet-slate); }
-.modal.bring .bring-aside { font-size: 13px; line-height: 16px; color: var(--quiet-mute); }
-.modal.bring ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--quiet-line);
-  border-radius: var(--quiet-radius-inner); }
-.modal.bring li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
-.modal.bring li + li { border-top: 1px solid var(--quiet-line); }
-.modal.bring .bring-row { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.modal.bring .bring-row strong { font-size: 14px; font-weight: 600; line-height: 18px; color: var(--quiet-ink); }
-.modal.bring .bring-row strong code { font-family: var(--quiet-font-mono, "Geist Mono", monospace); font-size: 12px;
-  font-weight: 400; color: var(--quiet-slate); }
-.modal.bring .bring-row span { font-size: 13px; line-height: 16px; color: var(--quiet-slate); }
-.modal.bring .bring-row .bring-running { padding-top: 2px; color: var(--quiet-waste-text); }
-.modal.bring li .btn-secondary { flex-shrink: 0; width: 96px; padding: 6px 0; font-size: 13px; line-height: 16px; }
-.modal.bring .bring-pick { flex: 1; display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
-.modal.bring .bring-pick input { flex-shrink: 0; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--quiet-ink); }
-.modal.bring .bring-scripts li { flex-wrap: wrap; align-items: baseline; padding: 10px 14px; }
-.modal.bring .bring-which { width: 64px; flex-shrink: 0; font-size: 13px; line-height: 18px; color: var(--quiet-slate); }
-.modal.bring .bring-scripts code { flex: 1; min-width: 0; font-family: var(--quiet-font-mono, "Geist Mono", monospace);
-  font-size: 12px; line-height: 18px; color: var(--quiet-ink); overflow-wrap: anywhere; }
-.modal.bring .bring-becomes { width: 190px; flex-shrink: 0; font-size: 13px; line-height: 18px; color: var(--quiet-slate); }
-.modal.bring .bring-allow { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding-left: 76px;
-  font-size: 13px; line-height: 18px; color: var(--quiet-ink); cursor: pointer; }
-.modal.bring .bring-allow input { margin: 0; accent-color: var(--quiet-ink); }
-.modal.bring .bring-note { font-size: 13px; line-height: 19px; color: var(--quiet-slate); }
-.modal.bring .bring-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px 18px;
-  border: 1px dashed var(--quiet-line-strong); border-radius: var(--quiet-radius-inner); }
-.modal.bring .bring-empty strong { font-size: 14px; font-weight: 600; line-height: 18px; color: var(--quiet-ink); }
-.modal.bring .bring-empty p { font-size: 13px; line-height: 19px; color: var(--quiet-slate); }
-.modal.bring .bring-empty .btn-secondary { padding: 6px 14px; font-size: 13px; line-height: 16px; }
-.modal.bring .bring-error { font-size: 13px; line-height: 18px; color: var(--quiet-needs-you-text); }
-.modal.bring .sheet-actions { justify-content: space-between; }
-.modal.bring .sheet-actions .btn-quiet:first-child { margin-left: auto; }
-.modal.bring .sheet-actions .btn-quiet:last-child { margin-left: auto; }
-.modal.bring .bring-foot { font-size: 13px; line-height: 18px; color: var(--quiet-slate); }
-.modal.bring .bring-foot .link-btn { color: var(--quiet-ink); }
+/* Paper 3 Bring your team over, 6 and 6b What it becomes. */
+.setup-body.bring, .setup-body.becomes { gap: var(--spacing-5); }
+.setup-body.becomes { gap: var(--spacing-3_5); }
+.setup-body.bring .setup-head { width: 680px; }
+.bring-list { display: flex; flex-direction: column; width: 680px; }
+.bring-new { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) 0; border: 0;
+  border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); background: none; cursor: pointer; text-align: left;
+  color: var(--color-text); font: 600 var(--text-md)/var(--leading-body) var(--font-ui); }
+.bring-section { padding: var(--spacing-3_5) var(--spacing-0_5) var(--spacing-1_5) 0; border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.bring-notice { margin: var(--spacing-2) 0 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.bring-source { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-2) 0; border-bottom: 1px solid var(--color-border); }
+.bring-list > :last-child .bring-source:last-child { border-bottom: 0; }
+.bring-sprites { display: flex; align-items: flex-end; flex-shrink: 0; width: 112px; }
+.bring-sprites > * + * { margin-left: calc(-1 * var(--spacing-1)); }
+.bring-more { padding: 0 0 var(--spacing-1) var(--spacing-1); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.bring-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.bring-text code { color: var(--color-text); }
+.bring-running { color: var(--color-note-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.bring-go { flex-shrink: 0; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.bring-go:disabled { color: var(--color-text-mute); cursor: default; }
+
+.becomes-list { display: flex; flex-direction: column; width: 640px; border-top: 1px solid var(--color-border); }
+.becomes-row { display: flex; align-items: center; gap: var(--spacing-3_5); padding: 7px 0; border-bottom: 1px solid var(--color-border); cursor: pointer; }
+.becomes-row.head { cursor: default; }
+.becomes-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
+  font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.becomes-text b { color: var(--color-text); font: 600 var(--text-md)/var(--leading-body) var(--font-ui); }
+.becomes-text b code { font-weight: 500; }
+.becomes-text .inline-action { align-self: flex-start; }
+.becomes-row.out .becomes-text, .becomes-row.out .becomes-text b { color: var(--color-text-mute); }
+.becomes-strip { display: flex; align-items: flex-end; margin-left: auto; }
+.becomes-nested { display: flex; flex-direction: column; padding: var(--spacing-1_5) 0 var(--spacing-1_5) 28px; }
+.bring-box { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: var(--color-text); }
+.bring-box.key { accent-color: var(--color-key); }
+.becomes-block { display: flex; flex-direction: column; gap: var(--spacing-1_5); width: 640px; padding: var(--spacing-3) 0;
+  border-top: 1px solid var(--color-border); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-block b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.becomes-scripts { display: flex; flex-direction: column; width: 640px; border-top: 1px solid var(--color-border); }
+.becomes-caption { padding: var(--spacing-2_5) var(--spacing-4_5) var(--spacing-1_5); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.becomes-script { display: flex; align-items: center; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-4_5); cursor: pointer;
+  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-script.note { padding-left: 46px; cursor: default; color: var(--color-text-soft); }
+.becomes-script.note code { color: var(--color-text); }
