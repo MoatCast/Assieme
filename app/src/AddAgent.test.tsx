@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const b = vi.hoisted(() => ({ addAgent: vi.fn(), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
+const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
   containerOpen: vi.fn(), terminalState: vi.fn(), openLink: vi.fn(), setupStatus: vi.fn(), fieldOf: (e: unknown) => ({ field: "start", message: String((e as Error).message).replace(/^\w+:\d* ?: ?/, "") }) }));
 vi.mock("./bridge", () => b);
 
@@ -18,7 +18,9 @@ const open = async (clis: Record<string, boolean> = { claude: true, codex: true 
 beforeEach(() => {
   vi.resetAllMocks();
   b.teamPresets.mockResolvedValue({ models: MODELS });
-  b.addAgent.mockResolvedValue({ team: "shop" });
+  b.addAgentWith.mockResolvedValue({ team: "shop" });
+  b.toolsFind.mockResolvedValue({ items: [], notices: [] });
+  b.toolsSuggest.mockResolvedValue([]);
 });
 afterEach(cleanup);
 
@@ -29,10 +31,12 @@ test("the name defaults to the next free one, and follows the kind until edited"
   await open();
   const name = screen.getByLabelText("Name") as HTMLInputElement;
   expect(name.value).toBe("builder-4");
-  fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Role: builder" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Reviewer" }));
   expect(name.value).toBe("reviewer");
   fireEvent.change(name, { target: { value: "mine" } });
-  fireEvent.click(screen.getByRole("button", { name: "Tester" }));
+  fireEvent.click(screen.getByRole("button", { name: "Role: reviewer" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Tester" }));
   expect(name.value).toBe("mine");
 });
 
@@ -51,12 +55,12 @@ test("a container agent says what it sees, and Add waits for the container", asy
   await open({ claude: true, codex: true, gemini: true });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini CLI/ }));
-  fireEvent.click(screen.getByRole("radio", { name: /A container/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.getByText("Docker is on this Mac but not running.")).toBeTruthy();
-  expect(screen.getByText(/in its copy of shop, and no file outside it/)).toBeTruthy();
+  screen.getByText("Docker not running: Add agent is unavailable");
   expect((screen.getByRole("button", { name: "Add agent" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("checkbox", { name: /Let it use my Gemini sign-in/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Let it use my Gemini sign-in" }));
   expect(screen.getByText("On: it can read your Gemini sign-in file, read-only, and no other file of yours.")).toBeTruthy();
 });
 
@@ -65,46 +69,53 @@ test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Doc
   await open({ claude: true, cursor: true });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Cursor/ }));
-  fireEvent.click(screen.getByRole("radio", { name: /A container/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
-  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
   expect(screen.getByText(/Containers need Docker, and it isn’t on this Mac\./)).toBeTruthy();
 });
 
 test("Claude Code in a container is never offered a shared sign-in", async () => {
   b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
   await open();
-  fireEvent.click(screen.getByRole("radio", { name: /A container/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.getByText("Uses Docker, already on this Mac. Takes a little longer to start.")).toBeTruthy();
-  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
-  expect(b.addAgent).toHaveBeenCalledWith("shop", expect.objectContaining({ agent: "claude", container: true, share_signin: false }));
+  expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ agent: "claude", container: true, share_signin: false }), null, null);
 });
 
 test("reports-to lists this team, and Add sends the choices then closes", async () => {
   const close = await open();
-  fireEvent.change(screen.getByLabelText("Reports to"), { target: { value: "builder-2" } });
-  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "opus" } });
-  fireEvent.change(screen.getByLabelText("Thinking"), { target: { value: "high" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reports to" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Opus" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
+  fireEvent.change(screen.getByLabelText("First task"), { target: { value: " Add retry metrics " } });
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
-  expect(b.addAgent).toHaveBeenCalledWith("shop", { name: "builder-4", agent: "claude", kind: "builder", parent: "builder-2", model: "opus", effort: "high",
-    container: false, share_signin: false });
+  expect(b.addAgentWith).toHaveBeenCalledWith("shop", { name: "builder-4", agent: "claude", kind: "builder", parent: "builder-2", model: "opus", effort: "high",
+    level: "safe", container: false, share_signin: false }, "Add retry metrics", null);
   expect(close).toHaveBeenCalled();
 });
 
 test("switching CLI clears a model only the other one has", async () => {
   await open();
-  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "opus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Opus" }));
+  expect(screen.getByRole("button", { name: "Agent: Claude Code" }).textContent).toContain("Claude Code, Opus");
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Codex/ }));
-  expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("");
+  expect(screen.getByRole("button", { name: "Agent: Codex" }).textContent).toContain("Codex");
+  expect(screen.getByRole("button", { name: "Agent: Codex" }).textContent).not.toContain("Opus");
 });
 
 test("a bad name shows the brain's message and stays open", async () => {
-  b.addAgent.mockRejectedValue(new Error("Names use lower-case letters."));
+  b.addAgentWith.mockRejectedValue(new Error("Names use lower-case letters."));
   const close = await open();
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
@@ -118,7 +129,7 @@ test("two quick clicks add one agent", async () => {
   fireEvent.click(add);
   fireEvent.click(add);
   await act(async () => {});
-  expect(b.addAgent).toHaveBeenCalledTimes(1);
+  expect(b.addAgentWith).toHaveBeenCalledTimes(1);
 });
 
 test("after an agent is added, every face of the team asks for its instrument again", async () => { // step 31, final review
@@ -127,7 +138,25 @@ test("after an agent is added, every face of the team asks for its instrument ag
   await open();
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
-  expect(b.addAgent).toHaveBeenCalled();
+  expect(b.addAgentWith).toHaveBeenCalled();
   expect(heard).toHaveBeenCalled();
   window.removeEventListener("assieme-band", heard);
+});
+
+test("a reviewer starts read-only, its tools are sent, and a service without the action says so plainly", async () => {
+  b.teamPresets.mockResolvedValue({ models: MODELS, kinds: { reviewer: { brief: "", job: "Reads the changes.", checkout: "read-only" } } });
+  b.toolsFind.mockResolvedValue({ items: [{ id: "s1", type: "skill", name: "S1", description: "", locked: false, why: "" },
+    { id: "s2", type: "skill", name: "S2", description: "", locked: false, why: "" }], notices: [] });
+  b.toolsSuggest.mockResolvedValue(["s2"]);
+  b.addAgentWith.mockRejectedValue(new Error("This action isn't available yet. Update Assieme to use it."));
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Role: builder" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Reviewer" }));
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: "Permissions" }).textContent).toContain("Read-only");
+  expect(screen.getByRole("button", { name: "Tools" }).textContent).toContain("1 tools");
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ kind: "reviewer", level: "read-only" }), null, { tools_off: ["s2"], tools_new: true });
+  screen.getByText("This action isn't available yet. Update Assieme to use it.");
 });
