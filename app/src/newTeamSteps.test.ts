@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Practices, RoleDraft } from "./bridge";
-import { folderMovesOn, indicator, nextStep, presetNote, prevStep, rulesLine, stepsShown, taskAnswer, teamSummary, whileTheyWork } from "./newTeamSteps";
+import { editReport, folderMovesOn, keptWhen, planNote, teamTitle, withDefaults, indicator, nextStep, presetNote, prevStep, rulesLine, stepsShown, taskAnswer, teamSummary, whileTheyWork } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
 
@@ -74,4 +74,39 @@ test("whileTheyWork follows Settings › Fixes", () => {
   const ask = "When an agent loops, repeats a refused command or runs low on memory, Assieme tells you and offers a fix. Change this in Settings › Fixes.";
   expect(whileTheyWork({ nudge: "auto", compact: "ask", tell: "auto" })).toBe(ask);
   expect(whileTheyWork(null)).toBe(ask);
+});
+
+test("teamTitle names the team as Paper does", () => {
+  expect(teamTitle([role("builder"), role("reviewer")])).toBe("Builder and reviewer");
+  expect(teamTitle([role("builder"), role("reviewer"), role("tester")])).toBe("Builder, reviewer and tester");
+  expect(teamTitle([role("builder-1"), role("builder-2"), role("reviewer"), role("tester")])).toBe("Two builders, a reviewer and a tester");
+});
+
+test("planNote counts only the agents that start", () => {
+  const two = [role("builder"), role("reviewer")];
+  expect(planNote(two, [])).toBe("These agents use tokens from your Claude plan. Two active agents can use the plan faster than one.");
+  expect(planNote(two, [{ name: "reviewer", why: "needs Docker Desktop" }]))
+    .toBe("builder uses tokens from your Claude plan. Only builder can start. reviewer needs Docker Desktop.");
+  expect(planNote([role("builder"), { ...role("reviewer"), agent: "codex" }, role("tester")], []))
+    .toBe("builder and tester use tokens from your Claude plan. reviewer uses tokens from your ChatGPT plan.");
+});
+
+test("editReport says what own words changed and rings those settings", () => {
+  const before = [role("builder"), role("reviewer")];
+  const after = [role("builder"), { ...role("reviewer"), agent: "codex" as const }, role("tester")];
+  expect(editReport(before, after, (k) => (k === "codex" ? "Codex" : k))).toEqual({
+    text: "Added tester. reviewer now uses Codex.", changed: ["reviewer:agent"] });
+});
+
+test("withDefaults applies Settings defaults, never to a read-only agent's level", () => {
+  const d = { agent: "codex" as const, model: "gpt-5", level: "trusted" as const, container: false };
+  expect(withDefaults(role("builder"), d, () => true)).toMatchObject({ agent: "codex", model: "gpt-5", level: "trusted" });
+  expect(withDefaults({ ...role("reviewer"), checkout: "read-only" }, d, () => true).level).toBeUndefined();
+  expect(withDefaults(role("builder"), d, (k) => k === "claude").agent).toBe("claude");
+});
+
+test("keptWhen", () => {
+  const now = new Date(2026, 10, 28, 15).getTime();
+  expect(keptWhen(now - 3_600_000, now)).toBe("today");
+  expect(keptWhen(now - 86_400_000, now)).toBe("yesterday");
 });

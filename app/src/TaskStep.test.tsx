@@ -1,60 +1,53 @@
 import "@testing-library/jest-dom/vitest";
-import { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const b = vi.hoisted(() => ({ projectBoard: vi.fn() }));
+vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 import TaskStep from "./TaskStep";
 
+beforeEach(() => b.projectBoard.mockResolvedValue({ cards: [{ id: "1", title: "Retry backoff for payments", team: "t" }] }));
 afterEach(cleanup);
-const PANEL = { steps: ["project", "task", "team", "start"] as ("project" | "task" | "team" | "start")[], at: "task" as const, answers: {}, onGo: () => {} };
+const flush = () => act(async () => {});
 
-function setup(start = "") {
-  const h = { onTask: vi.fn(), onNext: vi.fn(), onSkip: vi.fn(), onBack: vi.fn() };
-  function Harness() {
-    const [task, setTask] = useState(start);
-    return <TaskStep panel={PANEL} task={task} {...h} onTask={(t) => { h.onTask(t); setTask(t); }} />;
-  }
-  render(<Harness />);
-  return h;
+function show(extra: Partial<Parameters<typeof TaskStep>[0]> = {}) {
+  const calls = { onTask: vi.fn(), onContinue: vi.fn(), onSkip: vi.fn(), onBack: vi.fn(), onCancel: vi.fn() };
+  render(<TaskStep first={false} task="" chips={null} folder={null} canContinue project="/p/shop" stage={null} {...calls} {...extra} />);
+  return calls;
 }
 
-test("the field is named by the question", () => {
-  setup();
-  screen.getByRole("heading", { name: "What should the team work on?" });
-  screen.getByText("Agents start on this. It becomes the goal in the team brief.");
-  const field = screen.getByRole("textbox", { name: "What should the team work on?" });
-  expect(field).toHaveAttribute("placeholder", "Add rate limiting to the login endpoint");
-});
-
-test("Continue waits for words", () => {
-  const h = setup();
-  const go = screen.getByRole("button", { name: "Continue" });
-  expect(go).toBeDisabled();
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "   " } });
-  expect(go).toBeDisabled();
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Fix login" } });
-  expect(h.onTask).toHaveBeenLastCalledWith("Fix login");
-  fireEvent.click(go);
-  expect(h.onNext).toHaveBeenCalledTimes(1);
-});
-
-test("Return continues", () => {
-  const h = setup("Fix login");
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(h.onNext).toHaveBeenCalledTimes(1);
-  cleanup();
-  const e = setup("");
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(e.onNext).not.toHaveBeenCalled();
-});
-
-test("Skip moves on with no task", () => {
-  const h = setup("half typed");
+test("a later team is offered its project's Board cards, and Skip starts without a task", async () => {
+  const c = show();
+  await flush();
+  expect(b.projectBoard).toHaveBeenCalledWith("/p/shop");
+  screen.getByText("From this project’s Board");
+  fireEvent.click(screen.getByRole("button", { name: "Retry backoff for payments" }));
+  expect(c.onTask).toHaveBeenCalledWith("Retry backoff for payments");
   fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-  expect(h.onSkip).toHaveBeenCalled();
+  expect(c.onSkip).toHaveBeenCalled();
 });
 
-test("Back goes back", () => {
-  const h = setup();
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(h.onBack).toHaveBeenCalled();
+test("a Board with no cards falls back to the starters", async () => {
+  b.projectBoard.mockResolvedValue({ cards: [] });
+  show();
+  await flush();
+  screen.getByText("Or start with one of these");
+});
+
+test("Continue and Return wait for words and a usable folder", () => {
+  let c = show({ task: "Fix login", canContinue: false });
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
+  expect(c.onContinue).not.toHaveBeenCalled();
+  cleanup();
+  c = show({ task: "Fix login" });
+  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
+  expect(c.onContinue).toHaveBeenCalled();
+});
+
+test("Back shows only when there is somewhere to go back to; Cancel cancels", () => {
+  const c = show({ onBack: undefined });
+  expect(screen.queryByRole("button", { name: "‹ Back" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(c.onCancel).toHaveBeenCalled();
 });

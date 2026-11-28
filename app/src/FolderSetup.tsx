@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import Details from "./Details";
-import { folderPreview, folderSave, type FolderPreview } from "./bridge";
+import { folderPreview, folderSave, type FolderPreview, type ProjectCheck } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
+import { Key, TextAction } from "./ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
-const NAMES = 3;
-const more = (n: number) => (n > 0 ? ` and ${n} more` : "");
-/** At most NAMES names, then how many more. */
-const leftOut = (names: string[]) => names.slice(0, NAMES).join(", ") + more(names.length - NAMES);
+const NAMES = 2;
 
 export type FolderSetupState = { preview: FolderPreview | null; error: string; busy: boolean;
   save: () => Promise<boolean>; retry: () => void };
 
-/** A first saved version (or a new one) for the Project step's folder. `folderSave` picks the right commit itself. */
-/** `load`: look through the folder now (the setup block shows it); a plain save, for uncommitted files, needs no preview. */
+/** A first saved version (or a new one) for the chosen folder. `folderSave` picks the right commit itself.
+ *  `load`: look through the folder now (the note shows it); a plain save, for uncommitted files, needs no preview. */
 export function useFolderSetup(project: string, machine?: string, load = true): FolderSetupState {
   const [preview, setPreview] = useState<FolderPreview | null>(null);
   const [error, setError] = useState("");
@@ -46,53 +43,91 @@ export function useFolderSetup(project: string, machine?: string, load = true): 
   return { preview, error, busy, save, retry: () => (preview ? void save() : look()) };
 }
 
-/** The footer's primary for the block, or none while the folder is being looked through. */
-export function setupAction(s: FolderSetupState, onSaved: () => void = () => {}): { label: string; act: () => void } | null {
-  const saveThen = () => void s.save().then((ok) => ok && onSaved());
-  if (s.error) return { label: "Try again", act: s.preview ? saveThen : s.retry };
-  if (!s.preview) return null;
-  return { label: s.preview.empty ? "Start project" : "Save and continue", act: saveThen };
+export type FolderNoteProps = {
+  name: string; check: ProjectCheck | null; error: string; setup: FolderSetupState;
+  onChoose: () => void; onInstallTools: () => void; onSaved: () => void; onContinueWithout: () => void;
+};
+
+/** Which note a folder needs, or none (the folder can be used as it is). */
+export function folderState(check: ProjectCheck | null, setup: FolderSetupState, error: string) {
+  if (error) return "error";
+  if (!check) return "checking";
+  if (check.tools) return "tools";
+  if (check.too_large) return "large";
+  if (check.setup) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.empty ? "empty" : "first";
+  if (!check.ok) return "other";
+  if (check.uncommitted) return setup.error ? "failed" : "uncommitted";
+  return null;
 }
 
-/** The Assieme-tinted block on the Project step: what Assieme does to the folder before agents start. No buttons of
- *  its own beyond Show all files and Details; the action is the footer's. Copy from Paper frame 1 and copy.md § 3. */
-export default function FolderSetupBlock({ setup }: { setup: FolderSetupState }) {
-  const [all, setAll] = useState(false);
-  const { preview, error } = setup;
-  if (error) {
-    const title = !preview ? "Couldn’t look through this folder" : preview.first ? "Couldn’t save the first version" : "Couldn’t save the new version";
-    return (
-      <div className="assieme-block" role="alert">
-        <strong>{title}</strong>
-        <p>{preview ? "Your files are unchanged. Another app may be using this folder’s versions. Close it, then try again."
-          : "Your files are unchanged. Try again, or choose another folder."}</p>
-        <div><Details text={`Git said: ${error}`} /></div>
-      </div>
-    );
-  }
-  if (!preview) return <div className="assieme-block" role="status"><p>Looking through this folder…</p></div>;
-  const { first, empty, sample, left_out: out } = preview;
-  const what = first ? "the first version" : "the new version";
-  const title = empty ? "Start a new project in this folder?" : first ? "This folder has no saved version yet" : `Save ${files(preview.files)} as a new version?`;
+function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: string; rest?: string; action?: React.ReactNode; detail?: string }) {
   return (
-    <div className="assieme-block">
-      <strong>{title}</strong>
-      <p>{empty ? "The folder is empty, so agents start from scratch."
-        : first ? "Agents start from a saved version of your project, so Assieme saves one first. Your files stay as they are."
-        : "Agents start from the last saved version. Your files stay as they are."}</p>
-      {!empty && (
-        <div className="files-line">
-          <span className="grow">{`${files(preview.files)}.${out.length ? ` Left out: ${leftOut(out)}.` : ""}`}</span>
-          <button type="button" className="link" onClick={() => setAll(!all)}>{all ? "Hide files" : "Show all files"}</button>
-        </div>
-      )}
-      {all && !empty && (
-        <div className="folder-box" tabIndex={0} role="region" aria-label={`Files in ${what}`}>
-          {[...sample, ...(preview.files > sample.length ? [`and ${preview.files - sample.length} more`] : [])].join("\n")}
-        </div>
-      )}
-      <p className="small-line">When agents work, what they read goes to the company behind each agent, such as Anthropic, OpenAI or Google.</p>
-      <div><Details text={empty ? "Uses git: git init, then an empty first commit." : first ? "Uses git: git init, then a first commit." : "Uses git: git add, then a commit."} /></div>
+    <div className={`folder-note${warm ? " warm" : ""}`} role={warm ? "alert" : "status"}>
+      <div className="folder-note-text">
+        <span><strong>{lead}</strong>{rest}</span>
+        {detail && <span className="folder-note-detail">Details: <code>{detail}</code></span>}
+      </div>
+      {action}
     </div>
   );
+}
+
+/** One note under the task field for a folder that needs something (Paper 4b), with its one action. */
+export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, onContinueWithout }: FolderNoteProps) {
+  const [all, setAll] = useState(false);
+  const state = folderState(check, setup, error);
+  const saveThen = () => void setup.save().then((ok) => ok && onSaved());
+  const small = (label: string, act: () => void) => <Key kind="primary" size="sm" disabled={setup.busy} onClick={act}>{label}</Key>;
+  switch (state) {
+    case null: return null;
+    case "checking": case "looking": return <p className="folder-checking" role="status">Checking this folder…</p>;
+    case "error": return <Note warm lead={error} action={small("Choose another folder", onChoose)} />;
+    case "large": return <Note warm lead="This folder is too large to copy for each agent." rest=" Choose the project folder inside it."
+      action={small("Choose another folder", onChoose)} />;
+    case "empty": return <Note lead="This folder is empty." rest=" Assieme starts a project in it, so agents have somewhere to work."
+      action={small("Start project", saveThen)} />;
+    case "tools": return <Note lead="Apple’s developer tools are needed for this folder." rest=" Assieme checks the folder again once they’re installed."
+      action={small("Install developer tools", onInstallTools)} />;
+    case "failed": return <Note warm lead="Setting up the folder didn’t work." rest=" Your files stay as they are." detail={setup.error}
+      action={small("Try again", setup.preview || check?.uncommitted ? saveThen : setup.retry)} />;
+    case "other": return <Note warm lead={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
+    case "uncommitted": return (
+      <div className="folder-note warm large" role="alert">
+        <div className="folder-note-text">
+          <strong className="folder-note-title"><code>{name}</code> has {files(check!.uncommitted!)} unsaved</strong>
+          <span>Agents start from the last saved version. To include these files, Assieme saves them in one commit on main: “Saved before starting a team.”</span>
+        </div>
+        <div className="folder-note-side">
+          <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveThen}>{`Save ${files(check!.uncommitted!)}`}</Key>
+          <TextAction className="soft" onClick={onContinueWithout}>Continue without them</TextAction>
+        </div>
+      </div>
+    );
+    case "first": {
+      const p = setup.preview!;
+      const out = p.left_out;
+      return (
+        <div className="folder-note large first" role="status">
+          <div className="folder-note-row">
+            <div className="folder-note-text">
+              <strong className="folder-note-title"><code>{name}</code> has no saved version yet</strong>
+              <span>Agents start from a saved version of your project, so Assieme saves one first. Your files stay as they are.</span>
+            </div>
+            <Key kind="primary" disabled={setup.busy} onClick={saveThen}>Save and continue</Key>
+          </div>
+          <div className="folder-note-files">
+            <span>{`${files(p.files)}.`}{out.length > 0 && <> Left out: {out.slice(0, NAMES).map((n, i) => <span key={n}>{i ? ", " : ""}<code>{n}</code></span>)}
+              {out.length > NAMES ? ` and ${out.length - NAMES} more` : ""}.</>}{" "}
+              <button type="button" className="inline-action" onClick={() => setAll(!all)}>{all ? "Hide files" : "Show all files"}</button></span>
+            <span className="mute">Uses git to save the version.</span>
+          </div>
+          {all && (
+            <div className="folder-box" tabIndex={0} role="region" aria-label="Files in the first version">
+              {[...p.sample, ...(p.files > p.sample.length ? [`and ${p.files - p.sample.length} more`] : [])].join("\n")}
+            </div>
+          )}
+        </div>
+      );
+    }
+  }
 }

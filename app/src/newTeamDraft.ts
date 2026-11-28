@@ -3,12 +3,14 @@ import type { StepId } from "./newTeamSteps";
 
 /** New team's answers, kept when the window closes mid-setup so the next New team can offer to continue. */
 export type Saved = { machine: string | null; project: string; task: string; roles: RoleDraft[]; chosen: string;
-  practices: Record<string, boolean>; at: StepId };
+  practices: Record<string, boolean>; at: StepId;
+  /** When it was kept (ms), for 8a's "You started a team here yesterday". */
+  savedAt?: number };
 const KEY = "assieme.newteam.draft";
 
 export function saveDraft(s: Saved): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(KEY, JSON.stringify({ ...s, savedAt: s.savedAt ?? Date.now() }));
   } catch {
     // storage refused: the draft is simply not kept
   }

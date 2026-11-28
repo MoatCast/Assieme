@@ -6,7 +6,7 @@ afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
 test("a saved draft round-trips", () => {
   saveDraft(S);
-  expect(loadDraft()).toEqual(S);
+  expect(loadDraft()).toEqual({ ...S, savedAt: expect.any(Number) });
   clearDraft();
   expect(loadDraft()).toBeNull();
 });

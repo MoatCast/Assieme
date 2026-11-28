@@ -1,45 +1,68 @@
 import { useState } from "react";
 import type { Practices } from "./bridge";
-import { AlwaysOnSheet, Chevron, GroupSheet, Shield, ruleCount, type Choice } from "./Practices";
-import StepPanel, { type PanelProps } from "./StepPanel";
+import { ruleCount, type Choice } from "./Practices";
+import { SetupPage } from "./TaskStep";
+import { Key, Toggle } from "./ui";
 
-/** Start › Review team rules: a switch per group and per rule. Turning one off changes this team only.
- *  Paper "v3 — New team: Start › Review team rules". */
-export default function TeamRules({ panel, practices, project, value, onChange, onDone }: {
-  panel: PanelProps; practices: Practices; project: string; value: Choice; onChange: (v: Choice) => void; onDone: () => void;
+/** How many rules the team gets with these switches: a rule counts while it and its group are on. */
+export const rulesOn = (practices: Practices, value: Choice) =>
+  practices.groups.filter((g) => value[g.id] !== false).reduce((n, g) => n + g.rules.filter((r) => value[r.id] !== false).length, 0);
+
+/** Team rules (Paper 5f), opened from Team and start: the rules that can change, in groups, one group open at a
+ *  time, and the rules that are always on. Changes apply to this team; Discard changes puts back what was there. */
+export default function TeamRules({ practices, value, onChange, onDone }: {
+  practices: Practices; value: Choice; onChange: (v: Choice) => void; onDone: () => void;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [basics, setBasics] = useState(false);
+  const [open, setOpen] = useState<string | null>(practices.groups[0]?.id ?? null);
+  const [was] = useState(value);
   const set = (key: string, on: boolean) => onChange({ ...value, [key]: on });
-  const group = practices.groups.find((g) => g.id === open);
-  const name = project.split("/").filter(Boolean).pop() ?? project;
+  const total = practices.groups.reduce((n, g) => n + g.rules.length, 0);
   return (
-    <StepPanel {...panel} title={`Team rules for ${name}`}
-      hint="All on. Each one came from a problem on a real team. Turning one off changes this team only." footer={<>
-        <span className="safe">You can change these any time in Settings.</span>
-        <button type="button" className="primary" onClick={onDone}>Done</button>
-      </>}>
-      <div className="agents">
-        {practices.groups.map((g) => (
-          <div className="practice" key={g.id}>
-            <span className="grow">
-              <b>{g.title}</b>
-              <small>{g.summary}</small>
-            </span>
-            <span className="muted small">{ruleCount(g.rules.length)}</span>
-            <input type="checkbox" role="switch" aria-label={g.title} className="toggle"
-              checked={value[g.id] !== false} onChange={(e) => set(g.id, e.target.checked)} />
-            <Chevron title={g.title} onClick={() => setOpen(g.id)} />
+    <SetupPage className="rules-page" onBack={onDone}>
+      <div className="setup-body">
+        <div className="setup-head wide">
+          <h1>Team rules</h1>
+          <p>{`The ${total} rules you can change, in ${practices.groups.length === 5 ? "five" : practices.groups.length} groups. ${practices.basics.length} more are always on. Changes here apply to this team only. Defaults for new teams are in Settings › Team rules.`}</p>
+        </div>
+        <div className="rules-layout">
+          <div className="rules-card">
+            {practices.groups.map((g) => (
+              <div key={g.id} className={`rules-group${open === g.id ? " open" : ""}`}>
+                <div className="rules-head">
+                  <span className="rules-text">
+                    {open === g.id ? <b>{g.title}</b> : (
+                      <button type="button" className="rules-open" aria-expanded={false} onClick={() => setOpen(g.id)}>
+                        <b>{g.title}</b>{"  "}<span className="rules-count">{`${ruleCount(g.rules.length)} ›`}</span>
+                      </button>
+                    )}
+                    <span>{open === g.id ? g.detail : g.summary}</span>
+                  </span>
+                  <Toggle label={g.title} checked={value[g.id] !== false} onChange={(on) => set(g.id, on)} />
+                </div>
+                {open === g.id && g.rules.map((r) => (
+                  <div key={r.id} className="rules-rule">
+                    <span className="rules-text">
+                      <b>{r.title}</b>
+                      <span>{r.detail}</span>
+                      {r.note && <small>{r.note}</small>}
+                    </span>
+                    <Toggle label={r.title} checked={value[r.id] !== false} disabled={value[g.id] === false} onChange={(on) => set(r.id, on)} />
+                  </div>
+                ))}
+              </div>
+            ))}
           </div>
-        ))}
+          <div className="rules-always">
+            <b>Always on</b>
+            <small>Built into how Assieme runs every team. They can’t be turned off.</small>
+            <ol>{practices.basics.map((b, i) => <li key={b.title}><span>{`${i + 1}.`}</span><span>{b.title}</span></li>)}</ol>
+          </div>
+        </div>
+        <div className="rules-actions">
+          <Key onClick={() => { onChange(was); onDone(); }}>Discard changes</Key>
+          <Key kind="primary" onClick={onDone}>Done</Key>
+        </div>
       </div>
-      <div className="basics">
-        <Shield />
-        <span className="grow">Plus <b>{practices.basics.length} that are always on</b>, like never answering an agent’s permission prompt for it.</span>
-        <button type="button" className="link" onClick={() => setBasics(true)}>See all</button>
-      </div>
-      {group && <GroupSheet group={group} value={value} onChange={set} onClose={() => setOpen(null)} />}
-      {basics && <AlwaysOnSheet basics={practices.basics} onClose={() => setBasics(false)} />}
-    </StepPanel>
+    </SetupPage>
   );
 }

@@ -1,85 +1,87 @@
-import { useEffect, useRef, useState } from "react";
-import { fieldOf, suggestTeam, type Suggestion } from "./bridge";
-import { teamSummary } from "./newTeamSteps";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { fieldOf, suggestTeam, type Preset, type RoleDraft, type Suggestion } from "./bridge";
+import { assignMusicians } from "./band";
+import Musician from "./Musician";
+import { agentsCount, PLAN, presetNote, teamSummary } from "./newTeamSteps";
 import { suggestTeamOn } from "./remote";
+import { SetupPage } from "./TaskStep";
+import { TextAction } from "./ui";
 
-type Q = { key: "size" | "review" | "budget"; label: string; options: [string, string][] };
-const QUESTIONS: Q[] = [
-  { key: "size", label: "How big is the change?", options: [["small", "Small fix"], ["feature", "A feature"], ["large", "A large change"]] },
-  { key: "review", label: "How much do you want to review?", options: [["every", "Every change"], ["end", "Just the end"]] },
-  { key: "budget", label: "Budget", options: [["lean", "Keep it lean"], ["fast", "Speed matters more"]] },
-];
+const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
+const DESC: Record<string, string> = { "one-agent": "One agent", "builder-reviewer": "Builder and reviewer", full: "Full team" };
 
-/** Help me choose, inside the Team step: the person's own agent reads the task (or, with none, hears how big the change
- *  is) and suggests a team, which the person confirms with Use this team. */
-export default function HelpMeChoose({ project, agent, task = "", onDone, onCancel, machine }: {
-  /** Another machine (step 15): its own agent reads the project there. */
-  machine?: string;
-  project: string;
-  agent: string;
-  task?: string;
-  onDone: (s: Suggestion) => void;
-  onCancel: () => void;
+function Band({ roles }: { roles: RoleDraft[] }) {
+  const seats = assignMusicians(roles.map((r) => ({ name: r.name, kind: r.kind ?? guessKind(r.name) })));
+  return <span className="option-band">{roles.map((r, i) => <Musician key={i} instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />)}</span>;
+}
+
+/** Other teams (Paper 5e): ready-made teams, the last one first, and Help me choose, which reads the task with the
+ *  person's own agent inline. The other options stay usable while it works; Stop drops its answer. */
+export default function HelpMeChoose({ presets, last, project, task, machine, agent, stage, onHelping, onPick, onSuggested, onBack, onCancel }: {
+  presets: Preset[]; last: Preset | null; project: string; task: string; machine: string | null;
+  agent: RoleDraft["agent"]; stage: ReactNode; onHelping: (on: boolean) => void;
+  onPick: (p: Preset) => void; onSuggested: (s: Suggestion) => void; onBack: () => void; onCancel: () => void;
 }) {
-  const [answers, setAnswers] = useState({ size: "feature", review: "every", budget: "lean" });
-  const [asking, setAsking] = useState(false);
+  const [since, setSince] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
   const [error, setError] = useState("");
-  const [got, setGot] = useState<Suggestion | null>(null);
-  const gone = useRef(false); // set on Cancel or close: a late answer must not replace the person's agents
-  useEffect(() => () => void (gone.current = true), []);
-  const cancel = () => {
-    gone.current = true;
-    onCancel();
-  };
+  const asking = useRef(0); // Stop or leaving: a late answer must not replace the agents
+  useEffect(() => () => void (asking.current = -1), []);
+  useEffect(() => {
+    onHelping(since !== null);
+    if (since === null) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [since]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = project.split("/").filter(Boolean).pop() ?? project;
 
-  const ask = async () => {
-    setAsking(true);
+  const help = async () => {
+    const id = ++asking.current;
+    setSince(Date.now());
+    setNow(Date.now());
     setError("");
     try {
-      const a = task.trim() ? { project, ...answers, size: "", task: task.trim() } : { project, ...answers };
+      const a = { project, size: task.trim() ? "" : "feature", review: "every", budget: "lean", ...(task.trim() ? { task: task.trim() } : {}) };
       const s = await (machine ? suggestTeamOn(a, machine) : suggestTeam(a));
-      if (!gone.current) setGot(s);
+      if (id === asking.current) onSuggested(s);
     } catch (e) {
-      if (!gone.current) setError(fieldOf(e).message);
+      if (id === asking.current) setError(fieldOf(e).message);
     } finally {
-      if (!gone.current) setAsking(false);
+      if (id === asking.current) setSince(null);
     }
   };
-
-  if (got)
-    return (
-      <div className="sheet" role="group" aria-label="Help me choose">
-        <h2>Suggested team</h2>
-        <p className="muted">{got.why}</p>
-        <p><b>{teamSummary(got.roles)}</b></p>
-        <div className="actions">
-          <button type="button" className="quiet" onClick={() => setGot(null)}>Back</button>
-          <button type="button" className="primary" onClick={() => onDone(got)}>Use this team</button>
-        </div>
-      </div>
-    );
+  const stop = () => { asking.current++; setSince(null); };
+  const option = (key: string, title: string, desc: string, roles: RoleDraft[], count: string, act: () => void) => (
+    <button key={key} type="button" className="team-option" onClick={act}>
+      <span className="option-text"><b>{title}</b><span>{desc}</span></span>
+      <Band roles={roles} />
+      <span className="option-count">{count}</span>
+    </button>
+  );
   return (
-    <div className="sheet" role="group" aria-label="Help me choose">
-      <h2>Help me choose</h2>
-      {QUESTIONS.filter((q) => q.key !== "size" || !task.trim()).map((q) => (
-        <div className="field" key={q.key}>
-          <div className="label">{q.label}</div>
-          <div className="chips">
-            {q.options.map(([value, text]) => (
-              <button key={value} type="button" className={answers[q.key] === value ? "chip on" : "chip"}
-                aria-pressed={answers[q.key] === value} onClick={() => setAnswers({ ...answers, [q.key]: value })}>
-                {text}
-              </button>
-            ))}
+    <SetupPage stage={stage} onBack={onBack} onCancel={onCancel}>
+      <div className="setup-body">
+        <div className="setup-head">
+          <h1>Other teams</h1>
+          <p>Pick a ready-made team. You can change any agent before you start.</p>
+        </div>
+        <div className="team-options">
+          {last && option("last", "Same as last time", `${teamSummary(last.roles)}: ${name}`, last.roles, agentsCount(last.roles.length), () => onPick(last))}
+          {presets.map((p) => option(p.id, DESC[p.id] ?? p.label, presetNote(p, false), p.roles,
+            `${agentsCount(p.roles.length)}${p.id === "builder-reviewer" ? ", recommended" : ""}`, () => onPick(p)))}
+          <div className={`team-option help${since !== null ? " working" : ""}`}>
+            {since === null ? (
+              <button type="button" className="option-text plain" onClick={() => void help()}><b>Help me choose</b>
+                {error && <span className="row-error" role="alert">{error}</span>}</button>
+            ) : (<>
+              <span className="option-text"><b>Help me choose</b>
+                <span className="option-status" role="status"><span aria-hidden="true">◌</span>
+                  {`Reading the task for ${Math.max(0, Math.round((now - since) / 1000))} s. Uses your ${PLAN[agent] ?? "coding agent’s"} plan`}</span></span>
+              <TextAction onClick={stop}>Stop</TextAction>
+            </>)}
           </div>
         </div>
-      ))}
-      {error && <p className="error">{error}</p>}
-      <div className="actions">
-        {asking && <span className="muted">Asking {agent}…</span>}
-        <button type="button" className="quiet" onClick={cancel}>Cancel</button>
-        <button type="button" className="primary" disabled={asking} onClick={ask}>Suggest a team</button>
       </div>
-    </div>
+    </SetupPage>
   );
 }

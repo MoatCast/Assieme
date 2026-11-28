@@ -17,7 +17,6 @@ vi.mock("./Terminal", () => ({ default: () => <div /> }));
 import ConnectMachine from "./ConnectMachine";
 import { PRACTICES } from "./practicesFixture";
 import RemoteMachine, { WhereStep } from "./RemoteMachine";
-import NewTeam from "./NewTeam";
 import Unreachable, { awayTitle } from "./Unreachable";
 
 const flush = async () => { await act(async () => {}); if (vi.isFakeTimers()) vi.setSystemTime(new Date(Date.now() + 400)); };
@@ -222,54 +221,7 @@ test("a remote machine waits for Continue until its agents are ready", async () 
 });
 
 
-test("New team on a remote machine: Where first, its agents, a project typed there, and the start goes there", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  const onClose = vi.fn();
-  render(<NewTeam clis={{ claude: true, codex: true }} onClose={onClose} />);
-  await flush();
-  await flush();
-  screen.getByRole("heading", { name: "Where should the agents run?" });
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /gpu-box/ }));
-  await flush();
-  screen.getByText("Connected");
-  screen.getByText("Claude Code signed in");
-  screen.getByRole("button", { name: "Install Codex" });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  const path = screen.getByLabelText("Project folder");
-  fireEvent.change(path, { target: { value: "~/checkout-service" } });
-  fireEvent.keyDown(path, { key: "Enter" });
-  await flush();
-  expect(r.checkProjectOn).toHaveBeenCalledWith("~/checkout-service", "gpu-box");
-  fireEvent.change(screen.getByRole("textbox", { name: "What should the team work on?" }), { target: { value: "Fix login" } });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /One agent/ }));
-  await flush();
-  screen.getByText("1 agent on gpu-box");
-  later();
-  fireEvent.click(screen.getByRole("button", { name: "Start 1 agent" }));
-  await flush();
-  // Codex isn't there: the agent becomes Claude Code, the only kind on gpu-box.
-  expect(r.startTeamOn).toHaveBeenCalledWith(expect.objectContaining({ project: "~/checkout-service", task: "Fix login",
-    roles: [{ ...ROLE, agent: "claude", kind: "builder", level: "safe" }] }), "gpu-box");
-  expect(b.startTeam).not.toHaveBeenCalled();
-  expect(onClose).toHaveBeenCalled();
-  vi.useRealTimers();
-});
 
-test("no machine yet: New team skips Where, and Connect a machine… opens the sheet from Where", async () => {
-  r.remoteMachines.mockResolvedValue([]);
-  render(<NewTeam clis={{ claude: true, codex: true }} onClose={() => {}} />);
-  await flush();
-  screen.getByRole("heading", { name: "Which project should the team work on?" });
-  cleanup();
-  where(null);
-  await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Connect a machine…" }));
-  await flush();
-  screen.getByRole("dialog", { name: "Connect a machine" });
-});
 
 test("a machine that can't be reached says so, Continue waits, and Try now dials it", async () => {
   r.remoteCheck.mockResolvedValue({ ...GPU, state: "unreachable", since_ms: Date.UTC(2026, 10, 13, 14, 2), ready: false });
@@ -292,46 +244,4 @@ test("an agent installed there but signed out isn't ready: Sign in is offered an
   expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("Back to Where and This Mac again keeps the chosen folder", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  b.checkProject.mockResolvedValue({ ok: true });
-  b.pickFolder.mockResolvedValue("/Users/me/shop");
-  render(<NewTeam clis={{ claude: true, codex: true }} onClose={() => {}} />);
-  await flush();
-  await flush();
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /This Mac/ }));
-  await flush();
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /Choose a folder…/ }));
-  await flush();
-  fireEvent.click(screen.getByRole("button", { name: "✓ This Mac" }));
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /This Mac/ }));
-  await flush();
-  screen.getByRole("heading", { name: "Which project should the team work on?" });
-  screen.getByText("~/shop");
-  vi.useRealTimers();
-});
 
-test("a kept setup from a remote machine is checked on that machine and goes through Where", async () => {
-  localStorage.setItem("assieme.newteam.draft", JSON.stringify({ machine: "gpu-box", project: "~/checkout-service", task: "Fix login",
-    roles: [ROLE], chosen: "one-agent", practices: {}, at: "start" }));
-  vi.useFakeTimers({ toFake: ["Date"] });
-  render(<NewTeam clis={{ claude: true, codex: true }} onClose={() => {}} />);
-  await flush();
-  await flush();
-  // Where shows first when machines exist; go on to Project, where the offer is.
-  later();
-  fireEvent.click(screen.getByRole("button", { name: /This Mac/ }));
-  await flush();
-  later();
-  fireEvent.click(screen.getByRole("button", { name: "Continue setting up checkout-service" }));
-  await flush();
-  expect(r.checkProjectOn).toHaveBeenCalledWith("~/checkout-service", "gpu-box");
-  expect(b.checkProject).not.toHaveBeenCalled();
-  screen.getByRole("heading", { name: "Where should the agents run?" });
-  expect(screen.getByRole("button", { name: /gpu-box/ }).getAttribute("aria-pressed")).toBe("true");
-  localStorage.clear();
-  vi.useRealTimers();
-});
