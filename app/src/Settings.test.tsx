@@ -78,7 +78,7 @@ test("General: running, then stopped with Start it", async () => {
   b.serviceInstall.mockResolvedValue(undefined);
   await open();
   expect(screen.getByText("Stopped")).toBeTruthy();
-  expect(screen.getByText(/nothing is watching them/)).toBeTruthy();
+  expect(screen.getByText(/no fixes or notifications reach you/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Start it" }));
   await flush();
   expect(b.serviceInstall).toHaveBeenCalled();

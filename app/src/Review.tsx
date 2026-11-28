@@ -136,7 +136,7 @@ function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => void }) {
       <div className="view-head"><strong>{view.title}</strong><span className="grow" /><TextAction onClick={onBack}>Back to the changes</TextAction></div>
       {view.files.length > 0 && <p className="view-files">{view.files.join(", ")}</p>}
       <div className="diff-area">
-        {files.length === 0 ? <p className="diff-message">There is nothing to show.</p> : files.map((f) => (
+        {files.length === 0 ? <p className="diff-message">This change has no lines to show.</p> : files.map((f) => (
           <div key={`${f.oldPath}>${f.newPath}`}>
             <div className="file-head"><span className="file-name">{f.newPath === "/dev/null" ? f.oldPath : f.newPath}</span></div>
             <DiffTable file={f} hunks={f.hunks} widgets={{}} />
@@ -177,7 +177,7 @@ function FileDiff({ data, path, busy, onNote }: {
   }
   const info = data.files.find((f) => f.path === path);
   const message = !parsed ? "This diff couldn't be read. Open the file in your editor."
-    : info?.binary ? "This is a binary file, so there's nothing to show here."
+    : info?.binary ? "This is a binary file, so its changes can’t be shown here."
     : !hunks.length ? "No lines changed in this file." : null;
   return (
     <div className="diff-area">

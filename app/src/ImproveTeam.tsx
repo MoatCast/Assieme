@@ -68,7 +68,7 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
     try {
       const r = await teamImproveApply(team, ids);
       setApplied((a) => ({ ...a, ...Object.fromEntries(r.applied.map((x) => [x.id, x.entry])) }));
-      setError(r.applied.length < ids.length ? "Some agents have stopped since, so not everything was applied." : "");
+      setError(r.applied.length < ids.length ? "Some agents have stopped since, so some improvements were not applied." : "");
     } catch (e) {
       setError(String(e));
     }

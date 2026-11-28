@@ -1,9 +1,9 @@
 /* Remote machines (step 15), from Paper "v2 — New team: remote machine", "Connect a machine: …" and
    "Team: remote machine unreachable". Colours only from tokens.css. */
 .rm-grow { flex: 1; min-width: 0; }
-.rm-error { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-needs-you-text); }
+.rm-error { margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-needs-you-text); }
 .rm-icon { flex-shrink: 0; }
-.rm-act{ padding: 0; background: none; border: 0; font: inherit; font-size: 13px; line-height: 16px; cursor: pointer; }
+.rm-act{ padding: 0; background: none; border: 0; font: inherit; font-size: var(--text-sm); line-height: 16px; cursor: pointer; }
 .rm-act { font-weight: 500; color: var(--color-text); }
 
 /* New team: where the agents run, and the machine row */
@@ -11,7 +11,7 @@
 
 /* New team's Where step: push buttons (the .option style in NewTeam.css). */
 
-.rm-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-soft); }
+.rm-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); }
 .rm-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 4px; background: var(--color-note-text); }
 .rm-path, .field .rm-path { min-width: 0; padding: 0; border: 0; outline: none; background: none; font: inherit; color: var(--color-text); }
 
@@ -22,7 +22,7 @@
 /* The team view while its machine is away */
 .rm-away { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px 20px;
   background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); }
-.rm-away b { font-size: 15px; font-weight: 600; line-height: 18px; color: var(--color-text); }
-.rm-away p { margin: 0; font-size: 13px; line-height: 19px; color: var(--color-text-soft); }
-.rm-away .btn-secondary, .rm-away .btn-primary { padding: 6px 14px; font-size: 13px; line-height: 16px; }
+.rm-away b { font-size: var(--text-md); font-weight: 600; line-height: 18px; color: var(--color-text); }
+.rm-away p { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-soft); }
+.rm-away .btn-secondary, .rm-away .btn-primary { padding: 6px 14px; font-size: var(--text-sm); line-height: 16px; }
 .shell-bar .add-agent:disabled { opacity: 0.45; cursor: default; } /* a team whose machine is away */

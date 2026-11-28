@@ -1,6 +1,6 @@
 .offline {
   color: var(--color-note-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .offline-long {
   display: flex;
@@ -13,14 +13,6 @@
   flex: 1 1 240px;
   margin: 0;
 }
-.offline-long button {
-  background: var(--color-text);
-  color: var(--color-key-text);
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: 13px;
-  font-weight: 500;
-}
 .offline-long .offline-error {
   flex-basis: 100%;
   color: var(--color-needs-you-text);
@@ -31,9 +23,9 @@
 /* The install sheet: Paper "v2 — Install agent: confirm", "installing", "failed", "sign in". */
 .modal.wide { width: 840px; gap: 16px; }
 .modal .sheet-command { display: flex; flex-direction: column; gap: 6px; }
-.modal .sheet-command p { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-text-soft); }
+.modal .sheet-command p { margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-text-soft); }
 .modal .sheet-command code { padding: 10px 12px; background: var(--color-ground); border-radius: var(--radius-row);
-  font: 12px/18px var(--font-code); color: var(--color-text); overflow-wrap: anywhere; }
+  font: var(--text-xs)/var(--leading-sm) var(--font-code); color: var(--color-text); overflow-wrap: anywhere; }
 .modal .sheet-command .link-btn { color: var(--color-text); }
 .modal .sheet-terminal { display: flex; flex-direction: column; height: 340px; flex-shrink: 0; min-height: 0; }
 .modal .btn-primary:disabled { opacity: 0.45; cursor: default; }

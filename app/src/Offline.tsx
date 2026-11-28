@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { serviceInstall } from "./bridge";
+import { Key } from "./ui";
 
 /** Shown while the background service doesn't answer: a short drop stays quiet, a long one offers the fix.
  *  team: a running team is on this screen, so it says that nothing is watching it. */
@@ -31,9 +32,9 @@ export default function Offline({ afterMs = 15000, team = false }: { afterMs?: n
   return (
     <div className="offline offline-long" role="alert">
       <p>{team
-        ? "Assieme’s service isn’t answering. Your agents keep running, but nothing is watching them."
+        ? "Assieme’s background service isn’t answering. Your agents keep running, but no fixes or notifications reach you until it does."
         : "Assieme’s service isn’t running. Start it to continue. Any agents you have running keep going."}</p>
-      <button type="button" disabled={starting} onClick={start}>Start it</button>
+      <Key kind="primary" size="sm" disabled={starting} onClick={start}>Start the background service</Key>
       {error && <p className="offline-error">It didn’t start: {error}</p>}
     </div>
   );

@@ -51,7 +51,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
     return dialog(title, <>
       <div className="modal-head">
         <h2>{title}</h2>
-        <p className="big">{preview ? "Your files are as they were. Try again, or choose another folder." : "Nothing was changed. Try again, or choose another folder."}</p>
+        <p className="big">{preview ? "Your files are as they were. Try again, or choose another folder." : "The folder was not changed. Try again, or choose another folder."}</p>
         <p className="folder-small">{`Git said: ${error}`}</p>
       </div>
       <div className="sheet-actions">

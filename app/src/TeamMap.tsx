@@ -42,7 +42,7 @@ export function describe(role: string, spans: Span[], marks: Mark[]) {
     ...spans.filter((s) => s.state === "waiting").map((s) => `waiting for you since ${hhmm(Date.parse(s.from))}`),
     ...marks.map((m) => `${m.kind === "fixed" ? "fixed by Assieme" : "checking"} at ${hhmm(m.at)}`),
   ].filter(Boolean);
-  return `${role}: ${parts.length ? parts.join("; ") : "nothing yet today"}`;
+  return `${role}: ${parts.length ? parts.join("; ") : "no messages yet today"}`;
 }
 
 type Row = { role: string; spans: Span[] };

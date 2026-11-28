@@ -220,7 +220,7 @@ function General({ values, onValues }: { values: Values | null; onValues: (v: Va
     <>
       <Head title="General">How Assieme runs on this Mac. Agents keep working when you close this window.</Head>
       <div className="set-list">
-        <Row title="Background service" sub={running === false ? "Your agents keep running, but nothing is watching them: no fixes, no notifications." : "Watches your agents and carries out fixes, even with this window closed."}>
+        <Row title="Background service" sub={running === false ? "Your agents keep running, but no fixes or notifications reach you until it runs again." : "Watches your agents and carries out fixes, even with this window closed."}>
           {running !== null && <span className={running ? "state good" : "state bad"}>{running ? "✓ Running" : "Stopped"}</span>}
           {running === false && <Key kind="primary" size="sm" onClick={start}>Start it</Key>}
         </Row>
