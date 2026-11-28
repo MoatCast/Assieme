@@ -1003,7 +1003,7 @@
   "5": {
    "variants": {
     "default": {
-     "backdrop": "stage-crop",
+     "backdrop": "stage",
      "lights": [
       {
        "state": "full"
@@ -1017,10 +1017,19 @@
        "frames": [
         "../test-2026-11-25/states/final/violin/resting.png"
        ],
-       "x": 104,
-       "y": 118,
-       "sprite_scale": 1,
+       "x": 420,
+       "y": 312,
        "z": 0
+      },
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1,
+       "z": 1
       },
       {
        "who": "band",
@@ -1029,25 +1038,21 @@
        "frames": [
         "../test-2026-11-25/states/final/reviewer/resting.png"
        ],
-       "x": 132,
-       "y": 136,
-       "sprite_scale": 1,
-       "z": 1
+       "x": 462,
+       "y": 344,
+       "z": 2
       },
       {
        "who": "conductor",
-       "motion": "downbeat",
-       "kind": "once",
-       "fps": 8,
-       "hold": "final/conductor/downbeat-0.png",
+       "pose": "score-open",
+       "kind": "pose",
        "frames": [
-        "final/conductor/downbeat-0.png"
+        "final/conductor/score-open.png"
        ],
        "trim_bottom": 2,
-       "x": 178,
-       "y": 143,
-       "sprite_scale": 1,
-       "z": 2
+       "x": 522,
+       "y": 304,
+       "z": 3
       }
      ]
     },
@@ -1173,7 +1178,7 @@
   "5d": {
    "variants": {
     "default": {
-     "backdrop": "stage-crop",
+     "backdrop": "stage",
      "lights": [
       {
        "state": "full"
@@ -1187,52 +1192,72 @@
        "frames": [
         "../test-2026-11-25/states/final/violin/resting.png"
        ],
-       "x": 92,
-       "y": 118,
-       "sprite_scale": 1,
+       "x": 392,
+       "y": 308,
        "z": 0
       },
       {
        "who": "band",
-       "seat": "reviewer",
+       "seat": "cello",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/reviewer/resting.png"
+        "../test-2026-11-25/states/final/cello/resting.png"
        ],
-       "x": 118,
-       "y": 136,
-       "sprite_scale": 1,
+       "x": 440,
+       "y": 308,
        "z": 1
       },
       {
-       "who": "stagehand",
-       "motion": "idle",
-       "kind": "loop",
-       "fps": 8,
-       "hold": "final/stagehand/idle-0.png",
+       "prop": "podium",
        "frames": [
-        "final/stagehand/idle-0.png",
-        "final/stagehand/idle-1.png"
+        "props/podium.png"
        ],
-       "x": 150,
-       "y": 143,
+       "x": 524,
+       "y": 328,
        "sprite_scale": 1,
        "z": 2
       },
       {
-       "who": "conductor",
-       "motion": "downbeat",
-       "kind": "once",
-       "fps": 8,
-       "hold": "final/conductor/downbeat-0.png",
+       "who": "band",
+       "seat": "timpani",
+       "kind": "pose",
        "frames": [
-        "final/conductor/downbeat-0.png"
+        "../test-2026-11-25/states/final/timpani/resting.png"
+       ],
+       "x": 490,
+       "y": 344,
+       "z": 3
+      },
+      {
+       "prop": "case-small",
+       "frames": [
+        "props/case-small.png"
+       ],
+       "x": 428,
+       "y": 345,
+       "sprite_scale": 1,
+       "z": 4
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 416,
+       "y": 346,
+       "z": 5
+      },
+      {
+       "who": "conductor",
+       "pose": "score-open",
+       "kind": "pose",
+       "frames": [
+        "final/conductor/score-open.png"
        ],
        "trim_bottom": 2,
-       "x": 178,
-       "y": 143,
-       "sprite_scale": 1,
-       "z": 3
+       "x": 522,
+       "y": 304,
+       "z": 6
       }
      ]
     }
@@ -1672,7 +1697,7 @@
   "8b": {
    "variants": {
     "default": {
-     "backdrop": "stage-crop",
+     "backdrop": "stage",
      "lights": [
       {
        "state": "half"
@@ -1680,35 +1705,47 @@
      ],
      "layers": [
       {
-       "who": "stagehand",
-       "motion": "carry-chairs",
-       "kind": "cycle",
-       "fps": 8,
-       "hold": "final/stagehand/carry-chairs-5.png",
+       "prop": "dust-sheet",
        "frames": [
-        "final/stagehand/carry-chairs-0.png",
-        "final/stagehand/carry-chairs-1.png",
-        "final/stagehand/carry-chairs-2.png",
-        "final/stagehand/carry-chairs-3.png",
-        "final/stagehand/carry-chairs-4.png",
-        "final/stagehand/carry-chairs-5.png",
-        "final/stagehand/carry-chairs-6.png",
-        "final/stagehand/carry-chairs-7.png"
+        "props/dust-sheet.png"
        ],
-       "x": 50,
-       "y": 136,
-       "sprite_scale": 1,
+       "x": 420,
+       "y": 314,
        "z": 0
       },
       {
-       "prop": "chair-folded",
+       "prop": "podium",
        "frames": [
-        "props/chair-folded.png"
+        "props/podium.png"
        ],
-       "x": 78,
-       "y": 138,
+       "x": 524,
+       "y": 328,
        "sprite_scale": 1,
        "z": 1
+      },
+      {
+       "who": "stagehand",
+       "motion": "uncover",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/stagehand/uncover-1.png",
+       "frames": [
+        "final/stagehand/uncover-0.png",
+        "final/stagehand/uncover-1.png"
+       ],
+       "flip": true,
+       "x": 498,
+       "y": 344,
+       "z": 2
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 462,
+       "y": 346,
+       "z": 3
       }
      ]
     }

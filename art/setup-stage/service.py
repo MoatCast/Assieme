@@ -149,6 +149,31 @@ def chairs(n):
 BLOCKED = [("codex", "wait-0|flip", 520, FRONT, 0.75), ("claude-code", "wait-0|flip", 552, FRONT, 0.75)]
 STAGE["6b"] = ("work", chairs(9) + BLOCKED)
 STAGE["6b-choose"] = ("work", chairs(8) + BLOCKED)
+# Team and start (5 family), 1b and 8b: the stage replaces the right column. Their text column is wider, so the fade
+# runs further right (third element: options). Seated players are the band's own sprites, one per agent, facing the
+# podium; a blocked agent's seat is an empty chair with its case (spec decision 6).
+B = "band"
+TEAM_EDGE = {"text_edge": 362, "top": (96, 136)}  # the rules line at the top right stays on plain ground
+CONDUCTOR = ("conductor", "score-open", *PODIUM)
+DUO = [(B, "violin/resting", 420, BACK), (B, "reviewer/resting", 462, FRONT)]   # builder and reviewer
+STAGE.update({
+    "5": ("full", DUO + [CONDUCTOR], TEAM_EDGE),
+    "5c": ("full", [(B, "violin/resting", 392, FRONT), (B, "reviewer/resting", 436, FRONT),
+                    (B, "timpani/resting", 486, FRONT), CONDUCTOR], TEAM_EDGE),
+    "5-docker": ("full", [(B, "violin/resting", 420, BACK), (P, "chair", 462, FRONT + 2),
+                          (P, "case-small@1", 474, FRONT + 1), CONDUCTOR], TEAM_EDGE),
+    "5d": ("full", [(B, "violin/resting", 392, BACK - 4), (B, "cello/resting", 440, BACK - 4),
+                    (P, "chair", 416, FRONT + 2), (P, "case-small@1", 428, FRONT + 1),
+                    (B, "timpani/resting", 490, FRONT), CONDUCTOR], TEAM_EDGE),
+    "5-imported": ("half", [("conductor", "score-shut", *PODIUM)] + [None], TEAM_EDGE),
+    # 8b: keeping the draft: the stagehand covers the two seats with dust sheets
+    "8b": ("half", [(P, "dust-sheet", 420, BACK + 2), (P, "chair", 462, FRONT + 2),
+                    ("stagehand", "uncover-1|flip", 498, FRONT)], TEAM_EDGE),
+    # 1b: one scene for the three points: a player kept moving, two passing a note, one raising a question
+    "1b": ("full", [(B, "violin/playing-2", 380, BACK), (B, "cello/resting", 424, BACK), (B, "flute/resting", 452, BACK + 4),
+                    (B, "reviewer/needs-you", 440, FRONT), CONDUCTOR], {"text_edge": 318}),
+})
+STAGE["5-imported"] = ("half", [("conductor", "score-shut", *PODIUM)] + chairs(9), TEAM_EDGE)  # nine empty seats
 SHIFT = 56       # art px the stage sits right of right-aligned: the curtain is a sliver and the lit floor clears the text
 TEXT_EDGE = 328  # art px under the right edge of the frames' text columns (window x ~720)
 STAGE_LIT = (440, 290)   # where the fade keeps the stage clearest
@@ -159,7 +184,8 @@ TOP_BAR = (26, 60)       # art rows: plain ground under the window's top bar, th
 def compose_stage(scene, height=WIN[1]):
     import still
     from PIL import ImageOps
-    lights, layers = STAGE[scene]
+    lights, layers, *opts = STAGE[scene]
+    text_edge = (opts[0] if opts else {}).get("text_edge", TEXT_EDGE)
     art = Image.open(os.path.join(HERE, "backdrop", "stage-big.png")).convert("RGBA")
     for layer in layers:  # floor marks first, flat on the boards
         if layer[1] == "mark":
@@ -172,13 +198,15 @@ def compose_stage(scene, height=WIN[1]):
     for layer in sorted(rest, key=lambda l: (l[0] == "conductor", l[3])):
         who, name, x, y = layer[:4]
         flip = name.endswith("|flip")
+        one = "@1" in name  # drawn at the floor's own scale
+        name = name.replace("@1", "")
         s = still.sprite(who, name.removesuffix("|flip"))
         s = ImageOps.mirror(s) if flip else s
         s = still.dim(s, layer[4]) if len(layer) > 4 else s
-        place(art, s, x, y, scale=1 if name == "podium" else SPRITE)
-    art = veil(still.light(art, lights), TEXT_EDGE)
-    art = dither_fade(art, opacity_for(art.width, art.height, *STAGE_LIT, text_edge=TEXT_EDGE,
-                                       bottom=FLOOR_FRONT, top=TOP_BAR), GROUND)
+        place(art, s, x, y, scale=1 if name == "podium" or one else SPRITE)
+    art = veil(still.light(art, lights), text_edge)
+    art = dither_fade(art, opacity_for(art.width, art.height, *STAGE_LIT, text_edge=text_edge,
+                                       bottom=FLOOR_FRONT, top=(opts[0] if opts else {}).get("top", TOP_BAR)), GROUND)
     art = art.crop((0, 0, art.width - SHIFT, art.height))
     big = art.resize((art.width * SCALE, art.height * SCALE), Image.NEAREST)
     win = Image.new("RGBA", (WIN[0], height), GROUND + (255,))  # taller frames: the stage stays at the top
@@ -196,4 +224,38 @@ if __name__ == "__main__":
     if not sys.argv[1:]:  # the taller frames: 4b (917 px) reuses 4, 6b choose agents is 938 px
         compose_stage("4", 917).convert("RGB").save(os.path.join(out, "window-4-917.png"))
         compose_stage("6b-choose", 938).convert("RGB").save(os.path.join(out, "window-6b-choose.png"))
+        compose_split().convert("RGB").save(os.path.join(out, "window-1b-split.png"))
         print(name)
+
+
+# 1b: one stage split down the middle. Left, without Assieme: the same four players stopped, sheet music piling up,
+# no conductor, the light down. Right, with Assieme: playing, one raising a question, the conductor on the podium.
+# The whole stage is shown (no shift, no text veil); the title and the two captions sit above it on plain ground.
+SPLIT_LEFT = [(B, "violin/stopped", 64, BACK), (B, "cello/stopped", 124, BACK), (B, "flute/stopped", 184, BACK),
+              (B, "reviewer/stopped", 112, FRONT), (P, "score-stack", 176, FRONT + 2), (P, "score-stack", 222, FRONT - 6),
+              (P, "score-stack", 40, FRONT)]
+SPLIT_RIGHT = [(B, "violin/playing-2", 356, BACK), (B, "cello/playing-2", 412, BACK), (B, "flute/playing-2", 462, BACK),
+               (B, "reviewer/needs-you", 396, FRONT), CONDUCTOR]
+SPLIT_SEAM = (292, 336)   # art px over which the left half's dimming gives way to the lit right half
+SPLIT_TOP = (176, 216)    # plain ground above this (window y ~350), then the stage fades in
+
+
+def compose_split():
+    import still
+    art = Image.open(os.path.join(HERE, "backdrop", "stage-big.png")).convert("RGBA")
+    layers = SPLIT_LEFT + SPLIT_RIGHT + [(P, "podium", *PODIUM_AT)]
+    for layer in sorted(layers, key=lambda l: (l[0] == "conductor", l[3])):
+        who, name, x, y = layer[:4]
+        place(art, still.sprite(who, name), x, y, scale=1 if name == "podium" else SPRITE)
+    mask = Image.new("L", art.size)  # the left half with the light down
+    for x in range(art.width):
+        mask.paste(int(255 * 0.45 * (1 - smooth(*SPLIT_SEAM, x))), (x, 0, x + 1, art.height))
+    art = Image.composite(Image.new("RGBA", art.size, GROUND + (255,)), art, mask)
+
+    def opacity(x, y):
+        return smooth(0, 24, x) * smooth(*SPLIT_TOP, y) * smooth(FLOOR_FRONT[1], FLOOR_FRONT[0], y)
+    art = dither_fade(art, opacity, GROUND)
+    big = art.resize((art.width * SCALE, art.height * SCALE), Image.NEAREST)
+    win = Image.new("RGBA", WIN, GROUND + (255,))
+    win.alpha_composite(big, (WIN[0] - big.width, 0))
+    return win

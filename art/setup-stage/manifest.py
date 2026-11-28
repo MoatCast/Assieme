@@ -55,6 +55,8 @@ def frames_of(who, motion):
 
 def layer(who, name, x, y, dim=None, sprite_scale=None):
     out = {}
+    if "@1" in name:
+        name, sprite_scale = name.replace("@1", ""), 1
     if who == "prop":
         out = {"prop": name, "frames": [rel(os.path.join(HERE, "props", f"{name}.png"))]}
     elif who == "band":
@@ -99,7 +101,7 @@ def variant(scene):
                 ls.append(layer(who, name.removesuffix(".png"), x, y))
         return {"backdrop": "backstage", "lights": [{"dim": dim}], "layers": z(ls)}  # drawn in list order
     if scene in service.STAGE:
-        lights, layers = service.STAGE[scene]
+        lights, layers, *_ = service.STAGE[scene]
         marks = [dict(layer("prop", "mark", l[2], l[3], dim=0.55, sprite_scale=1), flat=True)
                  for l in layers if l[1] == "mark"]  # flat tape on the floor, under everyone
         rest = [l for l in layers if l[1] != "mark"] + [("prop", "podium", *service.PODIUM_AT)]
