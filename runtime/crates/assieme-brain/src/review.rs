@@ -573,7 +573,16 @@ impl Review {
         }
         let status =
             git(&path, &["-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"]).out;
-        let files: Vec<&str> = status.split('\0').filter(|l| l.len() > 3).map(|l| &l[3..]).collect();
+        // -z: "XY path", and after a rename or copy (R, C) one more entry with its old path, skipped
+        let (mut files, mut entries) = (vec![], status.split('\0'));
+        while let Some(e) = entries.next() {
+            if let Some(path) = e.get(3..).filter(|p| !p.is_empty()) {
+                files.push(path);
+            }
+            if e.starts_with(['R', 'C']) {
+                entries.next();
+            }
+        }
         Ok(
             json!({"title": format!("{role}'s unsaved changes"), "files": files, "diff": Self::plain_diff(&path, &["HEAD"])}),
         )
@@ -1098,6 +1107,10 @@ fn set_aside(
     let Some(checkout) = checkout_of(project, base).filter(|c| dirty(c)) else {
         return merge(); // nothing to set aside
     };
+    if git(&checkout, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok() {
+        // stashing would throw away a merge the person resolved and hasn't committed yet
+        return Err(err(format!("Your {base} checkout is in the middle of a merge. Finish it, then merge again.")));
+    }
     let message = format!("Set aside by Assieme before merging {role}");
     let stashed = git(&checkout, &["stash", "push", "--include-untracked", "-m", &message]);
     if !stashed.ok() {
@@ -1109,8 +1122,13 @@ fn set_aside(
             Ok(out)
         }
         Err(e) => {
-            git(&checkout, &["stash", "pop"]);
-            Err(e)
+            if git(&checkout, &["stash", "pop"]).ok() {
+                return Err(e);
+            }
+            Err(err(format!(
+                "{} Your changes couldn't be put back: they are in the stash as \"{message}\" (git stash list).",
+                e.message
+            )))
         }
     }
 }
@@ -1310,6 +1328,11 @@ mod tests {
         commit(&w.dev, "README", "dev\n");
         std::fs::write(w.project.join("README"), "mine\n").unwrap();
         let p = w.project.to_str().unwrap();
+        std::fs::write(w.project.join(".git/MERGE_HEAD"), w.main()).unwrap();
+        let e = set_aside(p, "main", "dev", || w.merge()).unwrap_err();
+        assert!(e.message.contains("middle of a merge"), "{}", e.message);
+        assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "mine\n", "nothing was set aside");
+        std::fs::remove_file(w.project.join(".git/MERGE_HEAD")).unwrap();
         let out = set_aside(p, "main", "dev", || w.merge()).unwrap();
         assert!(out["stash"].as_str().unwrap().contains("dev"));
         assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "dev\n");
@@ -1319,11 +1342,13 @@ mod tests {
         commit(&w.dev, "README", "dev\n");
         commit(&w.project, "README", "main\n");
         std::fs::write(w.dev.join("loose"), "x\n").unwrap();
+        commit(&w.dev, "a", "a\n");
+        sh(&w.dev, &["mv", "a", "ça.txt"]);
         let c = w.review.conflict_view("views", "dev").unwrap();
         assert_eq!(c["files"], json!(["README"]));
         assert!(c["diff"].as_str().unwrap().contains("<<<<<<<"), "{c}");
         let u = w.review.unsaved_view("views", "dev").unwrap();
-        assert_eq!(u["files"], json!(["loose"]));
+        assert_eq!(u["files"], json!(["ça.txt", "loose"]), "a rename's old path is not a file");
         assert!(w.review.compare_view("views", "dev", "nobody").is_err());
     }
 

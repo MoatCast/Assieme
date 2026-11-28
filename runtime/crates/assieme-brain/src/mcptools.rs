@@ -366,13 +366,7 @@ impl Tools {
 
     /// Start a stopped team again. A new team only ever starts from New team, with the person's click.
     fn start_saved(&self, team: &str, task: &str) -> R {
-        let Ok(tm) = preset::load(&self.teams.join(team), false) else {
-            return fail(format!("No saved team named {team}."));
-        };
-        let roles: Vec<Value> = tm.roles.iter().map(newteam::role_dict).collect();
-        let goal = brief::load(team)["goal"].as_str().unwrap_or("").to_string();
-        let task = if task.trim().is_empty() { goal.as_str() } else { task }; // Start again: the task it had
-        self.starter.start(&tm.project, task, &roles, &Value::Object(tm.practices), Some(team), None, &[])
+        self.starter.start_again(team, task)
     }
 
     // --- drafts ------------------------------------------------------------------------------------------

@@ -416,6 +416,7 @@ pub fn brain() -> (Arc<Methods>, Loop) {
     let methods = fill(actions::handlers(fill(vec![])));
     bridge::start(methods.clone(), "127.0.0.1"); // container agents' team tools
     let _ = settings::migrate(None); // a settings problem must not stop the brain
+    crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
     let mut steps = Loop::default();
     let (c, x, w) = (claude, codex, watching.clone());

@@ -44,7 +44,10 @@ pub type StartTeam = dyn Fn(&str, &str, &[Value], &Value, Option<&str>) -> Resul
 // --- the file ------------------------------------------------------------------------------------------------------
 
 /// When the app last said it is open; the brain runs on while it is closed.
-static APP_SEEN: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// Wall-clock time: an `Instant` stops while the Mac sleeps, so a heartbeat from before sleep would still look fresh.
+static APP_SEEN: Mutex<Option<std::time::SystemTime>> = Mutex::new(None);
+/// The loop and `schedule.tick` both tick: one at a time, or one run starts twice.
+static TICK: Mutex<()> = Mutex::new(());
 /// The app says so every minute: missing two of those counts as closed.
 const APP_OPEN: std::time::Duration = std::time::Duration::from_secs(150);
 
@@ -356,15 +359,17 @@ impl Scheduler {
 
     /// The app's heartbeat (`schedule.tick`, each minute while it is open): then a due run starts.
     pub fn app_tick(&self) -> Value {
-        *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::SystemTime::now());
         self.tick();
         json!({"ok": true})
     }
 
     pub fn tick(&self) {
+        let _one = TICK.lock().unwrap_or_else(|e| e.into_inner());
         let (now, tz) = (Timestamp::now(), TimeZone::system());
         // Runs start only while Assieme is open; a slot missed meanwhile starts once when it opens or the Mac wakes.
-        let open = APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < APP_OPEN);
+        let seen = *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let open = seen.and_then(|t| t.elapsed().ok()).is_some_and(|d| d < APP_OPEN);
         for s in load() {
             let (id, team) = (text(&s, "id"), text(&s, "team"));
             let mut going = self.going(team);

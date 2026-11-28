@@ -208,6 +208,21 @@ fn batch_text(notes: &[Value]) -> String {
     text
 }
 
+/// The deliverer and Send now take turns, or one batch could go twice.
+static DELIVERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Where a batch goes: its receiver, or the terminal it moved to; None when it is gone.
+fn target(asm: &Path, notes: &[Value], targets: &BTreeSet<String>, gone: bool) -> Option<String> {
+    let last = &notes[notes.len() - 1];
+    let mut to = Some(last["to"].as_str().unwrap_or("").to_string());
+    if !gone && !still_there(asm, last) {
+        let mut others = targets.clone();
+        others.remove(last["to"].as_str().unwrap_or(""));
+        to = moved_to(asm, last, &others);
+    }
+    to.filter(|_| !gone)
+}
+
 /// Send held notes: into a busy receiver's current turn, or after MAX_HOLD anyway. Returns what was sent, as
 /// `[to, how many notes, why]`.
 pub fn deliver(
@@ -216,6 +231,7 @@ pub fn deliver(
     on_batch: Option<&OnBatch>,
     on_give_up: Option<&OnGiveUp>,
 ) -> Vec<Value> {
+    let _one = DELIVERING.lock().unwrap_or_else(|e| e.into_inner());
     let now = epoch(now);
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
@@ -239,13 +255,7 @@ pub fn deliver(
             let waited = now - notes.iter().map(at).fold(f64::INFINITY, f64::min);
             let Some(asm) = asm.as_deref().filter(|_| busy || waited >= MAX_HOLD) else { continue };
             let last = &notes[notes.len() - 1];
-            let mut to = Some(last["to"].as_str().unwrap_or("").to_string());
-            if !gone && !still_there(asm, last) {
-                let mut others = targets.clone();
-                others.remove(last["to"].as_str().unwrap_or(""));
-                to = moved_to(asm, last, &others);
-            }
-            let Some(to) = to.filter(|_| !gone) else {
+            let Some(to) = target(asm, notes, &targets, gone) else {
                 if waited >= GIVE_UP_AFTER {
                     forget_delivered(notes);
                     on_give_up.iter().for_each(|f| f(notes));
@@ -449,6 +459,7 @@ pub fn urgent(text: &str) -> bool {
 
 /// Send every note held for the agents in `to_cwd` now, whether or not they are busy. How many notes went.
 pub fn send_now(to_cwd: &str) -> usize {
+    let _one = DELIVERING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(asm) = real_asm() else { return 0 };
     let notes = held().remove(to_cwd).unwrap_or_default();
     let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new();
@@ -458,11 +469,12 @@ pub fn send_now(to_cwd: &str) -> usize {
             .or_default()
             .push(n);
     }
+    let targets: BTreeSet<String> = batches.keys().map(|k| k.1.clone()).collect();
     let mut sent = 0;
-    for ((_, to), notes) in batches {
-        let last = &notes[notes.len() - 1];
-        if capture(&asm, &["send", &to, &batch_text(&notes)], &env(last), 60).is_some() {
-            forget_delivered(&notes);
+    for notes in batches.values() {
+        let Some(to) = target(&asm, notes, &targets, false) else { continue }; // gone: the deliverer gives up on it
+        if capture(&asm, &["send", &to, &batch_text(notes)], &env(&notes[notes.len() - 1]), 60).is_some() {
+            forget_delivered(notes);
             sent += notes.len();
         }
     }

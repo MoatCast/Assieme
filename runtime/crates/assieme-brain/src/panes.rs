@@ -12,7 +12,7 @@ use sha1::{Digest, Sha1};
 
 pub const URGENT: [&str; 3] = ["asking", "stuck", "waiting"]; // what the needs-you strip lists, in this order
 const ACTIONS: [&str; 3] = ["nudge", "compact", "tell"]; // `quiet` stays in the command line
-const CHANGED: &str = "This question changed. Take a look.";
+pub const CHANGED: &str = "This question changed. Take a look.";
 pub const ANSWERED: &str = "You answered its question."; // never the question: the action log keeps no words of the agents'
 const RUN_GAP_MS: i64 = 120_000; // agents of one start are created within seconds of each other
 
@@ -334,32 +334,70 @@ pub fn act(
 
 /// An answer from the panel waits this long before it reaches the agent, so Undo can take it back (an undo-send).
 pub const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
-/// The answers still waiting, by id.
-static HELD: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Mutex::default);
+/// The answers still waiting, by id, as kept in `answers_held.json` so a brain restart can say which were lost.
+static HELD: Mutex<()> = Mutex::new(());
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-fn held() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
-    HELD.lock().unwrap_or_else(|e| e.into_inner())
+fn held_file() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("answers-held-{}.json", std::process::id())); // never the person's
+    }
+    crate::quiet::path(&["answers_held.json"])
 }
 
-/// Run `send` after `wait` unless `unhold` takes it back first. Its id.
-pub fn hold(send: impl FnOnce() + Send + 'static, wait: std::time::Duration) -> String {
-    let id = format!("held-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    held().insert(id.clone());
+/// Change the waiting answers under the lock; what `f` returns.
+fn with_held<T>(f: impl FnOnce(&mut Map<String, Value>) -> T) -> T {
+    let _one = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match crate::quiet::read_json(&held_file(), json!({})) {
+        Value::Object(o) => o,
+        _ => Map::new(),
+    };
+    let before = all.clone();
+    let out = f(&mut all);
+    if all != before {
+        let _ = crate::quiet::write_json(&held_file(), &Value::Object(all));
+    }
+    out
+}
+
+/// Hold an answer (`what`: its team, role and words). `send` runs after `wait` unless `unhold` takes it back first.
+pub fn hold(what: Value, send: impl FnOnce() + Send + 'static, wait: std::time::Duration) -> String {
+    let id = format!("held-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    with_held(|all| all.insert(id.clone(), what));
     let key = id.clone();
     std::thread::spawn(move || {
         std::thread::sleep(wait);
-        let still = held().remove(&key); // the lock is released before the send, which can take seconds
-        if still {
-            send();
-        }
+        fire(&key, send);
     });
     id
 }
 
-/// Take a held answer back. False once it has gone to the agent.
+/// The window has passed: send it, unless it was taken back.
+fn fire(id: &str, send: impl FnOnce()) {
+    if with_held(|all| all.remove(id).is_some()) {
+        send(); // outside the lock: a send can take seconds
+    }
+}
+
+/// Take a held answer back. False once its window has passed.
 pub fn unhold(id: &str) -> bool {
-    held().remove(id)
+    with_held(|all| all.remove(id).is_some())
+}
+
+/// At the brain's start: answers held when it stopped never reached their agents. Each becomes a failed row.
+pub fn lost_answers() {
+    let lost = with_held(std::mem::take);
+    for (_, a) in lost {
+        let role = a["role"].as_str().unwrap_or("");
+        live::record(live::Record {
+            action: "answer",
+            agent: role,
+            failed: true,
+            detail: "Assieme restarted before your answer was sent. Answer again.", // failed rows show the detail
+            team: a["team"].as_str(),
+            ..Default::default()
+        });
+    }
 }
 
 #[cfg(test)]
@@ -370,16 +408,18 @@ mod hold_tests {
 
     #[test]
     fn a_held_answer_goes_unless_taken_back_in_time() {
+        let hour = Duration::from_secs(3600); // the timer never fires in this test: `fire` stands in for it
         let sent = Arc::new(AtomicBool::new(false));
         let s = sent.clone();
-        let id = hold(move || s.store(true, Ordering::SeqCst), Duration::from_millis(50));
+        let id = hold(json!({}), move || s.store(true, Ordering::SeqCst), hour);
         assert!(unhold(&id));
-        std::thread::sleep(Duration::from_millis(150));
-        assert!(!sent.load(Ordering::SeqCst));
-
         let s = sent.clone();
-        let id = hold(move || s.store(true, Ordering::SeqCst), Duration::from_millis(20));
-        std::thread::sleep(Duration::from_millis(150));
+        fire(&id, move || s.store(true, Ordering::SeqCst));
+        assert!(!sent.load(Ordering::SeqCst), "taken back: never sent");
+
+        let id = hold(json!({}), || {}, hour);
+        let s = sent.clone();
+        fire(&id, move || s.store(true, Ordering::SeqCst));
         assert!(sent.load(Ordering::SeqCst));
         assert!(!unhold(&id), "too late: it has gone");
     }

@@ -1159,7 +1159,11 @@ impl Brain {
             "claude" => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()),
             _ => a.thread.clone(),
         };
-        let running = self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
+        // a running team of that name joins only when it works in the same project: elsewhere `--resume` wouldn't
+        // find the conversation copied for this project's copy
+        let same =
+            self.starter.project_of(group).is_some_and(|p| real(Some(p.as_str())) == real(Some(top.out.as_str())));
+        let running = same && self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
         let taken: BTreeSet<String> = newteam::roster(group, None).into_keys().collect();
         let role_name = (1..)
             .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
@@ -1185,7 +1189,8 @@ impl Brain {
             self.starter.add_agent(group, &role)?
         } else {
             // a stopped saved team of that name keeps its agents: the new team gets a name of its own
-            let saved = newteam::teams_dir().join(group).join("team.toml").exists();
+            let saved = newteam::teams_dir().join(group).join("team.toml").exists()
+                || self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
             self.starter.start(&top.out, "", &[role], &json!({}), (!saved).then_some(group.as_str()), None, &[])?
         };
         Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
@@ -1232,7 +1237,27 @@ impl Brain {
             return self.act(team_name, role, fix, button, "you");
         };
         let (brain, args) = (self.clone(), [team_name, role, fix, button].map(String::from));
-        let id = panes::hold(move || drop(brain.act(&args[0], &args[1], &args[2], &args[3], "you")), panes::HOLD);
+        let send = move || {
+            // a failed press already logs its row; an answer that couldn't be sent at all gets one here
+            let why = match brain.act(&args[0], &args[1], &args[2], &args[3], "you") {
+                Err(e) => Some(e.message),
+                Ok(v) if v["detail"] == panes::CHANGED => {
+                    Some("Its question changed before your answer was sent. Take a look.".to_string())
+                }
+                Ok(_) => None,
+            };
+            if let Some(detail) = why {
+                live::record(live::Record {
+                    action: "answer",
+                    agent: &args[1],
+                    detail: &detail, // failed rows show the detail
+                    failed: true,
+                    team: Some(&args[0]),
+                    ..Default::default()
+                });
+            }
+        };
+        let id = panes::hold(json!({"team": team_name, "role": role}), send, panes::HOLD);
         let now = status::now_utc();
         let until = (now + jiff::SignedDuration::try_from(panes::HOLD).unwrap_or_default()).as_millisecond();
         let at = now.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
@@ -1592,7 +1617,7 @@ impl Brain {
             "answer.undo",
             Box::new(|_, p| {
                 let ok = panes::unhold(arg(p, "id")?);
-                Ok(json!({"ok": ok, "detail": if ok { "" } else { "It has already reached the agent." }}))
+                Ok(json!({"ok": ok, "detail": if ok { "" } else { "It can no longer be undone." }}))
             }),
         );
         add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));

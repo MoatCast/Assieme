@@ -440,6 +440,8 @@ pub fn save(
         .collect();
     let folder = teams.join(name);
     let io = |e: std::io::Error| BrainError::new(e.to_string());
+    // a preset's own label is the person's: saving the team again keeps it
+    let label = read_toml(&folder.join("team.toml")).and_then(|d| Some(d.get("label")?.as_str()?.to_string()));
     if folder.is_dir() {
         std::fs::remove_dir_all(&folder).map_err(io)?;
     }
@@ -451,6 +453,9 @@ pub fn save(
         ("project".to_string(), preset::absolute(Path::new(project)).to_string_lossy().as_ref().into()),
         ("role".to_string(), toml::Value::Array(roles.iter().map(role_table).collect())),
     ]);
+    if let Some(l) = label {
+        file.insert("label".into(), l.into());
+    }
     if !practices.is_empty() {
         file.insert(
             "practices".into(),
@@ -638,7 +643,7 @@ impl Starter {
         Starter { rt, teams, scheduled, recs: Mutex::default() }
     }
 
-    fn project_of(&self, name: &str) -> Option<String> {
+    pub fn project_of(&self, name: &str) -> Option<String> {
         // None: started from the command line, or the folder is gone
         read_toml(&self.teams.join(name).join("team.toml"))?.get("project")?.as_str().map(String::from)
     }
@@ -761,6 +766,18 @@ impl Starter {
             finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)), |_| {});
         });
         Ok(json!({"team": name}))
+    }
+
+    /// Start a stopped team again, with its saved agents, scripts and label; an empty `task` keeps the one it had.
+    pub fn start_again(&self, team_name: &str, task: &str) -> Result<Value, BrainError> {
+        let Ok(tm) = preset::load(&self.teams.join(team_name), false) else {
+            return Err(BrainError::new(format!("No saved team named {team_name}.")));
+        };
+        let roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
+        let goal = crate::brief::load(team_name)["goal"].as_str().unwrap_or("").to_string();
+        let task = if task.trim().is_empty() { goal.as_str() } else { task };
+        let practices = Value::Object(tm.practices.clone());
+        self.start(&tm.project, task, &roles, &practices, Some(team_name), Some(&tm.scripts), &[])
     }
 
     /// One more agent for a running team: added to its saved folder, then started like any other.
@@ -1212,6 +1229,36 @@ pub fn rule_draft(project: &str, words: &str) -> Result<Value, NewTeamError> {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    /// Start again rewrites the saved folder: its scripts and its label stay.
+    #[test]
+    fn start_again_keeps_the_saved_scripts_and_label() {
+        let root = std::env::temp_dir().join(format!("start-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&project).status().unwrap().success())
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"]);
+        let teams = root.join("teams");
+        std::fs::create_dir_all(teams.join("shop")).unwrap();
+        let toml = format!(
+            "name = \"shop\"\nproject = {:?}\nlabel = \"Shop crew\"\n\n[scripts]\nrun = \"npm start\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n",
+            project.display()
+        );
+        std::fs::write(teams.join("shop/team.toml"), toml).unwrap();
+        std::fs::write(teams.join("shop/dev.md"), "Build it.\n").unwrap();
+        let rt = Runtime::new("t", Some(root.join("no-core.sock")));
+        let starter = Starter::new(rt, teams.clone(), Box::new(BTreeSet::new));
+        let _ = starter.start_again("shop", "Go"); // whether the agent starts here doesn't matter
+        let saved = read_toml(&teams.join("shop/team.toml")).unwrap();
+        assert!(saved["role"][0].get("musician").is_some(), "the folder was saved again: {saved}");
+        assert_eq!(saved["label"].as_str(), Some("Shop crew"));
+        assert_eq!(saved["scripts"]["run"].as_str(), Some("npm start"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn an_edited_team_keeps_each_surviving_agent_s_own_settings() {
