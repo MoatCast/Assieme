@@ -115,7 +115,8 @@ test("Toggle: a switch that flips", () => {
 test("CheckRow: each state says what it is", () => {
   render(<><CheckRow state="done">Connected</CheckRow><CheckRow state="running">Installing</CheckRow><CheckRow state="warn">Sign in</CheckRow></>);
   expect(screen.getByText("Done:")).toBeTruthy();
-  expect(screen.getByRole("img", { name: "Working" })).toBeTruthy();
+  expect(screen.getByText("In progress:")).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "Working" })).toBeNull(); // one label, not two
   expect(screen.getByText("Needs you:")).toBeTruthy();
 });
 

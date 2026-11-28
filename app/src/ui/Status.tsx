@@ -3,9 +3,9 @@ import { TextAction } from "./Key";
 import "./ui.css";
 
 /** Assieme at work: a stage-blue arc on the border track (Paper row "builder-3, Assieme checking"). Still under Reduce Motion. */
-export function Spinner({ label = "Working" }: { label?: string }) {
+export function Spinner({ label = "Working" }: { label?: string | null }) {
   return (
-    <svg className="ui-spinner" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+    <svg className="ui-spinner" width="14" height="14" viewBox="0 0 14 14" {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
       <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--color-border-strong)" strokeWidth="2" />
       <path d="M7 1.5 A5.5 5.5 0 0 1 12.5 7" fill="none" stroke="var(--color-assieme)" strokeWidth="2" />
     </svg>
@@ -13,14 +13,14 @@ export function Spinner({ label = "Working" }: { label?: string }) {
 }
 
 export type Check = "done" | "failed" | "warn" | "running" | "pending";
-const MARK: Record<Check, ReactNode> = { done: "✓", failed: "×", warn: "!", running: <Spinner />, pending: "" };
+const MARK: Record<Check, ReactNode> = { done: "✓", failed: "×", warn: "!", running: <Spinner label={null} />, pending: "" };
 const SAID: Record<Check, string> = { done: "Done", failed: "Failed", warn: "Needs you", running: "In progress", pending: "Not started" };
 
 /** One line of a checklist (Ready check, connecting a machine, installing). `detail` is quieter text after it. */
 export function CheckRow({ state, children, detail }: { state: Check; children: ReactNode; detail?: ReactNode }) {
   return (
     <div className={`ui-check ${state}`}>
-      <span className="mark" aria-hidden={state !== "running"}>{MARK[state]}</span>
+      <span className="mark" aria-hidden="true">{MARK[state]}</span>
       <span className="sr-only">{SAID[state]}: </span>
       <span>{children}{detail && <> <span className="detail">{detail}</span></>}</span>
     </div>

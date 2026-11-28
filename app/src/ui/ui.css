@@ -14,7 +14,7 @@
 .ui-key-primary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-edge); }
 .ui-key-secondary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
 .ui-key:disabled { background: var(--color-key-disabled); color: var(--color-text-mute); box-shadow: none; opacity: 0.8; cursor: default; }
-.ui-key-number { font-family: var(--font-code); font-weight: 500; color: var(--color-text-mute); }
+.ui-key-number { font-family: var(--font-code); font-weight: 500; color: var(--color-text-soft); } /* 5.2:1 on the brown key */
 .ui-key-primary .ui-key-number { color: color-mix(in srgb, var(--color-key-text) 60%, transparent); }
 .ui-key-answer { font-size: var(--text-sm); }
 
