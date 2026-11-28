@@ -2776,6 +2776,10 @@
               }
             ],
             "description": "The brain this core runs; null when it runs none (not the assieme session, or no brain.json)."
+          },
+          "outdated": {
+            "type": "boolean",
+            "description": "An update replaced this core's binary since it started: restart it (`asm server restart`) so new terminals\ncan start; until then its holders and the new binary don't match."
           }
         },
         "required": [
@@ -2785,7 +2789,8 @@
           "uptime_ms",
           "holders",
           "live",
-          "finished"
+          "finished",
+          "outdated"
         ]
       },
       "HolderInfo": {

@@ -290,6 +290,9 @@ impl Core {
         if self.lock().current().is_some() {
             return Ok(());
         }
+        if crate::client::outdated() {
+            return Err(io::Error::other("an update replaced this core's binary; restart it with asm server restart"));
+        }
         // 8 hex: unique enough among one session's holders, and socket paths are short (macOS: 104 bytes).
         let socket =
             format!("{}{}.sock", self.holder_prefix(), &crate::platform::random_hex()[..crate::paths::HOLDER_ID]);

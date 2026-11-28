@@ -235,6 +235,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         keeps_running_after_logout,
         logout_linger_user,
         brain: crate::brain::status(),
+        outdated: crate::client::outdated(),
     })
 }
 

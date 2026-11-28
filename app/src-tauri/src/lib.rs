@@ -407,6 +407,21 @@ pub fn run() {
                     INSTALLING.store(false, Ordering::Relaxed);
                 });
             }
+            // Updated in place: the job is right, but the core still running is the old build.
+            else if let Ok(layout) = layout(app.handle()) {
+                std::thread::spawn(move || {
+                    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+                    let path = assieme_service::login_path(
+                        &shell,
+                        &std::env::var("PATH").unwrap_or_default(),
+                    );
+                    if let Err(e) = assieme_service::restart_if_outdated(&layout, &path, |n| {
+                        std::env::var(n).ok()
+                    }) {
+                        eprintln!("assieme: restarting the updated service failed: {e}");
+                    }
+                });
+            }
             // Scheduled runs start only while Assieme is open: tell the brain now and every minute. After the Mac
             // wakes, the next beat starts a run it slept through, once.
             std::thread::spawn(|| {

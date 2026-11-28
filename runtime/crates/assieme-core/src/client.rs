@@ -46,6 +46,24 @@ fn manager_of(path: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 #[test]
+fn a_replaced_binary_is_a_new_build_on_disk() {
+    let dir = std::env::temp_dir().join(format!("asm-outdated-{}", platform::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bin");
+    std::fs::write(&file, b"old").unwrap();
+    let before = on_disk_build(&file).unwrap();
+    assert_eq!(on_disk_build(&file), Some(before.clone()), "an unchanged file is the same build");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, b"a new build").unwrap();
+    assert_ne!(on_disk_build(&file).unwrap(), before, "a file put in its place is another build");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(on_disk_build(&file), None, "a missing file is no build");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!outdated(), "the test binary itself has not been replaced");
+}
+
+#[cfg(test)]
+#[test]
 fn the_package_manager_is_read_from_the_path() {
     assert_eq!(manager_of("/opt/homebrew/Cellar/assieme-core/0.2.0/bin/assieme-core"), Some("homebrew"));
     assert_eq!(manager_of("/nix/store/abc-assieme-core/bin/assieme-core"), Some("nix"));
@@ -69,6 +87,26 @@ pub fn build_id() -> String {
             exe.and_then(|e| std::fs::metadata(e).ok()).map(|m| platform::file_identity(&m)).unwrap_or_default()
         })
         .clone()
+}
+
+/// The build of our binary's file as it is on disk now, read the same way `build_id` was at startup.
+fn on_disk_build(exe: &std::path::Path) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Read;
+        let mut head = Vec::new();
+        std::fs::File::open(exe).ok()?.take(64 << 10).read_to_end(&mut head).ok()?;
+        if let Some(id) = elf_build_id(&head) {
+            return Some(format!("elf:{id}"));
+        }
+    }
+    std::fs::metadata(exe).ok().map(|m| platform::file_identity(&m))
+}
+
+/// An update replaced our binary since startup: new holders would start from the new file and never match this
+/// core, so it should be restarted. False when the file can't be read (an update still in progress).
+pub fn outdated() -> bool {
+    exe().ok().and_then(|e| on_disk_build(&e)).is_some_and(|now| now != build_id())
 }
 
 fn unavailable(message: String) -> RpcError {

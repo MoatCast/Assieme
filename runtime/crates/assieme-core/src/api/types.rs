@@ -172,6 +172,9 @@ pub struct StatusResult {
     pub logout_linger_user: Option<String>,
     /// The brain this core runs; null when it runs none (not the assieme session, or no brain.json).
     pub brain: Option<crate::brain::BrainStatus>,
+    /// An update replaced this core's binary since it started: restart it (`asm server restart`) so new terminals
+    /// can start; until then its holders and the new binary don't match.
+    pub outdated: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]

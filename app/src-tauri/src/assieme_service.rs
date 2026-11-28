@@ -206,6 +206,32 @@ pub fn running(layout: &Layout) -> bool {
             || answers(&layout.state.join("brain.sock"), Duration::from_secs(1)))
 }
 
+/// After an update in place (same Applications path, so `needs_install` is false) the running core is still the old
+/// build, and no new agent can start on it: restart it on the new binary; its terminals keep running. True when it did.
+pub fn restart_if_outdated(
+    layout: &Layout,
+    login_path: &str,
+    var: impl Fn(&str) -> Option<String>,
+) -> Result<bool, String> {
+    let status = bridge::call_at_with(
+        &layout.core_socket(),
+        "server.status",
+        serde_json::json!({}),
+        Duration::from_secs(2),
+    )?;
+    // A core from before `outdated` existed is older than this app too.
+    if status["outdated"] == false {
+        return Ok(false);
+    }
+    let env = environment(layout, login_path, var);
+    run(
+        &layout.program(),
+        &["server".as_ref(), "restart".as_ref()],
+        &env,
+    )?;
+    Ok(true)
+}
+
 /// The service at `sock` answers within `timeout`: any reply line counts, an error reply included. A service that
 /// launchd has loaded but that is stuck passes `running` and fails this.
 pub fn answers(sock: &Path, timeout: Duration) -> bool {
@@ -690,6 +716,41 @@ mod tests {
         if let Ok(mut lint) = check {
             lint.stdin.take().unwrap().write_all(p.as_bytes()).unwrap();
             assert!(lint.wait().unwrap().success(), "plutil rejects {p}");
+        }
+    }
+
+    /// An update in place left the old core running: one that says it is outdated, or is too old to say, is restarted.
+    #[test]
+    fn an_outdated_or_older_core_is_restarted_and_a_current_one_left_alone() {
+        let cases = [
+            ("outdated-core", json!({"outdated": true}), true),
+            ("current-core", json!({"outdated": false}), false),
+            ("older-core", json!({}), true),
+        ];
+        for (name, status, restarted) in cases {
+            let want: Vec<&str> = if restarted {
+                vec!["asm server restart"]
+            } else {
+                vec![]
+            };
+            let r = root(name);
+            let l = layout(&r, "Assieme.app");
+            std::fs::create_dir_all(&l.state).unwrap();
+            let log = r.join("log");
+            script(
+                &l.program(),
+                &format!(r#"echo "asm $*" >> {}"#, log.display()),
+            );
+            let calls = fake_core_answers(&l.core_socket(), vec![status]);
+            assert_eq!(
+                restart_if_outdated(&l, "/usr/bin", var).unwrap(),
+                restarted,
+                "{name}"
+            );
+            let got = std::fs::read_to_string(&log).unwrap_or_default();
+            assert_eq!(got.lines().collect::<Vec<_>>(), want, "{name}: {got}");
+            assert_eq!(*calls.lock().unwrap(), ["server.status"]);
+            let _ = std::fs::remove_dir_all(&r);
         }
     }
 

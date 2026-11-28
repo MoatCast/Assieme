@@ -154,6 +154,40 @@ fn review_hint(role: &Role) -> String {
     )
 }
 
+/// What a starting agent's screen and status call for next.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// A first-run look or safety note: keep the default.
+    Keys(Vec<&'static str>),
+    /// The folder-trust prompt: answer yes once the person has agreed for this project.
+    Trust(Vec<&'static str>),
+    /// Codex's hook review: the person's.
+    Review,
+    /// Some other question before it starts: the person's.
+    Blocked,
+    /// It reports and nothing is on screen in the way: send the brief and the task.
+    Brief,
+    Wait,
+}
+
+/// The prompts come before the status: an agent can already report "blocked" while its trust prompt is up, and the
+/// brief typed then would land in that prompt and be refused.
+fn next_step(screen: &str, status: &Value) -> Step {
+    if let Some(keys) = crate::prompts::first_run_keys(screen) {
+        return Step::Keys(keys); // Antigravity reports "blocked" on its color scheme screen
+    }
+    if let Some(keys) = crate::prompts::trust_keys(screen) {
+        return Step::Trust(keys);
+    }
+    if crate::prompts::hook_review(screen) {
+        return Step::Review;
+    }
+    if status["state"] == "blocked" {
+        return Step::Blocked;
+    }
+    if status.as_object().is_some_and(|s| !s.is_empty()) { Step::Brief } else { Step::Wait }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn start_role(
     tm: &Team,
@@ -213,41 +247,41 @@ fn start_role(
             return Ok(started(&role.name, Some(&t), "exited", &tail(rt, &t)));
         }
         let screen = rt.read(&t, 0)?;
-        // a new machine's look and safety notes: not a permission. Antigravity reports "blocked" on its color
-        // scheme screen, so this comes before the brief
-        if let Some(first) = crate::prompts::first_run_keys(&screen) {
-            rt.keys(&t, &first)?;
-            deadline = Instant::now() + WAIT;
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
-        }
-        let trust = crate::prompts::trust_keys(&screen);
-        let review = crate::prompts::hook_review(&screen);
-        if info["status"]["state"] == "blocked" && trust.is_none() && !review {
-            // its own setup or terms: the person's to answer, not ours
-            let hint = format!(
-                "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
-                launch::name_of(&role.agent),
-                role.name
-            );
-            return Ok(started(&role.name, Some(&t), "needs-you", &hint));
-        }
-        if info["status"].as_object().is_some_and(|s| !s.is_empty()) {
-            send_brief(rt, &t, role, task, tm)?;
-            return Ok(started(&role.name, Some(&t), "running", ""));
-        }
-        if let Some(keys) = trust {
-            if !trusted.contains(&tm.project) {
-                if !ask(&question) {
-                    rt.kill(&t)?;
-                    return Ok(started(&role.name, Some(&t), "exited", "folder not trusted"));
-                }
-                trusted.insert(tm.project.clone());
+        match next_step(&screen, &info["status"]) {
+            Step::Keys(keys) => {
+                rt.keys(&t, &keys)?;
+                deadline = Instant::now() + WAIT;
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
             }
-            rt.keys(&t, &keys)?;
-            deadline = Instant::now() + WAIT;
-        } else if review {
-            return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role)));
+            Step::Trust(keys) => {
+                if !trusted.contains(&tm.project) {
+                    if !ask(&question) {
+                        rt.kill(&t)?;
+                        return Ok(started(&role.name, Some(&t), "exited", "folder not trusted"));
+                    }
+                    trusted.insert(tm.project.clone());
+                }
+                rt.keys(&t, &keys)?;
+                deadline = Instant::now() + WAIT;
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+            Step::Review => return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role))),
+            Step::Blocked => {
+                // its own setup or terms: the person's to answer, not ours
+                let hint = format!(
+                    "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
+                    launch::name_of(&role.agent),
+                    role.name
+                );
+                return Ok(started(&role.name, Some(&t), "needs-you", &hint));
+            }
+            Step::Brief => {
+                send_brief(rt, &t, role, task, tm)?;
+                return Ok(started(&role.name, Some(&t), "running", ""));
+            }
+            Step::Wait => {}
         }
         if Instant::now() >= deadline {
             return Ok(started(&role.name, Some(&t), "not-reporting", &tail(rt, &t)));
@@ -333,4 +367,32 @@ pub fn start(
         out.push(s);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TRUST: &str = "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit";
+
+    #[test]
+    fn the_trust_prompt_is_answered_before_the_brief_even_when_the_agent_already_reports() {
+        // Claude Code 2.1 reports "blocked" while its trust prompt is up: typing the brief then was refused.
+        assert_eq!(
+            next_step(TRUST, &json!({"state": "blocked", "kind": "permission"})),
+            Step::Trust(vec!["down", "enter"])
+        );
+        assert_eq!(next_step(TRUST, &json!({"state": "idle"})), Step::Trust(vec!["down", "enter"]));
+        assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
+    }
+
+    #[test]
+    fn hook_review_and_other_questions_go_to_the_person_and_a_clear_screen_gets_the_brief() {
+        assert_eq!(next_step("Hooks need review before they run", &json!({"state": "idle"})), Step::Review);
+        assert_eq!(next_step("Accept the terms?", &json!({"state": "blocked"})), Step::Blocked);
+        assert_eq!(next_step("Choose your color scheme:", &json!({"state": "blocked"})), Step::Keys(vec!["enter"]));
+        assert_eq!(next_step("> ", &json!({"state": "idle"})), Step::Brief);
+        assert_eq!(next_step("", &json!({})), Step::Wait);
+        assert_eq!(next_step("", &Value::Null), Step::Wait);
+    }
 }
