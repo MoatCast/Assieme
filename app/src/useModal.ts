@@ -9,7 +9,7 @@ export default function useModal(onEscape: () => void, refocus: unknown[]) {
     return () => opener?.focus?.();
   }, []);
   useEffect(() => {
-    const primary = ref.current?.querySelector<HTMLElement>(".sheet-actions .btn-primary:not(:disabled)");
+    const primary = ref.current?.querySelector<HTMLElement>(".sheet-actions :is(.btn-primary, .ui-key-primary):not(:disabled)");
     (primary ?? ref.current)?.focus();
   }, refocus); // eslint-disable-line react-hooks/exhaustive-deps
 
