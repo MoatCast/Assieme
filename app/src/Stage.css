@@ -1,14 +1,32 @@
-/* Step 31: the stage beside the Team heading (Paper "v2 — Musicians: Team, stage shown"). Fixed size, absolutely placed. */
-.stage { position: absolute; top: 0; right: 0; flex-shrink: 0; }
-.stage > div { position: relative; width: 100%; height: 100%; }
-.stage-floor { position: absolute; left: 0; right: 0; bottom: 6px; height: 1px; background: var(--quiet-line); }
-.stage-riser { position: absolute; height: 2px; background: var(--quiet-line); }
-.stage-player, .stage-you { position: absolute; }
-.stage-count { position: absolute; left: 50px; bottom: 4px; font-size: 12px; line-height: 16px; color: var(--quiet-mute); }
-.stage-count.needs { color: var(--quiet-needs-you-text); }
+/* Paper "Main window: team overview", node "Stage (band and Assieme conducting, 2x)": the 445 × 100 art scaled to the
+   panel's width, name tags drawn over it at their real size. */
+.stage { position: relative; width: 100%; overflow: clip; flex-shrink: 0; }
+.stage-art { position: absolute; left: 0; top: 0; width: 445px; height: 100px; transform-origin: 0 0; image-rendering: pixelated; }
+.stage-art img { position: absolute; image-rendering: pixelated; user-select: none; }
+.stage-backdrop { left: 0; top: 0; }
+.stage-player { position: absolute; display: block; width: 40px; height: 52px; transition: opacity 0.2s; }
+.stage-player.done { opacity: 0.8; }
+.stage-player.dim, .stage-conductor.dim { opacity: 0.35; }
+.stage-conductor { transition: opacity 0.2s; }
+.stage-note { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .stage-player, .stage-conductor, .stage-tag-slot { transition: none; } }
 
-.stage-toggle { width: 30px; height: 30px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; border: 1px solid var(--quiet-line-strong); border-radius: var(--quiet-radius-control);
-  background: var(--quiet-surface); color: var(--quiet-slate); cursor: pointer; }
-.stage-toggle.on { border-color: var(--quiet-outline); color: var(--quiet-ink); background: var(--quiet-select); } /* blue means Assieme only */
-.stage-toggle:focus-visible { outline: 2px solid var(--quiet-ink); outline-offset: 2px; }
+.stage-tag-slot { position: absolute; display: flex; flex-direction: column; align-items: center; gap: var(--spacing-1); transform: translate(-50%, -100%);
+  transition: opacity 0.2s; white-space: nowrap; }
+.stage-tag-slot.dim { opacity: 0.4; }
+.stage-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); height: 24px; box-sizing: border-box; padding: 0 var(--spacing-2); border: 0;
+  border-radius: var(--radius-key-sm); background: var(--color-key-secondary); box-shadow: 0 2px 0 var(--color-key-secondary-edge);
+  color: var(--color-text); font: var(--text-xs)/16px var(--font-code); cursor: pointer; }
+.stage-tag.selected { background: var(--color-key); box-shadow: 0 2px 0 var(--color-key-edge); color: var(--color-key-text); }
+.stage-tag.assieme { background: var(--color-raised); box-shadow: 0 2px 0 var(--color-border-strong); color: var(--color-assieme); cursor: default; }
+.stage-chips { display: flex; gap: var(--spacing-1); }
+.stage-chip { padding: 0 var(--spacing-1_5); border-radius: var(--radius-xs); background: var(--color-raised); color: var(--color-text-soft);
+  font: var(--text-xs)/16px var(--font-ui); }
+.stage-chip.warm { color: var(--color-note-text); }
+.stage-sign { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-2); border: 0; border-radius: var(--radius-xs);
+  background: var(--color-raised); color: var(--color-text); font: var(--text-xs)/20px var(--font-ui); cursor: pointer; white-space: nowrap; }
+.stage-sign span { color: var(--color-text-mute); }
+
+/* "Hide the stage" leaves a slim bar. */
+.stage-shown-bar { display: flex; align-items: center; justify-content: space-between; margin: 0 var(--spacing-7); padding: var(--spacing-1_5) 0;
+  border-top: 1px solid var(--color-border); color: var(--color-text-mute); font: var(--text-xs)/16px var(--font-ui); }

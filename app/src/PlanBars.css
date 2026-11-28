@@ -1,11 +1,12 @@
 /* The "?" sits right of the bars, so the bars' columns stay aligned (power-tools spec § 5). */
-.plan-use { display: flex; align-items: center; gap: 2px; margin-top: 8px; }
+.plan-use { display: flex; align-items: center; gap: var(--spacing-0_5); padding-top: var(--spacing-1); }
 .plan-use .explain-text { left: auto; right: 0; }
-.plan-bars { display: flex; flex-direction: column; flex-grow: 1; gap: 5px; font-size: 12px; line-height: 16px; }
-.plan-bar { display: flex; align-items: center; gap: 8px; color: var(--quiet-slate); }
+.plan-bars { display: flex; flex-direction: column; flex-grow: 1; gap: var(--spacing-1); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.plan-bar { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-text-soft); }
 .plan-name { width: 52px; flex-shrink: 0; }
-.plan-track { display: flex; flex-grow: 1; height: 4px; border-radius: 2px; background: var(--quiet-line); }
-.plan-track > i { height: 4px; border-radius: 2px; background: var(--quiet-slate); }
-.plan-bar.reached .plan-track > i { background: var(--quiet-waste); }
-.plan-text { width: 84px; flex-shrink: 0; text-align: right; }
-.plan-bar.reached .plan-text { color: var(--quiet-waste-text); }
+.plan-track { display: flex; flex-grow: 1; height: 4px; border-radius: var(--radius-xs); background: var(--color-border); }
+.plan-track > i { height: 4px; border-radius: var(--radius-xs); background: var(--color-text-soft); }
+.plan-bar.tokens .plan-track > i { background: var(--color-text-mute); }
+.plan-bar.reached .plan-track > i { background: var(--color-note-text); }
+.plan-text { width: 112px; flex-shrink: 0; text-align: right; }
+.plan-bar.reached .plan-text { color: var(--color-note-text); }
