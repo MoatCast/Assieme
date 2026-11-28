@@ -215,7 +215,10 @@ impl Menubar {
                         continue; // its answers may be on the way
                     }
                     // Only a question's words identify it: a stuck agent's detail changes as the minutes pass.
-                    out.push((format!("need|{name}|{role}|{state}|{text}"), mk(&format!("{role} is asking you"), text)));
+                    out.push((
+                        format!("need|{name}|{role}|{state}|{text}"),
+                        mk(&format!("{role} is asking you"), text),
+                    ));
                 } else {
                     out.push((format!("need|{name}|{role}|{state}|"), mk(&format!("{role} {}", says(state)), text)));
                 }
