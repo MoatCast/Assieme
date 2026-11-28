@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getSettings, isNotAvailableYet, keepAwake, type AssistantApp } from "./bridge";
+import { getSettings, keepAwake, type AssistantApp, type Settings } from "./bridge";
 import { Key, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./PhoneGuide.css";
@@ -23,13 +23,16 @@ const SESSIONS = [
   },
 ] as const;
 
-export default function PhoneGuide({ apps, onClose }: { apps: AssistantApp[]; onClose: () => void }) {
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** `onValues` hands a saved change to Settings, so its own Keep awake switch follows this one. */
+export default function PhoneGuide({ apps, onClose, onValues }: { apps: AssistantApp[]; onClose: () => void; onValues?: (v: Settings) => void }) {
   const { ref, onKeyDown } = useModal(onClose, []);
   const [awake, setAwake] = useState<boolean | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch(() => {}); }, []);
-  const toggle = (on: boolean) => keepAwake(on).then((v) => { setAwake(v.keep_awake === true); setError(""); })
-    .catch((e) => setError(isNotAvailableYet(e) ? e.message : String(e)));
+  useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch((e) => setError(message(e))); }, []);
+  const toggle = (on: boolean) => keepAwake(on).then((v) => { setAwake(v.keep_awake === true); onValues?.(v); setError(""); })
+    .catch((e) => setError(message(e)));
   const installed = (app: string) => apps.some((a) => a.app === app && a.installed);
   return (
     <div className="modal-dim">

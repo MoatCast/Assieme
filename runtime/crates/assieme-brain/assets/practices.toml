@@ -133,7 +133,7 @@ detail = "Builders work on their own branch; the planner and reviewers only read
 
 [[basic]]
 title = "Agents tell their lead when they stop or get stuck"
-detail = "When an agent stops, is blocked or hits an error, the planner hears about it."
+detail = "When an agent stops, is blocked or hits an error, their lead hears about it."
 
 [[basic]]
 title = "No message until an agent has finished starting"
@@ -153,7 +153,7 @@ detail = "One heavy test run at a time, behind a lock the test command waits on.
 
 [[basic]]
 title = "A lost terminal comes back as a plain terminal, never as an agent without its instructions"
-detail = "It comes back as a shell, never as an agent without its brief."
+detail = "Assieme brings the terminal back as a shell, and brings an agent back only with its full instructions."
 
 [[basic]]
 title = "Never answer an agent’s permission prompt for it"

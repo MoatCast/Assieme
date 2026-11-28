@@ -63,3 +63,10 @@ test("Keep this Mac awake sits in the warning card and saves through keepAwake",
   expect(b.keepAwake).toHaveBeenCalledWith(true);
   expect(screen.getByRole("switch", { name: "Keep this Mac awake while agents run" }).getAttribute("aria-checked")).toBe("true");
 });
+
+test("a string rejection from Tauri shows as text, and a failed read says so", async () => {
+  b.getSettings.mockRejectedValue("The service is not running.");
+  render(<PhoneGuide apps={apps(true, true)} onClose={() => {}} />);
+  await flush();
+  screen.getByText("The service is not running.");
+});

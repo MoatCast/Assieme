@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({
@@ -160,7 +160,7 @@ test("Fixes lists four modes, and the menu says what each one does", async () =>
   fireEvent.click(screen.getByRole("button", { name: /^No progress:/ }));
   screen.getByText("Assieme asks you before it acts");
   screen.getByText("Assieme does not act; it lists the problem in Activity");
-  expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn't work, it pauses the agent and asks you.")).toBeTruthy();
+  expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.")).toBeTruthy();
 });
 
 test("the Fixes line no longer promises Undo for everything", async () => {
@@ -482,4 +482,26 @@ test("Fixes: a threshold out of range or as text is refused with the bounds, and
     expect(quiet.value).toBe("15");
   }
   expect(b.setSetting.mock.calls).toEqual([["thresholds.quiet_minutes", 200], ["thresholds.quiet_minutes", "soon"]]);
+});
+
+test("a failed pair change shows why", async () => {
+  b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: null }], agents: [], held: 0 });
+  b.quietSet.mockRejectedValue("Could not save the pair.");
+  await open("Fixes");
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await flush();
+  expect(screen.getByText("Could not save the pair.")).toBeTruthy();
+});
+
+test("the phone guide's Keep awake switch moves General's switch too", async () => {
+  b.assistantsStatus.mockResolvedValue(APPS({ code: true }));
+  b.keepAwake.mockResolvedValue({ ...VALUES, keep_awake: true });
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "How it works…" }));
+  await flush();
+  const name = "Keep this Mac awake while agents run";
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Use your session from your phone" })).getByRole("switch", { name }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
 });

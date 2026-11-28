@@ -48,7 +48,7 @@ function Head({ title, children }: { title: string; children: React.ReactNode })
   return <div className="set-head"><h1>{title}</h1><p>{children}</p></div>;
 }
 
-function YourAssistants() {
+function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
   const [got, setGot] = useState<Assistants | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -126,7 +126,7 @@ function YourAssistants() {
         </div>
       )}
       {error && <p className="set-error">{error}</p>}
-      {guide && <PhoneGuide apps={apps} onClose={() => setGuide(false)} />}
+      {guide && <PhoneGuide apps={apps} onValues={onValues} onClose={() => setGuide(false)} />}
     </div>
   );
 }
@@ -229,7 +229,7 @@ function General({ values, onValues }: { values: Values | null; onValues: (v: Va
         <Row title="Keep this Mac awake while agents run" sub="So agents and your phone session keep going on power. The display can still sleep.">
           <Toggle label="Keep this Mac awake while agents run" checked={values?.keep_awake === true} disabled={!values} onChange={awake} />
         </Row>
-        <YourAssistants />
+        <YourAssistants onValues={onValues} />
       </div>
       {error && <p className="set-error">{error}</p>}
     </>
@@ -277,16 +277,27 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
   const [adding, setAdding] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [pairError, setPairError] = useState("");
   const load = () => quietPairs(team).then((r) => { setPairs(r.pairs); setChoices(r.agents); }).catch(() => {});
   useEffect(() => { void load(); }, [team]);
   const name = (cwd: string) => choices.find((c) => c.cwd === cwd)?.role ?? "";
   const remove = async (p: QuietPair) => {
-    await quietSet({ from_cwd: p.from_cwd, to_cwd: p.to_cwd, label: p.label, on: false });
+    try {
+      await quietSet({ from_cwd: p.from_cwd, to_cwd: p.to_cwd, label: p.label, on: false });
+      setPairError("");
+    } catch (e) {
+      setPairError(message(e));
+    }
     void load();
   };
   const add = async () => {
     if (!from || !to || from === to) return;
-    await quietSet({ from_cwd: from, to_cwd: to, label: `${name(from)} to ${name(to)}`, on: true });
+    try {
+      await quietSet({ from_cwd: from, to_cwd: to, label: `${name(from)} to ${name(to)}`, on: true });
+      setPairError("");
+    } catch (e) {
+      return setPairError(message(e));
+    }
     setAdding(false);
     setFrom("");
     setTo("");
@@ -294,7 +305,7 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
   };
   return (
     <>
-      <Head title="Fixes">Assieme fixes these problems on its own and lists what it did. If a fix doesn't work, it pauses the agent and asks you.</Head>
+      <Head title="Fixes">Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.</Head>
       <div className="set-list">
         {FIXES.map(([id, title, sub]) => {
           const mode = values.fixes[id] ?? "ask";
@@ -346,6 +357,7 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
               {choices.length ? "+ Add a pair" : "Start a team in Assieme to add a pair"}
             </button>
           )}
+          {pairError && <p className="set-error">{pairError}</p>}
         </div>
       </div>
     </>
@@ -497,12 +509,15 @@ function Teams({ values, onValues, onChangeGroups }: { values: Values | null; on
   const [error, setError] = useState("");
   const load = () => listTeams().then((r) => setTeams(r.teams)).catch((e) => setError(String(e)));
   useEffect(() => { void load(); }, []);
+  const [stoppingNow, setStoppingNow] = useState(false);
   const stop = async () => {
+    setStoppingNow(true);
     try {
       await stopTeam(stopping!.name);
     } catch (e) {
       setError(String(e));
     }
+    setStoppingNow(false);
     setStopping(null);
     void load();
   };
@@ -550,7 +565,7 @@ function Teams({ values, onValues, onChangeGroups }: { values: Values | null; on
       {editing && <DefaultsSheet field={editing} current={defaults} onClose={() => setEditing(null)} onSaved={(v) => { onValues(v); setEditing(null); }} />}
       {stopping && (
         <Sheet title={`Stop ${stopping.name}?`} onClose={() => setStopping(null)}
-          actions={<><Key onClick={() => setStopping(null)}>Keep it running</Key><Key kind="primary" onClick={stop}>Stop the team</Key></>}>
+          actions={<><Key onClick={() => setStopping(null)}>Keep it running</Key><Key kind="primary" disabled={stoppingNow} onClick={stop}>Stop the team</Key></>}>
           <p className="set-empty">This ends its {plural(stopping.agents)} and anything they’re doing right now. Their copies and files stay, so no committed or saved work is lost.</p>
         </Sheet>
       )}
