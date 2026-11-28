@@ -142,7 +142,7 @@
   --quiet-on-ink-ok: var(--color-working);
   --quiet-slate: var(--color-text-soft);
   --quiet-mute: var(--color-text-mute);
-  --quiet-accent: var(--color-text);
+  --quiet-accent: var(--color-assieme);
   --quiet-working: var(--color-working);
   --quiet-working-text: var(--color-working);
   --quiet-working-line: var(--color-working-tint);
