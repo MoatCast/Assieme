@@ -1,63 +1,71 @@
-/* Paper "v2 — Board" and "v2 — Board: after merge". */
-.board { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; }
-.board-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: 24px 24px 20px; box-sizing: border-box;
-  background: var(--quiet-surface); border: 1px solid var(--quiet-line); border-radius: 16px; box-shadow: 0 1px 3px color-mix(in srgb, var(--quiet-shade) 6%, transparent); }
-.board-head { display: flex; align-items: baseline; gap: 14px; font-size: 13px; line-height: 16px; color: var(--quiet-ink); }
-.board-head h1 { margin: 0; min-width: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.board-head > span { flex-shrink: 0; }
-.board-head .grow { flex: 1; }
-.board-head b { font-weight: 600; }
-.board .mono { font-family: var(--quiet-font-mono); }
-.board-columns { flex: 1; min-height: 0; display: flex; gap: 14px; }
-.board-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: auto;
-  background: var(--quiet-fog); border-radius: 16px; }
-.board-col h2 { margin: 0; padding: 0 4px; display: flex; align-items: baseline; gap: 8px; font-size: 13px; font-weight: 600; line-height: 16px; color: var(--quiet-ink); }
-.board-col h2 span { font-size: 12px; font-weight: 400; color: var(--quiet-mute); }
-.board-none { padding: 18px 14px; border: 1px dashed var(--quiet-line-strong); border-radius: 12px; font-size: 13px; line-height: 19px; color: var(--quiet-mute); }
+/* Board, from Paper "Review and Board" (Board, Board: card menu, Board: new task, Board: states). It fills the window's panel. */
+.board { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--font-ui); color: var(--color-text); }
+.board-body { flex: 1; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
+.board code, .board .mono, .new-task code, .ui-side code { font-family: var(--font-code); }
+.board-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-5_5) var(--spacing-6) var(--spacing-4_5); }
+.board-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-1); }
+.board-head h1 { margin: 0; font: 500 var(--text-xl)/28px var(--font-ui); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-head p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 19px; }
+.board-new { flex-shrink: 0; }
 
-.task { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px; flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--quiet-slate);
-  background: var(--quiet-surface); border: 1px solid var(--quiet-line); border-radius: 12px; box-shadow: 0 1px 2px color-mix(in srgb, var(--quiet-shade) 5%, transparent); }
-.task.needs { background: var(--quiet-needs-you-tint); border: 1.5px solid var(--quiet-needs-you); }
-.task.merged { border-color: var(--quiet-working-line); box-shadow: 0 0 0 3px color-mix(in srgb, var(--quiet-working) 18%, transparent); }
-.task-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--quiet-ink); overflow-wrap: anywhere; }
-.task.finished { gap: 8px; }
-.task.finished .task-title { font-weight: 400; color: var(--quiet-slate); }
-.task-who { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.task-who .chip { padding: 2px 7px; border-radius: 999px; background: var(--quiet-fog); font-family: var(--quiet-font-mono); color: var(--quiet-ink); }
-.task.needs .chip { background: var(--quiet-surface); }
-.task.finished .chip { color: var(--quiet-slate); }
-.task.finished .task-who, .task-quiet { color: var(--quiet-mute); }
-.task .says, .task-waits { color: var(--quiet-needs-you-text); }
-.task-waits, .task-checks div { display: flex; align-items: center; gap: 6px; }
-.task-waits i, .task-checks i { width: 7px; height: 7px; border-radius: 4px; flex-shrink: 0; background: var(--quiet-waste); }
-.task-waits i, .task-checks i.bad { background: var(--quiet-needs-you); }
-.task-waits i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--quiet-needs-you) 15%, transparent); }
-.task-checks { display: flex; flex-direction: column; gap: 4px; }
-.task-checks svg { flex-shrink: 0; }
-.task .btn-primary, .task .btn-secondary, .task .btn-quiet { padding: 5px 10px; font-size: 12px; line-height: 16px; }
-.task > .btn-primary { align-self: flex-start; }
-.task .card-buttons { gap: 6px; }
-.task .card-note { font-size: 12px; }
+.board-columns { flex: 1; min-height: 0; display: flex; gap: var(--spacing-5); padding: 0 var(--spacing-6) var(--spacing-6); }
+.board-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-2_5); overflow: auto; }
+.board-col h2 { margin: 0; padding: 0 2px var(--spacing-2_5); display: flex; gap: var(--spacing-2); border-bottom: 1px solid var(--color-border);
+  color: var(--color-text); font: 600 var(--text-sm)/var(--leading-xs) var(--font-ui); }
+.board-col h2 span { color: var(--color-text-mute); font-weight: 400; }
+.board-none { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2_5); padding: var(--spacing-4_5) var(--spacing-3_5);
+  border: 1px dashed var(--color-border-strong); border-radius: var(--radius-card); color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
 
-/* Paper "v2 — Board: card menu", "v2 — Board: no tasks yet" and "v2 — Board: new task". */
-.task-title { padding-right: 28px; }
-.task-menu-wrap { display: contents; } /* its button and menu are placed on the card: it must not take a row of its own */
-.task-more { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0;
-  border: 0; border-radius: 999px; background: none; color: var(--quiet-mute); cursor: pointer; }
-.task-more:hover, .task-more.on { background: var(--quiet-fog); color: var(--quiet-ink); }
-.task.needs .task-more:hover, .task.needs .task-more.on { background: var(--quiet-surface); }
-.task-menu-away { position: fixed; inset: 0; z-index: 3; }
-.task-menu { position: absolute; top: 40px; right: 10px; z-index: 4; width: 180px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; padding: 6px;
-  background: var(--quiet-surface); border: 1px solid var(--quiet-line); border-radius: 12px; box-shadow: 0 8px 24px color-mix(in srgb, var(--quiet-shade) 15%, transparent); }
-.task-menu-label { padding: 6px 10px 4px; color: var(--quiet-mute); }
-.task-menu button { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border: 0; border-radius: 8px; background: none;
-  font: inherit; font-size: 13px; line-height: 18px; text-align: left; color: var(--quiet-ink); cursor: pointer; }
-.task-menu button:hover:not(:disabled), .task-menu button:focus-visible { background: var(--quiet-fog); }
-.task-menu button:disabled { color: var(--quiet-mute); cursor: default; }
-.task-menu button.remove { color: var(--quiet-needs-you-text); }
-.task-menu hr { width: 100%; height: 1px; margin: 0; border: 0; background: var(--quiet-line); }
-.board-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.board-none .btn-secondary { padding: 5px 10px; font-size: 12px; line-height: 16px; background: var(--quiet-surface); }
-.field small { font-size: 12px; line-height: 16px; color: var(--quiet-mute); }
-.task-who .chip.with-face { display: inline-flex; align-items: center; gap: 5px; padding-left: 4px; } /* step 31 */
-.board-new { display: inline-flex; align-items: center; gap: 6px; align-self: center; flex-shrink: 0; padding: 6px 12px; font-size: 13px; line-height: 16px; }
+.task { display: flex; flex-direction: column; gap: var(--spacing-2_5); flex-shrink: 0; padding: var(--spacing-3); box-sizing: border-box;
+  background: var(--color-raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-border);
+  color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-row); }
+.task.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
+.task.merged { box-shadow: inset 0 0 0 1px var(--color-working); }
+.task-head { display: flex; align-items: flex-start; gap: var(--spacing-2); }
+.task-title { flex: 1; min-width: 0; color: var(--color-text); font: 500 var(--text-sm)/19px var(--font-ui); overflow-wrap: anywhere; }
+.task.finished .task-title { color: var(--color-text-soft); }
+.task-more { flex-shrink: 0; width: 24px; height: 24px; margin-top: -3px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-key-sm);
+  background: none; color: var(--color-text-soft); cursor: pointer; font: var(--text-md)/var(--leading-xs) var(--font-ui); }
+.task-more:hover, .task-more[aria-expanded="true"] { background: var(--color-surface); }
+.task-more:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.task-menu-sub { display: block; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.ui-menu-item .remove { color: var(--color-needs-you-text); }
+
+/* Who, as a sprite beside its name. */
+.task-who { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
+.task-seat { display: inline-flex; align-items: center; gap: var(--spacing-2); padding-inline: 7px; }
+.task-seat .name { color: var(--color-text); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-sm); }
+.task.finished .task-seat .name { color: var(--color-text-soft); }
+.task .says, .task-waits { color: var(--color-needs-you-text); }
+.task-waits { display: flex; align-items: flex-start; gap: var(--spacing-2); }
+.task-waits i { width: 8px; height: 8px; margin-top: 4px; flex-shrink: 0; background: var(--color-needs-you); }
+.task .add { color: var(--color-diff-add-text); font-weight: 400; }
+.task .del { color: var(--color-diff-del-text); font-weight: 400; }
+
+/* Checks on a card: ✓ ✕ ! ◌ in a 14 px column. */
+.task-checks { display: flex; flex-direction: column; gap: var(--spacing-1_5); color: var(--color-text); }
+.task-checks > div { display: flex; gap: var(--spacing-2); }
+.task-checks b { flex-shrink: 0; width: 14px; font-weight: 700; }
+.task-checks .check-ok b { color: var(--color-working); font-weight: 600; }
+.task-checks .check-bad, .task-checks .check-bad b { color: var(--color-needs-you-text); }
+.task-checks .check-warn, .task-checks .check-warn b { color: var(--color-note-text); font-size: var(--text-xs); }
+.task-checks .check-running, .task-checks .check-none { color: var(--color-text-mute); }
+.task-checks .ui-text-action { padding: 0; min-height: 0; font-size: var(--text-sm); }
+.task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); padding-bottom: 2px; }
+.task > .ui-key { align-self: flex-start; }
+
+/* The sheets behind "Give it to…" and "Edit…", and the New task panel. */
+.field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.field em { color: var(--color-text-mute); font-style: normal; font-weight: 400; font-size: var(--text-xs); margin-left: var(--spacing-1_5); }
+.field input, .field select, .field textarea { box-sizing: border-box; width: 100%; padding: var(--spacing-3) var(--spacing-3_5); color: var(--color-text);
+  background: var(--color-ground); border: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: none;
+  font: 400 var(--text-sm)/var(--leading-prose) var(--font-ui); }
+.field select.mono, .field select option { font-family: var(--font-code); }
+.field textarea { resize: vertical; min-height: 84px; }
+.field input:focus, .field select:focus, .field textarea:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
+.field small { color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.new-task { display: flex; flex-direction: column; gap: var(--spacing-5); }
+.new-task-says { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.new-task .error { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+.team.empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6); color: var(--color-text-soft); font-size: var(--text-sm); }
+.team.empty p { margin: 0; }
