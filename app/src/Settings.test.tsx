@@ -6,6 +6,7 @@ const b = vi.hoisted(() => ({
   serviceInstall: vi.fn(), serviceRunning: vi.fn(), teamPresets: vi.fn(), setGroups: vi.fn(),
   assistantsStatus: vi.fn(), assistantsInstall: vi.fn(), assistantsRemove: vi.fn(), scheduleList: vi.fn(),
   cliStatus: vi.fn(), cliInstall: vi.fn(), cliRemove: vi.fn(),
+  keepAwake: vi.fn(), readyCheck: vi.fn(), setTeamDefaults: vi.fn(), isNotAvailableYet: vi.fn(() => false),
 }));
 vi.mock("./bridge", () => b);
 
@@ -18,15 +19,15 @@ const VALUES = {
 };
 const flush = () => act(async () => {});
 test("it can open straight at a section", async () => {
-  render(<Settings team="shop" section="privacy" onClose={vi.fn()} onShowFirstRun={vi.fn()} />);
+  render(<Settings team="shop" section="privacy" onClose={vi.fn()} />);
   await flush();
   expect(screen.getByRole("button", { name: "Privacy" }).getAttribute("aria-current")).toBe("true");
   expect(screen.getByText(/has no server of its own/)).toBeTruthy();
 });
 
 const open = async (section?: string) => {
-  const calls = { close: vi.fn(), first: vi.fn() };
-  render(<Settings team="shop" onClose={calls.close} onShowFirstRun={calls.first} />);
+  const calls = { close: vi.fn() };
+  render(<Settings team="shop" onClose={calls.close} />);
   await flush();
   if (section) {
     fireEvent.click(screen.getByRole("button", { name: section }));
@@ -46,7 +47,7 @@ beforeEach(() => {
   b.assistantsStatus.mockResolvedValue({ apps: [] });
   b.cliStatus.mockResolvedValue({ state: "missing", path: null });
   b.teamPresets.mockResolvedValue({ practices: {
-    groups: [{ id: "messages", title: "Fewer, cheaper messages", summary: "Short notes.", detail: "Every message wakes it.",
+    groups: [{ id: "messages", title: "Fewer, smaller messages", summary: "Short notes.", detail: "Every message wakes it.",
       rules: ["1", "2", "3"].map((x) => ({ id: `r${x}`, title: `Rule ${x}`, detail: "d", note: x === "1" ? "Learned from a real team." : undefined, text: "t" })) }],
     basics: [{ title: "One coordinator", detail: "does outside work" }],
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
@@ -54,9 +55,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-test("six sections, and the sheet has no max width of its own", async () => {
+test("seven sections, and the sheet has no max width of its own", async () => {
   await open();
-  for (const s of ["General", "Fixes", "Team practices", "Notifications", "Teams", "Privacy"]) expect(screen.getByRole("button", { name: s })).toBeTruthy();
+  for (const s of ["General", "Fixes", "Team rules", "Notifications", "Teams", "Scheduled runs", "Privacy"]) expect(screen.getByRole("button", { name: s })).toBeTruthy();
   expect(document.querySelector(".settings-sheet")!.className).toBe("settings-sheet");
 });
 
@@ -68,11 +69,10 @@ test("Back and Escape close", async () => {
 });
 
 test("General: running, then stopped with Start it", async () => {
-  const calls = await open();
-  expect(screen.getByText("Running")).toBeTruthy();
+  await open();
+  expect(screen.getByText("✓ Running")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start it" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show First run" }));
-  expect(calls.first).toHaveBeenCalled();
+  expect(screen.queryByText("First run")).toBeNull(); // the row is gone from Settings
   cleanup();
   b.serviceRunning.mockResolvedValue(false);
   b.serviceInstall.mockResolvedValue(undefined);
@@ -88,10 +88,10 @@ test("General: Command line tools Install, then Installed with Remove", async ()
   b.cliInstall.mockResolvedValue({ state: "installed", path: "/Users/me/.local/bin/assieme" });
   b.cliRemove.mockResolvedValue({ state: "missing", path: null });
   await open();
-  expect(screen.getByText("Run assieme in Terminal, for scripts and quick checks. Installing adds it to your PATH.")).toBeTruthy();
+  expect(screen.getByText(/for scripts and one-off commands. Installing adds it to your PATH/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   await flush();
-  expect(screen.getByText("Installed")).toBeTruthy();
+  expect(screen.getByText("✓ Installed")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove the command line tools" }));
   await flush();
   expect(b.cliRemove).toHaveBeenCalled();
@@ -107,34 +107,59 @@ test("General: a launcher for a moved app offers Reinstall; a refusal is shown",
   expect(screen.getByText(/not written by Assieme/)).toBeTruthy();
 });
 
-test("General: the Musicians choice, Animated by default, saves what is picked", async () => {
+test("General: Keep this Mac awake saves through keepAwake, and a refusal shows", async () => {
+  b.keepAwake.mockResolvedValue({ ...VALUES, keep_awake: true });
   await open();
-  const group = screen.getByRole("group", { name: "Musicians" });
-  expect(group.querySelector("[aria-pressed=true]")?.textContent).toBe("Animated");
-  fireEvent.click(screen.getByRole("button", { name: "Still" }));
-  expect(localStorage.getItem("assieme.musicians")).toBe("still");
-  expect(screen.getByRole("button", { name: "Still" }).getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: "Off" }));
-  expect(localStorage.getItem("assieme.musicians")).toBe("off");
-  localStorage.clear();
-});
-
-test("a fix's label follows its switch", async () => {
-  await open("Fixes");
-  expect(screen.getAllByText("Ask first").length).toBe(3);
-  expect(screen.getByText("Automatic")).toBeTruthy();
-  fireEvent.click(screen.getByRole("switch", { name: "Ask stuck agents to try another way" }));
+  const toggle = screen.getByRole("switch", { name: "Keep this Mac awake while agents run" });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(toggle);
   await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("fixes.nudge", "auto");
-  expect(screen.getAllByText("Automatic").length).toBe(2);
+  expect(b.keepAwake).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("switch", { name: "Keep this Mac awake while agents run" }).getAttribute("aria-checked")).toBe("true");
+  b.isNotAvailableYet.mockReturnValue(true);
+  b.keepAwake.mockRejectedValue(new Error("Keeping the Mac awake isn’t available yet."));
+  fireEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake while agents run" }));
+  await flush();
+  expect(screen.getByText("Keeping the Mac awake isn’t available yet.")).toBeTruthy();
 });
 
-test("Fixes lists four switches, Automatic by default", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { nudge: "auto", compact: "auto", tell: "auto", quiet: "auto" } });
+test("General: Run ready check lists what it found", async () => {
+  b.readyCheck.mockResolvedValue({ rows: [
+    { id: "tools", state: "ok", text: "Apple’s developer tools installed", detail: "" },
+    { id: "agents", state: "warn", text: "Sign in to Codex", detail: "Required" },
+  ] });
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Run ready check" }));
+  await flush();
+  screen.getByText("Apple’s developer tools installed");
+  screen.getByText("Sign in to Codex");
+});
+
+const pick = async (title: string, mode: string) => {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title}:`) }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }));
+  await flush();
+};
+
+test("a fix's menu names its mode, and choosing one saves it", async () => {
   await open("Fixes");
-  expect(screen.getAllByRole("switch").filter((e) => (e as HTMLInputElement).checked).length).toBe(4);
-  expect(screen.getAllByText("Automatic").length).toBe(4);
-  expect(screen.getByRole("switch", { name: "Hold routine notes until the receiver is free" })).toBeTruthy();
+  expect(screen.getAllByText("Ask first ⌄").length).toBe(3);
+  expect(screen.getByText("Automatic ⌄")).toBeTruthy();
+  await pick("No progress", "Automatic");
+  expect(b.setSetting).toHaveBeenCalledWith("fixes.nudge", "auto");
+  await pick("No progress", "Off");
+  expect(b.setSetting).toHaveBeenLastCalledWith("fixes.nudge", "off");
+});
+
+test("Fixes lists four modes, and the menu says what each one does", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { nudge: "auto", compact: "auto", tell: "off", quiet: "auto" } });
+  await open("Fixes");
+  expect(screen.getAllByText("Automatic ⌄").length).toBe(3);
+  expect(screen.getByText("Off ⌄")).toBeTruthy();
+  for (const t of ["No progress", "Memory full", "Refused commands", "Messages with no new work"]) screen.getByText(t);
+  fireEvent.click(screen.getByRole("button", { name: /^No progress:/ }));
+  screen.getByText("Assieme asks you before it acts");
+  screen.getByText("Assieme does not act; it lists the problem in Activity");
   expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn't work, it pauses the agent and asks you.")).toBeTruthy();
 });
 
@@ -149,11 +174,12 @@ test("pairs: Remove, and Add a pair from this team's agents", async () => {
   await open("Fixes");
   expect(b.quietPairs).toHaveBeenCalledWith("shop");
   expect(screen.getByText("a → b")).toBeTruthy();
+  expect(screen.getByText("shop")).toBeTruthy(); // "In shop"
   expect(screen.getByText("saved about 4% today")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await flush();
   expect(b.quietSet).toHaveBeenCalledWith({ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", on: false });
-  fireEvent.click(screen.getByRole("button", { name: "Add a pair" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add a pair" }));
   fireEvent.change(screen.getByLabelText("From"), { target: { value: "/w/b" } });
   fireEvent.change(screen.getByLabelText("To"), { target: { value: "/w/a" } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -167,27 +193,36 @@ test("Add a pair needs a team in Assieme", async () => {
   expect((screen.getByRole("button", { name: /Start a team/ }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("practices: group and rule switches, the presets for bigger teams, See all shows the basics", async () => {
-  await open("Team practices");
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
+test("team rules: group and rule switches, the presets for bigger teams, the Always on card", async () => {
+  await open("Team rules");
+  screen.getByText("Every message wakes it."); // the first group is open: its rules show under it
+  screen.getByText("Learned from a real team.");
+  fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.messages", false);
-  expect(screen.getByText("3 rules")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Fewer, cheaper messages: each rule" }));
-  screen.getByText("Learned from a real team.");
   fireEvent.click(screen.getByRole("switch", { name: "Rule 2" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.r2", false);
-  fireEvent.keyDown(screen.getByRole("dialog", { name: "Fewer, cheaper messages" }), { key: "Escape" });
   fireEvent.click(screen.getByRole("switch", { name: "Research pairs" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.research-pairs", true);
-  fireEvent.click(screen.getByRole("button", { name: "See all" }));
-  expect(screen.getByText("One coordinator")).toBeTruthy();
+  expect(screen.getByText("One coordinator.")).toBeTruthy();
+  screen.getByText("Built into how Assieme runs every team. They can’t be turned off.");
+});
+
+test("team rules: a second group opens from its count and closes the first", async () => {
+  const second = { id: "safety", title: "Safe by default", summary: "Runs one command.", detail: "d", rules: [{ id: "s1", title: "One action", detail: "dd", text: "t" }] };
+  const got = await b.teamPresets();
+  b.teamPresets.mockResolvedValue({ practices: { ...got.practices, groups: [...got.practices.groups, second] } });
+  await open("Team rules");
+  expect(screen.queryByText("One action")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Safe by default: each rule" }));
+  screen.getByText("One action");
+  expect(screen.queryByText("Learned from a real team.")).toBeNull();
 });
 
 test("Improve this team says so when no team started outside Assieme is running", async () => {
-  await open("Team practices");
+  await open("Team rules");
   fireEvent.click(screen.getByRole("button", { name: "Improve this team" }));
   await flush();
   expect(screen.getByRole("dialog", { name: "No team to improve" })).toBeTruthy();
@@ -198,18 +233,23 @@ test("notifications: all three switches work", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "When a team stalls" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("notify.stalls", false);
-  fireEvent.click(screen.getByRole("switch", { name: "When work finishes or stops" }));
+  fireEvent.click(screen.getByRole("switch", { name: "When work finishes, or a fix didn’t work" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("notify.finished", false);
 });
 
 test("Stop asks first; Keep it running changes nothing", async () => {
-  b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 6 }, { name: "docs", kind: "found", agents: 1 }], found_agents: [] });
+  b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 6, need: 1, roles: ["planner", "builder"] }, { name: "docs", kind: "found", agents: 2 },
+    { name: "ml", kind: "assieme", agents: 2, host: "gpu-box" }], found_agents: [] });
   b.stopTeam.mockResolvedValue({ stopped: 6 });
   await open("Teams");
-  expect(screen.getByText("Started in Assieme · 6 agents running")).toBeTruthy();
-  expect(screen.getByText("Found on this Mac · 1 agent, working alone")).toBeTruthy();
+  expect(screen.getByText(/Started in Assieme: 6 agents/)).toBeTruthy();
+  expect(screen.getByText("1 needs you")).toBeTruthy();
+  expect(screen.getByText("Started outside Assieme: 2 agents")).toBeTruthy();
+  expect(screen.getByText("On gpu-box: 2 agents working")).toBeTruthy();
+  expect(screen.getAllByRole("img").length).toBe(2); // one musician for each of shop's two roles
   expect(screen.queryByRole("button", { name: "Stop docs" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop ml" })).toBeNull(); // a team on another machine is stopped there
   fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
   fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(b.stopTeam).not.toHaveBeenCalled();
@@ -218,6 +258,20 @@ test("Stop asks first; Keep it running changes nothing", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop the team" }));
   await flush();
   expect(b.stopTeam).toHaveBeenCalledWith("shop");
+});
+
+test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults", async () => {
+  b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults: { agent: "codex", model: "gpt-5", level: null, container: false } });
+  await open("Teams");
+  screen.getByText("Defaults for new teams");
+  screen.getByText("Claude Code, Opus, high effort; reviewers use Sonnet");
+  fireEvent.click(screen.getAllByRole("button", { name: "Change…" })[0]);
+  fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.setTeamDefaults).toHaveBeenCalledWith({ agent: "codex", model: "gpt-5", level: null, container: false });
+  screen.getByText("Codex, gpt-5");
 });
 
 test("privacy: the switch, and plain words about what's kept", async () => {
@@ -236,7 +290,7 @@ test("a failed change shows, and the switch stays as it was", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "Show commands in full" }));
   await flush();
   expect(screen.getByText(/no such setting/)).toBeTruthy();
-  expect((screen.getByRole("switch", { name: "Show commands in full" }) as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("switch", { name: "Show commands in full" }).getAttribute("aria-checked")).toBe("false");
 });
 
 const FOUND = { teams: [], found_agents: [
@@ -301,9 +355,9 @@ test("Your assistants lists each app, as in Paper", async () => {
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");
-  expect(screen.getAllByText("· plugin")).toHaveLength(2);
-  screen.getByText("· connector");
-  expect(screen.getAllByText("Installed")).toHaveLength(2);
+  expect(screen.getAllByText("plugin")).toHaveLength(2);
+  screen.getByText("connector");
+  expect(screen.getAllByText("✓ Installed")).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: /^Remove/ })).toHaveLength(2);
   screen.getByRole("button", { name: "Install Assieme in Codex in the ChatGPT app" });
   screen.getByText("Use your session from your phone, while this Mac is awake and online.");
@@ -317,11 +371,11 @@ test("Install and Remove act on one app", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Install Assieme in Codex in the ChatGPT app" }));
   await flush();
   expect(b.assistantsInstall).toHaveBeenCalledWith("codex");
-  screen.getByText("Installed");
+  screen.getByText("✓ Installed");
   fireEvent.click(screen.getByRole("button", { name: "Remove Assieme from Codex in the ChatGPT app" }));
   await flush();
   expect(b.assistantsRemove).toHaveBeenCalledWith("codex");
-  expect(screen.queryByText("Installed")).toBeNull();
+  expect(screen.queryByText("✓ Installed")).toBeNull();
 });
 
 test("A problem shows under its app; the others are unaffected", async () => {
@@ -353,7 +407,7 @@ test("How it works opens the phone guide, and Done closes it", async () => {
 
 test("Privacy says what assistants can read and how long reports and drafts stay", async () => {
   await open("Privacy");
-  screen.getByText("What an agent said is blocking it, until its next turn. A team an assistant drafted, until it opens in New team.");
+  screen.getByText("What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it opens in New team.");
   screen.getByText("Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work.");
 });
 
@@ -386,7 +440,7 @@ test("Scheduled runs opens a run's team from Settings", async () => {
     preset_label: "One agent", who: "Claude Code, its default model", task: "t", every: { kind: "day", at: "02:00" }, when: "Every day at 02:00",
     paused: false, state: "running", result: "running", line: "Running now.", note: null, next: "", review_role: null }], teams: [] });
   const onOpenTeam = vi.fn();
-  render(<Settings team="shop" section="schedules" onClose={vi.fn()} onShowFirstRun={vi.fn()} onOpenTeam={onOpenTeam} />);
+  render(<Settings team="shop" section="schedules" onClose={vi.fn()} onOpenTeam={onOpenTeam} />);
   await flush();
   expect(screen.getByRole("heading", { name: "Scheduled runs" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -399,7 +453,7 @@ test("Fixes: the threshold fields save on blur and Return", async () => {
     ({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75, [k.split(".")[1]]: v } }));
   await open("Fixes");
   const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  expect(quiet.closest(".threshold-line")!.textContent).toBe("When an agent repeats the same thing or goes quiet for  minutes.");
+  expect(quiet.closest(".threshold-line")!.textContent).toBe("Ask the agent to try another way when it repeats a command or makes no progress for  min.");
   expect(quiet.value).toBe("15");
   fireEvent.change(quiet, { target: { value: "20" } });
   fireEvent.blur(quiet);

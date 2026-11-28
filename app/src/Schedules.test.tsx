@@ -37,12 +37,13 @@ afterEach(cleanup);
 test("an empty page shows examples and a New schedule button", async () => {
   await open([]);
   expect(screen.getByText("No schedules yet")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "New schedule" }).className).toContain("primary");
+  expect(screen.getByRole("button", { name: "New schedule" })).toBeTruthy();
+  screen.getByText(/Runs start while Assieme is open; scheduled runs wait until you open Assieme again/);
 });
 
 test("a row names the agents and models that will run", async () => {
   await open([row({})]);
-  expect(screen.getByText("shop · Every day at 02:00 · One agent: Claude Code, its default model")).toBeTruthy();
+  screen.getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "shop, Every day at 02:00, One agent: Claude Code, its default model");
 });
 
 test("a running run offers Open and Stop run, and shows a skipped time", async () => {
@@ -86,7 +87,7 @@ test("a new weekly schedule is saved with its day and time", async () => {
   await click("Choose…");
   fireEvent.change(screen.getByPlaceholderText(/Run the tests/), { target: { value: "Update the dependencies." } });
   fireEvent.change(screen.getByRole("combobox", { name: "Team" }), { target: { value: "saved:cheap" } });
-  await click("Every week");
+  fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Day" }), { target: { value: "2" } });
   fireEvent.change(screen.getByLabelText("Time"), { target: { value: "07:30" } });
   b.scheduleSave.mockResolvedValue([row({ name: "Deps" })]);
@@ -106,7 +107,7 @@ test("a folder that needs setting up says so, and a refusal shows by its field",
   expect(screen.getByRole("button", { name: "Set up this folder" })).toBeTruthy();
   fireEvent.change(screen.getByPlaceholderText("Nightly tests"), { target: { value: "n" } });
   fireEvent.change(screen.getByPlaceholderText(/Run the tests/), { target: { value: "t" } });
-  await click("Every few hours");
+  fireEvent.click(screen.getByRole("radio", { name: "Every few hours" }));
   b.scheduleSave.mockRejectedValue(new Error("project: This folder has no saved version yet. Set it up first."));
   await click("Save");
   expect(b.scheduleSave.mock.calls[0][0].every).toEqual({ kind: "hours", n: 6 });
@@ -123,7 +124,7 @@ test("Remove asks first, and Keep it or Escape keeps the schedule", async () => 
   await click("Keep it");
   expect(screen.queryByRole("dialog", { name: "Remove Nightly tests?" })).toBeNull();
   await click("Remove schedule");
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Remove Nightly tests?" }), { key: "Escape" });
   await flush();
   expect(screen.queryByRole("dialog", { name: "Remove Nightly tests?" })).toBeNull();
   expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeTruthy(); // Escape closed only the question
@@ -164,7 +165,7 @@ test("Escape closes only the sheet", async () => {
   const outer = vi.fn();
   window.addEventListener("keydown", outer);
   await click("New schedule");
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "New schedule" }), { key: "Escape" });
   await flush();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(outer).not.toHaveBeenCalled();

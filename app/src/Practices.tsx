@@ -1,6 +1,5 @@
 import type { BiggerPreset, PracticeGroup, Practices, RoleDraft } from "./bridge";
 import useModal from "./useModal";
-import { Toggle as Switch } from "./ui";
 import "./Settings.css";
 import "./Practices.css";
 
@@ -19,6 +18,10 @@ export function agentCount(roles: RoleDraft[], v: Choice) {
   const critics = v["research-pairs"] === true
     ? roles.filter((r) => RESEARCHER.test(r.name) && !names.has(`${r.name}-critic`)).length : 0;
   return roles.length + critics + (v.steward === true && !names.has("steward") ? 1 : 0);
+}
+
+function Toggle({ label, on, disabled, onChange }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return <input type="checkbox" role="switch" className="pswitch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
 }
 
 /** The chevron that opens a group's rules. */
@@ -41,7 +44,7 @@ export function GroupSheet({ group, value, onChange, onClose }: { group: Practic
           <span className="pkicker">Team rules</span>
           <div className="pcard-title">
             <h2>{group.title}</h2>
-            <Switch label={group.title} checked={groupOn} onChange={(on) => onChange(group.id, on)} />
+            <Toggle label={group.title} on={groupOn} onChange={(on) => onChange(group.id, on)} />
           </div>
           <p>{group.detail}</p>
         </div>
@@ -53,7 +56,7 @@ export function GroupSheet({ group, value, onChange, onClose }: { group: Practic
                 <span>{r.detail}</span>
                 {r.note && <small>{r.note}</small>}
               </div>
-              <Switch label={r.title} checked={groupOn && value[r.id] !== false} disabled={!groupOn} onChange={(on) => onChange(r.id, on)} />
+              <Toggle label={r.title} on={groupOn && value[r.id] !== false} disabled={!groupOn} onChange={(on) => onChange(r.id, on)} />
             </div>
           ))}
         </div>
@@ -99,7 +102,7 @@ export function BiggerTeams({ bigger, value, note, onChange }: { bigger: BiggerP
               <b>{b.title}</b>
               <small>{b.summary}</small>
             </span>
-            <Switch label={b.title} checked={value[b.id] === true} onChange={(on) => onChange(b.id, on)} />
+            <Toggle label={b.title} on={value[b.id] === true} onChange={(on) => onChange(b.id, on)} />
           </label>
         ))}
       </div>
