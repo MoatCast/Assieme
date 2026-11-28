@@ -28,7 +28,7 @@ function Toggle({ label, on, disabled, onChange }: { label: string; on: boolean;
 export function Chevron({ title, onClick }: { title: string; onClick: () => void }) {
   return (
     <button type="button" className="pchevron" aria-label={`${title}: each rule`} onClick={onClick}>
-      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3l4 4-4 4" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3l4 4-4 4" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>
   );
 }
@@ -87,7 +87,7 @@ export function AlwaysOnSheet({ basics, onClose }: { basics: Practices["basics"]
 }
 
 export function Shield() {
-  return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.5 2v4c0 3.5-2.4 6-5.5 7-3.1-1-5.5-3.5-5.5-7v-4z" fill="none" stroke="var(--quiet-working)" strokeWidth="1.6" /></svg>;
+  return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.5 2v4c0 3.5-2.4 6-5.5 7-3.1-1-5.5-3.5-5.5-7v-4z" fill="none" stroke="var(--color-working)" strokeWidth="1.6" /></svg>;
 }
 
 /** Steward agent and Research pairs. Paper "v2 — New team: recommended setup" and "v2 — Settings: team practices, bigger teams". */

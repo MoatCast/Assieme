@@ -306,7 +306,7 @@ fn findings(c: &Ctx, team_name: &str, got: Option<&Got>) -> Value {
         let from = x["from"].as_str().unwrap_or("");
         let share = (x["share"].as_f64().unwrap_or(0.0) * 100.0).round_ties_even();
         let detail = format!(
-            "{from} woke {} {} times today and {} of those did no work ({share}% of today’s tokens). Give {from} the rules for fewer, cheaper messages.",
+            "{from} woke {} {} times today and {} of those did no work ({share}% of today’s tokens). Give {from} the rules for fewer, smaller messages.",
             x["to"].as_str().unwrap_or(""),
             x["wakes"],
             x["empty"]
