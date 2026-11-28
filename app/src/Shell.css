@@ -1,22 +1,22 @@
-.shell { position: relative; display: flex; flex-direction: column; height: 100vh; background: var(--quiet-fog); }
-.shell-bar { display: flex; align-items: center; gap: 10px; padding: 0 20px 0 90px; height: 53px; box-sizing: border-box; flex-shrink: 0; position: relative; /* 90: past the window buttons */
-  background: var(--quiet-surface); border-bottom: 1px solid var(--quiet-line); }
+/* Paper "Main window: agent selected (A)": a 52 px bar on the ground, no border; the window's own buttons sit at the left. */
+.shell { position: relative; display: flex; flex-direction: column; height: 100vh; background: var(--color-ground); }
+.shell-bar { display: flex; align-items: center; gap: var(--spacing-3_5); height: var(--size-bar); flex-shrink: 0; box-sizing: border-box;
+  padding: 0 var(--spacing-4_5) 0 84px; /* 84: past the window buttons (18 + 52 + 14 in Paper) */ }
+.shell-grow { flex: 1; align-self: stretch; }
+.shell-bar .team-switch { display: flex; align-items: center; gap: var(--spacing-2); min-height: var(--size-hit); padding: 0 var(--spacing-1) 0 var(--spacing-2_5);
+  border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; font: var(--text-md)/var(--leading-sm) var(--font-ui); }
 .shell-bar .brand { flex-shrink: 0; image-rendering: pixelated; }
-.shell-bar .team-pick { font: inherit; font-size: 14px; font-weight: 500; color: var(--quiet-ink); border: 0; background: none; cursor: pointer; }
-.shell-bar .tabs { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px;
-  background: var(--quiet-fog); border-radius: 999px; }
-.shell-bar .tabs button { font: inherit; font-size: 13px; line-height: 16px; border: 0; background: none; cursor: pointer;
-  color: var(--quiet-slate); padding: 5px 14px; border-radius: 999px; }
-.shell-bar .tabs button.on { background: var(--quiet-raised); color: var(--quiet-accent); font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--quiet-shade) 10%, transparent); }
-.window-strip { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 16px; } /* First run has no bar: the window buttons and dragging need a place */
+.shell-bar .team-name { color: var(--color-text); font-weight: 600; }
+.shell-bar .where { margin-left: var(--spacing-1_5); color: var(--color-text-mute); white-space: nowrap; }
+.shell-actions { display: flex; align-items: center; gap: var(--spacing-1_5); }
+.bar-action { min-height: var(--size-hit); padding: var(--spacing-1_5) var(--spacing-2_5); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.bar-action:hover:not(:disabled), .bar-action[aria-expanded="true"] { color: var(--color-text); }
+.bar-action:disabled { color: var(--color-text-mute); cursor: default; }
+.shell-bar :is(.team-switch, .bar-action):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.shell-bar .ui-menu code, .ui-sheet code { font-family: var(--font-code); }
+.shell-bar .ui-menu .needs { color: var(--color-needs-you-text); }
+.shell-bar .ui-menu .ok { color: var(--color-working); }
+.window-strip { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--spacing-4); } /* First run has no bar: the window buttons and dragging need a place */
 .shell-page { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .shell-page[hidden], .shell-bar[hidden] { display: none; }
-/* The top bar's three lanes, from Paper "v2 — Team: needs you": equal sides keep the tabs centred. */
-.shell-bar .shell-left, .shell-bar .shell-right { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; }
-.shell-bar .shell-right { justify-content: flex-end; gap: 14px; }
-.shell-bar .team-pick { field-sizing: content; }
-.shell-bar .where { font-size: 14px; line-height: 18px; color: var(--quiet-mute); white-space: nowrap; }
-.shell-bar .add-agent, .settings-btn { display: flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 500; line-height: 16px;
-  color: var(--quiet-ink); background: none; border: 1px solid var(--quiet-line-strong); border-radius: var(--quiet-radius-control);
-  padding: 6px 12px; cursor: pointer; }
-.settings-btn { background: var(--quiet-surface); }
