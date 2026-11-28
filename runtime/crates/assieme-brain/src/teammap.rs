@@ -139,6 +139,18 @@ fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
         .collect()
 }
 
+/// Agents ("team/role") whose sign-in is being watched, so Sign in pressed twice restarts the agent once.
+static SIGNIN_WATCHED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Ends a watch however its thread ends.
+struct Unwatch(String);
+
+impl Drop for Unwatch {
+    fn drop(&mut self) {
+        SIGNIN_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
 /// A gap shorter than this between two busy stretches is drawn as one.
 const SPAN_GAP_S: i64 = 120;
 
@@ -1204,8 +1216,13 @@ impl Brain {
         };
         let opened = crate::setup::signin(&self.rt, &kind)?;
         let address = opened["address"].as_str().unwrap_or("").to_string();
+        let key = format!("{team_name}/{role}");
+        if !SIGNIN_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+            return Ok(opened); // Sign in pressed again: the watcher already running restarts it, once
+        }
         let (brain, team_name, role) = (self.clone(), team_name.to_string(), role.to_string());
         std::thread::spawn(move || {
+            let _done = Unwatch(key);
             for _ in 0..crate::setup::SIGNIN_WAIT_S / 3 {
                 std::thread::sleep(std::time::Duration::from_secs(3));
                 if crate::setup::signin_outcome(&brain.rt, &kind, &address)["state"] != "waiting" {

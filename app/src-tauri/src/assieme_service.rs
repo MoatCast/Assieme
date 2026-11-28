@@ -283,7 +283,7 @@ pub fn details(layout: &Layout, installing: bool, last_error: Option<&str>) -> s
 
 /// Copy diagnostics: what helps someone else see why the service won't start. Versions, the state and the service
 /// log's last lines; no project files or settings.
-pub fn diagnostics(details: &serde_json::Value, app_version: &str) -> String {
+pub fn diagnostics(details: &serde_json::Value, app_version: &str, home: &Path) -> String {
     let macos = Command::new("sw_vers")
         .arg("-productVersion")
         .output()
@@ -295,7 +295,7 @@ pub fn diagnostics(details: &serde_json::Value, app_version: &str) -> String {
         .flatten()
         .filter_map(|s| s.as_str())
         .collect();
-    format!(
+    let text = format!(
         "Assieme {app_version}\nmacOS {macos} ({})\nService: {}{}\n{}\n\nService log:\n{}\n",
         std::env::consts::ARCH,
         details["state"].as_str().unwrap_or(""),
@@ -304,7 +304,37 @@ pub fn diagnostics(details: &serde_json::Value, app_version: &str) -> String {
             .map_or(String::new(), |r| format!(" ({r})")),
         steps.join("\n"),
         details["log"].as_str().unwrap_or("")
-    )
+    );
+    redact(&text, home)
+}
+
+/// Text that may leave the Mac: the home folder becomes `~`, and each word holding an email address `[email]`.
+fn redact(text: &str, home: &Path) -> String {
+    let home = home.to_string_lossy();
+    let text = if home.len() > 1 {
+        text.replace(home.as_ref(), "~")
+    } else {
+        text.to_string()
+    };
+    let email = |w: &str| {
+        w.split_once('@').is_some_and(|(user, host)| {
+            !user
+                .trim_start_matches(|c: char| !c.is_alphanumeric())
+                .is_empty()
+                && host.contains('.')
+                && host.starts_with(|c: char| c.is_alphanumeric())
+        })
+    };
+    text.split_inclusive(char::is_whitespace)
+        .map(|w| {
+            let word = w.trim_end();
+            if email(word) {
+                format!("[email]{}", &w[word.len()..])
+            } else {
+                w.to_string()
+            }
+        })
+        .collect()
 }
 
 /// The PATH a login shell has. An app opened from Finder only has /usr/bin:/bin:..., which would hide
@@ -815,11 +845,24 @@ mod tests {
         assert_eq!(d["steps"][1], "Core: does not answer");
         assert_eq!(d["log"], "one\ntwo\nthree");
         assert_eq!(details(&l, true, None)["state"], "setting_up");
-        let text = diagnostics(&d, "0.1.0");
+        let text = diagnostics(&d, "0.1.0", &l.home);
         assert!(text.starts_with("Assieme 0.1.0\nmacOS"), "{text}");
         assert!(
             text.contains("Service: failed (the service didn't answer after 30 s)")
                 && text.ends_with("three\n")
+        );
+        std::fs::write(
+            l.state.join("service.log"),
+            format!(
+                "signed in as pat@example.com\nread {}/.zshrc\n",
+                l.home.display()
+            ),
+        )
+        .unwrap();
+        let text = diagnostics(&details(&l, false, None), "0.1.0", &l.home);
+        assert!(
+            text.contains("signed in as [email]\nread ~/.zshrc\n"),
+            "{text}"
         );
     }
 

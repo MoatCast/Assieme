@@ -155,7 +155,8 @@ async fn service_details(app: tauri::AppHandle) -> Result<serde_json::Value, Str
 async fn diagnostics(app: tauri::AppHandle) -> Result<String, String> {
     let version = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        details_of(&app).map(|d| assieme_service::diagnostics(&d, &version))
+        let home = app.path().home_dir().map_err(|e| e.to_string())?;
+        details_of(&app).map(|d| assieme_service::diagnostics(&d, &version, &home))
     })
     .await
     .map_err(|e| e.to_string())?

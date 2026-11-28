@@ -146,33 +146,58 @@ pub fn r#move(
     })
 }
 
-/// Keep the card as it is before the person changes or removes it, for the toast's Undo (the last change only).
-fn remember(team: &str, id: &str) -> Result<(), BrainError> {
-    edit(team, |b| {
-        let c = card(b, id)?.clone();
+/// How long the person's change to a card can be undone: as long as its toast with Undo shows.
+const UNDO_MS: i64 = 30_000;
+
+/// The person's change to a card; once it worked, the card as it was is kept for Undo (the last change only).
+fn undoable<T>(team: &str, id: &str, change: impl FnOnce() -> Result<T, BrainError>) -> Result<T, BrainError> {
+    let before = card(&mut board(team), id)?.clone();
+    let got = change()?;
+    let key = before["id"].as_str().unwrap_or("").to_string();
+    let _ = edit(team, |b| {
         if !b["undo"].is_object() {
             b["undo"] = json!({});
         }
-        let id = c["id"].as_str().unwrap_or("").to_string();
-        b["undo"][id] = c;
+        b["undo"][key] = json!({"card": before, "ms": ms(None)});
         Ok(())
+    }); // the change stands even if its Undo can't be kept
+    Ok(got)
+}
+
+/// An agent wrote the card: the person's last change to it can no longer be taken back.
+fn forget_undo(team: &str, id: &str) {
+    let _ = edit(team, |b| {
+        if let Some(u) = b["undo"].as_object_mut() {
+            u.remove(id.trim().trim_start_matches('#'));
+        }
+        Ok(())
+    });
+}
+
+/// Put the card back as it was before the person's last change to it: (the card now, the card it replaced, if any).
+fn restore(team: &str, id: &str, now: Option<Timestamp>) -> Result<(Value, Option<Value>), BrainError> {
+    edit(team, |b| {
+        let id = id.trim().trim_start_matches('#');
+        let kept = b["undo"].as_object_mut().and_then(|u| u.remove(id));
+        let Some(was) = kept.filter(|k| ms(now) - k["ms"].as_i64().unwrap_or(0) <= UNDO_MS).map(|k| k["card"].clone())
+        else {
+            return Err(BrainError::new("This change can no longer be undone."));
+        };
+        let cards = b["cards"].as_array_mut().ok_or_else(|| BrainError::new("This board is damaged."))?;
+        let replaced = match cards.iter_mut().find(|c| c["id"] == id) {
+            Some(c) => Some(std::mem::replace(c, was.clone())),
+            None => {
+                cards.push(was.clone());
+                None
+            }
+        };
+        Ok((was, replaced))
     })
 }
 
-/// Put the card back as it was before the person's last change to it.
-pub fn undo(team: &str, id: &str) -> Result<Value, BrainError> {
-    edit(team, |b| {
-        let id = id.trim().trim_start_matches('#');
-        let Some(was) = b["undo"].as_object_mut().and_then(|u| u.remove(id)) else {
-            return Err(BrainError::new("This change can't be undone any more."));
-        };
-        let cards = b["cards"].as_array_mut().ok_or_else(|| BrainError::new("This board is damaged."))?;
-        match cards.iter_mut().find(|c| c["id"] == id) {
-            Some(c) => *c = was.clone(),
-            None => cards.push(was.clone()),
-        }
-        Ok(shown(&was))
-    })
+/// Undo the person's last change to a card, within `UNDO_MS`.
+pub fn undo(team: &str, id: &str, now: Option<Timestamp>) -> Result<Value, BrainError> {
+    restore(team, id, now).map(|(was, _)| shown(&was))
 }
 
 /// The person's Edit…: a new title or note; None keeps it.
@@ -180,25 +205,27 @@ pub fn change(team: &str, id: &str, title: Option<&str>, note: Option<&str>) -> 
     if title.is_some_and(|t| clip(t, MAX_TITLE).is_empty()) {
         return Err(BrainError::new("Say what needs doing."));
     }
-    remember(team, id)?;
-    edit(team, |b| {
-        let c = card(b, id)?;
-        if let Some(t) = title {
-            c["title"] = json!(clip(t, MAX_TITLE));
-        }
-        if let Some(n) = note {
-            c["note"] = json!(clip(n, MAX_NOTE));
-        }
-        Ok(shown(c))
+    undoable(team, id, || {
+        edit(team, |b| {
+            let c = card(b, id)?;
+            if let Some(t) = title {
+                c["title"] = json!(clip(t, MAX_TITLE));
+            }
+            if let Some(n) = note {
+                c["note"] = json!(clip(n, MAX_NOTE));
+            }
+            Ok(shown(c))
+        })
     })
 }
 
 pub fn remove(team: &str, id: &str) -> Result<Value, BrainError> {
-    remember(team, id)?;
-    edit(team, |b| {
-        let id = card(b, id)?["id"].clone();
-        b["cards"].as_array_mut().into_iter().for_each(|cards| cards.retain(|c| c["id"] != id));
-        Ok(json!({"ok": true}))
+    undoable(team, id, || {
+        edit(team, |b| {
+            let id = card(b, id)?["id"].clone();
+            b["cards"].as_array_mut().into_iter().for_each(|cards| cards.retain(|c| c["id"] != id));
+            Ok(json!({"ok": true}))
+        })
     })
 }
 
@@ -347,8 +374,7 @@ impl Board {
 
     /// The person moves a card. Moved to Done, its running agent is told to stop working on it.
     pub fn r#move(&self, team: &str, id: &str, status: &str) -> Result<Value, BrainError> {
-        remember(team, id)?;
-        let c = r#move(team, id, status, None, false, None)?;
+        let c = undoable(team, id, || r#move(team, id, status, None, false, None))?;
         let mut out = shown(&c);
         let text =
             format!("The person moved card {} to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
@@ -360,14 +386,31 @@ impl Board {
     /// Give it to…: a running agent is sent the card; None takes it back to nobody.
     pub fn assign(&self, team: &str, id: &str, role: Option<&str>) -> Result<Value, BrainError> {
         let role = role.filter(|r| !r.is_empty());
-        remember(team, id)?;
-        let c = edit(team, |b| {
-            let c = card(b, id)?;
-            c["role"] = json!(role);
-            Ok(c.clone())
+        let c = undoable(team, id, || {
+            edit(team, |b| {
+                let c = card(b, id)?;
+                c["role"] = json!(role);
+                Ok(c.clone())
+            })
         })?;
         let mut out = shown(&c);
         out["told"] = json!(self.tell(team, role, &Self::told_text(&c), "You gave it a task on the board.")?);
+        Ok(out)
+    }
+
+    /// The toast's Undo. A card taken back out of Done: its running agent is told it is open again.
+    pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
+        let (was, replaced) = restore(team, id, None)?;
+        let mut out = shown(&was);
+        let reopened = replaced.is_some_and(|r| r["status"] == "done") && was["status"] != "done";
+        let text = format!(
+            "The person moved card {} back out of Done ({}): {}.",
+            s_of(&was, "id"),
+            s_of(&was, "status"),
+            s_of(&was, "title")
+        );
+        out["told"] =
+            json!(reopened && self.tell(team, was["role"].as_str(), &text, "You took its task back out of Done.")?);
         Ok(out)
     }
 
@@ -427,9 +470,9 @@ impl Board {
             status = "review"; // a fact about the branch beats the agent's word
             detail = format!("{role}'s branch isn't merged yet, so the card is in Review. The person merges it there.");
         }
-        Ok(
-            json!({"task": shown(&r#move(&team, task, status, Some(note), waiting_for_person, None)?), "detail": detail}),
-        )
+        let moved = r#move(&team, task, status, Some(note), waiting_for_person, None)?;
+        forget_undo(&team, task); // the agent's word now: the person's earlier change can't be taken back over it
+        Ok(json!({"task": shown(&moved), "detail": detail}))
     }
 
     pub fn handlers(this: Arc<Board>) -> Handlers {
@@ -442,7 +485,7 @@ impl Board {
             ("board.add", |b, p| b.add(s(p, "team"), s(p, "title"), p["role"].as_str(), s(p, "note"))),
             ("board.assign", |b, p| b.assign(s(p, "team"), s(p, "id"), p["role"].as_str())),
             ("board.edit", |_, p| change(s(p, "team"), s(p, "id"), p["title"].as_str(), p["note"].as_str())),
-            ("board.undo", |_, p| undo(s(p, "team"), s(p, "id"))),
+            ("board.undo", |b, p| b.undo(s(p, "team"), s(p, "id"))),
             ("board.for_project", |_, p| Ok(for_project(s(p, "project"), &crate::newteam::teams_dir()))),
             ("board.move", |b, p| b.r#move(s(p, "team"), s(p, "id"), s(p, "status"))),
             ("board.remove", |_, p| remove(s(p, "team"), s(p, "id"))),

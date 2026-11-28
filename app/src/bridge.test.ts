@@ -183,7 +183,6 @@ test("the setup and settings calls use the brain's method names", async () => {
     [() => bridge.keepAwake(true), "settings.set", { key: "keep_awake", value: true }],
     [() => bridge.scheduleTick(), "schedule.tick", {}],
     [() => bridge.budgetWarnAt("t", 80), "budget.warn_at", { team: "t", percent: 80 }],
-    [() => bridge.boardUndo("t", "4"), "board.undo", { team: "t", id: "4" }],
   ];
   for (const [call, method, params] of calls) {
     await call();

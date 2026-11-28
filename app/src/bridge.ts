@@ -655,7 +655,8 @@ export const agentWork = (team: string, role: string) => brain<AgentWork>("agent
 // B2 Teams and messages
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => slow<{ team: string }>("team.start_again", { team, task }, 120);
-export type RecentTeam = { name: string; project: string; task: string; stopped_at: string; minutes: number; tasks_done: number };
+/** `task` is null when the team has no goal in its brief. */
+export type RecentTeam = { name: string; project: string; task: string | null; stopped_at: string; minutes: number; tasks_done: number };
 export const recentTeams = () => brain<{ teams: RecentTeam[] }>("teams.recent");
 /** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
 export type MachineTeams = {
@@ -698,8 +699,8 @@ export const boardEdit = (team: string, id: string, change: { title?: string; no
 /** New task with notes. */
 export const boardAddWithNote = (team: string, title: string, role: string | null, note: string) =>
   slow<{ card: BoardCard; told: boolean }>("board.add", { team, title, role, note }, 40);
-/** Undo the card's last remove or move (the toast's Undo). */
-export const boardUndo = (team: string, id: string) => brain<BoardCard>("board.undo", { team, id });
+/** Undo the person's last change to a card, within 30 s (the toast's Undo); a card taken out of Done is told. */
+export const boardUndo = (team: string, id: string) => slow<BoardCard & { told: boolean }>("board.undo", { team, id }, 40);
 /** Move, and when moved to Done by the person, tell its agent; `told` says whether it was told. */
 export const boardMoveTell = (team: string, id: string, status: BoardStatus) => slow<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
 /** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside, absent
