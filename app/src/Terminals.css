@@ -1,55 +1,37 @@
-/* All terminals, from Paper "Main window: all terminals" (a tile selects its agent). */
-.terminals { display: flex; flex-direction: column; gap: 12px; padding: 12px; box-sizing: border-box; min-height: 0; flex: 1; }
-.terminals.empty { align-items: center; justify-content: center; color: var(--quiet-slate); font-size: 14px; }
-.terminals button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; padding: 0; }
-.terminals button:disabled { opacity: 0.5; cursor: default; }
-.terminals .primary { background: var(--quiet-ink); color: var(--quiet-on-ink); border-radius: 999px; padding: 5px 12px;
-  font-size: 13px; line-height: 16px; font-weight: 500; }
-.terminals .secondary { border: 1px solid var(--quiet-line-strong); border-radius: 999px; padding: 4px 11px; font-size: 13px;
-  line-height: 16px; background: var(--quiet-surface); }
-.terminals .quiet { color: var(--quiet-slate); font-size: 13px; padding: 5px 6px; }
-.terminals .link { color: var(--quiet-ink); font-size: 13px; font-weight: 500; }
-.terminals .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--quiet-line-strong); flex-shrink: 0; display: inline-block; }
-.terminals .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(300px, 1fr); gap: 12px; flex: 1; min-height: 0; }
-@media (min-width: 1200px) { .terminals .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.terminals .pane { display: flex; flex-direction: column; min-height: 0; background: var(--quiet-surface);
-  border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-card); overflow: hidden; }
-.terminals .pane.needs { border: 1.5px solid var(--quiet-needs-you); }
-.terminals .pane-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--quiet-line);
-  cursor: pointer; font-size: 12px; line-height: 16px; }
-.terminals .pane-name { font: 600 13px/16px var(--quiet-font-mono); color: var(--quiet-ink); }
-.terminals .pane-cli { color: var(--quiet-mute); }
-.terminals .pane-state { margin-left: auto; color: var(--quiet-slate); }
-.terminals .state-asking .dot, .terminals .state-stuck .dot { background: var(--quiet-needs-you); box-shadow: 0 0 0 3px color-mix(in srgb, var(--quiet-needs-you) 15%, transparent); }
-.terminals .pane.needs .pane-head { background: var(--quiet-needs-you-tint); border-bottom-color: var(--quiet-needs-you-line); }
-.terminals .state-asking .pane-state, .terminals .state-stuck .pane-state { color: var(--quiet-needs-you-text); }
-.terminals .state-working .dot { background: var(--quiet-working); }
-.terminals .state-waiting .dot { background: var(--quiet-waste); }
-.terminals .pane-screen { flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--quiet-term); }
+/* All terminals, from Paper "Main window: all terminals": tiles edge to edge, thin borders between them. */
+.terminals { display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; min-width: 0; flex: 1; }
+.terminals.empty { align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-3_5); color: var(--color-text-soft);
+  font-size: var(--text-md); }
+.terminals .mono { font-family: var(--font-code); }
+/* shortcut: more than six agents keep the grid scrolling (no design for it); rows hold a 240 px minimum. */
+.terminals .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
+  background: var(--color-border); flex: 1; min-height: 0; overflow-y: auto; }
+.terminals .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
+.terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
+.terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5); cursor: pointer;
+  font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs, 16px); }
+.terminals button { font: inherit; }
+.terminals .pane-name { padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/16px var(--font-code); color: var(--color-text); }
+.terminals .pane-head .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-needs-you); }
+.terminals .pane-state { flex: 1; min-width: 0; margin-left: var(--spacing-1_5); color: var(--color-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminals .pane-time { color: var(--color-text-mute); white-space: nowrap; }
+.terminals .pane.needs .pane-state, .terminals .pane.needs .pane-time { color: var(--color-needs-you-text); }
+.terminals .pane.assieme .pane-time { color: var(--color-assieme); }
+.terminals .pane-screen { flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
 .terminals .pane-screen .terminal { flex: 1; min-width: 0; gap: 0; }
-.terminals .pane-screen .terminal-bar { padding: 4px 12px; background: var(--quiet-surface); border-bottom: 1px solid var(--quiet-line); }
+.terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3_5); min-height: 20px; }
 .terminals .pane-screen .terminal-screen { border-radius: 0; }
-.terminals .pane-screen .terminal-bar { min-height: 20px; }
-.terminals .pane-screen .terminal-bar button { border: 1px solid var(--quiet-line-strong); border-radius: 999px; padding: 2px 9px;
-  font-size: 12px; line-height: 16px; background: var(--quiet-surface); color: var(--quiet-ink); }
-.terminals .fix { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--quiet-line); font-size: 13px; }
-.terminals .pane.needs .fix { background: var(--quiet-needs-you-tint); border-top-color: var(--quiet-needs-you-line); }
-.terminals .fix-reason { flex: 1; min-width: 0; color: var(--quiet-slate); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.terminals .pane.needs .fix-reason { color: var(--quiet-needs-you-text); }
-.terminals .offline { align-self: flex-start; color: var(--quiet-waste-text); font-size: 13px; }
-.terminals .waiting { display: flex; flex-direction: column; gap: 12px; width: 420px; max-width: 100%; box-sizing: border-box; margin-top: 16px; padding: 18px;
-  background: var(--quiet-surface); border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-sheet); box-shadow: var(--quiet-sheet-shadow); }
-.terminals .waiting h2 { margin: 0; font-size: 13px; font-weight: 600; line-height: 16px; color: var(--quiet-ink); }
-.terminals .waiting-row { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; }
-.terminals .waiting-role { font-family: var(--quiet-font-mono); color: var(--quiet-ink); }
-.terminals .waiting-where { flex: 1; min-width: 0; color: var(--quiet-mute); }
-.terminals .waiting .secondary { font-size: 12px; font-weight: 500; color: var(--quiet-ink); flex-shrink: 0; }
-
-.terminals .pane .btn-outline { padding: 3px 10px; border: 1px solid var(--quiet-outline); border-radius: 999px; background: var(--quiet-surface);
-  color: var(--quiet-ink); font-size: 12px; font-weight: 500; line-height: 16px; }
-.terminals .pane .btn-ghost { padding: 4px 6px; color: var(--quiet-ink); font-size: 12px; font-weight: 500; line-height: 16px; }
-.terminals .pane.assieme { border: 1.5px solid var(--quiet-assieme-line); }
-.terminals .pane.assieme .pane-head { background: var(--quiet-assieme-tint); }
-.terminals .pane.assieme .pane-state { color: var(--quiet-accent); }
-.terminals .pane .assieme-foot { background: var(--quiet-assieme-tint); border-top-color: var(--quiet-assieme-track); }
-.terminals .pane .assieme-foot .fix-reason { color: var(--quiet-accent); font-size: 12px; }
+.terminals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-3);
+  font-family: var(--font-ui); font-size: var(--text-xs); line-height: 18px; color: var(--color-text-soft); }
+.terminals .foot-text { flex: 1; min-width: 0; }
+.terminals .foot-text.bad { color: var(--color-needs-you-text); }
+.terminals .assieme-foot { color: var(--color-assieme); gap: var(--spacing-1_5); }
+.terminals .assieme-foot .checking { display: inline-flex; align-items: center; gap: var(--spacing-1); font-weight: 600; }
+.terminals .assieme-foot .ui-text-action { font-size: var(--text-xs); padding: 0; min-height: 0; }
+.terminals .offline { align-self: flex-start; color: var(--color-needs-you-text); font-size: var(--text-sm); padding: var(--spacing-2) var(--spacing-3_5); }
+.terminals .waiting { display: flex; flex-direction: column; gap: var(--spacing-3); width: 420px; max-width: 100%; box-sizing: border-box;
+  padding: var(--spacing-4_5); background: var(--color-raised); border-radius: var(--radius-panel); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.terminals .waiting h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: 16px; color: var(--color-text); }
+.terminals .waiting-row { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--text-xs); line-height: 16px; }
+.terminals .waiting-role { font-family: var(--font-code); color: var(--color-text); }
+.terminals .waiting-where { flex: 1; min-width: 0; color: var(--color-text-mute); }

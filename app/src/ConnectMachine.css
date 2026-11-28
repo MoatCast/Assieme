@@ -1,0 +1,43 @@
+/* Connect a machine: Paper "Main window: connect a machine (sheet)". The sheet is the shared one, 560 wide with the frame's padding. */
+.ui-sheet.cm-sheet { width: 560px; padding: var(--spacing-5_5) var(--spacing-7) var(--spacing-5); }
+.cm-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.cm-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-prose) var(--font-ui); }
+.cm-ways { display: flex; flex-direction: column; border-block: 1px solid var(--color-border); }
+.cm-group { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) 0; border: 0; background: none; text-align: left; cursor: pointer;
+  color: var(--color-text); font: inherit; }
+.cm-group:disabled { cursor: default; }
+.cm-group > span:first-child { flex: 1; display: flex; flex-direction: column; }
+.cm-group b { font: 600 var(--text-sm)/var(--leading-code) var(--font-ui); }
+.cm-group small, .cm-count { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.cm-group + .cm-group, .cm-hosts + .cm-group, .cm-hand { border-top: 1px solid var(--color-border); }
+.cm-hosts { display: flex; flex-direction: column; margin-inline: calc(-1 * var(--spacing-3)); padding-bottom: var(--spacing-2); }
+.cm-host { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row);
+  background: none; text-align: left; cursor: pointer; color: var(--color-text); font: inherit; }
+.cm-host.on { background: var(--color-raised); }
+.cm-host.off { cursor: default; }
+.cm-host code { flex-shrink: 0; width: 110px; font: var(--text-sm)/var(--leading-sm) var(--font-code); color: var(--color-text); }
+.cm-host.off code { color: var(--color-text-mute); }
+.cm-host span { flex: 1; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: var(--radius-key-sm); box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
+.cm-radio.hidden { visibility: hidden; }
+.on > .cm-radio { box-shadow: var(--color-text) 0 0 0 4px inset; }
+.cm-host:focus-visible, .cm-group:focus-visible, .cm-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.cm-hand { display: flex; flex-direction: column; gap: var(--spacing-2_5); padding: var(--spacing-3) 0 var(--spacing-3_5); }
+.cm-hand b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-code) var(--font-ui); }
+.cm-fields { display: flex; gap: var(--spacing-2_5); }
+.cm-input { flex: 1; min-width: 0; box-sizing: border-box; padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row);
+  background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.cm-input::placeholder { color: var(--color-text-mute); }
+.cm-input.port { flex: none; width: 56px; font-family: var(--font-code); }
+.cm-keys { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.cm-foot { display: flex; align-items: center; gap: var(--spacing-4); }
+.cm-note { flex: 1; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.cm-checks { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-block: var(--spacing-3); border-block: 1px solid var(--color-border); }
+.cm-checks code, .cm-line code { font-family: var(--font-code); }
+.cm-line { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.cm-line.ok { color: var(--color-working); }
+.cm-line.bad { color: var(--color-needs-you-text); }
+.cm-line .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; }
+.cm-line.ok .ui-text-action { color: var(--color-text); }
+.cm-detail { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-body) var(--font-code); }
+.cm-row-actions { display: flex; align-items: center; gap: var(--spacing-3_5); padding-top: var(--spacing-1_5); }

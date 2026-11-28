@@ -1,16 +1,20 @@
-/* Paper "Main window", "What Assieme did" (Team overview). */
-.assieme-mark { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 5px; background: #2747d9; color: #ffffff; font-size: 10px; font-weight: 800; line-height: 10px; font-family: var(--quiet-font-ui); }
-.fix-row { display: flex; align-items: center; gap: 10px; }
-.fix-row .fix-at { width: 38px; flex-shrink: 0; color: var(--quiet-mute); font-size: 13px; line-height: 18px; }
-.fix-row .fix-text { flex: 1; min-width: 0; color: var(--quiet-ink); font-size: 14px; line-height: 20px; }
-.fix-row .fix-text code { font-family: var(--quiet-font-mono); font-weight: 550; font-size: inherit; }
-.fix-row.compact { align-items: flex-start; gap: 8px; }
-.fix-row.compact .fix-at { width: 36px; }
-.fix-row.compact .assieme-mark { margin-top: 1px; }
-.fix-row.compact .fix-lines { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1; min-width: 0; }
-.fix-row.compact .fix-text { font-size: 13px; line-height: 18px; }
-.fix-row.compact .outcome-tag { padding: 1px 7px; font-size: 11px; }
-.outcome-tag { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 16px; white-space: nowrap; }
-.outcome-tag.checking { background: var(--quiet-assieme-tint); color: var(--quiet-accent); }
-.outcome-tag.fixed { background: var(--quiet-fixed-tint); color: var(--quiet-working-text); }
-.outcome-tag.still_stuck { background: var(--quiet-needs-you-tint); color: var(--quiet-needs-you-text); }
+/* Paper "Main window": "What Assieme did" (Team overview) and beside the terminal (the agent's panel). */
+.fix-row { display: flex; align-items: flex-start; gap: var(--spacing-3); font-family: var(--font-ui); }
+.fix-row .fix-at { width: 36px; flex-shrink: 0; color: var(--color-text-mute); font-size: var(--text-sm); line-height: 18px; }
+.fix-row .ui-badge { margin-top: var(--spacing-0_5); }
+.fix-row .fix-lines { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); flex: 1; min-width: 0; }
+.fix-row .fix-text { color: var(--color-text); font-size: var(--text-md); line-height: 18px; }
+.fix-row .fix-text code { font-family: var(--font-code); font-size: var(--text-sm); }
+.fix-row .fix-after { display: flex; align-items: center; gap: var(--spacing-2_5); }
+.fix-row.compact { gap: var(--spacing-2); }
+.fix-row.compact .fix-at { width: 40px; }
+.fix-row.compact .fix-lines { gap: var(--spacing-1_5); }
+.fix-row.compact .fix-text { font-size: var(--text-sm); }
+.outcome-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); flex-shrink: 0; font-size: var(--text-xs); font-weight: 600; line-height: 16px;
+  white-space: nowrap; }
+.outcome-tag .ui-spinner { width: 12px; height: 12px; }
+.outcome-tag.checking { color: var(--color-assieme); }
+.outcome-tag.fixed { color: var(--color-working); }
+.outcome-tag.stopped { color: var(--color-text-mute); }
+.outcome-tag.still_stuck { color: var(--color-needs-you-text); }
+.fix-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 16px; }

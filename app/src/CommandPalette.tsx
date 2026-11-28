@@ -1,5 +1,5 @@
-// The ⌘K palette (Paper "v3 — Main window: command palette, plan limits", node "Command palette"): agents and actions,
-// filtered by what is typed, moved through with ↑↓, opened with Return, closed with Escape.
+// The ⌘K palette (Paper "Main window: command palette, plan limits"): answers, agents and actions, filtered by what is
+// typed, moved through with ↑↓, opened with Return, closed with Escape.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Row } from "./listModel";
 import "./CommandPalette.css";
@@ -7,8 +7,10 @@ import "./CommandPalette.css";
 export type PaletteAgent = { row: Row; key: string | null };
 export type PaletteAction = { label: string; key?: string; run(): void };
 
-export default function CommandPalette({ agents, actions, onAgent, onClose }: {
+export default function CommandPalette({ agents, actions, answers = [], onAgent, onClose }: {
   agents: PaletteAgent[];
+  /** Open questions, e.g. "planner: 1 Behind a flag"; running one sends that answer. */
+  answers?: PaletteAction[];
   actions: PaletteAction[];
   onAgent: (role: string) => void;
   onClose: () => void;
@@ -29,9 +31,9 @@ export default function CommandPalette({ agents, actions, onAgent, onClose }: {
   const found = useMemo(() => {
     const has = (...s: string[]) => !q || s.some((x) => x.toLowerCase().includes(q));
     const a = agents.filter((x) => has(x.row.role, x.row.line)).sort((x, y) => x.row.role.localeCompare(y.row.role));
-    return { agents: a, actions: actions.filter((x) => has(x.label)) };
-  }, [agents, actions, q]);
-  const all: (() => void)[] = [...found.agents.map((x) => () => onAgent(x.row.role)), ...found.actions.map((x) => x.run)];
+    return { answers: answers.filter((x) => has(x.label)), agents: a, actions: actions.filter((x) => has(x.label)) };
+  }, [agents, actions, answers, q]);
+  const all: (() => void)[] = [...found.answers.map((x) => x.run), ...found.agents.map((x) => () => onAgent(x.row.role)), ...found.actions.map((x) => x.run)];
   const active = Math.min(at, Math.max(0, all.length - 1));
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -54,38 +56,42 @@ export default function CommandPalette({ agents, actions, onAgent, onClose }: {
     onMouseMove: () => setAt(i), onClick: () => { onClose(); all[i](); },
   });
 
+  const nA = found.answers.length;
   return (
     <div className="palette-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={onKey}>
         <div className="palette-search">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="7" cy="7" r="5" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.6" />
-            <path d="M11 11l3.5 3.5" stroke="var(--quiet-slate)" strokeWidth="1.6" strokeLinecap="round" />
+            <circle cx="7" cy="7" r="5" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.6" />
+            <path d="M11 11l3.5 3.5" stroke="var(--color-text-soft)" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
           <input ref={input} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
             aria-activedescendant={all.length ? `${id}-${active}` : undefined} aria-label="Search agents and actions"
-            value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} spellCheck={false} />
-          <span className="palette-esc">esc</span>
+            placeholder="Search agents and actions" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} spellCheck={false} />
+          <span className="palette-esc">Esc</span>
         </div>
-        <div className="palette-results" role="listbox" id={`${id}-list`} aria-label="Agents and actions">
+        <div className="palette-results" role="listbox" id={`${id}-list`} aria-label="Answers, agents and actions">
+          {nA > 0 && <div className="palette-label" role="presentation">Answers</div>}
+          {found.answers.map((x, i) => (
+            <div key={x.label} {...option(i)}><span className="palette-action">{x.label}</span></div>
+          ))}
           {found.agents.length > 0 && <div className="palette-label" role="presentation">Agents</div>}
           {found.agents.map((x, i) => (
-            <div key={x.row.role} {...option(i)}>
-              <i className={`list-dot ${x.row.dot}`} />
+            <div key={x.row.role} {...option(nA + i)}>
               <span className="palette-name">{x.row.role}</span>
-              <span className="palette-line">{x.row.line}</span>
-              <span className="palette-key">{x.key}</span>
+              <span className={x.row.tone === "assieme" ? "palette-line assieme" : "palette-line"}>{x.row.line}</span>
+              {x.key && <span className="palette-hint">{x.key}</span>}
             </div>
           ))}
-          {found.actions.length > 0 && <div className="palette-label actions" role="presentation">Actions</div>}
+          {found.actions.length > 0 && <div className="palette-label" role="presentation">Actions</div>}
           {found.actions.map((x, j) => (
-            <div key={x.label} {...option(found.agents.length + j)}>
+            <div key={x.label} {...option(nA + found.agents.length + j)}>
               <span className="palette-action">{x.label}</span>
               {x.key && <span className="palette-hint">{x.key}</span>}
             </div>
           ))}
         </div>
-        <div className="palette-foot">↑↓ to move · Return to open · ⌘K anywhere</div>
+        <div className="palette-foot"><span>↑↓ Move</span><span>Return Open</span><span>Esc Close</span></div>
       </div>
     </div>
   );

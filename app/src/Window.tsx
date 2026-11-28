@@ -1,21 +1,25 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MergeResult, Pane, Starting, TeamMap } from "./bridge";
+import { heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type Starting, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import AgentPanel from "./AgentPanel";
 import Board from "./Board";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
+import Stage from "./Stage";
+import { Key, TextAction } from "./ui";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
 import Unreachable, { awayTitle } from "./Unreachable";
 import Review from "./Review";
+import { heldFor } from "./FixRow";
 import { failedStart, isGroup, listModel, ran, today, type ListModel, type Row } from "./listModel";
 import TeamOverview from "./TeamOverview";
 import Terminals from "./Terminals";
 import { useShortcuts } from "./useShortcuts";
 import { useTeamMap } from "./useTeamMap";
 import "./Window.css";
+import "./WindowPanels.css";
 
 export type OpenLink = { team: string; role: string | null; view: "review" | null; nonce: number };
 
@@ -78,7 +82,7 @@ const localDay = (t: Date) =>
   `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded,
-  onOpenFixes = () => {}, onBringOver = () => {}, onSettings = () => {}, onAddAgent }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent }: {
   team: string | null;
   starting: Starting[];
   /** A link from outside (menu bar, notification): select that agent, or open its review. */
@@ -92,7 +96,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   /** A merge from the panel's review: the app-wide notice with Undo. */
   onMerged: (m: MergeResult) => void;
   onDiscarded: (text: string) => void;
-  /** The empty panel's "Bring your team over". */
+  /** Kept for Shell; Paper's no-team screen has no "Bring your team over". */
   onBringOver?: () => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
@@ -111,6 +115,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [reviewing, setReviewing] = useState<{ team: string; role: string; ahead: number } | null>(null);
   const [merged, setMerged] = useState<{ role: string; text: string } | null>(null);
   const [palette, setPalette] = useState(false);
+  // An answer sent from the palette: the agent's panel shows "Sent …" with Undo, as for a key on its card.
+  const [answered, setAnswered] = useState<{ role: string; label: string; held: HeldAnswer | null; nonce: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const last = useRef<{ map: TeamMap; model: ListModel } | null>(null);
@@ -198,7 +204,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     return () => window.removeEventListener("keydown", onKey, true);
   }, [team]);
 
-  // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘N, ⌘, and ⌘K for the palette.
+  // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘⌥1–4 the views, ⌘⌥R review, ⌘⇧M send held
+  // messages, ⌘N, ⌘, and ⌘K for the palette.
   const listed = model ? rows(model) : [];
   const goAgent = (role: string) => {
     select({ kind: "agent", role });
@@ -210,23 +217,53 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     const i = needs.findIndex((r) => sel?.kind === "agent" && r.role === sel.role);
     goAgent(needs[(i + 1) % needs.length].role);
   };
+  const goView = (view: View) => { select({ kind: "view", view }); setToList((n) => n + 1); };
+  const selectedRole = sel?.kind === "agent" ? sel.role : null;
+  const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
+  const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
+  const sendHeld = () => {
+    if (!team || !selectedRole) return;
+    heldSendNow(team, selectedRole).then((r) => setSaid(r.sent === 1 ? "1 held message sent" : `${r.sent} held messages sent`),
+      (e) => setSaid(e instanceof Error ? e.message : String(e)));
+  };
   useShortcuts({
     palette: () => setPalette(true),
     agent: (i) => { if (listed[i]) goAgent(listed[i].role); },
     needsYou: nextNeeds,
     newTeam: onNewTeam,
     settings: onSettings,
+    view: team ? (i) => goView(VIEWS[i].view) : undefined,
+    review: toReview ? reviewNow : undefined,
+    sendHeld: team && selectedRole ? sendHeld : undefined,
   }, !palette);
+  // shortcut: Stop team… reaches Shell's ⌘. handler as a key press, until Shell passes Window a callback for it.
+  const stopTeam = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }));
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
     ...(team && onAddAgent && !map?.stopped ? [{ label: "Add a builder to this team", run: onAddAgent }] : []),
     { label: "New team", key: "⌘N", run: onNewTeam },
-    ...(team ? VIEWS.map((v) => ({ label: v.label, run: () => select({ kind: "view", view: v.view }) })) : []),
+    ...(toReview ? [{ label: "Review changes", key: "⌘⌥R", run: reviewNow }] : []),
+    ...(team && selectedRole ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
+    ...(team && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: stopTeam }] : []),
+    ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
   ];
+  // Answers: each open question's options, "planner: 1 Behind a flag".
+  const answers: PaletteAction[] = (map?.panes ?? []).filter((p) => p.state === "asking" && p.fix).flatMap((p) =>
+    p.fix!.buttons.filter((b) => b.kind === "answer" || b.kind === "menu").map((b, i) => ({
+      label: `${p.role}: ${i + 1} ${b.label}`,
+      run: () => {
+        goAgent(p.role);
+        void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
+          if (r.ok) setAnswered({ role: p.role, label: b.label, held: r.held ?? null, nonce: Date.now() });
+          else setSaid(r.detail);
+          refresh();
+        }, (e) => setSaid(e instanceof Error ? e.message : String(e)));
+      },
+    })));
   useEffect(() => { if (paletteKey) setPalette(true); }, [paletteKey]);
   const paletteShown = palette && (
-    <CommandPalette agents={listed.map((row, i) => ({ row, key: i < 9 ? `⌘${i + 1}` : null }))} actions={actions}
+    <CommandPalette agents={listed.map((row, i) => ({ row, key: i < 9 ? `⌘${i + 1}` : null }))} actions={actions} answers={answers}
       onAgent={goAgent} onClose={() => setPalette(false)} />
   );
 
@@ -283,31 +320,33 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   );
 
   if (!team) {
-    const empty: ListModel = { verdict: "No team is running", counts: "Your agents show here once a team starts.", assieme: null,
-      needs: [], working: [], done: [], stale: false };
+    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, needs: [], working: [], done: [], stale: false };
     return (
       <div className="window">
-        <div className="window-list"><AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} /></div>
+        <div className="window-list">
+          <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={<RecentTeams />} />
+        </div>
         <div className="window-panel">
           {reviewPanel || (
-            <div className="panel-empty">
-              <h2>Start a team of agents</h2>
-              <p>Pick a folder and describe the work. Assieme starts the agents, each in its own terminal and branch, and fixes problems on its own while they work.</p>
-              <div className="panel-empty-buttons">
-                <button type="button" className="btn-primary" onClick={onNewTeam}>New team</button>
-                <button type="button" className="btn-secondary" onClick={onBringOver}>Bring your team over</button>
+            <div className="panel-start">
+              <Stage nodes={[]} />
+              <div className="panel-start-body">
+                <h2>Start a team</h2>
+                <p>Pick a folder and describe the work. Assieme starts the agents, each in its own terminal and its own copy of the project, and fixes
+                  problems on its own while they work.</p>
+                <div><Key kind="primary" onClick={onNewTeam}>New team</Key></div>
+                {waiting.length > 0 && (
+                  <section className="panel-start-review" aria-label="Ready to review from stopped teams">
+                    <h3>Ready to review from stopped teams</h3>
+                    {waiting.map((w) => (
+                      <div className="panel-start-row" key={`${w.team}/${w.role}`}>
+                        <span className="grow"><code>{w.role}</code><small>{`${w.team}, ${w.ahead === 1 ? "1 change" : `${w.ahead} changes`}`}</small></span>
+                        <TextAction onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
+                      </div>
+                    ))}
+                  </section>
+                )}
               </div>
-              {waiting.length > 0 && (
-                <div className="panel-empty-review">
-                  <h3>Ready to review from earlier teams</h3>
-                  {waiting.map((w) => (
-                    <div className="panel-empty-row" key={`${w.team}/${w.role}`}>
-                      <span className="grow"><code>{w.role}</code><small>{`${w.team} · ${w.ahead === 1 ? "1 commit" : `${w.ahead} commits`}`}</small></span>
-                      <button type="button" className="btn-secondary" onClick={() => onReview(w.team, w.role)}>Review changes</button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -318,18 +357,22 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   if (!map || !model) return <div className="window"><div className="window-panel">{offline && <Offline team />}</div></div>;
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
   const fixed = map.fixes_today?.fixed ?? 0;
+  const watchOnly = map.found && !map.run_by_assieme;
+  const startingNow = model.starting;
   const views: Record<View, string> = {
-    overview: fixed ? `${fixed} fixed today` : "",
-    terminals: live ? `${live} running` : "",
-    board: map.open_tasks ? `${map.open_tasks} open task${map.open_tasks === 1 ? "" : "s"}` : "",
+    overview: startingNow ? "Starting" : watchOnly ? "Watching only" : fixed ? `${fixed} fixed today` : "No problems yet",
+    terminals: startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
+    board: map.open_tasks ? `${map.open_tasks} open task${map.open_tasks === 1 ? "" : "s"}` : "No tasks yet",
     activity: lastActivity(map.last_at, map.last_day),
   };
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
+  const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
 
   return (
     <div className="window">
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList model={model} selected={sel} views={views} onSelect={select}><PlanBars limits={map.limits ?? {}} /></AgentList>}
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}>
+          <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
       </div>
       <div ref={panel} className="window-panel">
         {offline && <div className="panel-offline"><Offline team /></div>}
@@ -338,12 +381,12 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
         {!reviewing && merged && (selectedPane?.role === merged.role || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
         {!reviewing && selectedPane && (
-          <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} full={full} onFullSize={setFull}
-            fixes={map.done.filter((r) => r.agent === selectedPane.role && r.day === today())}
+          <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} full={full} onFullSize={setFull} watchOnly={watchOnly}
+            fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === today())}
             waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
             failed={failedStart(starting, team, selectedPane.role, map.panes)}
             review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
-            onChanged={refresh} onReview={onReview} />
+            onChanged={refresh} onReview={onReview} answered={answered} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && map.stopped && (
           <div className="panel-empty">
@@ -351,12 +394,14 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
               `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].join(" · ")}</p>}
             <div className="panel-empty-buttons">
-              <button type="button" className="btn-secondary" onClick={() => select({ kind: "view", view: "activity" })}>Open Activity</button>
+              <Key kind="primary" onClick={() => void teamStartAgain(team).then(refresh, (e) => setSaid(e instanceof Error ? e.message : String(e)))}>Start again</Key>
+              <Key onClick={() => select({ kind: "view", view: "activity" })}>Open Activity</Key>
             </div>
           </div>
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && !map.stopped && (
-          <TeamOverview team={team} map={map} waiting={waiting} onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
+          <TeamOverview team={team} map={map} waiting={waiting} starting={startingNow} selected={null}
+            onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
             onSelectAgent={(role) => select({ kind: "agent", role })} onSeeAll={() => select({ kind: "view", view: "activity" })} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "terminals" && (
@@ -371,6 +416,41 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       </div>
       <div role="status" aria-live="polite" className="sr-only">{said}</div>
       {paletteShown}
+    </div>
+  );
+}
+
+/** Recent teams when none runs (Paper "no team running"): each with Start again. */
+function RecentTeams() {
+  const [teams, setTeams] = useState<RecentTeam[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => {
+    recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(e instanceof Error ? e.message : String(e)); });
+  }, []);
+  const again = async (name: string) => {
+    setBusy(name);
+    setError("");
+    try {
+      await teamStartAgain(name);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (!teams?.length && !error) return null;
+  return (
+    <div className="list-recent">
+      {teams && teams.length > 0 && <div className="list-label">Recent teams</div>}
+      {teams?.map((t) => (
+        <div className="recent-team" key={t.name}>
+          <div className="recent-team-head"><code>{t.name}</code>
+            <TextAction disabled={busy === t.name} onClick={() => void again(t.name)}>{busy === t.name ? "Starting…" : "Start again ›"}</TextAction></div>
+          <p>Stopped at {t.stopped_at} with {t.tasks_done === 1 ? "1 task" : `${t.tasks_done} tasks`} done.</p>
+        </div>
+      ))}
+      {error && <p className="recent-error" role="alert">{error}</p>}
     </div>
   );
 }

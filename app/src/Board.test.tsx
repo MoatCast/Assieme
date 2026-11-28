@@ -59,7 +59,7 @@ test("a doing card shows its agent, and its fix when the agent needs you", async
   await flush();
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "f1", button: "b1" });
   expect(b.boardGet).toHaveBeenCalledTimes(2); // it reads again after the press
-  fireEvent.click(within(stuck).getByRole("button", { name: "Open terminal" }));
+  fireEvent.click(within(stuck).getByRole("button", { name: "Write a reply" }));
   expect(term).toHaveBeenCalledWith("builder-3");
 });
 

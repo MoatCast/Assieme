@@ -1,94 +1,55 @@
-// The map of who wakes whom (moved from the Team tab's tests; it now lives in Team overview).
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { MapNode, Pane } from "./bridge";
+import type { ActivityRow, Span, TeamMap } from "./bridge";
 
-const b = vi.hoisted(() => ({ teamBand: vi.fn() }));
+const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: () => false }));
 vi.mock("./bridge", () => b);
 
-import { AgentsMap, GroupsMap, layout } from "./TeamMap";
+import TodayTimeline, { legendItems, marksFor, place } from "./TeamMap";
 
-const node = (role: string, state: Pane["state"] = "working", parent: string | null = null, since_s = 120): MapNode =>
-  ({ role, state, since_s, agent: "claude", parent, group: null });
-const map = (props: Partial<Parameters<typeof AgentsMap>[0]>) =>
-  render(<AgentsMap nodes={[node("a"), node("b")]} edges={[]} waits={[]} onPick={vi.fn()} {...props} />);
+const t = (h: number, m = 0) => new Date(2026, 10, 28, h, m).getTime();
+const iso = (h: number, m = 0) => new Date(t(h, m)).toISOString();
+const row = (agent: string, outcome: ActivityRow["outcome"], h: number): ActivityRow =>
+  ({ agent, outcome, outcome_at: iso(h), at: iso(h) } as ActivityRow);
 
-beforeEach(() => { vi.resetAllMocks(); b.teamBand.mockResolvedValue({}); });
+beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
-test("layout places every box without overlap, with real dagre", () => {
-  const boxes = ["a", "b", "c", "d"].map((id) => ({ id, width: 150, height: 54 }));
-  const p = layout(boxes, [{ from: "a", to: "b" }, { from: "a", to: "c" }, { from: "c", to: "d" }]);
-  const placed = Object.values(p.boxes);
-  for (let i = 0; i < placed.length; i++)
-    for (let j = i + 1; j < placed.length; j++) {
-      const [x, y] = [placed[i], placed[j]];
-      expect(x.x + x.width <= y.x || y.x + y.width <= x.x || x.y + x.height <= y.y || y.y + y.height <= x.y).toBe(true);
-    }
-  expect(p.lines["a>b"].points.length).toBeGreaterThan(1);
+test("place maps spans onto the axis, runs open spans to now and clamps", () => {
+  expect(place(t(11), t(12), t(10), t(14))).toEqual({ left: 25, width: 25 });
+  expect(place(t(13), null, t(10), t(14))).toEqual({ left: 75, width: 25 });
+  expect(place(t(9), t(11), t(10), t(14))).toEqual({ left: 0, width: 25 });
+  expect(place(t(10), t(10), t(10), t(10)).width).toBe(0);
 });
 
-test("a wake-up cycle still lays out", () => {
-  const p = layout([{ id: "a", width: 150, height: 54 }, { id: "b", width: 150, height: 54 }], [{ from: "a", to: "b" }, { from: "b", to: "a" }]);
-  expect(p.lines["a>b"].points.length).toBeGreaterThan(1);
-  expect(p.lines["b>a"].points.length).toBeGreaterThan(1);
+test("marksFor keeps one agent's fixed and checking rows only", () => {
+  const done = [row("a", "fixed", 12), row("a", "still_stuck", 13), row("b", "checking", 13), row("a", "checking", 14)];
+  expect(marksFor(done, "a").map((m) => m.kind)).toEqual(["fixed", "checking"]);
 });
 
-
-test("groups with no wake-ups between them stack in two columns", () => {
-  const box = (id: string) => ({ id, width: 270, height: 70 });
-  const placed = layout(["a", "b", "c", "d"].map(box), [], [{ from: "a", to: "c" }, { from: "b", to: "d" }], "TB", 56);
-  expect(placed.boxes.c.y).toBeGreaterThan(placed.boxes.a.y);
-  expect(placed.width).toBeLessThan(4 * 270);
+test("legend lists only the marks that are on the timeline", () => {
+  const busy: Span = { from: iso(11), to: null, state: "busy" };
+  expect(legendItems([{ spans: [busy], marks: [] }])).toEqual(["Working"]);
+  expect(legendItems([{ spans: [busy, { ...busy, state: "waiting" }], marks: [{ at: 1, kind: "fixed" }, { at: 2, kind: "checking" }] }]))
+    .toEqual(["Working", "Waiting for you", "Fixed by Assieme", "Checking"]);
+  expect(legendItems([{ spans: [], marks: [] }])).toEqual([]);
 });
 
-test("reports-to links shape the layout but aren't drawn", () => {
-  map({ nodes: [node("a"), node("b", "working", "a")] });
-  const [a, c] = [screen.getByTestId("node-a"), screen.getByTestId("node-b")];
-  expect(parseFloat(c.style.top)).toBeGreaterThan(parseFloat(a.style.top));
-  expect(screen.queryByTestId("edge-a-b")).toBeNull();
+const map = { nodes: [{ role: "planner" }, { role: "builder" }], done: [row("builder", "fixed", 12)] } as unknown as TeamMap;
+
+test("renders strips with a text summary, the axis and per-agent lines", async () => {
+  b.teamTimeline.mockResolvedValue({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }, { from: iso(14, 19), to: null, state: "waiting" }] }] });
+  render(<TodayTimeline team="t" map={map} lines={{ planner: "Adding the limit", builder: "Waiting for planner" }} />);
+  expect(await screen.findByRole("img", { name: /^planner: working 11:30 to 12:40; waiting for you since 14:19/ })).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^builder: fixed by Assieme at 12:00/ })).toBeTruthy();
+  expect(screen.getByText("Adding the limit")).toBeTruthy();
+  expect(screen.getByText("Now")).toBeTruthy();
+  expect(screen.getByText("Fixed by Assieme")).toBeTruthy();
 });
 
-test("edges are labelled; dashed waits and the amber callout show", () => {
-  map({
-    edges: [{ from: "a", to: "b", wakes: 6, empty: 0, noisy: null }, { from: "b", to: "a", wakes: 41, empty: 30, noisy: { per_hour: 41 } }],
-    waits: [{ from: "a", to: "b" }],
-  });
-  expect(screen.getByTestId("edge-a-b").textContent).toBe("6");
-  expect(screen.getByText("41 wake-ups an hour")).toBeTruthy();
-  expect(screen.getByTestId("wait-a>b").getAttribute("stroke-dasharray")).toBeTruthy();
-  expect(screen.getByText("waiting on b")).toBeTruthy();
-});
-
-test("nodes use the list's words, and a click picks the agent", () => {
-  const onPick = vi.fn();
-  map({ nodes: [node("planner", "asking", null, 720), node("builder-3", "stuck"), node("tester", "idle")], checking: ["builder-3"], onPick });
-  expect(within(screen.getByTestId("node-planner")).getByText("asking you · 12 min")).toBeTruthy();
-  expect(within(screen.getByTestId("node-builder-3")).getByText("Assieme · checking")).toBeTruthy();
-  expect(screen.getByTestId("node-builder-3").className).toContain("assieme");
-  expect(screen.getByTestId("node-builder-3").className).not.toContain("needs");
-  expect(within(screen.getByTestId("node-tester")).getByText("idle")).toBeTruthy();
-  fireEvent.click(screen.getByTestId("node-tester"));
-  expect(onPick).toHaveBeenCalledWith("tester");
-});
-
-test("compact nodes are shorter", () => {
-  map({ compact: true });
-  expect(screen.getByTestId("node-a").style.height).toBe("48px");
-});
-
-test("groups: the chevron shows chips, and Open the group asks for it", () => {
-  const onOpen = vi.fn();
-  render(<GroupsMap onOpen={onOpen} groups={[
-    { name: "p", roles: ["p-1", "p-2"], states: { "p-1": "asking", "p-2": "working" }, need_you: 1, edges: [{ to: "q", wakes: 12, noisy: null }] },
-    { name: "q", roles: ["q-1"], states: { "q-1": "working" }, need_you: 0, edges: [] },
-  ]} />);
-  expect(screen.getByTestId("group-p").textContent).toContain("1 needs you");
-  expect(screen.getByTestId("edge-p-q").textContent).toBe("12");
-  expect(screen.getByText("all working")).toBeTruthy();
-  expect(screen.getByText("1 agent")).toBeTruthy(); // a group of one reads in the singular
-  fireEvent.click(screen.getByRole("button", { name: "Show p" }));
-  expect(screen.getByText("p-1")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Open the group/ }));
-  expect(onOpen).toHaveBeenCalledWith("p");
+test("an error shows empty strips and its message", async () => {
+  b.teamTimeline.mockRejectedValue(new Error("no method team.timeline"));
+  render(<TodayTimeline team="t" map={map} />);
+  expect(await screen.findByText("no method team.timeline")).toBeTruthy();
+  expect(screen.getAllByRole("img")).toHaveLength(2);
 });

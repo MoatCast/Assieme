@@ -45,75 +45,7 @@ afterEach(cleanup);
 
 
 
-test("Connect a machine: pick a host, test, set up with progress, then use it", async () => {
-  const onUse = vi.fn();
-  render(<ConnectMachine onClose={() => {}} onUse={onUse} pollMs={1} />);
-  await flush();
-  screen.getByText("2 found");
-  screen.getByText("Ready"); // devbox is set up already, and reached
-  expect(screen.queryByText("Dev container or Codespace")).toBeNull(); // step 24, after the MVP
-  expect(screen.queryByText("New cloud machine")).toBeNull();
-  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
-  r.remoteTest.mockResolvedValueOnce({ result: "not_set_up", target: "gpu-box" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  await flush();
-  expect(r.remoteTest).toHaveBeenCalledWith("gpu-box");
-  screen.getByText("Connected to gpu-box");
-  screen.getByText(/Nothing runs as admin\./);
-  const steps = (state: string) => (["runtime", "assieme", "brain"] as const).map((id, i) => ({ id, state: i === 0 ? "done" : i === 1 ? state : "waiting" }));
-  r.remoteSetup.mockResolvedValue({ job: { target: "gpu-box", machine: "gpu-box", done: false, error: null, steps: steps("doing") } });
-  r.remoteJob.mockResolvedValueOnce({ job: { target: "gpu-box", machine: "gpu-box", done: false, error: null, steps: steps("doing") } });
-  fireEvent.click(screen.getByRole("button", { name: "Set up gpu-box" }));
-  await flush();
-  screen.getByText("Runtime installed");
-  screen.getByText("Installing Assieme…");
-  expect((screen.getByRole("button", { name: "Use gpu-box" }) as HTMLButtonElement).disabled).toBe(true);
-  r.remoteJob.mockResolvedValue({ job: { target: "gpu-box", machine: "gpu-box", done: true, error: null, steps: steps("done") } });
-  r.remoteTest.mockResolvedValue({ ...READY, result: "ready", target: "gpu-box" });
-  await screen.findByText("gpu-box is ready");
-  fireEvent.click(screen.getByRole("button", { name: "Use gpu-box" }));
-  expect(onUse).toHaveBeenCalledWith("gpu-box");
-});
-
-test("a host typed by hand with its port is one ssh target", async () => {
-  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
-  await flush();
-  fireEvent.change(screen.getByLabelText("Host"), { target: { value: "dev@10.0.4.12" } });
-  fireEvent.change(screen.getByLabelText("Port"), { target: { value: "2222" } });
-  r.remoteTest.mockResolvedValue({ result: "unreachable", target: "dev@10.0.4.12:2222", why: "ssh: connect to host 10.0.4.12 port 2222: Operation timed out" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  await flush();
-  expect(r.remoteTest).toHaveBeenCalledWith("dev@10.0.4.12:2222");
-  screen.getByText("Can’t reach 10.0.4.12"); // an IP address stays whole, as the core names it
-  expect(screen.getByText(/Operation timed out/).className).toBe("rm-detail"); // the raw error is the small second line
-  expect(screen.queryByRole("button", { name: "Open Terminal" })).toBeNull();
-  screen.getByRole("button", { name: "Test again" });
-});
-
-test("a password or a new host key is the person's, in Terminal; a changed key can't be tested past", async () => {
-  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
-  await flush();
-  fireEvent.click(screen.getByRole("radio", { name: /devbox/ }));
-  r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "devbox" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  await flush();
-  screen.getByText("devbox asks for a password");
-  r.remoteTerminal.mockResolvedValue({ ok: true });
-  fireEvent.click(screen.getByRole("button", { name: "Open Terminal" }));
-  expect(r.remoteTerminal).toHaveBeenCalledWith({ target: "devbox" });
-  r.remoteTest.mockResolvedValueOnce({ result: "new_host_key", target: "devbox" });
-  fireEvent.click(screen.getByRole("button", { name: "Test again" }));
-  await flush();
-  screen.getByText("This Mac hasn’t connected to devbox before");
-  screen.getByText(/never accepts a host key for you/);
-  r.remoteTest.mockResolvedValueOnce({ result: "host_key_changed", target: "devbox" });
-  fireEvent.click(screen.getByRole("button", { name: "Test again" }));
-  await flush();
-  screen.getByText("devbox isn’t the machine it was");
-  expect(screen.queryByRole("button", { name: "Test again" })).toBeNull();
-  screen.getByRole("button", { name: "Open Terminal" });
-});
+// The Connect a machine sheet's own tests live in ConnectMachine.test.tsx.
 
 test("a set-up that fails says why in words, with Try again", async () => {
   r.remoteSetup.mockResolvedValue({ job: { target: "gpu-box", machine: "gpu-box", done: true,

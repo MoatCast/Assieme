@@ -3,9 +3,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { MAP, fixRow, pane, today, waitingFor } from "./windowFixtures";
 
-const b = vi.hoisted(() => ({ getSettings: vi.fn(), setSetting: vi.fn(), runFound: vi.fn(), activityUndo: vi.fn(), teamBand: vi.fn() }));
+const b = vi.hoisted(() => ({ getSettings: vi.fn(), setSetting: vi.fn(), runFound: vi.fn(), teamTask: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), teamBand: vi.fn() }));
+const stage = vi.hoisted(() => ({ shown: true, setShown: vi.fn() }));
 vi.mock("./bridge", () => b);
-vi.mock("./Stage", () => ({ default: () => <div data-testid="band" />, StageToggle: () => <button type="button">band toggle</button>, useStageShown: () => true }));
+vi.mock("./Stage", () => ({
+  default: ({ onSelect }: { onSelect: (role: string) => void }) => <div data-testid="band"><button type="button" onClick={() => onSelect("b")}>musician b</button></div>,
+  useStageShown: () => [stage.shown, stage.setShown],
+}));
+vi.mock("./TeamMap", () => ({ default: () => <section data-testid="timeline">Today, agent by agent</section> }));
 vi.mock("./DailyLimits", () => ({ default: () => <div data-testid="limits-sheet" /> }));
 
 import TeamOverview from "./TeamOverview";
@@ -26,78 +31,106 @@ beforeEach(() => {
   b.getSettings.mockResolvedValue(SETTINGS(false));
   b.setSetting.mockResolvedValue(SETTINGS(false));
   b.runFound.mockResolvedValue({ ok: true });
+  b.teamTask.mockResolvedValue({ task: "Add retry with backoff" });
+  stage.shown = true;
 });
 afterEach(cleanup);
 
-test("the header: agents, the numbers and the daily limit", async () => {
-  await show(MAP({ panes: [pane("a"), pane("b")], fixes_today: { fixed: 2, checking: 1 }, spend: { tokens: 1_200_000, waste_share: 0.1 },
+test("the header: the task, the agents, and the token bar with Change…", async () => {
+  await show(MAP({ panes: [pane("a"), pane("b")], running_min: 90, spend: { tokens: 1_200_000, waste_share: 0.1 },
     budget: { limit: 2_000_000, allowed: 2_000_000, used: 1_200_000, at_limit: "pause", agents: [] } }));
   expect(screen.getByRole("heading", { name: "Team overview" })).toBeTruthy();
-  expect(screen.getByText("2 agents on shop")).toBeTruthy();
-  expect(screen.getByTestId("numbers").textContent).toBe("2 problems fixed today1 being checked1.2M tokens today");
-  expect(screen.getByText("Daily limit: 1.2M of 2M tokens")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByText("Add retry with backoff").tagName).toBe("B");
+  expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toMatch(/^Task: Add retry with backoff\. 2 agents, running since \d\d:\d\d$/);
+  expect(screen.getByRole("img", { name: "60% of today’s limit used" })).toBeTruthy();
+  expect(screen.getByText("1.2M of 2M tokens today")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change…" }));
   expect(screen.getByTestId("limits-sheet")).toBeTruthy();
+  expect(screen.getByTestId("timeline")).toBeTruthy();
 });
 
-test("no fixes yet and none open", async () => {
+test("a team with no brief leaves the task line out", async () => {
+  b.teamTask.mockResolvedValue({ task: null });
   await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByTestId("numbers").textContent).toBe("0 problems so farNo problem open");
+  expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toBe("1 agent");
+});
+
+test("What Assieme did today counts the fixes and the ones being checked", async () => {
+  await show(MAP({ panes: [pane("a")], fixes_today: { fixed: 2, checking: 1 } }));
+  expect(screen.getByText("What Assieme did today: 2 fixed, 1 checking")).toBeTruthy();
+});
+
+test("no fixes yet: Assieme says what it is watching for", async () => {
+  await show(MAP({ panes: [pane("a"), pane("b")] }));
+  const did = screen.getByTestId("assieme-today");
+  expect(within(did).getByText("What Assieme did today")).toBeTruthy();
+  expect(within(did).getByText("Watching 2 agents")).toBeTruthy();
+  for (const t of ["Every agent making progress", "No refused commands", "No agent’s memory is full"]) expect(within(did).getByText(t, { exact: false })).toBeTruthy();
+  expect(within(did).queryByRole("button", { name: "See all in Activity ›" })).toBeNull();
 });
 
 test("what Assieme did: at most three rows, then See all in Activity", async () => {
   const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`));
   const props = await show(MAP({ panes: [pane("a")], done, fixes_today: { fixed: 4, checking: 0 } }));
   const did = screen.getByTestId("assieme-today");
-  expect(within(did).getByText("What Assieme did today")).toBeTruthy();
-  expect(within(did).getByText("· 4 fixed, 0 being checked")).toBeTruthy();
+  expect(within(did).getByText("What Assieme did today: 4 fixed")).toBeTruthy();
   expect(within(did).getAllByText("✓ Fixed")).toHaveLength(3);
   fireEvent.click(within(did).getByRole("button", { name: "See all in Activity ›" }));
   expect(props.onSeeAll).toHaveBeenCalled();
+  fireEvent.click(within(did).getByRole("button", { name: "Automatic fixes: on ›" }));
+  expect(props.onOpenFixes).toHaveBeenCalled();
 });
 
-test("before the first fix it says what Assieme will do", async () => {
-  await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByText(/^No problems so far\. When an agent loops, repeats a refused command or runs low on memory, Assieme fixes it on its own/)).toBeTruthy();
+test("while the team starts it says what Assieme will do", async () => {
+  await show(MAP({ panes: [pane("a")], nodes: [node("a"), node("b")] }), { starting: true });
+  expect(screen.getByText("No problems yet")).toBeTruthy();
+  expect(screen.getByText("Watching your agents")).toBeTruthy();
+  expect(screen.getByText(/^When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own/)).toBeTruthy();
 });
 
 test("the one-time notice shows until OK", async () => {
   b.getSettings.mockResolvedValue(SETTINGS(true));
   const props = await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByText(/stuck agents, full memory, refused commands/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Settings › Fixes" }));
+  expect(screen.getByText("Assieme now fixes problems on its own:")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change in Settings › Fixes" }));
   expect(props.onOpenFixes).toHaveBeenCalled();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "OK" })); });
   expect(b.setSetting).toHaveBeenCalledWith("fixes_notice", false);
-  expect(screen.queryByText(/stuck agents, full memory, refused commands/)).toBeNull();
+  expect(screen.queryByText("Assieme now fixes problems on its own:")).toBeNull();
 });
 
 test("a herdr team not handed over yet can be", async () => {
   const props = await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
   expect(screen.getByText("Assieme only watches this team. Let it run the team to fix problems on its own.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Automatic fixes/ })).toBeNull();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Let Assieme run this team" })); });
   expect(b.runFound).toHaveBeenCalledWith("shop", true);
   expect(props.onRefresh).toHaveBeenCalled();
 });
 
-test("a map node selects its agent; the map opens full height", async () => {
+test("a musician on the stage selects its agent; the stage can be hidden and shown", async () => {
   const props = await show(MAP({ panes: [pane("a"), pane("b")], nodes: [node("a"), node("b")] }));
-  fireEvent.click(screen.getByTestId("node-b"));
+  fireEvent.click(screen.getByRole("button", { name: "musician b" }));
   expect(props.onSelectAgent).toHaveBeenCalledWith("b");
-  const strip = screen.getByTestId("overview-map");
-  expect(strip.className).toContain("compact");
-  fireEvent.click(screen.getByRole("button", { name: "Open the full map ›" }));
-  expect(strip.className).not.toContain("compact");
+  fireEvent.click(screen.getByRole("button", { name: "Hide the stage" }));
+  expect(stage.setShown).toHaveBeenCalledWith(false);
+  cleanup();
+  stage.shown = false;
+  await show(MAP({ panes: [pane("a")], nodes: [node("a")] }));
+  expect(screen.queryByTestId("band")).toBeNull();
+  expect(screen.getByText("The stage is hidden")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show the stage" }));
+  expect(stage.setShown).toHaveBeenCalledWith(true);
 });
 
 test("other teams' work to review sits at the bottom, only when there is some", async () => {
   const props = await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2), waitingFor("docs-writer", 3, "website")] });
-  expect(screen.getByText("1 change ready to review in website")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(screen.getByText(/^Ready to review in other teams:/).textContent).toBe("Ready to review in other teams: website, 3 changes");
+  fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
   expect(props.onReview).toHaveBeenCalledWith("website", "docs-writer");
   cleanup();
   await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2)] });
-  expect(screen.queryByText(/ready to review in/)).toBeNull();
+  expect(screen.queryByText(/Ready to review in other teams/)).toBeNull();
 });
 
 test("the savings tip is gone", async () => {
@@ -109,10 +142,5 @@ test("What Assieme did today leaves out earlier days", async () => {
   const y = new Date(); y.setDate(y.getDate() - 1);
   await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: today(y) })] }));
   expect(screen.queryByText("✓ Fixed")).toBeNull();
-  expect(screen.getByText(/^No problems so far\./)).toBeTruthy();
-});
-
-test("overview shows share of today's work", async () => {
-  await show(MAP({ panes: [pane("builder-1"), pane("builder-2")], shares: { "builder-1": 40, "builder-2": 60 } }));
-  expect(screen.getByTestId("shares").textContent).toBe("builder-1 · 40% of today's workbuilder-2 · 60% of today's work");
+  expect(screen.getByText("Watching 1 agent")).toBeTruthy();
 });

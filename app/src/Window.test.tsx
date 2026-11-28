@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { MAP, Q, fixRow, pane, today } from "./windowFixtures";
 
-const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn() }));
+const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn() }));
 vi.mock("./bridge", () => b);
 // The panels have their own tests; here each one only says which it is.
 vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview }: { team: string; pane: { role: string }; fixes: unknown[]; onReview: (t: string, r: string) => void }) => (
@@ -39,6 +39,8 @@ const selectedRow = () => document.querySelector(".agent-list [aria-current='tru
 beforeEach(() => {
   vi.resetAllMocks();
   b.reviewWaiting.mockResolvedValue([]);
+  b.recentTeams.mockResolvedValue({ teams: [] });
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
 });
 afterEach(cleanup);
 
@@ -166,7 +168,7 @@ test("⌘K opens from a text field; the palette filters and opens with Return", 
   fireEvent.keyDown(field, { key: "k", metaKey: true });
   const box = screen.getByRole("combobox");
   expect(document.activeElement).toBe(box);
-  expect(screen.getByRole("option", { name: /planner/ }).textContent).toContain("⌘1");
+  expect(screen.getAllByRole("option").find((o) => o.textContent?.startsWith("planner") && o.textContent.endsWith("⌘1"))).toBeTruthy();
   fireEvent.change(box, { target: { value: "BUILDER-1" } });
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["builder-1Working⌘3"]);
   fireEvent.keyDown(box, { key: "Enter" });
@@ -180,13 +182,37 @@ test("the palette moves with the arrows and runs an action", async () => {
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   const box = screen.getByRole("combobox");
   fireEvent.change(box, { target: { value: "board" } });
-  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Board"]);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Board⌘⌥3"]);
   fireEvent.change(box, { target: { value: "" } });
   fireEvent.keyDown(box, { key: "ArrowDown" });
   expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
   fireEvent.change(box, { target: { value: "activity" } });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(screen.getByTestId("panel-activity")).toBeTruthy();
+});
+
+test("the palette's Answers send an open question's option with one Return", async () => {
+  await show(ASKING);
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const box = screen.getByRole("combobox");
+  fireEvent.change(box, { target: { value: "planner: 2" } });
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["planner: 2 To main"]);
+  await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "q-Flag or main?", button: "b2" });
+  expect(screen.getByTestId("panel-agent").textContent).toBe("planner");
+});
+
+test("⌘⌥1–4 open the views; ⌘⇧M sends the selected agent's held messages and says so politely", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 1 });
+  await show(ASKING);
+  fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
+  expect(screen.getByTestId("panel-board")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "™", code: "Digit4", metaKey: true, altKey: true });
+  expect(screen.getByTestId("panel-activity")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /builder-1, working/ }));
+  await act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
+  expect(b.heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
+  expect(screen.getByRole("status").textContent).toBe("1 held message sent");
 });
 
 test("escape closes the palette and restores focus", async () => {
@@ -237,7 +263,7 @@ test("announces a fix outcome politely", async () => {
   const live = screen.getByRole("status");
   expect(live.getAttribute("aria-live")).toBe("polite");
   expect(live.textContent).toContain("builder-3: Fixed by Assieme");
-  expect(screen.getByText(`✓ Fixed by Assieme · ${hhmm}`)).toBeTruthy();
+  expect(screen.getByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeTruthy();
 });
 
 test("a new needs-you row is announced", async () => {
@@ -252,9 +278,9 @@ test("selecting a fixed row puts its line back to normal", async () => {
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })], done: [fixRow("builder-3", "fixed", "14:22", { outcome_at: hhmm })] }));
-  expect(screen.getByText(`✓ Fixed by Assieme · ${hhmm}`)).toBeTruthy();
+  expect(screen.getByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /builder-3/ }));
-  expect(screen.queryByText(`✓ Fixed by Assieme · ${hhmm}`)).toBeNull();
+  expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
 });
 
 test("Review opens in the panel; Back returns to the agent; a merge says so until the selection changes", async () => {
@@ -274,22 +300,34 @@ test("Review opens in the panel; Back returns to the agent; a merge says so unti
   expect(screen.queryByText("Merged into main · 3 commits")).toBeNull();
 });
 
-test("no team running: the heading alone, and the panel offers to start one", async () => {
+test("no team running: the heading alone, Recent teams with Start again, and the panel offers to start one", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 192, tasks_done: 3 }] });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
   const { props } = await show(MAP(), null);
   expect(screen.getByText("No team is running")).toBeTruthy();
-  expect(screen.getByText("Your agents show here once a team starts.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Team overview/ })).toBeNull();
-  expect(screen.getByRole("heading", { name: "Start a team of agents" })).toBeTruthy();
-  expect(screen.getByText(/fixes problems on its own while they work\.$/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Team overview/ })).toBeNull(); // no views without a team
+  expect(screen.getByText("Recent teams")).toBeTruthy();
+  expect(screen.getByText("Stopped at 12:40 with 3 tasks done.")).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
+  expect(screen.getByRole("heading", { name: "Start a team" })).toBeTruthy();
+  expect(screen.getByText(/fixes\s+problems on its own while they work\.$/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New team" }));
   expect(props.onNewTeam).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Bring your team over" }));
-  expect(props.onBringOver).toHaveBeenCalled();
-  expect(screen.getByText("Ready to review from earlier teams")).toBeTruthy();
-  expect(screen.getByText("website · 2 commits")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(screen.getByText("Ready to review from stopped teams")).toBeTruthy();
+  expect(screen.getByText("website, 2 changes")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs-writer");
+});
+
+test("Recent teams: a Start again that fails says why", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 }] });
+  b.teamStartAgain.mockRejectedValue(new Error("Not available yet."));
+  await show(MAP(), null);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  expect(screen.getByRole("alert").textContent).toBe("Not available yet.");
+  expect(screen.getByText("Stopped at 12:40 with 1 task done.")).toBeTruthy();
 });
 
 test("a stopped team: the run in the heading, and the panel says when it stopped", async () => {
@@ -298,6 +336,9 @@ test("a stopped team: the run in the heading, and the panel says when it stopped
   expect(screen.getByText("The team has stopped")).toBeTruthy();
   expect(screen.getAllByText("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done")).toHaveLength(2); // the heading and the panel
   expect(screen.getByText("All 2 agents stopped at 12:40.")).toBeTruthy();
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
   fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(screen.getByTestId("panel-activity")).toBeTruthy();
 });
@@ -306,7 +347,8 @@ test("an unreachable machine keeps the rows, hollow, and says when it went", asy
   const away = { name: "Mac mini", target: "mini", state: "unreachable" as const, since_ms: new Date(2026, 10, 20, 14, 2).getTime() };
   await show(MAP({ unreachable: away, panes: [pane("a"), pane("b", { state: "idle" })] }));
   expect(screen.getByText("Can’t reach Mac mini")).toBeTruthy();
-  expect(document.querySelectorAll(".agent-list .list-dot.stale")).toHaveLength(2);
+  expect(document.querySelector(".agent-list.stale")).toBeTruthy(); // every row hollow
+  expect(document.querySelectorAll(".agent-list .list-row.agent")).toHaveLength(2);
   expect(screen.getByText("Since 14:02. Assieme keeps trying and reconnects as soon as Mac mini is back. Answers and other changes wait until then.")).toBeTruthy();
 });
 
@@ -378,7 +420,7 @@ test("only today's fixes count: yesterday's fix at this minute is not 'Fixed by 
   const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })],
     done: [fixRow("builder-3", "fixed", hhmm, { outcome_at: hhmm, day: today(yesterday) })] }));
-  expect(screen.queryByText(`✓ Fixed by Assieme · ${hhmm}`)).toBeNull();
+  expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /builder-3/ }));
   expect(screen.getByTestId("panel-agent").getAttribute("data-fixes")).toBe("0");
 });
