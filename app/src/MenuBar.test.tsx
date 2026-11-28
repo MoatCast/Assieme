@@ -6,15 +6,19 @@ const b = vi.hoisted(() => ({
   menuState: vi.fn(), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
   notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
   notificationsPause: vi.fn(), notificationsResume: vi.fn(),
-  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), confirmStopAndQuit: vi.fn(),
+  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()),
+  activityList: vi.fn((..._: unknown[]) => Promise.resolve({ rows: [] as unknown[] })),
+  teamsByMachine: vi.fn(() => Promise.resolve({ machines: [] as unknown[] })),
   onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
 vi.mock("./bridge", () => b);
+const invoke = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("./Terminals", () => ({ ago: (s: number | null) => (s ? `${Math.round(s / 60)}m` : "") }));
 vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
-import MenuBar, { quitQuestion } from "./MenuBar";
+import MenuBar, { QuitText } from "./MenuBar";
 import type { MenuTeam } from "./bridge";
 
 const ASKING = {
@@ -40,9 +44,9 @@ test("shows what needs you, every team, and today's spend", async () => {
   await flush();
   expect(screen.getByText("2 need you")).toBeTruthy();
   expect(screen.getByText(/“Behind a flag, or to main\?”/)).toBeTruthy();
-  expect(screen.getByText(/seems stuck · 18m/)).toBeTruthy();
+  expect(screen.getByText(/seems stuck/)).toBeTruthy();
   expect(screen.getByText("docs-site")).toBeTruthy();
-  expect(screen.getByText("Today: 4.2M tokens · 1 fix runs automatically")).toBeTruthy();
+  expect(screen.getByText("Today: 4.2M tokens")).toBeTruthy();
   expect(b.menuFit).toHaveBeenCalled();
 });
 
@@ -89,7 +93,8 @@ test("pause, then resume", async () => {
   await flush();
   fireEvent.click(screen.getByText("Pause notifications for 1 hour"));
   await flush();
-  fireEvent.click(screen.getByText("Paused until 15:21 · Resume"));
+  expect(screen.getByText(/Paused until 15:21\./)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
   await flush();
   expect(b.notificationsResume).toHaveBeenCalled();
   expect(screen.getByText("Pause notifications for 1 hour")).toBeTruthy();
@@ -108,14 +113,17 @@ test("no teams, and no service, both still offer the way in", async () => {
   b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [], spend_tokens: 0, auto_fixes: 0 });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("No teams running.")).toBeTruthy();
+  expect(screen.getByText("No team is running")).toBeTruthy();
   expect(screen.getByText("No tokens used yet today")).toBeTruthy();
   cleanup();
   b.menuState.mockRejectedValue(new Error("gone"));
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText(/isn’t answering/)).toBeTruthy();
+  expect(screen.getByText("Assieme’s background service isn’t running.")).toBeTruthy();
   expect(screen.getByText("Open Assieme")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Start the service" }));
+  await flush();
+  expect(b.serviceInstall).toHaveBeenCalled();
 });
 
 test("the brain's regular poll keeps the panel fresh while it's hidden", async () => {
@@ -142,28 +150,71 @@ test("faces: the opened menu shows each agent's musician", async () => { // step
   expect(screen.getByRole("img", { name: "builder-3, bass, needs you" })).toBeTruthy();
 });
 
-test("quitting asks first only while agents run on this Mac, and stops them only on yes", async () => {
-  // (agents running, the person's answer, what quit is called with; null: not called)
-  const table: [string[], boolean, boolean | null][] = [[[], false, false], [["docs-site"], false, null], [["docs-site"], true, true]];
-  for (const [agents, yes, stop] of table) {
-    vi.clearAllMocks();
-    b.menuState.mockResolvedValue(STATE);
-    b.quitCheck.mockResolvedValue(agents);
-    b.confirmStopAndQuit.mockResolvedValue(yes);
-    render(<MenuBar />);
-    await flush();
-    fireEvent.click(screen.getByText("Quit Assieme…"));
-    await flush();
-    expect(b.confirmStopAndQuit).toHaveBeenCalledTimes(agents.length ? 1 : 0);
-    expect(b.quitApp.mock.calls).toEqual(stop === null ? [] : [[stop]]);
-    cleanup();
-  }
+test("quitting with no agents running quits at once", async () => {
+  b.quitCheck.mockResolvedValue([]);
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[false]]);
+  expect(invoke).not.toHaveBeenCalled();
 });
 
-test("the quit question names the agents here and the teams that keep running elsewhere", () => {
+test("quitting while agents run asks on a drawn sheet; Don't quit leaves them running, and only the other key stops them", async () => {
+  b.quitCheck.mockResolvedValue(["docs-site", "docs-site"]);
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  expect(invoke).toHaveBeenCalledWith("quit_sheet", { open: true });
+  expect(screen.getByText("Stop agents and quit?")).toBeTruthy();
+  expect(b.quitApp).not.toHaveBeenCalled();
+  expect(document.activeElement?.textContent).toBe("Don’t quit"); // the safe key has focus, so a slip never stops them
+  fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
+  await flush();
+  expect(invoke).toHaveBeenLastCalledWith("quit_sheet", { open: false });
+  expect(b.quitApp).not.toHaveBeenCalled();
+  expect(screen.queryByText("Stop agents and quit?")).toBeNull();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop agents and quit" }));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[true]]);
+});
+
+test("Escape on the quit sheet keeps the agents running", async () => {
+  b.quitCheck.mockResolvedValue(["docs-site"]);
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await flush();
+  expect(b.quitApp).not.toHaveBeenCalled();
+  expect(screen.queryByText("Stop agents and quit?")).toBeNull();
+});
+
+test("the quit text names the agents here, the teams that keep running elsewhere and the open question", () => {
   const teams = [{ name: "ml-pipeline", where: "gpu-box", need: 0, items: [] }, ...STATE.teams] as MenuTeam[];
-  expect(quitQuestion(["checkout-service", "checkout-service", "docs-site"], teams)).toBe(
-    "3 agents in checkout-service and docs-site are running on this Mac. Quitting stops them and Assieme’s background service. " +
-    "Their work stays on their branches.\n\nml-pipeline keeps running on gpu-box.");
-  expect(quitQuestion(["docs-site"], STATE.teams as MenuTeam[])).toMatch(/^1 agent in docs-site is running on this Mac\./);
+  const { container } = render(<QuitText agents={["checkout-service", "checkout-service", "docs-site"]} teams={teams} />);
+  expect(container.textContent).toBe(
+    "3 agents in checkout-service and docs-site are running on this Mac. Quitting stops them and Assieme’s background service. Their work stays in their copies." +
+    "ml-pipeline keeps running on gpu-box." +
+    "planner’s question stays open for you. Scheduled runs wait until you open Assieme again.");
+});
+
+test("what Assieme is checking, a paused agent and a team on another machine each have their row", async () => {
+  const today = new Date().toLocaleDateString("sv");
+  b.activityList.mockResolvedValue({ rows: [
+    { id: "1", day: today, outcome: "checking", agent: "builder-3" }, { id: "2", day: today, outcome: "fixed", agent: "tester" }, { id: "3", day: today, outcome: "fixed", agent: "tester" },
+  ] });
+  b.teamsByMachine.mockResolvedValue({ machines: [{ machine: "gpu", label: "gpu-box", reachable: true, teams: [{ name: "ml-pipeline", running: true, agents: 2, need: 0 }] }] });
+  b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "This Mac", need: 1, items: [
+    { role: "builder-1", state: "idle", since_s: 60, text: "", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
+  render(<MenuBar />);
+  await flush();
+  expect(screen.getByText("◌ Assieme is checking")).toBeTruthy();
+  expect(screen.getByText("Give it a hint ›")).toBeTruthy();
+  expect(screen.getByText(/2 agents working/)).toBeTruthy();
+  expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeTruthy();
 });
