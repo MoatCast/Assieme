@@ -3,12 +3,14 @@ label = "Builder and reviewer"
 
 [[role]]
 name = "builder"
+kind = "builder"
 agent = "claude"
 job = "Writes the change and its tests"
 brief = "../briefs/builder.md"
 
 [[role]]
 name = "reviewer"
+kind = "reviewer"
 agent = "claude"
 job = "Reads every diff before it merges"
 brief = "../briefs/reviewer.md"

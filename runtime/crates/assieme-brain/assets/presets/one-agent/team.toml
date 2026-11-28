@@ -3,6 +3,7 @@ label = "One agent"
 
 [[role]]
 name = "builder"
+kind = "builder"
 agent = "claude"
 job = "Does the whole task"
 brief = "../briefs/builder.md"

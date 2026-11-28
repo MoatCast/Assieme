@@ -1230,6 +1230,18 @@ pub fn rule_draft(project: &str, words: &str) -> Result<Value, NewTeamError> {
 mod edit_tests {
     use super::*;
 
+    /// Every built-in role names its kind, so New team shows its role and picks its tools and musician by it.
+    #[test]
+    fn every_preset_role_has_a_kind() {
+        for (path, text) in EMBEDDED.iter().filter(|(p, _)| p.ends_with("team.toml")) {
+            let team: toml::Value = toml::from_str(text).unwrap();
+            for role in team["role"].as_array().unwrap() {
+                let kind = role.get("kind").and_then(|k| k.as_str());
+                assert!(kind.is_some_and(|k| kind_checkout(k).is_some()), "{path}: {} has no known kind", role["name"]);
+            }
+        }
+    }
+
     /// Start again rewrites the saved folder: its scripts and its label stay.
     #[test]
     fn start_again_keeps_the_saved_scripts_and_label() {
