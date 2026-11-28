@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Preview } from "./bridge";
 
@@ -32,11 +32,11 @@ test("no command found: the sheet asks once, and the typed command starts it", a
   b.previewStart.mockResolvedValueOnce(P({ state: "starting", url: null }));
   render(<Harness />);
   await flush();
-  expect(screen.getByText("See builder-1's branch running before you merge it.")).toBeTruthy();
+  expect(screen.getByText(/’s changes running before you merge them\./).textContent).toBe("See builder-1’s changes running before you merge them.");
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
   expect(screen.getByRole("dialog", { name: "How does checkout start its dev server?" })).toBeTruthy();
-  expect(screen.getByText(/couldn't find one in the project/)).toBeTruthy();
+  expect(screen.getByText(/couldn’t find one in the project/)).toBeTruthy();
   fireEvent.change(screen.getByRole("textbox"), { target: { value: " python3 -m http.server $PORT " } });
   const starts = screen.getAllByRole("button", { name: "Start preview" });
   fireEvent.click(starts[starts.length - 1]);
@@ -74,9 +74,9 @@ test("a preview that didn't start says why, shows its last lines, and names what
   b.previewStart.mockResolvedValue(P({ state: "starting", url: null }));
   render(<Harness />);
   await flush();
-  expect(screen.getByText("The preview didn't start")).toBeTruthy();
+  expect(screen.getByText("The preview didn’t start")).toBeTruthy();
   expect(screen.getByText("sh: vite: command not found")).toBeTruthy();
-  expect(screen.getByText(/in builder-1's copy, which downloads its packages/).textContent).toContain("Runs npm install");
+  expect(screen.getByText(/’s copy, which downloads its packages/).textContent).toBe("Runs npm install in builder-1’s copy, which downloads its packages.");
   fireEvent.click(screen.getByRole("button", { name: "Install and try again" }));
   await flush();
   expect(b.previewStart).toHaveBeenCalledWith("shop", "builder-1", null, true, null);
@@ -93,7 +93,7 @@ test("a refusal is shown, not swallowed", async () => {
   expect(screen.getByRole("alert").textContent).toContain("builder-1 has no branch to review.");
 });
 
-test("an agent's first preview shows every changed script it runs, links to the changes, and runs only on Run it", async () => {
+test("an agent's first preview shows every changed script it runs, links to the changes, and runs only on Start preview", async () => {
   b.previewStart.mockResolvedValueOnce({ ...P({ state: "confirm", url: null }), install: "npm install", fingerprint: "f1",
     changed: ["postinstall", "dev"], steps: [
       { line: "npm install", scripts: [{ name: "postinstall", runs: "node scripts/setup.js", changed: true }] },
@@ -103,15 +103,16 @@ test("an agent's first preview shows every changed script it runs, links to the 
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
-  const sheet = screen.getByRole("dialog", { name: "Run builder-1's preview?" });
-  expect(sheet.textContent).toContain("with your permissions, not the agent's");
+  const sheet = screen.getByRole("dialog", { name: "Start builder-1’s preview?" });
+  expect(sheet.textContent).toContain("with your permissions, not the agent’s");
   expect(sheet.querySelector(".preview-steps")!.textContent).toBe(
-    "npm install" + "postinstall, changed on this branch:" + "node scripts/setup.js" +
-    "npm run dev" + "dev, changed on this branch:" + "next dev --turbo");
-  expect(sheet.textContent).toContain("builder-1 changed the postinstall and dev scripts on its branch. Read them before you run them.");
+    "npm install" + "postinstall, changed in this copy:" + "node scripts/setup.js" +
+    "npm run dev" + "dev, changed in this copy:" + "next dev --turbo");
+  expect(sheet.textContent).toContain("builder-1 changed the postinstall and dev scripts in its copy. Read them before you run them.");
   expect(sheet.textContent).toContain("npm install comes first");
-  expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Run it" })); // read first
-  fireEvent.click(screen.getByRole("button", { name: "Run it" }));
+  const run = within(sheet).getByRole("button", { name: "Start preview" });
+  expect(document.activeElement).not.toBe(run); // read first
+  fireEvent.click(run);
   await flush();
   expect(b.previewStart).toHaveBeenLastCalledWith("shop", "builder-1", null, false, "f1");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -130,7 +131,7 @@ test("See the changes opens that agent's Review and runs nothing", async () => {
   expect(b.previewStart).toHaveBeenCalledTimes(1);
 });
 
-test("with nothing changed, Run it has the focus and the main script is shown", async () => {
+test("with nothing changed, Start preview has the focus and the main script is shown", async () => {
   b.previewStart.mockResolvedValueOnce({ ...P({ state: "confirm", url: null }), fingerprint: "f1", changed: [],
     steps: [{ line: "npm run dev", scripts: [{ name: "dev", runs: "vite", changed: false }] }] });
   render(<Harness />);
@@ -138,7 +139,7 @@ test("with nothing changed, Run it has the focus and the main script is shown", 
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
   expect(screen.getByRole("dialog").querySelector(".preview-steps")!.textContent).toBe("npm run devdev:vite");
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Run it" }));
+  expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("button", { name: "Start preview" }));
 });
 
 test("Cancel runs nothing", async () => {
