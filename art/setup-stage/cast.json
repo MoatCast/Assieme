@@ -357,5 +357,11 @@
   "turn-away (claude-code 7ff45f93, codex f2667a85, gemini-cli ba88c856)": "turned to the viewer and drew two cases; made by hand instead",
   "gemini-cli walk 31c18728": "lost the case after frame 1; redone as walk-v2"
  },
- "handmade": "close-case, turn-away, step-forward, wait, sit-idle (players); idle (stagehand) \u2014 handmade.py, no generations"
+ "handmade": "close-case, turn-away, step-forward, wait, sit-idle (players); idle (stagehand) \u2014 handmade.py, no generations",
+ "conductor_motions": {
+  "open-score": "2ebd360d-66f2-4ffe-b6fa-b80b8aeab33f",
+  "turn-page": "fdb603e6-7894-46b7-ac3a-4a38734f1ea2",
+  "pick-score": "1f5996f1-ba5e-4e0e-ae5f-02559def864e",
+  "downbeat": "c50b2766-1e40-4826-ac53-f7ac897bd062 (last frame dropped: its podium is the thicker one from conductor-pick)"
+ }
 }
