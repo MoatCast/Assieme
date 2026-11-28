@@ -61,7 +61,9 @@
     "resources": {
       "resources/asm/": "asm/",
       "resources/asm-bin/": "asm-bin/",
-      "../NOTICE": "NOTICE"
+      "../NOTICE": "NOTICE",
+      "../src/assets/fonts/OFL-InstrumentSans.txt": "licences/OFL-InstrumentSans.txt",
+      "../src/assets/fonts/OFL-IBMPlexMono.txt": "licences/OFL-IBMPlexMono.txt"
     }
   },
   "plugins": {

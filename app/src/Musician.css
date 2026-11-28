@@ -10,3 +10,7 @@
   .musician.playing .f1, .musician.playing .f2 { animation: none; }
   .musician.playing .f2 { visibility: hidden; }
 }
+/* The PixelLab sprites: whole pixels, a fixed 40 x 52 box per scale; the raised hand reaches above and beside it. */
+.musician.sprite { position: relative; overflow: visible; }
+.musician.sprite img { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; pointer-events: none; }
+.musician.sprite.stopped img { filter: grayscale(1); opacity: 0.8; }

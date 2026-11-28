@@ -1,103 +1,221 @@
-/* The Paper "C · Quiet v2" look (file "Assieme"), light and dark ("C · Quiet dark").
-   A colour that changes is written once as `var(--light, L) var(--dark, D)`. The mode below sets one of --light and
-   --dark to `initial` (so its fallback, the colour, is used) and the other to a space (so it adds nothing). This
-   works on any WebKit, unlike the newer light-dark function. The Mac's own setting decides.
-   Terminals look the same in both. */
-:root {
-  --quiet-bg: var(--light, #ebeff5) var(--dark, #131519);
-  --quiet-surface: var(--light, #ffffff) var(--dark, #1c2027);
-  --quiet-fog: var(--light, #ebeff5) var(--dark, #131519);
-  --quiet-raised: var(--light, #ffffff) var(--dark, #2b313a); /* the selected segment of tabs and two-way switches */
-  --quiet-line: var(--light, #d5dbe4) var(--dark, #2a2f37);
-  --quiet-line-soft: var(--light, #e3e6ea) var(--dark, #343a44);
-  --quiet-line-strong: var(--light, #bec6d2) var(--dark, #3a404a); /* secondary buttons, map nodes, switches when off */
-  --quiet-control: var(--light, #808a99) var(--dark, #6b7480); /* form fields only */
-  --quiet-edge: var(--light, #808a99) var(--dark, #7d8692);
-  --quiet-edge-waste: #d9a441;
-  --quiet-idle: var(--light, #c2c8d0) var(--dark, #7d8692); /* the dot of an agent that is done */
-  --quiet-track: var(--light, #eceef1) var(--dark, #2a2f37);
-  --quiet-ink: var(--light, #17253f) var(--dark, #e8ebef);
-  --quiet-on-ink: var(--light, #ffffff) var(--dark, #14171c);
-  --quiet-on-ink-accent: var(--light, #c9d3ff) var(--dark, #2747d9); /* a button on an ink notice */
-  --quiet-on-ink-ok: var(--light, #7fd19d) var(--dark, #2a7348); /* the tick on an ink notice */
-  --quiet-slate: var(--light, #4f5b6d) var(--dark, #a3abb6);
-  --quiet-mute: var(--light, #5f6b7e) var(--dark, #8b939e);
-  --quiet-accent: var(--light, #2747d9) var(--dark, #8ea2ff); /* selected tab and brand mark only */
-  --quiet-working: var(--light, #3e8e5e) var(--dark, #5db27e); /* dots */
-  --quiet-working-text: var(--light, #2a7348) var(--dark, #7cc79a);
-  --quiet-working-line: var(--light, #a9cdb6) var(--dark, #2f5a40);
-  --quiet-waste: var(--light, #a36e0e) var(--dark, #d9a441);
-  --quiet-waste-text: var(--light, #7a5410) var(--dark, #e0b45e);
-  --quiet-needs-you: var(--light, #c8432b) var(--dark, #e0634b); /* dots and borders */
-  --quiet-needs-you-text: var(--light, #9c3a25) var(--dark, #f08c76);
-  --quiet-needs-you-tint: var(--light, #fae9e4) var(--dark, #3a221d);
-  --quiet-needs-you-line: var(--light, #ebc8be) var(--dark, #6b3529);
-  --quiet-tip-tint: var(--light, #f9f0da) var(--dark, #2a2518);
-  --quiet-tip-line: var(--light, #e3c887) var(--dark, #5a4a26);
-  --quiet-tip-text: var(--light, #5e4a1e) var(--dark, #e3cfa0);
-  --quiet-assieme-tint: var(--light, #eef1fb) var(--dark, #232b45); /* Assieme's own blocks */
-  --quiet-diff-add-bg: var(--light, #eef7f1) var(--dark, #1a2b21);
-  --quiet-diff-add-text: var(--light, #225a39) var(--dark, #8fd3a8);
-  --quiet-diff-add-number: var(--light, #7faf90) var(--dark, #4f7d60);
-  --quiet-diff-del-bg: var(--light, #fbefec) var(--dark, #33201c);
-  --quiet-diff-del-text: var(--light, #842e1b) var(--dark, #f2a593);
-  --quiet-diff-del-number: var(--light, #c99486) var(--dark, #a86c5e);
-  /* Step 31: the musicians' palette letters (art/musicians.py). The second colours swap m and c. */
-  --quiet-musician-d: var(--light, #14227a) var(--dark, #5a72e6); /* hair and shoes */
-  --quiet-musician-l: var(--light, #a9b8ff) var(--dark, #e4e9ff); /* face, hands, violin bow */
-  --quiet-musician-m: var(--light, #2747d9) var(--dark, #a9b8ff); /* clothes */
-  --quiet-musician-c: var(--light, #6f88f2) var(--dark, #6f88f2); /* trim, score notes; clothes in the second colours */
-  --quiet-musician-k: var(--light, #e2b567) var(--dark, #f2cf8f); /* wood */
-  --quiet-musician-b: var(--light, #b07e43) var(--dark, #c9955a); /* wood edge, brass rim */
-  --quiet-musician-w: var(--light, #9aa6bb) var(--dark, #e4e9ff); /* strings, drum heads, keys, paper */
-  --quiet-musician-e: var(--light, #17253f) var(--dark, #8b939e); /* you, conducting */
-  --quiet-musician-grey: var(--light, #c2c8d0) var(--dark, #7d8692); /* a stopped agent */
-  /* One window (Paper "Main window"): blue means Assieme only, coral the person, selection is neutral. */
-  --quiet-assieme-tint: var(--light, #eef1fb) var(--dark, #232b45); /* Assieme's cards and its Checking tag */
-  --quiet-assieme-line: var(--light, #9aaaf0) var(--dark, #5566b8); /* a card or tile Assieme is on */
-  --quiet-assieme-track: var(--light, #c9d2f2) var(--dark, #3a4677); /* the spinner's ring */
-  --quiet-select: var(--light, #eef0f4) var(--dark, #2b313a); /* the selected row, with an ink bar */
-  --quiet-needs-you-row: var(--light, #f8e6e0) var(--dark, #2e1f1c); /* a needs-you row in the list */
-  --quiet-fixed-tint: var(--light, #e3f1e8) var(--dark, #1a2b21); /* the Fixed tag */
-  --quiet-outline: var(--light, #8a94a3) var(--dark, #5a626e); /* outlined buttons: answers, Resume as is */
-  --quiet-glass: var(--light, #fffffff5) var(--dark, #1f232af5); /* the menu bar panel */
-  --quiet-glass-fill: var(--light, #f4f5f7) var(--dark, #2a2f37);
-  --quiet-glass-control: var(--light, #d5dae0) var(--dark, #4a515c);
-  --quiet-glass-ink: var(--light, #1b2433) var(--dark, #e8ebef);
-  --quiet-knob: #ffffff;
-  --quiet-shade: var(--light, #1b2433) var(--dark, #000000); /* shadows mix this with transparent */
-  --quiet-scrim: var(--light, #17253f33) var(--dark, #00000080);
-  --quiet-term: #141b28;
-  --quiet-term-text: #dce2eb;
-  --quiet-sheet-shadow: 0 1px 3px color-mix(in srgb, var(--quiet-shade) 6%, transparent);
-  --quiet-radius-control: 999px;
-  --quiet-radius-card: 18px;
-  --quiet-radius-sheet: 16px;
-  --quiet-radius-panel: 24px;
-  --quiet-radius-inner: 12px;
-  --quiet-font-ui: system-ui, -apple-system, sans-serif;
-  --quiet-font-mono: "Geist Mono", ui-monospace, monospace;
-}
+/* Paper file "Assieme", look A ("House lights down"): dark only. The reasons for each token are in design-tokens.md.
+   Token names and values match Paper's (get_tokens); tokens.test.ts checks them. */
 
-/* The mode, in one place: light by default, dark when the Mac is dark (Apple: don't repeat a system setting). */
-:root { --light: initial; --dark: ; color-scheme: light; }
-@media (prefers-color-scheme: dark) {
-  :root { --light: ; --dark: initial; color-scheme: dark; }
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-display: block; font-weight: 400 700;
+  src: url("./assets/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-display: block; font-weight: 400 700;
+  src: url("./assets/fonts/instrument-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 400;
+  src: url("./assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 500;
+  src: url("./assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 600;
+  src: url("./assets/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 700;
+  src: url("./assets/fonts/ibm-plex-mono-latin-700-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 400;
+  src: url("./assets/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 500;
+  src: url("./assets/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 600;
+  src: url("./assets/fonts/ibm-plex-mono-latin-ext-600-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: block; font-weight: 700;
+  src: url("./assets/fonts/ibm-plex-mono-latin-ext-700-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  color-scheme: dark;
+
+  /* Paper tokens, look A */
+  --color-ground: #17130F;
+  --color-surface: #211B16;
+  --color-raised: #2D251E;
+  --color-border: #3A3027;
+  --color-border-strong: #4E4136;
+  --color-text: #F1E7D6;
+  --color-text-soft: #BFB2A0;
+  --color-text-mute: #A39582;
+  --color-needs-you: #E8735A;
+  --color-needs-you-text: #F29A85;
+  --color-needs-you-tint: #3A211A;
+  --color-needs-you-border: #6E3A2C;
+  --color-assieme: #9DB8E0;
+  --color-assieme-tint: #1F2630;
+  --color-assieme-border: #3A4A60;
+  --color-working: #8CC79A;
+  --color-working-tint: #1C2A20;
+  --color-note-text: #E3CFA0;
+  --color-note-tint: #2A2418;
+  --color-note-border: #5A4A26;
+  --color-key: #F1E7D6;
+  --color-key-text: #17130F;
+  --color-key-edge: #A8987F;
+  --color-key-secondary: #4A3A30;
+  --color-key-secondary-edge: #1E1612;
+  --color-key-disabled: #2D251E;
+  --color-focus: var(--color-text);
+  --color-terminal: #12100E;
+  --color-terminal-text: #E6DDCD;
+  --color-terminal-dim: #958A7C;
+  --color-diff-add: #1A2B21;
+  --color-diff-add-text: #8FD3A8;
+  --color-diff-del: #33201C;
+  --color-diff-del-text: #F2A593;
+  --color-scrim: #0B0907CC;
+  --color-control-edge: #806F5E;
+
+  --font-ui: "Instrument Sans", system-ui, sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-display: 34px;
+
+  --spacing-0_5: 2px;
+  --spacing-1: 4px;
+  --spacing-1_5: 6px;
+  --spacing-2: 8px;
+  --spacing-2_5: 10px;
+  --spacing-3: 12px;
+  --spacing-3_5: 14px;
+  --spacing-4: 16px;
+  --spacing-4_5: 18px;
+  --spacing-5: 20px;
+  --spacing-5_5: 22px;
+  --spacing-6: 24px;
+  --spacing-7: 28px;
+  --spacing-10: 40px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-key-sm: 7px;
+  --radius-row: 8px;
+  --radius-key: 8px;
+  --radius-md: 10px;
+  --radius-window: 12px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
+
+  /* Values the frames use that Paper keeps as plain numbers: named here so screens never type them. */
+  --leading-xs: 16px;    /* 12 px labels, group labels, menu headings */
+  --leading-row: 17px;   /* the second line of a list row */
+  --leading-sm: 18px;    /* 14 and 15 px text, keys */
+  --leading-code: 19px;  /* terminal lines */
+  --leading-body: 20px;  /* sheet and panel body text */
+  --leading-prose: 21px; /* paragraphs in sheets and empty states */
+  --leading-lg: 24px;    /* 18 px titles */
+  --leading-xl: 29px;    /* 22 px questions */
+  --leading-verdict: 30px; /* the list's verdict line */
+  --size-bar: 52px;      /* top bar */
+  --size-row: 52px;      /* list row; the musician slot is 40 x 52 */
+  --size-history: 260px; /* history column beside the terminal */
+  --size-list: 320px;    /* the agent list */
+  --size-menu: 312px;    /* Appearance menu; the This Mac menu is 360 */
+  --size-sheet: 440px;   /* centred sheet */
+  --size-side-panel: 460px;
+  --size-hit: 24px;      /* smallest hit area */
+  --key-edge: 3px;       /* the key's lower edge; 2 on small keys and segments, 1 when pressed */
+  --key-edge-sm: 2px;
+  --shadow-menu: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;
+  --shadow-sheet: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px;
+
+  /* Old names, kept so the screens not yet rebuilt keep working. Remove in Wave 3 (cleanup). */
+  --quiet-bg: var(--color-ground);
+  --quiet-surface: var(--color-surface);
+  --quiet-fog: var(--color-ground);
+  --quiet-raised: var(--color-raised);
+  --quiet-line: var(--color-border);
+  --quiet-line-soft: var(--color-border);
+  --quiet-line-strong: var(--color-border-strong);
+  --quiet-control: var(--color-control-edge);
+  --quiet-edge: var(--color-text-mute);
+  --quiet-edge-waste: var(--quiet-waste);
+  --quiet-idle: var(--color-text-mute);
+  --quiet-track: var(--color-raised);
+  --quiet-ink: var(--color-text);
+  --quiet-on-ink: var(--color-key-text);
+  --quiet-on-ink-accent: var(--color-key-text); /* a text button on an ivory notice */
+  --quiet-on-ink-ok: var(--color-working-tint); /* the tick on an ivory notice: dark green on ivory */
+  --quiet-slate: var(--color-text-soft);
+  --quiet-mute: var(--color-text-mute);
+  --quiet-accent: var(--color-assieme);
+  --quiet-working: var(--color-working);
+  --quiet-working-text: var(--color-working);
+  --quiet-working-line: var(--color-working);
+  /* Look A has no warning colour yet: the old dark amber (Paper --quiet-dark-waste, --quiet-dark-waste-text) until the
+     screens that show limits and noise move in Wave 2. */
+  --quiet-waste: #D9A441;
+  --quiet-waste-text: #E0B45E;
+  --quiet-needs-you: var(--color-needs-you);
+  --quiet-needs-you-text: var(--color-needs-you-text);
+  --quiet-needs-you-tint: var(--color-needs-you-tint);
+  --quiet-needs-you-line: var(--color-needs-you-border);
+  --quiet-needs-you-row: var(--color-needs-you-tint);
+  --quiet-tip-tint: var(--color-note-tint);
+  --quiet-tip-line: var(--color-note-border);
+  --quiet-tip-text: var(--color-note-text);
+  --quiet-assieme-tint: var(--color-assieme-tint);
+  --quiet-assieme-line: var(--color-assieme-border);
+  --quiet-assieme-track: var(--color-assieme-border);
+  --quiet-diff-add-bg: var(--color-diff-add);
+  --quiet-diff-add-text: var(--color-diff-add-text);
+  --quiet-diff-add-number: var(--color-text-mute);
+  --quiet-diff-del-bg: var(--color-diff-del);
+  --quiet-diff-del-text: var(--color-diff-del-text);
+  --quiet-diff-del-number: var(--color-text-mute);
+  --quiet-musician-d: var(--color-text-mute); /* old 16 x 18 drawing only: readable on the ground */
+  --quiet-musician-l: var(--color-text);
+  --quiet-musician-m: var(--color-assieme);
+  --quiet-musician-c: var(--color-text-soft);
+  --quiet-musician-k: var(--color-note-text);
+  --quiet-musician-b: var(--color-key-edge);
+  --quiet-musician-w: var(--color-text);
+  --quiet-musician-e: var(--color-text-soft);
+  --quiet-musician-grey: var(--color-text-mute);
+  --quiet-select: var(--color-raised);
+  --quiet-fixed-tint: var(--color-working-tint);
+  --quiet-outline: var(--color-border-strong);
+  --quiet-glass: var(--color-raised);
+  --quiet-glass-fill: var(--color-surface);
+  --quiet-glass-control: var(--color-border-strong);
+  --quiet-glass-ink: var(--color-text);
+  --quiet-knob: var(--color-key);
+  --quiet-shade: var(--color-scrim);
+  --quiet-scrim: var(--color-scrim);
+  --quiet-term: var(--color-terminal);
+  --quiet-term-text: var(--color-terminal-text);
+  --quiet-sheet-shadow: none;
+  --quiet-radius-control: var(--radius-key);
+  --quiet-radius-card: var(--radius-card);
+  --quiet-radius-sheet: var(--radius-panel);
+  --quiet-radius-panel: var(--radius-panel);
+  --quiet-radius-inner: var(--radius-row);
+  --quiet-font-ui: var(--font-ui);
+  --quiet-font-mono: var(--font-code);
 }
 
 html,
 body {
   margin: 0;
-  background: var(--quiet-bg);
-  color: var(--quiet-ink);
-  font-family: var(--quiet-font-ui);
+  background: var(--color-ground);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
   -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
 }
 
-/* Buttons used across screens (moved from Team.css). Outlined: an answer, so none reads as Assieme's recommendation. */
-.btn-primary { padding: 8px 14px; background: var(--quiet-ink); color: var(--quiet-on-ink); border: 0; border-radius: var(--quiet-radius-control); font-size: 14px; font-weight: 500; line-height: 18px; cursor: pointer; font-family: inherit; }
-.btn-secondary { padding: 7px 14px; background: var(--quiet-surface); color: var(--quiet-ink); border: 1px solid var(--quiet-line-strong); border-radius: var(--quiet-radius-control); font-size: 14px; font-weight: 500; line-height: 18px; cursor: pointer; font-family: inherit; }
-.btn-outline { padding: 7px 14px; background: var(--quiet-surface); color: var(--quiet-ink); border: 1px solid var(--quiet-outline); border-radius: var(--quiet-radius-control); font-size: 14px; font-weight: 500; line-height: 18px; cursor: pointer; font-family: inherit; }
-.btn-quiet, .btn-ghost { padding: 8px 6px; background: none; border: 0; color: var(--quiet-slate); font-size: 14px; line-height: 18px; cursor: pointer; font-family: inherit; }
-.btn-primary:disabled, .btn-secondary:disabled, .btn-outline:disabled { opacity: 0.5; cursor: default; }
-:where(button, [tabindex]):focus-visible { outline: 2px solid var(--quiet-ink); outline-offset: 2px; }
+/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Remove in Wave 3. */
+.btn-primary, .btn-secondary, .btn-outline { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
+  font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
+.btn-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
+.btn-secondary, .btn-outline { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
+.btn-quiet, .btn-ghost { padding: var(--spacing-2) var(--spacing-1_5); background: none; border: 0; color: var(--color-text-soft);
+  font: var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
+.btn-primary:disabled, .btn-secondary:disabled, .btn-outline:disabled { background: var(--color-key-disabled); color: var(--color-text-mute);
+  box-shadow: none; opacity: 0.8; cursor: default; }
+:where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

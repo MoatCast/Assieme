@@ -1,0 +1,131 @@
+/* Shared pieces, from Paper look A: "key states (A)", the question card, the Appearance and This Mac menus, the stop
+   sheet, the Team brief side panel, the Keep awake toggle, the segmented control and the terminal frame. */
+
+/* Keys: a hard lower edge, never a gradient. Pressed drops the edge to 1 px and moves the label down. */
+.ui-key { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1_5); min-height: var(--size-hit);
+  padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key); cursor: pointer; white-space: nowrap;
+  font: 600 var(--text-md)/var(--leading-sm) var(--font-ui); }
+.ui-key-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
+.ui-key-secondary { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
+.ui-key-sm { padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-key-sm); font-size: var(--text-sm); }
+.ui-key-sm.ui-key-primary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
+.ui-key-sm.ui-key-secondary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge); }
+.ui-key:active:not(:disabled) { transform: translateY(calc(var(--key-edge) - 1px)); opacity: 0.9; }
+.ui-key-primary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-edge); }
+.ui-key-secondary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
+.ui-key:disabled { background: var(--color-key-disabled); color: var(--color-text-mute); box-shadow: none; opacity: 0.8; cursor: default; }
+.ui-key-number { font-family: var(--font-code); font-weight: 500; color: var(--color-text-soft); } /* 5.2:1 on the brown key */
+.ui-key-primary .ui-key-number { color: color-mix(in srgb, var(--color-key-text) 60%, transparent); }
+.ui-key-answer { font-size: var(--text-sm); }
+
+.ui-text-action { min-height: var(--size-hit); padding: var(--spacing-2); border: 0; background: none; cursor: pointer; color: var(--color-text);
+  font: var(--text-md)/var(--leading-sm) var(--font-ui); text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; }
+.ui-text-action:hover { text-decoration-color: currentColor; }
+.ui-text-action:disabled { color: var(--color-text-mute); cursor: default; }
+
+.ui-answers-keys { display: contents; }
+.ui-answers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
+
+/* Focus, from "keyboard focus order": a 2 px ring in --color-focus with a 2 px gap. */
+.ui-key:focus-visible, .ui-text-action:focus-visible, .ui-menu-item:focus-visible, .ui-seg button:focus-visible,
+.ui-toggle:focus-visible, .ui-chip:focus-visible, .ui-close:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* Sheet: centred over a scrim. Side panel: from the right, 16 px from the window's edges. */
+.ui-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); display: flex; align-items: center; justify-content: center; }
+.ui-sheet { display: flex; flex-direction: column; gap: var(--spacing-3_5); width: var(--size-sheet); max-width: calc(100vw - 2 * var(--spacing-6));
+  max-height: calc(100vh - 2 * var(--spacing-6)); overflow: auto; box-sizing: border-box; padding: var(--spacing-6) var(--spacing-6) var(--spacing-5_5);
+  background: var(--color-raised); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); outline: none; }
+.ui-sheet-title { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.ui-sheet-body { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-prose) var(--font-ui); }
+.ui-sheet-body p { margin: 0; }
+.ui-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
+
+.ui-side { position: fixed; top: var(--spacing-4); right: var(--spacing-4); bottom: var(--spacing-4); z-index: 21; display: flex; flex-direction: column;
+  width: var(--size-side-panel); max-width: calc(100vw - 2 * var(--spacing-4)); box-sizing: border-box; background: var(--color-raised);
+  border-radius: var(--radius-panel); box-shadow: var(--color-border-strong) 0 0 0 1px inset; outline: none; }
+.ui-side-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); }
+.ui-side-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-4_5) var(--spacing-5) var(--spacing-4);
+  border-bottom: 1px solid var(--color-border); }
+.ui-side-head > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
+.ui-side-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.ui-side-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-close { display: flex; align-items: center; justify-content: center; min-width: var(--size-hit); min-height: var(--size-hit); padding: 0;
+  border: 0; background: none; cursor: pointer; color: var(--color-text-mute); font: var(--text-md)/var(--leading-body) var(--font-ui); }
+.ui-side-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto; padding: var(--spacing-5); }
+.ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3_5); padding: var(--spacing-3_5) var(--spacing-5) var(--spacing-4_5);
+  border-top: 1px solid var(--color-border); }
+
+/* Menu: a popover under its trigger. */
+.ui-menu-anchor { position: relative; display: inline-flex; }
+.ui-menu { position: absolute; top: calc(100% + var(--spacing-1_5)); left: 0; z-index: 30; display: flex; flex-direction: column;
+  width: var(--size-menu); box-sizing: border-box; padding: var(--spacing-1_5); background: var(--color-raised); border-radius: var(--radius-card);
+  box-shadow: var(--shadow-menu); }
+.ui-menu.end { left: auto; right: 0; }
+.ui-menu-heading { display: flex; justify-content: space-between; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-2_5);
+  color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-menu-note { padding: var(--spacing-0_5) var(--spacing-2_5) var(--spacing-1_5); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-menu-divider { height: 1px; flex-shrink: 0; margin: var(--spacing-1) var(--spacing-1_5); background: var(--color-border); }
+.ui-menu-item { display: flex; align-items: baseline; gap: var(--spacing-2); width: 100%; min-height: 32px; box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-2_5); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left;
+  color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.ui-menu-item:hover:not(:disabled), .ui-menu-item:focus-visible, .ui-menu-item[aria-current="true"] { background: var(--color-surface); }
+.ui-menu-item:disabled { color: var(--color-text-mute); cursor: default; }
+.ui-menu-item .check { flex-shrink: 0; width: 14px; }
+.ui-menu-item .label { flex: 1; min-width: 0; }
+.ui-menu-item .hint { flex-shrink: 0; color: var(--color-text-mute); }
+.ui-menu-item:disabled .hint { font-size: var(--text-xs); }
+
+/* Segmented control and the Off/On toggle: the chosen part is a small ivory key. */
+.ui-seg, .ui-toggle { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-seg { background: var(--color-surface); border-radius: var(--radius-key); }
+.ui-seg button { padding: 5px var(--spacing-3); min-height: var(--size-hit); border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.ui-seg button[aria-checked="true"] { background: var(--color-key); color: var(--color-key-text); font-weight: 600; }
+.ui-seg button:disabled { color: var(--color-text-mute); cursor: default; }
+.ui-toggle { border: 0; background: var(--color-ground); border-radius: var(--radius-key-sm); cursor: pointer; }
+.ui-toggle span { width: 38px; padding: var(--spacing-1) 0; border-radius: 5px; text-align: center; color: var(--color-text-mute);
+  font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-toggle[aria-checked="false"] .off, .ui-toggle[aria-checked="true"] .on { background: var(--color-key); color: var(--color-key-text);
+  box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
+.ui-toggle:disabled { opacity: 0.6; cursor: default; }
+
+/* Chip: a quiet choice inside a field or a row of starters. */
+.ui-chip { display: inline-flex; align-items: center; gap: var(--spacing-1_5); min-height: var(--size-hit); padding: 5px var(--spacing-2_5);
+  border: 0; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.ui-chip[aria-pressed="true"] { background: var(--color-key); color: var(--color-key-text); box-shadow: none; font-weight: 600; }
+.ui-chip.mono { font-family: var(--font-code); }
+
+/* Check rows: ✓ done, × failed, ! needs the person, spinner while Assieme works, nothing yet when pending. */
+.ui-check { display: flex; align-items: baseline; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-check .mark { display: inline-flex; justify-content: center; flex-shrink: 0; width: 14px; align-self: center; }
+.ui-check.done { color: var(--color-text-soft); }
+.ui-check.done .mark { color: var(--color-working); }
+.ui-check.failed .mark { color: var(--color-text); }
+.ui-check.warn .mark { color: var(--color-needs-you-text); font-weight: 700; }
+.ui-check.pending { color: var(--color-text-mute); }
+.ui-check .detail { color: var(--color-text-mute); }
+
+.ui-spinner { display: inline-block; flex-shrink: 0; animation: ui-spin 1s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui-spinner { animation: none; } }
+
+/* Toast: the result of an action, with Undo while it can still be taken back. */
+.ui-toast { position: fixed; left: 50%; bottom: var(--spacing-6); z-index: 40; transform: translateX(-50%); display: flex; align-items: baseline;
+  gap: var(--spacing-3); max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box; padding: var(--spacing-2_5) var(--spacing-2_5) var(--spacing-2_5) var(--spacing-4);
+  background: var(--color-raised); border-radius: var(--radius-card); box-shadow: var(--shadow-menu); color: var(--color-text);
+  font: var(--text-md)/var(--leading-prose) var(--font-ui); }
+.ui-toast .ui-text-action { padding: 0 var(--spacing-1_5); }
+
+/* Terminal frame: dark and neutral in every mode. */
+.ui-terminal { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: clip; background: var(--color-terminal);
+  border-radius: var(--radius-md); }
+.ui-terminal-head { display: flex; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-3_5); border-bottom: 1px solid var(--color-border);
+  color: var(--color-terminal-dim); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-terminal-head .title { flex: 1; font-weight: 600; }
+.ui-terminal-body { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; min-height: 0; padding: var(--spacing-3_5);
+  color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); }
+
+/* Assieme's mark beside its own lines. */
+.ui-badge { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; border-radius: var(--radius-xs);
+  background: var(--color-assieme); color: var(--color-ground); font: 700 var(--text-xs)/12px var(--font-code); }

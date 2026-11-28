@@ -19,13 +19,13 @@
 .modal.tools .tools-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .modal.tools .tools-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font: inherit; font-size: 13px;
   line-height: 16px; border-radius: 999px; border: 1px solid transparent; background: none; cursor: pointer; }
-.modal.tools .tools-chip.on { padding-left: 10px; font-weight: 500; color: var(--quiet-ink); border-color: var(--quiet-accent);
-  background: color-mix(in srgb, var(--quiet-accent) 8%, transparent); }
-.modal.tools .tools-chip.on svg { color: var(--quiet-accent); }
+.modal.tools .tools-chip.on { padding-left: 10px; font-weight: 500; color: var(--quiet-ink); border-color: var(--color-text);
+  background: var(--color-raised); }
+.modal.tools .tools-chip.on svg { color: var(--color-text); }
 .modal.tools .tools-chip.off { color: var(--quiet-mute); border-color: var(--quiet-line-strong); }
 .modal.tools .tools-chip.locked { padding-left: 10px; color: var(--quiet-slate); background: var(--quiet-fog); cursor: default; }
 .modal.tools .tools-chip.locked svg, .modal.tools .tools-locked svg { color: var(--quiet-control); flex-shrink: 0; }
-.modal.tools .tools-chip:focus-visible { outline: 2px solid var(--quiet-accent); outline-offset: 2px; }
+.modal.tools .tools-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .tools-locked { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 18px;
   color: var(--quiet-slate); }
 .modal.tools .tools-locked svg { margin-top: 3px; }
@@ -37,6 +37,6 @@
 .modal.tools .tools-switch { flex-shrink: 0; width: 36px; height: 22px; padding: 2px; display: flex; align-items: center;
   border: 0; border-radius: 999px; background: var(--quiet-line-strong); cursor: pointer; }
 .modal.tools .tools-switch span { width: 18px; height: 18px; border-radius: 999px; background: var(--quiet-surface); }
-.modal.tools .tools-switch.on { justify-content: flex-end; background: var(--quiet-accent); }
-.modal.tools .tools-switch:focus-visible { outline: 2px solid var(--quiet-accent); outline-offset: 2px; }
+.modal.tools .tools-switch.on { justify-content: flex-end; background: var(--color-key); }
+.modal.tools .tools-switch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .sheet-actions { justify-content: flex-end; }

@@ -1,9 +1,10 @@
-/* Paper "Main window", node "Body": the list and the panel, two white sheets on the pale ground. */
-.window { display: flex; gap: 12px; flex: 1; min-height: 0; padding: 12px 16px 16px; box-sizing: border-box; background: var(--quiet-bg); }
-.window-list { display: flex; min-height: 0; }
+/* Paper "agent selected (A)", node "Body": the 320 px list on the ground, then the panel, one step up, with rounded corners. */
+.window { display: flex; flex: 1; min-height: 0; padding: 0 var(--spacing-3_5) var(--spacing-3_5) 0; box-sizing: border-box; background: var(--color-ground); }
+.window-list { display: flex; flex-shrink: 0; width: var(--size-list); min-height: 0; box-sizing: border-box; padding: var(--spacing-3_5) var(--spacing-3) 0 var(--spacing-3_5); }
+.window-list .agent-list { width: auto; flex: 1; padding: 0; background: none; border: 0; border-radius: 0; }
 .window-list[hidden] { display: none; }
-.window-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--quiet-surface);
-  border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-card); box-shadow: var(--quiet-sheet-shadow); }
+.window-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--color-surface);
+  border-radius: var(--radius-panel); }
 .panel-pad { padding: 18px 24px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .panel-merged { margin: 18px 24px 0; padding: 12px 18px; border-radius: 14px; background: var(--quiet-fixed-tint); color: var(--quiet-working-text);

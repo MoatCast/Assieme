@@ -21,28 +21,28 @@ test("still draws the play pose with no motion, and the hand for needs you", () 
   render(<Musician instrument="violin" state="working" role="b" />);
   const img = screen.getByRole("img");
   expect(img.className).not.toContain("playing");
-  expect(img.querySelectorAll("g")).toHaveLength(1);
+  expect(img.querySelector("img")!.getAttribute("src")).toContain("playing-0");
   cleanup();
   const { container } = render(<Musician instrument="violin" state="asking" role="b" />);
-  expect([...container.querySelectorAll("rect")].some((r) => r.getAttribute("fill")?.includes("needs-you"))).toBe(true);
+  expect(container.querySelector("img")!.getAttribute("src")).toContain("needs-you");
 });
 
 test("off draws the dot, keeps the words for screen readers, and no picture", () => {
   setMusicianMode("off");
   const { container } = render(<Musician instrument="violin" state="asking" role="builder-2" />);
-  expect(container.querySelector("svg")).toBeNull();
+  expect(container.querySelector("img, svg")).toBeNull();
   expect(container.querySelector(".dot")).toBeTruthy();
   expect(screen.getByRole("img", { name: "builder-2, violin, needs you" })).toBeTruthy();
 });
 
 test("a change in another window applies at once", () => {
   render(<Musician instrument="violin" state="working" role="b" />);
-  expect(screen.getByRole("img").querySelector("svg")).toBeTruthy();
+  expect(screen.getByRole("img").querySelector("img")).toBeTruthy();
   act(() => {
     localStorage.setItem(MUSICIANS_KEY, "off");
     window.dispatchEvent(new StorageEvent("storage", { key: MUSICIANS_KEY }));
   });
-  expect(screen.getByRole("img").querySelector("svg")).toBeNull();
+  expect(screen.getByRole("img").querySelector("img")).toBeNull();
 });
 
 test("a change in this window applies at once", () => {

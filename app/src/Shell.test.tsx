@@ -77,7 +77,7 @@ let opened: (r: { team: string; role: string | null; view: string | null }) => v
 let settingsAsked: () => void = () => {};
 let newTeamAsked: () => void = () => {};
 vi.mock("./bridge", () => ({
-  setSetting, reviewUndo: undo, takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
+  setSetting, reviewUndo: undo, stopTeam: vi.fn(() => Promise.resolve({ stopped: 1 })), takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
   onOpen: (run: typeof opened) => { opened = run; return Promise.resolve(() => {}); },
   onOpenSettings: (run: () => void) => { settingsAsked = run; return Promise.resolve(() => {}); },
   onNewTeam: (run: () => void) => { newTeamAsked = run; return Promise.resolve(() => {}); },
@@ -94,6 +94,11 @@ const SNAP = (teams: ReturnType<typeof row>[], over: Partial<Snapshot> = {}): Sn
 });
 
 const flush = () => act(async () => {});
+const switcher = () => screen.getByRole("button", { name: /^Team: / });
+const pick = (name: string) => {
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) }));
+};
 beforeEach(() => {
   setSetting.mockReset();
   setSetting.mockResolvedValue({});
@@ -106,7 +111,7 @@ test("opens on First run until it's done, with no top bar", async () => {
   render(<Shell />);
   await flush();
   expect(screen.getByText("first run screen")).toBeTruthy();
-  expect(screen.queryByLabelText("Team")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Team: / })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   await flush();
   expect(setSetting).toHaveBeenCalledWith("first_run_done", true);
@@ -125,7 +130,7 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("tab")).toBeNull();
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Add agent" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "+ Add agent" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "board new task" }));
   expect(screen.getByText("new task for beta: b")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "task added" }));
@@ -137,7 +142,7 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
 test("a pick sticks while new teams appear, until that team stops", async () => {
   render(<Shell />);
   await flush();
-  fireEvent.change(screen.getByLabelText("Team"), { target: { value: "gamma" } });
+  pick("gamma");
   expect(screen.getByText("window for gamma")).toBeTruthy();
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("gamma", "c")])));
   expect(screen.getByText("window for gamma")).toBeTruthy();
@@ -145,23 +150,67 @@ test("a pick sticks while new teams appear, until that team stops", async () => 
   expect(screen.getByText("window for alpha")).toBeTruthy();
 });
 
-test("the team picker lists found teams too", async () => {
-  snap.current = SNAP([row("alpha", "a")], { found_teams: ["docs"] });
+test("the This Mac menu lists found teams too, with what each is doing, then New team and Connect", async () => {
+  snap.current = SNAP([row("alpha", "a", "blocked"), row("alpha", "b")], { found_teams: ["docs"] });
   render(<Shell />);
   await flush();
-  const options = [...(screen.getByLabelText("Team") as HTMLSelectElement).options].filter((o) => !o.disabled).map((o) => o.value);
-  expect(options).toEqual(["alpha", "docs", "new"]);
+  fireEvent.click(switcher());
+  const teams = screen.getAllByRole("menuitemradio");
+  expect(teams.map((t) => t.textContent)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team…⌘N", "Connect a machine…", "Stop alpha…⌘."]);
+});
+
+test("teams on another machine are grouped under it, after this Mac", async () => {
+  snap.current = SNAP([{ ...row("ml", "x"), machine: "gpu-box", reachable: true } as ReturnType<typeof row>, row("alpha", "a")]);
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  const groups = screen.getAllByRole("group");
+  expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["On This Mac", "On gpu-box"]);
+  expect(groups[1].textContent).toContain("Connected");
+  expect(groups[1].textContent).toContain("Keeps working while this Mac sleeps");
+});
+
+test("Stop team asks first, from the menu or ⌘.; keeping them running is the ivory key", async () => {
+  const b = await import("./bridge") as unknown as { stopTeam: ReturnType<typeof vi.fn> };
+  render(<Shell />);
+  await flush();
+  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  const sheet = screen.getByRole("dialog", { name: "Stop beta?" });
+  expect(sheet.textContent).toContain("1 agent stop.");
+  expect(screen.getByRole("button", { name: "Keep them running" }).className).toContain("primary");
+  fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: /Stop beta/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  expect(b.stopTeam).toHaveBeenCalledWith("beta");
+});
+
+test("Appearance: Dark only for now, and the musicians' mode", async () => {
+  render(<Shell />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  expect(screen.getByRole("menuitemradio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+  expect((screen.getByRole("menuitemradio", { name: /Light/ }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Still" }));
+  expect(localStorage.getItem("assieme.musicians")).toBe("still");
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  expect(screen.getByRole("menuitemradio", { name: "Still" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Animated" }));
 });
 
 test("New team… in the team picker opens New team and keeps the team shown", async () => {
   snap.current = SNAP([row("alpha", "a")]);
   render(<Shell />);
   await flush();
-  expect(screen.getByLabelText("Team").closest("[inert]")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Team"), { target: { value: "new" } });
+  expect(switcher().closest("[inert]")).toBeNull();
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: /New team/ }));
   expect(screen.getByText("new team screen")).toBeTruthy();
-  expect((screen.getByLabelText("Team") as HTMLSelectElement).value).toBe("alpha");
-  expect(screen.getByLabelText("Team").closest("[inert]")).toBeTruthy(); // the window behind can't be reached
+  expect(switcher().textContent).toContain("alpha");
+  expect(switcher().closest("[inert]")).toBeTruthy(); // the window behind can't be reached
 });
 
 test("New Team (⌘N) in the File menu opens New team", async () => {
@@ -194,10 +243,10 @@ test("Add agent is there for a team started in Assieme, not a found one", async 
   snap.current = SNAP([row("alpha", "a")], { found_teams: ["docs"] });
   render(<Shell />);
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" }));
   expect(screen.getByText("add agent to alpha: a")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Team"), { target: { value: "docs" } });
-  expect(screen.queryByRole("button", { name: "Add agent" })).toBeNull();
+  pick("docs");
+  expect(screen.queryByRole("button", { name: "+ Add agent" })).toBeNull();
 });
 
 test("Settings opens from the gear, closes, and can show First run", async () => {
@@ -246,7 +295,8 @@ test("no team at all still reaches the window", async () => {
   render(<Shell />);
   await flush();
   expect(screen.getByText("window for none")).toBeTruthy();
-  expect(screen.queryByLabelText("Team")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Choose a team, This Mac" })); // Paper "no team running"
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team…⌘N", "Connect a machine…"]);
 });
 
 test("the empty window's New team button opens New team", async () => {

@@ -9,7 +9,7 @@ export default function useModal(onEscape: () => void, refocus: unknown[]) {
     return () => opener?.focus?.();
   }, []);
   useEffect(() => {
-    const primary = ref.current?.querySelector<HTMLElement>(".sheet-actions .btn-primary:not(:disabled)");
+    const primary = ref.current?.querySelector<HTMLElement>(".sheet-actions :is(.btn-primary, .ui-key-primary):not(:disabled)");
     (primary ?? ref.current)?.focus();
   }, refocus); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -18,7 +18,7 @@ export default function useModal(onEscape: () => void, refocus: unknown[]) {
       e.stopPropagation();
       onEscape();
     } else if (e.key === "Tab") {
-      const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, [tabindex]:not([tabindex='-1'])") ?? [])];
+      const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1'])") ?? [])];
       const [first, last] = [items[0], items[items.length - 1]];
       if (!first) return;
       if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {

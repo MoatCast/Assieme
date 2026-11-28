@@ -31,7 +31,7 @@
 .editor-select-wrap { position: relative; display: block; }
 .editor-select-wrap svg { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .editor-text { flex: 1; min-height: 120px; padding: 12px 14px; border-radius: 14px; resize: none; font-size: 13px; line-height: 20px; }
-.editor-input:focus, .editor-select:focus, .editor-text:focus { outline: 2px solid var(--quiet-accent); outline-offset: -1px; }
+.editor-input:focus, .editor-select:focus, .editor-text:focus { outline: 2px solid var(--color-focus); outline-offset: -1px; }
 .editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .editor-chip { padding: 5px 11px; border: 1px solid var(--quiet-line-strong); border-radius: var(--quiet-radius-control); background: none;
   font-size: 13px; line-height: 16px; color: var(--quiet-slate); cursor: pointer; }
