@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import {
   activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState,
-  paneAct, quitApp, quitCheck, serviceInstall, teamsByMachine, windowOpen,
+  paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
@@ -122,6 +121,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [machines, setMachines] = useState<MachineTeams[]>([]);
   const [quitting, setQuitting] = useState<string[] | null>(null);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(() => {
@@ -171,18 +171,29 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     try {
       const agents = await quitCheck();
       if (!agents.length) return await quitApp(false);
-      await invoke("quit_sheet", { open: true });
+      await quitSheet(true);
       setQuitting(agents);
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     }
   };
-  const keepRunning = () => { setQuitting(null); void invoke("quit_sheet", { open: false }); };
+  const keepRunning = () => { setQuitting(null); void quitSheet(false); };
+  const stopAndQuit = async () => {
+    if (stopping) return;
+    setStopping(true);
+    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(e instanceof Error ? e.message : String(e)); }
+  };
+  useEffect(() => {
+    if (!quitting) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !stopping) keepRunning(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quitting, stopping]);
 
   const day = new Date().toLocaleDateString("sv"); // yyyy-mm-dd, as Activity's rows carry it
   const fixed = m ? fixes.filter((r) => r.day === day && r.outcome === "fixed").length : null;
-  const needing = new Set((m?.teams ?? []).flatMap((t) => t.items.map((i) => i.role)));
-  const checking = fixes.filter((r) => r.outcome === "checking" && r.agent && !needing.has(r.agent));
+  const needing = new Set((m?.teams ?? []).flatMap((t) => t.items.map((i) => `${t.name}|${i.role}`)));
+  const checking = fixes.filter((r) => r.outcome === "checking" && r.agent && !needing.has(`${r.team}|${r.agent}`));
   const known = new Set((m?.teams ?? []).map((t) => t.name));
   const elsewhere = machines.filter((x) => x.machine !== null && x.reachable).flatMap((x) => x.teams.filter((t) => t.running && !known.has(t.name)).map((t) => ({ ...t, label: x.label })));
   const line = m && today(m, fixed);
@@ -192,7 +203,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     return (
       <div ref={panel}>
         <Sheet title="Stop agents and quit?" onClose={keepRunning}
-          actions={<><Key onClick={() => void quitApp(true).catch((e) => { setQuitting(null); setNote(String(e)); })}>Stop agents and quit</Key><Key kind="primary" onClick={keepRunning}>Don’t quit</Key></>}>
+          actions={<><Key disabled={stopping} onClick={() => void stopAndQuit()}>Stop agents and quit</Key><Key kind="primary" disabled={stopping} onClick={keepRunning}>Don’t quit</Key></>}>
           <div className="mb-quit"><QuitText agents={quitting} teams={m?.teams ?? []} /></div>
         </Sheet>
       </div>
@@ -210,7 +221,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       {m && m.teams.filter((t) => t.need).map((t) => <Team key={t.name} team={t} press={press} />)}
       {checking.map((r) => (
         <div className="mb-row" key={r.id ?? r.agent}>
-          <Face team={r.agent!} role={r.agent!} state="working" />
+          {r.team && <Face team={r.team} role={r.agent!} state="working" />}
           <span className="mb-grow mb-soft"><Code>{r.agent}</Code> <span className="mb-assieme">◌ Assieme is checking</span></span>
         </div>
       ))}

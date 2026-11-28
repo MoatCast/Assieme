@@ -97,7 +97,7 @@ test("Assieme's fixes are fix rows, with their outcome as icon and words", async
 
 test("Send now on a held row sends the held messages and says how many", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 12 });
-  await open([row("q", { by: "auto", action: "quiet", agent: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
   fireEvent.click(screen.getByRole("button", { name: "Send now" }));
   await act(async () => {});
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");

@@ -87,9 +87,9 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
   const note = (r: ActivityRow, text: string) => r.id && setNotes((n) => ({ ...n, [r.id!]: text }));
 
   const sendNow = async (r: ActivityRow) => {
-    if (!team || !r.agent) return;
+    if (!team || !r.held_for) return;
     try {
-      const { sent } = await heldSendNow(team, r.agent);
+      const { sent } = await heldSendNow(team, r.held_for);
       note(r, sent === 1 ? "1 held message sent." : `${sent} held messages sent.`);
       setTick((t) => t + 1);
     } catch (e) {
@@ -130,7 +130,7 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
                   {r.id && notes[r.id] && <span className="activity-sub activity-note">{notes[r.id]}</span>}
                 </div>
                 <div className="activity-actions">
-                  {r.action === "quiet" && r.agent && team && <Key size="sm" onClick={() => void sendNow(r)}>Send now</Key>}
+                  {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Send now</Key>}
                   {r.undo && r.id && <UndoButton row={r} onDone={() => setTick((t) => t + 1)} onNote={(text) => note(r, text)} />}
                 </div>
               </div>

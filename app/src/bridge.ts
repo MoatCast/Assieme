@@ -186,8 +186,8 @@ export const bringOverImport = (id: string, ticked: string[]) => brain<TeamDraft
 /** The app's own dialog: `window.confirm` shows nothing in its web view, so it would replace without asking. */
 export const confirmDiscard = () =>
   ask("Discard this new team?", { title: "New team", kind: "warning", okLabel: "Discard", cancelLabel: "Keep setting up" });
-/** Asked by the app itself, not the panel: a question attached to the panel would hide with it. */
-export const confirmStopAndQuit = (text: string) => invoke<boolean>("quit_ask", { text });
+/** The quit question is drawn in the panel's own window: `open` makes the window sheet-sized, false hides the panel. */
+export const quitSheet = (open: boolean) => invoke<void>("quit_sheet", { open });
 /** The team of each agent running on this Mac. */
 export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
@@ -331,6 +331,9 @@ export type ActivityRow = {
   problem: string | null;
   /** The words a nudge sent (the panel's "Show the message Assieme sent"). */
   sent?: string | null;
+  /** A held-notes row: the agent the notes are held for (the one Send now releases). */
+  held_for?: string | null;
+  team?: string | null;
   kind?: ActivityKind;
 };
 export type TeamMap = {

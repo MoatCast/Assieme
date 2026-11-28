@@ -299,13 +299,15 @@ pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), Stri
 /// from closing when focus moves; closed hides the panel, which the next click on the icon fits again.
 pub fn quit_sheet<R: Runtime>(app: &AppHandle<R>, open: bool) -> Result<(), String> {
     let w = app.get_webview_window("menu").ok_or("no panel")?;
-    SHEET_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);
     if !open {
+        SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
         hide_panel(app);
         return Ok(());
     }
     w.set_size(tauri::LogicalSize::new(SHEET_WINDOW.0, SHEET_WINDOW.1))
         .map_err(|e| e.to_string())?;
+    // only once it has resized: a failed open must not leave the panel unable to close
+    SHEET_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     w.center().map_err(|e| e.to_string())?;
     w.set_focus().map_err(|e| e.to_string())
 }

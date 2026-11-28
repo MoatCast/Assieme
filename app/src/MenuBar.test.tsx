@@ -6,15 +6,13 @@ const b = vi.hoisted(() => ({
   menuState: vi.fn(), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
   notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
   notificationsPause: vi.fn(), notificationsResume: vi.fn(),
-  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()),
+  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()), quitSheet: vi.fn(() => Promise.resolve()),
   activityList: vi.fn((..._: unknown[]) => Promise.resolve({ rows: [] as unknown[] })),
   teamsByMachine: vi.fn(() => Promise.resolve({ machines: [] as unknown[] })),
   onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
 vi.mock("./bridge", () => b);
-const invoke = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("./Terminals", () => ({ ago: (s: number | null) => (s ? `${Math.round(s / 60)}m` : "") }));
 vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
@@ -157,7 +155,7 @@ test("quitting with no agents running quits at once", async () => {
   fireEvent.click(screen.getByText("Quit Assieme…"));
   await flush();
   expect(b.quitApp.mock.calls).toEqual([[false]]);
-  expect(invoke).not.toHaveBeenCalled();
+  expect(b.quitSheet).not.toHaveBeenCalled();
 });
 
 test("quitting while agents run asks on a drawn sheet; Don't quit leaves them running, and only the other key stops them", async () => {
@@ -166,13 +164,13 @@ test("quitting while agents run asks on a drawn sheet; Don't quit leaves them ru
   await flush();
   fireEvent.click(screen.getByText("Quit Assieme…"));
   await flush();
-  expect(invoke).toHaveBeenCalledWith("quit_sheet", { open: true });
+  expect(b.quitSheet).toHaveBeenCalledWith(true);
   expect(screen.getByText("Stop agents and quit?")).toBeTruthy();
   expect(b.quitApp).not.toHaveBeenCalled();
   expect(document.activeElement?.textContent).toBe("Don’t quit"); // the safe key has focus, so a slip never stops them
   fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
   await flush();
-  expect(invoke).toHaveBeenLastCalledWith("quit_sheet", { open: false });
+  expect(b.quitSheet).toHaveBeenLastCalledWith(false);
   expect(b.quitApp).not.toHaveBeenCalled();
   expect(screen.queryByText("Stop agents and quit?")).toBeNull();
   fireEvent.click(screen.getByText("Quit Assieme…"));
@@ -188,9 +186,27 @@ test("Escape on the quit sheet keeps the agents running", async () => {
   await flush();
   fireEvent.click(screen.getByText("Quit Assieme…"));
   await flush();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  (document.activeElement as HTMLElement | null)?.blur(); // focus outside the sheet: Escape still answers it
+  fireEvent.keyDown(window, { key: "Escape" });
   await flush();
   expect(b.quitApp).not.toHaveBeenCalled();
+  expect(screen.queryByText("Stop agents and quit?")).toBeNull();
+});
+
+test("a quit that fails closes the sheet and says why, and the keys wait while it runs", async () => {
+  b.quitCheck.mockResolvedValue(["docs-site"]);
+  let fail: (e: Error) => void = () => {};
+  b.quitApp.mockReturnValue(new Promise((_, no) => { fail = no; }));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop agents and quit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop agents and quit" }));
+  expect(b.quitApp).toHaveBeenCalledTimes(1);
+  expect((screen.getByRole("button", { name: "Don’t quit" }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => fail(new Error("The service didn’t stop.")));
+  expect(b.quitSheet).toHaveBeenLastCalledWith(false);
   expect(screen.queryByText("Stop agents and quit?")).toBeNull();
 });
 
@@ -206,7 +222,7 @@ test("the quit text names the agents here, the teams that keep running elsewhere
 test("what Assieme is checking, a paused agent and a team on another machine each have their row", async () => {
   const today = new Date().toLocaleDateString("sv");
   b.activityList.mockResolvedValue({ rows: [
-    { id: "1", day: today, outcome: "checking", agent: "builder-3" }, { id: "2", day: today, outcome: "fixed", agent: "tester" }, { id: "3", day: today, outcome: "fixed", agent: "tester" },
+    { id: "1", day: today, outcome: "checking", agent: "builder-3", team: "checkout-service" }, { id: "2", day: today, outcome: "fixed", agent: "tester" }, { id: "3", day: today, outcome: "fixed", agent: "tester" },
   ] });
   b.teamsByMachine.mockResolvedValue({ machines: [{ machine: "gpu", label: "gpu-box", reachable: true, teams: [{ name: "ml-pipeline", running: true, agents: 2, need: 0 }] }] });
   b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "This Mac", need: 1, items: [

@@ -178,6 +178,9 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
             "title": title(e), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
             "outcome": outcome, "outcome_at": out.map_or(Value::Null, |o| hhmm(status::parse_ts(&o["at"]))),
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
+            "team": e["team"],
+            // a held-notes row: who the notes are held for, the last name of its "from -> to" label
+            "held_for": e["pair"][2].as_str().and_then(|p| p.rsplit(" -> ").next()).filter(|_| action == "quiet"),
             "kind": match action { "finished" => "finished", "menu" | "answer" => "answer", _ => "fix" },
         }));
     }
