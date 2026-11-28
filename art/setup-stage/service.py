@@ -133,8 +133,8 @@ STAGE = {
     # 4d: he crouches towards the stack, which sits by the podium under his hand
     "4d": ("spot-wide", [(P, "score-stack", 474, FRONT - 8), ("conductor", "pick-score-4|flip", *PODIUM)]),
     "5e": ("spot-wide", [("conductor", "turn-page-4", *PODIUM)]),
-    "8a": ("half", [(P, "dust-sheet", 440, BACK + 2), (P, "dust-sheet", 476, FRONT + 2),
-                    ("stagehand", "uncover-3", 392, FRONT)]),
+    # 8a: the draft was closed at Task, before any seats: the stagehand uncovers the podium
+    "8a": ("half", [("stagehand", "uncover-3", 470, FRONT)], {"podium": "podium-covered"}),
 }
 
 
@@ -186,6 +186,7 @@ def compose_stage(scene, height=WIN[1]):
     from PIL import ImageOps
     lights, layers, *opts = STAGE[scene]
     text_edge = (opts[0] if opts else {}).get("text_edge", TEXT_EDGE)
+    podium = (opts[0] if opts else {}).get("podium", "podium")
     art = Image.open(os.path.join(HERE, "backdrop", "stage-big.png")).convert("RGBA")
     for layer in layers:  # floor marks first, flat on the boards
         if layer[1] == "mark":
@@ -193,7 +194,7 @@ def compose_stage(scene, height=WIN[1]):
             m = m.crop(m.getbbox())
             m = still.dim(m.resize((m.width, max(1, m.height // 2)), Image.NEAREST), 0.55)
             place(art, m, layer[2], layer[3], scale=1)
-    rest = [l for l in layers if l[1] != "mark"] + [(P, "podium", *PODIUM_AT)]
+    rest = [l for l in layers if l[1] != "mark"] + [(P, podium, *PODIUM_AT)]
     # back to front by feet line; the conductor stands on the podium, so after it
     for layer in sorted(rest, key=lambda l: (l[0] == "conductor", l[3])):
         who, name, x, y = layer[:4]
@@ -203,7 +204,7 @@ def compose_stage(scene, height=WIN[1]):
         s = still.sprite(who, name.removesuffix("|flip"))
         s = ImageOps.mirror(s) if flip else s
         s = still.dim(s, layer[4]) if len(layer) > 4 else s
-        place(art, s, x, y, scale=1 if name == "podium" or one else SPRITE)
+        place(art, s, x, y, scale=1 if name.startswith("podium") or one else SPRITE)
     art = veil(still.light(art, lights), text_edge)
     art = dither_fade(art, opacity_for(art.width, art.height, *STAGE_LIT, text_edge=text_edge,
                                        bottom=FLOOR_FRONT, top=(opts[0] if opts else {}).get("top", TOP_BAR)), GROUND)

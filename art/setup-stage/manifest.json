@@ -1647,23 +1647,14 @@
      ],
      "layers": [
       {
-       "prop": "dust-sheet",
+       "prop": "podium-covered",
        "frames": [
-        "props/dust-sheet.png"
-       ],
-       "x": 440,
-       "y": 314,
-       "z": 0
-      },
-      {
-       "prop": "podium",
-       "frames": [
-        "props/podium.png"
+        "props/podium-covered.png"
        ],
        "x": 524,
        "y": 328,
        "sprite_scale": 1,
-       "z": 1
+       "z": 0
       },
       {
        "who": "stagehand",
@@ -1677,18 +1668,9 @@
         "final/stagehand/uncover-2.png",
         "final/stagehand/uncover-3.png"
        ],
-       "x": 392,
+       "x": 470,
        "y": 344,
-       "z": 2
-      },
-      {
-       "prop": "dust-sheet",
-       "frames": [
-        "props/dust-sheet.png"
-       ],
-       "x": 476,
-       "y": 346,
-       "z": 3
+       "z": 1
       }
      ]
     }

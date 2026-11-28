@@ -101,12 +101,13 @@ def variant(scene):
                 ls.append(layer(who, name.removesuffix(".png"), x, y))
         return {"backdrop": "backstage", "lights": [{"dim": dim}], "layers": z(ls)}  # drawn in list order
     if scene in service.STAGE:
-        lights, layers, *_ = service.STAGE[scene]
+        lights, layers, *opts = service.STAGE[scene]
+        podium = (opts[0] if opts else {}).get("podium", "podium")
         marks = [dict(layer("prop", "mark", l[2], l[3], dim=0.55, sprite_scale=1), flat=True)
                  for l in layers if l[1] == "mark"]  # flat tape on the floor, under everyone
-        rest = [l for l in layers if l[1] != "mark"] + [("prop", "podium", *service.PODIUM_AT)]
+        rest = [l for l in layers if l[1] != "mark"] + [("prop", podium, *service.PODIUM_AT)]
         rest = sorted(rest, key=lambda l: (l[0] == "conductor", l[3]))  # as service.compose_stage draws them
-        ls = marks + [layer(*l[:4], sprite_scale=1) if l[1] == "podium" else layer(*l) for l in rest]
+        ls = marks + [layer(*l[:4], sprite_scale=1) if l[1].startswith("podium") else layer(*l) for l in rest]
         return {"backdrop": "stage", "lights": [{"state": lights}], "layers": z(ls)}
     backdrop, lights, layers = still.SCENES[scene]
     ls = [layer(*l, sprite_scale=1) for l in sorted(layers, key=lambda l: l[3])]  # as still.compose draws them

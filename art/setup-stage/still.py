@@ -83,8 +83,9 @@ SCENES = {
                                   ("conductor", "downbeat-0", *PODIUM)]),
     "5b": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), (P, "chair", 132, FLOOR + 2),
                              (P, "folder", 132, FLOOR - 10), ("conductor", "downbeat-0", *PODIUM)]),
-    "5d": ("stage", "full", [("band", "violin/resting", 92, BACK_ROW), ("band", "reviewer/resting", 118, FLOOR),
-                             ("stagehand", "idle-0", 150, PODIUM[1]), ("conductor", "downbeat-0", *PODIUM)]),
+    # 5d: reviewer is blocked on sign-in: its chair stands empty with its case (the steward is only suggested here)
+    "5d": ("stage", "full", [("band", "violin/resting", 92, BACK_ROW), (P, "chair", 118, FLOOR + 2),
+                             (P, "case-small", 124, FLOOR + 1), ("conductor", "downbeat-0", *PODIUM)]),
     "8b": ("stage", "half", [("stagehand", "carry-chairs-5", 50, FLOOR), (P, "chair-folded", 78, FLOOR + 2)]),
     "start": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR),
                                 ("conductor", "downbeat-4", *PODIUM)]),
