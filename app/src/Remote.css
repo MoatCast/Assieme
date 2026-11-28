@@ -1,22 +1,16 @@
 /* Remote machines (step 15), from Paper "v2 — New team: remote machine", "Connect a machine: …" and
    "Team: remote machine unreachable". Colours only from tokens.css. */
 .rm-grow { flex: 1; min-width: 0; }
-.rm-muted { color: var(--color-text-mute); }
-.rm-waste { color: var(--color-note-text); }
 .rm-error { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-needs-you-text); }
 .rm-icon { flex-shrink: 0; }
-.rm-act,.rm-field .rm-act{ padding: 0; background: none; border: 0; font: inherit; font-size: 13px; line-height: 16px; cursor: pointer; }
+.rm-act{ padding: 0; background: none; border: 0; font: inherit; font-size: 13px; line-height: 16px; cursor: pointer; }
 .rm-act { font-weight: 500; color: var(--color-text); }
 
 /* New team: where the agents run, and the machine row */
-.rm-where { display: flex; flex-direction: column; gap: 10px; }
+
 
 /* New team's Where step: push buttons (the .option style in NewTeam.css). */
-.rm-field { gap: 12px; }
-.rm-field > .link { align-self: flex-start; }
-.rm-machine { display: flex; flex-direction: column; background: var(--color-raised); border: 1px solid var(--color-border); border-radius: 14px; }
-.rm-status { display: flex; align-items: center; gap: 18px; padding: 9px 12px; font-size: 12px; line-height: 16px; color: var(--color-text-soft); }
-.rm-field .rm-status .rm-act { font-size: 12px; }
+
 .rm-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-soft); }
 .rm-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 4px; background: var(--color-note-text); }
 .rm-path, .field .rm-path { min-width: 0; padding: 0; border: 0; outline: none; background: none; font: inherit; color: var(--color-text); }

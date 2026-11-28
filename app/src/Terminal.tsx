@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
+import "./Terminal.css";
 import { openTerminal, readTerminal, type TerminalHandle } from "./bridge";
 
 /** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text. */
@@ -39,7 +40,7 @@ export default function Terminal({ session, address, typing: startTyping = false
 
   useEffect(() => {
     const term = new Xterm({
-      fontFamily: "Geist Mono, ui-monospace, monospace", fontSize: 12.5, convertEol: false, theme: theme(),
+      fontFamily: '"IBM Plex Mono", ui-monospace, monospace', fontSize: 12.5, convertEol: false, theme: theme(),
       screenReaderMode: true, // VoiceOver reads what the agent prints
     });
     // ⌘L leaves the terminal, which otherwise keeps Tab, Shift-Tab and Escape for the agent. (In the main window,

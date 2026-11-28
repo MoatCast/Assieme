@@ -180,3 +180,6 @@ export function startingRoles(roles: RoleDraft[], out: Set<string>): RoleDraft[]
   };
   return roles.filter((r) => !out.has(r.name)).map((r) => (r.parent && out.has(r.parent) ? { ...r, parent: lead(r.parent) } : r));
 }
+
+/** Which kinds of agent are installed and signed in on a machine. */
+export type Clis = Partial<Record<import("./bridge").AgentKind, boolean>>;

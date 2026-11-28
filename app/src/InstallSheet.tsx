@@ -28,7 +28,7 @@ export default function InstallSheet({ agent, start, status, onClose, pollMs = 2
   };
   return (
     <SetupSheetFrame titleId="install-title" escape={escape} deps={[primary?.label, primary?.busy]}>
-      <InstallFlow agent={agent} start={start} status={status} pollMs={pollMs} machine={machine} inSheet confirmed={confirmed}
+      <InstallFlow agent={agent} start={start} status={status} pollMs={pollMs} machine={machine} confirmed={confirmed}
         onChoose={onChoose} onDone={onClose} onSkip={onClose} onAction={setPrimary} />
     </SetupSheetFrame>
   );

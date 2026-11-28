@@ -62,10 +62,9 @@ const SILENT_MS = 4000;
 
 export type FlowAction = { label: string; act: () => void; busy: boolean } | null;
 
-/** Installing an agent, then signing in to it, in a terminal the person can see. It sits in the Agent step's panel
- *  (the panel's footer draws the primary it hands over through onAction) or in InstallSheet (`inSheet`: it draws its
- *  own row of buttons). status: a poll that tells when the sign-in worked. */
-export default function InstallFlow({ agent, start, status, onDone, onSkip, onAction, pollMs = 2000, machine, inSheet = false, confirmed = false, onChoose }: {
+/** Installing an agent, then signing in to it, in a terminal the person can see. It sits in InstallSheet, which draws
+ *  the sheet's frame; onAction hands it the primary action. status: a poll that tells when the sign-in worked. */
+export default function InstallFlow({ agent, start, status, onDone, onSkip, onAction, pollMs = 2000, machine, confirmed = false, onChoose }: {
   agent: AgentKind;
   start: "install" | "signin";
   status: SetupStatus | null;
@@ -75,7 +74,6 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
   pollMs?: number;
   /** Another machine (step 15): it installs there, in a terminal on that machine. */
   machine?: string;
-  inSheet?: boolean;
   /** The person already agreed to the install (Setup 2a): it begins at once and the sheet starts at "Installing". */
   confirmed?: boolean;
   /** "Choose another coding agent", offered when an install failed or the plan lacks the agent. */
@@ -107,7 +105,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
       setAddress(null);
       setPrinted("");
       setOutcome(null);
-    } else if (inSheet) {
+    } else {
       setStep("installing");
       setAddress(null);
       setPrinted("");
@@ -118,7 +116,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
       if (kind === "install") setStep("installing");
     } catch (e) {
       setError(message(e));
-      if (kind === "install" && inSheet) setStep("failed");
+      if (kind === "install") setStep("failed");
     } finally {
       setBusy(false);
     }
@@ -180,7 +178,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
   // In the sheet a sign-in ends by itself: the agent's own status says signed in, cancelled, timed out or no plan.
   const finished = useRef(false);
   useEffect(() => {
-    if (!inSheet || step !== "signin" || !address || machine) return;
+    if (step !== "signin" || !address || machine) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
@@ -199,26 +197,26 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
       stopped = true;
       clearTimeout(timer);
     };
-  }, [inSheet, step, address, agent, machine, pollMs]);
+  }, [step, address, agent, machine, pollMs]);
   // A command that waits for the keyboard before it opens a browser would leave the sheet waiting for nothing:
   // when the terminal has said something but shows no sign-in link after a few seconds, Show details opens itself.
   const saidRef = useRef("");
   saidRef.current = printed;
   useEffect(() => {
-    if (!inSheet || step !== "signin" || !address) return;
+    if (step !== "signin" || !address) return;
     const t = setTimeout(() => {
       const said = saidRef.current.replace(ESCAPES, "").trim();
       if (said && !signinHints(saidRef.current).url) setDetails(true);
     }, SILENT_MS);
     return () => clearTimeout(t);
-  }, [inSheet, step, address]);
+  }, [step, address]);
   const signedNow = signedIn || outcome?.state === "signed_in";
   useEffect(() => {
-    if (inSheet && step === "signin" && signedNow && !finished.current) {
+    if (step === "signin" && signedNow && !finished.current) {
       finished.current = true;
       void stopThen(onDone);
     }
-  }, [inSheet, step, signedNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [step, signedNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const primary: FlowAction = step === "confirm" ? { label: `Install ${name}`, act: () => void begin("install"), busy: busy || !commands }
     : step === "installing" ? { label: "Cancel", act: () => void stopThen(onSkip), busy: false }
@@ -227,187 +225,120 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
   useEffect(() => { onAction(primary); }, [step, busy, !!commands, signedIn, address, name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const terminal = address && (
-    <div className={inSheet && !details ? "sheet-terminal setup-terminal off" : inSheet ? "sheet-terminal setup-terminal" : "sheet-terminal"}>
+    <div className={details ? "sheet-terminal setup-terminal" : "sheet-terminal setup-terminal off"}>
       <Terminal key={address} session="assieme" address={address} typing
         onText={(t) => setPrinted((p) => (p + t).slice(-8000))} />
     </div>
   );
-  // VoiceOver and the keyboard can't easily get text out of a terminal: the link and code are repeated here.
-  const plain = !inSheet && (hints.url || hints.code) && (
-    <div className="sheet-command signin-plain">
-      {hints.code && <p>Code: <code>{hints.code}</code></p>}
-      {hints.url && <p>Link: <code>{hints.url}</code></p>}
-    </div>
-  );
-  const note = <span className="sheet-note" role="status">{error}</span>;
-  const quiet = inSheet ? "btn-quiet" : "quiet";
-  const own = inSheet && (
-    <button type="button" className="btn-primary" disabled={primary!.busy} onClick={primary!.act}>{primary!.label}</button>
-  );
-  const row = (children: React.ReactNode) => <div className={inSheet ? "sheet-actions" : "flow-actions"}>{children}</div>;
 
-  if (inSheet) {
-    const lastLine = printed.replace(ESCAPES, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
-    const url = hints.url;
-    const shortLink = (() => {
-      if (!url) return "";
-      try {
-        const u = new URL(url);
-        return `${u.host}${u.pathname.split("/").slice(0, 2).join("/")}/…`;
-      } catch {
-        return url.slice(0, 24) + "…";
-      }
-    })();
-    const copyLink = () => void navigator.clipboard?.writeText(url!).then(() => setCopied(true), () => {});
-    const showDetails = (
-      <TextAction onClick={() => setDetails((d) => !d)} aria-expanded={details}>{details ? "Hide details" : "Show details ›"}</TextAction>
-    );
-    const notNow = <TextAction className="soft" data-escape onClick={() => void stopThen(onSkip)}>Not now</TextAction>;
-    const another = onChoose && <TextAction onClick={() => void stopThen(onChoose)}>Choose another coding agent</TextAction>;
-    const foot = (extra?: React.ReactNode) => <div className="setup-sheet-foot"><div className="setup-foot-links">{extra}{notNow}</div></div>;
-
-    if (step === "confirm") {
-      const c = CONFIRM[agent];
-      return (
-        <>
-          <SheetHead id="install-title" title={`Install ${name}?`} onClose={onSkip} />
-          <div className="setup-card">
-            <p>{c.body}</p>
-            <div className="command">
-              <small>The exact command, if you want to check it</small>
-              <pre>{commands?.[agent]?.install}</pre>
-            </div>
-            <p><TextAction onClick={() => openLink(c.guide)}>{c.guideName}</TextAction>. Prefer another way? Install it yourself and Assieme will find it.</p>
-          </div>
-          {error && <p className="ready-error" role="alert">{error}</p>}
-          <div className="setup-sheet-foot">
-            <div className="setup-foot-links">{notNow}</div>
-            <div className="sheet-actions"><Key kind="primary" disabled={busy || !commands} onClick={() => void begin("install")}>Install {name}</Key></div>
-          </div>
-        </>
-      );
+  const lastLine = printed.replace(ESCAPES, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  const url = hints.url;
+  const shortLink = (() => {
+    if (!url) return "";
+    try {
+      const u = new URL(url);
+      return `${u.host}${u.pathname.split("/").slice(0, 2).join("/")}/…`;
+    } catch {
+      return url.slice(0, 24) + "…";
     }
-
-    const failedInstall = step === "failed";
-    const o = outcome;
-    const gitKnown = (status ?? there)?.git !== undefined;
-    const list = (
-      <div className="setup-sheet-list">
-        {gitKnown && <CheckRow state={(status ?? there)!.git ? "done" : "pending"}>{(status ?? there)!.git ? "Apple’s developer tools installed" : "Apple’s developer tools"}</CheckRow>}
-        <CheckRow state={step === "signin" ? "done" : failedInstall ? "failed" : "running"}>{step === "signin" ? `${name} installed` : `Installing ${name}`}</CheckRow>
-        <CheckRow state={step === "signin" ? "running" : "pending"}>Signing in to {name}</CheckRow>
-      </div>
-    );
-    const title = failedInstall ? `${name} did not install` : step === "installing" ? `Installing ${name}` : "Setting up this Mac";
-    const subtitle = failedInstall ? "Setting up this Mac"
-      : step === "installing" ? "This can take a minute. It may look still while it downloads. You can ignore any setup notes: Assieme will find it."
-      : `Sign in once and every agent on this Mac can use ${name}, except agents in a container, which sign in once inside it.`;
-
-    let right = "Installed ✓", body: React.ReactNode, state: React.ReactNode, key: React.ReactNode = null, links: React.ReactNode = showDetails;
-    if (step === "installing") {
-      right = "Installing…";
-      body = "Assieme is downloading and installing it. The installer’s own window is behind Show details.";
-      state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Installing {name}</span>;
-    } else if (failedInstall) {
-      right = "Not installed";
-      const unreachable = /resolve host|could not connect|network|offline|timed out/i.test(lastLine);
-      body = error && !lastLine ? error : unreachable ? "The installer couldn’t reach the internet. Check the connection, then try again."
-        : `The installer stopped before ${name} was installed. Try again.`;
-      state = null;
-      key = <Key kind="primary" disabled={busy} onClick={() => void begin("install")}>Try again</Key>;
-      links = (
-        <div className="command">
-          <small>The installer’s last line{"   "}{showDetails}</small>
-          {lastLine && <pre>{lastLine}</pre>}
-        </div>
-      );
-    } else if (o?.state === "cancelled") {
-      body = `${name} is installed. Sign in before using it with the team.`;
-      state = <span className="say bad">Sign-in was cancelled</span>;
-      key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Try again</Key>;
-    } else if (o?.state === "timed_out") {
-      body = "Open the sign-in page again to continue setup.";
-      state = <span className="say bad">No sign-in after 5 min</span>;
-      key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
-      links = url && <TextAction onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction>;
-    } else if (o?.state === "no_plan") {
-      body = `${o.email ? `You signed in as ${o.email}.` : "You signed in."} This account’s plan doesn’t include ${name}.`;
-      state = <span className="say bad">{name} isn’t available on this plan</span>;
-      key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Sign in with another account</Key>;
-    } else if (o?.state === "failed") {
-      body = o.detail || `The sign-in didn’t finish.`;
-      state = <span className="say bad">Sign-in didn’t work</span>;
-      key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Try again</Key>;
-    } else {
-      body = <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: <code>{shortLink}</code> <TextAction onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction></>}</>;
-      state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Waiting for you in the browser</span>;
-      key = <Key size="sm" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
-    }
-    return (
-      <>
-        <SheetHead id="install-title" title={title} subtitle={subtitle} onClose={() => void stopThen(onSkip)} />
-        {list}
-        <div className="setup-card">
-          <div className="head"><b>{name}</b><span>{right}</span></div>
-          <p>{body}</p>
-          {links}
-          {terminal}
-          {(state || key) && <div className="state">{state}{key && <span className="sheet-actions">{key}</span>}</div>}
-        </div>
-        {foot(o?.state === "no_plan" || failedInstall ? another : null)}
-      </>
-    );
-  }
+  })();
+  const copyLink = () => void navigator.clipboard?.writeText(url!).then(() => setCopied(true), () => {});
+  const showDetails = (
+    <TextAction onClick={() => setDetails((d) => !d)} aria-expanded={details}>{details ? "Hide details" : "Show details ›"}</TextAction>
+  );
+  const notNow = <TextAction className="soft" data-escape onClick={() => void stopThen(onSkip)}>Not now</TextAction>;
+  const another = onChoose && <TextAction onClick={() => void stopThen(onChoose)}>Choose another coding agent</TextAction>;
+  const foot = (extra?: React.ReactNode) => <div className="setup-sheet-foot"><div className="setup-foot-links">{extra}{notNow}</div></div>;
 
   if (step === "confirm") {
     const c = CONFIRM[agent];
     return (
       <>
-        <div className="modal-head">
-          {inSheet && <h2 id="install-title">{`Install ${name}?`}</h2>}
-          <p className="big">{c.body}</p>
+        <SheetHead id="install-title" title={`Install ${name}?`} onClose={onSkip} />
+        <div className="setup-card">
+          <p>{c.body}</p>
+          <div className="command">
+            <small>The exact command, if you want to check it</small>
+            <pre>{commands?.[agent]?.install}</pre>
+          </div>
+          <p><TextAction onClick={() => openLink(c.guide)}>{c.guideName}</TextAction>. Prefer another way? Install it yourself and Assieme will find it.</p>
         </div>
-        <div className="sheet-command">
-          <p>The exact command, if you want to check it</p>
-          <code>{commands?.[agent]?.install}</code>
-          <p>
-            <button type="button" className="link-btn" onClick={() => openLink(c.guide)}>{c.guideName}</button>
-            . Prefer another way? Install it yourself and Assieme will find it.
-          </p>
+        {error && <p className="ready-error" role="alert">{error}</p>}
+        <div className="setup-sheet-foot">
+          <div className="setup-foot-links">{notNow}</div>
+          <div className="sheet-actions"><Key kind="primary" disabled={busy || !commands} onClick={() => void begin("install")}>Install {name}</Key></div>
         </div>
-        {error && <p className="modal-error">{error}</p>}
-        {inSheet && row(<><button type="button" className={quiet} onClick={onSkip}>Not now</button>{own}</>)}
       </>
     );
   }
 
-  const heading = {
-    installing: [`Installing ${name}`, "This can take a minute. It may look still while it downloads. You can ignore any setup notes: Assieme will find it."],
-    failed: [`${name} didn’t install`, "Check your internet, then try again. The details are below."],
-    signin: [`Sign in to ${name}`, machine ? `Open the link it shows below, sign in, then paste the code here. It signs ${name} in on ${machine}.`
-      : "A browser window will open. Sign in, then come back here. If it shows a code, paste it below."],
-  }[step];
+  const failedInstall = step === "failed";
+  const o = outcome;
+  const gitKnown = (status ?? there)?.git !== undefined;
+  const list = (
+    <div className="setup-sheet-list">
+      {gitKnown && <CheckRow state={(status ?? there)!.git ? "done" : "pending"}>{(status ?? there)!.git ? "Apple’s developer tools installed" : "Apple’s developer tools"}</CheckRow>}
+      <CheckRow state={step === "signin" ? "done" : failedInstall ? "failed" : "running"}>{step === "signin" ? `${name} installed` : `Installing ${name}`}</CheckRow>
+      <CheckRow state={step === "signin" ? "running" : "pending"}>Signing in to {name}</CheckRow>
+    </div>
+  );
+  const title = failedInstall ? `${name} did not install` : step === "installing" ? `Installing ${name}` : "Setting up this Mac";
+  const subtitle = failedInstall ? "Setting up this Mac"
+    : step === "installing" ? "This can take a minute. It may look still while it downloads. You can ignore any setup notes: Assieme will find it."
+    : `Sign in once and every agent on this Mac can use ${name}, except agents in a container, which sign in once inside it.`;
 
+  let right = "Installed ✓", body: React.ReactNode, state: React.ReactNode, key: React.ReactNode = null, links: React.ReactNode = showDetails;
+  if (step === "installing") {
+    right = "Installing…";
+    body = "Assieme is downloading and installing it. The installer’s own window is behind Show details.";
+    state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Installing {name}</span>;
+  } else if (failedInstall) {
+    right = "Not installed";
+    const unreachable = /resolve host|could not connect|network|offline|timed out/i.test(lastLine);
+    body = error && !lastLine ? error : unreachable ? "The installer couldn’t reach the internet. Check the connection, then try again."
+      : `The installer stopped before ${name} was installed. Try again.`;
+    state = null;
+    key = <Key kind="primary" disabled={busy} onClick={() => void begin("install")}>Try again</Key>;
+    links = (
+      <div className="command">
+        <small>The installer’s last line{"   "}{showDetails}</small>
+        {lastLine && <pre>{lastLine}</pre>}
+      </div>
+    );
+  } else if (o?.state === "cancelled") {
+    body = `${name} is installed. Sign in before using it with the team.`;
+    state = <span className="say bad">Sign-in was cancelled</span>;
+    key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Try again</Key>;
+  } else if (o?.state === "timed_out") {
+    body = "Open the sign-in page again to continue setup.";
+    state = <span className="say bad">No sign-in after 5 min</span>;
+    key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
+    links = url && <TextAction onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction>;
+  } else if (o?.state === "no_plan") {
+    body = `${o.email ? `You signed in as ${o.email}.` : "You signed in."} This account’s plan doesn’t include ${name}.`;
+    state = <span className="say bad">{name} isn’t available on this plan</span>;
+    key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Sign in with another account</Key>;
+  } else if (o?.state === "failed") {
+    body = o.detail || `The sign-in didn’t finish.`;
+    state = <span className="say bad">Sign-in didn’t work</span>;
+    key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Try again</Key>;
+  } else {
+    body = <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: <code>{shortLink}</code> <TextAction onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction></>}</>;
+    state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Waiting for you in the browser</span>;
+    key = <Key size="sm" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
+  }
   return (
     <>
-      <div className="modal-head">
-        <h2 id="install-title">{heading[0]}</h2>
-        <p className="big">{heading[1]}</p>
+      <SheetHead id="install-title" title={title} subtitle={subtitle} onClose={() => void stopThen(onSkip)} />
+      {list}
+      <div className="setup-card">
+        <div className="head"><b>{name}</b><span>{right}</span></div>
+        <p>{body}</p>
+        {links}
+        {terminal}
+        {(state || key) && <div className="state">{state}{key && <span className="sheet-actions">{key}</span>}</div>}
       </div>
-      {terminal}
-      {plain}
-      {row(<>
-        {step === "installing" && <>{note}{own}</>}
-        {step === "failed" && <>{note}{inSheet && <button type="button" className={quiet} onClick={onSkip}>Close</button>}{own}</>}
-        {step === "signin" && (
-          <>
-            {error ? note : <span className="sheet-note" role="status">{signedIn ? "Signed in." : "Waiting for sign-in…"}</span>}
-            {!address && !busy && <button type="button" className={quiet} onClick={() => void begin("signin")}>Try again</button>}
-            <button type="button" className={quiet} onClick={() => void stopThen(onSkip)}>Skip for now</button>
-            {own}
-          </>
-        )}
-      </>)}
+      {foot(o?.state === "no_plan" || failedInstall ? another : null)}
     </>
   );
 }

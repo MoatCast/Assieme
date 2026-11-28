@@ -22,7 +22,7 @@ import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
 import { checkProjectOn, remoteCheck, remoteMachines, startTeamOn, suggestTeamOn } from "./remote";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
-import type { Clis } from "./StepPanel";
+import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";

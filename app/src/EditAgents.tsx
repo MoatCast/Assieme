@@ -5,7 +5,7 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
 import { defaultLevel } from "./PermissionsEditor";
-import type { Clis } from "./StepPanel";
+import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
 import { MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote } from "./ui";
 
