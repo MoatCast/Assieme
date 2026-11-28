@@ -25,6 +25,22 @@ export type SetupScene =
   | { at: "discard"; seats: SeatOnStage[] }                                                        // 8b
   | { at: "start"; seats: SeatOnStage[] };
 
+/** S3's StageSlot props (Paper 0a to 2c): which setup page, and where each coding agent is. */
+export type SlotState = "missing" | "installing" | "signin" | "signed_in" | "failed";
+export type StageProps = { step: "service" | "welcome" | "why" | "ready" | "install"; git: boolean;
+  tools: Partial<Record<AgentKind, SlotState>> };
+
+/** The scene for S3's pages. Welcome and Why keep their own pictures (spec: unchanged), so they have no stage here.
+ *  On Ready check a tool that needs a sign-in waits at its mark; in the install sheet it is signing in (tuning). */
+export function sceneFromSlot({ step, tools }: StageProps): SetupScene | null {
+  if (step === "welcome" || step === "why") return null;
+  if (step === "service") return { at: "service", state: "working" };
+  const STATE: Record<SlotState, ToolState | null> = { missing: null, installing: "installing", signed_in: "ready", failed: "failed",
+    signin: step === "install" ? "signing-in" : "waiting" };
+  return { at: "ready", tools: (Object.entries(tools) as [AgentKind, SlotState][])
+    .flatMap(([kind, st]) => (STATE[st] ? [{ kind, state: STATE[st]! }] : [])) };
+}
+
 /** once: plays when it appears, then holds its last frame. loop: plays while it is the scene's one moving layer. */
 export type Kind = "pose" | "once" | "loop";
 export type Layer = {

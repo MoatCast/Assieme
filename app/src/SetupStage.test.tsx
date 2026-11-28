@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { framesOf, seatSpots, stageFor, type SetupScene } from "./setupScene";
+import { framesOf, sceneFromSlot, seatSpots, stageFor, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -42,5 +42,15 @@ describe("setup stage", () => {
     setMusicianMode("off");
     const { container } = render(<SetupStage scene={{ at: "task" }} />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("takes S3's StageSlot props: a missing tool is not on stage, a sign-in waits on Ready check and tunes while installing", () => {
+    const tools = { claude: "signed_in", codex: "signin", gemini: "missing" } as const;
+    expect(sceneFromSlot({ step: "ready", git: true, tools })).toEqual({ at: "ready", tools: [
+      { kind: "claude", state: "ready" }, { kind: "codex", state: "waiting" }] });
+    expect(sceneFromSlot({ step: "install", git: true, tools: { codex: "signin" } })).toEqual({ at: "ready", tools: [{ kind: "codex", state: "signing-in" }] });
+    expect(sceneFromSlot({ step: "welcome", git: false, tools: {} })).toBeNull();
+    const { container } = render(<SetupStage step="service" git={false} tools={{}} />);
+    expect(container.querySelector(".setup-stage")).not.toBeNull();
   });
 });

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
-import { box, lightAt, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage } from "./setupScene";
+import { box, lightAt, sceneFromSlot, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
-export type { SetupScene, SeatOnStage, ToolOnStage, ToolState } from "./setupScene";
+export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
 
 const FILES = import.meta.glob<string>("./assets/setup-stage/**/*.png", { eager: true, query: "?url", import: "default" });
 const BAND = import.meta.glob<string>("./assets/musicians/*/resting.png", { eager: true, query: "?url", import: "default" });
@@ -72,9 +72,15 @@ function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: bo
 
 const roster = (seats: SeatOnStage[]) => seats.map((s) => `${s.role}:${s.instrument}:${!!s.blocked}`);
 
-/** The stage behind every Setup page but Team rules, drawn from setup state. Place it first inside a page that is
- *  `position: relative`; it fills the page, right-aligned, and never takes clicks. Musicians Off hides it. */
-export default function SetupStage({ scene }: { scene: SetupScene }) {
+/** The stage behind every Setup page but Team rules, drawn from setup state: a scene (S4's pages) or S3's StageSlot
+ *  props. Place it first inside a page that is `position: relative`; it fills the page, right-aligned, and never takes
+ *  clicks. Musicians Off hides it, and Welcome and Why have none. */
+export default function SetupStage(props: { scene: SetupScene } | StageProps) {
+  const scene = "scene" in props ? props.scene : sceneFromSlot(props);
+  return scene ? <Stage scene={scene} /> : null;
+}
+
+function Stage({ scene }: { scene: SetupScene }) {
   const mode = useMusicianMode();
   const reduced = useReducedMotion();
   const still = reduced || mode === "still";
