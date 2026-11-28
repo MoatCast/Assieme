@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { budgetAllowMore, budgetSet, budgetWarnAt, fieldOf, isNotAvailableYet, teamMap, type AgentKind, type Budget, type Limit } from "./bridge";
+import { budgetSet, budgetWarnAt, fieldOf, isNotAvailableYet, teamMap, type AgentKind, type Budget, type Limit } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import { kindName } from "./kinds";
 import { tokens } from "./listModel";
 import Musician from "./Musician";
-import { AnswerKeys, Key, Segmented, SidePanel, TextAction } from "./ui";
+import { Key, Segmented, SidePanel, TextAction } from "./ui";
 import "./Sheets.css";
 
 const ALL = "*";
@@ -17,37 +17,6 @@ const plain = (e: unknown) => (isNotAvailableYet(e) ? (e as Error).message : fie
 export function earlyWarning(team: string, used: number, limit: number | null, warnAt: number | null | undefined) {
   if (!limit || !warnAt || used < (limit * warnAt) / 100) return null;
   return `${team} has used ${tokens(used)} of its ${tokens(limit)} tokens today.`;
-}
-
-/** What the agent panel asks when an agent is paused at its limit (Paper "Paused at its limit"): its two answers.
- *  "Allow 1M more" raises that agent's limit for today; "Keep it paused until midnight" changes nothing. */
-export function LimitQuestion({ team, role, limit, onDone }: { team: string; role: string; limit: number; onDone?: () => void }) {
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const busy = useRef(false); // a second press before React re-renders must not add 1M twice
-  const answer = async (i: number) => {
-    if (busy.current) return;
-    setError("");
-    if (i === 1) return onDone?.();
-    busy.current = true;
-    setPending(true);
-    try {
-      await budgetAllowMore(team, role, 1e6);
-      onDone?.();
-    } catch (e) {
-      setError(plain(e));
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
-  };
-  return (
-    <div className="sp-limit-question">
-      <p>“<code>{role}</code> reached its {tokens(limit)} limit for today.”</p>
-      <div className="sp-limit-answers"><AnswerKeys disabled={pending} answers={["Allow 1M more", "Keep it paused until midnight"]} onAnswer={(i) => void answer(i)} /></div>
-      {error && <p className="sp-error" role="alert">{error}</p>}
-    </div>
-  );
 }
 
 const PLAN: Partial<Record<string, string>> = { claude: "Claude plan", codex: "Codex plan" };

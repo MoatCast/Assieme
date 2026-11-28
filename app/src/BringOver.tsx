@@ -5,7 +5,7 @@ import {
   type AgentKind, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
 } from "./bridge";
 import Musician from "./Musician";
-import type { Instrument } from "./musicians.gen";
+import type { Instrument } from "./instruments";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
 import { Key } from "./ui";

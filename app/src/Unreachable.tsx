@@ -33,11 +33,11 @@ export default function Unreachable({ line, onRetried }: { line: Machine; onRetr
   return (
     <div className="rm-away" role="status">
       {login ? (
-        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--quiet-waste)" strokeWidth="1.7" strokeLinecap="round">
+        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--color-note-text)" strokeWidth="1.7" strokeLinecap="round">
           <circle cx="7.5" cy="11" r="4" /><path d="M11.5 11H19M16.5 11v3M19 11v2.5" />
         </svg>
       ) : (
-        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--quiet-control)" strokeWidth="1.7" strokeLinecap="round">
+        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--color-control-edge)" strokeWidth="1.7" strokeLinecap="round">
           <path d="M3 8.5a12 12 0 0 1 16 0M6 11.8a7.5 7.5 0 0 1 10 0M9 15a3 3 0 0 1 4 0M3.5 3.5l15 15" />
         </svg>
       )}

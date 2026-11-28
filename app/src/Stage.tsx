@@ -9,7 +9,7 @@ import { guessSeat, useBand } from "./band";
 import type { MapEdge, MapGroup, MapNode } from "./bridge";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
-import type { Instrument } from "./musicians.gen";
+import type { Instrument } from "./instruments";
 import { AssiemeBadge } from "./ui";
 import backdrop from "./assets/stage/backdrop.png";
 import note from "./assets/stage/note.png";

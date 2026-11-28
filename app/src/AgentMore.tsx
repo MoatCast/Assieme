@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { containerStatus, improveBrief, openLink, type ContainerState, type RoleDraft } from "./bridge";
 import { kindName } from "./kinds";
 import Musician from "./Musician";
-import type { Instrument } from "./musicians.gen";
+import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
 import { Key, MenuButton, MenuItem, SidePanel, TextAction, Toggle } from "./ui";
 

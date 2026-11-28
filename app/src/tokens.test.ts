@@ -41,28 +41,13 @@ test("dark only: no light/dark switch", () => {
   expect(css).not.toMatch(/prefers-color-scheme|var\(--light|var\(--dark|light-dark\(/);
 });
 
-// Old names with no look A token yet (Paper --quiet-dark-waste and --quiet-dark-waste-text), until Wave 2.
-const LEGACY_VALUES: Record<string, string> = { "--quiet-waste": "#D9A441", "--quiet-waste-text": "#E0B45E" };
-
-test("every --quiet-* alias points at a declared token", () => {
-  const aliases = [...css.matchAll(/^\s*(--quiet-[\w-]+):\s*([^;]+);/gm)];
-  expect(aliases.length).toBeGreaterThan(60);
-  for (const [, name, value] of aliases) {
-    if (name in LEGACY_VALUES) {
-      expect(value, name).toBe(LEGACY_VALUES[name]);
-      continue;
-    }
-    expect(value, name).toMatch(/^(var\(--[\w-]+\)|none)$/);
-    if (value !== "none") expect(declared(value.slice(4, -1)), `${name} -> ${value}`).toBeDefined();
-  }
+test("no --quiet-* names are left", () => {
+  expect(css).not.toMatch(/--quiet-/);
 });
 
 test("every var() in tokens.css names a declared property", () => {
   for (const [, target] of css.matchAll(/var\((--[\w-]+)\)/g)) expect(declared(target), target).toBeDefined();
 });
-
-// Wave 2 moves these into tokens; no new file may join the list.
-const STILL_TO_MOVE = new Set(["AgentPanel.css", "FixRow.css", "Terminal.tsx"]);
 
 // Hex, colour functions, and named colours given to a colour property or attribute.
 const COLOUR = new RegExp([
@@ -79,9 +64,12 @@ test("the colour check catches each form", () => {
     "#root", "white-space: nowrap"]) expect(COLOUR.test(fine), fine).toBe(false);
 });
 
-test("no colour outside tokens.css", () => {
-  const offenders = fs.readdirSync("src", { recursive: true })
-    .filter((f) => /\.(css|tsx?)$/.test(f) && !/\.test\.|tokens\.css|musicians\.gen/.test(f) && !STILL_TO_MOVE.has(f))
-    .filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")));
-  expect(offenders).toEqual([]);
+const sources = () => fs.readdirSync("src", { recursive: true }).filter((f) => /\.(css|tsx?)$/.test(f) && !/tokens\.css|tokens\.test\.ts/.test(f));
+
+test("no colour outside tokens.css, tests included", () => {
+  expect(sources().filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
+});
+
+test("no --quiet-* name anywhere in src", () => {
+  expect(sources().filter((f) => /--quiet-/.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
 });

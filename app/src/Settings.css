@@ -125,10 +125,7 @@
 .sched-foot-note { margin-right: auto; font-size: var(--text-sm); color: var(--color-text-soft); }
 
 /* Shared by sheets opened from Settings, New team and Review. */
-.btn-small { flex-shrink: 0; padding: 6px var(--spacing-3) var(--spacing-1); background: var(--color-key-secondary); border: 0; border-radius: var(--radius-key-sm); box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge);
-  color: var(--color-text); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-sm); white-space: pre; }
-.btn-small.primary { background: var(--color-key); box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); color: var(--color-key-text); }
-.btn-small:disabled { opacity: 0.5; cursor: default; }
+
 .link-small { padding: var(--spacing-1); background: none; border: none; font: inherit; font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-soft); text-decoration: underline; cursor: pointer; }
 .link-small.strong { font-size: var(--text-sm); color: var(--color-text); }
 .note-row { display: flex; flex-direction: row; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { HEIGHT, LETTERS, SPRITES, WIDTH, type Instrument } from "./musicians.gen";
+import type { Instrument } from "./instruments";
 import { useMusicianMode } from "./musicianMode";
 import "./Musician.css";
 
@@ -89,38 +89,21 @@ function useShown(el: Element | null) {
   return shown;
 }
 
-/** One rect per run of the same letter in a row, in that letter's colour token. */
-export function Frame({ grid, colour, className }: { grid: string[]; colour: (k: string) => string; className?: string }) {
-  const rects = [];
-  for (let y = 0; y < grid.length; y++) {
-    const row = grid[y];
-    for (let x = 0; x < row.length;) {
-      const k = row[x];
-      let end = x + 1;
-      while (end < row.length && row[end] === k) end++;
-      if (k !== ".") rects.push(<rect key={`${x}.${y}`} x={x} y={y} width={end - x} height={1} fill={colour(k)} />);
-      x = end;
-    }
-  }
-  return <g className={className}>{rects}</g>;
-}
-
-/** `scale`: whole-number scale of the 40 x 52 sprite (1 in list rows). `size` and `palette` are the old 16 x 18 drawing,
- *  kept for screens not yet rebuilt; remove with musicians.gen.ts in Wave 3. `noDot`: with Musicians off, show nothing. */
-type Props = { instrument: Instrument; state: string; role: string; scale?: 1 | 2 | 3; size?: 1 | 2 | 3; palette?: 0 | 1; noDot?: boolean };
+/** `scale`: whole-number scale of the 40 x 52 sprite (1 in list rows).
+ *  `noDot`: with Musicians off, show nothing. */
+type Props = { instrument: Instrument; state: string; role: string; scale?: 1 | 2 | 3; noDot?: boolean };
 
 /** An agent as its musician, never smoothed and never shrunk. Needs you raises a hand above the row (56 x 66 at 1x). */
-export default function Musician({ instrument, state, role, scale = 1, size, palette = 0, noDot = false }: Props) {
+export default function Musician({ instrument, state, role, scale = 1, noDot = false }: Props) {
   const reduced = useReducedMotion();
   const mode = useMusicianMode();
   const pose = poseFor(state);
   const playing = pose === "play" && !reduced && mode === "animated"; // Still, or Reduce Motion: first frame
   const [el, setEl] = useState<HTMLSpanElement | null>(null);
   const shown = useShown(el);
-  const frame = useBandFrame(playing && size === undefined && shown);
+  const frame = useBandFrame(playing && shown);
   const label = musicianLabel(role, instrument, state);
   if (mode === "off") return noDot ? null : <span className={`dot state-${state}`} role="img" aria-label={label} />; // as before
-  if (size !== undefined) return <OldMusician {...{ instrument, pose, size, palette, label, playing }} />;
   const name = ART[instrument] ?? (sprite(instrument, "resting") ? instrument : "violin");
   const hand = pose === "hand";
   const file = hand ? "needs-you" : pose === "grey" ? "stopped" : pose === "rest" ? "resting" : `playing-${frame}`;
@@ -129,25 +112,6 @@ export default function Musician({ instrument, state, role, scale = 1, size, pal
       style={{ width: SPRITE_W * scale, height: SPRITE_H * scale }}>
       <img src={sprite(name, file)} alt="" draggable={false} width={(hand ? HAND.w : SPRITE_W) * scale} height={(hand ? HAND.h : SPRITE_H) * scale}
         style={hand ? { left: -HAND.x * scale, top: -HAND.y * scale } : undefined} />
-    </span>
-  );
-}
-
-function OldMusician({ instrument, pose, size, palette, label, playing }:
-  { instrument: Instrument; pose: Pose; size: 1 | 2 | 3; palette: 0 | 1; label: string; playing: boolean }) {
-  const sprite = SPRITES[instrument] ?? SPRITES.violin;
-  const swap: Record<string, string> = palette === 1 ? { M: "C", C: "M" } : {};
-  const colour = pose === "grey" ? () => "var(--quiet-musician-grey)" : (k: string) => `var(${LETTERS[swap[k] ?? k]})`;
-  return (
-    <span className={`musician${playing ? " playing" : ""}`} role="img" aria-label={label}>
-      <svg width={WIDTH * size} height={HEIGHT * size} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} shapeRendering="crispEdges" aria-hidden="true">
-        {pose === "play" ? (
-          <>
-            <Frame grid={sprite.play[0]} colour={colour} className="f1" />
-            {playing && <Frame grid={sprite.play[1]} colour={colour} className="f2" />}
-          </>
-        ) : <Frame grid={pose === "hand" ? sprite.hand : sprite.rest} colour={colour} />}
-      </svg>
     </span>
   );
 }

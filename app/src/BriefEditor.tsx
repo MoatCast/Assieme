@@ -171,7 +171,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
                   {parents.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
                 </select>
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M2 3.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.4" strokeLinecap="round" />
+                  <path d="M2 3.5l3 3 3-3" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               </span>
             </label>
@@ -193,7 +193,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
             <button type="button" className="editor-link" disabled={improving} onClick={() => void improve()}>
               <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M8 1.5l1.6 4.1 4.4.3-3.4 2.8 1.1 4.3L8 10.6 4.3 13l1.1-4.3L2 5.9l4.4-.3z" fill="none"
-                  stroke="var(--quiet-ink)" strokeWidth="1.5" strokeLinecap="round" />
+                  stroke="var(--color-text)" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
               {improving ? `Asking ${asker}…` : `Improve this brief with ${asker === "Codex" ? "Codex" : "Claude"}`}
             </button>

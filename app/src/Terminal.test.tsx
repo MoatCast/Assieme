@@ -181,16 +181,16 @@ test("a pane opened after its agent finished shows the last screen", async () =>
   expect(screen.getByText("This agent has finished.")).toBeTruthy();
 });
 
-test("the terminal's ground and text come from the --quiet-term tokens", async () => {
-  document.documentElement.style.setProperty("--quiet-term", "#010203");
-  document.documentElement.style.setProperty("--quiet-term-text", "#040506");
+test("the terminal's ground and text come from the --color-terminal tokens", async () => {
+  document.documentElement.style.setProperty("--color-terminal", "test-ground");
+  document.documentElement.style.setProperty("--color-terminal-text", "test-text");
   render(<Terminal session="assieme" address="t3" />);
   await flush();
   const theme = xterms[0].options.theme!;
-  expect([theme.background, theme.cursorAccent, theme.black]).toEqual(["#010203", "#010203", "#010203"]);
-  expect([theme.foreground, theme.cursor, theme.white]).toEqual(["#040506", "#040506", "#040506"]);
-  document.documentElement.style.removeProperty("--quiet-term");
-  document.documentElement.style.removeProperty("--quiet-term-text");
+  expect([theme.background, theme.cursorAccent, theme.black]).toEqual(["test-ground", "test-ground", "test-ground"]);
+  expect([theme.foreground, theme.cursor, theme.white]).toEqual(["test-text", "test-text", "test-text"]);
+  document.documentElement.style.removeProperty("--color-terminal");
+  document.documentElement.style.removeProperty("--color-terminal-text");
 });
 
 test("reads to VoiceOver, and ⌘L leaves the terminal while Escape still reaches the agent", async () => {

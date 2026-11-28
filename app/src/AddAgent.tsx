@@ -121,7 +121,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   return (
     <>
       <SidePanel title="Add agent" subtitle={<>Joins <code>{team}</code> in its own copy.</>} onClose={onClose}
-        icon={<Musician instrument={guessSeat(name).musician} palette={guessSeat(name).palette} role={name} state="idle" noDot />}
+        icon={<Musician instrument={guessSeat(name).musician} role={name} state="idle" noDot />}
         footer={<>
           <TextAction onClick={onClose}>Cancel</TextAction>
           <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : "Add agent"}</Key>
