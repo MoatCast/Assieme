@@ -220,6 +220,35 @@ pub fn check_until(now: Timestamp) -> String {
     stamp(now + jiff::SignedDuration::from_secs(CHECK_S))
 }
 
+/// Stop the fix: every automatic fix on this agent still being checked ends with the outcome "stopped", so it is
+/// neither judged nor followed by a pause. How many it ended.
+pub fn stop_checking(team: &str, role: &str, log: Option<&Path>, now: Option<Timestamp>) -> usize {
+    let now = now.unwrap_or_else(crate::status::now_utc);
+    let _one = lock();
+    let entries = live::recent_actions(log, 500);
+    let done: BTreeSet<&str> =
+        entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| e["of"].as_str()).collect();
+    let open: Vec<&Value> = entries
+        .iter()
+        .filter(|e| e["by"] == "auto" && e["team"] == team && e["agent"] == role)
+        .filter(|e| parse_ts(&e["check_until"]).is_some_and(|u| now < u))
+        .filter(|e| e["id"].as_str().is_some_and(|id| !done.contains(id)))
+        .collect();
+    for e in &open {
+        live::record(Record {
+            action: "outcome",
+            agent: role,
+            team: Some(team),
+            by: "you",
+            log,
+            now: Some(now),
+            extra: obj(json!({"of": e["id"], "result": "stopped"})),
+            ..Default::default()
+        });
+    }
+    open.len()
+}
+
 /// The person made a paused agent go on: a turn began after the pause. The hook alone can't say so, as Claude Code's
 /// Stop hook doesn't run on Esc and may still read working. An agent never pressed (it was asking) has no stale hook:
 /// working is enough, as answering a permission prompt continues its turn rather than starting one.
@@ -349,4 +378,41 @@ pub fn refused_command(send: &str) -> Option<String> {
     static RE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^assieme: `(.+)` has been refused \d+ times").expect("fixed pattern"));
     RE.captures(send).map(|m| m[1].to_string())
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    #[test]
+    fn stopping_the_fix_ends_only_this_agent_s_open_checks() {
+        let log = std::env::temp_dir().join(format!("stop-fix-{}.jsonl", std::process::id()));
+        let now: Timestamp = "2026-11-28T12:00:00Z".parse().unwrap();
+        let fix = |agent: &str, until: &str| {
+            let r = live::record(Record {
+                action: "nudge",
+                agent,
+                team: Some("shop"),
+                by: "auto",
+                log: Some(&log),
+                now: Some(now),
+                extra: obj(json!({"problem": "p", "check_until": until})),
+                ..Default::default()
+            });
+            r["id"].as_str().unwrap().to_string()
+        };
+        let open = fix("builder", "2026-11-28T12:10:00Z");
+        fix("builder", "2026-11-28T11:59:00Z"); // its check already ended
+        fix("planner", "2026-11-28T12:10:00Z");
+        assert_eq!(stop_checking("shop", "builder", Some(&log), Some(now)), 1);
+        let outcomes: Vec<Value> =
+            live::recent_actions(Some(&log), 50).into_iter().filter(|e| e["action"] == "outcome").collect();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(
+            (outcomes[0]["of"].as_str(), outcomes[0]["result"].as_str()),
+            (Some(open.as_str()), Some("stopped"))
+        );
+        assert_eq!(stop_checking("shop", "builder", Some(&log), Some(now)), 0, "nothing left to stop");
+        let _ = std::fs::remove_file(log);
+    }
 }

@@ -100,3 +100,30 @@ pub fn current(team: &str, role: &str, row: &Value) -> Option<Value> {
     }
     Some(rep)
 }
+
+fn finished_file() -> PathBuf {
+    quiet::state_dir().join("finished.json")
+}
+
+/// An agent reported done with a summary: kept, like a report, only until its next turn.
+pub fn finish(team: &str, role: &str, note: &str, now: Option<Timestamp>, turn: Option<i64>) {
+    let note: String = note.trim_matches(crate::pyrules::isspace).chars().take(300).collect();
+    if note.is_empty() {
+        return;
+    }
+    let _held = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match quiet::read_json(&finished_file(), json!({})) {
+        Value::Object(o) => o,
+        _ => Map::new(),
+    };
+    let ms = crate::adapters::seconds(now.unwrap_or_else(Timestamp::now)) * 1000.0;
+    all.insert(format!("{team}/{role}"), json!({"note": note, "ms": ms, "turn": turn}));
+    let _ = quiet::write_json(&finished_file(), &Value::Object(all));
+}
+
+/// The summary that still holds: `row` is its terminal row, None once it stopped (the summary then stays).
+pub fn finished(team: &str, role: &str, row: Option<&Value>) -> Option<Value> {
+    let rep = quiet::read_json(&finished_file(), json!({})).get(format!("{team}/{role}")).cloned()?;
+    let later = row.and_then(running_turn).zip(rep["turn"].as_i64()).is_some_and(|(now, at)| now > at);
+    (!later).then_some(rep)
+}

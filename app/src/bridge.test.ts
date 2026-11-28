@@ -117,13 +117,28 @@ test("the new brain calls use the brain's method names", async () => {
   }
 });
 
-test("an action the service doesn't serve yet rejects with NotAvailableYet and calls nothing", async () => {
-  invoke.mockResolvedValue({});
-  const err = await bridge.agentStop("t", "r").catch((e: unknown) => e);
-  expect(err).toBeInstanceOf(bridge.NotAvailableYet);
-  expect((err as bridge.NotAvailableYet).action).toBe("agentStop");
+test("NotAvailableYet names its action and is recognised", () => {
+  const err = new bridge.NotAvailableYet("teamTimeline");
+  expect(err.action).toBe("teamTimeline");
   expect(bridge.isNotAvailableYet(err)).toBe(true);
-  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("the wave 1 calls use the brain's method names", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object][] = [
+    [() => bridge.agentStop("t", "r"), "agent.stop", { team: "t", role: "r" }],
+    [() => bridge.fixStop("t", "r"), "fix.stop", { team: "t", role: "r" }],
+    [() => bridge.answerUndo("held-1"), "answer.undo", { id: "held-1" }],
+    [() => bridge.agentSignin("t", "r"), "agent.signin", { team: "t", role: "r" }],
+    [() => bridge.agentWork("t", "r"), "agent.work", { team: "t", role: "r" }],
+    [() => bridge.signinOutcome("codex", "a1"), "setup.signin_outcome", { agent: "codex", address: "a1" }],
+  ];
+  for (const [call, method, params] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params });
+  }
+  await bridge.agentHint("t", "r", "x");
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "agent.hint", params: { team: "t", role: "r", text: "x" }, timeoutS: 40 });
 });
 
 test("isNotAvailableYet also knows an older service's answer, and nothing else", () => {

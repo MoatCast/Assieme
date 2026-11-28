@@ -614,6 +614,67 @@ fn signin_agent(rt: &Runtime, agent: &str) -> Result<Value, SetupError> {
     start(rt, agent, "signin", &words.join(" "))
 }
 
+/// How long a sign-in may wait for the person in the browser before it counts as timed out.
+pub const SIGNIN_WAIT_S: u64 = 300;
+/// When each sign-in terminal was opened, by address: a brain restart forgets it and the wait starts over.
+static SIGNIN_STARTED: LazyLock<Mutex<BTreeMap<String, std::time::Instant>>> = LazyLock::new(Mutex::default);
+
+/// Open a sign-in terminal for this kind (as `setup.signin_agent`) and remember when.
+pub fn signin(rt: &Runtime, agent: &str) -> Result<Value, BrainError> {
+    let got = signin_agent(rt, agent)?;
+    let address = got["address"].as_str().unwrap_or("").to_string();
+    SIGNIN_STARTED.lock().unwrap_or_else(|e| e.into_inner()).entry(address).or_insert_with(std::time::Instant::now);
+    Ok(got)
+}
+
+/// What a finished sign-in terminal's last lines say went wrong. The plan state shows only when the tool says so.
+fn signin_words(screen: &str) -> (&'static str, String) {
+    let plan = Regex::new(r"(?i)(plan|subscription)[^\n]{0,80}(not include|doesn.t include|does not include|upgrade|not available|required)|requires? an? (pro|max|plus|paid)").unwrap();
+    let cancel = Regex::new(r"(?i)cancel|abort|interrupted|declined|denied").unwrap();
+    let last = screen.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect();
+    let state = if plan.is_match(screen) {
+        "no_plan"
+    } else if cancel.is_match(screen) {
+        "cancelled"
+    } else {
+        "failed"
+    };
+    (state, last)
+}
+
+/// The account the status command names, if it prints one; read in memory and only returned to the app.
+fn signed_in_email(path: &Path, name: &str) -> Option<String> {
+    let args = STATUS.iter().find(|(n, _)| *n == name).and_then(|(_, a)| *a)?;
+    let mut cmd = Command::new(path);
+    cmd.args(args).env("NO_COLOR", "1");
+    let o = run(cmd, None, TIMEOUT).ok()??;
+    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    Regex::new(r"[\w.+-]+@[\w-]+(\.[\w-]+)+").unwrap().find(&text).map(|m| m.as_str().to_string())
+}
+
+/// A sign-in terminal's outcome: waiting, signed_in (with the account when the tool names it), cancelled,
+/// timed_out, no_plan or failed, from the tool's own status command and the terminal's last lines.
+pub fn signin_outcome(rt: &Runtime, agent: &str, address: &str) -> Value {
+    let (state, email, detail) = match rt.get(address) {
+        Ok(info) if info["state"] == "live" => {
+            let since = SIGNIN_STARTED.lock().unwrap_or_else(|e| e.into_inner()).get(address).copied();
+            match since.filter(|t| t.elapsed().as_secs() >= SIGNIN_WAIT_S) {
+                Some(_) => ("timed_out", None, String::new()),
+                None => ("waiting", None, String::new()),
+            }
+        }
+        _ => match agent_path(program(agent)) {
+            Some(path) if signed_in(&path, agent) => ("signed_in", signed_in_email(&path, agent), String::new()),
+            Some(_) => {
+                let (state, last) = signin_words(&rt.read(address, 30).unwrap_or_default());
+                (state, None, last)
+            }
+            None => ("failed", None, "It isn't installed.".to_string()),
+        },
+    };
+    json!({"state": state, "email": email, "detail": detail})
+}
+
 /// The terminal, or None if it is gone. Anything not started for setup is refused: the address comes from the app.
 fn setup_terminal(rt: &Runtime, address: &str) -> Result<Option<Value>, SetupError> {
     let Ok(info) = rt.get(address) else { return Ok(None) };
@@ -667,7 +728,7 @@ pub fn handlers(rt: Runtime) -> Handlers {
     let r = rt.clone();
     add("setup.install_agent", Box::new(move |p| Ok(install_agent(&r, &text(&p, "agent")?)?)));
     let r = rt.clone();
-    add("setup.signin_agent", Box::new(move |p| Ok(signin_agent(&r, &text(&p, "agent")?)?)));
+    add("setup.signin_agent", Box::new(move |p| signin(&r, &text(&p, "agent")?)));
     let r = rt.clone();
     add("setup.terminal_state", Box::new(move |p| Ok(terminal_state(&r, &text(&p, "address")?)?)));
     let r = rt.clone();
@@ -675,6 +736,8 @@ pub fn handlers(rt: Runtime) -> Handlers {
     let r = rt.clone();
     add("setup.connect_antigravity", Box::new(move |_| Ok(crate::antigravity::connect(&r)?)));
     add("setup.status", Box::new(|_| Ok(status())));
+    let r = rt.clone();
+    add("setup.signin_outcome", Box::new(move |p| Ok(signin_outcome(&r, &text(&p, "agent")?, &text(&p, "address")?))));
     add("setup.install_tools", Box::new(|_| Ok(install_tools())));
     add("setup.folder_preview", Box::new(move |p| Ok(folder_preview(&text(&p, "project")?)?)));
     add("setup.folder_save", Box::new(move |p| Ok(folder_save(&text(&p, "project")?)?)));

@@ -171,6 +171,7 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
             "title": title(e), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
             "outcome": outcome, "outcome_at": out.map_or(Value::Null, |o| hhmm(status::parse_ts(&o["at"]))),
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
+            "kind": match action { "finished" => "finished", "menu" | "answer" => "answer", _ => "fix" },
         }));
     }
     json!({"rows": rows})

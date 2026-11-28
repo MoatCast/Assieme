@@ -322,7 +322,8 @@ export type ActivityRow = {
   action: string;
   undo: { label: string; confirm?: string } | null;
   agent: string | null;
-  outcome: "checking" | "fixed" | "still_stuck" | null;
+  /** stopped: the person stopped the fix while it was being checked. */
+  outcome: "checking" | "fixed" | "still_stuck" | "stopped" | null;
   outcome_at: string | null;
   check_until: string | null;
   measured: { minutes: number | null; what: string; tokens: number | null } | null;
@@ -634,22 +635,22 @@ export type Done = { ok: boolean; detail: string };
 
 // B1 Agents
 /** Stop one agent: its copy and changes stay, ready to review; its question closes. */
-export const agentStop = (_team: string, _role: string) => notYet<Done>("agentStop");
+export const agentStop = (team: string, role: string) => brain<Done>("agent.stop", { team, role });
 /** Stop Assieme's fix on this agent; the agent is left as it is. */
-export const fixStop = (_team: string, _role: string) => notYet<Done>("fixStop");
+export const fixStop = (team: string, role: string) => brain<Done>("fix.stop", { team, role });
 /** An answer sent from the panel is held 5 s before it reaches the agent; `until` is epoch ms. */
 export type HeldAnswer = { id: string; role: string; text: string; at: string; until: number };
 /** pane.act on an answer button also returns `held`; Undo calls this before `until`. */
-export const answerUndo = (_id: string) => notYet<Done>("answerUndo");
+export const answerUndo = (id: string) => brain<Done>("answer.undo", { id });
 /** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
-export const agentHint = (_team: string, _role: string, _text: string) => notYet<Done & { at: string }>("agentHint");
+export const agentHint = (team: string, role: string, text: string) => slow<Done & { at: string }>("agent.hint", { team, role, text }, 40);
 /** Sign in for an agent that failed to start; it starts by itself once signed in. Poll `signinOutcome(address)`. */
-export const agentSignin = (_team: string, _role: string) => notYet<{ address: string }>("agentSignin");
+export const agentSignin = (team: string, role: string) => brain<{ address: string }>("agent.signin", { team, role });
 /** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
-export const agentBringIn = (_found: string) => notYet<{ team: string; role: string }>("agentBringIn");
+export const agentBringIn = (name: string) => slow<{ team: string; role: string }>("agent.bring_in", { name }, 120);
 /** What the agent works on (its board card and part) and, once finished, its own summary. */
 export type AgentWork = { task: string | null; part: string | null; summary: string | null; finished_at: string | null };
-export const agentWork = (_team: string, _role: string) => notYet<AgentWork>("agentWork");
+export const agentWork = (team: string, role: string) => brain<AgentWork>("agent.work", { team, role });
 
 // B2 Teams and messages
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
@@ -704,7 +705,7 @@ export type SigninOutcome = {
   state: "waiting" | "signed_in" | "cancelled" | "timed_out" | "no_plan" | "failed";
   email: string | null; detail: string;
 };
-export const signinOutcome = (_agent: AgentKind, _address: string) => notYet<SigninOutcome>("signinOutcome");
+export const signinOutcome = (agent: AgentKind, address: string) => brain<SigninOutcome>("setup.signin_outcome", { agent, address });
 /** The background service while it sets up or after it failed: steps, its last log lines. */
 export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string };
 export const serviceDetails = () => notYet<ServiceDetails>("serviceDetails");

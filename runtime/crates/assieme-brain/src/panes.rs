@@ -329,3 +329,56 @@ pub fn act(
     }
     json!({"ok": ok, "detail": detail})
 }
+
+/// An answer from the panel waits this long before it reaches the agent, so Undo can take it back (an undo-send).
+pub const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
+/// The answers still waiting, by id.
+static HELD: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Mutex::default);
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn held() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Run `send` after `wait` unless `unhold` takes it back first. Its id.
+pub fn hold(send: impl FnOnce() + Send + 'static, wait: std::time::Duration) -> String {
+    let id = format!("held-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    held().insert(id.clone());
+    let key = id.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let still = held().remove(&key); // the lock is released before the send, which can take seconds
+        if still {
+            send();
+        }
+    });
+    id
+}
+
+/// Take a held answer back. False once it has gone to the agent.
+pub fn unhold(id: &str) -> bool {
+    held().remove(id)
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn a_held_answer_goes_unless_taken_back_in_time() {
+        let sent = Arc::new(AtomicBool::new(false));
+        let s = sent.clone();
+        let id = hold(move || s.store(true, Ordering::SeqCst), Duration::from_millis(50));
+        assert!(unhold(&id));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!sent.load(Ordering::SeqCst));
+
+        let s = sent.clone();
+        let id = hold(move || s.store(true, Ordering::SeqCst), Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(sent.load(Ordering::SeqCst));
+        assert!(!unhold(&id), "too late: it has gone");
+    }
+}

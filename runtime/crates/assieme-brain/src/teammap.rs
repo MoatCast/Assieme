@@ -955,6 +955,175 @@ impl Brain {
         Ok(json!({"stopped": n}))
     }
 
+    /// The live terminal row of one agent.
+    fn live_row(&self, team_name: &str, role: &str) -> Option<Value> {
+        let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
+        let rows = self.rt.list(&labels, false).unwrap_or_default();
+        rows.into_iter().find(|r| r["labels"][team::ROLE] == role && r["state"] == "live")
+    }
+
+    /// Stop one agent from the app. Unlike `mcp.stop_agent` it stays in the saved team, so Start again restarts it.
+    pub fn stop_agent(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
+        let Some(row) = self.live_row(team_name, role) else {
+            return Err(BrainError::new(format!("{role} isn't running.")));
+        };
+        let address = s(&row, "address");
+        self.rt.kill(address)?;
+        live::record(live::Record {
+            action: "stop_agent",
+            agent: role,
+            reason: "You stopped it. Its copy and changes stay, ready to review.",
+            team: Some(team_name),
+            address: Some(address),
+            ..Default::default()
+        });
+        Ok(json!({"ok": true, "detail": format!("{role} stopped.")}))
+    }
+
+    /// Give a paused or stuck agent a hint in the person's words; one paused after a fix is let go on first.
+    pub fn hint(&self, team_name: &str, role: &str, text: &str) -> Result<Value, BrainError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(BrainError::new("Write the hint first."));
+        }
+        let Some(row) = self.live_row(team_name, role) else {
+            return Err(BrainError::new(format!("{role} isn't running.")));
+        };
+        let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
+        let address = s(&row, "address");
+        let sent = self.rt.send(address, text, 30.0);
+        live::record(live::Record {
+            action: "hint",
+            agent: role,
+            reason: "You gave it a hint.",
+            failed: sent.is_err(),
+            team: Some(team_name),
+            address: Some(address),
+            extra: fixes::obj(json!({"title": format!("Gave {role} a hint")})),
+            ..Default::default()
+        });
+        sent?;
+        let at = status::now_utc().to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
+        Ok(json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at}))
+    }
+
+    /// What the agent works on (its card in Doing) and, once it reported done, its own summary.
+    pub fn work(&self, team_name: &str, role: &str) -> Value {
+        let board = tasks::board(team_name);
+        let card = objects(&board, "cards").into_iter().find(|c| c["status"] == "doing" && c["role"] == role);
+        let finished = crate::reports::finished(team_name, role, self.live_row(team_name, role).as_ref());
+        let at =
+            finished.as_ref().and_then(|f| f["ms"].as_f64()).and_then(|ms| Timestamp::from_millisecond(ms as i64).ok());
+        json!({
+            "task": card.as_ref().map(|c| c["title"].clone()), "part": card.as_ref().map(|c| c["id"].clone()),
+            "summary": finished.as_ref().map(|f| f["note"].clone()),
+            "finished_at": at.map(|t| t.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string()),
+        })
+    }
+
+    /// Bring an agent started outside Assieme in: a new agent in its own copy that picks up the same conversation.
+    /// The outside session is left running.
+    pub fn bring_in(&self, name: &str) -> Result<Value, BrainError> {
+        let (_, groups) = self.found(status::now_utc());
+        let Some((group, a)) = groups.iter().find_map(|(g, xs)| xs.iter().find(|a| a.name == name).map(|a| (g, a)))
+        else {
+            return Err(BrainError::new(format!("{name} isn't running outside Assieme any more.")));
+        };
+        let kind = a.source.as_str();
+        if !["claude", "codex"].contains(&kind) {
+            return Err(BrainError::new("Only Claude Code and Codex conversations can be picked up."));
+        }
+        let cwd = a.cwd.clone().unwrap_or_default();
+        let top = crate::worktree::run(&cwd, &["rev-parse", "--show-toplevel"]);
+        if !top.ok {
+            return Err(BrainError::new(format!(
+                "{name} isn't working in a git project, so it can't get its own copy."
+            )));
+        }
+        let session = match kind {
+            "claude" => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+            _ => a.thread.clone(),
+        };
+        let running = self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
+        let taken: BTreeSet<String> = newteam::roster(group, None).into_keys().collect();
+        let role_name = (1..)
+            .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
+            .find(|n| !taken.contains(n))
+            .unwrap_or_default();
+        let mut role = json!({"name": role_name, "agent": kind, "job": "builder", "checkout": "branch", "parent": null,
+                              "brief": newteam::kind_brief("builder"), "kind": "builder", "level": "safe"});
+        if let Some(id) = &session {
+            role["resume"] = json!(id);
+            if kind == "claude" {
+                // Claude Code finds a conversation by the folder it runs in: copy it to the new copy's folder.
+                // shortcut: assumes Claude Code's folder naming (every other character becomes "-"); if it changes,
+                // the agent starts a new conversation with its brief.
+                let copy = format!("{}/.assieme/worktrees/{role_name}", top.out);
+                let dir = self
+                    .claude_dir
+                    .join(copy.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
+                let _ =
+                    std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&a.path, dir.join(format!("{id}.jsonl"))));
+            }
+        }
+        let got = if running {
+            self.starter.add_agent(group, &role)?
+        } else {
+            self.starter.start(&top.out, "", &[role], &json!({}), Some(group), None, &[])?
+        };
+        Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
+    }
+
+    /// Sign in for an agent that couldn't start; it restarts by itself once its tool says it is signed in.
+    pub fn signin(self: &Arc<Self>, team_name: &str, role: &str) -> Result<Value, BrainError> {
+        let roster = newteam::roster(team_name, None);
+        let Some(kind) = roster.get(role).and_then(|r| r["agent"].as_str()).map(String::from) else {
+            return Err(BrainError::new(format!("No agent named {role} in {team_name}.")));
+        };
+        let opened = crate::setup::signin(&self.rt, &kind)?;
+        let address = opened["address"].as_str().unwrap_or("").to_string();
+        let (brain, team_name, role) = (self.clone(), team_name.to_string(), role.to_string());
+        std::thread::spawn(move || {
+            for _ in 0..crate::setup::SIGNIN_WAIT_S / 3 {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if crate::setup::signin_outcome(&brain.rt, &kind, &address)["state"] != "waiting" {
+                    break;
+                }
+            }
+            if crate::setup::signin_outcome(&brain.rt, &kind, &address)["state"] == "signed_in" {
+                brain.starter.forget(&team_name, &role);
+                let _ = agenttools::restart(&newteam::teams_dir(), &brain.rt, &team_name, &role);
+            }
+        });
+        Ok(opened)
+    }
+
+    /// pane.act from the app: an answer waits `panes::HOLD` so Undo can take it back; anything else acts now.
+    pub fn act_held(
+        self: &Arc<Self>,
+        team_name: &str,
+        role: &str,
+        fix: &str,
+        button: &str,
+    ) -> Result<Value, BrainError> {
+        let view = self.map(team_name)?;
+        let b = objects(&view, "panes")
+            .into_iter()
+            .find(|p| p["role"] == role && p["fix"]["id"] == fix)
+            .and_then(|p| objects(&p["fix"], "buttons").into_iter().find(|b| b["id"] == button));
+        let Some(b) = b.filter(|b| b["kind"] == "answer" || b["kind"] == "menu") else {
+            return self.act(team_name, role, fix, button, "you");
+        };
+        let (brain, args) = (self.clone(), [team_name, role, fix, button].map(String::from));
+        let id = panes::hold(move || drop(brain.act(&args[0], &args[1], &args[2], &args[3], "you")), panes::HOLD);
+        let now = status::now_utc();
+        let until = (now + jiff::SignedDuration::try_from(panes::HOLD).unwrap_or_default()).as_millisecond();
+        let at = now.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
+        Ok(
+            json!({"ok": true, "detail": "", "held": {"id": id, "role": role, "text": b["label"], "at": at, "until": until}}),
+        )
+    }
+
     pub fn teams(&self) -> Value {
         let (_, groups) = self.found(status::now_utc());
         let mut out: Vec<Value> = vec![];
@@ -1183,10 +1352,6 @@ impl Brain {
         );
         add("team.view", Box::new(|b, p| b.view(arg(p, "team")?)));
         add("team.map", Box::new(|b, p| b.map(arg(p, "team")?)));
-        add(
-            "pane.act",
-            Box::new(|b, p| b.act(arg(p, "team")?, arg(p, "role")?, arg(p, "fix")?, arg(p, "button")?, "you")),
-        );
         add("agent.detail", Box::new(|b, p| b.detail(arg(p, "team")?, arg(p, "role")?)));
         add(
             "tools.find",
@@ -1269,6 +1434,38 @@ impl Brain {
         );
         add("team.run_found", Box::new(|b, p| b.run_found(arg(p, "team")?, p["on"] == true)));
         add("groups.set", Box::new(|_, p| settings::set_value("groups", &p["groups"], None)));
+        add("agent.stop", Box::new(|b, p| b.stop_agent(arg(p, "team")?, arg(p, "role")?)));
+        add(
+            "fix.stop",
+            Box::new(|_, p| {
+                let (team_name, role) = (arg(p, "team")?, arg(p, "role")?);
+                let n = fixes::stop_checking(team_name, role, None, None);
+                let detail = if n == 0 { format!("Assieme isn't fixing {role} now.") } else { String::new() };
+                Ok(json!({"ok": n > 0, "detail": detail}))
+            }),
+        );
+        add(
+            "answer.undo",
+            Box::new(|_, p| {
+                let ok = panes::unhold(arg(p, "id")?);
+                Ok(json!({"ok": ok, "detail": if ok { "" } else { "It has already reached the agent." }}))
+            }),
+        );
+        add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));
+        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?)));
+        add("agent.work", Box::new(|b, p| Ok(b.work(arg(p, "team")?, arg(p, "role")?))));
+        let b = this.clone();
+        out.push((
+            "pane.act",
+            Box::new(move |p: Value, _: &crate::server::Call| {
+                b.act_held(arg(&p, "team")?, arg(&p, "role")?, arg(&p, "fix")?, arg(&p, "button")?)
+            }),
+        ));
+        let b = this.clone();
+        out.push((
+            "agent.signin",
+            Box::new(move |p: Value, _: &crate::server::Call| b.signin(arg(&p, "team")?, arg(&p, "role")?)),
+        ));
         out
     }
 }

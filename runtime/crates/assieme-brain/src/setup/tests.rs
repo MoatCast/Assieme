@@ -57,3 +57,11 @@ fn a_hanging_command_is_killed() {
     assert!(run(sh, None, Duration::from_millis(150)).unwrap().is_none());
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn a_finished_sign_in_says_what_went_wrong_only_in_the_tool_s_words() {
+    assert_eq!(signin_words("Opening browser…\nLogin cancelled by user\n").0, "cancelled");
+    assert_eq!(signin_words("Error: your plan does not include Claude Code. Upgrade at claude.ai\n").0, "no_plan");
+    let (state, last) = signin_words("something broke\nexit status 2\n\n");
+    assert_eq!((state, last.as_str()), ("failed", "exit status 2"));
+}

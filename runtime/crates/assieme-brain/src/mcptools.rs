@@ -156,6 +156,18 @@ impl Tools {
     fn report(&self, address: &str, state: &str, note: &str) -> R {
         let (name, me, info) = self.me(address)?;
         reports::save(&name, &me, state, note, None, reports::running_turn(&info))?;
+        if state == "done" {
+            reports::finish(&name, &me, note, None, reports::running_turn(&info));
+            // a finished row in Activity; the summary itself is shown from `finished`, as the log keeps no agent words
+            live::record(live::Record {
+                action: "finished",
+                agent: &me,
+                team: Some(&name),
+                by: "agent",
+                extra: crate::fixes::obj(json!({"title": format!("{me} finished")})),
+                ..Default::default()
+            });
+        }
         if state == "need_decision" && settings::load(None)["notify"]["needs_you"] == true {
             live::notify(&format!("{me} needs a decision"), &note.chars().take(200).collect::<String>());
         }
