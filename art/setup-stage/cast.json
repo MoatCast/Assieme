@@ -1,0 +1,60 @@
+{
+ "note": "Setup stage cast (plan docs/superpowers/plans/2026-11-28-setup-stage-art.md). Picks from create_image_pro 48x56, 16 options, pianist reference, Assieme palette without coral.",
+ "balance_start": 772.9,
+ "claude-code": {
+  "pick": "picks/claude-code.png",
+  "option": 2,
+  "image_job": "87987fc5-cd20-4a63-9f31-4efc5e898956",
+  "rejects": [
+   "profile view, clean coat; others have a speckled coat texture (0,4,8,13,15) or lost the case (7)"
+  ]
+ },
+ "codex": {
+  "pick": "picks/codex.png",
+  "option": 0,
+  "image_job": "261af11d-5d89-4e7f-bafa-08ccfef7f1ee",
+  "rejects": [
+   "dark case reads against the tan coat; 1-14 draw the case in the coat's colour; most face the viewer more than the band does"
+  ]
+ },
+ "gemini-cli": {
+  "pick": "picks/gemini-cli.png",
+  "option": 0,
+  "image_job": "ecb571d5-0df8-4a05-a75b-47d26d054eca",
+  "rejects": [
+   "case in hand, calm stance; 4-7, 12-15 have no case; 1, 14 gesture"
+  ]
+ },
+ "opencode": {
+  "pick": "picks/opencode.png",
+  "option": 4,
+  "image_job": "edbdde38-a521-43b5-8ae7-5dad5e4a8d39",
+  "rejects": [
+   "clean face and case; 9, 10, 15 have uneven hair; the navy came out near charcoal in all 16"
+  ]
+ },
+ "cursor": {
+  "pick": "picks/cursor.png",
+  "option": 7,
+  "image_job": "888bf38f-5a0f-4786-92d2-df9f1394e20a",
+  "rejects": [
+   "clear profile and case; 11, 15 have a heavy beard that reads as a mask at 1x"
+  ]
+ },
+ "antigravity": {
+  "pick": "picks/antigravity.png",
+  "option": 6,
+  "image_job": "7066751d-5ea1-4a74-a3bd-106e888472d3",
+  "rejects": [
+   "plain grey coat; 3, 5, 11, 13, 15 have brown speckles on the coat"
+  ]
+ },
+ "stagehand": {
+  "pick": "picks/stagehand.png",
+  "option": 2,
+  "image_job": "62a2986a-9499-4317-8d6d-45a75f31c385",
+  "rejects": [
+   "brown apron, distinct from gemini-cli's mustard; 0, 1, 4, 8, 12 have a mustard apron; 3, 7, 11, 14, 15 longer hair"
+  ]
+ }
+}
