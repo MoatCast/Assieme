@@ -58,6 +58,22 @@
   --color-terminal: #12100E;
   --color-terminal-text: #E6DDCD;
   --color-terminal-dim: #958A7C;
+  /* xterm's ANSI colours, read by Terminal.tsx; the terminal's own palette, every one 4.5:1 on --color-terminal. */
+  --color-ansi-selection-background: #3a4a66;
+  --color-ansi-red: #f39a87;
+  --color-ansi-green: #7fd0a0;
+  --color-ansi-yellow: #e5b865;
+  --color-ansi-blue: #8fb3f0;
+  --color-ansi-magenta: #d3a6e8;
+  --color-ansi-cyan: #7fcfd6;
+  --color-ansi-bright-black: #9aa5b6;
+  --color-ansi-bright-red: #f7b3a5;
+  --color-ansi-bright-green: #9fe0ba;
+  --color-ansi-bright-yellow: #efcb8a;
+  --color-ansi-bright-blue: #aac7f5;
+  --color-ansi-bright-magenta: #e0bff0;
+  --color-ansi-bright-cyan: #9fdfe4;
+  --color-ansi-bright-white: #ffffff;
   --color-diff-add: #1A2B21;
   --color-diff-add-text: #8FD3A8;
   --color-diff-del: #33201C;

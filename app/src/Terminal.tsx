@@ -12,19 +12,16 @@ type Props = { session: string; address: string; typing?: boolean; onText?: (tex
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
 /** One agent's terminal. `assieme` agents stream live (watch first, "Type here" to type); others are read-only. */
-// The dark terminal colours from Paper "v2 — Terminals"; every colour clears 4.5:1 on the background.
-// The terminal's own palette, the same in light and dark. Its ground and text are --color-terminal and --color-terminal-text;
-// xterm takes colours, not CSS variables, so they are read when a terminal opens.
-const PALETTE = {
-  selectionBackground: "#3a4a66", red: "#f39a87", green: "#7fd0a0", yellow: "#e5b865", blue: "#8fb3f0",
-  magenta: "#d3a6e8", cyan: "#7fcfd6", brightBlack: "#9aa5b6", brightRed: "#f7b3a5", brightGreen: "#9fe0ba",
-  brightYellow: "#efcb8a", brightBlue: "#aac7f5", brightMagenta: "#e0bff0", brightCyan: "#9fdfe4", brightWhite: "#ffffff",
-};
+// The terminal's own palette lives in tokens.css (--color-ansi-*). Its ground and text are --color-terminal and
+// --color-terminal-text. xterm takes colours, not CSS variables, so they are read when a terminal opens.
+const ANSI = ["selectionBackground", "red", "green", "yellow", "blue", "magenta", "cyan", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
 function theme() {
   const css = getComputedStyle(document.documentElement);
-  const ground = css.getPropertyValue("--color-terminal").trim();
-  const text = css.getPropertyValue("--color-terminal-text").trim();
-  return { ...PALETTE, background: ground, cursorAccent: ground, black: ground, foreground: text, cursor: text, white: text };
+  const read = (name: string) => css.getPropertyValue(name).trim();
+  const ground = read("--color-terminal");
+  const text = read("--color-terminal-text");
+  const palette = Object.fromEntries(ANSI.map((k) => [k, read(`--color-ansi-${k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}`)]));
+  return { ...palette, background: ground, cursorAccent: ground, black: ground, foreground: text, cursor: text, white: text };
 }
 
 export default function Terminal({ session, address, typing: startTyping = false, onText }: Props) {

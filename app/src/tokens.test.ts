@@ -49,9 +49,6 @@ test("every var() in tokens.css names a declared property", () => {
   for (const [, target] of css.matchAll(/var\((--[\w-]+)\)/g)) expect(declared(target), target).toBeDefined();
 });
 
-// Wave 2 moves these into tokens; no new file may join the list.
-const STILL_TO_MOVE = new Set(["AgentPanel.css", "FixRow.css", "Terminal.tsx"]);
-
 // Hex, colour functions, and named colours given to a colour property or attribute.
 const COLOUR = new RegExp([
   String.raw`#[0-9a-fA-F]{3,8}\b(?![\w-])`,
@@ -67,9 +64,12 @@ test("the colour check catches each form", () => {
     "#root", "white-space: nowrap"]) expect(COLOUR.test(fine), fine).toBe(false);
 });
 
-test("no colour outside tokens.css", () => {
-  const offenders = fs.readdirSync("src", { recursive: true })
-    .filter((f) => /\.(css|tsx?)$/.test(f) && !/\.test\.|tokens\.css|musicians\.gen/.test(f) && !STILL_TO_MOVE.has(f))
-    .filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")));
-  expect(offenders).toEqual([]);
+const sources = () => fs.readdirSync("src", { recursive: true }).filter((f) => /\.(css|tsx?)$/.test(f) && !/tokens\.css|tokens\.test\.ts/.test(f));
+
+test("no colour outside tokens.css, tests included", () => {
+  expect(sources().filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
+});
+
+test("no --quiet-* name anywhere in src", () => {
+  expect(sources().filter((f) => /--quiet-/.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
 });
