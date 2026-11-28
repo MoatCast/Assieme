@@ -129,10 +129,30 @@
    "folder",
    "sheet-folded"
   ],
-  "objects": "tag setup-stage-props"
+  "objects": {
+   "chair": "8f208d22-a6e7-4f1a-9ea8-124e79c9d453",
+   "chair-folded": "799f57b2-fd76-4113-96e9-fdde5a839815",
+   "stand": "91da1195-8867-4136-9c38-ddf39e96390c",
+   "score": "4a88cbee-0a86-4810-99e6-1cb59aba49fa",
+   "score-stack": "03f16271-0d05-426b-a022-2c2437b131a2",
+   "board-dark": "3964f51b-a87a-49b7-81bd-3e9d75dff8bf",
+   "board-lit": "d97a3aed-3d21-4ff8-9dd8-065956711acf",
+   "work-light": "c160cae2-d7d5-45e8-9d13-13cd0299fd03",
+   "crate": "3b3b4785-91d2-44d2-b767-ede4fed9f39b",
+   "dust-sheet": "009ff201-817d-442a-a836-7c18dcc4fb12",
+   "mark": "a44538cb-d815-410d-ab17-b63269c6550a",
+   "stage-door": "ba94ffb1-96fd-4985-a01e-53151de5a2cf",
+   "case-small": "85c6a0ee-bbae-4aac-9c20-20d9d7268fe0",
+   "case-large": "b1894276-a72d-4ab4-9434-2a50215af804",
+   "folder": "efa0e2ef-b0b2-4735-8925-671c91ac25be",
+   "sheet-folded": "14b9e746-0002-4182-9a25-6773f88efab4"
+  },
+  "note": "Each prop is its own PixelLab object (ids above), downloaded by id."
  },
  "backdrop": {
-  "backstage": "7a2d66e1-7ff8-494b-a33c-de535d7bd7a5 (208x168, cropped to 206x167)"
+  "backstage": "7a2d66e1-7ff8-494b-a33c-de535d7bd7a5 (208x168, cropped to 206x167)",
+  "backstage-wide": "2eeacf86-5ef0-41f0-9617-833ae3a6b734 (421x282, 15 generations): first pass at the service screens; replaced by backstage-big",
+  "backstage-big": "299cc6ed-1ebb-4313-bcc7-62bee03133be (632x400, 25 generations): full-window service screens at 2x, service.py"
  },
  "animations": [
   {

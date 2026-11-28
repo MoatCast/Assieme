@@ -108,6 +108,22 @@ def test_turn_away_ends_on_the_mirror():
     assert len(frames) == 2 and list(frames[1].getdata()) == list(ImageOps.mirror(im).getdata())
 
 
+def test_dither_fade_keeps_lit_side_and_clears_faded_side():
+    import service
+    im = Image.new("RGBA", (40, 8), PAL[24] + (255,))   # a bright scene
+    out = service.dither_fade(im, lambda x, y: 1.0 if x >= 30 else 0.0, (0x17, 0x13, 0x0F))
+    assert out.getpixel((35, 4))[:3] == PAL[24]          # opacity 1: the scene
+    assert out.getpixel((5, 4))[:3] == (0x17, 0x13, 0x0F)  # opacity 0: the ground
+
+
+def test_dither_fade_half_is_a_pattern():
+    import service
+    im = Image.new("RGBA", (8, 8), PAL[24] + (255,))
+    out = service.dither_fade(im, lambda x, y: 0.5, (0, 0, 0))
+    kept = sum(1 for p in out.getdata() if p[:3] == PAL[24])
+    assert 24 <= kept <= 40, kept  # about half, in an ordered pattern
+
+
 def test_order():
     assert clean.order([0, 1, 2], reverse=True) == [2, 1, 0]
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
