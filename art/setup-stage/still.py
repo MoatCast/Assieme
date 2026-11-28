@@ -97,7 +97,7 @@ def light(im, name):
     o = LIGHTS[name]
     colour = tuple(int(o["colour"][i:i + 2], 16) for i in (1, 3, 5)) + (255,)
     out = im.copy()
-    if name == "spot":
+    if "centre" in o:  # a spot: darken everything outside a soft circle
         m = Image.new("L", im.size, int(255 * o["opacity"]))
         d = ImageDraw.Draw(m)
         (cx, cy), r = o["centre"], o["radius"]

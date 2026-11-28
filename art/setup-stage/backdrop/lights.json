@@ -4,5 +4,6 @@
  "work": {"colour": "#0B0907", "opacity": 0.25, "warm": {"colour": "#F1E7D6", "opacity": 0.05}},
  "half": {"colour": "#0B0907", "opacity": 0.45},
  "dark": {"colour": "#0B0907", "opacity": 0.8},
- "spot": {"colour": "#0B0907", "opacity": 0.65, "centre": [178, 118], "radius": 38, "soft": 10}
+ "spot": {"colour": "#0B0907", "opacity": 0.65, "centre": [178, 118], "radius": 38, "soft": 10},
+ "spot-wide": {"colour": "#0B0907", "opacity": 0.65, "centre": [524, 250], "radius": 92, "soft": 26, "note": "spot on the podium of backdrop/stage-big.png (service.py, full-window stage frames)"}
 }

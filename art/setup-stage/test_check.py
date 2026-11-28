@@ -124,6 +124,18 @@ def test_dither_fade_half_is_a_pattern():
     assert 24 <= kept <= 40, kept  # about half, in an ordered pattern
 
 
+def test_stage_frame_fills_the_window_and_fades_left():
+    import service
+    win = service.compose_stage("4")
+    assert win.size == service.WIN
+    ground = (0x17, 0x13, 0x0F)
+    def share(x0, x1):  # share of pixels that are not ground in a vertical band
+        px = [win.getpixel((x, y))[:3] for x in range(x0, x1, 7) for y in range(100, 700, 7)]
+        return sum(p != ground for p in px) / len(px)
+    assert share(900, 1100) > 0.9, share(900, 1100)    # the lit podium side is clear
+    assert 0.05 < share(40, 200) < 0.5, share(40, 200)  # behind the text the stage stays faint
+
+
 def test_order():
     assert clean.order([0, 1, 2], reverse=True) == [2, 1, 0]
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]

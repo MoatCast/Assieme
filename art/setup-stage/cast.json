@@ -103,7 +103,8 @@
  "slot": "56 x 56 for the setup cast (an open case is wider than the band's 40 x 52)",
  "balance_after_task3": 497.9,
  "hand_fixes": {
-  "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png."
+  "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png.",
+  "conductor-pick-score-2..7": "pixelart_workbench edit 78e118fe-a82a-4dbe-b40a-4a0a8429320d: the white collar beside the crouching face repainted jacket blue (15 px; it read as a second face)"
  },
  "unused_jobs": {
   "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",
@@ -152,7 +153,8 @@
  "backdrop": {
   "backstage": "7a2d66e1-7ff8-494b-a33c-de535d7bd7a5 (208x168, cropped to 206x167)",
   "backstage-wide": "2eeacf86-5ef0-41f0-9617-833ae3a6b734 (421x282, 15 generations): first pass at the service screens; replaced by backstage-big",
-  "backstage-big": "299cc6ed-1ebb-4313-bcc7-62bee03133be (632x400, 25 generations): full-window service screens at 2x, service.py"
+  "backstage-big": "299cc6ed-1ebb-4313-bcc7-62bee03133be (632x400, 25 generations): full-window service screens at 2x, service.py",
+  "stage-big": "65971553-a0d1-4e26-aa95-f146e6cb0846 (632x400, 25 generations; came back letterboxed, top 33 rows filled with the wall and a dark stage edge drawn under the floor by hand): full-window Setup stage frames, service.py; podium painted out with inpaint_image_pro_flash (job 823a18e8-d25d-4923-8242-e057b94869f7, 5 generations) and cut out as props/podium.png"
  },
  "animations": [
   {
