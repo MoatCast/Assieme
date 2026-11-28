@@ -140,3 +140,7 @@
 
 .setup.standalone { height: 100vh; flex: none; }
 .setup-foot .ui-text-action { display: inline; padding: 0; min-height: 0; font-size: inherit; line-height: inherit; color: inherit; }
+.setup-keep { display: contents; }
+.setup-keep[hidden] { display: none; }
+.service-over { position: fixed; inset: 0; z-index: 40; display: flex; background: var(--color-ground); }
+

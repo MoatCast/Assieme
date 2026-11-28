@@ -124,15 +124,47 @@ test("closing New team returns to Ready check; starting the team opens the windo
   expect(open).toHaveBeenCalledTimes(1);
 });
 
-test("Cancel on Ready check leaves setup for the window", async () => {
+test("Cancel on Ready check only leaves setup: it does not say setup is done", async () => {
   snapshot.mockResolvedValue(SNAP);
   const open = vi.fn();
-  render(<FirstRun pollMs={5000} onOpenTeam={open} />);
+  const leave = vi.fn();
+  render(<FirstRun pollMs={5000} onOpenTeam={open} onLeave={leave} />);
   await flush();
   fireEvent.click(button("Continue"));
   fireEvent.click(button("Set up my first team"));
   fireEvent.click(button("cancel"));
-  expect(open).toHaveBeenCalledTimes(1);
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+});
+
+test("a service that stops mid-setup shows the stopped screen over the pages, which keep their place", async () => {
+  snapshot.mockResolvedValue(SNAP);
+  render(<FirstRun pollMs={1000} />);
+  await flush();
+  fireEvent.click(button("Continue"));
+  snapshot.mockRejectedValue(new Error("no socket"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+  screen.getByText("service stopped");
+  snapshot.mockResolvedValue(SNAP);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.queryByText("service stopped")).toBeNull();
+  screen.getByRole("heading", { name: "Assieme keeps your agents working." });
+});
+
+test("the pages stay mounted while another tab shows, and Show first run starts again at Welcome", async () => {
+  snapshot.mockResolvedValue(SNAP);
+  const { rerender, container } = render(<FirstRun pollMs={5000} shown />);
+  await flush();
+  fireEvent.click(button("Continue"));
+  fireEvent.click(button("Set up my first team"));
+  fireEvent.click(button("continue"));
+  screen.getByText("New team screen");
+  rerender(<FirstRun pollMs={5000} shown={false} />);
+  expect(container.querySelector(".setup-keep")!.hasAttribute("hidden")).toBe(true);
+  screen.getByText("New team screen"); // still mounted, answers kept
+  rerender(<FirstRun pollMs={5000} shown />);
+  expect(screen.queryByText("New team screen")).toBeNull();
+  screen.getByRole("heading", { name: /Run a team of coding agents/ });
 });
 
 test("Moving from another tool opens the import, then New team from the pick", async () => {
@@ -163,5 +195,4 @@ test("it hands the shell each snapshot, and tells it while the setup pages cover
   expect(covering).toHaveBeenLastCalledWith(true);
   rerender(<FirstRun pollMs={5000} onSnapshot={onSnapshot} onCovering={covering} shown={false} />);
   expect(covering).toHaveBeenLastCalledWith(false);
-  expect(screen.queryByText("Continue")).toBeNull();
 });

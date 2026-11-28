@@ -58,6 +58,8 @@ export function signinHints(printed: string): { url?: string; code?: string } {
   return { url, code };
 }
 
+const SILENT_MS = 4000;
+
 export type FlowAction = { label: string; act: () => void; busy: boolean } | null;
 
 /** Installing an agent, then signing in to it, in a terminal the person can see. It sits in the Agent step's panel
@@ -198,6 +200,18 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
       clearTimeout(timer);
     };
   }, [inSheet, step, address, agent, machine, pollMs]);
+  // A command that waits for the keyboard before it opens a browser would leave the sheet waiting for nothing:
+  // when the terminal has said something but shows no sign-in link after a few seconds, Show details opens itself.
+  const saidRef = useRef("");
+  saidRef.current = printed;
+  useEffect(() => {
+    if (!inSheet || step !== "signin" || !address) return;
+    const t = setTimeout(() => {
+      const said = saidRef.current.replace(ESCAPES, "").trim();
+      if (said && !signinHints(saidRef.current).url) setDetails(true);
+    }, SILENT_MS);
+    return () => clearTimeout(t);
+  }, [inSheet, step, address]);
   const signedNow = signedIn || outcome?.state === "signed_in";
   useEffect(() => {
     if (inSheet && step === "signin" && signedNow && !finished.current) {

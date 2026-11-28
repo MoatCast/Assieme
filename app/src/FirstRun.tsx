@@ -11,12 +11,14 @@ import "./Setup.css";
 /** First run: the service screens while the background service isn't up, then the setup pages (Welcome, Why Assieme,
  *  Ready check), then New team from the Task page on. It also keeps the one snapshot poll the shell reuses.
  *  onSnapshot: the shell reuses this poll for its team list (one snapshot poll for the whole app). */
-export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpenSettings, onCovering, shown = true }: {
+export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeave, onOpenSettings, onCovering, shown = true }: {
   pollMs?: number;
   /** false while the shell keeps this screen mounted behind another one: the poll goes on, the pages are not drawn. */
   shown?: boolean;
   onSnapshot?: (s: Snapshot) => void;
   onOpenTeam?: () => void;
+  /** Cancel on Ready check: leaves setup for the window without saying setup is done. */
+  onLeave?: () => void;
   onOpenSettings?: (section: string) => void;
   /** True while the setup pages cover the window: the shell's Settings strip behind them is then inert. */
   onCovering?: (covering: boolean) => void;
@@ -32,6 +34,10 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpen
   // Moving from another tool: the import page, then New team filled in from what was picked.
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState<TeamDraft | null>(null);
+  // Show first run again starts at Welcome, not where an earlier setup was left.
+  useEffect(() => {
+    if (shown) { setReady(false); setBack(false); setImported(null); setImporting(false); }
+  }, [shown]);
   const report = useRef(onSnapshot);
   report.current = onSnapshot;
 
@@ -78,24 +84,23 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onOpen
     <TextAction onClick={() => onOpenSettings("privacy")}>Settings › Privacy</TextAction>
   ) : "Settings › Privacy";
 
-  if (!snap) {
-    if (readying) return <ServiceScreen phase="starting" />;
-    if (offline) return <ServiceScreen phase="stopped" />;
-    return <div className="setup" aria-busy="true" />; // the first answer is on its way
-  }
-  if (!shown) return null;
+  const stage = readying ? <ServiceScreen phase="starting" /> : offline ? <ServiceScreen phase="stopped" /> : null;
+  if (!snap) return stage ?? <div className="setup" aria-busy="true" />; // else the first answer is on its way
   const clis = installedOf(snap.clis);
+  // The pages stay mounted while another tab shows, so a notification click or Settings loses no answers.
   return (
-    <>
+    <div className="setup-keep" hidden={!shown}>
       {ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
           onClose={() => { setReady(false); setBack(true); setImported(null); }} onStarted={onOpenTeam} />
       ) : (
-        <SetupPages initial={back ? "ready" : "welcome"} onReady={() => setReady(true)} onCancel={() => onOpenTeam?.()} onBringOver={() => setImporting(true)} privacy={privacy} />
+        <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}
+          onCancel={onLeave} onBringOver={() => setImporting(true)} privacy={privacy} />
       )}
       {importing && (
         <BringOver onClose={() => setImporting(false)} onImported={(d) => { setImporting(false); setImported(d); }} />
       )}
-    </>
+      {shown && stage && <div className="service-over">{stage}</div>}
+    </div>
   );
 }

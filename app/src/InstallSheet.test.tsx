@@ -334,3 +334,23 @@ test("focus goes back to the opener when the sheet closes", async () => {
   expect(document.activeElement).toBe(opener);
   opener.remove();
 });
+
+test("a sign-in terminal that talks but shows no link opens Show details by itself", async () => {
+  await open("signin", status(true, false));
+  const box = () => document.querySelector(".setup-terminal")!;
+  expect(box().className).toContain("off");
+  act(() => printed.say("Select login method:\n 1. Claude account\n"));
+  await tick(4000);
+  expect(box().className).not.toContain("off");
+});
+
+test("with a link shown, or nothing said, Show details stays closed", async () => {
+  await open("signin", status(true, false));
+  act(() => printed.say("Open https://claude.ai/oauth/authorize?x=1 to sign in\n"));
+  await tick(4000);
+  expect(document.querySelector(".setup-terminal")!.className).toContain("off");
+  cleanup();
+  await open("signin", status(true, false));
+  await tick(4000);
+  expect(document.querySelector(".setup-terminal")!.className).toContain("off");
+});

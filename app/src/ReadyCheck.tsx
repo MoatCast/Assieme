@@ -24,8 +24,8 @@ export function stageTools(status: SetupStatus | null, busy?: AgentKind | null):
 
 /** Paper 2 "Ready check": one checklist of Apple's developer tools, coding agents and projects. A gap never blocks:
  *  Continue is always there, and Assieme checks again before the team starts. */
-export default function ReadyCheck({ onContinue, onBack, onCancel }: { onContinue: () => void; onBack: () => void; onCancel?: () => void }) {
-  const { status, error } = useSetupStatus(true);
+export default function ReadyCheck({ onContinue, onBack, onCancel, active = true }: { onContinue: () => void; onBack: () => void; onCancel?: () => void; active?: boolean }) {
+  const { status, error } = useSetupStatus(active);
   const [projects, setProjects] = useState<string[] | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [asked, setAsked] = useState(false); // Apple's installer was opened
@@ -55,7 +55,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel }: { onContinu
   };
   const git = status?.git;
   const row = (key: string, ok: boolean | null, name: React.ReactNode, what: React.ReactNode, act?: React.ReactNode) => (
-    <div className={`ready-row${ok ? " ok" : ""}`} key={key} data-testid={`ready-${key}`}>
+    <div role="listitem" className={`ready-row${ok ? " ok" : ""}`} key={key} data-testid={`ready-${key}`}>
       <div className="mark" aria-hidden="true">{ok ? "✓" : "○"}</div>
       <div className="text"><div className="name">{name}</div><div className="what">{what}</div></div>
       <div className="act">{act}</div>

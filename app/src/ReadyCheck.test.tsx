@@ -40,6 +40,7 @@ const show = async (status: SetupStatus, props: Partial<Parameters<typeof ReadyC
 test("everything ready: a checklist of tools, agents and projects, and Continue", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: false } }));
   screen.getByRole("heading", { name: "What Assieme found on this Mac" });
+  expect(screen.getAllByRole("listitem")).toHaveLength(4);
   within(row("tools")).getByText("Installed");
   within(row("claude")).getByText("Installed and signed in");
   within(row("claude")).getByText("Required (one coding agent)");

@@ -4,6 +4,8 @@ import { appMisplaced, appMove, quitApp } from "./bridge";
 import StageSlot from "./StageSlot";
 import { Key } from "./ui";
 import "./tokens.css";
+import "./Sheets.css";
+import "./FirstRun.css";
 import "./Setup.css";
 
 /** Run from Downloads or a disk image, macOS gives the app a temporary place that its service can't outlive: it moves
