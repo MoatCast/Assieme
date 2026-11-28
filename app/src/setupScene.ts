@@ -28,13 +28,13 @@ export type SetupScene =
 /** S3's StageSlot props (Paper 0a to 2c): which setup page, and where each coding agent is. */
 export type SlotState = "missing" | "installing" | "signin" | "signed_in" | "failed";
 export type StageProps = { step: "service" | "welcome" | "why" | "ready" | "install"; git: boolean;
-  tools: Partial<Record<AgentKind, SlotState>> };
+  tools: Partial<Record<AgentKind, SlotState>>; service?: "working" | "longer" | "stopped" | "failed" | "move" };
 
 /** The scene for S3's pages. Welcome and Why keep their own pictures (spec: unchanged), so they have no stage here.
  *  On Ready check a tool that needs a sign-in waits at its mark; in the install sheet it is signing in (tuning). */
-export function sceneFromSlot({ step, tools }: StageProps): SetupScene | null {
+export function sceneFromSlot({ step, tools, service }: StageProps): SetupScene | null {
   if (step === "welcome" || step === "why") return null;
-  if (step === "service") return { at: "service", state: "working" };
+  if (step === "service") return { at: "service", state: service ?? "working" };
   const STATE: Record<SlotState, ToolState | null> = { missing: null, installing: "installing", signed_in: "ready", failed: "failed",
     signin: step === "install" ? "signing-in" : "waiting" };
   return { at: "ready", tools: (Object.entries(tools) as [AgentKind, SlotState][])

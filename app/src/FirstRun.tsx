@@ -92,6 +92,7 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
     <div className="setup-keep" hidden={!shown}>
       {ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
+          onBack={() => { setReady(false); setBack(true); setImported(null); }}
           onClose={() => { setReady(false); setBack(true); setImported(null); }} onStarted={onOpenTeam} />
       ) : (
         <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}

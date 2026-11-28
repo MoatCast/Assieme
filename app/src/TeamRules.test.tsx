@@ -33,7 +33,7 @@ test("one group open at a time, each switch changes this team, Discard changes p
 
 test("a rule's switch is off-limits while its group is off; the always-on list is numbered", () => {
   render(<Harness onDone={() => {}} seen={() => {}} />);
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
   expect((screen.getByRole("switch", { name: "messages rule a" }) as HTMLButtonElement).disabled).toBe(true);
   screen.getByText("Basic 5");
   screen.getByText("5.");

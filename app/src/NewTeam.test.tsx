@@ -9,7 +9,7 @@ const b = vi.hoisted(() => ({
   teamPresets: vi.fn(), checkProject: vi.fn(), pickFolder: vi.fn(), suggestTeam: vi.fn(), startTeam: vi.fn(),
   folderPreview: vi.fn(), folderSave: vi.fn(), installTools: vi.fn(), herdrFind: vi.fn(), herdrImport: vi.fn(),
   bringOverFind: vi.fn(), containerStatus: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), setupStatus: vi.fn(),
-  getSettings: vi.fn(), draftEdit: vi.fn(), projectBoard: vi.fn(), setTeamDefaults: vi.fn(),
+  getSettings: vi.fn(), draftEdit: vi.fn(), projectBoard: vi.fn(), setTeamDefaults: vi.fn(), containerOpen: vi.fn(),
 }));
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), checkProjectOn: vi.fn(), startTeamOn: vi.fn() }));
@@ -134,6 +134,7 @@ test("a coding agent not signed in waits at its sign-in: the row says so and Sig
   await toTeam();
   screen.getByText("Claude Code isn’t signed in on this Mac, so builder can’t start yet.");
   expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(2);
+  expect(button("Start 0 agents")).toBeDisabled();
 });
 
 test("own words change the team, report it with Undo, and Undo puts the agents back", async () => {
@@ -196,7 +197,7 @@ test("Other teams picks a ready-made team; Team rules count what is on", async (
   await toTeam();
   screen.getByText(/Each agent gets the 10 team rules/);
   fireEvent.click(button("See team rules"));
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
   fireEvent.click(button("Done"));
   screen.getByText(/Each agent gets the 8 team rules/);
   fireEvent.click(button("Other teams"));
@@ -223,4 +224,126 @@ test("a remote machine's project is typed for it, checked there and started ther
   await flush();
   expect(rm.startTeamOn).toHaveBeenCalledWith(expect.objectContaining({ project: "~/shop" }), "gpu-box");
   expect(b.startTeam).not.toHaveBeenCalled();
+});
+
+const PROJECT = "/Users/me/shop";
+const stored = () => JSON.parse(localStorage.getItem("assieme.newteam.draft") ?? "null");
+const keep = (extra = {}) => localStorage.setItem("assieme.newteam.draft", JSON.stringify({ machine: null, project: "/Users/me/old",
+  task: "Old task", roles: [r("builder", { kind: "builder" })], chosen: "", practices: {}, at: "task", savedAt: 1, ...extra }));
+
+test("Start sends only the agents that can start: one waiting for sign-in is left out, and its reports move to its lead", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "x", label: "X", roles: [r("planner", { kind: "planner", checkout: "read-only" }),
+    r("lead", { kind: "builder", agent: "codex", parent: "planner" }), r("builder", { kind: "builder", parent: "lead" })] }],
+    practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: [PROJECT] });
+  b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: false } } });
+  await open();
+  await toTeam();
+  screen.getByText(/Only planner and builder can start\. lead waits for Codex sign-in\./);
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  const f = b.startTeam.mock.calls[0][0];
+  expect(f.project).toBe(PROJECT);
+  expect(f.roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["planner", null], ["builder", "planner"]]);
+});
+
+test("Docker Desktop installed but not running, or a container not built, also waits; the check repeats", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "x", label: "X", roles: [r("builder", { kind: "builder" }),
+    r("reviewer", { kind: "reviewer", checkout: "read-only", container: true })] }], practices: PRACTICES, last: null, models: MODELS,
+    kinds: KINDS, permissions: TABLE, recent: [PROJECT] });
+  b.containerStatus.mockResolvedValue({ tool: "docker", running: false, image_ready: true });
+  render(<NewTeam clis={{ claude: true }} onClose={() => {}} recheckMs={20} />);
+  await flush(); await flush();
+  await toTeam();
+  screen.getByText(/Docker Desktop isn’t running, so reviewer can’t start yet/);
+  fireEvent.click(button("Open Docker"));
+  expect(b.containerOpen).toHaveBeenCalled();
+  b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
+  await act(() => new Promise((res) => setTimeout(res, 60)));
+  button("Start 2 agents");
+});
+
+test("Undo after a change in own words puts back the team, the chosen preset and the answers", async () => {
+  b.suggestTeam.mockResolvedValue({ roles: [r("builder", { kind: "builder" })], why: "One is enough." });
+  b.draftEdit.mockResolvedValue({ roles: [r("builder", { kind: "builder" }), r("tester", { kind: "tester" })], why: "", questions: [] });
+  await open();
+  await toTeam();
+  screen.getByText(/Why this team: one agent builds/); // the chosen preset's reason
+  fireEvent.click(screen.getByRole("radio", { name: "Fewer tokens" }));
+  await flush();
+  fireEvent.click(button("Undo"));
+  expect(screen.getByRole("radio", { name: "Fewer tokens" })).toHaveAttribute("aria-checked", "false");
+  screen.getByText(/Why this team: one agent builds/);
+  const words = screen.getByLabelText("Change the team in your own words");
+  fireEvent.change(words, { target: { value: "add a tester" } });
+  fireEvent.keyDown(words, { key: "Enter" });
+  await flush();
+  fireEvent.click(button("Undo"));
+  screen.getByRole("heading", { name: "Builder and reviewer" });
+  screen.getByText(/Why this team: one agent builds/);
+});
+
+test("a new agent from own words starts from Settings defaults; the agents already there keep theirs", async () => {
+  b.getSettings.mockResolvedValue({ defaults: { agent: "codex", model: null, level: null, container: false } });
+  b.draftEdit.mockImplementation(async (form: { roles: RoleDraft[] }) => ({ roles: [...form.roles.map((x) => ({ ...x, agent: "claude" as const })),
+    r("tester", { kind: "tester" })], why: "", questions: [] }));
+  await open();
+  await toTeam();
+  const words = screen.getByLabelText("Change the team in your own words");
+  fireEvent.change(words, { target: { value: "add a tester" } });
+  fireEvent.keyDown(words, { key: "Enter" });
+  await flush();
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.agent)).toEqual(["claude", "claude", "codex"]);
+});
+
+test("8a: Escape keeps the stored draft and New team saves nothing over it", async () => {
+  keep();
+  await open();
+  screen.getByRole("dialog", { name: /Continue setting up/ });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "New work" } });
+  await flush();
+  expect(stored().task).toBe("Old task");
+});
+
+test("an assistant's draft or an import opened while a draft is stored doesn't overwrite it", async () => {
+  keep();
+  await open({ draft: { id: "d", project: PROJECT, task: "From the assistant", roles: [r("builder")], practices: {}, why: "" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button("+ Add an agent"));
+  await flush();
+  expect(stored().task).toBe("Old task");
+});
+
+test("the last project chosen for the person is no draft: Cancel closes without asking", async () => {
+  const { onClose } = await open();
+  expect(stored()).toBeNull();
+  fireEvent.click(button("Cancel"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onClose).toHaveBeenCalled();
+});
+
+test("8b's three choices: Keep setting up stays, Discard clears the draft and closes", async () => {
+  const { onClose } = await open();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  await flush();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Keep setting up"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Discard"));
+  expect(onClose).toHaveBeenCalled();
+  expect(stored()).toBeNull();
+});
+
+test("Escape does nothing while New team is hidden behind another page", async () => {
+  const onClose = vi.fn();
+  render(<div hidden><NewTeam clis={{ claude: true }} onClose={onClose} /></div>);
+  await flush(); await flush();
+  fireEvent.change(screen.getByLabelText("Task", { hidden: true } as never), { target: { value: "Fix login" } });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { hidden: true } as never)).toBeNull();
 });

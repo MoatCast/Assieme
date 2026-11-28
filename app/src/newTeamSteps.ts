@@ -169,3 +169,14 @@ export function keptWhen(at: number | undefined, now = Date.now()): string {
   const days = Math.round((day(now) - day(at)) / 86_400_000);
   return days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`;
 }
+
+/** The agents a Start sends: all but those that can't start yet. An agent whose lead is left out reports to that lead's
+ *  own lead, or to the person. */
+export function startingRoles(roles: RoleDraft[], out: Set<string>): RoleDraft[] {
+  const byName = new Map(roles.map((r) => [r.name, r]));
+  const lead = (p: string | null): string | null => {
+    for (let seen = 0; p && out.has(p) && seen < roles.length; seen++) p = byName.get(p)?.parent ?? null;
+    return p && !out.has(p) ? p : null;
+  };
+  return roles.filter((r) => !out.has(r.name)).map((r) => (r.parent && out.has(r.parent) ? { ...r, parent: lead(r.parent) } : r));
+}

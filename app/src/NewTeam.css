@@ -227,3 +227,4 @@
 .top-sheet-actions { display: flex; align-items: center; justify-content: space-between; padding-top: var(--spacing-1); }
 .top-sheet-actions > span { display: flex; align-items: center; gap: var(--spacing-4); }
 .menu-side-hint { display: block; max-width: 148px; white-space: normal; text-align: right; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.newteam-root { display: contents; }

@@ -94,7 +94,7 @@ function Stage({ scene }: { scene: SetupScene }) {
     const before = wasReady.current;
     wasReady.current = readyNow;
     const fresh = before && readyNow.find((k) => !before.includes(k));  // none on the first draw: those were already there
-    if (!fresh) return;
+    if (!fresh) return setArriving(undefined);
     setArriving(fresh);
     const t = setTimeout(() => setArriving(undefined), ARRIVE_MS);
     return () => clearTimeout(t);

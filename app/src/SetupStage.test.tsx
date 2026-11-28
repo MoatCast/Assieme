@@ -50,6 +50,7 @@ describe("setup stage", () => {
       { kind: "claude", state: "ready" }, { kind: "codex", state: "waiting" }] });
     expect(sceneFromSlot({ step: "install", git: true, tools: { codex: "signin" } })).toEqual({ at: "ready", tools: [{ kind: "codex", state: "signing-in" }] });
     expect(sceneFromSlot({ step: "welcome", git: false, tools: {} })).toBeNull();
+    expect(sceneFromSlot({ step: "service", service: "move", git: false, tools: {} })).toEqual({ at: "service", state: "move" });
     const { container } = render(<SetupStage step="service" git={false} tools={{}} />);
     expect(container.querySelector(".setup-stage")).not.toBeNull();
   });
