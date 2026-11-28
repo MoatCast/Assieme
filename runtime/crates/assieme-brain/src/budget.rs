@@ -27,6 +27,11 @@ struct Rec {
     extra: Extra,
     paused: BTreeMap<String, Pause>,
     told: BTreeMap<String, String>,
+    /// "Tell me at 80 %": the share of a limit at which the person is told, once a day per limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warn_at: Option<i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    warned: BTreeMap<String, String>,
 }
 
 /// What the person added for one day.
@@ -151,7 +156,7 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
         json!({"scope": s, "day": d, "title": format!("{} reached today’s limit", who(team, s)),
                "body": format!("It used {} of {} tokens. It was not paused.", words(used_by(s, used, total)), words(b.allowed(s, &today).unwrap_or(0)))})
     }).collect();
-    json!({"limit": b.limits.get(TEAM), "allowed": b.allowed(TEAM, &today), "used": total, "at_limit": b.at_limit,
+    json!({"limit": b.limits.get(TEAM), "allowed": b.allowed(TEAM, &today), "used": total, "at_limit": b.at_limit, "warn_at": b.warn_at,
            "agents": used.iter().map(|(r, n)| json!({"role": r, "used": n, "limit": b.limits.get(r)})).collect::<Vec<_>>(),
            "asks": asks, "told": told})
 }
@@ -214,6 +219,18 @@ pub fn check(
         } else {
             here.keys().copied().filter(|r| *r == scope).collect()
         };
+        if let Some(pct) = b.warn_at.filter(|_| u < allowed && !roles.is_empty())
+            && u * 100 >= allowed.saturating_mul(pct)
+            && b.warned.get(&scope) != Some(&today)
+        {
+            b.warned.insert(scope.clone(), today.clone());
+            say(
+                "budget_warn",
+                &who,
+                &format!("{who} used {pct} % of today’s limit"),
+                &format!("It used {} of its {} tokens today.", words(u), words(allowed)),
+            );
+        }
         if u < allowed || b.paused.contains_key(&scope) || roles.is_empty() {
             continue;
         }
@@ -415,4 +432,58 @@ pub fn set_limits(
         }
     }
     Ok(json!(get(team)))
+}
+
+/// "Tell me at 80 %": None turns the warning off.
+pub fn set_warn_at(team: &str, percent: Option<i64>) -> Result<(), BrainError> {
+    if percent.is_some_and(|p| !(1..=99).contains(&p)) {
+        return Err(BrainError::new("Choose a share between 1 and 99 %."));
+    }
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut b = get(team);
+    (b.warn_at, b.warned) = (percent, BTreeMap::new());
+    save(team, &b);
+    Ok(())
+}
+
+/// "Allow 1M more": more tokens for today only. A pause at that limit carries on.
+pub fn allow_more(
+    team: &str,
+    scope: &str,
+    add: i64,
+    rt: &Runtime,
+    now: Option<Timestamp>,
+    log: Option<&Path>,
+) -> Result<(), BrainError> {
+    if add <= 0 {
+        return Err(BrainError::new("Add a number of tokens above zero."));
+    }
+    let now = now.unwrap_or_else(crate::status::now_utc);
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut b = get(team);
+    if !b.limits.contains_key(scope) {
+        return Err(BrainError::new(format!("{} has no daily limit.", who(team, scope))));
+    }
+    if b.paused.contains_key(scope) {
+        carry_on(team, &mut b, scope, add, rt, now, "you", "You allowed more for today.", log);
+        return Ok(());
+    }
+    let today = day(now);
+    if b.extra.day.as_deref() != Some(&today) {
+        b.extra = Extra { day: Some(today), by: BTreeMap::new() };
+    }
+    *b.extra.by.entry(scope.into()).or_default() += add;
+    save(team, &b);
+    let who = who(team, scope);
+    live::record(Record {
+        action: "budget_more",
+        agent: who,
+        reason: &format!("You allowed {} more tokens for today.", words(add)),
+        team: Some(team),
+        log,
+        now: Some(now),
+        extra: obj(json!({"title": format!("Allowed {who} more today")})),
+        ..Default::default()
+    });
+    Ok(())
 }

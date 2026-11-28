@@ -528,6 +528,64 @@ impl Review {
         )
     }
 
+    /// The plain diff the viewer reads, whatever the person's own git settings say.
+    fn plain_diff(cwd: &str, args: &[&str]) -> String {
+        let plain =
+            ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+        let out = git(cwd, &[&plain[..], args].concat()).out;
+        if out.len() > MAX_DIFF { String::new() } else { out }
+    }
+
+    /// Show conflicts: what merging would leave in each conflicting file, markers included, against the base.
+    pub fn conflict_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let files = conflicts(&project, &base, &branch).unwrap_or_default();
+        let tree = git(&project, &["merge-tree", "--write-tree", "--no-messages", &base, &branch]);
+        let tree_id = tree.out.split_whitespace().next().unwrap_or("").to_string();
+        let mut args = vec![base.as_str(), tree_id.as_str(), "--"];
+        args.extend(files.iter().map(String::as_str));
+        let diff =
+            if files.is_empty() || tree_id.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
+        Ok(json!({"title": format!("Conflicts with {base}"), "files": files, "diff": diff}))
+    }
+
+    /// Compare with another agent: the files both changed, from its branch to this one.
+    pub fn compare_view(&self, team: &str, role: &str, other: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let Some((_, theirs)) = self.team_branches(&project, team).into_iter().find(|(o, _)| o == other) else {
+            return Err(err(format!("{other} has no branch in this team.")));
+        };
+        let names = |b: &str| git(&project, &["diff", "--name-only", "-z", &format!("{base}...{b}")]).out;
+        let (mine, them) = (names(&branch), names(&theirs));
+        let shared: Vec<&str> =
+            mine.split('\0').filter(|p| !p.is_empty() && them.split('\0').any(|t| t == *p)).collect();
+        let mut args = vec![theirs.as_str(), branch.as_str(), "--"];
+        args.extend(shared.iter().copied());
+        let diff = if shared.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
+        Ok(json!({"title": format!("{role} compared with {other}"), "files": shared, "diff": diff}))
+    }
+
+    /// Show unsaved changes: what the agent's copy has not committed yet.
+    pub fn unsaved_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (_, _, _, path) = self.worktree(team, role)?;
+        if !Path::new(&path).is_dir() {
+            return Err(err(format!("{role}'s copy is gone.")));
+        }
+        let status =
+            git(&path, &["-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"]).out;
+        let files: Vec<&str> = status.split('\0').filter(|l| l.len() > 3).map(|l| &l[3..]).collect();
+        Ok(
+            json!({"title": format!("{role}'s unsaved changes"), "files": files, "diff": Self::plain_diff(&path, &["HEAD"])}),
+        )
+    }
+
+    /// Set them aside and merge: the base checkout's own changes are stashed, then the merge runs. They stay in the
+    /// stash for the person; a merge that then fails puts them back.
+    pub fn merge_set_aside(&self, team: &str, role: &str, tip: &str, force: bool) -> Result<Value, ReviewError> {
+        let (project, base, ..) = self.worktree(team, role)?;
+        set_aside(&project, &base, role, || self.merge(team, role, tip, force))
+    }
+
     /// What a board card shows about this agent's branch, or None when it has none. The tests run, as on opening
     /// Review, only when there is something to review.
     pub fn card(&self, team: &str, role: &str) -> Option<Value> {
@@ -972,6 +1030,8 @@ impl Review {
             action: String,
             file: String,
             force: bool,
+            stash: bool,
+            other: String,
             retest: bool,
             line: Option<i64>,
         }
@@ -985,7 +1045,19 @@ impl Review {
         vec![
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
             ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest))),
-            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force))),
+            (
+                "review.merge",
+                h(|r, p| {
+                    if p.stash {
+                        r.merge_set_aside(&p.team, &p.role, &p.tip, p.force)
+                    } else {
+                        r.merge(&p.team, &p.role, &p.tip, p.force)
+                    }
+                }),
+            ),
+            ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
+            ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),
+            ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),
             ("review.undo", h(|r, p| r.undo(&p.id))),
             ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
             ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role))),
@@ -1013,6 +1085,34 @@ fn tip(project: &str, branch: &str) -> String {
 
 fn dirty(path: &str) -> bool {
     Path::new(path).is_dir() && !git(path, &["status", "--porcelain"]).out.trim().is_empty()
+}
+
+/// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
+/// fails puts them back.
+fn set_aside(
+    project: &str,
+    base: &str,
+    role: &str,
+    merge: impl FnOnce() -> Result<Value, ReviewError>,
+) -> Result<Value, ReviewError> {
+    let Some(checkout) = checkout_of(project, base).filter(|c| dirty(c)) else {
+        return merge(); // nothing to set aside
+    };
+    let message = format!("Set aside by Assieme before merging {role}");
+    let stashed = git(&checkout, &["stash", "push", "--include-untracked", "-m", &message]);
+    if !stashed.ok() {
+        return Err(err(format!("Couldn't set your changes aside: {}", stashed.err.trim())));
+    }
+    match merge() {
+        Ok(mut out) => {
+            out["stash"] = json!(message);
+            Ok(out)
+        }
+        Err(e) => {
+            git(&checkout, &["stash", "pop"]);
+            Err(e)
+        }
+    }
 }
 
 /// None when git can't tell (too old, say), else the conflicting files.
@@ -1200,6 +1300,31 @@ mod tests {
             let marker = w.project.join(".git/MERGE_HEAD");
             assert_eq!(marker.exists(), name == "busy", "{name}: a half-done merge was left");
         }
+    }
+
+    /// Set them aside and merge: the person's own changes go to the stash and the merge goes through; the views
+    /// show the conflicts, another agent's overlap and the copy's unsaved changes.
+    #[test]
+    fn sets_local_changes_aside_and_shows_the_three_views() {
+        let w = world("aside", false);
+        commit(&w.dev, "README", "dev\n");
+        std::fs::write(w.project.join("README"), "mine\n").unwrap();
+        let p = w.project.to_str().unwrap();
+        let out = set_aside(p, "main", "dev", || w.merge()).unwrap();
+        assert!(out["stash"].as_str().unwrap().contains("dev"));
+        assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "dev\n");
+        assert_eq!(sh(&w.project, &["stash", "list"]).lines().count(), 1);
+
+        let w = world("views", false);
+        commit(&w.dev, "README", "dev\n");
+        commit(&w.project, "README", "main\n");
+        std::fs::write(w.dev.join("loose"), "x\n").unwrap();
+        let c = w.review.conflict_view("views", "dev").unwrap();
+        assert_eq!(c["files"], json!(["README"]));
+        assert!(c["diff"].as_str().unwrap().contains("<<<<<<<"), "{c}");
+        let u = w.review.unsaved_view("views", "dev").unwrap();
+        assert_eq!(u["files"], json!(["loose"]));
+        assert!(w.review.compare_view("views", "dev", "nobody").is_err());
     }
 
     /// A commit added after the person looked is never merged unseen.

@@ -1578,6 +1578,21 @@ impl Brain {
         add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?)));
         add("team.timeline", Box::new(|b, p| b.timeline(arg(p, "team")?)));
         add("held.send_now", Box::new(|b, p| b.send_held(arg(p, "team")?, arg(p, "role")?)));
+        add(
+            "budget.warn_at",
+            Box::new(|b, p| {
+                budget::set_warn_at(arg(p, "team")?, p["percent"].as_i64())?;
+                b.map(arg(p, "team")?)
+            }),
+        );
+        add(
+            "budget.allow_more",
+            Box::new(|b, p| {
+                let add = p["tokens"].as_i64().unwrap_or(0);
+                budget::allow_more(arg(p, "team")?, arg(p, "scope")?, add, &b.rt, None, None)?;
+                b.map(arg(p, "team")?)
+            }),
+        );
         add("teams.recent", Box::new(|b, _| Ok(b.recent())));
         add("agent.work", Box::new(|b, p| Ok(b.work(arg(p, "team")?, arg(p, "role")?))));
         let b = this.clone();

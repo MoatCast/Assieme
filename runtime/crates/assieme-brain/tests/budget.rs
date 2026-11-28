@@ -90,6 +90,25 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert_eq!(budget::view("u", &used, 1200, now)["asks"].as_array().unwrap().len(), 1, "still at it");
     set_u(json!({"dev": 501}));
     assert!(budget::view("u", &used, 1200, now)["asks"].as_array().unwrap().is_empty(), "the new limit lets it go");
+
+    // Tell me at 80 %: told once a day, before the limit; Allow more raises today only
+    budget::set_limits("w", &json!({"*": 1000}), "pause", &rt, &BTreeMap::new(), 0, Some(now), Some(&log)).unwrap();
+    assert!(budget::set_warn_at("w", Some(120)).is_err());
+    budget::set_warn_at("w", Some(80)).unwrap();
+    let at = |n: i64| {
+        json!({"budget": {"used": n, "agents": [{"role": "dev", "used": n}]},
+                             "panes": [{"role": "dev", "state": "working", "address": "a1"}]})
+    };
+    assert!(budget::check("w", &at(700), &rt, now, None, Some(&log)).is_empty(), "under 80 %");
+    let warned = budget::check("w", &at(850), &rt, now, None, Some(&log));
+    assert_eq!((warned.len(), &warned[0]["action"]), (1, &json!("budget_warn")));
+    assert!(budget::check("w", &at(900), &rt, now, None, Some(&log)).is_empty(), "once a day");
+    assert_eq!(budget::view("w", &BTreeMap::new(), 0, now)["warn_at"], 80);
+    assert!(budget::allow_more("w", "dev", 500, &rt, Some(now), Some(&log)).is_err(), "dev has no limit of its own");
+    budget::allow_more("w", "*", 500, &rt, Some(now), Some(&log)).unwrap();
+    assert_eq!(budget::view("w", &BTreeMap::new(), 0, now)["allowed"], 1500);
+    let tomorrow = now + jiff::SignedDuration::from_hours(36);
+    assert_eq!(budget::view("w", &BTreeMap::new(), 0, tomorrow)["allowed"], 1000);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

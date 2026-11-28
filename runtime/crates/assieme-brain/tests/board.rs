@@ -1,0 +1,23 @@
+//! The person's board changes: Edit…, Remove and their Undo. One test: it sets the process environment.
+#![cfg(unix)]
+use assieme_brain::tasks;
+
+#[test]
+fn edit_and_remove_can_be_undone_once() {
+    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-board-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    unsafe { std::env::set_var("XDG_STATE_HOME", &dir) };
+    let c = tasks::add("t", "Retry backoff", None, "you", None).unwrap();
+    let id = c["id"].as_str().unwrap();
+    let edited = tasks::change("t", id, Some("Retry backoff for payments"), Some("Cap at 6 s")).unwrap();
+    assert_eq!((&edited["title"], &edited["note"]), (&"Retry backoff for payments".into(), &"Cap at 6 s".into()));
+    assert!(tasks::change("t", id, Some("  "), None).is_err(), "a card needs a title");
+    assert_eq!(tasks::undo("t", id).unwrap()["title"], "Retry backoff");
+    assert!(tasks::undo("t", id).is_err(), "only the last change");
+
+    tasks::remove("t", id).unwrap();
+    assert!(tasks::board("t")["cards"].as_array().unwrap().is_empty());
+    tasks::undo("t", id).unwrap();
+    assert_eq!(tasks::board("t")["cards"][0]["title"], "Retry backoff");
+    let _ = std::fs::remove_dir_all(&dir);
+}

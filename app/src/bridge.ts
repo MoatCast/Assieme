@@ -693,27 +693,28 @@ export type ActivityKind = "fix" | "answer" | "finished";
 
 // B3 Board, Review, Limits
 /** Give it to…: null takes the card back to nobody. */
-export const boardAssign = (_team: string, _id: string, _role: string | null) => notYet<BoardCard>("boardAssign");
-export const boardEdit = (_team: string, _id: string, _change: { title?: string; note?: string }) => notYet<BoardCard>("boardEdit");
+export const boardAssign = (team: string, id: string, role: string | null) => slow<BoardCard & { told: boolean }>("board.assign", { team, id, role }, 40);
+export const boardEdit = (team: string, id: string, change: { title?: string; note?: string }) => brain<BoardCard>("board.edit", { team, id, ...change });
 /** New task with notes. */
-export const boardAddWithNote = (_team: string, _title: string, _role: string | null, _note: string) =>
-  notYet<{ card: BoardCard; told: boolean }>("boardAddWithNote");
+export const boardAddWithNote = (team: string, title: string, role: string | null, note: string) =>
+  slow<{ card: BoardCard; told: boolean }>("board.add", { team, title, role, note }, 40);
 /** Undo the card's last remove or move (the toast's Undo). */
-export const boardUndo = (_team: string, _id: string) => notYet<BoardCard>("boardUndo");
+export const boardUndo = (team: string, id: string) => brain<BoardCard>("board.undo", { team, id });
 /** Move, and when moved to Done by the person, tell its agent; `told` says whether it was told. */
-export const boardMoveTell = (_team: string, _id: string, _status: BoardStatus) => notYet<BoardCard & { told: boolean }>("boardMoveTell");
-/** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside. */
-export const reviewSetAsideAndMerge = (_team: string, _role: string, _tip: string) =>
-  notYet<MergeResult & { stash: string }>("reviewSetAsideAndMerge");
+export const boardMoveTell = (team: string, id: string, status: BoardStatus) => slow<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
+/** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside, absent
+ *  when there was none. */
+export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, force = false) =>
+  slow<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
 /** The three views a check links to: a unified diff and the files it touches. */
 export type ReviewView = { title: string; files: string[]; diff: string };
-export const reviewConflicts = (_team: string, _role: string) => notYet<ReviewView>("reviewConflicts");
-export const reviewCompare = (_team: string, _role: string, _other: string) => notYet<ReviewView>("reviewCompare");
-export const reviewUnsaved = (_team: string, _role: string) => notYet<ReviewView>("reviewUnsaved");
+export const reviewConflicts = (team: string, role: string) => slow<ReviewView>("review.conflicts", { team, role }, 60);
+export const reviewCompare = (team: string, role: string, other: string) => slow<ReviewView>("review.compare", { team, role, other }, 60);
+export const reviewUnsaved = (team: string, role: string) => slow<ReviewView>("review.unsaved", { team, role }, 60);
 /** "Tell me at 80 %": null turns the warning off. */
-export const budgetWarnAt = (_team: string, _percent: number | null) => notYet<TeamMap>("budgetWarnAt");
+export const budgetWarnAt = (team: string, percent: number | null) => brain<TeamMap>("budget.warn_at", { team, percent });
 /** "Allow 1M more" for today only: `scope` is "*" (the team) or an agent. */
-export const budgetAllowMore = (_team: string, _scope: string, _tokens: number) => notYet<TeamMap>("budgetAllowMore");
+export const budgetAllowMore = (team: string, scope: string, tokens: number) => brain<TeamMap>("budget.allow_more", { team, scope, tokens });
 
 // B4 Setup and Settings
 /** A sign-in terminal's outcome, from the tool's own status command. */
