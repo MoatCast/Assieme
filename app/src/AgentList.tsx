@@ -40,7 +40,7 @@ function AgentRow({ team, row, selected, onSelect }: { team?: string | null; row
       data-entry={`agent:${row.role}`} onClick={onSelect}>
       <Face team={team} row={row} />
       <span className="row-lines">
-        <span className="row-name">{row.role}</span>
+        <span className="row-name" title={row.role}>{row.role}</span>
         <span className={`row-line ${row.tone}`}>{row.line}</span>
       </span>
       {needs ? <span className="row-right needs">{row.right}</span> : (

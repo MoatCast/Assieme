@@ -153,7 +153,6 @@ export default function Terminal({ session, address, typing: startTyping = false
         {reconnecting && <span className="terminal-note">Reconnecting…</span>}
         {finished && <span className="terminal-note">This agent has finished.</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}
-        {!live && <span className="terminal-note">Read-only: this agent runs in your own herdr.</span>}
       </div>
       <div ref={box} className="terminal-screen" />
     </div>

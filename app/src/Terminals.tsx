@@ -4,6 +4,7 @@ import { host, usePreviews } from "./Preview";
 import Offline from "./Offline";
 import Terminal from "./Terminal";
 import "./Terminals.css";
+import "./WindowPanels.css";
 import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
 
 const STATE: Record<Pane["state"], string> = {
@@ -17,7 +18,6 @@ export function ago(s: number | null): string {
   return `${Math.floor(s / 3600)}h`;
 }
 
-const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 /** Paper tile header time: "12 min", "now". */
 const since = (s: number | null) => (s === null ? "" : s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
@@ -94,17 +94,17 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     };
   }, [pollMs]);
 
+  // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
-    <div className="waiting">
-      <h2>Waiting for review</h2>
+    <section className="panel-start-review waiting" aria-label="Ready to review from stopped teams">
+      <h3>Ready to review from stopped teams</h3>
       {waiting.map((w) => (
-        <div key={`${w.team}/${w.role}`} className="waiting-row">
-          <span className="waiting-role">{w.role}</span>
-          <span className="waiting-where">{w.project} · {commits(w.ahead)}</span>
-          <Key size="sm" onClick={() => onReview(w.team, w.role)}>Review changes</Key>
+        <div className="panel-start-row" key={`${w.team}/${w.role}`}>
+          <span className="grow"><code>{w.role}</code><small>{`${w.team}, ${changes(w.ahead)}`}</small></span>
+          <TextAction onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
         </div>
       ))}
-    </div>
+    </section>
   );
   if (!team)
     return (

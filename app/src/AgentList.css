@@ -26,7 +26,7 @@
 .row-face { display: flex; align-items: flex-end; justify-content: center; width: 40px; height: 52px; flex-shrink: 0; overflow: visible; }
 .row-face.done { opacity: 0.8; }
 .row-lines { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; align-self: center; padding-block: var(--spacing-1); }
-.row-name { color: var(--color-text); font: 500 var(--text-sm)/18px var(--font-code); }
+.row-name { overflow: hidden; color: var(--color-text); font: 500 var(--text-sm)/18px var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
 .row-line { color: var(--color-text-soft); font-size: var(--text-sm); line-height: 17px; }
 .row-line.needs { color: var(--color-needs-you-text); }
 .row-line.assieme, .row-line.fixed { color: var(--color-assieme); }

@@ -212,9 +212,9 @@ test("with no team running, work from a stopped team is still listed", async () 
   b.reviewWaiting.mockResolvedValue([WAITING("builder-1"), WAITING("builder-2", "shop", 1)]);
   render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText("Waiting for review")).toBeTruthy();
-  expect(screen.getByText("checkout · 1 commit")).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("button", { name: "Review changes" })[1]);
+  expect(screen.getByText("Ready to review from stopped teams")).toBeTruthy();
+  expect(screen.getByText("shop, 1 change")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[1]);
   expect(onReview).toHaveBeenCalledWith("shop", "builder-2");
 });
 
@@ -224,7 +224,7 @@ test("agents with no terminal to show say so, and work waiting is still listed",
   render(<Terminals team="found" pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
   expect(screen.getByText(/aren’t in terminals Assieme can reach/)).toBeTruthy();
-  expect(screen.getByText("Waiting for review")).toBeTruthy();
+  expect(screen.getByText("Ready to review from stopped teams")).toBeTruthy();
 });
 
 test("a failed waiting list doesn't break the page", async () => {
@@ -232,7 +232,7 @@ test("a failed waiting list doesn't break the page", async () => {
   render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
   expect(screen.getByText(/No team is running/)).toBeTruthy();
-  expect(screen.queryByText("Waiting for review")).toBeNull();
+  expect(screen.queryByText("Ready to review from stopped teams")).toBeNull();
 });
 
 const PREVIEW = (role: string, more: object = {}) => ({ team: "shop", project: "checkout", role, state: "running", command: "npm run dev",

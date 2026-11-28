@@ -41,6 +41,13 @@ test("a new role resets the job, instructions, copy and level from the role", ()
     checkout: "read-only", level: "read-only" }));
 });
 
+test("a role with no kind set takes it from its name, as a preset's roles do; a chosen Custom stays Custom", () => {
+  show([r("builder", { kind: undefined }), r("helper", { kind: undefined }), r("tester-2", { kind: null })]);
+  screen.getByRole("button", { name: "Role of builder: Builder" });
+  screen.getByRole("button", { name: "Role of helper: Custom" });
+  screen.getByRole("button", { name: "Role of tester-2: Custom" });
+});
+
 test("coding agent, model and effort; an agent not on this Mac offers Install…; defaults can be set", () => {
   const c = show([r("builder")], { installed: { claude: true } });
   open(/Coding agent for builder/);

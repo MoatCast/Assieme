@@ -278,8 +278,8 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
             )}
             <button type="button" className={`stage-tag${s.role === selected ? " selected" : ""}`} aria-pressed={s.role === selected}
               onMouseEnter={() => setHover(s.role)} onFocus={() => setHover(s.role)} onBlur={() => setHover(null)}
-              onClick={() => onSelect?.(s.role)}>
-              {s.role}
+              onClick={() => onSelect?.(s.role)} title={s.role}>
+              <span className="stage-tag-name">{s.role}</span>
             </button>
           </span>
         );

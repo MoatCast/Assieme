@@ -3,6 +3,7 @@ import type { AgentKind, KindInfo, Level, ModelOptions, RoleDraft, TeamDefaults,
 import { AGENT_KINDS, kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
+import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
 import { defaultLevel } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
@@ -57,6 +58,8 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
   const items = p.tools[p.listKey(r)];
   const here = AGENT_KINDS.filter((k) => p.installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !p.installed[k.id]);
+  // An unset kind means the role's name decides it, as everywhere else in New team; null is a chosen Custom.
+  const kind = r.kind !== undefined ? r.kind : guessKind(r.name);
   const setKind = (k: string | null) => {
     const info = k ? p.kinds[k] : undefined;
     const base: Partial<RoleDraft> = { kind: k, tools_off: undefined, tools_new: undefined, container: false };
@@ -68,15 +71,15 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
       <div className="agent-main">
         <div className="agent-title">
           <code className="agent-name">{r.name}</code>
-          <MenuButton className="chip-button" width={292} ariaLabel={`Role of ${r.name}: ${cap(r.kind ?? "custom")}`}
-            label={<Chip ring={ring("kind")}>{cap(r.kind ?? "custom")}</Chip>}>
+          <MenuButton className="chip-button" width={292} ariaLabel={`Role of ${r.name}: ${cap(kind ?? "custom")}`}
+            label={<Chip ring={ring("kind")}>{cap(kind ?? "custom")}</Chip>}>
             <MenuHeading>Role</MenuHeading>
             {ROLES.map(([k, hint]) => (
-              <MenuItem key={k} checked={r.kind === k} onSelect={() => setKind(k)}>
+              <MenuItem key={k} checked={kind === k} onSelect={() => setKind(k)}>
                 <span className="menu-two"><b>{cap(k)}</b><span>{hint}</span></span>
               </MenuItem>
             ))}
-            <MenuItem checked={!r.kind} onSelect={() => setKind(null)}>
+            <MenuItem checked={!kind} onSelect={() => setKind(null)}>
               <span className="menu-two"><b>Custom</b><span>You write its job and instructions.</span></span>
             </MenuItem>
             <MenuDivider />
