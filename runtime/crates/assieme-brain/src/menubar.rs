@@ -188,7 +188,7 @@ impl Menubar {
                 let buttons = f["buttons"].as_array().cloned().unwrap_or_default();
                 let text =
                     [s(f, "text"), s(p, "detail"), "Waiting for you"].into_iter().find(|t| !t.is_empty()).unwrap_or("");
-                let mk = |title: &str| {
+                let mk = |title: &str, body: &str| {
                     event(
                         "needs_you",
                         Some(name),
@@ -196,7 +196,7 @@ impl Menubar {
                         Some("terminals"),
                         &f["id"],
                         title,
-                        text,
+                        body,
                         labels(&buttons),
                     )
                 };
@@ -204,7 +204,7 @@ impl Menubar {
                     // it usually reads idle after Esc
                     out.push((
                         format!("need|{name}|{role}|paused|"),
-                        mk(&format!("{role} is paused: still stuck after a fix")),
+                        mk(&format!("{role} is paused"), "Assieme’s fix didn’t work. It needs a hint from you."),
                     ));
                     continue;
                 }
@@ -215,9 +215,9 @@ impl Menubar {
                         continue; // its answers may be on the way
                     }
                     // Only a question's words identify it: a stuck agent's detail changes as the minutes pass.
-                    out.push((format!("need|{name}|{role}|{state}|{text}"), mk(&format!("{role} is asking you"))));
+                    out.push((format!("need|{name}|{role}|{state}|{text}"), mk(&format!("{role} is asking you"), text)));
                 } else {
-                    out.push((format!("need|{name}|{role}|{state}|"), mk(&format!("{role} {}", says(state)))));
+                    out.push((format!("need|{name}|{role}|{state}|"), mk(&format!("{role} {}", says(state)), text)));
                 }
             }
         }
