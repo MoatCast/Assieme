@@ -108,5 +108,30 @@
  "unused_jobs": {
   "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",
   "c762dd5a-58ec-444b-848c-aca50dc0f6bd": "cello redraw at 48x64, superseded by the hand fix (10 generations)"
+ },
+ "props": {
+  "pack_object": "5f69141e-6b18-4202-af5b-8dea3cc9858c",
+  "items": [
+   "chair",
+   "chair-folded",
+   "stand",
+   "score",
+   "score-stack",
+   "board-dark",
+   "board-lit",
+   "work-light",
+   "crate",
+   "dust-sheet",
+   "mark",
+   "stage-door",
+   "case-small",
+   "case-large",
+   "folder",
+   "sheet-folded"
+  ],
+  "objects": "tag setup-stage-props"
+ },
+ "backdrop": {
+  "backstage": "7a2d66e1-7ff8-494b-a33c-de535d7bd7a5 (208x168, cropped to 206x167)"
  }
 }

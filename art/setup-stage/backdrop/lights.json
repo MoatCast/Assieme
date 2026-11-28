@@ -1,0 +1,8 @@
+{
+ "note": "Lighting overlays drawn over the 1x stage. colour + opacity is a flat layer; spot darkens everything outside a soft circle. Tuned so the coral #E8735A still stands out (check: stills/lights-check.png).",
+ "full": {"colour": "#0B0907", "opacity": 0.0},
+ "work": {"colour": "#0B0907", "opacity": 0.25, "warm": {"colour": "#F1E7D6", "opacity": 0.05}},
+ "half": {"colour": "#0B0907", "opacity": 0.45},
+ "dark": {"colour": "#0B0907", "opacity": 0.8},
+ "spot": {"colour": "#0B0907", "opacity": 0.65, "centre": [36, 126], "radius": 40, "soft": 10}
+}
