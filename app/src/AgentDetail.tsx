@@ -8,7 +8,7 @@ import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet, SidePanel } from "./ui";
-import type { Instrument } from "./musicians.gen";
+import type { Instrument } from "./instruments";
 
 const HEADS: Record<string, string> = { asking: "Asking you", stuck: "Seems stuck", waiting: "Has work waiting" };
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
@@ -124,7 +124,7 @@ function InstrumentSection({ team, role }: { team: string; role: string }) {
         {PLAYS.map(([m, label]) => (
           <button key={m} type="button" aria-label={label} aria-pressed={seat.musician === m}
             className={seat.musician === m ? "on" : ""} onClick={() => seat.musician !== m && pick(m)}>
-            <Musician instrument={m} palette={seat.palette} state="idle" role={role} size={2} />
+            <Musician instrument={m} state="idle" role={role} scale={1} noDot />
           </button>
         ))}
       </div>

@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ teamBand: vi.fn() }));
 vi.mock("./bridge", () => b);
-import { AgentFace, assignMusicians, guessSeat } from "./band";
+import { assignMusicians, guessSeat, useBand } from "./band";
 
 afterEach(cleanup);
 
@@ -23,17 +23,22 @@ test("a found agent's instrument is guessed from its name", () => {
   expect(guessSeat("docs-writer").musician).toBe("flute");
 });
 
+function Face({ team, role }: { team: string; role: string }) {
+  const band = useBand(team);
+  return <span data-testid={role}>{(band[role] ?? guessSeat(role)).musician}</span>;
+}
+
 test("a saved instrument wins over the guess", async () => {
   b.teamBand.mockResolvedValue({ "builder-2": { musician: "trumpet", palette: 0 } });
-  render(<AgentFace team="band-shop" role="builder-2" state="working" />);
+  render(<Face team="band-shop" role="builder-2" />);
   await act(async () => {});
-  expect(screen.getByRole("img", { name: "builder-2, trumpet, working" })).toBeTruthy();
+  expect(screen.getByTestId("builder-2").textContent).toBe("trumpet");
 });
 
 test("many faces of one team ask the brain once", async () => {
   b.teamBand.mockClear();
   b.teamBand.mockResolvedValue({});
-  render(<>{["a", "b", "c", "d"].map((r) => <AgentFace key={r} team="one-question" role={r} state="idle" />)}</>);
+  render(<>{["a", "b", "c", "d"].map((r) => <Face key={r} team="one-question" role={r} />)}</>);
   await act(async () => {});
   expect(b.teamBand).toHaveBeenCalledTimes(1);
 });
