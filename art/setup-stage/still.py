@@ -72,21 +72,21 @@ SCENES = {
                              ("codex", "wait-0", 40, FLOOR, 0.75), ("claude-code", "wait-0", 58, FLOOR - 2, 0.75)]),
     "4": ("stage", "spot", [("conductor", "open-score-8", *PODIUM)]),
     "4d": ("stage", "spot", [(P, "score-stack", 150, 143), ("conductor", "pick-score-4", *PODIUM)]),
-    "5e": ("stage", "spot", [("conductor", "turn-page-4", *PODIUM)]),
+    "5e": ("stage", "spot", [("conductor", "turn-page-15", *PODIUM)]),
     "8a": ("stage", "half", [(P, "dust-sheet", 84, FLOOR + 2), (P, "dust-sheet", 116, FLOOR + 2),
                              ("stagehand", "uncover-3", 50, FLOOR)]),
     # Team and start has no stage in Paper today: these stills go on the storyboard sheet and into the manifest.
     # The band sits left of the podium in staggered rows, facing the conductor (east).
     "5": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR),
-                            ("conductor", "downbeat-0", *PODIUM)]),
+                            ("conductor", "score-open", *PODIUM)]),
     "5-blink": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR, 0.35),
-                                  ("conductor", "downbeat-0", *PODIUM)]),
+                                  ("conductor", "score-open", *PODIUM)]),
     "5b": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), (P, "chair", 132, FLOOR + 2),
-                             (P, "folder", 132, FLOOR - 10), ("conductor", "downbeat-0", *PODIUM)]),
+                             (P, "case-small@half", 138, FLOOR + 3), ("conductor", "score-open", *PODIUM)]),
     # 5d: reviewer is blocked on sign-in: its chair stands empty with its case (the steward is only suggested here)
     "5d": ("stage", "full", [("band", "violin/resting", 92, BACK_ROW), (P, "chair", 118, FLOOR + 2),
-                             (P, "case-small", 124, FLOOR + 1), ("conductor", "downbeat-0", *PODIUM)]),
-    "8b": ("stage", "half", [("stagehand", "carry-chairs-5", 50, FLOOR), (P, "chair-folded", 78, FLOOR + 2)]),
+                             (P, "case-small@half", 124, FLOOR + 3), ("conductor", "score-open", *PODIUM)]),
+    "8b": ("stage", "half", [("stagehand", "carry-chairs-5", 50, FLOOR)]),
     "start": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR),
                                 ("conductor", "downbeat-4", *PODIUM)]),
 }
@@ -126,7 +126,9 @@ def compose(scene):
         base = Image.open(os.path.join(ART, "test-2026-11-25", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
     for layer in sorted(layers, key=lambda l: l[3]):  # back to front by feet line
         who, name, x, y = layer[:4]
-        s = sprite(who, name)
+        s = sprite(who, name.removesuffix("@half"))
+        if name.endswith("@half"):  # props drawn for the 2x window stage, at the players' scale here
+            s = s.resize((s.width // 2, s.height // 2), Image.NEAREST)
         if len(layer) > 4:
             s = dim(s, layer[4])
         l, t, r, b = s.getbbox()

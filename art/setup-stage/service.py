@@ -113,16 +113,24 @@ PODIUM_AT = (524, 328)   # the podium's feet (bottom centre)
 PODIUM = (522, 304)      # the conductor's feet on the podium
 P = "prop"
 WAITING = ("codex", "wait-0", 392, BACK, 0.75)   # Codex is installed but not signed in on every step-2 frame
+STAND = (P, "stand@1", 508, PODIUM[1])           # a music stand on the empty podium (step 2), so it reads as a podium
+
+
+def on_podium(layer):
+    """The conductor and the stand stand on the podium, so they draw after it whatever their feet line."""
+    return layer[0] == "conductor" or layer[1].startswith("stand")
+
+
 STAGE = {
-    "2": ("work", [(P, "mark", 448, FRONT + 1), ("claude-code", "stand-case", 448, FRONT), WAITING]),
-    "2a": ("work", [("gemini-cli", "wait-0", 412, BACK, 0.6), ("opencode", "wait-0", 456, BACK, 0.6),
+    "2": ("work", [STAND, (P, "mark", 448, FRONT + 1), ("claude-code", "stand-case", 448, FRONT), WAITING]),
+    "2a": ("work", [STAND, ("gemini-cli", "wait-0", 412, BACK, 0.6), ("opencode", "wait-0", 456, BACK, 0.6),
                     ("claude-code", "step-forward-4", 500, FRONT)]),
-    "2b": ("work", [WAITING, ("claude-code", "tune-2", 448, FRONT), (P, "case-small", 482, FRONT + 1)]),
-    "2b-installing": ("work", [WAITING, ("claude-code", "open-case-8", 452, FRONT)]),
-    "2b-cancelled": ("work", [WAITING, ("claude-code", "close-case-1", 452, FRONT)]),
-    "2b-timed-out": ("work", [WAITING, ("claude-code", "check-watch-4", 448, FRONT)]),
-    "2b-not-in-plan": ("work", [WAITING, ("claude-code", "turn-away-1", 448, FRONT)]),
-    "2c": ("work", [WAITING, ("claude-code", "sit-case", 448, FRONT)]),
+    "2b": ("work", [STAND, WAITING, ("claude-code", "tune-2", 448, FRONT), (P, "case-small", 482, FRONT + 1)]),
+    "2b-installing": ("work", [STAND, WAITING, ("claude-code", "open-case-8", 452, FRONT)]),
+    "2b-cancelled": ("work", [STAND, WAITING, ("claude-code", "close-case-1", 452, FRONT)]),
+    "2b-timed-out": ("work", [STAND, WAITING, ("claude-code", "check-watch-4", 448, FRONT)]),
+    "2b-not-in-plan": ("work", [STAND, WAITING, ("claude-code", "turn-away-1", 448, FRONT)]),
+    "2c": ("work", [STAND, WAITING, ("claude-code", "sit-case", 448, FRONT)]),
     # 3: the stagehand brings chairs on; the first one is set, the found players wait beside it
     "3": ("work", [(P, "chair", 450, BACK + 2), ("codex", "wait-0", 480, BACK, 0.8),
                    ("claude-code", "wait-0", 524, FRONT, 0.8), ("stagehand", "carry-chairs-3", 392, FRONT)]),
@@ -132,7 +140,7 @@ STAGE = {
     "4": ("spot-wide", [("conductor", "open-score-8", *PODIUM)]),
     # 4d: he crouches towards the stack, which sits by the podium under his hand
     "4d": ("spot-wide", [(P, "score-stack", 474, FRONT - 8), ("conductor", "pick-score-4|flip", *PODIUM)]),
-    "5e": ("spot-wide", [("conductor", "turn-page-4", *PODIUM)]),
+    "5e": ("spot-wide", [("conductor", "turn-page-15", *PODIUM)]),
     # 8a: the draft was closed at Task, before any seats: the stagehand uncovers the podium
     "8a": ("half", [("stagehand", "uncover-3", 470, FRONT)], {"podium": "podium-covered"}),
 }
@@ -196,7 +204,7 @@ def compose_stage(scene, height=WIN[1]):
             place(art, m, layer[2], layer[3], scale=1)
     rest = [l for l in layers if l[1] != "mark"] + [(P, podium, *PODIUM_AT)]
     # back to front by feet line; the conductor stands on the podium, so after it
-    for layer in sorted(rest, key=lambda l: (l[0] == "conductor", l[3])):
+    for layer in sorted(rest, key=lambda l: (on_podium(l), l[3])):
         who, name, x, y = layer[:4]
         flip = name.endswith("|flip")
         one = "@1" in name  # drawn at the floor's own scale

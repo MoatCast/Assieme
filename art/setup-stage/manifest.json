@@ -399,6 +399,16 @@
        "z": 2
       },
       {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
+      },
+      {
        "who": "claude-code",
        "pose": "stand-case",
        "kind": "pose",
@@ -407,7 +417,7 @@
        ],
        "x": 448,
        "y": 344,
-       "z": 3
+       "z": 4
       }
      ]
     }
@@ -479,6 +489,16 @@
        "x": 500,
        "y": 344,
        "z": 3
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 4
       }
      ]
     }
@@ -547,6 +567,16 @@
        "x": 482,
        "y": 345,
        "z": 3
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 4
       }
      ]
     },
@@ -603,6 +633,16 @@
        "x": 452,
        "y": 344,
        "z": 2
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     },
@@ -652,6 +692,16 @@
        "x": 452,
        "y": 344,
        "z": 2
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     },
@@ -715,6 +765,16 @@
        "x": 448,
        "y": 344,
        "z": 2
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     },
@@ -764,6 +824,16 @@
        "x": 448,
        "y": 344,
        "z": 2
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     }
@@ -814,6 +884,16 @@
        "x": 448,
        "y": 344,
        "z": 2
+      },
+      {
+       "prop": "stand",
+       "frames": [
+        "props/stand.png"
+       ],
+       "x": 508,
+       "y": 304,
+       "sprite_scale": 1,
+       "z": 3
       }
      ]
     }
@@ -1091,12 +1171,10 @@
       },
       {
        "who": "conductor",
-       "motion": "downbeat",
-       "kind": "once",
-       "fps": 8,
-       "hold": "final/conductor/downbeat-0.png",
+       "pose": "score-open",
+       "kind": "pose",
        "frames": [
-        "final/conductor/downbeat-0.png"
+        "final/conductor/score-open.png"
        ],
        "trim_bottom": 2,
        "x": 178,
@@ -1137,16 +1215,6 @@
        "z": 0
       },
       {
-       "prop": "folder",
-       "frames": [
-        "props/folder.png"
-       ],
-       "x": 132,
-       "y": 126,
-       "sprite_scale": 1,
-       "z": 1
-      },
-      {
        "prop": "chair",
        "frames": [
         "props/chair.png"
@@ -1154,16 +1222,24 @@
        "x": 132,
        "y": 138,
        "sprite_scale": 1,
+       "z": 1
+      },
+      {
+       "prop": "case-small",
+       "frames": [
+        "props/case-small.png"
+       ],
+       "x": 138,
+       "y": 139,
+       "sprite_scale": 0.5,
        "z": 2
       },
       {
        "who": "conductor",
-       "motion": "downbeat",
-       "kind": "once",
-       "fps": 8,
-       "hold": "final/conductor/downbeat-0.png",
+       "pose": "score-open",
+       "kind": "pose",
        "frames": [
-        "final/conductor/downbeat-0.png"
+        "final/conductor/score-open.png"
        ],
        "trim_bottom": 2,
        "x": 178,
@@ -1288,13 +1364,24 @@
        "motion": "turn-page",
        "kind": "once",
        "fps": 8,
-       "hold": "final/conductor/turn-page-4.png",
+       "hold": "final/conductor/turn-page-15.png",
        "frames": [
         "final/conductor/turn-page-0.png",
         "final/conductor/turn-page-1.png",
         "final/conductor/turn-page-2.png",
         "final/conductor/turn-page-3.png",
-        "final/conductor/turn-page-4.png"
+        "final/conductor/turn-page-4.png",
+        "final/conductor/turn-page-5.png",
+        "final/conductor/turn-page-6.png",
+        "final/conductor/turn-page-7.png",
+        "final/conductor/turn-page-8.png",
+        "final/conductor/turn-page-9.png",
+        "final/conductor/turn-page-10.png",
+        "final/conductor/turn-page-11.png",
+        "final/conductor/turn-page-12.png",
+        "final/conductor/turn-page-13.png",
+        "final/conductor/turn-page-14.png",
+        "final/conductor/turn-page-15.png"
        ],
        "trim_bottom": 2,
        "x": 522,

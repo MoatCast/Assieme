@@ -22,7 +22,7 @@ import still
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 8
 KIND = {  # motion -> how it plays (fetch_anims.py and handmade.py made them)
-    "walk": "cycle", "carry-chairs": "cycle",
+    "walk": "cycle", "carry-chairs": "cycle",  # carry-chairs breathes on the spot: a stepping walk needs a PixelLab animation (P4)
     "tune": "loop", "check-watch": "loop", "wait": "loop", "sit-idle": "loop", "idle": "loop",
     "throw-switches": "loop", "lift-crate": "loop",
     "open-case": "once", "close-case": "once", "turn-away": "once", "step-forward": "once", "shrug": "once",
@@ -57,6 +57,8 @@ def layer(who, name, x, y, dim=None, sprite_scale=None):
     out = {}
     if "@1" in name:
         name, sprite_scale = name.replace("@1", ""), 1
+    if name.endswith("@half"):
+        name, sprite_scale = name.removesuffix("@half"), 0.5
     if who == "prop":
         out = {"prop": name, "frames": [rel(os.path.join(HERE, "props", f"{name}.png"))]}
     elif who == "band":
@@ -106,7 +108,7 @@ def variant(scene):
         marks = [dict(layer("prop", "mark", l[2], l[3], dim=0.55, sprite_scale=1), flat=True)
                  for l in layers if l[1] == "mark"]  # flat tape on the floor, under everyone
         rest = [l for l in layers if l[1] != "mark"] + [("prop", podium, *service.PODIUM_AT)]
-        rest = sorted(rest, key=lambda l: (l[0] == "conductor", l[3]))  # as service.compose_stage draws them
+        rest = sorted(rest, key=lambda l: (service.on_podium(l), l[3]))  # as service.compose_stage draws them
         ls = marks + [layer(*l[:4], sprite_scale=1) if l[1].startswith("podium") else layer(*l) for l in rest]
         return {"backdrop": "stage", "lights": [{"state": lights}], "layers": z(ls)}
     backdrop, lights, layers = still.SCENES[scene]

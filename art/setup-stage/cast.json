@@ -104,7 +104,11 @@
  "balance_after_task3": 497.9,
  "hand_fixes": {
   "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png.",
-  "conductor-pick-score-2..7": "pixelart_workbench edit 78e118fe-a82a-4dbe-b40a-4a0a8429320d: the white collar beside the crouching face repainted jacket blue (15 px; it read as a second face)"
+  "conductor-pick-score-2..7": "pixelart_workbench edit 78e118fe-a82a-4dbe-b40a-4a0a8429320d: the white collar beside the crouching face repainted jacket blue (15 px; it read as a second face)",
+  "claude-code all 65 frames (P24)": "coat recoloured from the band reviewer's green (#2a5f2e, #3c7f3a) to rust (#a63a28, #d9533a) with pixelart_workbench map_colors (58f8fe29).",
+  "codex all 65 frames (P9)": "1 px #2b2a28 outline outside the silhouette, an eye pixel and a lighter face plane (#e2b08e) with pixelart_workbench patch_pixels, map_colors and outline (99210e43). 14 kneeling and sitting frames sit 1 px lower at the bottom (the outline under the lowest point).",
+  "claude-code check-watch 2-6, 10-14 (P18)": "the arm straight out with a fist redrawn as a forearm raised in front of the chest, wrist at chin height with a watch and a one-pixel glint, drawn on frame 4 and copied to the other arm-out frames with pixelart_workbench (a84c2a78, cf9ed09e).",
+  "stagehand carry-chairs (P4)": "rebuilt from lift-crate-0: the crate replaced by two folded chairs held upright in front of him, in the chair prop's wood ramp with a dark outline (pixelart_workbench b0eaa3fc). The 8 frames alternate the pose and a one-pixel breath; a stepping walk needs a PixelLab animation of this pose."
  },
  "unused_jobs": {
   "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",
