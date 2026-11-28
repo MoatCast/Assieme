@@ -164,7 +164,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize }: {
+export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null }: {
   team: string;
   pane: Pane;
   /** Assieme's fix rows for this agent, newest first. */
@@ -180,11 +180,13 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   onReview: (team: string, role: string) => void;
   onChanged: () => void;
   onFullSize: (full: boolean) => void;
+  /** An answer sent from the command palette, with its hold. */
+  answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
 }) {
   const [d, setD] = useState<Detail | null>(null);
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
-  const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; state: Pane["state"] } | null>(null);
+  const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
   const [hinted, setHinted] = useState<string | null>(null);
   const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
@@ -209,15 +211,29 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     return () => { stopped = true; clearTimeout(timer); };
   }, [team, role]);
 
-  // "Sent …" stays until the agent moves on; Undo only while the answer is held.
+  // What the agent is doing now: a new question, pause or state ends "Sent …", "Sent your hint …" and a ••• note.
+  const was = `${pane.state}/${pane.fix?.id ?? ""}`;
+  // "Sent …" stays until the agent moves on, and at least while the answer is held (Undo lasts that long).
   useEffect(() => {
-    if (sent && pane.state !== sent.state && !(sent.held && sent.held.until > Date.now())) setSent(null);
-  }, [pane.state, sent]);
+    if (sent && was !== sent.was && !(sent.held && sent.held.until > now)) setSent(null);
+  }, [was, sent, now]);
   useEffect(() => {
-    if (!sent?.held) return;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
+    if (!sent?.held || sent.held.until <= Date.now()) return;
+    const t = setTimeout(() => setNow(Date.now()), sent.held.until - Date.now() + 50); // once, when the hold ends
+    return () => clearTimeout(t);
   }, [sent]);
+  const first = useRef(was);
+  useEffect(() => {
+    if (first.current === was) return;
+    first.current = was;
+    setHinted(null);
+    setSaid(null);
+  }, [was]);
+  // An answer sent from the command palette shows here as if pressed on the card.
+  useEffect(() => {
+    if (answered && answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? hhmm(new Date()), held: answered.held, was });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answered]);
 
   const reply = () => term.current?.focus();
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
@@ -245,10 +261,9 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   const holding = work?.part ? `holding up ${work.part}` : waiters.length ? `holding up ${waiters.join(" and ")}` : "";
 
   const card = (() => {
-    if (said) return <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>;
     if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;
     if (sent) {
-      const canUndo = sent.held && sent.held.until > now;
+      const canUndo = sent.held && sent.held.until > Math.max(now, Date.now());
       return (
         <p className="panel-said sent" role="status">
           <span className="ok">✓ Sent to <code>{role}</code> at {sent.at}:</span> “{sent.label}”
@@ -265,7 +280,6 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           <p className="card-sub">{/sign/i.test(failed.reason)
             ? <>Sign in, and <code>{role}</code> starts by itself. The rest of the team keeps working.</>
             : "The rest of the team keeps working."}</p>
-          {note && <p className="card-note" role="alert">{note}</p>}
           <div className="card-buttons">
             {/sign/i.test(failed.reason) ? <SignIn team={team} pane={pane} onChanged={onChanged} />
               : <Key kind="primary" onClick={() => void act(() => agentRestart(team, role))}>Try again</Key>}
@@ -296,7 +310,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           {pane.command && <pre className="card-code">{pane.command}</pre>}
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply}
-            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, state: pane.state })} />
+            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, was })} />
         </div>
       );
     }
@@ -335,6 +349,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
         <AgentMoreMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
+      {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
+      {note && <p className="panel-note" role="alert">{note}</p>}
       {card}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}

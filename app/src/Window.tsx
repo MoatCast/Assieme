@@ -1,6 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { heldSendNow, paneAct, recentTeams, teamStartAgain, type MergeResult, type Pane, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type Starting, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import AgentPanel from "./AgentPanel";
@@ -115,6 +115,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [reviewing, setReviewing] = useState<{ team: string; role: string; ahead: number } | null>(null);
   const [merged, setMerged] = useState<{ role: string; text: string } | null>(null);
   const [palette, setPalette] = useState(false);
+  // An answer sent from the palette: the agent's panel shows "Sent …" with Undo, as for a key on its card.
+  const [answered, setAnswered] = useState<{ role: string; label: string; held: HeldAnswer | null; nonce: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const last = useRef<{ map: TeamMap; model: ListModel } | null>(null);
@@ -252,7 +254,11 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       label: `${p.role}: ${i + 1} ${b.label}`,
       run: () => {
         goAgent(p.role);
-        void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then(refresh, (e) => setSaid(e instanceof Error ? e.message : String(e)));
+        void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
+          if (r.ok) setAnswered({ role: p.role, label: b.label, held: r.held ?? null, nonce: Date.now() });
+          else setSaid(r.detail);
+          refresh();
+        }, (e) => setSaid(e instanceof Error ? e.message : String(e)));
       },
     })));
   useEffect(() => { if (paletteKey) setPalette(true); }, [paletteKey]);
@@ -380,7 +386,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
             failed={failedStart(starting, team, selectedPane.role, map.panes)}
             review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
-            onChanged={refresh} onReview={onReview} />
+            onChanged={refresh} onReview={onReview} answered={answered} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && map.stopped && (
           <div className="panel-empty">

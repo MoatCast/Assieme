@@ -74,6 +74,10 @@ test("a refused key or a new host key is the person's, in Terminal; a changed ke
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
   await flush();
   screen.getByText("gpu-box refused your SSH key (Permission denied, publickey).");
+  r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box" }); // no key named: a password or a code
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await flush();
+  screen.getByText(/gpu-box asks for a password\. Assieme logs in with your SSH keys/);
   r.remoteTerminal.mockResolvedValue({ ok: true });
   fireEvent.click(screen.getByRole("button", { name: "Show the SSH output" }));
   expect(r.remoteTerminal).toHaveBeenCalledWith({ target: "gpu-box" });

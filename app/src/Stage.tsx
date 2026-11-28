@@ -154,8 +154,11 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   const front = useInFront();
   const moving = mode === "animated" && !reduced && front && nodes.length > 0; // an empty stage waits, still
   const box = useRef<HTMLDivElement>(null);
-  const [k, setK] = useState(2);
+  const [fit, setFit] = useState({ k: 2, left: 0, width: 2 * W });
+  const k = fit.k;
+  const x0 = Math.max(0, Math.round((fit.width - W * k) / 2));
   const [hover, setHover] = useState<string | null>(null);
+  useEffect(() => { setHover(null); setHoverGroup(null); }, [team]);
   const [hoverGroup, setHoverGroup] = useState<string | null>(null);
   const [bar, setBar] = useState(0);
   const [flight, setFlight] = useState<{ from: string; to: string; t: number } | null>(null);
@@ -163,7 +166,8 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const fit = () => el.clientWidth && setK(el.clientWidth / W);
+    // Whole pixels only: the art never smooths, and the spare width is shared on both sides.
+    const fit = () => el.clientWidth && setFit({ k: Math.max(1, Math.floor(el.clientWidth / W)), left: 0, width: el.clientWidth });
     fit();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(fit);
@@ -240,7 +244,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
 
   return (
     <div className="stage" ref={box} style={{ height: px(H) }} role="group" aria-label={label} onMouseLeave={() => { setHover(null); setHoverGroup(null); }}>
-      <div className="stage-art" style={{ transform: `scale(${k})` }} aria-hidden="true">
+      <div className="stage-art" style={{ transform: `scale(${k})`, left: x0 }} aria-hidden="true">
         <img className="stage-backdrop" src={backdrop} alt="" width={W} height={H} draggable={false} />
         {[...seats].sort((a, b) => a.floor - b.floor).map((s) => {
           const n = nodes.find((x) => x.role === s.role)!;
@@ -256,7 +260,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         {p && <img className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />}
       </div>
       {signs.map((g) => (g.name === hoverGroup ? null : (
-        <button key={g.name} type="button" className="stage-sign" style={{ left: px(g.x), top: px(BACK - 52) - 26 }}
+        <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: px(BACK - 52) - 26 }}
           onMouseEnter={() => setHoverGroup(g.name)} onFocus={() => setHoverGroup(g.name)} onClick={() => onOpenGroup?.(g.name)}>
           {g.name} <span>· {g.count}</span>
         </button>
@@ -264,7 +268,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
       {seats.filter(tagShown).map((s) => {
         const mate = mates?.get(s.role);
         return (
-          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: px(s.x + 20), top: px(s.floor - 52 + 4) }}>
+          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: x0 + px(s.x + 20), top: px(s.floor - 52 + 4) }}>
             {mate && s.role !== focus && (
               <span className="stage-chips">
                 {mate.sent > 0 && <span className="stage-chip">sent {mate.sent}</span>}
@@ -280,7 +284,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
           </span>
         );
       })}
-      {nodes.length > 0 && <span className={`stage-tag-slot${focus || hoverGroup ? " dim" : ""}`} style={{ left: px(COND.x), top: px(COND.y - 45 + 2) }}>
+      {nodes.length > 0 && <span className={`stage-tag-slot${focus || hoverGroup ? " dim" : ""}`} style={{ left: x0 + px(COND.x), top: px(COND.y - 45 + 2) }}>
         <span className="stage-tag assieme"><AssiemeBadge />Assieme</span>
       </span>}
     </div>

@@ -130,7 +130,7 @@ test("paused after a fix: the measured failure, Give it a hint and Resume as is"
 
 test("Give it a hint opens a field, sends the hint with agentHint and says it resumed", async () => {
   b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:36" });
-  const { props } = await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
+  const { props, rerender } = await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
   fireEvent.click(screen.getByRole("button", { name: "Give it a hint" }));
   const field = screen.getByLabelText("A hint for builder-3");
   expect((screen.getByRole("button", { name: "Send and resume" }) as HTMLButtonElement).disabled).toBe(true);
@@ -139,6 +139,10 @@ test("Give it a hint opens a field, sends the hint with agentHint and says it re
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run the failing test alone first");
   expect(props.onChanged).toHaveBeenCalled();
   expect(screen.getByRole("status").textContent).toBe("✓ Sent your hint at 14:36. builder-3 is working again");
+  // A new question on the same agent is never hidden behind the hint's line.
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "asking", fix: Q("Which file?") })} />);
+  expect(screen.queryByText(/Sent your hint/)).toBeNull();
+  expect(within(screen.getByTestId("card")).getByText("“Which file?”")).toBeTruthy();
 });
 
 test("a failed start: the reason, then Try again and Remove agent", async () => {

@@ -74,3 +74,5 @@
 .fix-hint-foot { display: flex; align-items: center; gap: var(--spacing-4); }
 .fix-hint-note { flex: 1; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 18px; }
 .fix-hint-note code { font-family: var(--font-code); }
+.panel-note { margin: 0 var(--spacing-7) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
+.panel-said + .panel-card, .panel-said + .panel-said, .panel-note + .panel-card { margin-top: var(--spacing-3); }

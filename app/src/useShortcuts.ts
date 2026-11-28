@@ -26,6 +26,8 @@ export function useShortcuts(handlers: Shortcuts, enabled = true) {
       if (!e.metaKey || e.ctrlKey || document.querySelector("[aria-modal='true']")) return;
       const key = e.key.toLowerCase();
       const run = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f(); };
+      if (key === "k" && !e.altKey && !e.shiftKey) return run(() => h.current.palette());
+      if (typing(document.activeElement)) return; // the terminal, the reply and hint fields keep every other key
       // ⌥ changes e.key on a Mac keyboard (⌥1 is "¡"), so the views go by the physical key.
       if (e.altKey && !e.shiftKey) {
         const digit = /^Digit([1-4])$/.exec(e.code)?.[1];
@@ -37,8 +39,7 @@ export function useShortcuts(handlers: Shortcuts, enabled = true) {
         if (e.code === "KeyM" && h.current.sendHeld) return run(() => h.current.sendHeld!());
         return;
       }
-      if (key === "k") return run(() => h.current.palette());
-      if (typing(document.activeElement)) return;
+      if (e.altKey) return;
       if (/^[1-9]$/.test(key)) return run(() => h.current.agent(Number(key) - 1));
       if (key === "j") return run(() => h.current.needsYou());
       if (key === "n") return run(() => h.current.newTeam());

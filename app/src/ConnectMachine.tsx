@@ -224,7 +224,9 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       );
     }
     const cases: Record<string, string> = {
-      needs_login: `${name} refused your SSH key (${result.why || "Permission denied, publickey"}).`,
+      // The service says only that a person must log in (a password or a code); Paper's wording when ssh named the key.
+      needs_login: /publickey/i.test(result.why ?? "") ? `${name} refused your SSH key (${result.why}).`
+        : `${name} asks for a password. Assieme logs in with your SSH keys and agent, and never types a password. Log in once in Terminal to set up a key there, then test again.`,
       new_host_key: `This Mac hasn’t connected to ${name} before. SSH wants you to check ${name}’s fingerprint once. Accept it in Terminal, then try again. Assieme never accepts a host key for you.`,
       host_key_changed: `${name} isn’t the machine it was. Its host key changed. That happens after a reinstall, or if another machine is pretending to be ${name}. Check with whoever runs ${name} before you trust it again.`,
     };
