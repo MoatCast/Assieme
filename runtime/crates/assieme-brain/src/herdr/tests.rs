@@ -63,7 +63,9 @@ fn matches_the_recorded_python_answers() {
         assert_eq!(got, c["out"], "{c}");
     }
     for c in data["words"].as_array().unwrap() {
-        assert_eq!(json!(words(c["text"].as_str().unwrap(), &vars_of(&c["env"]))), c["out"], "{c}");
+        // The fixture writes the home folder as {home}, so it holds on any Mac.
+        let want: Value = serde_json::from_str(&c["out"].to_string().replace("{home}", &crate::rules::home())).unwrap();
+        assert_eq!(json!(words(c["text"].as_str().unwrap(), &vars_of(&c["env"]))), want, "{c}");
     }
     for c in data["scripts"].as_array().unwrap() {
         let got =

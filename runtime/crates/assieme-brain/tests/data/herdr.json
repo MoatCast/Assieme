@@ -5328,8 +5328,8 @@ null
 "text": "~/bin/x ~ ~user",
 "env": {},
 "out": [
-"/Users/joaopedrogoncalves/bin/x",
-"/Users/joaopedrogoncalves",
+"{home}/bin/x",
+"{home}",
 "~user"
 ]
 },
