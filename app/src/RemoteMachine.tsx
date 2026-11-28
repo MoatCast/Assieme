@@ -68,7 +68,7 @@ export default function RemoteMachine({ machine, onMachine, onAgents, pollMs = 5
         <button type="button" className="rm-act" onClick={() => remoteConnect(machine!).then(() => setTick((t) => t + 1), (e) => setError(message(e)))}>Try now</button></>;
     const connected = (
       <span className="rm-check">
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--quiet-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--color-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
         Connected
       </span>
     );

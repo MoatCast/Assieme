@@ -1,5 +1,5 @@
 .offline {
-  color: var(--quiet-waste-text);
+  color: var(--color-note-text);
   font-size: 13px;
 }
 .offline-long {
@@ -14,8 +14,8 @@
   margin: 0;
 }
 .offline-long button {
-  background: var(--quiet-ink);
-  color: var(--quiet-on-ink);
+  background: var(--color-text);
+  color: var(--color-key-text);
   border-radius: 999px;
   padding: 6px 14px;
   font-size: 13px;
@@ -23,7 +23,7 @@
 }
 .offline-long .offline-error {
   flex-basis: 100%;
-  color: var(--quiet-needs-you-text);
+  color: var(--color-needs-you-text);
 }
 
 .link-btn { padding: 0; background: none; border: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
@@ -31,12 +31,12 @@
 /* The install sheet: Paper "v2 — Install agent: confirm", "installing", "failed", "sign in". */
 .modal.wide { width: 840px; gap: 16px; }
 .modal .sheet-command { display: flex; flex-direction: column; gap: 6px; }
-.modal .sheet-command p { margin: 0; font-size: 13px; line-height: 18px; color: var(--quiet-slate); }
-.modal .sheet-command code { padding: 10px 12px; background: var(--quiet-fog); border-radius: var(--quiet-radius-inner);
-  font: 12px/18px var(--quiet-font-mono); color: var(--quiet-ink); overflow-wrap: anywhere; }
-.modal .sheet-command .link-btn { color: var(--quiet-ink); }
+.modal .sheet-command p { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-text-soft); }
+.modal .sheet-command code { padding: 10px 12px; background: var(--color-ground); border-radius: var(--radius-row);
+  font: 12px/18px var(--font-code); color: var(--color-text); overflow-wrap: anywhere; }
+.modal .sheet-command .link-btn { color: var(--color-text); }
 .modal .sheet-terminal { display: flex; flex-direction: column; height: 340px; flex-shrink: 0; min-height: 0; }
-.modal .sheet-note { flex: 1; font-size: 13px; line-height: 16px; color: var(--quiet-slate); }
+.modal .sheet-note { flex: 1; font-size: 13px; line-height: 16px; color: var(--color-text-soft); }
 .modal .btn-primary:disabled { opacity: 0.45; cursor: default; }
 
 /* The plain sign-in block in the install flow. */

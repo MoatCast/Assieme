@@ -41,20 +41,8 @@ test("dark only: no light/dark switch", () => {
   expect(css).not.toMatch(/prefers-color-scheme|var\(--light|var\(--dark|light-dark\(/);
 });
 
-// Old names with no look A token yet (Paper --quiet-dark-waste and --quiet-dark-waste-text), until Wave 2.
-const LEGACY_VALUES: Record<string, string> = { "--quiet-waste": "#D9A441", "--quiet-waste-text": "#E0B45E" };
-
-test("every --quiet-* alias points at a declared token", () => {
-  const aliases = [...css.matchAll(/^\s*(--quiet-[\w-]+):\s*([^;]+);/gm)];
-  expect(aliases.length).toBeGreaterThan(60);
-  for (const [, name, value] of aliases) {
-    if (name in LEGACY_VALUES) {
-      expect(value, name).toBe(LEGACY_VALUES[name]);
-      continue;
-    }
-    expect(value, name).toMatch(/^(var\(--[\w-]+\)|none)$/);
-    if (value !== "none") expect(declared(value.slice(4, -1)), `${name} -> ${value}`).toBeDefined();
-  }
+test("no --quiet-* names are left", () => {
+  expect(css).not.toMatch(/--quiet-/);
 });
 
 test("every var() in tokens.css names a declared property", () => {

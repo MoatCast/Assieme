@@ -68,8 +68,3 @@ Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 
 A key is a raised block with a hard lower edge (`--key-edge` 3 px, `--key-edge-sm` 2 px on small keys), never a
 gradient or glow. Pressed: the edge drops to 1 px and the label moves down. One ivory key per place; the rest are
 brown. Text actions are underlined text, not keys. Shared pieces live in `app/src/ui/`; use them instead of new CSS.
-
-## Old names
-
-`--quiet-*` names are aliases to the tokens above so screens not yet rebuilt keep working. They go in Wave 3; new code
-never uses them.

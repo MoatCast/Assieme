@@ -13,7 +13,7 @@ const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
 /** One agent's terminal. `assieme` agents stream live (watch first, "Type here" to type); others are read-only. */
 // The dark terminal colours from Paper "v2 — Terminals"; every colour clears 4.5:1 on the background.
-// The terminal's own palette, the same in light and dark. Its ground and text are --quiet-term and --quiet-term-text;
+// The terminal's own palette, the same in light and dark. Its ground and text are --color-terminal and --color-terminal-text;
 // xterm takes colours, not CSS variables, so they are read when a terminal opens.
 const PALETTE = {
   selectionBackground: "#3a4a66", red: "#f39a87", green: "#7fd0a0", yellow: "#e5b865", blue: "#8fb3f0",
@@ -22,8 +22,8 @@ const PALETTE = {
 };
 function theme() {
   const css = getComputedStyle(document.documentElement);
-  const ground = css.getPropertyValue("--quiet-term").trim();
-  const text = css.getPropertyValue("--quiet-term-text").trim();
+  const ground = css.getPropertyValue("--color-terminal").trim();
+  const text = css.getPropertyValue("--color-terminal-text").trim();
   return { ...PALETTE, background: ground, cursorAccent: ground, black: ground, foreground: text, cursor: text, white: text };
 }
 

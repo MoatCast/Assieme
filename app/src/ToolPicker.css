@@ -3,40 +3,40 @@
 .modal.tools { width: 560px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; gap: 18px; }
 .modal.tools p { margin: 0; }
 .modal.tools .tools-note { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 13px; line-height: 18px;
-  color: var(--quiet-slate); background: var(--quiet-assieme-tint);
-  border-radius: var(--quiet-radius-inner); }
+  color: var(--color-text-soft); background: var(--color-assieme-tint);
+  border-radius: var(--radius-row); }
 .modal.tools .tools-note span { flex: 1; }
-.modal.tools .tools-note .link-btn { color: var(--quiet-ink); }
+.modal.tools .tools-note .link-btn { color: var(--color-text); }
 .modal.tools .tools-search { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 .modal.tools .tools-field { flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
-  color: var(--quiet-control); border: 1px solid var(--quiet-line-strong); border-radius: 999px; }
+  color: var(--color-control-edge); border: 1px solid var(--color-border-strong); border-radius: 999px; }
 .modal.tools .tools-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 13px;
-  color: var(--quiet-ink); }
-.modal.tools .tools-count { width: 64px; flex-shrink: 0; text-align: right; font-weight: 600; color: var(--quiet-ink); }
+  color: var(--color-text); }
+.modal.tools .tools-count { width: 64px; flex-shrink: 0; text-align: right; font-weight: 600; color: var(--color-text); }
 .modal.tools .tools-groups { display: flex; flex-direction: column; gap: 18px; overflow-y: auto; min-height: 0; }
 .modal.tools .tools-group { display: flex; flex-direction: column; gap: 8px; }
-.modal.tools .tools-heading { font-size: 13px; line-height: 16px; color: var(--quiet-slate); }
+.modal.tools .tools-heading { font-size: 13px; line-height: 16px; color: var(--color-text-soft); }
 .modal.tools .tools-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .modal.tools .tools-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font: inherit; font-size: 13px;
   line-height: 16px; border-radius: 999px; border: 1px solid transparent; background: none; cursor: pointer; }
-.modal.tools .tools-chip.on { padding-left: 10px; font-weight: 500; color: var(--quiet-ink); border-color: var(--color-text);
+.modal.tools .tools-chip.on { padding-left: 10px; font-weight: 500; color: var(--color-text); border-color: var(--color-text);
   background: var(--color-raised); }
 .modal.tools .tools-chip.on svg { color: var(--color-text); }
-.modal.tools .tools-chip.off { color: var(--quiet-mute); border-color: var(--quiet-line-strong); }
-.modal.tools .tools-chip.locked { padding-left: 10px; color: var(--quiet-slate); background: var(--quiet-fog); cursor: default; }
-.modal.tools .tools-chip.locked svg, .modal.tools .tools-locked svg { color: var(--quiet-control); flex-shrink: 0; }
+.modal.tools .tools-chip.off { color: var(--color-text-mute); border-color: var(--color-border-strong); }
+.modal.tools .tools-chip.locked { padding-left: 10px; color: var(--color-text-soft); background: var(--color-ground); cursor: default; }
+.modal.tools .tools-chip.locked svg, .modal.tools .tools-locked svg { color: var(--color-control-edge); flex-shrink: 0; }
 .modal.tools .tools-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .tools-locked { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 18px;
-  color: var(--quiet-slate); }
+  color: var(--color-text-soft); }
 .modal.tools .tools-locked svg { margin-top: 3px; }
-.modal.tools .tools-match { font-size: 13px; line-height: 18px; color: var(--quiet-mute); }
-.modal.tools .tools-new { display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--quiet-line); }
+.modal.tools .tools-match { font-size: 13px; line-height: 18px; color: var(--color-text-mute); }
+.modal.tools .tools-new { display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--color-border); }
 .modal.tools .tools-new div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.modal.tools .tools-new strong { font-size: 14px; font-weight: 500; line-height: 18px; color: var(--quiet-ink); }
-.modal.tools .tools-new span { font-size: 13px; line-height: 16px; color: var(--quiet-slate); }
+.modal.tools .tools-new strong { font-size: 14px; font-weight: 500; line-height: 18px; color: var(--color-text); }
+.modal.tools .tools-new span { font-size: 13px; line-height: 16px; color: var(--color-text-soft); }
 .modal.tools .tools-switch { flex-shrink: 0; width: 36px; height: 22px; padding: 2px; display: flex; align-items: center;
-  border: 0; border-radius: 999px; background: var(--quiet-line-strong); cursor: pointer; }
-.modal.tools .tools-switch span { width: 18px; height: 18px; border-radius: 999px; background: var(--quiet-surface); }
+  border: 0; border-radius: 999px; background: var(--color-border-strong); cursor: pointer; }
+.modal.tools .tools-switch span { width: 18px; height: 18px; border-radius: 999px; background: var(--color-surface); }
 .modal.tools .tools-switch.on { justify-content: flex-end; background: var(--color-key); }
 .modal.tools .tools-switch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .sheet-actions { justify-content: flex-end; }
