@@ -32,6 +32,12 @@ fn activity_rows_match_python() {
         assert_eq!(got.len(), want.len(), "{case}");
         for (g, w) in got.iter().zip(want) {
             let (mut g, mut w) = (g.clone(), w.clone());
+            // Fields added after the Python port (the UI rebuild's `team` and `held_for`) have no Python answer.
+            for k in ["team", "held_for"] {
+                if w.get(k).is_none() {
+                    g.as_object_mut().unwrap().remove(k);
+                }
+            }
             for row in [&mut g, &mut w] {
                 for k in ["at", "day", "outcome_at", "check_until"] {
                     row[k] = Value::Null;
