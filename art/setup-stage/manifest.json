@@ -1,0 +1,1579 @@
+{
+ "note": "Every Setup stage moment as data for the UI rebuild.",
+ "stage": {
+  "crop1x": [
+   0,
+   0,
+   632,
+   400
+  ],
+  "window": {
+   "size": [
+    1280,
+    800
+   ],
+   "scale": 2
+  },
+  "backdrops": {
+   "backstage": {
+    "image": "backdrop/backstage-big.png",
+    "size": [
+     632,
+     400
+    ],
+    "sprite_scale": 2,
+    "align": "right",
+    "fade": "service.opacity_for (dither) into --color-ground"
+   },
+   "stage": {
+    "image": "backdrop/stage-big.png",
+    "size": [
+     632,
+     400
+    ],
+    "sprite_scale": 2,
+    "align": "right",
+    "shift": 56,
+    "text_edge": 328,
+    "fade": "service.veil + service.opacity_for(text_edge) into --color-ground",
+    "podium": {
+     "x": 524,
+     "y": 328
+    },
+    "conductor": {
+     "x": 522,
+     "y": 304
+    }
+   },
+   "stage-crop": {
+    "image": "../test-2026-11-25/stage/stage-a.png",
+    "crop": [
+     214,
+     57,
+     420,
+     224
+    ],
+    "sprite_scale": 1,
+    "note": "Team and start: no stage in Paper yet; twelve seats do not fit the full-window stage at 2x"
+   }
+  },
+  "lights": "backdrop/lights.json",
+  "seats": {
+   "harp": [
+    14,
+    110
+   ],
+   "bass": [
+    46,
+    110
+   ],
+   "tuba": [
+    78,
+    110
+   ],
+   "horn": [
+    110,
+    110
+   ],
+   "trumpet": [
+    26,
+    123
+   ],
+   "clarinet": [
+    58,
+    123
+   ],
+   "flute": [
+    90,
+    123
+   ],
+   "timpani": [
+    122,
+    123
+   ],
+   "cello": [
+    38,
+    136
+   ],
+   "violin": [
+    70,
+    136
+   ],
+   "reviewer": [
+    102,
+    136
+   ],
+   "pianist": [
+    134,
+    136
+   ]
+  }
+ },
+ "moments": {
+  "0a": {
+   "variants": {
+    "working": {
+     "backdrop": "backstage",
+     "lights": [
+      {
+       "state": "work-light",
+       "dim": 1.0
+      }
+     ],
+     "layers": [
+      {
+       "prop": "board-lit",
+       "frames": [
+        "props/board-lit.png"
+       ],
+       "x": 422,
+       "y": 318
+      },
+      {
+       "who": "stagehand",
+       "motion": "throw-switches",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/stagehand/throw-switches-0.png",
+       "frames": [
+        "final/stagehand/throw-switches-0.png",
+        "final/stagehand/throw-switches-1.png",
+        "final/stagehand/throw-switches-2.png",
+        "final/stagehand/throw-switches-3.png",
+        "final/stagehand/throw-switches-4.png",
+        "final/stagehand/throw-switches-5.png",
+        "final/stagehand/throw-switches-6.png",
+        "final/stagehand/throw-switches-7.png",
+        "final/stagehand/throw-switches-8.png",
+        "final/stagehand/throw-switches-9.png",
+        "final/stagehand/throw-switches-10.png",
+        "final/stagehand/throw-switches-11.png",
+        "final/stagehand/throw-switches-12.png",
+        "final/stagehand/throw-switches-13.png",
+        "final/stagehand/throw-switches-14.png",
+        "final/stagehand/throw-switches-15.png"
+       ],
+       "x": 362,
+       "y": 318
+      }
+     ]
+    },
+    "longer": {
+     "backdrop": "backstage",
+     "lights": [
+      {
+       "state": "work-light",
+       "dim": 1.0
+      }
+     ],
+     "layers": [
+      {
+       "prop": "board-lit",
+       "frames": [
+        "props/board-lit.png"
+       ],
+       "x": 422,
+       "y": 318
+      },
+      {
+       "who": "stagehand",
+       "motion": "check-watch",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/stagehand/check-watch-4.png",
+       "frames": [
+        "final/stagehand/check-watch-0.png",
+        "final/stagehand/check-watch-1.png",
+        "final/stagehand/check-watch-2.png",
+        "final/stagehand/check-watch-3.png",
+        "final/stagehand/check-watch-4.png",
+        "final/stagehand/check-watch-5.png",
+        "final/stagehand/check-watch-6.png",
+        "final/stagehand/check-watch-7.png",
+        "final/stagehand/check-watch-8.png",
+        "final/stagehand/check-watch-9.png",
+        "final/stagehand/check-watch-10.png",
+        "final/stagehand/check-watch-11.png",
+        "final/stagehand/check-watch-12.png",
+        "final/stagehand/check-watch-13.png",
+        "final/stagehand/check-watch-14.png",
+        "final/stagehand/check-watch-15.png"
+       ],
+       "x": 362,
+       "y": 318
+      }
+     ]
+    }
+   }
+  },
+  "0b": {
+   "variants": {
+    "stopped": {
+     "backdrop": "backstage",
+     "lights": [
+      {
+       "state": "work-light",
+       "dim": 0.7
+      }
+     ],
+     "layers": [
+      {
+       "prop": "board-dark",
+       "frames": [
+        "props/board-dark.png"
+       ],
+       "x": 422,
+       "y": 318
+      },
+      {
+       "who": "stagehand",
+       "motion": "idle",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/stagehand/idle-0.png",
+       "frames": [
+        "final/stagehand/idle-0.png",
+        "final/stagehand/idle-1.png"
+       ],
+       "x": 358,
+       "y": 318
+      }
+     ]
+    },
+    "failed": {
+     "backdrop": "backstage",
+     "lights": [
+      {
+       "state": "work-light",
+       "dim": 0.7
+      }
+     ],
+     "layers": [
+      {
+       "prop": "board-dark",
+       "frames": [
+        "props/board-dark.png"
+       ],
+       "x": 422,
+       "y": 318
+      },
+      {
+       "who": "stagehand",
+       "motion": "shrug",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/stagehand/shrug-2.png",
+       "frames": [
+        "final/stagehand/shrug-0.png",
+        "final/stagehand/shrug-1.png",
+        "final/stagehand/shrug-2.png",
+        "final/stagehand/shrug-3.png",
+        "final/stagehand/shrug-4.png"
+       ],
+       "x": 358,
+       "y": 318
+      }
+     ]
+    }
+   }
+  },
+  "0c": {
+   "variants": {
+    "default": {
+     "backdrop": "backstage",
+     "lights": [
+      {
+       "state": "work-light",
+       "dim": 1.0
+      }
+     ],
+     "layers": [
+      {
+       "prop": "stage-door",
+       "frames": [
+        "props/stage-door.png"
+       ],
+       "x": 318,
+       "y": 288
+      },
+      {
+       "prop": "crate",
+       "frames": [
+        "props/crate.png"
+       ],
+       "x": 436,
+       "y": 320
+      },
+      {
+       "prop": "crate",
+       "frames": [
+        "props/crate.png"
+       ],
+       "x": 436,
+       "y": 272
+      },
+      {
+       "who": "stagehand",
+       "motion": "lift-crate",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/stagehand/lift-crate-0.png",
+       "frames": [
+        "final/stagehand/lift-crate-0.png",
+        "final/stagehand/lift-crate-1.png",
+        "final/stagehand/lift-crate-2.png",
+        "final/stagehand/lift-crate-3.png",
+        "final/stagehand/lift-crate-4.png",
+        "final/stagehand/lift-crate-5.png",
+        "final/stagehand/lift-crate-6.png",
+        "final/stagehand/lift-crate-7.png"
+       ],
+       "x": 376,
+       "y": 318
+      }
+     ]
+    }
+   }
+  },
+  "2": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "mark",
+       "frames": [
+        "props/mark.png"
+       ],
+       "x": 384,
+       "y": 345,
+       "dim": 0.55,
+       "sprite_scale": 1,
+       "flat": true
+      },
+      {
+       "prop": "mark",
+       "frames": [
+        "props/mark.png"
+       ],
+       "x": 446,
+       "y": 345,
+       "dim": 0.55,
+       "sprite_scale": 1,
+       "flat": true
+      },
+      {
+       "who": "claude-code",
+       "pose": "stand-case",
+       "kind": "pose",
+       "frames": [
+        "final/claude-code/stand-case.png"
+       ],
+       "x": 384,
+       "y": 344
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 446,
+       "y": 344,
+       "dim": 0.8
+      }
+     ]
+    }
+   }
+  },
+  "2a": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "gemini-cli",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/gemini-cli/wait-0.png",
+       "frames": [
+        "final/gemini-cli/wait-0.png",
+        "final/gemini-cli/wait-1.png"
+       ],
+       "x": 356,
+       "y": 312,
+       "dim": 0.6
+      },
+      {
+       "who": "opencode",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/opencode/wait-0.png",
+       "frames": [
+        "final/opencode/wait-0.png",
+        "final/opencode/wait-1.png"
+       ],
+       "x": 388,
+       "y": 312,
+       "dim": 0.6
+      },
+      {
+       "who": "cursor",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/cursor/wait-0.png",
+       "frames": [
+        "final/cursor/wait-0.png",
+        "final/cursor/wait-1.png"
+       ],
+       "x": 420,
+       "y": 312,
+       "dim": 0.6
+      },
+      {
+       "who": "claude-code",
+       "motion": "step-forward",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/claude-code/step-forward-4.png",
+       "frames": [
+        "final/claude-code/step-forward-0.png",
+        "final/claude-code/step-forward-1.png",
+        "final/claude-code/step-forward-2.png",
+        "final/claude-code/step-forward-3.png",
+        "final/claude-code/step-forward-4.png"
+       ],
+       "x": 456,
+       "y": 344
+      }
+     ]
+    }
+   }
+  },
+  "2b": {
+   "variants": {
+    "signing-in": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "mark",
+       "frames": [
+        "props/mark.png"
+       ],
+       "x": 452,
+       "y": 313,
+       "dim": 0.55,
+       "sprite_scale": 1,
+       "flat": true
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "motion": "tune",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/claude-code/tune-2.png",
+       "frames": [
+        "final/claude-code/tune-0.png",
+        "final/claude-code/tune-1.png",
+        "final/claude-code/tune-2.png",
+        "final/claude-code/tune-3.png",
+        "final/claude-code/tune-4.png",
+        "final/claude-code/tune-5.png",
+        "final/claude-code/tune-6.png",
+        "final/claude-code/tune-7.png"
+       ],
+       "x": 384,
+       "y": 344
+      }
+     ]
+    },
+    "installing": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "mark",
+       "frames": [
+        "props/mark.png"
+       ],
+       "x": 452,
+       "y": 313,
+       "dim": 0.55,
+       "sprite_scale": 1,
+       "flat": true
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "motion": "open-case",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/claude-code/open-case-8.png",
+       "frames": [
+        "final/claude-code/open-case-0.png",
+        "final/claude-code/open-case-1.png",
+        "final/claude-code/open-case-2.png",
+        "final/claude-code/open-case-3.png",
+        "final/claude-code/open-case-4.png",
+        "final/claude-code/open-case-5.png",
+        "final/claude-code/open-case-6.png",
+        "final/claude-code/open-case-7.png",
+        "final/claude-code/open-case-8.png"
+       ],
+       "x": 380,
+       "y": 344
+      }
+     ]
+    },
+    "cancelled": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "motion": "close-case",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/claude-code/close-case-4.png",
+       "frames": [
+        "final/claude-code/close-case-0.png",
+        "final/claude-code/close-case-1.png",
+        "final/claude-code/close-case-2.png",
+        "final/claude-code/close-case-3.png",
+        "final/claude-code/close-case-4.png",
+        "final/claude-code/close-case-5.png",
+        "final/claude-code/close-case-6.png",
+        "final/claude-code/close-case-7.png",
+        "final/claude-code/close-case-8.png"
+       ],
+       "x": 384,
+       "y": 344
+      }
+     ]
+    },
+    "timed-out": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "motion": "check-watch",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/claude-code/check-watch-4.png",
+       "frames": [
+        "final/claude-code/check-watch-0.png",
+        "final/claude-code/check-watch-1.png",
+        "final/claude-code/check-watch-2.png",
+        "final/claude-code/check-watch-3.png",
+        "final/claude-code/check-watch-4.png",
+        "final/claude-code/check-watch-5.png",
+        "final/claude-code/check-watch-6.png",
+        "final/claude-code/check-watch-7.png",
+        "final/claude-code/check-watch-8.png",
+        "final/claude-code/check-watch-9.png",
+        "final/claude-code/check-watch-10.png",
+        "final/claude-code/check-watch-11.png",
+        "final/claude-code/check-watch-12.png",
+        "final/claude-code/check-watch-13.png",
+        "final/claude-code/check-watch-14.png",
+        "final/claude-code/check-watch-15.png"
+       ],
+       "x": 384,
+       "y": 344
+      }
+     ]
+    },
+    "not-in-plan": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "motion": "turn-away",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/claude-code/turn-away-1.png",
+       "frames": [
+        "final/claude-code/turn-away-0.png",
+        "final/claude-code/turn-away-1.png"
+       ],
+       "x": 378,
+       "y": 344
+      }
+     ]
+    }
+   }
+  },
+  "2c": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 452,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "claude-code",
+       "pose": "sit-case",
+       "kind": "pose",
+       "frames": [
+        "final/claude-code/sit-case.png"
+       ],
+       "x": 384,
+       "y": 344
+      }
+     ]
+    }
+   }
+  },
+  "3": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 432,
+       "y": 314
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 462,
+       "y": 312,
+       "dim": 0.8
+      },
+      {
+       "who": "stagehand",
+       "motion": "carry-chairs",
+       "kind": "cycle",
+       "fps": 8,
+       "hold": "final/stagehand/carry-chairs-3.png",
+       "frames": [
+        "final/stagehand/carry-chairs-0.png",
+        "final/stagehand/carry-chairs-1.png",
+        "final/stagehand/carry-chairs-2.png",
+        "final/stagehand/carry-chairs-3.png",
+        "final/stagehand/carry-chairs-4.png",
+        "final/stagehand/carry-chairs-5.png",
+        "final/stagehand/carry-chairs-6.png",
+        "final/stagehand/carry-chairs-7.png"
+       ],
+       "x": 372,
+       "y": 344
+      }
+     ]
+    }
+   }
+  },
+  "4": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "spot-wide"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "open-score",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/open-score-8.png",
+       "frames": [
+        "final/conductor/open-score-0.png",
+        "final/conductor/open-score-1.png",
+        "final/conductor/open-score-2.png",
+        "final/conductor/open-score-3.png",
+        "final/conductor/open-score-4.png",
+        "final/conductor/open-score-5.png",
+        "final/conductor/open-score-6.png",
+        "final/conductor/open-score-7.png",
+        "final/conductor/open-score-8.png"
+       ],
+       "x": 522,
+       "y": 304
+      }
+     ]
+    }
+   }
+  },
+  "4d": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "spot-wide"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "score-stack",
+       "frames": [
+        "props/score-stack.png"
+       ],
+       "x": 470,
+       "y": 344
+      },
+      {
+       "who": "conductor",
+       "motion": "pick-score",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/pick-score-4.png",
+       "frames": [
+        "final/conductor/pick-score-0.png",
+        "final/conductor/pick-score-1.png",
+        "final/conductor/pick-score-2.png",
+        "final/conductor/pick-score-3.png",
+        "final/conductor/pick-score-4.png",
+        "final/conductor/pick-score-5.png",
+        "final/conductor/pick-score-6.png",
+        "final/conductor/pick-score-7.png",
+        "final/conductor/pick-score-8.png"
+       ],
+       "x": 522,
+       "y": 304
+      }
+     ]
+    }
+   }
+  },
+  "5": {
+   "variants": {
+    "default": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "full"
+      }
+     ],
+     "layers": [
+      {
+       "who": "band",
+       "seat": "violin",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/violin/resting.png"
+       ],
+       "x": 104,
+       "y": 118,
+       "sprite_scale": 1
+      },
+      {
+       "who": "band",
+       "seat": "reviewer",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/reviewer/resting.png"
+       ],
+       "x": 132,
+       "y": 136,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "downbeat",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/downbeat-0.png",
+       "frames": [
+        "final/conductor/downbeat-0.png",
+        "final/conductor/downbeat-1.png",
+        "final/conductor/downbeat-2.png",
+        "final/conductor/downbeat-3.png",
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
+       ],
+       "x": 178,
+       "y": 143,
+       "sprite_scale": 1
+      }
+     ]
+    },
+    "seat-changed": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "full"
+      }
+     ],
+     "layers": [
+      {
+       "who": "band",
+       "seat": "violin",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/violin/resting.png"
+       ],
+       "x": 104,
+       "y": 118,
+       "sprite_scale": 1
+      },
+      {
+       "who": "band",
+       "seat": "reviewer",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/reviewer/resting.png"
+       ],
+       "x": 132,
+       "y": 136,
+       "dim": 0.35,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "downbeat",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/downbeat-0.png",
+       "frames": [
+        "final/conductor/downbeat-0.png",
+        "final/conductor/downbeat-1.png",
+        "final/conductor/downbeat-2.png",
+        "final/conductor/downbeat-3.png",
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
+       ],
+       "x": 178,
+       "y": 143,
+       "sprite_scale": 1
+      },
+      {
+       "seat": "reviewer",
+       "light": "blink",
+       "ms": 400
+      }
+     ]
+    }
+   }
+  },
+  "5b": {
+   "variants": {
+    "default": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "full"
+      }
+     ],
+     "layers": [
+      {
+       "who": "band",
+       "seat": "violin",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/violin/resting.png"
+       ],
+       "x": 104,
+       "y": 118,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 132,
+       "y": 138,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "folder",
+       "frames": [
+        "props/folder.png"
+       ],
+       "x": 132,
+       "y": 126,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "downbeat",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/downbeat-0.png",
+       "frames": [
+        "final/conductor/downbeat-0.png",
+        "final/conductor/downbeat-1.png",
+        "final/conductor/downbeat-2.png",
+        "final/conductor/downbeat-3.png",
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
+       ],
+       "x": 178,
+       "y": 143,
+       "sprite_scale": 1
+      }
+     ]
+    }
+   }
+  },
+  "5d": {
+   "variants": {
+    "default": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "full"
+      }
+     ],
+     "layers": [
+      {
+       "who": "band",
+       "seat": "violin",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/violin/resting.png"
+       ],
+       "x": 92,
+       "y": 118,
+       "sprite_scale": 1
+      },
+      {
+       "who": "band",
+       "seat": "reviewer",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/reviewer/resting.png"
+       ],
+       "x": 118,
+       "y": 136,
+       "sprite_scale": 1
+      },
+      {
+       "who": "stagehand",
+       "motion": "idle",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/stagehand/idle-0.png",
+       "frames": [
+        "final/stagehand/idle-0.png",
+        "final/stagehand/idle-1.png"
+       ],
+       "x": 150,
+       "y": 143,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "downbeat",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/downbeat-0.png",
+       "frames": [
+        "final/conductor/downbeat-0.png",
+        "final/conductor/downbeat-1.png",
+        "final/conductor/downbeat-2.png",
+        "final/conductor/downbeat-3.png",
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
+       ],
+       "x": 178,
+       "y": 143,
+       "sprite_scale": 1
+      }
+     ]
+    }
+   }
+  },
+  "5e": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "spot-wide"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "turn-page",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/turn-page-4.png",
+       "frames": [
+        "final/conductor/turn-page-0.png",
+        "final/conductor/turn-page-1.png",
+        "final/conductor/turn-page-2.png",
+        "final/conductor/turn-page-3.png",
+        "final/conductor/turn-page-4.png",
+        "final/conductor/turn-page-5.png",
+        "final/conductor/turn-page-6.png",
+        "final/conductor/turn-page-7.png",
+        "final/conductor/turn-page-8.png",
+        "final/conductor/turn-page-9.png",
+        "final/conductor/turn-page-10.png",
+        "final/conductor/turn-page-11.png",
+        "final/conductor/turn-page-12.png",
+        "final/conductor/turn-page-13.png",
+        "final/conductor/turn-page-14.png",
+        "final/conductor/turn-page-15.png"
+       ],
+       "x": 522,
+       "y": 304
+      }
+     ]
+    }
+   }
+  },
+  "6": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 404,
+       "y": 346
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 458,
+       "y": 346
+      },
+      {
+       "who": "claude-code",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/claude-code/wait-0.png",
+       "frames": [
+        "final/claude-code/wait-0.png",
+        "final/claude-code/wait-1.png"
+       ],
+       "x": 392,
+       "y": 312
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 446,
+       "y": 312
+      }
+     ]
+    }
+   }
+  },
+  "6b": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "work"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 428,
+       "y": 346
+      },
+      {
+       "prop": "chair",
+       "frames": [
+        "props/chair.png"
+       ],
+       "x": 478,
+       "y": 346
+      },
+      {
+       "who": "codex",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/codex/wait-0.png",
+       "frames": [
+        "final/codex/wait-0.png",
+        "final/codex/wait-1.png"
+       ],
+       "x": 350,
+       "y": 312,
+       "dim": 0.7
+      },
+      {
+       "who": "claude-code",
+       "motion": "wait",
+       "kind": "loop",
+       "fps": 8,
+       "hold": "final/claude-code/wait-0.png",
+       "frames": [
+        "final/claude-code/wait-0.png",
+        "final/claude-code/wait-1.png"
+       ],
+       "x": 372,
+       "y": 344,
+       "dim": 0.7
+      }
+     ]
+    }
+   }
+  },
+  "8a": {
+   "variants": {
+    "default": {
+     "backdrop": "stage",
+     "lights": [
+      {
+       "state": "half"
+      }
+     ],
+     "layers": [
+      {
+       "prop": "podium",
+       "frames": [
+        "props/podium.png"
+       ],
+       "x": 524,
+       "y": 328,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "dust-sheet",
+       "frames": [
+        "props/dust-sheet.png"
+       ],
+       "x": 420,
+       "y": 314
+      },
+      {
+       "prop": "dust-sheet",
+       "frames": [
+        "props/dust-sheet.png"
+       ],
+       "x": 452,
+       "y": 346
+      },
+      {
+       "who": "stagehand",
+       "motion": "uncover",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/stagehand/uncover-3.png",
+       "frames": [
+        "final/stagehand/uncover-0.png",
+        "final/stagehand/uncover-1.png",
+        "final/stagehand/uncover-2.png",
+        "final/stagehand/uncover-3.png",
+        "final/stagehand/uncover-4.png",
+        "final/stagehand/uncover-5.png",
+        "final/stagehand/uncover-6.png",
+        "final/stagehand/uncover-7.png",
+        "final/stagehand/uncover-8.png"
+       ],
+       "x": 374,
+       "y": 344
+      }
+     ]
+    }
+   }
+  },
+  "8b": {
+   "variants": {
+    "default": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "half"
+      }
+     ],
+     "layers": [
+      {
+       "who": "stagehand",
+       "motion": "carry-chairs",
+       "kind": "cycle",
+       "fps": 8,
+       "hold": "final/stagehand/carry-chairs-5.png",
+       "frames": [
+        "final/stagehand/carry-chairs-0.png",
+        "final/stagehand/carry-chairs-1.png",
+        "final/stagehand/carry-chairs-2.png",
+        "final/stagehand/carry-chairs-3.png",
+        "final/stagehand/carry-chairs-4.png",
+        "final/stagehand/carry-chairs-5.png",
+        "final/stagehand/carry-chairs-6.png",
+        "final/stagehand/carry-chairs-7.png"
+       ],
+       "x": 50,
+       "y": 136,
+       "sprite_scale": 1
+      },
+      {
+       "prop": "chair-folded",
+       "frames": [
+        "props/chair-folded.png"
+       ],
+       "x": 78,
+       "y": 138,
+       "sprite_scale": 1
+      }
+     ]
+    }
+   }
+  },
+  "start": {
+   "variants": {
+    "default": {
+     "backdrop": "stage-crop",
+     "lights": [
+      {
+       "state": "full"
+      }
+     ],
+     "layers": [
+      {
+       "who": "band",
+       "seat": "violin",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/violin/resting.png"
+       ],
+       "x": 104,
+       "y": 118,
+       "sprite_scale": 1
+      },
+      {
+       "who": "band",
+       "seat": "reviewer",
+       "kind": "pose",
+       "frames": [
+        "../test-2026-11-25/states/final/reviewer/resting.png"
+       ],
+       "x": 132,
+       "y": 136,
+       "sprite_scale": 1
+      },
+      {
+       "who": "conductor",
+       "motion": "downbeat",
+       "kind": "once",
+       "fps": 8,
+       "hold": "final/conductor/downbeat-4.png",
+       "frames": [
+        "final/conductor/downbeat-0.png",
+        "final/conductor/downbeat-1.png",
+        "final/conductor/downbeat-2.png",
+        "final/conductor/downbeat-3.png",
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
+       ],
+       "x": 178,
+       "y": 143,
+       "sprite_scale": 1
+      }
+     ]
+    }
+   }
+  }
+ },
+ "same_as": {
+  "4b": "4",
+  "4c": "4",
+  "5a": "5",
+  "5c": "5",
+  "5f": "5",
+  "6b-choose": "6b"
+ }
+}

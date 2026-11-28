@@ -136,6 +136,21 @@ def test_stage_frame_fills_the_window_and_fades_left():
     assert 0.05 < share(40, 200) < 0.5, share(40, 200)  # behind the text the stage stays faint
 
 
+def test_manifest_covers_every_stage_moment_and_passes_the_check():
+    import manifest
+    m = manifest.build()
+    want = {"0a", "0b", "0c", "2", "2a", "2b", "2c", "3", "4", "4d", "5", "5b", "5d", "5e", "6", "6b", "8a", "8b", "start"}
+    assert want <= set(m["moments"]), want - set(m["moments"])
+    assert set(m["moments"]["2b"]["variants"]) == {"signing-in", "installing", "cancelled", "timed-out", "not-in-plan"}
+    f = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", dir=HERE)
+    json.dump(m, f)
+    f.close()
+    try:
+        assert check.check_manifest(f.name) == [], check.check_manifest(f.name)
+    finally:
+        os.remove(f.name)
+
+
 def test_order():
     assert clean.order([0, 1, 2], reverse=True) == [2, 1, 0]
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
