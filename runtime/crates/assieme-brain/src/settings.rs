@@ -1,7 +1,7 @@
 //! Port of `assieme/settings.py`, owned by the foundation (see OWNERS.md).
 //!
 //! The app's settings: a small JSON file in the state folder. A damaged file gives the defaults, which are Automatic:
-//! only the exact word 'ask' keeps a fix on asking.
+//! only the exact words 'ask' and 'off' keep a fix on asking or off.
 use crate::pyrules;
 use crate::server::BrainError;
 use serde_json::{Map, Value, json};
@@ -59,7 +59,10 @@ fn clean(raw: &Map<String, Value>) -> Value {
     let mut s = defaults();
     s["fixes"] = FIXES
         .iter()
-        .map(|&k| (k.to_string(), json!(if fixes.get(k) == Some(&json!("ask")) { "ask" } else { "auto" })))
+        .map(|&k| {
+            let mode = fixes.get(k).and_then(Value::as_str).filter(|m| ["ask", "off"].contains(m)).unwrap_or("auto");
+            (k.to_string(), json!(mode))
+        })
         .collect();
     s["notify"] = NOTIFY.iter().map(|&k| (k.to_string(), json!(notify.get(k) != Some(&Value::Bool(false))))).collect();
     s["practices"] = dict(raw, "practices").into_iter().filter(|(_, v)| v.is_boolean()).collect();
@@ -73,6 +76,13 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["fixes_notice"] = is_true("fixes_notice");
     s["fixes_version"] = int(raw.get("fixes_version")).unwrap_or(json!(1)); // a file without it is from before 2
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
+    // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
+    if raw.get("keep_awake") == Some(&Value::Bool(true)) {
+        s["keep_awake"] = json!(true);
+    }
+    if let Some(d) = raw.get("defaults").filter(|d| team_defaults_ok(d)) {
+        s["defaults"] = d.clone();
+    }
     for (name, ..) in BOUNDS {
         if let Some(v) = thresholds.get(name).filter(|v| in_bounds(name, v)) {
             s["thresholds"][name] = v.clone();
@@ -86,6 +96,17 @@ fn read(file: &Path) -> Option<Value> {
     pyrules::json_loads(&text).ok()
 }
 
+/// Defaults for new teams: {agent, model, level, container}, each optional.
+fn team_defaults_ok(d: &Value) -> bool {
+    let text_or_null = |k: &str| d.get(k).is_none_or(|v| v.is_null() || v.is_string());
+    let level = d.get("level").is_none_or(|v| v.is_null() || ["safe", "read-only", "trusted"].iter().any(|l| v == l));
+    d.as_object().is_some_and(|o| o.keys().all(|k| ["agent", "model", "level", "container"].contains(&k.as_str())))
+        && text_or_null("agent")
+        && text_or_null("model")
+        && level
+        && d.get("container").is_none_or(Value::is_boolean)
+}
+
 /// (top, sub) of a key that may be set to `value`.
 pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     let (top, sub) = key.split_once('.').unwrap_or((key, ""));
@@ -95,7 +116,9 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         return Err(BrainError::new(words));
     }
     let good = match top {
-        "fixes" => FIXES.contains(&sub) && (value == "ask" || value == "auto"),
+        "fixes" => FIXES.contains(&sub) && (value == "ask" || value == "auto" || value == "off"),
+        "keep_awake" => sub.is_empty() && value.is_boolean(),
+        "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
         "practices" | "run_found" => !sub.is_empty() && value.is_boolean(),
         "show_commands" | "fixes_notice" | "first_run_done" => sub.is_empty() && value.is_boolean(),

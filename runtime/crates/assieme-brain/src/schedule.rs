@@ -43,6 +43,11 @@ pub type StartTeam = dyn Fn(&str, &str, &[Value], &Value, Option<&str>) -> Resul
 
 // --- the file ------------------------------------------------------------------------------------------------------
 
+/// When the app last said it is open; the brain runs on while it is closed.
+static APP_SEEN: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The app says so every minute: missing two of those counts as closed.
+const APP_OPEN: std::time::Duration = std::time::Duration::from_secs(150);
+
 fn file() -> PathBuf {
     crate::quiet::path(&["schedules.json"])
 }
@@ -349,8 +354,17 @@ impl Scheduler {
         (!bad.is_empty() && bad.len() == roles.len()).then(|| bad.join("; ").chars().take(300).collect())
     }
 
+    /// The app's heartbeat (`schedule.tick`, each minute while it is open): then a due run starts.
+    pub fn app_tick(&self) -> Value {
+        *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        self.tick();
+        json!({"ok": true})
+    }
+
     pub fn tick(&self) {
         let (now, tz) = (Timestamp::now(), TimeZone::system());
+        // Runs start only while Assieme is open; a slot missed meanwhile starts once when it opens or the Mac wakes.
+        let open = APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < APP_OPEN);
         for s in load() {
             let (id, team) = (text(&s, "id"), text(&s, "team"));
             let mut going = self.going(team);
@@ -383,6 +397,9 @@ impl Scheduler {
                     save_all(&load().into_iter().filter(|x| x["id"] != s["id"]).collect::<Vec<_>>());
                 }
                 continue;
+            }
+            if !open {
+                continue; // not marked handled: it starts once the app is open again
             }
             let Some(created) = parse(&s["created"]) else { continue };
             let Some(slot) = latest(&s["every"], created, now, &tz)
@@ -706,7 +723,8 @@ impl Scheduler {
 
     pub fn handlers(this: Arc<Scheduler>) -> Handlers {
         type F = fn(&Scheduler, &Value) -> Result<Value, BrainError>;
-        let table: [(&'static str, F); 6] = [
+        let table: [(&'static str, F); 7] = [
+            ("schedule.tick", |s, _| Ok(s.app_tick())),
             ("schedule.list", |s, p| {
                 let mut out = json!({"schedules": s.rows()});
                 if crate::pyrules::truthy(&p["teams"]) {

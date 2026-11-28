@@ -164,3 +164,34 @@ test("teamsByMachine groups running teams by machine and adds this Mac's stopped
     { machine: "build-server", label: "build-server", reachable: true, teams: [{ name: "docs", running: true, agents: 2, need: 0 }] },
   ]);
 });
+
+test("readyCheck reads tools, agents and projects from setup status and recent projects", async () => {
+  invoke.mockImplementation((_c: string, a?: { method: string }) => Promise.resolve(({
+    "setup.status": { git: true, agents: { claude: { installed: true, signed_in: false }, codex: { installed: false, signed_in: false } } },
+    "team.presets": { presets: [], recent: [] },
+  } as Record<string, unknown>)[a?.method ?? ""]));
+  const { rows } = await bridge.readyCheck();
+  expect(rows.map((r) => [r.id, r.state])).toEqual([["tools", "ok"], ["agents", "warn"], ["projects", "warn"]]);
+  expect(rows[1]).toMatchObject({ text: "Sign in to Claude Code", signin: "claude" });
+});
+
+test("the setup and settings calls use the brain's method names", async () => {
+  invoke.mockResolvedValue({});
+  const role = { name: "b", kind: "builder" };
+  const calls: [() => unknown, string, object][] = [
+    [() => bridge.projectBoard("/p"), "board.for_project", { project: "/p" }],
+    [() => bridge.keepAwake(true), "settings.set", { key: "keep_awake", value: true }],
+    [() => bridge.scheduleTick(), "schedule.tick", {}],
+    [() => bridge.budgetWarnAt("t", 80), "budget.warn_at", { team: "t", percent: 80 }],
+    [() => bridge.boardUndo("t", "4"), "board.undo", { team: "t", id: "4" }],
+  ];
+  for (const [call, method, params] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params });
+  }
+  await bridge.addAgentWith("t", role, "Fix it", { tools_off: ["x"], tools_new: false });
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.add_agent",
+    params: { team: "t", role: { ...role, tools_off: ["x"], tools_new: false }, task: "Fix it" }, timeoutS: 120 });
+  await bridge.diagnostics();
+  expect(invoke).toHaveBeenLastCalledWith("diagnostics");
+});

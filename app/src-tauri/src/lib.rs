@@ -121,10 +121,44 @@ fn layout(app: &tauri::AppHandle) -> Result<assieme_service::Layout, String> {
     ))
 }
 
+/// Why the last install failed, for Show details and Copy diagnostics; cleared by one that works.
+static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let path = assieme_service::login_path(&shell, &std::env::var("PATH").unwrap_or_default());
-    assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok())
+    let got = assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok());
+    *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = got.as_ref().err().cloned();
+    got
+}
+
+fn details_of(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let layout = layout(app)?;
+    let error = LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Ok(assieme_service::details(
+        &layout,
+        INSTALLING.load(Ordering::Relaxed),
+        error.as_deref(),
+    ))
+}
+
+/// The service's state, its parts and its log's last lines (0a and 0b's Show details).
+#[tauri::command]
+async fn service_details(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || details_of(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The text Copy diagnostics puts on the clipboard.
+#[tauri::command]
+async fn diagnostics(app: tauri::AppHandle) -> Result<String, String> {
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        details_of(&app).map(|d| assieme_service::diagnostics(&d, &version))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -380,6 +414,19 @@ pub fn run() {
                     INSTALLING.store(false, Ordering::Relaxed);
                 });
             }
+            // Scheduled runs start only while Assieme is open: tell the brain now and every minute. After the Mac
+            // wakes, the next beat starts a run it slept through, once.
+            std::thread::spawn(|| {
+                loop {
+                    let _ = bridge::call_at_with(
+                        &bridge::brain_socket(),
+                        "schedule.tick",
+                        serde_json::json!({}),
+                        std::time::Duration::from_secs(20),
+                    );
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                }
+            });
             Ok(menubar::setup(app.handle())?)
         })
         .on_menu_event(|app, event| {
@@ -421,6 +468,8 @@ pub fn run() {
             service_running,
             service_install,
             service_installing,
+            service_details,
+            diagnostics,
             app_misplaced,
             app_move,
             notifications_ask,

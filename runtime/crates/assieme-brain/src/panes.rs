@@ -145,9 +145,11 @@ pub fn view(
         .collect();
     let holds: BTreeMap<&str, Vec<&Value>> =
         queue.iter().filter_map(|q| Some((q["agent"].as_str()?, q["blocks"].as_array()?.iter().collect()))).collect();
+    let modes = settings::load(None)["fixes"].clone(); // a fix set to Off is neither run nor offered
     let suggestions: Vec<Value> = live::suggest(agents, &stalls, &addr, &queue, &[], Some(now), &[])
         .into_iter()
         .filter(|s| ACTIONS.contains(&s["action"].as_str().unwrap_or("")))
+        .filter(|s| modes[s["action"].as_str().unwrap_or("")] != "off")
         .collect();
     let (mut out, mut strip) = (vec![], vec![]);
     for r in &rows {

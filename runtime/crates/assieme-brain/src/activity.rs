@@ -68,7 +68,14 @@ fn title(e: &Value) -> String {
         "fix_mode" => {
             let fix = text(e, "fix");
             let name = FIX_NAMES.iter().find(|f| f.0 == fix).map_or(fix, |f| f.1);
-            format!("Set \"{name}\" to {}", if e["new"] == "auto" { "Automatic" } else { "Ask first" })
+            format!(
+                "Set \"{name}\" to {}",
+                match e["new"].as_str() {
+                    Some("auto") => "Automatic",
+                    Some("off") => "Off",
+                    _ => "Ask first",
+                }
+            )
         }
         "practice" => format!("Turned {agent} {}", if truthy(&e["new"]) { "on" } else { "off" }),
         "undo" => format!("Undid: {}", e["undid"].as_str().filter(|u| !u.is_empty()).unwrap_or("an action")),

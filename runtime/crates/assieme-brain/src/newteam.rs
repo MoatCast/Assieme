@@ -1044,9 +1044,22 @@ pub fn suggest(
             format!("more than {MAX_ROLES} agents.")
         }));
     }
+    let roles = answer_roles(&raw, &have, &models, &[], &wrong)?;
+    Ok(json!({"roles": roles, "why": data.get("why").and_then(Value::as_str).unwrap_or("")}))
+}
+
+/// The agents an answer names, checked against what is installed. One named like an agent in `keep` keeps that
+/// agent's own settings (brief, level, rules, folder…) under its new kind, agent, job, model and effort.
+fn answer_roles(
+    raw: &[Value],
+    have: &[String],
+    models: &Value,
+    keep: &[Value],
+    wrong: &dyn Fn(String) -> NewTeamError,
+) -> Result<Vec<Value>, NewTeamError> {
     let planner = raw.iter().find(|r| r["kind"] == "planner").and_then(|r| r["name"].as_str());
     let mut roles = vec![];
-    for r in &raw {
+    for r in raw {
         let kind = r["kind"].as_str().unwrap_or("");
         let checkout = kind_checkout(kind).ok_or_else(|| wrong(format!("unknown role kind '{kind}'.")))?;
         let agent = r["agent"].as_str().unwrap_or("");
@@ -1058,11 +1071,76 @@ pub fn suggest(
         let chosen = cli["models"].as_array().into_iter().flatten().find(|m| m["id"] == r["model"]);
         let allowed = chosen.map_or(&cli["efforts"], |c| &c["efforts"]);
         let effort = r["effort"].as_str().filter(|e| allowed.as_array().is_some_and(|a| a.iter().any(|x| x == e)));
-        roles.push(json!({"name": r["name"].as_str().unwrap_or(""), "agent": agent, "job": r["job"].as_str().unwrap_or(""), "checkout": checkout,
-            "parent": if kind == "planner" { Value::Null } else { json!(planner) }, "brief": kind_brief(kind),
-            "model": chosen.map(|c| c["id"].clone()), "effort": effort}));
+        let name = r["name"].as_str().unwrap_or("");
+        let mut role = keep
+            .iter()
+            .find(|k| k["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| json!({"name": name, "brief": kind_brief(kind)}));
+        for (k, v) in [
+            ("agent", json!(agent)),
+            ("kind", json!(kind)),
+            ("job", json!(r["job"].as_str().unwrap_or(""))),
+            ("checkout", json!(checkout)),
+            ("parent", if kind == "planner" { Value::Null } else { json!(planner) }),
+            ("model", json!(chosen.map(|c| c["id"].clone()))),
+            ("effort", json!(effort)),
+        ] {
+            role[k] = v;
+        }
+        roles.push(role);
     }
-    Ok(json!({"roles": roles, "why": data.get("why").and_then(Value::as_str).unwrap_or("")}))
+    Ok(roles)
+}
+
+/// Change the team in your own words (5c): the person's own agent, read-only in the project, rewrites the draft's
+/// agents, or asks up to two questions back when the words leave it unclear. Nothing is saved.
+pub fn edit_draft(project: &str, task: &str, roles: &[Value], words: &str) -> Result<Value, NewTeamError> {
+    let words = words.trim();
+    if words.is_empty() {
+        return Err(NewTeamError::new("suggest", "Say how the team should change first."));
+    }
+    let (have, models) = (crate::ask::installed(), model_options());
+    let now: Vec<Value> = roles
+        .iter()
+        .map(|r| json!({"name": r["name"], "kind": r["kind"], "agent": r["agent"], "job": r["job"], "model": r["model"], "effort": r["effort"]}))
+        .collect();
+    let kinds: Vec<String> = KIND_JOBS.iter().map(|(k, v)| format!("- {k}: {v}")).collect();
+    let prompt = format!(
+        "An agent team for the code in this folder is being set up. Change it as the person asks; keep everything \
+         they didn't ask to change, names included.\n\nThe task: {}\n\nThe team now:\n{}\n\nRole kinds you can use:\n{}\n\n\
+         Use 1 to {MAX_ROLES} agents, each one of these, the ones installed: {}. Models on this machine:\n{}\n\n\
+         What the person asks, between triple quotes:\n\"\"\"\n{}\n\"\"\"\n\n\
+         If it is too unclear to act on, ask at most two short questions instead. Reply with only one JSON object: \
+         {{\"roles\": [{{\"name\": \"...\", \"kind\": \"...\", \"agent\": \"...\", \"job\": \"one short line\", \
+         \"model\": \"...\", \"effort\": \"...\"}}], \"why\": \"one sentence\", \"questions\": []}}",
+        if task.trim().is_empty() { "(none yet)" } else { task.trim() },
+        Value::Array(now),
+        kinds.join("\n"),
+        have.join(", "),
+        models_text(&have, &models),
+        words.chars().take(1000).collect::<String>()
+    );
+    let pre = "Couldn't change the team: ";
+    let wrong = |m: String| NewTeamError::new("suggest", format!("{pre}{m}"));
+    let text = ask(&prompt, project, "3 minutes").map_err(|e| ask_error(e, pre))?;
+    let data = crate::ask::first_json(&text).ok_or_else(|| wrong("the answer wasn't a team.".into()))?;
+    let questions: Vec<Value> = data["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|q| q.as_str().is_some_and(|q| !q.trim().is_empty()))
+        .take(2)
+        .cloned()
+        .collect();
+    let raw = data["roles"].as_array().cloned().unwrap_or_default();
+    let roles = match (raw.len(), questions.is_empty()) {
+        (0, false) => roles.to_vec(), // only questions: the team stays as it is
+        (0, true) => return Err(wrong("no agents in the answer.".into())),
+        (n, _) if n > MAX_ROLES => return Err(wrong(format!("more than {MAX_ROLES} agents."))),
+        _ => answer_roles(&raw, &have, &models, roles, &wrong)?,
+    };
+    Ok(json!({"roles": roles, "why": data["why"].as_str().unwrap_or(""), "questions": questions}))
 }
 
 /// Improve this brief: the person's own Claude Code (else Codex), read-only in the project, rewrites it. Nothing is
@@ -1129,4 +1207,34 @@ pub fn rule_draft(project: &str, words: &str) -> Result<Value, NewTeamError> {
     let program = d2::check_rule(data.get("decision"), data.get("program"))
         .map_err(|e| NewTeamError::new("suggest", format!("{pre}{e}")))?;
     Ok(json!({"decision": data["decision"], "program": program, "words": words}))
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn an_edited_team_keeps_each_surviving_agent_s_own_settings() {
+        let models = json!({"claude": {"models": [{"id": "opus", "efforts": ["high"]}], "efforts": []}});
+        let have = vec!["claude".to_string()];
+        let keep = [json!({"name": "builder", "agent": "claude", "brief": "Mine.", "level": "trusted", "job": "old"})];
+        let raw = [
+            json!({"name": "builder", "kind": "builder", "agent": "claude", "job": "new", "model": "opus", "effort": "high"}),
+            json!({"name": "reviewer", "kind": "reviewer", "agent": "claude", "job": "reads", "model": "gone"}),
+        ];
+        let wrong = |m: String| NewTeamError::new("suggest", m);
+        let roles = answer_roles(&raw, &have, &models, &keep, &wrong).unwrap();
+        assert_eq!(
+            (&roles[0]["brief"], &roles[0]["level"], &roles[0]["job"]),
+            (&json!("Mine."), &json!("trusted"), &json!("new"))
+        );
+        assert_eq!((&roles[0]["model"], &roles[0]["effort"]), (&json!("opus"), &json!("high")));
+        assert_eq!(
+            (&roles[1]["brief"], &roles[1]["model"]),
+            (&json!(kind_brief("reviewer")), &Value::Null),
+            "a model not here is Default"
+        );
+        let codex = [json!({"name": "x", "kind": "builder", "agent": "codex", "job": ""})];
+        assert!(answer_roles(&codex, &have, &models, &[], &wrong).is_err(), "not installed");
+    }
 }

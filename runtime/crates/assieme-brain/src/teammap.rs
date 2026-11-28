@@ -1184,7 +1184,9 @@ impl Brain {
         let got = if running {
             self.starter.add_agent(group, &role)?
         } else {
-            self.starter.start(&top.out, "", &[role], &json!({}), Some(group), None, &[])?
+            // a stopped saved team of that name keeps its agents: the new team gets a name of its own
+            let saved = newteam::teams_dir().join(group).join("team.toml").exists();
+            self.starter.start(&top.out, "", &[role], &json!({}), (!saved).then_some(group.as_str()), None, &[])?
         };
         Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
     }
@@ -1532,7 +1534,26 @@ impl Brain {
             Box::new(|_, p| Ok(newteam::set_musician(arg(p, "team")?, arg(p, "role")?, arg(p, "musician")?, None)?)),
         );
         add("tip.apply", Box::new(|b, p| b.tip(arg(p, "team")?, arg(p, "tip")?)));
-        add("team.add_agent", Box::new(|b, p| Ok(b.starter.add_agent(arg(p, "team")?, &p["role"])?)));
+        add(
+            "team.add_agent",
+            Box::new(|b, p| {
+                // Add agent's First task: in its brief, so it starts on it, and on the board, given to it
+                let (team_name, task) = (arg(p, "team")?, p["task"].as_str().unwrap_or("").trim());
+                let mut role = p["role"].clone();
+                if !task.is_empty() {
+                    let brief = role["brief"]
+                        .as_str()
+                        .filter(|b| !b.trim().is_empty())
+                        .map_or_else(|| newteam::kind_brief(role["kind"].as_str().unwrap_or("")), String::from);
+                    role["brief"] = json!(format!("{}\n\nYour first task: {task}", brief.trim_end()));
+                }
+                let got = b.starter.add_agent(team_name, &role)?;
+                if !task.is_empty() {
+                    tasks::add(team_name, task, role["name"].as_str(), "you", None)?;
+                }
+                Ok(got)
+            }),
+        );
         add("team.stop", Box::new(|b, p| b.stop(arg(p, "team")?)));
         add(
             "budget.set",

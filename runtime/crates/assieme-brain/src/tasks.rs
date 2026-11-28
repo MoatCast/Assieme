@@ -17,6 +17,7 @@ const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
 const MAX_TITLE: usize = 120;
 const MAX_NOTE: usize = 200;
 const MAX_CARDS: usize = 200;
+const MAX_SUGGESTED: usize = 6; // the Task page shows a row of chips
 static WRITE: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
 
 /// An agent's terminal address -> (team, role, its row).
@@ -63,6 +64,25 @@ fn card<'a>(b: &'a mut Value, id: &str) -> Result<&'a mut Value, BrainError> {
 
 fn clip(text: &str, n: usize) -> String {
     split(text).join(" ").chars().take(n).collect()
+}
+
+/// "From this project's Board": open cards (To do and Doing) of every team that worked in `project`, newest first.
+pub fn for_project(project: &str, teams: &Path) -> Value {
+    let want = quiet::real(project);
+    let mut out: Vec<(i64, Value)> = vec![];
+    for (team, b) in all() {
+        let file = std::fs::read_to_string(teams.join(&team).join("team.toml")).unwrap_or_default();
+        let saved = file.parse::<toml::Table>().ok().and_then(|t| t.get("project")?.as_str().map(quiet::real));
+        if saved.as_deref() != Some(want.as_str()) {
+            continue;
+        }
+        for c in b["cards"].as_array().into_iter().flatten().filter(|c| c["status"] == "todo" || c["status"] == "doing")
+        {
+            out.push((c["ms"].as_i64().unwrap_or(0), json!({"id": c["id"], "title": c["title"], "team": team})));
+        }
+    }
+    out.sort_by_key(|(ms, _)| -ms);
+    json!({"cards": out.into_iter().map(|(_, c)| c).take(MAX_SUGGESTED).collect::<Vec<_>>()})
 }
 
 /// A new team's board: empty, titled with the first sentence of its task.
@@ -417,12 +437,13 @@ impl Board {
         fn s<'a>(p: &'a Value, k: &str) -> &'a str {
             p[k].as_str().unwrap_or("")
         }
-        let table: [(&'static str, F); 10] = [
+        let table: [(&'static str, F); 11] = [
             ("board.get", |b, p| b.get(s(p, "team"))),
             ("board.add", |b, p| b.add(s(p, "team"), s(p, "title"), p["role"].as_str(), s(p, "note"))),
             ("board.assign", |b, p| b.assign(s(p, "team"), s(p, "id"), p["role"].as_str())),
             ("board.edit", |_, p| change(s(p, "team"), s(p, "id"), p["title"].as_str(), p["note"].as_str())),
             ("board.undo", |_, p| undo(s(p, "team"), s(p, "id"))),
+            ("board.for_project", |_, p| Ok(for_project(s(p, "project"), &crate::newteam::teams_dir()))),
             ("board.move", |b, p| b.r#move(s(p, "team"), s(p, "id"), s(p, "status"))),
             ("board.remove", |_, p| remove(s(p, "team"), s(p, "id"))),
             ("mcp.tasks", |b, p| b.tasks(s(p, "address"))),

@@ -373,6 +373,14 @@ pub fn brain() -> (Arc<Methods>, Loop) {
         }),
     ));
     table.push((
+        "team.edit_draft",
+        typed(|p: BTreeMap<String, Value>| {
+            let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+            let roles = p.get("roles").and_then(Value::as_array).cloned().unwrap_or_default();
+            Ok(newteam::edit_draft(text("project"), text("task"), &roles, text("words"))?)
+        }),
+    ));
+    table.push((
         "team.rule_draft",
         typed(|p: BTreeMap<String, String>| {
             Ok(newteam::rule_draft(
@@ -425,6 +433,8 @@ pub fn brain() -> (Arc<Methods>, Loop) {
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));
+    let (r, awake) = (rt.clone(), Mutex::new(None));
+    steps.step("awake", Box::new(move || keep_awake(&r, &awake)));
     steps.step(
         "tickets",
         Box::new(move || {
@@ -441,6 +451,30 @@ pub fn brain() -> (Arc<Methods>, Loop) {
         }),
     );
     (methods, steps)
+}
+
+/// Keep Mac awake (Settings › General): `caffeinate -i` while a team runs. `-w` ties it to the brain, so it never
+/// outlives it.
+fn keep_awake(rt: &Runtime, held: &Mutex<Option<std::process::Child>>) {
+    let running = || team::status(rt, None).is_ok_and(|rows| rows.iter().any(|r| r["state"] == "live"));
+    let want = settings::load(None)["keep_awake"] == true && running();
+    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    if held.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+        *held = None; // it ended by itself
+    }
+    match (want, held.take()) {
+        (true, None) => {
+            *held = std::process::Command::new("/usr/bin/caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .spawn()
+                .ok();
+        }
+        (false, Some(mut c)) => {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        (_, keep) => *held = keep,
+    }
 }
 
 /// One round of the serve tick: plain notifications (only when the app isn't showing its own) and held quiet notes.

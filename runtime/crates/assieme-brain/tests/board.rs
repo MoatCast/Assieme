@@ -19,5 +19,17 @@ fn edit_and_remove_can_be_undone_once() {
     assert!(tasks::board("t")["cards"].as_array().unwrap().is_empty());
     tasks::undo("t", id).unwrap();
     assert_eq!(tasks::board("t")["cards"][0]["title"], "Retry backoff");
+
+    // From this project's Board: open cards of teams that worked in that project only
+    let teams = dir.join("teams");
+    for (team, project) in [("t", "/p/shop"), ("other", "/p/docs")] {
+        std::fs::create_dir_all(teams.join(team)).unwrap();
+        std::fs::write(teams.join(team).join("team.toml"), format!("project = {project:?}\n")).unwrap();
+    }
+    tasks::add("other", "Docs", None, "you", None).unwrap();
+    let done = tasks::add("t", "Shipped", None, "you", None).unwrap();
+    tasks::r#move("t", done["id"].as_str().unwrap(), "done", None, false, None).unwrap();
+    let got = tasks::for_project("/p/shop", &teams);
+    assert_eq!(got["cards"], serde_json::json!([{"id": id, "title": "Retry backoff", "team": "t"}]));
     let _ = std::fs::remove_dir_all(&dir);
 }

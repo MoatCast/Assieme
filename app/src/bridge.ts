@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { kindName } from "./kinds";
 
 export type Agent = {
   agent: string;
@@ -615,8 +616,8 @@ export const scheduleStop = (id: string) => brain<Schedule[]>("schedule.stop", {
 export const scheduleRunNow = (id: string) =>
   invoke<Schedule[]>("brain_call", { method: "schedule.run_now", params: { id }, timeoutS: 120 });
 
-// ---- Wave 1 contract (UI rebuild, 28 Nov 2026). Each action below rejects with NotAvailableYet until the background
-// service serves it; screens show `notAvailableText` in its place. Replaced one by one as B1-B4 land.
+// ---- Wave 1 contract (UI rebuild, 28 Nov 2026): the actions the redesigned screens need. All are served now; an
+// older background service answers "no method" for them, which `isNotAvailableYet` recognises.
 
 /** The one error an action the service doesn't serve yet gives. */
 export class NotAvailableYet extends Error {
@@ -625,7 +626,6 @@ export class NotAvailableYet extends Error {
     this.name = "NotAvailableYet";
   }
 }
-const notYet = <T>(action: string): Promise<T> => Promise.reject(new NotAvailableYet(action));
 /** Also true for an older service that answers "no method" for a new action. */
 export const isNotAvailableYet = (e: unknown): boolean =>
   e instanceof NotAvailableYet || /^(no method |Not ported yet: )/.test(e instanceof Error ? e.message : String(e));
@@ -725,29 +725,46 @@ export type SigninOutcome = {
 export const signinOutcome = (agent: AgentKind, address: string) => brain<SigninOutcome>("setup.signin_outcome", { agent, address });
 /** The background service while it sets up or after it failed: steps, its last log lines. */
 export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string };
-export const serviceDetails = () => notYet<ServiceDetails>("serviceDetails");
+export const serviceDetails = () => invoke<ServiceDetails>("service_details");
 /** Text for Copy diagnostics: versions, service state and recent log, no file contents. */
-export const diagnostics = () => notYet<string>("diagnostics");
+export const diagnostics = () => invoke<string>("diagnostics");
 /** Change a draft team in the person's own words (5c); may ask up to two questions back. */
 export type DraftEdit = { roles: RoleDraft[]; why: string; questions: string[] };
-export const draftEdit = (_form: TeamForm, _words: string) => notYet<DraftEdit>("draftEdit");
+/** Runs the person's own agent, so it may take minutes. */
+export const draftEdit = (form: TeamForm, words: string) =>
+  slow<DraftEdit>("team.edit_draft", { project: form.project, task: form.task, roles: form.roles, words }, 180);
 /** "From this project's Board": open cards left by earlier teams in this project. */
-export const projectBoard = (_project: string) => notYet<{ cards: { id: string; title: string; team: string }[] }>("projectBoard");
+export const projectBoard = (project: string) => brain<{ cards: { id: string; title: string; team: string }[] }>("board.for_project", { project });
 /** Keep the Mac awake while a team runs. */
-export const keepAwake = (_on: boolean) => notYet<Settings>("keepAwake");
+export const keepAwake = (on: boolean) => setSetting("keep_awake", on);
 /** Ready check: Apple's developer tools, coding agents, projects. */
 export type ReadyRow = { id: "tools" | "agents" | "projects"; state: "ok" | "bad" | "warn"; text: string; detail: string;
   /** agents: the kind to Sign in to, when one is installed but not signed in. */
   signin?: AgentKind | null };
-export const readyCheck = () => notYet<{ rows: ReadyRow[] }>("readyCheck");
+export async function readyCheck(): Promise<{ rows: ReadyRow[] }> {
+  const [st, presets] = await Promise.all([setupStatus(), teamPresets().catch(() => null)]);
+  const kinds = Object.entries(st.agents) as [AgentKind, { installed: boolean; signed_in: boolean }][];
+  const ready = kinds.filter(([, a]) => a.installed && a.signed_in).map(([k]) => kindName(k));
+  const signin = kinds.find(([, a]) => a.installed && !a.signed_in)?.[0] ?? null;
+  const projects = presets?.recent ?? [];
+  return { rows: [
+    st.git ? { id: "tools", state: "ok", text: "Apple’s developer tools installed", detail: "" }
+      : { id: "tools", state: "bad", text: "Apple’s developer tools", detail: "Required" },
+    ready.length ? { id: "agents", state: "ok", text: `${ready.join(", ")} ready`, detail: "", signin }
+      : { id: "agents", state: signin ? "warn" : "bad", text: signin ? `Sign in to ${kindName(signin)}` : "A coding agent",
+          detail: "Required", signin },
+    projects.length ? { id: "projects", state: "ok", text: `${projects.length} project${projects.length > 1 ? "s" : ""}`, detail: "" }
+      : { id: "projects", state: "warn", text: "A project", detail: "Chosen with the task" },
+  ] };
+}
 /** Settings › Teams: what a new team starts with. */
 export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean };
-export const setTeamDefaults = (_d: TeamDefaults) => notYet<Settings>("setTeamDefaults");
+export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 /** Fix modes gain Off (settings.set "fixes.<kind>" to "off"). */
 export type FixMode = "ask" | "auto" | "off";
-/** The app runs due schedules while it is open; a run missed while the Mac slept starts once. Called on open, wake
- *  and every minute. */
-export const scheduleTick = () => notYet<{ started: string[] }>("scheduleTick");
+/** Due schedules start only while the app is open; a run missed meanwhile starts once. The app itself calls this
+ *  at start and every minute (src-tauri), so screens need not. */
+export const scheduleTick = () => brain<{ ok: boolean }>("schedule.tick");
 /** Add agent with its first task and tools in one call. */
-export const addAgentWith = (_team: string, _role: Partial<RoleDraft> & { kind: string }, _task: string | null, _tools: ToolChoice | null) =>
-  notYet<{ team: string }>("addAgentWith");
+export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: string }, task: string | null, tools: ToolChoice | null) =>
+  slow<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);

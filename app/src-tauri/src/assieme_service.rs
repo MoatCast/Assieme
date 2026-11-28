@@ -225,6 +225,88 @@ pub fn answers(sock: &Path, timeout: Duration) -> bool {
     matches!(BufReader::new(&s).read_line(&mut line), Ok(n) if n > 0)
 }
 
+/// The last lines of a log file, at most `n`.
+fn tail(path: &Path, n: usize) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// The service as "Show details" sees it: its state, each part's state in words, and the log's last lines.
+pub fn details(layout: &Layout, installing: bool, last_error: Option<&str>) -> serde_json::Value {
+    let status = bridge::call_at_with(
+        &layout.core_socket(),
+        "server.status",
+        serde_json::json!({}),
+        Duration::from_secs(2),
+    )
+    .ok();
+    let brain = status
+        .as_ref()
+        .and_then(|s| s["brain"]["state"].as_str())
+        .unwrap_or("not started")
+        .to_string();
+    let up = status.as_ref().is_some_and(brain_ok)
+        && (brain != "running"
+            || answers(&layout.state.join("brain.sock"), Duration::from_secs(1)));
+    let state = if installing {
+        "setting_up"
+    } else if up {
+        "running"
+    } else if last_error.is_some() {
+        "failed"
+    } else {
+        "stopped"
+    };
+    let steps = vec![
+        format!(
+            "Login job: {}",
+            if layout.plist().exists() {
+                "installed"
+            } else {
+                "not installed"
+            }
+        ),
+        format!(
+            "Core: {}",
+            if status.is_some() {
+                "answers"
+            } else {
+                "does not answer"
+            }
+        ),
+        format!("Background service: {brain}"),
+    ];
+    serde_json::json!({"state": state, "reason": last_error, "steps": steps,
+                       "log": tail(&layout.state.join("service.log"), 40)})
+}
+
+/// Copy diagnostics: what helps someone else see why the service won't start. Versions, the state and the service
+/// log's last lines; no project files or settings.
+pub fn diagnostics(details: &serde_json::Value, app_version: &str) -> String {
+    let macos = Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let steps: Vec<&str> = details["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str())
+        .collect();
+    format!(
+        "Assieme {app_version}\nmacOS {macos} ({})\nService: {}{}\n{}\n\nService log:\n{}\n",
+        std::env::consts::ARCH,
+        details["state"].as_str().unwrap_or(""),
+        details["reason"]
+            .as_str()
+            .map_or(String::new(), |r| format!(" ({r})")),
+        steps.join("\n"),
+        details["log"].as_str().unwrap_or("")
+    )
+}
+
 /// The PATH a login shell has. An app opened from Finder only has /usr/bin:/bin:..., which would hide
 /// claude, codex and herdr from the background brain.
 pub fn login_path(shell: &str, current: &str) -> String {
@@ -719,6 +801,26 @@ mod tests {
             s.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"no method\"}}\n").unwrap();
         });
         assert!(answers(&p, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn details_say_what_is_missing_and_diagnostics_carry_them() {
+        let root = root("details");
+        let l = layout(&root, "Assieme.app");
+        std::fs::create_dir_all(&l.state).unwrap();
+        std::fs::write(l.state.join("service.log"), "one\ntwo\nthree\n").unwrap();
+        let d = details(&l, false, Some("the service didn't answer after 30 s"));
+        assert_eq!(d["state"], "failed");
+        assert_eq!(d["steps"][0], "Login job: not installed");
+        assert_eq!(d["steps"][1], "Core: does not answer");
+        assert_eq!(d["log"], "one\ntwo\nthree");
+        assert_eq!(details(&l, true, None)["state"], "setting_up");
+        let text = diagnostics(&d, "0.1.0");
+        assert!(text.starts_with("Assieme 0.1.0\nmacOS"), "{text}");
+        assert!(
+            text.contains("Service: failed (the service didn't answer after 30 s)")
+                && text.ends_with("three\n")
+        );
     }
 
     #[test]
