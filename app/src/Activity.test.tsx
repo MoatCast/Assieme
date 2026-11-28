@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow } from "./bridge";
 
-const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn() }));
+const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: () => false }));
 vi.mock("./bridge", () => b);
 
 import Activity from "./Activity";
@@ -22,10 +22,10 @@ afterEach(cleanup);
 test("filters ask the brain", async () => {
   await open([]);
   expect(b.activityList).toHaveBeenLastCalledWith("shop", "all");
-  fireEvent.click(screen.getByRole("button", { name: "By you" }));
+  fireEvent.click(screen.getByRole("radio", { name: "By you" }));
   await act(async () => {});
   expect(b.activityList).toHaveBeenLastCalledWith("shop", "you");
-  fireEvent.click(screen.getByRole("button", { name: "Automatic" }));
+  fireEvent.click(screen.getByRole("radio", { name: "By Assieme" }));
   await act(async () => {});
   expect(b.activityList).toHaveBeenLastCalledWith("shop", "auto");
 });
@@ -90,6 +90,28 @@ test("Assieme's fixes are fix rows, with their outcome as icon and words", async
   await open([row("f", { by: "auto", action: "nudge", agent: "builder-3", title: "Asked builder-3 to try another way", outcome: "still_stuck",
     measured: { minutes: 9, what: "the same test failed 4 times", tokens: null } })]);
   expect(screen.getByText("! Still stuck")).toBeTruthy();
-  expect(screen.getByTestId("fix-text").textContent).toBe("builder-3 · stuck 9 min, the same test failed 4 times → asked it to try another way");
+  expect(screen.getByTestId("fix-text").textContent).toBe("builder-3 made no progress for 9 min → Assieme asked it to try another way");
   expect(screen.getByLabelText("Assieme")).toBeTruthy();
+  expect(screen.getByText("The same test failed 4 times.")).toBeTruthy();
+});
+
+test("Send now on a held row sends the held messages and says how many", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 12 });
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await act(async () => {});
+  expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");
+  expect(screen.getByText("12 held messages sent.")).toBeTruthy();
+});
+
+test("a checking fix shows its end time, and the agent filter narrows the rows", async () => {
+  await open([
+    row("a", { by: "auto", action: "nudge", agent: "builder-3", outcome: "checking", check_until: "14:32" }),
+    row("b", { agent: "builder-1", title: "You answered builder-1" }),
+  ]);
+  expect(screen.getByText("◌ Checking until 14:32")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Agent filter" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
+  expect(screen.queryByText("◌ Checking until 14:32")).toBeNull();
+  expect(screen.getByTestId("row-b")).toBeTruthy();
 });

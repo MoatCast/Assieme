@@ -1,19 +1,15 @@
 import { useEffect, useState } from "react";
 import { activityUndo, herdrImport, listTeams, teamImprove, teamImproveApply, type Finding, type Improvement, type TeamDraft, type TeamListing } from "./bridge";
 import useModal from "./useModal";
-import "./Settings.css";
+import { CheckRow, Key, TextAction } from "./ui";
 import "./ImproveTeam.css";
 
-const things = (n: number) => (n === 1 ? "1 thing would help" : `${n} things would help`);
+const improvements = (n: number) => (n === 1 ? "1 improvement is available" : `${n} improvements are available`);
 const agents = (n: number) => (n === 1 ? "1 agent" : `${n} agents`);
 const RESTART = "This needs a restart, so Assieme won’t change it while they work.";
 
-function Check() {
-  return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="var(--quiet-working)" strokeWidth="2" strokeLinecap="round" /></svg>;
-}
-
 function InPlace({ items }: { items: string[] }) {
-  return items.length ? <div className="improve-in-place"><Check /><span>Already in place: {items.join(", ")}.</span></div> : null;
+  return items.length ? <CheckRow state="done">Already in place: {items.join(", ")}.</CheckRow> : null;
 }
 
 /** What Review shows under a finding: why it isn't applied here, and the one thing to do instead. */
@@ -24,8 +20,7 @@ function ReviewBox({ f, onOpen }: { f: Finding; onOpen: (f: Finding) => void }) 
       <div className="improve-review">
         <p>Paste these rules into its next message:</p>
         <pre>{f.copy.split("\n").slice(1).join("\n")}</pre>
-        <div><button type="button" className="btn-small primary" onClick={() => void navigator.clipboard.writeText(f.copy!).then(() => setCopied(true))}>
-          {copied ? "Copied" : "Copy the rules"}</button></div>
+        <div><Key size="sm" onClick={() => void navigator.clipboard.writeText(f.copy!).then(() => setCopied(true))}>{copied ? "Copied" : "Copy the rules"}</Key></div>
       </div>
     );
   if (f.restart)
@@ -33,17 +28,17 @@ function ReviewBox({ f, onOpen }: { f: Finding; onOpen: (f: Finding) => void }) 
       <div className="improve-review">
         {f.draft ? (
           <>
-            <p>{RESTART} Open the same agents in New team, each on its own branch and with the practices you have on. Yours keep running until you stop them.</p>
-            <div><button type="button" className="btn-small primary" onClick={() => onOpen(f)}>Open in New team</button></div>
+            <p>{RESTART} Bring them into Assieme: the same agents start again, each in its own copy and with the team rules you have on. The current agents keep running until you stop them.</p>
+            <div><Key size="sm" onClick={() => onOpen(f)}>Bring it into Assieme</Key></div>
           </>
-        ) : <p>{RESTART} When they’re done, start the team again from New team: each agent gets its own branch and the practices you have on.</p>}
+        ) : <p>{RESTART} When they’re done, start the team again from New team: each agent gets its own branch and the team rules you have on.</p>}
       </div>
     );
   return <div className="improve-review"><p>Assieme leaves your rules and briefs as they are. Change them where the agent reads them; it picks them up at its next start.</p></div>;
 }
 
-/** Improve this team: a team started outside Assieme against the recommended setup. Paper "v2 — Improve this team",
- *  "v2 — Improve this team: review open, one applied" and "v2 — Improve this team: choose, none, paste". */
+/** Improve this team: a team started outside Assieme against the recommended setup. Paper "Improve this team: review open,
+ *  one applied" and "Improve this team: choose, no changes, paste". */
 export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void; onDraft: (d: TeamDraft) => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
   const [team, setTeam] = useState<string | null>(null);
@@ -97,37 +92,38 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
   const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
 
   const shell = (cls: string, label: string, body: React.ReactNode) => (
-    <div className="modal-dim" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`improve ${cls}`} role="dialog" aria-label={label} ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>{body}</div>
+    <div className="ui-scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`improve ${cls}`} role="dialog" aria-modal="true" aria-label={label} ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>{body}</div>
     </div>
   );
-  const err = error && <p className="modal-error">{error}</p>;
+  const err = error && <p className="improve-error" role="alert">{error}</p>;
+  const named = (t: string) => <code>{t}</code>;
 
   if (teams && !team)
-    return teams.length ? shell("small", "Improve which team?", (
+    return teams.length ? shell("small", "Choose a team", (
       <>
         <div className="improve-head">
-          <h2>Improve which team?</h2>
-          <p>These teams were started outside Assieme and are running now.</p>
+          <h2>Choose a team</h2>
+          <p>Teams started outside Assieme can be checked for ways to improve their setup.</p>
         </div>
         <div className="improve-teams">
           {teams.map((t) => (
             <div className="improve-team" key={t.name}>
               <span className="grow"><b>{t.name}</b><small>{agents(t.agents)}</small></span>
-              <button type="button" className="btn-small" onClick={() => check(t.name)}>Check</button>
+              <Key size="sm" onClick={() => check(t.name)}>Check</Key>
             </div>
           ))}
         </div>
         {err}
-        <div className="sheet-actions"><button type="button" className="btn-quiet" onClick={onClose}>Not now</button></div>
+        <div className="improve-actions"><TextAction onClick={onClose}>Not now</TextAction></div>
       </>
     )) : shell("small", "No team to improve", (
       <>
         <div className="improve-head">
           <h2>No team to improve</h2>
-          <p>No team started outside Assieme is running right now. Teams you start in Assieme already follow these practices.</p>
+          <p>No team started outside Assieme is running right now. Teams you start in Assieme already follow the team rules.</p>
         </div>
-        <div className="sheet-actions"><button type="button" className="btn-primary" onClick={onClose}>Done</button></div>
+        <div className="improve-actions sheet-actions"><Key kind="primary" onClick={onClose}>Done</Key></div>
       </>
     ));
 
@@ -136,28 +132,29 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
       <>
         <div className="improve-head"><h2>Improve this team</h2><p>{team ? `Comparing ${team} with the recommended setup…` : "Looking for teams started outside Assieme…"}</p></div>
         {err}
-        {error && <div className="sheet-actions"><button type="button" className="btn-quiet" onClick={onClose}>Close</button></div>}
+        {error && <div className="improve-actions"><TextAction onClick={onClose}>Close</TextAction></div>}
       </>
     ));
 
-  const kicker = <span className="improve-kicker">{got.team} · started outside Assieme</span>;
   if (!got.findings.length)
-    return shell("small", "Nothing to improve", (
+    return shell("small", "No improvements to suggest", (
       <>
         <div className="improve-head">
-          {kicker}
-          <h2>Nothing to improve</h2>
-          <p>This team already matches the recommended setup, as far as Assieme can see today.</p>
+          <h2>No improvements to suggest for {named(got.team)}</h2>
+          {Object.keys(applied).length > 0 && <p>Checked after applying improvements.</p>}
+          <p>This team already matches the recommended setup.</p>
         </div>
         <InPlace items={got.in_place} />
-        <div className="sheet-actions"><button type="button" className="btn-primary" onClick={onClose}>Done</button></div>
+        <div className="improve-actions sheet-actions"><Key kind="primary" onClick={onClose}>Done</Key></div>
       </>
     ));
 
   const toApply = got.findings.filter((f) => f.kind === "apply" && !applied[f.id]).map((f) => f.id);
   const reviews = got.findings.filter((f) => f.kind === "review");
   // Once one row was applied by hand, the footer says it applies the others, not a count to read against the rows.
-  const applyAll = Object.keys(applied).length ? `Apply the rest (${toApply.length})` : `Apply ${toApply.length}`;
+  const some = Object.keys(applied).length > 0;
+  const applyAll = some ? (toApply.length === 1 ? "Apply the other improvement" : `Apply the other ${toApply.length} improvements`)
+    : toApply.length === 1 ? "Apply the improvement" : `Apply ${toApply.length} improvements`;
   const primary = toApply.length && reviews.length && !open.length ? `${applyAll} and review ${reviews.length}`
     : toApply.length ? applyAll : reviews.length && !open.length ? `Review ${reviews.length}` : "Done";
   const go = async () => {
@@ -168,9 +165,9 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
   return shell("wide", "Improve this team", (
     <>
       <div className="improve-head">
-        {kicker}
-        <h2 className="big">Improve this team</h2>
-        <p className="big">Assieme compared your running team with the recommended setup. {things(got.findings.length)}. Each change applies at the agent’s next task, never mid-work.</p>
+        <h2>Improve {named(got.team)}</h2>
+        <p>Started outside Assieme.</p>
+        <p>Assieme compared your running team with the recommended setup. {improvements(got.findings.length)}. Each applies at the agent’s next task, never mid-work.</p>
       </div>
       <div className="improve-list">
         {got.findings.map((f) => (
@@ -182,23 +179,25 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
             </div>
             {applied[f.id] ? (
               <span className="improve-applied">
-                <span className="improve-done"><Check />Applied</span>
-                <button type="button" className="link-undo" onClick={() => void undo(f.id)}>Undo</button>
+                <span className="improve-done">✓ Applied</span>
+                <TextAction onClick={() => void undo(f.id)}>Undo</TextAction>
               </span>
             ) : f.kind === "apply" ? (
-              <button type="button" className="btn-small" disabled={busy} onClick={() => void apply([f.id])}>Apply</button>
+              <Key size="sm" disabled={busy} onClick={() => void apply([f.id])}>Apply</Key>
             ) : (
-              <button type="button" className="btn-small" aria-expanded={open.includes(f.id)} onClick={() => toggle(f.id)}>{open.includes(f.id) ? "Hide" : "Review"}</button>
+              <Key size="sm" className={open.includes(f.id) ? "improve-hide" : ""} aria-expanded={open.includes(f.id)} onClick={() => toggle(f.id)}>
+                {open.includes(f.id) ? "Hide" : "Review"}
+              </Key>
             )}
           </div>
         ))}
       </div>
       <InPlace items={got.in_place} />
       {err}
-      <div className="improve-foot">
-        <span className="grow">Changes are logged in Activity and can be undone.</span>
-        <button type="button" className="btn-quiet" onClick={onClose}>Not now</button>
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => void go()}>{primary}</button>
+      <div className="improve-foot sheet-actions">
+        <span className="grow">Each is logged in Activity and can be undone.</span>
+        <TextAction onClick={onClose}>Not now</TextAction>
+        <Key kind="primary" disabled={busy} onClick={() => void go()}>{primary}</Key>
       </div>
     </>
   ));

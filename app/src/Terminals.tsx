@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
-import { didText } from "./FixRow";
-import { kindName } from "./kinds";
+import { answerUndo, fixStop, isNotAvailableYet, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
 import { host, usePreviews } from "./Preview";
 import Offline from "./Offline";
 import Terminal from "./Terminal";
 import "./Terminals.css";
-import { AgentFace } from "./band";
+import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
 
 const STATE: Record<Pane["state"], string> = {
   asking: "asking you", stuck: "seems stuck", waiting: "work waiting", working: "working", "at-limit": "waiting for a limit", idle: "done", exited: "exited",
@@ -20,6 +18,11 @@ export function ago(s: number | null): string {
 }
 
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
+/** Paper tile header time: "12 min", "now". */
+const since = (s: number | null) => (s === null ? "" : s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
+const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const say = (e: unknown) => (isNotAvailableYet(e) && e instanceof Error ? e.message : String(e));
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
@@ -39,6 +42,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pressed, setPressed] = useState<Set<string>>(new Set()); // fix ids already acted on: no second send
   const [offline, setOffline] = useState(false);
+  const [held, setHeld] = useState<HeldAnswer | null>(null); // an answer sent, still takeable back
   const refresh = useRef<() => void>(() => {});
   const pv = usePreviews(pollMs, onReview);
 
@@ -97,7 +101,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
         <div key={`${w.team}/${w.role}`} className="waiting-row">
           <span className="waiting-role">{w.role}</span>
           <span className="waiting-where">{w.project} · {commits(w.ahead)}</span>
-          <button type="button" className="secondary" onClick={() => onReview(w.team, w.role)}>Review changes</button>
+          <Key size="sm" onClick={() => onReview(w.team, w.role)}>Review changes</Key>
         </div>
       ))}
     </div>
@@ -106,7 +110,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     return (
       <div className="terminals empty">
         <p>No team is running. Start one from New team.</p>
-        <button type="button" className="primary" onClick={onNewTeam}>New team</button>
+        <Key kind="primary" onClick={onNewTeam}>New team</Key>
         {waitingList}
       </div>
     );
@@ -123,14 +127,15 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     if (b.kind === "reply") return onSelect(p.role);
     if (!p.fix || pressed.has(p.fix.id)) return;
     const fix = p.fix.id;
-    setPending(b.id);
+    setPending(p.role);
     try {
       const r = await paneAct({ team, role: p.role, fix, button: b.id });
       setNotes((n) => ({ ...n, [p.role]: r.ok ? "" : r.detail }));
       if (r.ok) setPressed((s) => new Set(s).add(fix));
+      if (r.ok && r.held) setHeld(r.held);
       refresh.current();
     } catch (e) {
-      setNotes((n) => ({ ...n, [p.role]: String(e) }));
+      setNotes((n) => ({ ...n, [p.role]: say(e) }));
     } finally {
       setPending(null);
     }
@@ -141,54 +146,93 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     !p.fix && !notes[p.role] && p.state !== "working" && !needsYou(p)
       ? waiting.find((w) => w.team === team && w.role === p.role) : undefined;
 
-  /** Paper "v2 — Preview: states": finished work, and its preview, at the foot of a pane. */
+  const stopFix = async (role: string) => {
+    try {
+      const r = await fixStop(team, role);
+      setNotes((n) => ({ ...n, [role]: r.ok ? "" : r.detail }));
+      refresh.current();
+    } catch (e) {
+      setNotes((n) => ({ ...n, [role]: say(e) }));
+    }
+  };
+
+  const undo = async () => {
+    const h = held;
+    setHeld(null);
+    if (!h) return;
+    try {
+      const r = await answerUndo(h.id);
+      if (!r.ok) setNotes((n) => ({ ...n, [h.role]: r.detail }));
+    } catch (e) {
+      setNotes((n) => ({ ...n, [h.role]: say(e) }));
+    }
+    refresh.current();
+  };
+
+  /** Finished work, and its preview, in the foot of a tile. */
   const finished = (p: Pane, w: ReviewWaiting | undefined, pr: ReturnType<typeof pv.of>) => (
-    <div className="fix preview-foot">
-      <span className={`fix-reason${pr?.state === "failed" ? " bad" : ""}`}>
-        {!pr ? `${commits(w!.ahead)} ready to review`
+    <div className="foot">
+      <span className={`foot-text${pr?.state === "failed" ? " bad" : ""}`}>
+        {!pr ? changes(w!.ahead)
           : pr.state === "running" ? <span className="mono">{host(pr)}</span>
           : pr.state === "failed" ? "The preview didn't start" : "Starting the preview…"}
       </span>
-      {!pr && <button type="button" className="secondary" disabled={pv.busy} onClick={() => pv.start(team, p.role)}>Preview</button>}
-      {pr && pr.state !== "failed" && <button type="button" className="quiet" disabled={pv.busy} onClick={() => pv.stop(team, p.role)}>Stop</button>}
-      {pr?.state === "running" && <button type="button" className="secondary" onClick={() => pr.url && openLink(pr.url)}>Open preview</button>}
-      {pr?.state === "failed" && <button type="button" className="secondary" onClick={() => onReview(team, p.role)}>See why</button>}
-      {w && <button type="button" className="secondary" onClick={() => onReview(team, p.role)}>Review changes</button>}
+      {!pr && <TextAction disabled={pv.busy} onClick={() => pv.start(team, p.role)}>Preview</TextAction>}
+      {pr && pr.state !== "failed" && <TextAction disabled={pv.busy} onClick={() => pv.stop(team, p.role)}>Stop</TextAction>}
+      {pr?.state === "running" && <Key size="sm" onClick={() => pr.url && openLink(pr.url)}>Open preview</Key>}
+      {pr?.state === "failed" && <Key size="sm" onClick={() => onReview(team, p.role)}>See why</Key>}
+      {w && <Key size="sm" onClick={() => onReview(team, p.role)}>Review changes</Key>}
     </div>
   );
+
+  // Digits answer the first tile that asks; two tiles must not both take "1".
+  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && p.fix?.buttons.some((b) => b.kind !== "reply"))?.role;
 
   const card = (p: Pane) => {
     const fixing = p.state === "stuck" ? checking[p.role] : undefined;
     const needs = needsYou(p) && !fixing;
+    const w = ready(p);
+    const pr = pv.of(team, p.role);
+    const answers = p.fix && !fixing ? p.fix.buttons.filter((b) => b.kind !== "reply") : [];
+    const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
+    const done = p.fix ? pressed.has(p.fix.id) : false;
+    const line = notes[p.role] || (p.fix ? "" : p.detail);
+    const words = w && !pr ? `${changes(w.ahead)} to review` : STATE[p.state];
+    const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
     return (
-    <div key={p.role} data-testid={`pane-${p.role}`}
-      className={`pane state-${p.state}${needs ? " needs" : ""}${fixing ? " assieme" : ""}`}>
-      <div className="pane-head" onClick={() => onSelect(p.role)}>
-        <AgentFace team={team} role={p.role} state={p.state} />
-        <button type="button" className="pane-name">{p.role}</button>
-        <span className="pane-cli">{kindName(p.agent)}</span>
-        <span className="pane-state">{fixing ? "Assieme on it" : [STATE[p.state], p.state === "exited" ? "" : ago(p.since_s)].filter(Boolean).join(" · ")}</span>
-      </div>
-      <div className="pane-screen">
-        <Terminal session={p.session ?? "assieme"} address={p.address} typing={false} />
-      </div>
-      {fixing && (
-        <div className="fix assieme-foot">
-          <span className="fix-reason">Assieme {didText(fixing)} at {fixing.at} · <b>Checking</b></span>
+      <div key={p.role} data-testid={`pane-${p.role}`}
+        className={`pane state-${p.state}${needs ? " needs" : ""}${fixing ? " assieme" : ""}`}>
+        <div className="pane-head" onClick={() => onSelect(p.role)}>
+          {needs && <span className="dot" aria-hidden="true" />}
+          <button type="button" className="pane-name">{p.role}</button>
+          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme on it</span></>
+            : <><span className="pane-state">{words}</span><span className="pane-time">{time}</span></>}
         </div>
-      )}
-      {!fixing && (p.fix || notes[p.role] || (p.state === "exited" && p.detail)) && (
-        <div className="fix">
-          <span className="fix-reason">{notes[p.role] || p.detail}</span>
-          {p.fix?.buttons.map((b) => (
-            <button key={b.id} type="button" disabled={pending === b.id || (b.kind !== "reply" && pressed.has(p.fix!.id))}
-              className={b.kind === "reply" ? "btn-ghost" : "btn-outline"} aria-label={b.kind === "reply" ? "Write a reply" : undefined}
-              onClick={() => press(p, b)}>{b.kind === "reply" ? "✎" : b.label}</button>
-          ))}
+        <div className="pane-screen">
+          <Terminal session={p.session ?? "assieme"} address={p.address} typing={false} />
         </div>
-      )}
-      {(ready(p) || pv.of(team, p.role)) && finished(p, ready(p), pv.of(team, p.role))}
-    </div>
+        {fixing && (
+          <div className="foot assieme-foot">
+            <span>Started at {fixing.at}</span>
+            <b className="checking"><Spinner label={null} /> Checking</b>
+            <span aria-hidden="true">·</span>
+            <TextAction onClick={() => void stopFix(p.role)}>Stop the fix</TextAction>
+            {notes[p.role] && <span className="foot-text bad">{notes[p.role]}</span>}
+          </div>
+        )}
+        {!fixing && (answers.length > 0 || reply) && (
+          <div className="foot">
+            {answers.length > 0 && (
+              <AnswerKeys answers={answers.map((b) => b.label)} keys={p.role === keyed && !done} disabled={pending === p.role || done}
+                onAnswer={(i) => void press(p, answers[i])} />
+            )}
+            {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}
+            {line && <span className="foot-text bad">{line}</span>}
+          </div>
+        )}
+        {!fixing && !answers.length && !reply && !(w || pr) && line && <div className="foot"><span className="foot-text">{line}</span></div>}
+        {!fixing && !answers.length && !reply && (w || pr) && finished(p, w, pr)}
+      </div>
     );
   };
 
@@ -197,6 +241,11 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       {offline && <Offline team />}
       <div className="grid">{view.panes.map((p) => card(p))}</div>
       {pv.sheet}
+      {held && (
+        <Toast onUndo={() => void undo()} onClose={() => setHeld(null)}>
+          ✓ Sent to <span className="mono">{held.role}</span> at {held.at}: “{held.text}”
+        </Toast>
+      )}
     </div>
   );
 }

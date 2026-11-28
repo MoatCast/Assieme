@@ -18,6 +18,10 @@ use tauri::{
 const POLL: Duration = Duration::from_secs(10);
 const CLICK_THAT_CLOSED: Duration = Duration::from_millis(300);
 const PANEL_WIDTH: f64 = 360.0;
+/// The panel's window while it holds the quit sheet (the sheet is 440 wide, with room around it for its shadow).
+const SHEET_WINDOW: (f64, f64) = (480.0, 420.0);
+/// True while the quit sheet is up: a click away must not hide the question.
+static SHEET_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const PANEL_MAX_HEIGHT: f64 = 640.0;
 const GAP: f64 = 6.0;
 
@@ -251,7 +255,7 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
             api.prevent_close();
             let _ = w.hide();
         }
-        ("menu", WindowEvent::Focused(false)) => {
+        ("menu", WindowEvent::Focused(false)) if !SHEET_OPEN.load(std::sync::atomic::Ordering::SeqCst) => {
             *w.state::<LastHidden>().0.lock().unwrap() = Some(Instant::now());
             let _ = w.hide();
         }
@@ -289,6 +293,23 @@ pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), Stri
         height.clamp(60.0, PANEL_MAX_HEIGHT),
     ))
     .map_err(|e| e.to_string())
+}
+
+/// The quit sheet is drawn inside the panel's window: open makes it the sheet's size, centred on its screen, and keeps it
+/// from closing when focus moves; closed hides the panel, which the next click on the icon fits again.
+pub fn quit_sheet<R: Runtime>(app: &AppHandle<R>, open: bool) -> Result<(), String> {
+    let w = app.get_webview_window("menu").ok_or("no panel")?;
+    if !open {
+        SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        hide_panel(app);
+        return Ok(());
+    }
+    w.set_size(tauri::LogicalSize::new(SHEET_WINDOW.0, SHEET_WINDOW.1))
+        .map_err(|e| e.to_string())?;
+    // only once it has resized: a failed open must not leave the panel unable to close
+    SHEET_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.center().map_err(|e| e.to_string())?;
+    w.set_focus().map_err(|e| e.to_string())
 }
 
 /// Ask macOS for notifications (it shows its question once; later calls return at once). True if banners can show.

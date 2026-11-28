@@ -194,3 +194,10 @@ test("Menu: Tab closes it with focus back on its button", () => {
   expect(screen.queryByRole("menu")).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Appearance" }));
 });
+
+test("AnswerKeys: a modal open elsewhere owns the digits, even with focus on the page behind it", () => {
+  const onAnswer = vi.fn();
+  render(<><AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /><div role="dialog" aria-modal="true">Stop planner?</div></>);
+  fireEvent.keyDown(document.body, { key: "1" });
+  expect(onAnswer).not.toHaveBeenCalled();
+});

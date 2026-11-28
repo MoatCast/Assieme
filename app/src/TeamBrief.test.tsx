@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
+const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), getSettings: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
 vi.mock("./bridge", () => b);
 
 import TeamBrief, { when } from "./TeamBrief";
@@ -21,16 +21,19 @@ beforeEach(() => {
   b.briefGet.mockResolvedValue(BRIEF);
   b.briefSave.mockResolvedValue(BRIEF);
   b.briefRemove.mockResolvedValue(BRIEF);
+  b.getSettings.mockResolvedValue({ practices: { a: true, b: true, c: false } });
 });
 afterEach(cleanup);
 
 test("shows the goal, the rules and each decision with who asked", async () => {
   await open();
   expect((screen.getByLabelText("Goal") as HTMLTextAreaElement).value).toBe("Ship retries");
-  expect((screen.getByLabelText("Rules") as HTMLTextAreaElement).value).toBe("No API changes");
+  expect((screen.getByLabelText(/Constraints/) as HTMLTextAreaElement).value).toBe("No API changes");
   expect(screen.getByText("Behind a flag")).toBeTruthy();
   expect(screen.getByText("planner")).toBeTruthy();
-  expect(when(Date.now())).toMatch(/^today /);
+  expect(when(Date.now())).toMatch(/^today at \d\d:\d\d$/);
+  expect(when(Date.now() - 864e5)).toBe("yesterday");
+  screen.getByText("Constraints for this team only. The 2 team rules apply as well.");
   expect(when(0)).not.toMatch(/today/);
 });
 

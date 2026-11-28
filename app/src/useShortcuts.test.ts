@@ -1,0 +1,31 @@
+import { cleanup, fireEvent, renderHook } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { useShortcuts } from "./useShortcuts";
+
+afterEach(() => { cleanup(); document.body.innerHTML = ""; });
+
+const handlers = () => ({ palette: vi.fn(), agent: vi.fn(), needsYou: vi.fn(), newTeam: vi.fn(), settings: vi.fn(), view: vi.fn(), review: vi.fn(), sendHeld: vi.fn() });
+
+test("⌘⌥1–4, ⌘⌥R and ⌘⇧M act from the list, by physical key", () => {
+  const h = handlers();
+  renderHook(() => useShortcuts(h));
+  fireEvent.keyDown(window, { key: "¡", code: "Digit1", metaKey: true, altKey: true });
+  fireEvent.keyDown(window, { key: "®", code: "KeyR", metaKey: true, altKey: true });
+  fireEvent.keyDown(window, { key: "M", code: "KeyM", metaKey: true, shiftKey: true });
+  expect(h.view).toHaveBeenCalledWith(0);
+  expect(h.review).toHaveBeenCalled();
+  expect(h.sendHeld).toHaveBeenCalled();
+});
+
+test("in a text field or the terminal only ⌘K works: ⌘⇧M and the views stay the field's", () => {
+  const h = handlers();
+  renderHook(() => useShortcuts(h));
+  const field = document.body.appendChild(document.createElement("textarea"));
+  field.focus();
+  fireEvent.keyDown(field, { key: "M", code: "KeyM", metaKey: true, shiftKey: true });
+  fireEvent.keyDown(field, { key: "¡", code: "Digit1", metaKey: true, altKey: true });
+  fireEvent.keyDown(field, { key: "k", code: "KeyK", metaKey: true });
+  expect(h.sendHeld).not.toHaveBeenCalled();
+  expect(h.view).not.toHaveBeenCalled();
+  expect(h.palette).toHaveBeenCalled();
+});

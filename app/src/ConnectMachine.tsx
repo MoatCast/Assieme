@@ -7,7 +7,9 @@ import {
 } from "./remote";
 import type { AgentKind } from "./bridge";
 import useModal from "./useModal";
+import { CheckRow, Key, TextAction } from "./ui";
 import "./Remote.css";
+import "./ConnectMachine.css";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** `gpu-box` for `dev@gpu-box.tail1.ts.net:2222`: what the core names a machine. IP addresses stay whole, as in the core. */
@@ -19,19 +21,8 @@ export function shortName(target: string) {
 export function Tick() {
   return (
     <svg className="rm-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="10" fill="var(--quiet-working)" />
-      <path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="var(--quiet-on-ink)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function Warn({ red }: { red?: boolean }) {
-  const c = red ? "var(--quiet-needs-you)" : "var(--quiet-waste)";
-  return (
-    <svg className="rm-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="9.2" fill="none" stroke={c} strokeWidth="1.6" />
-      <path d="M10 5.5v5.5" stroke={c} strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="10" cy="14.2" r="1.1" fill={c} />
+      <circle cx="10" cy="10" r="10" fill="var(--color-working)" />
+      <path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="var(--color-ground)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -51,7 +42,7 @@ export function AgentChecks({ agents, onInstall }: {
         const ok = a.installed && a.signed_in;
         return (
           <span key={k} className="rm-check">
-            {ok ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--quiet-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
+            {ok ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--color-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
               : <i className="rm-dot" />}
             {kindName(k)} {ok ? "signed in" : a.installed ? "not signed in" : "not installed"}
           </span>
@@ -67,14 +58,8 @@ export function AgentChecks({ agents, onInstall }: {
   );
 }
 
-const STEP_LABELS: Record<SetupJob["steps"][number]["id"], [string, string]> = {
-  runtime: ["Installing the runtime…", "Runtime installed"],
-  assieme: ["Installing Assieme…", "Assieme installed"],
-  brain: ["Starting Assieme there…", "Assieme started"],
-};
-
-/** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, set Assieme up there.
- *  From Paper "v2 — Other ways to connect" and "v2 — Connect a machine: …". `setUp` starts setting that target up. */
+/** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
+ *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". `setUp` starts setting that target up. */
 export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }: {
   onClose: () => void;
   onUse: (machine: string) => void;
@@ -88,6 +73,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const [port, setPort] = useState("22");
   const [result, setResult] = useState<TestResult | null>(null);
   const [job, setJob] = useState<SetupJob | null>(null);
+  const [installed, setInstalled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [installing, setInstalling] = useState<{ agent: AgentKind; start: "install" | "signin" } | null>(null);
@@ -123,6 +109,12 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Assieme isn't there yet: the next step is the install, as the sheet's footer says.
+  const r = result?.result;
+  useEffect(() => {
+    if (!job && !error && (r === "not_set_up" || r === "connected")) void setup(result!.target);
+  }, [r]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Set-up runs in the brain: ask how far it is until it is done, then test again for the agents there.
   useEffect(() => {
     if (!job || job.done) return;
@@ -131,6 +123,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       setJob(next);
       if (next.done && !next.error) {
         setJob(null);
+        setInstalled(true);
         await test(next.target);
       }
     }, pollMs);
@@ -138,21 +131,20 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { ref, onKeyDown } = useModal(() => onClose(), [result?.result, job?.done]);
-  // A host already added says what it is, in the machine row's words.
-  const there = new Map(hosts?.machines.map((m) => [m.target,
-    !m.set_up ? "Not set up yet" : m.state === "connected" ? "Ready" : "Can’t reach"]));
+  // A host already added is connected, and is not offered again; one not set up or not reached still can be.
+  const there = new Map(hosts?.machines.map((m) => [m.target, !m.set_up ? "Not set up yet" : m.state === "connected" ? "Already connected" : "Can’t reach"]));
 
   const sheet = (body: React.ReactNode, note: string, actions: React.ReactNode) => (
-    <div className="modal-dim">
-      <div className="modal connect" role="dialog" aria-modal="true" aria-label="Connect a machine" tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
-        <div className="modal-head">
-          <h2>Connect a machine</h2>
-          <p className="big">Agents run there and keep going when your laptop sleeps. Everything goes through SSH; nothing is opened to the internet.</p>
+    <div className="ui-scrim">
+      <div className="ui-sheet cm-sheet" role="dialog" aria-modal="true" aria-label="Connect a machine" tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
+        <div className="cm-head">
+          <h2 className="ui-sheet-title">Connect a machine</h2>
+          <p>Agents run there and keep going while this Mac sleeps. Assieme connects over SSH and opens no port to the internet.</p>
         </div>
         {body}
-        {error && <p className="rm-error" role="status">{error}</p>}
-        <div className="sheet-actions">
-          <span className="rm-note">{note}</span>
+        {error && <p className="cm-line bad" role="status">{error}</p>}
+        <div className="cm-foot sheet-actions">
+          <span className="cm-note">{note}</span>
           {actions}
         </div>
       </div>
@@ -162,155 +154,148 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       )}
     </div>
   );
+  const close = <TextAction onClick={onClose}>Close</TextAction>;
+  const code = <code>{name}</code>;
+  const connected = <CheckRow state="done">Connected to {code} over SSH</CheckRow>;
+  const again = (
+    <div className="cm-row-actions">
+      <Key size="sm" disabled={busy} onClick={() => test(result?.target ?? target)}>Try again</Key>
+      <TextAction onClick={terminal}>Show the SSH output</TextAction>
+    </div>
+  );
 
-  // Setting up, or a set-up that failed.
-  if (job) {
-    const failed = job.done && !!job.error;
+  // Installing, or an install that failed.
+  const installFailed = !!job?.done && !!job.error;
+  const installRunning = (!!job && !installFailed) || (!job && !error && (r === "not_set_up" || r === "connected"));
+  if (installFailed || installRunning || (error && (r === "not_set_up" || r === "connected"))) {
+    const why = (job?.error ?? "").replace(/^Couldn.t install Assieme on [^:]+: /, "");
     return sheet(
-      failed ? (
-        <div className="rm-card">
-          <div className="rm-title"><Warn /><b>Couldn’t install Assieme on {name}</b></div>
-          <p className="rm-text">{(job.error ?? "").replace(/^Couldn.t install Assieme on [^:]+: /, "")}</p>
+      installRunning ? (
+        <div className="cm-checks" aria-live="polite">
+          {connected}
+          <CheckRow state="running">Installing Assieme’s service on {code}…</CheckRow>
+          <CheckRow state="pending">Checking for Claude Code and Codex</CheckRow>
         </div>
       ) : (
-        <div className="rm-steps" aria-live="polite">
-          <div className="rm-step is-done"><Tick /><span className="rm-grow">Connected to {name}</span><code>{target}</code></div>
-          {job.steps.map((s) => (
-            <div key={s.id} className={`rm-step is-${s.state}`}>
-              {s.state === "done" ? <Tick /> : (
-                <svg className="rm-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                  <circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--quiet-line-strong)" strokeWidth={s.state === "doing" ? 2.4 : 1.6} />
-                  {s.state === "doing" && <path className="rm-spin" d="M10 1.5a8.5 8.5 0 0 1 8.5 8.5" fill="none" stroke="var(--quiet-accent)" strokeWidth="2.4" strokeLinecap="round" />}
-                </svg>
-              )}
-              <span className="rm-grow">
-                <span className="rm-step-name">{s.state === "done" ? STEP_LABELS[s.id][1] : STEP_LABELS[s.id][0].replace("…", s.state === "doing" ? "…" : "")}</span>
-              </span>
-            </div>
-          ))}
+        <div className="cm-checks">
+          <p className="cm-line bad">Couldn’t install Assieme on {name}</p>
+          {why && <p className="cm-detail">{why}</p>}
+          <div className="cm-row-actions"><Key size="sm" onClick={() => setup(job?.target ?? target)}>Try again</Key></div>
         </div>
       ),
-      failed ? "" : "You can close this window. Setting up keeps going.",
-      failed ? (
-        <>
-          <button type="button" className="btn-quiet" onClick={onClose}>Close</button>
-          <button type="button" className="btn-primary" onClick={() => setup(job.target)}>Try again</button>
-        </>
-      ) : (
-        <>
-          <button type="button" className="btn-quiet" onClick={onClose}>Close</button>
-          <button type="button" className="btn-primary" disabled>Use {name}</button>
-        </>
-      ),
+      installRunning ? "You can close this window. Setting up keeps going." : "",
+      close,
+    );
+  }
+
+  // Dialling, or the agents there being checked after an install.
+  if (busy) {
+    return sheet(
+      <div className="cm-checks" aria-live="polite">
+        {installed ? (
+          <>
+            {connected}
+            <CheckRow state="done">Installed Assieme’s service on {code}</CheckRow>
+            <CheckRow state="running">Checking for Claude Code and Codex…</CheckRow>
+          </>
+        ) : <CheckRow state="running">Connecting to {code}…</CheckRow>}
+      </div>,
+      "",
+      close,
     );
   }
 
   if (result) {
-    const back = <button type="button" className="btn-quiet" onClick={() => setResult(null)}>Back</button>;
-    const again = (primary = false) => (
-      <button type="button" className={primary ? "btn-primary" : "btn-secondary"} disabled={busy} onClick={() => test(result.target)}>
-        {busy ? "Testing…" : "Test again"}
-      </button>
-    );
-    const openTerminal = <button type="button" className="btn-primary" onClick={terminal}>Open Terminal</button>;
-    const r = result.result;
-    if (r === "ready")
+    if (r === "ready") {
+      const ag = result.agents;
+      const usable = !ag || Object.values(ag).some((a) => a?.installed && a?.signed_in);
+      const first = (["claude", "codex"] as AgentKind[]).find((k) => ag?.[k]?.installed) ?? "claude";
       return sheet(
-        <div className="rm-card">
-          <div className="rm-title"><Tick /><b>{name} is ready</b></div>
-          {result.agents && <div className="rm-checks"><AgentChecks agents={result.agents} onInstall={(agent, start) => setInstalling({ agent, start })} /></div>}
-          {result.outdated && <p className="rm-text">Assieme there is older than this one. <button type="button" className="rm-act" onClick={() => setup(result.target)}>Update it</button></p>}
+        <div className="cm-checks">
+          {usable ? (
+            <p className="cm-line ok">✓ {code} is connected and appears in the This Mac menu. <TextAction onClick={() => onUse(name)}>Start a team there</TextAction></p>
+          ) : (
+            <p className="cm-line bad">No supported coding agent was found on {code}. <TextAction onClick={() => setInstalling({ agent: first, start: ag?.[first]?.installed ? "signin" : "install" })}>Set up a coding agent</TextAction></p>
+          )}
+          {result.outdated && <p className="cm-line">Assieme there is older than this one. <TextAction onClick={() => setup(result.target)}>Update it</TextAction></p>}
         </div>,
         "",
-        <>{back}<button type="button" className="btn-primary" onClick={() => onUse(name)}>Use {name}</button></>,
+        close,
       );
-    if (r === "not_set_up" || r === "connected")
-      return sheet(
-        <div className="rm-card">
-          <div className="rm-title"><Tick /><b className="rm-grow">Connected to {name}</b><code>{result.target}</code></div>
-          <p className="rm-text">Assieme isn’t set up there yet. Setting it up copies Assieme’s program into your home folder on {name}. Nothing runs as admin.</p>
-          <div className="rm-adds">
-            <span><b>Runtime</b>Keeps the agents’ terminals alive there</span>
-            <span><b>Assieme</b>Watches the team there</span>
-            <span><b>Then</b>It checks for Claude Code and Codex there</span>
-          </div>
-        </div>,
-        "Takes a minute or two. Your SSH keys stay on this Mac.",
-        <>{back}<button type="button" className="btn-primary" onClick={() => setup(result.target)}>Set up {name}</button></>,
-      );
-    const cases: Record<string, [React.ReactNode, React.ReactNode, React.ReactNode]> = {
-      needs_login: [<Warn />, `${name} asks for a password`,
-        "Assieme logs in with your SSH keys and agent, and never types a password. Log in once in Terminal to set up a key there, then test again."],
-      new_host_key: [<Warn />, `This Mac hasn’t connected to ${name} before`,
-        `SSH wants you to check ${name}’s fingerprint once. Accept it in Terminal, then test again. Assieme never accepts a host key for you.`],
-      host_key_changed: [<Warn red />, `${name} isn’t the machine it was`,
-        `Its host key changed. That happens after a reinstall, or if another machine is pretending to be ${name}. Check with whoever runs ${name} before you trust it again.`],
+    }
+    const cases: Record<string, string> = {
+      // The service says only that a person must log in (a password or a code); Paper's wording when ssh named the key.
+      needs_login: /publickey/i.test(result.why ?? "") ? `${name} refused your SSH key (${result.why}).`
+        : `${name} asks for a password. Assieme logs in with your SSH keys and agent, and never types a password. Log in once in Terminal to set up a key there, then test again.`,
+      new_host_key: `This Mac hasn’t connected to ${name} before. SSH wants you to check ${name}’s fingerprint once. Accept it in Terminal, then try again. Assieme never accepts a host key for you.`,
+      host_key_changed: `${name} isn’t the machine it was. Its host key changed. That happens after a reinstall, or if another machine is pretending to be ${name}. Check with whoever runs ${name} before you trust it again.`,
     };
-    const known = cases[r];
     return sheet(
-      <div className={`rm-card ${r === "host_key_changed" ? "red" : ""}`}>
-        <div className="rm-title">{known ? known[0] : <Warn red />}<b>{known ? known[1] : `Can’t reach ${name}`}</b></div>
-        {known ? <p className="rm-text">{known[2]}</p> : (
-          <p className="rm-text">Check that {name} is on, and on your network or tailnet.{result.why && <small className="rm-detail">{result.why}</small>}</p>
+      <div className="cm-checks">
+        {cases[r!] ? (
+          <>
+            <p className="cm-line bad">{cases[r!]}</p>
+            {r === "host_key_changed" ? <div className="cm-row-actions"><TextAction onClick={terminal}>Show the SSH output</TextAction></div> : again}
+          </>
+        ) : (
+          <>
+            <p className="cm-line bad">{code} couldn’t be reached. <TextAction onClick={() => setResult(null)}>Check the address and try again</TextAction></p>
+            {result.why && <p className="cm-detail">{result.why}</p>}
+          </>
         )}
       </div>,
       "",
-      <>{back}{known && r !== "host_key_changed" && again()}{known ? openTerminal : again(true)}</>,
+      close,
     );
   }
 
-  const row = (h: Host) => (
-    <button key={h.target} type="button" role="radio" aria-checked={!typed && picked === h.target}
-      className={`rm-host ${!typed && picked === h.target ? "on" : ""}`} onClick={() => { setTyped(""); setPicked(h.target); }}>
-      <i className="rm-radio" />
-      <code>{h.name ?? h.target}</code>
-      <span className="rm-grow">{h.address}</span>
-      {there.get(h.target) && <span className={there.get(h.target) === "Ready" ? "rm-ok" : "rm-muted"}>{there.get(h.target)}</span>}
-      {h.from === "tailscale" && !h.online && <span className="rm-muted">Offline</span>}
-    </button>
-  );
-  const group = (id: "ssh" | "tailscale", icon: React.ReactNode, title: string, sub: string, count: string, list: Host[]) => (
-    <>
-      <button type="button" className="rm-way" aria-expanded={open === id} disabled={!list.length} onClick={() => setOpen(open === id ? null : id)}>
-        <span className="rm-badge">{icon}</span>
-        <span className="rm-grow"><b>{title}</b><small>{sub}</small></span>
-        <span className={list.length ? "rm-ok" : "rm-muted"}>{count}</span>
+  const row = (h: Host) => {
+    const state = there.get(h.target);
+    const done = state === "Already connected";
+    const on = !typed && picked === h.target;
+    return done ? (
+      <div key={h.target} className="cm-host off">
+        <i className="cm-radio hidden" />
+        <code>{h.name ?? h.target}</code>
+        <span>{state}</span>
+      </div>
+    ) : (
+      <button key={h.target} type="button" role="radio" aria-checked={on} className={`cm-host${on ? " on" : ""}`}
+        onClick={() => { setTyped(""); setPicked(h.target); }}>
+        <i className="cm-radio" />
+        <code>{h.name ?? h.target}</code>
+        <span>{state ?? (h.from === "tailscale" && !h.online ? "Offline" : h.address)}</span>
       </button>
-      {open === id && list.length > 0 && <div className="rm-hosts" role="radiogroup" aria-label={title}>{list.map(row)}</div>}
+    );
+  };
+  const group = (id: "ssh" | "tailscale", title: string, sub: string | null, count: string, list: Host[]) => (
+    <>
+      <button type="button" className="cm-group" aria-expanded={open === id} disabled={!list.length} onClick={() => setOpen(open === id ? null : id)}>
+        <span><b>{title}</b>{sub && <small>{sub}</small>}</span>
+        <span className="cm-count">{count}</span>
+      </button>
+      {open === id && list.length > 0 && <div className="cm-hosts" role="radiogroup" aria-label={title}>{list.map(row)}</div>}
     </>
   );
   const ssh = hosts?.ssh ?? [];
   const tail = hosts?.tailscale ?? [];
   return sheet(
-    <div className="rm-ways">
-      {group("ssh", <code>ssh</code>, "From your SSH config",
-        ssh.length ? ssh.slice(0, 3).map((h) => h.target).join(", ") + (ssh.length > 3 ? `, ${ssh.length - 3} more` : "") : "No hosts in ~/.ssh/config",
-        hosts ? `${ssh.length} found` : "…", ssh)}
-      {group("tailscale", (
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="var(--quiet-ink)">
-          {[[3, 3], [8, 3], [13, 3], [3, 8], [8, 8], [13, 8], [8, 13]].map(([x, y]) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.6" />)}
-        </svg>
-      ), "Tailscale", "Machines on your private network, by name",
-        tail.length ? `${tail.filter((h) => h.online).length} online` : "Not on this Mac", tail)}
-      <div className="rm-hand">
-        <div className="rm-hand-head">
-          <span className="rm-badge plain">
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" fill="none" stroke="var(--quiet-ink)" strokeWidth="1.5" strokeLinecap="round" /></svg>
-          </span>
-          <b>Enter a host by hand</b>
+    <div className="cm-ways">
+      {group("ssh", "From your SSH config", null, hosts ? `${ssh.length} found` : "…", ssh)}
+      {group("tailscale", "Tailscale", "Machines on your private network, by name", hosts ? `${tail.filter((h) => h.online).length} online` : "…", tail)}
+      <div className="cm-hand">
+        <b>Enter a host by hand</b>
+        <div className="cm-fields">
+          <input className="cm-input" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name" onChange={(e) => setTyped(e.target.value)} />
+          <input className="cm-input port" aria-label="Port" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value)} />
         </div>
-        <div className="rm-hand-fields">
-          <input className="rm-input grow" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name"
-            onChange={(e) => setTyped(e.target.value)} />
-          <input className="rm-input port" aria-label="Port" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value)} />
-          <span className="rm-keys">Uses your SSH keys and agent</span>
-        </div>
+        <span className="cm-keys">Uses your SSH keys</span>
       </div>
     </div>,
-    "Next: Assieme installs its small service there and checks for Claude Code and Codex.",
+    "Next: Assieme installs its background service there and checks for Claude Code and Codex.",
     <>
-      <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn-primary" disabled={!chosen || busy} onClick={() => test(chosen)}>{busy ? "Testing…" : "Test connection"}</button>
+      <TextAction onClick={onClose}>Cancel</TextAction>
+      <Key kind="primary" disabled={!chosen} onClick={() => test(chosen)}>Test connection</Key>
     </>,
   );
 }

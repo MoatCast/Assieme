@@ -29,6 +29,9 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true }:
       // A sheet, panel or menu open over the question owns the keyboard.
       const over = e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]');
       if (over && !over.contains(own.current)) return;
+      // A modal open elsewhere owns the digits even while focus sits on the page behind it.
+      const modal = [...document.querySelectorAll('[aria-modal="true"]')].some((m) => !m.contains(own.current));
+      if (modal) return;
       const i = Number(e.key) - 1;
       if (Number.isInteger(i) && i >= 0 && i < Math.min(answers.length, 9)) {
         e.preventDefault();

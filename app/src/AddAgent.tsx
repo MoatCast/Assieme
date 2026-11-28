@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import AgentMenu, { ContainerLine } from "./AgentMenu";
 import Details, { splitDetail } from "./Details";
-import { addAgent, fieldOf, teamPresets, type AgentKind, type ModelOptions } from "./bridge";
+import { addAgentWith, fieldOf, isNotAvailableYet, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
+  type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
+import { effortLabel } from "./ModelMenu";
+import ToolPicker from "./ToolPicker";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand } from "./band";
+import { Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
+import "./Sheets.css";
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
+const LEVELS: { id: Level; title: string }[] = [{ id: "safe", title: "Safe" }, { id: "read-only", title: "Read-only" }, { id: "trusted", title: "Trusted" }];
 // Kinds whose sign-in is a file a container can read; Claude Code and Cursor keep theirs in the Mac's Keychain.
 const SHAREABLE: AgentKind[] = ["codex", "gemini", "opencode"];
 
@@ -20,7 +26,10 @@ export function nextName(kind: string, taken: string[]) {
   return `${kind}-${n}`;
 }
 
-/** One more agent for a running team, with the row New team uses. */
+const Caret = () => <span className="caret" aria-hidden="true">▾</span>;
+const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
+
+/** One more agent for a running team, Paper "Add agent": a side panel with one row per choice. */
 export default function AddAgent({ team, roles, clis, onClose }: {
   team: string;
   roles: string[];
@@ -38,26 +47,46 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const [installing, setInstalling] = useState<AgentKind | null>(null);
   const setup = useSetupStatus(installing !== null);
   const [models, setModels] = useState<ModelOptions | null>(null);
+  const [kinds, setKinds] = useState<Record<string, KindInfo>>({});
+  const [table, setTable] = useState<PermissionTable | null>(null);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const [level, setLevel] = useState<Level | null>(null);
+  const [items, setItems] = useState<ToolItem[]>([]);
+  const [tools, setTools] = useState<ToolChoice>({ tools_off: [], tools_new: true });
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
   const [parent, setParent] = useState(roles[0] ?? "");
+  const [task, setTask] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const adding = useRef(false); // a second click before React re-renders must not add a second agent
 
   useEffect(() => {
-    void teamPresets().then((p) => setModels(p.models)).catch(() => {}); // Default still works without the lists
+    void teamPresets().then((p) => { setModels(p.models); setKinds(p.kinds ?? {}); setTable(p.permissions ?? null); })
+      .catch(() => {}); // Default still works without the lists
   }, []);
+  // Its tools: what this kind has installed, with the ones the role should avoid turned off as the New team row does.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    let live = true;
+    setItems([]);
+    void Promise.all([toolsFind(agent, null), toolsSuggest(kind, agent, null)]).then(([found, suggested]) => {
+      if (!live) return;
+      setItems(found.items);
+      setSuggested(suggested);
+      setTools({ tools_off: suggested, tools_new: true });
+    }).catch(() => {}); // without the list the agent keeps all its tools
+    return () => { live = false; };
+  }, [agent, kind]);
 
   const cli = models?.[agent];
   const efforts = cli?.models.find((m) => m.id === model)?.efforts ?? cli?.efforts ?? [];
+  const checkout = kinds[kind]?.checkout ?? (kind === "builder" || kind === "tester" ? "branch" : "read-only");
+  const levelNow: Level = level ?? (checkout === "read-only" ? "read-only" : "safe");
+  const levels = table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS;
   const pick = (k: Kind) => {
     setKind(k);
+    setLevel(null);
     if (!named) setName(nextName(k, roles));
   };
   const switchCli = (a: AgentKind) => {
@@ -66,119 +95,129 @@ export default function AddAgent({ team, roles, clis, onClose }: {
     setModel(""); // each CLI has its own models and efforts
     setEffort("");
   };
+  const modelLabel = cli?.models.find((m) => m.id === model)?.label;
+  const codingAgent = [kindName(agent), modelLabel, effort && effortLabel(effort)].filter(Boolean).join(", ");
   const add = async () => {
     if (adding.current) return;
     adding.current = true;
     setPending(true);
     setError("");
     try {
-      await addAgent(team, { name: name.trim(), agent, kind, parent: parent || null, model: model || null, effort: effort || null,
-        container: inContainer, share_signin: inContainer && shareSignin });
+      await addAgentWith(team, { name: name.trim(), agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
+        container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
       onClose();
     } catch (e) {
-      setError(fieldOf(e).message);
+      setError(isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message);
     } finally {
       adding.current = false;
       setPending(false);
     }
   };
+  const copy = kinds[kind]?.job ?? (kind === "builder" ? "Writes the change in its own copy." : "");
+  const cliName = kindName(agent).replace(" CLI", "");
 
   return (
     <>
-      <div className="dim" onClick={onClose} />
-      <div className="sheet add-agent" role="dialog" aria-label="Add agent" style={{ gap: 20 }}>
-        <div className="sheet-head">
-          <div>
-            <h2>Add agent</h2>
-            <p>Joins {team} on its own branch.</p>
-          </div>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-        <label className="field">
-          <span>Name</span>
-          <input className="mono" value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
-        </label>
-        <div className="field">
-          <div className="label">What it does</div>
-          <div className="pills">
-            {KINDS.map(([id, label]) => (
-              <button key={id} type="button" className={kind === id ? "on" : ""} aria-pressed={kind === id} onClick={() => pick(id)}>{label}</button>
-            ))}
-          </div>
-        </div>
-        <div className="two-fields">
-          <div className="field">
-            <div className="label">Agent</div>
-            <AgentMenu look="field" value={agent} installed={clis ?? {}} onChange={(c) => c.agent && switchCli(c.agent)}
-              onInstall={setInstalling} />
-          </div>
-          <label className="field">
-            <span>Reports to</span>
-            <span className="select"><select className="mono" value={parent} onChange={(e) => setParent(e.target.value)}>
-              <option value="">Nobody</option>
-              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-            </select><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.4" strokeLinecap="round" /></svg></span>
+      <SidePanel title="Add agent" subtitle={<>Joins <code>{team}</code> in its own copy.</>} onClose={onClose}
+        footer={<>
+          <TextAction onClick={onClose}>Cancel</TextAction>
+          <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : "Add agent"}</Key>
+        </>}>
+        <div className="sp-body sp-rows">
+          <label className="sp-row">
+            <span className="sp-label">Name</span>
+            <input className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
           </label>
-        </div>
-        <div className="two-fields">
-          <label className="field">
-            <span>Model</span>
-            <span className="select"><select value={model} onChange={(e) => { setModel(e.target.value); setEffort(""); }}>
-              <option value="">Default</option>
-              {cli?.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.4" strokeLinecap="round" /></svg></span>
-          </label>
-          <label className="field">
-            <span>Thinking</span>
-            <span className="select"><select value={effort} disabled={!efforts.length} onChange={(e) => setEffort(e.target.value)}>
-              <option value="">Default</option>
-              {efforts.map((e) => <option key={e} value={e}>{e}</option>)}
-            </select><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.4" strokeLinecap="round" /></svg></span>
-          </label>
-        </div>
-        <div className="field where">
-          <div className="label">Where it works</div>
-          <div className="where-choices" role="radiogroup" aria-label="Where it works">
-            <button type="button" role="radio" aria-checked={!inContainer} onClick={() => setInContainer(false)}>
-              <span className="radio" />
-              <span><b>Its own copy</b><small>A branch in a folder next to yours</small></span>
-            </button>
-            <button type="button" role="radio" aria-checked={inContainer} onClick={() => setInContainer(true)}>
-              <span className="radio" />
-              <span><b>A container</b><small>Sees only its copy of {team}. Uses Docker.</small></span>
-            </button>
+          <div className="sp-row">
+            <span className="sp-label">Role</span>
+            <div className="sp-grow">
+              <MenuButton className="sp-pick" ariaLabel={`Role: ${kind}`} label={<><span className="name">{KINDS.find(([id]) => id === kind)![1]}</span><Caret /></>}>
+                {KINDS.map(([id, label]) => <MenuItem key={id} checked={id === kind} onSelect={() => pick(id)}>{label}</MenuItem>)}
+              </MenuButton>
+              {copy && <p className="sp-soft">{copy}</p>}
+            </div>
           </div>
-          {inContainer && (
-            <div className="where-more">
-              <ContainerLine agent={agent} onReady={setContainerReady} />
-              {SHAREABLE.includes(agent) && (
-                <label className="share">
-                  <input type="checkbox" checked={shareSignin} onChange={(e) => setShareSignin(e.target.checked)} />
-                  <span>Let it use my {kindName(agent).replace(" CLI", "")} sign-in
-                    <small>{shareSignin ? `On: it can read your ${kindName(agent).replace(" CLI", "")} sign-in file, read-only, and no other file of yours.`
-                      : "Off: it asks you to sign in once, in its terminal."}</small>
-                  </span>
-                </label>
+          <div className="sp-row">
+            <span className="sp-label">Coding agent</span>
+            <AgentMenu look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
+              {cli && (
+                <>
+                  <MenuDivider />
+                  <MenuHeading>Model</MenuHeading>
+                  <MenuItem checked={!model} onSelect={() => { setModel(""); setEffort(""); }}>Default</MenuItem>
+                  {cli.models.map((m) => <MenuItem key={m.id} checked={m.id === model} onSelect={() => { setModel(m.id); setEffort(""); }}>{m.label}</MenuItem>)}
+                  {efforts.length > 0 && (
+                    <>
+                      <MenuHeading>Thinking</MenuHeading>
+                      <MenuItem checked={!effort} onSelect={() => setEffort("")}>Default</MenuItem>
+                      {efforts.map((e) => <MenuItem key={e} checked={e === effort} onSelect={() => setEffort(e)}>{effortLabel(e)}</MenuItem>)}
+                    </>
+                  )}
+                </>
+              )}
+            </AgentMenu>
+          </div>
+          <div className="sp-row">
+            <span className="sp-label">Permissions</span>
+            <div className="sp-wrap">
+              <MenuButton className="sp-pick" ariaLabel="Permissions" label={<><span className="name">{levels.find((l) => l.id === levelNow)?.title}</span><Caret /></>}>
+                {levels.map((l) => <MenuItem key={l.id} checked={l.id === levelNow} onSelect={() => setLevel(l.id)}>{l.title}</MenuItem>)}
+              </MenuButton>
+            </div>
+          </div>
+          <div className="sp-row">
+            <span className="sp-label">Tools</span>
+            <div className="sp-wrap">
+              <button type="button" className="sp-pick" disabled={!items.length} aria-label="Tools" onClick={() => setPicking(true)}>
+                <span className="name">{items.length ? `${enabled(items, tools)} ${enabled(items, tools) === 1 ? "tool" : "tools"}` : "All tools"}</span><Caret />
+              </button>
+            </div>
+          </div>
+          <div className="sp-row">
+            <span className="sp-label">Reports to</span>
+            <MenuButton className="sp-pick mono" ariaLabel="Reports to" label={<><span className="name">{parent || "Nobody"}</span><Caret /></>}>
+              <MenuItem checked={!parent} onSelect={() => setParent("")}>Nobody</MenuItem>
+              {roles.map((r) => <MenuItem key={r} mono checked={r === parent} onSelect={() => setParent(r)}>{r}</MenuItem>)}
+            </MenuButton>
+          </div>
+          <div className="sp-row top">
+            <span className="sp-label">First task</span>
+            <div className="sp-grow">
+              <input className="sp-input" aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={(e) => setTask(e.target.value)} />
+              {parent && <span className="sp-small">Or <code>{parent}</code> hands one out.</span>}
+            </div>
+          </div>
+          <div className="sp-row top">
+            <span className="sp-label">Runs in</span>
+            <div className="sp-grow">
+              <div className="sp-switch">
+                <div className="sp-grow" style={{ gap: 2 }}>
+                  <span className="sp-text">Run in a container</span>
+                  <p className="sp-soft">Off: it works on its own copy of the project, in a folder next to yours. On: it sees only that copy.</p>
+                </div>
+                <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />
+              </div>
+              {inContainer && <ContainerLine key={agent} agent={agent} action="Add agent" onReady={setContainerReady} />}
+              {inContainer && SHAREABLE.includes(agent) && (
+                <div className="sp-switch">
+                  <div className="sp-grow" style={{ gap: 2 }}>
+                    <span className="sp-text">Let it use my {cliName} sign-in</span>
+                    <p className="sp-soft">{shareSignin ? `On: it can read your ${cliName} sign-in file, read-only, and no other file of yours.` : "Off: it asks you to sign in once, in its terminal."}</p>
+                  </div>
+                  <Toggle label={`Let it use my ${cliName} sign-in`} checked={shareSignin} onChange={setShareSignin} />
+                </div>
               )}
             </div>
-          )}
-        </div>
-        <div className="sheet-foot">
-          {error && <p className="error">{splitDetail(error).message} <Details text={splitDetail(error).detail} /></p>}
-          <p>It starts with the standard {kind} brief and your team practices. {inContainer
-            ? `It can read, edit and run files in its copy of ${team}, and no file outside it.`
-            : `It can read, edit and run files in ${team}.`}</p>
-          <div className="sheet-actions">
-            <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn-primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : "Add agent"}</button>
           </div>
+          {error && <p className="sp-error" role="alert">{splitDetail(error).message} <Details text={splitDetail(error).detail} /></p>}
+          <p className="sp-note-line">It starts with the standard {kind} instructions and the team rules.</p>
         </div>
-      </div>
+      </SidePanel>
+      {picking && (
+        <ToolPicker items={items} value={tools} suggested={suggested} roleName={name} roleKind={kind} kindName={kindName(agent)}
+          onDone={(v) => { setTools(v); setPicking(false); }} onClose={() => setPicking(false)} />
+      )}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
     </>
   );

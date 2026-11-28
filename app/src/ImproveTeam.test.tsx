@@ -32,8 +32,8 @@ async function show(onDraft = vi.fn()) {
 test("one team started outside Assieme opens straight away, with what is in place", async () => {
   await show();
   expect(b.teamImprove).toHaveBeenCalledWith("shop");
-  screen.getByText("shop · started outside Assieme");
-  screen.getByText(/2 things would help/);
+  screen.getByText("Started outside Assieme.");
+  screen.getByText(/2 improvements are available/);
   screen.getByText("Already in place: safe permissions.");
 });
 
@@ -42,7 +42,7 @@ test("Apply gives the rules, then Undo takes them back through Activity", async 
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await flush();
   expect(b.teamImproveApply).toHaveBeenCalledWith("shop", ["practices"]);
-  screen.getByText("Applied");
+  screen.getByText("✓ Applied");
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(b.activityUndo).toHaveBeenCalledWith("e-practices");
@@ -53,11 +53,11 @@ test("the main button applies every Apply and opens the first Review; a restart 
   const onDraft = vi.fn();
   b.herdrImport.mockResolvedValue({ id: "d1", roles: [] });
   await show(onDraft);
-  fireEvent.click(screen.getByRole("button", { name: "Apply 1 and review 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply the improvement and review 1" }));
   await flush();
   expect(b.teamImproveApply).toHaveBeenCalledWith("shop", ["practices"]);
   screen.getByText(/needs a restart/);
-  fireEvent.click(screen.getByRole("button", { name: "Open in New team" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
   await flush();
   expect(b.herdrImport).toHaveBeenCalledWith("running:shop");
   expect(onDraft).toHaveBeenCalledWith({ id: "d1", roles: [] });
@@ -70,7 +70,7 @@ test("opening a reviewer's fix in New team starts that reviewer read-only", asyn
   b.herdrImport.mockResolvedValue({ id: "d1", roles: [{ name: "rev", checkout: "branch" }, { name: "b", checkout: "branch" }] });
   await show(onDraft);
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open in New team" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
   await flush();
   expect(onDraft.mock.calls[0][0].roles).toEqual([{ name: "rev", checkout: "read-only" }, { name: "b", checkout: "branch" }]);
 });
@@ -78,10 +78,10 @@ test("opening a reviewer's fix in New team starts that reviewer read-only", asyn
 test("after one row is applied by hand, the footer applies the rest", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [], findings: [finding("a", "apply"), finding("b", "apply")] });
   await show();
-  screen.getByRole("button", { name: "Apply 2" });
+  screen.getByRole("button", { name: "Apply 2 improvements" });
   fireEvent.click(screen.getAllByRole("button", { name: "Apply" })[0]);
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Apply the rest (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply the other improvement" }));
   await flush();
   expect(b.teamImproveApply).toHaveBeenLastCalledWith("shop", ["b"]);
 });
@@ -113,6 +113,6 @@ test("several teams: choose one first", async () => {
 test("nothing to improve", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: ["team practices"], findings: [] });
   await show();
-  screen.getByRole("dialog", { name: "Nothing to improve" });
+  screen.getByRole("dialog", { name: "No improvements to suggest" });
   screen.getByText("Already in place: team practices.");
 });

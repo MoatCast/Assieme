@@ -35,3 +35,13 @@ test("a kind with no percent and no limit reached gets no bar, never 0% used", (
 });
 
 test("hhmm is local time", () => expect(hhmm(AT_15)).toBe("15:00"));
+
+test("a Tokens bar shows today's tokens against the daily limit", () => {
+  render(<PlanBars limits={{}} tokens={{ used: 4_200_000, limit: 10_000_000 }} />);
+  expect(screen.getByText("4.2M of 10M today")).toBeTruthy();
+});
+
+test("no daily limit, no Tokens bar", () => {
+  const { container } = render(<PlanBars limits={{}} tokens={{ used: 4_200_000, limit: null }} />);
+  expect(container.innerHTML).toBe("");
+});

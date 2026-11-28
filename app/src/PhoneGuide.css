@@ -1,24 +1,20 @@
-/* Step 18a: Paper "v2 — Assistants and phone: phone guide" (light) and its "Dark —" frame. */
-.modal.phone-guide { width: 720px; gap: 14px; }
-.phone-session { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border: 1px solid var(--quiet-line); border-radius: var(--quiet-radius-card); }
-.phone-session-head { display: flex; align-items: center; gap: 10px; }
-.phone-session-head b { flex: 1; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--quiet-ink); }
-.phone-session-head .mono { font-family: var(--quiet-font-mono); font-size: 12px; line-height: 16px; color: var(--quiet-mute); }
-.phone-session .tick { width: 20px; height: 20px; flex-shrink: 0; border-radius: 10px; border: 1.5px solid var(--quiet-line-strong); box-sizing: border-box; }
-.phone-session .tick.on { position: relative; border: none; background: var(--quiet-working); }
-.phone-session .tick.on::after { content: ""; position: absolute; inset: 0; background: var(--color-key-text); /* the tick, cut from the mask */
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.2l2.6 2.6L14 7.4' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.2l2.6 2.6L14 7.4' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat; }
-.phone-session ol { margin: 0 0 0 30px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; list-style: none; counter-reset: step;
-  background: var(--quiet-fog); border-radius: var(--quiet-radius-inner); }
-.phone-session li { display: flex; gap: 10px; counter-increment: step; font-size: 12px; line-height: 16px; color: var(--quiet-slate); }
-.phone-session li::before { content: counter(step); width: 18px; flex-shrink: 0; font-weight: 600; color: var(--quiet-ink); }
-.phone-awake { display: flex; gap: 10px; align-items: flex-start; padding: 16px 18px; background: var(--quiet-tip-tint); border: 1px solid var(--quiet-tip-line);
-  border-radius: var(--quiet-radius-card); color: var(--quiet-tip-text); }
-.phone-awake svg { flex-shrink: 0; margin-top: 1px; color: var(--quiet-waste-text); }
-.phone-awake div { display: flex; flex-direction: column; gap: 2px; }
-.phone-awake b { font-size: 14px; line-height: 18px; font-weight: 600; }
-.phone-awake p { margin: 0; font-size: 13px; line-height: 18px; }
-.phone-awake p.small { margin-top: 8px; font-size: 12px; line-height: 16px; }
-.modal.phone-guide .phone-foot { justify-content: space-between; padding-top: 14px; border-top: 1px solid var(--quiet-line); }
-.phone-foot span { font-size: 12px; line-height: 16px; color: var(--quiet-mute); }
+/* Paper "Assistants and phone: phone guide": a centred sheet with each session's steps and the awake warning. */
+.modal.phone-guide { width: 640px; gap: var(--spacing-4); padding: var(--spacing-7); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); }
+.phone-guide .modal-head h2 { font-size: var(--text-lg); font-weight: 500; line-height: var(--leading-lg); }
+.phone-guide .modal-head p.big { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-soft); }
+.phone-session { display: flex; flex-direction: column; gap: var(--spacing-3); padding-top: var(--spacing-3_5); border-top: 1px solid var(--color-border); }
+.phone-session-head { display: flex; align-items: center; gap: var(--spacing-2_5); }
+.phone-session-head b { flex: 1; font-size: var(--text-md); line-height: var(--leading-body); font-weight: 600; color: var(--color-text); }
+.phone-session-head .note { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
+.phone-session .tick { width: 14px; flex-shrink: 0; font-size: var(--text-sm); color: var(--color-working); }
+.phone-session ol { margin: 0 0 0 var(--spacing-6); padding: 0; display: flex; flex-direction: column; gap: var(--spacing-2); list-style: none; counter-reset: step; }
+.phone-session li { display: flex; gap: var(--spacing-2_5); counter-increment: step; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text); }
+.phone-session li::before { content: counter(step); width: 14px; flex-shrink: 0; color: var(--color-text-mute); }
+.phone-session code { font-family: var(--font-code); }
+.phone-awake { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding: var(--spacing-3) var(--spacing-4); background: var(--color-note-tint); border: 1px solid var(--color-note-border); border-radius: var(--radius-card); color: var(--color-note-text); }
+.phone-awake b { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 600; }
+.phone-awake p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.phone-awake-row { display: flex; align-items: center; gap: var(--spacing-3); margin-top: var(--spacing-1); padding-top: var(--spacing-2_5); border-top: 1px solid var(--color-note-border); font-size: var(--text-sm); }
+.phone-awake-row span { flex: 1; }
+.phone-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); }
+.phone-foot span { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-soft); }
