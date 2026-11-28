@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  boardAdd, boardAddWithNote, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
+  isNotAvailableYet, boardAdd, boardAddWithNote, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
   type BoardCard, type BoardData, type BoardStatus, type Pane,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
@@ -20,7 +20,8 @@ const MERGED_GLOW_S = 120;
 /** The brain keeps a card's undo for 30 s, so the toast that offers it stays that long (Foundation's Toast closes after 5 s). */
 export const UNDO_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const NOT_YET = "This action isn’t available yet. Update Assieme to use it.";
+const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : e instanceof Error ? e.message : String(e));
 
 /** "40 s", "12 min", "3 hours": how long, as Paper writes it. */
 function since(s: number): string {
@@ -256,11 +257,19 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
 }) {
   const [data, setData] = useState<BoardData | null>(null);
   const [offline, setOffline] = useState(false);
-  const [toast, setToast] = useState<{ text: ReactNode; card?: string } | null>(null);
+  const [toast, setToast] = useState<{ text: ReactNode; card?: string; n: number } | null>(null);
+  const shown = useRef(0); // each toast has its own key, so a second change restarts the wait
   const [giving, setGiving] = useState<BoardCard | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
   const refresh = useRef<() => void>(() => {});
   const pv = usePreviews(pollMs, onReview);
+
+  // Another team: nothing open, no toast, so an Undo can never reach a card of the old team.
+  useEffect(() => {
+    setToast(null);
+    setGiving(null);
+    setEditing(null);
+  }, [team]);
 
   useEffect(() => {
     if (!team) return;
@@ -310,9 +319,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const run = async (card: BoardCard, change: () => Promise<unknown>, done: (told: boolean) => ReactNode) => {
     try {
       const got = await change();
-      setToast({ text: done(!!(got as { told?: boolean } | null)?.told), card: card.id });
+      setToast({ text: done(!!(got as { told?: boolean } | null)?.told), card: card.id, n: ++shown.current });
     } catch (e) {
-      setToast({ text: words(e) });
+      setToast({ text: words(e), n: ++shown.current });
     }
     refresh.current();
   };
@@ -321,9 +330,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     if (!id) return;
     try {
       await boardUndo(team, id);
-      setToast({ text: "Undone." });
+      setToast({ text: "Undone.", n: ++shown.current });
     } catch (e) {
-      setToast({ text: words(e) });
+      setToast({ text: words(e), n: ++shown.current });
     }
     refresh.current();
   };
@@ -377,7 +386,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
             void run(card, () => boardEdit(team, card.id, change), () => "Saved.");
           }} />
       )}
-      {toast && <Toast key={String(toast.card) + String(toast.text)} duration={UNDO_MS} onUndo={toast.card ? () => void undo() : undefined} onClose={() => setToast(null)}>{toast.text}</Toast>}
+      {toast && <Toast key={toast.n} duration={UNDO_MS} onUndo={toast.card ? () => void undo() : undefined} onClose={() => setToast(null)}>{toast.text}</Toast>}
       {pv.sheet}
     </div>
   );

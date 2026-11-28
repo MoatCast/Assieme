@@ -9,7 +9,7 @@ const b = vi.hoisted(() => ({
   reviewSetAsideAndMerge: vi.fn(), reviewConflicts: vi.fn(), reviewCompare: vi.fn(), reviewUnsaved: vi.fn(),
   previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), 
 }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 
 import Review, { Notice } from "./Review";
 
@@ -188,7 +188,7 @@ test("shows git's text under Details", async () => {
   b.reviewAsk.mockRejectedValue("builder-1 has stopped and couldn't start again: Assieme couldn't make builder-1's copy.\n\nDetails:\ngit worktree add\nfatal: no");
   await open();
   await menu("Ask for changes");
-  fireEvent.change(screen.getByLabelText("What should builder-1 change?"), { target: { value: "cap at 6s" } });
+  fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Send to builder-1");
   screen.getByText(/couldn't make builder-1's copy\.$/);
   await click("Details");
@@ -219,7 +219,7 @@ test("Ask for changes sends the words and needs some", async () => {
   await open();
   await menu("Ask for changes");
   expect(screen.getByRole("button", { name: "Send to builder-1" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("What should builder-1 change?"), { target: { value: "cap at 6s" } });
+  fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Send to builder-1");
   expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-1", "cap at 6s");
   expect(screen.getByText("Sent to builder-1.")).toBeInTheDocument();
@@ -395,7 +395,7 @@ test("each check that needs a follow-up links to it", async () => {
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
   await click("Back to the changes");
   await click("Ask builder-1 to fix it");
-  expect(screen.getByRole("dialog", { name: "What builder-1 change?" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "What should builder-1 change?" })).toBeInTheDocument();
 });
 
 test("a project folder with unsaved changes offers to set them aside, then merges", async () => {
@@ -407,7 +407,7 @@ test("a project folder with unsaved changes offers to set them aside, then merge
   expect(onMerged).not.toHaveBeenCalled();
   await click("Set them aside and merge");
   expect(b.reviewSetAsideAndMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", false);
-  expect(onMerged).toHaveBeenCalledWith(expect.objectContaining({ undo: "u2" }));
+  expect(onMerged).toHaveBeenCalledWith(expect.objectContaining({ undo: "u2", stash: "stash@{0}" })); // the window says where the edits went
 });
 
 test("a failed set-aside shows the brain's words and keeps the screen", async () => {
@@ -427,4 +427,25 @@ test("merge anyway after a failing test run forces the merge", async () => {
   expect(screen.getByRole("button", { name: "Not yet" })).toHaveClass("ui-key-primary"); // the safe key is the filled one
   await click("Merge anyway");
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+});
+
+test("after Merge anyway, setting the unsaved changes aside keeps the merge forced", async () => {
+  const unsaved = "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  b.reviewMerge.mockRejectedValue(unsaved);
+  b.reviewSetAsideAndMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u3", stash: "stash@{0}" });
+  await open();
+  await click("Merge into main");
+  await click("Merge anyway");
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+  await click("Set them aside and merge");
+  expect(b.reviewSetAsideAndMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+});
+
+test("an older service says so plainly, not \"no method\"", async () => {
+  b.reviewConflicts.mockRejectedValue(new Error("no method review.conflicts"));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
+  await open();
+  await click("Show conflicts ›");
+  expect(screen.getByText("This action isn’t available yet. Update Assieme to use it.")).toBeInTheDocument();
 });

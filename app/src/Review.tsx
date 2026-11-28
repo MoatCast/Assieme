@@ -5,7 +5,7 @@ import {
 } from "react-diff-view";
 import "react-diff-view/style/index.css";
 import {
-  openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
+  isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
   reviewSetAsideAndMerge, reviewUnsaved,
   type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewView,
 } from "./bridge";
@@ -18,7 +18,8 @@ const Refused = ({ text }: { text: string }) => {
   const { message, detail } = splitDetail(text);
   return <div className="refused">{message} <Details text={detail} /></div>;
 };
-const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const NOT_YET = "This action isn’t available yet. Update Assieme to use it.";
+const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : e instanceof Error ? e.message : String(e));
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The dark notice from Paper "v2 — Board: after merge". It goes by itself after `ms`. */
@@ -215,6 +216,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [view, setView] = useState<ReviewView | null>(null);
   const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
+  const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
   const pv = usePreviews(pollMs);
 
   useEffect(() => {
@@ -279,8 +281,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const blocked = check("conflicts")?.state === "bad" || !!check("uncommitted") || data.ahead === 0;
   const tests = check("tests")?.state;
   const working = data.agent.working;
-  const merge = () => act(async () => onMerged(await reviewMerge(team, role, data.tip, dialog === "merge")));
-  const setAside = () => act(async () => onMerged(await reviewSetAsideAndMerge(team, role, data.tip, dialog === "merge")));
+  const merge = () => {
+    forced.current = dialog === "merge";
+    return act(async () => onMerged(await reviewMerge(team, role, data.tip, forced.current)));
+  };
+  const setAside = () => act(async () => onMerged(await reviewSetAsideAndMerge(team, role, data.tip, forced.current)));
   const open = data.notes.length; // reviewer comments not yet sent or ignored
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
     await reviewNote(team, role, id, action);
@@ -394,7 +399,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       </div>
 
       {dialog === "ask" && (
-        <Sheet title={<>What <code>{role}</code> change?</>} onClose={() => !busy && setDialog(null)}
+        <Sheet title={<>What should <code>{role}</code> change?</>} onClose={() => !busy && setDialog(null)}
           actions={<>
             <TextAction disabled={busy} onClick={() => setDialog(null)}>Cancel</TextAction>
             <Key kind="primary" disabled={busy || !request.trim()} onClick={() => act(async () => {
@@ -404,7 +409,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               refresh.current();
             })}>Send to {role}</Key>
           </>}>
-          <textarea className="review-ask" aria-label={`What should ${role} change?`} autoFocus rows={4} value={request}
+          <textarea className="review-ask" aria-label="Your request" autoFocus rows={4} value={request}
             onChange={(e) => setRequest(e.target.value)} />
         </Sheet>
       )}

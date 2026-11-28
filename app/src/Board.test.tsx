@@ -4,7 +4,7 @@ import type { BoardCard, BoardData } from "./bridge";
 
 const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
   boardEdit: vi.fn(), boardAddWithNote: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import Board, { NewTask } from "./Board";
@@ -273,4 +273,32 @@ test("New task sits in the Board's own header", async () => {
   const head = screen.getByRole("heading", { name: "Retry with backoff" }).parentElement!.parentElement!;
   fireEvent.click(within(head).getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
+});
+
+test("a second change restarts the toast, and a team switch clears it", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: false });
+  const { rerender, term, review, task, neu } = await open(BOARD([card("1", { status: "doing" })]));
+  const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  more();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Review" }));
+  await flush();
+  const first = screen.getByRole("status");
+  more();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "To do" }));
+  await flush();
+  expect(screen.getByRole("status")).not.toBe(first); // a new toast, so its wait starts again
+  expect(screen.getByRole("status").textContent).toContain("Moved to To do.");
+  b.boardGet.mockResolvedValue({ ...BOARD([]), team: "other" });
+  rerender(<Board team="other" pollMs={100000} onNewTeam={neu} onNewTask={task} onOpenTerminal={term} onReview={review} />);
+  await flush();
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("an older service says so plainly on a card", async () => {
+  b.boardMoveTell.mockRejectedValue(new Error("no method board.move"));
+  await open(BOARD([card("1")]));
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Review" }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toBe("This action isn’t available yet. Update Assieme to use it.");
 });
