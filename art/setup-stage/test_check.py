@@ -88,6 +88,26 @@ def test_clean_output_in_palette():
     assert {p[:3] for p in out.getdata() if p[3]} <= set(PAL)
 
 
+def test_breathe_lowers_upper_body_by_one_pixel():
+    import handmade
+    im = Image.new("RGBA", (56, 56))
+    im.putpixel((20, 10), PAL[0] + (255,))   # head
+    im.putpixel((20, 50), PAL[1] + (255,))   # foot
+    out = handmade.breathe(im)
+    assert out.size == (56, 56)
+    assert out.getpixel((20, 11))[:3] == PAL[0] and out.getpixel((20, 10))[3] == 0
+    assert out.getpixel((20, 50))[:3] == PAL[1]
+
+
+def test_turn_away_ends_on_the_mirror():
+    import handmade
+    from PIL import ImageOps
+    im = Image.new("RGBA", (56, 56))
+    im.putpixel((5, 30), PAL[0] + (255,))
+    frames = handmade.turn_away(im)
+    assert len(frames) == 2 and list(frames[1].getdata()) == list(ImageOps.mirror(im).getdata())
+
+
 def test_order():
     assert clean.order([0, 1, 2], reverse=True) == [2, 1, 0]
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
