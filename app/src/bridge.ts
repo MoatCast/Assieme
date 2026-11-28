@@ -263,7 +263,7 @@ export type TeamView = { team: string; panes: Pane[]; strip: { role: string; tex
 
 export const teamView = (team: string) => brain<TeamView>("team.view", { team });
 export const paneAct = (a: { team: string; role: string; fix: string; button: string }) =>
-  brain<{ ok: boolean; detail: string }>("pane.act", a);
+  brain<{ ok: boolean; detail: string; held?: HeldAnswer }>("pane.act", a);
 
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"] };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
@@ -329,6 +329,7 @@ export type ActivityRow = {
   problem: string | null;
   /** The words a nudge sent (the panel's "Show the message Assieme sent"). */
   sent?: string | null;
+  kind?: ActivityKind;
 };
 export type TeamMap = {
   team: string;
@@ -373,6 +374,8 @@ export type Budget = {
   allowed: number | null;
   used: number;
   at_limit: "pause" | "tell";
+  /** Tell the person when the team reaches this share of its limit; null: off. */
+  warn_at?: number | null;
   agents: { role: string; used: number; limit: number | null }[];
 };
 /** `limits` maps "*" (the whole team) or an agent's name to tokens a day; leave one out for no limit. */
@@ -394,7 +397,7 @@ export type AgentDetail = {
   empty_wakes: number;
 };
 export type Settings = {
-  fixes: Record<"nudge" | "compact" | "tell" | "quiet", "ask" | "auto">;
+  fixes: Record<"nudge" | "compact" | "tell" | "quiet", FixMode>;
   fixes_notice: boolean;
   practices: Record<string, boolean>;
   notify: { needs_you: boolean; stalls: boolean; finished: boolean };
@@ -403,9 +406,11 @@ export type Settings = {
   first_run_done: boolean;
   /** What the fixes act on: minutes of quiet (5–120), and memory full as a share (0.5–0.95). */
   thresholds?: { quiet_minutes: number; memory_full: number };
+  keep_awake?: boolean;
+  defaults?: TeamDefaults;
 };
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null };
-export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number };
+export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 export type FoundAgent = { name: string; cwd: string; group: string };
 
 export const teamMap = (team: string) => brain<TeamMap>("team.map", { team });
@@ -608,3 +613,123 @@ export const scheduleStop = (id: string) => brain<Schedule[]>("schedule.stop", {
 /** Try again now starts the team, which creates its worktrees first. */
 export const scheduleRunNow = (id: string) =>
   invoke<Schedule[]>("brain_call", { method: "schedule.run_now", params: { id }, timeoutS: 120 });
+
+// ---- Wave 1 contract (UI rebuild, 28 Nov 2026). Each action below rejects with NotAvailableYet until the background
+// service serves it; screens show `notAvailableText` in its place. Replaced one by one as B1-B4 land.
+
+/** The one error an action the service doesn't serve yet gives. */
+export class NotAvailableYet extends Error {
+  constructor(readonly action: string) {
+    super("This action isn't available yet. Update Assieme to use it.");
+    this.name = "NotAvailableYet";
+  }
+}
+const notYet = <T>(action: string): Promise<T> => Promise.reject(new NotAvailableYet(action));
+/** Also true for an older service that answers "no method" for a new action. */
+export const isNotAvailableYet = (e: unknown): boolean =>
+  e instanceof NotAvailableYet || /^(no method |Not ported yet: )/.test(e instanceof Error ? e.message : String(e));
+
+/** Ok/detail, as most changes answer. */
+export type Done = { ok: boolean; detail: string };
+
+// B1 Agents
+/** Stop one agent: its copy and changes stay, ready to review; its question closes. */
+export const agentStop = (_team: string, _role: string) => notYet<Done>("agentStop");
+/** Stop Assieme's fix on this agent; the agent is left as it is. */
+export const fixStop = (_team: string, _role: string) => notYet<Done>("fixStop");
+/** An answer sent from the panel is held 5 s before it reaches the agent; `until` is epoch ms. */
+export type HeldAnswer = { id: string; role: string; text: string; at: string; until: number };
+/** pane.act on an answer button also returns `held`; Undo calls this before `until`. */
+export const answerUndo = (_id: string) => notYet<Done>("answerUndo");
+/** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
+export const agentHint = (_team: string, _role: string, _text: string) => notYet<Done & { at: string }>("agentHint");
+/** Sign in for an agent that failed to start; it starts by itself once signed in. Poll `signinOutcome(address)`. */
+export const agentSignin = (_team: string, _role: string) => notYet<{ address: string }>("agentSignin");
+/** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
+export const agentBringIn = (_found: string) => notYet<{ team: string; role: string }>("agentBringIn");
+/** What the agent works on (its board card and part) and, once finished, its own summary. */
+export type AgentWork = { task: string | null; part: string | null; summary: string | null; finished_at: string | null };
+export const agentWork = (_team: string, _role: string) => notYet<AgentWork>("agentWork");
+
+// B2 Teams and messages
+/** Start a stopped team again with its saved agents; `task` replaces its task when given. */
+export const teamStartAgain = (_team: string, _task?: string) => notYet<{ team: string }>("teamStartAgain");
+export type RecentTeam = { name: string; project: string; task: string; stopped_at: string; minutes: number; tasks_done: number };
+export const recentTeams = () => notYet<{ teams: RecentTeam[] }>("recentTeams");
+/** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
+export type MachineTeams = {
+  machine: string | null; label: string; reachable: boolean;
+  teams: { name: string; running: boolean; agents: number; need: number }[];
+};
+export const teamsByMachine = () => notYet<{ machines: MachineTeams[] }>("teamsByMachine");
+/** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
+export type TeamListingMore = { need?: number; host?: string | null; roles?: string[] };
+/** Deliver the messages held for a busy agent now instead of on its next pause. */
+export const heldSendNow = (_team: string, _role: string) => notYet<{ sent: number }>("heldSendNow");
+/** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
+export type Span = { from: string; to: string | null; state: "busy" | "waiting" };
+export const teamTimeline = (_team: string) => notYet<{ roles: { role: string; spans: Span[] }[] }>("teamTimeline");
+/** The team's task text, for the overview's task line. */
+export const teamTask = (_team: string) => notYet<{ task: string }>("teamTask");
+/** Activity rows gain `kind`; "finished" rows carry the agent's summary in `reason`. */
+export type ActivityKind = "fix" | "answer" | "finished";
+
+// B3 Board, Review, Limits
+/** Give it to…: null takes the card back to nobody. */
+export const boardAssign = (_team: string, _id: string, _role: string | null) => notYet<BoardCard>("boardAssign");
+export const boardEdit = (_team: string, _id: string, _change: { title?: string; note?: string }) => notYet<BoardCard>("boardEdit");
+/** New task with notes. */
+export const boardAddWithNote = (_team: string, _title: string, _role: string | null, _note: string) =>
+  notYet<{ card: BoardCard; told: boolean }>("boardAddWithNote");
+/** Undo the card's last remove or move (the toast's Undo). */
+export const boardUndo = (_team: string, _id: string) => notYet<BoardCard>("boardUndo");
+/** Move, and when moved to Done by the person, tell its agent; `told` says whether it was told. */
+export const boardMoveTell = (_team: string, _id: string, _status: BoardStatus) => notYet<BoardCard & { told: boolean }>("boardMoveTell");
+/** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside. */
+export const reviewSetAsideAndMerge = (_team: string, _role: string, _tip: string) =>
+  notYet<MergeResult & { stash: string }>("reviewSetAsideAndMerge");
+/** The three views a check links to: a unified diff and the files it touches. */
+export type ReviewView = { title: string; files: string[]; diff: string };
+export const reviewConflicts = (_team: string, _role: string) => notYet<ReviewView>("reviewConflicts");
+export const reviewCompare = (_team: string, _role: string, _other: string) => notYet<ReviewView>("reviewCompare");
+export const reviewUnsaved = (_team: string, _role: string) => notYet<ReviewView>("reviewUnsaved");
+/** "Tell me at 80 %": null turns the warning off. */
+export const budgetWarnAt = (_team: string, _percent: number | null) => notYet<TeamMap>("budgetWarnAt");
+/** "Allow 1M more" for today only: `scope` is "*" (the team) or an agent. */
+export const budgetAllowMore = (_team: string, _scope: string, _tokens: number) => notYet<TeamMap>("budgetAllowMore");
+
+// B4 Setup and Settings
+/** A sign-in terminal's outcome, from the tool's own status command. */
+export type SigninOutcome = {
+  state: "waiting" | "signed_in" | "cancelled" | "timed_out" | "no_plan" | "failed";
+  email: string | null; detail: string;
+};
+export const signinOutcome = (_agent: AgentKind, _address: string) => notYet<SigninOutcome>("signinOutcome");
+/** The background service while it sets up or after it failed: steps, its last log lines. */
+export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string };
+export const serviceDetails = () => notYet<ServiceDetails>("serviceDetails");
+/** Text for Copy diagnostics: versions, service state and recent log, no file contents. */
+export const diagnostics = () => notYet<string>("diagnostics");
+/** Change a draft team in the person's own words (5c); may ask up to two questions back. */
+export type DraftEdit = { roles: RoleDraft[]; why: string; questions: string[] };
+export const draftEdit = (_form: TeamForm, _words: string) => notYet<DraftEdit>("draftEdit");
+/** "From this project's Board": open cards left by earlier teams in this project. */
+export const projectBoard = (_project: string) => notYet<{ cards: { id: string; title: string; team: string }[] }>("projectBoard");
+/** Keep the Mac awake while a team runs. */
+export const keepAwake = (_on: boolean) => notYet<Settings>("keepAwake");
+/** Ready check: Apple's developer tools, coding agents, projects. */
+export type ReadyRow = { id: "tools" | "agents" | "projects"; state: "ok" | "bad" | "warn"; text: string; detail: string;
+  /** agents: the kind to Sign in to, when one is installed but not signed in. */
+  signin?: AgentKind | null };
+export const readyCheck = () => notYet<{ rows: ReadyRow[] }>("readyCheck");
+/** Settings › Teams: what a new team starts with. */
+export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean };
+export const setTeamDefaults = (_d: TeamDefaults) => notYet<Settings>("setTeamDefaults");
+/** Fix modes gain Off (settings.set "fixes.<kind>" to "off"). */
+export type FixMode = "ask" | "auto" | "off";
+/** The app runs due schedules while it is open; a run missed while the Mac slept starts once. Called on open, wake
+ *  and every minute. */
+export const scheduleTick = () => notYet<{ started: string[] }>("scheduleTick");
+/** Add agent with its first task and tools in one call. */
+export const addAgentWith = (_team: string, _role: Partial<RoleDraft> & { kind: string }, _task: string | null, _tools: ToolChoice | null) =>
+  notYet<{ team: string }>("addAgentWith");

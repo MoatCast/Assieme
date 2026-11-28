@@ -116,3 +116,18 @@ test("the new brain calls use the brain's method names", async () => {
     expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params });
   }
 });
+
+test("an action the service doesn't serve yet rejects with NotAvailableYet and calls nothing", async () => {
+  invoke.mockResolvedValue({});
+  const err = await bridge.agentStop("t", "r").catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(bridge.NotAvailableYet);
+  expect((err as bridge.NotAvailableYet).action).toBe("agentStop");
+  expect(bridge.isNotAvailableYet(err)).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("isNotAvailableYet also knows an older service's answer, and nothing else", () => {
+  expect(bridge.isNotAvailableYet(new Error("no method 'fix.stop'"))).toBe(true);
+  expect(bridge.isNotAvailableYet("Not ported yet: fix.stop.")).toBe(true);
+  expect(bridge.isNotAvailableYet(new Error("Couldn't reach the agent."))).toBe(false);
+});
