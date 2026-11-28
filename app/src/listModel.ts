@@ -11,12 +11,15 @@ export type Row = {
   spinner: boolean;          // Assieme checking
   review: number | null;     // commits to review
   spoken: string;            // aria-label, e.g. "planner, needs you, asking: flag or main?, 12 minutes"
+  pose: string;              // the musician's state: "asking" raises a hand, "working" plays, anything else rests
   waited: number;            // seconds the person has kept it waiting (needs you), for ordering and the first selection
 };
 export type Group = { name: string; summary: string; fixing: number; open: boolean; rows: Row[] };
 export type ListModel = {
   verdict: string; counts: string;
   assieme: string | null;    // "Assieme fixed 2 problems today ›"
+  note: string;              // under it: "1 checking, checked at 14:31"
+  starting: boolean;         // every agent still starting: the heading reads "Starting your team"
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
   stale: boolean;
 };
@@ -41,19 +44,16 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const minutes = (s: number | null) => (s === null ? "" : s < 60 ? "now" : `${Math.round(s / 60)} min`);
 
-/** Minutes since a "HH:MM" today. */
-function since(hhmm: string, now: Date) {
-  const [h, m] = hhmm.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
-  const at = new Date(now);
-  at.setHours(h, m, 0, 0);
-  return Math.max(0, Math.round((now.getTime() - at.getTime()) / 60000));
-}
-
 /** "Ran 3 h 12 min" */
 export function ran(min: number) {
   const h = Math.floor(min / 60);
   return h ? `Ran ${h} h ${min % 60} min` : `Ran ${min} min`;
+}
+
+/** What Assieme asked the agent, in its words: "Asked builder-3 to try another way" → "try another way". */
+function askedTo(fix: ActivityRow, role: string) {
+  const m = new RegExp(`^asked ${role.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (.+)$`, "i").exec(fix.title.trim());
+  return m ? m[1].replace(/\.$/, "") : "checking its fix";
 }
 
 /** The question in a few words: its first sentence, cut at 40 characters. */
@@ -65,7 +65,7 @@ function short(q: string) {
 /** `review`: commits waiting for the person's review; that work stays under Done (decision D2). */
 function needsLine(p: Pane, review: boolean): string | null {
   if (p.fix?.budget) return "Paused at the daily limit";
-  if (p.paused_by_fix || p.fix?.pause) return "Paused: still stuck after a fix";
+  if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return p.fix?.text || p.detail || "Seems stuck";
   if (p.state === "waiting" && !review) return "Has work waiting"; // the brain counts it as needs you
@@ -93,7 +93,8 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   for (const r of map.done) if (r.agent && r.outcome === "checking" && !checking.has(r.agent)) checking.set(r.agent, r);
   const review = new Map(waiting.filter((w) => w.team === map.team).map((w) => [w.role, w.ahead]));
   const row = (role: string, dot: Row["dot"], line: string, tone: Tone, section: string, extra: Partial<Row> = {}): Row => {
-    const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", spinner: false, review: null, spoken: "", waited: 0, ...extra };
+    const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", spinner: false, review: null, spoken: "", waited: 0,
+      pose: dot === "needs" ? "asking" : dot === "working" || dot === "assieme" ? "working" : "idle", ...extra };
     const wait = section === "needs you" && r.right && r.right !== "now" ? `, ${r.right.replace("min", "minutes")}` : "";
     r.spoken = `${role}, ${section}, ${lowerFirst(line)}${wait}`;
     return r;
@@ -110,7 +111,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         const live = map.panes.some((p) => p.role === r.role && p.state !== "exited");
         if (live) continue; // a start that failed part-way: the agents that came up stay where they are
         startingRoles.add(r.role);
-        needs.push(row(r.role, "needs", `Couldn't start: ${s.error || r.detail || "it didn't come up"}`, "needs", "needs you"));
+        needs.push(row(r.role, "needs", `Didn’t start: ${lowerFirst(s.error || r.detail || "it didn’t come up")}`, "needs", "needs you"));
       }
     }
   }
@@ -118,9 +119,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     if (p.state === "exited" || startingRoles.has(p.role)) continue;
     const fix = checking.get(p.role);
     if (p.state === "stuck" && fix && !p.paused_by_fix) {
-      const m = since(fix.at, now);
-      working.push(row(p.role, "assieme", "Assieme is checking its fix", "assieme", "working",
-        { spinner: true, right: m === null ? "" : `${m} min` }));
+      working.push(row(p.role, "assieme", `Assieme: ${askedTo(fix, p.role)}`, "assieme", "working", { spinner: true }));
       continue;
     }
     const need = needsLine(p, review.has(p.role));
@@ -133,37 +132,47 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       continue;
     }
     const fixedAt = fixedRecently[p.role];
-    const fixed = fixedAt ? { line: `✓ Fixed by Assieme · ${fixedAt}`, tone: "fixed" as Tone } : null;
+    const fixed = fixedAt ? { line: `✓ Fixed by Assieme at ${fixedAt}`, tone: "fixed" as Tone } : null;
     if (p.state === "working") {
       working.push(row(p.role, "working", fixed?.line ?? (p.detail || "Working"), fixed?.tone ?? "mute", "working"));
     } else {
       const n = review.get(p.role) ?? null;
-      const line = fixed?.line ?? (n ? plural(n, "commit") + " to review" : p.detail || "Finished");
+      const line = fixed?.line ?? (n ? plural(n, "change") + " to review ›" : p.detail || "Finished");
       done.push(row(p.role, "done", line, fixed?.tone ?? (n ? "ink" : "mute"), "done", { review: n || null }));
     }
   }
   for (const s of here) for (const r of s.roles)
-    if (!s.done && !s.error && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working"));
+    if (!s.done && !s.error && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
   needs.sort((a, b) => b.waited - a.waited);
 
   const toReview = done.filter((r) => r.review).length;
-  const spinners = working.filter((r) => r.spinner).length;
-  const fixing = map.fixes_today?.checking ?? spinners;
+  const fixing = map.fixes_today?.checking ?? working.filter((r) => r.spinner).length;
   const fixedToday = map.fixes_today?.fixed ?? 0;
+  const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === today(now)).length;
   const limited = working.filter((r) => r.tone === "limit").length;
+  const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;
-  const verdict = map.stopped ? "The team has stopped" : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
+  const verdict = map.stopped ? "The team has stopped" : startingNow ? "Starting your team"
+    : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
   const counts = map.stopped
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
        map.run && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")
-    : [working.length - limited && `${working.length - limited} working`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`,
-       fixing && `${fixing} ${fixing === 1 ? "fix" : "fixes"} being checked`].filter(Boolean).join(" · ");
+    : startingNow ? ""
+    : [working.length - limited && `${working.length - limited} working`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
+      .filter(Boolean).join(" · ");
+  const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const watched = map.panes.filter((p) => p.state !== "exited").length;
   const assieme = map.stopped ? null
+    : startingNow ? `Assieme is starting ${plural(working.length, "agent")}`
+    : map.found && !map.run_by_assieme ? `Watching ${plural(watched, "agent")} ›`
     : fixedToday ? `Assieme fixed ${plural(fixedToday, "problem")} today ›`
-    : fixing ? `Assieme is fixing ${plural(fixing, "problem")} ›`
-    : "Assieme is watching your team ›";
+    : `Assieme is watching, checked at ${at} ›`;
+  const note = map.stopped || startingNow || !fixedToday ? ""
+    : fixing ? `${fixing} checking, checked at ${at}`
+    : failed ? `${failed} didn’t work, checked at ${at}`
+    : `checked ${at}`;
 
-  return { verdict, counts, assieme, needs, working: grouped(map, working, "working"), done: grouped(map, done, "done"), stale };
+  return { verdict, counts, assieme, note, starting: startingNow, needs, working: grouped(map, working, "working"), done: grouped(map, done, "done"), stale };
 }
 
 /** With groups, rows nest by group; a group's summary leads with Assieme's work, and one it is fixing opens. */

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail, Pane } from "./bridge";
 import { Q, fixRow, pane, waitingFor } from "./windowFixtures";
 
-const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), openLink: vi.fn(), activityUndo: vi.fn() }));
+const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), agentStop: vi.fn(),
+  agentHint: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), agentSignin: vi.fn(), signinOutcome: vi.fn(), agentBringIn: vi.fn(), heldSendNow: vi.fn(),
+  openLink: vi.fn(), activityUndo: vi.fn() }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
@@ -34,6 +36,7 @@ const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {
 beforeEach(() => {
   vi.resetAllMocks();
   b.agentDetail.mockResolvedValue(DETAIL());
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: "14:20" });
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.agentRestart.mockResolvedValue({ ok: true, detail: "" });
   b.agentRemove.mockResolvedValue({ ok: true, detail: "" });
@@ -41,107 +44,172 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-test("the header names the agent, its kind and its job", async () => {
+test("the header names the agent, its kind and its job; its board card replaces the job", async () => {
   await show(pane("builder-3"));
   expect(screen.getByRole("heading", { name: "builder-3" })).toBeTruthy();
-  expect(screen.getByText("Claude Code · writes the backoff test")).toBeTruthy();
+  expect(screen.getByText("Claude Code: writes the backoff test")).toBeTruthy();
+  cleanup();
+  b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: null, summary: null, finished_at: null });
+  await show(pane("builder-3"));
+  expect(screen.getByText("Claude Code: Retry with backoff")).toBeTruthy();
 });
 
-test("a question: who waits, the question, outlined answers and a ghost reply", async () => {
+test("a question: who waits, the question, numbered answers and a reply link", async () => {
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Asking you · 12 min · holding up builder-1 and reviewer")).toBeTruthy();
+  expect(within(card).getByText("Asking you for 12 min, holding up builder-1 and reviewer")).toBeTruthy();
   expect(within(card).getByText("“Ship the retry change behind a flag, or straight to main?”")).toBeTruthy();
-  expect(within(card).getByRole("button", { name: "Behind a flag" }).className).toBe("btn-outline");
-  expect(within(card).getByRole("button", { name: "To main" }).className).toBe("btn-outline");
-  expect(within(card).getByRole("button", { name: "✎ Write a reply" }).className).toBe("btn-ghost");
-  expect(card.querySelector(".btn-primary")).toBeNull(); // none reads as Assieme's recommendation
+  const [one, two] = [within(card).getByRole("button", { name: "Behind a flag" }), within(card).getByRole("button", { name: "To main" })];
+  expect(one.className).toContain("primary");
+  expect(two.className).toContain("secondary");
+  expect(one.textContent).toBe("1Behind a flag");
+  expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {
   await show(pane("planner", { state: "asking", fix: Q("Go?") }));
-  fireEvent.click(screen.getByRole("button", { name: "✎ Write a reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Write a reply" }));
   expect(document.activeElement?.hasAttribute("data-terminal")).toBe(true);
 });
 
 test("after an answer the card says what was sent, until the agent moves on", async () => {
   const { rerender, props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "q-Go?", button: "b1" });
-  expect(screen.getByText(/^Sent ‘Behind a flag’ to planner at \d\d:\d\d$/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toMatch(/^✓ Sent to planner at \d\d:\d\d: “Behind a flag”$/);
   expect(screen.queryByTestId("card")).toBeNull();
   rerender(<AgentPanel {...props} pane={pane("planner", { state: "working" })} />);
-  expect(screen.queryByText(/^Sent/)).toBeNull();
+  expect(screen.queryByText(/Sent to planner/)).toBeNull();
 });
 
+test("a digit answers the question, once", async () => {
+  await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  await act(async () => { fireEvent.keyDown(window, { key: "2" }); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "q-Go?", button: "b2" });
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
+});
+
+test("Undo after an answer calls answerUndo while the answer is held, and is gone once it is not", async () => {
+  const held = { id: "h1", role: "planner", text: "Behind a flag", at: "14:30", until: Date.now() + 60_000 };
+  b.paneAct.mockResolvedValue({ ok: true, detail: "", held });
+  b.answerUndo.mockResolvedValue({ ok: true, detail: "" });
+  const { props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  expect(screen.getByRole("status").textContent).toContain("✓ Sent to planner at 14:30: “Behind a flag”");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+  expect(b.answerUndo).toHaveBeenCalledWith("h1");
+  expect(props.onChanged).toHaveBeenCalled();
+  expect(screen.queryByText(/Sent to planner/)).toBeNull();
+  cleanup();
+  b.paneAct.mockResolvedValue({ ok: true, detail: "", held: { ...held, until: Date.now() - 1 } });
+  await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+const PAUSE = { id: "fixpause:shop/builder-3", text: "No progress for 10 min after Assieme asked it to try another way.",
+  detail: "Before the fix: test_retry_backoff still fails. 38K tokens used on it.", buttons: [
+    { id: "hint", label: "Give it a hint", kind: "reply" as const }, { id: "resume", label: "Resume as is", kind: "action" as const }],
+  pause: { at: "14:32", of: "f1" } };
+
 test("paused after a fix: the measured failure, Give it a hint and Resume as is", async () => {
-  const fix = { id: "fixpause:shop/builder-3", text: "No progress for 10 min after Assieme asked it to try another way.",
-    detail: "Before the fix: test_retry_backoff still fails. 38K tokens used on it.", buttons: [
-      { id: "hint", label: "Give it a hint", kind: "reply" as const }, { id: "resume", label: "Resume as is", kind: "action" as const }],
-    pause: { at: "14:32", of: "f1" } };
-  await show(pane("builder-3", { state: "idle", fix, paused_by_fix: true }));
+  await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Paused by Assieme at 14:32 · Still stuck")).toBeTruthy();
-  expect(within(card).getByText("No progress for 10 min after Assieme asked it to try another way.")).toBeTruthy();
-  expect(within(card).getByText(/^Before the fix: test_retry_backoff still fails\. 38K tokens used on it\. Assieme paused it so it stops using tokens; its work is kept\./)).toBeTruthy();
-  expect(within(card).getByRole("button", { name: "✎ Give it a hint" }).className).toBe("btn-primary");
-  expect(within(card).getByRole("button", { name: "Resume as is" }).className).toBe("btn-outline");
-  fireEvent.click(within(card).getByRole("button", { name: "✎ Give it a hint" }));
-  expect(document.activeElement?.hasAttribute("data-terminal")).toBe(true);
+  expect(within(card).getByText("Paused by Assieme at 14:32, still stuck")).toBeTruthy();
+  expect(within(card).getByText(PAUSE.text)).toBeTruthy();
+  expect(within(card).getByText(PAUSE.detail)).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Give it a hint" }).className).toContain("primary");
+  expect(within(card).getByRole("button", { name: "Resume as is" }).className).toContain("secondary");
+  expect(within(card).queryByRole("button", { name: "Write a reply" })).toBeNull();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Resume as is" })); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "fixpause:shop/builder-3", button: "resume" });
+});
+
+test("Give it a hint opens a field, sends the hint with agentHint and says it resumed", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:36" });
+  const { props } = await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Give it a hint" }));
+  const field = screen.getByLabelText("A hint for builder-3");
+  expect((screen.getByRole("button", { name: "Send and resume" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "Run the failing test alone first" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send and resume" })); });
+  expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run the failing test alone first");
+  expect(props.onChanged).toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toBe("✓ Sent your hint at 14:36. builder-3 is working again");
 });
 
 test("a failed start: the reason, then Try again and Remove agent", async () => {
-  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
+  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing." } });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Couldn't start")).toBeTruthy();
-  expect(within(card).getByText("Codex isn't signed in on this Mac.")).toBeTruthy();
-  expect(within(card).getByText("Sign in from builder-4's terminal below, then try again. The rest of the team keeps working.")).toBeTruthy();
+  expect(within(card).getByText("Didn’t start")).toBeTruthy();
+  expect(within(card).getByText("The folder is missing.")).toBeTruthy();
+  expect(within(card).getByText("The rest of the team keeps working.")).toBeTruthy();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Try again" })); });
   expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-4");
   fireEvent.click(within(card).getByRole("button", { name: "Remove agent" }));
   expect(b.agentRemove).not.toHaveBeenCalled(); // it asks first
-  expect(within(card).getByText("Remove builder-4 from the team? Its branch and files stay.")).toBeTruthy();
-  fireEvent.click(within(card).getByRole("button", { name: "Keep it" }));
+  expect(screen.getByRole("dialog", { name: "Remove builder-4 from the team?" }).textContent).toContain("Its copy and changes stay.");
+  fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
   fireEvent.click(within(card).getByRole("button", { name: "Remove agent" }));
-  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Remove" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove" })); });
   expect(b.agentRemove).toHaveBeenCalledWith("shop", "builder-4");
   expect(props.onChanged).toHaveBeenCalled();
 });
 
-test("while Assieme fixes it: a blue card with the steps and no primary button", async () => {
-  await show(pane("builder-3", { state: "stuck" }), { fixes: [fixRow("builder-3", "checking", "14:22", { sent: "Try another way: run one test at a time." })] });
+test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
+  await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
+  const card = screen.getByTestId("card");
+  expect(within(card).getByRole("button", { name: "Sign in to Codex" })).toBeTruthy();
+  expect(within(card).queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(card.textContent).toContain("Sign in, and builder-4 starts by itself. The rest of the team keeps working.");
+});
+
+test("while Assieme fixes it: a blue card with the steps, Stop the fix and no primary key", async () => {
+  b.fixStop.mockResolvedValue({ ok: true, detail: "" });
+  const { props } = await show(pane("builder-3", { state: "stuck" }),
+    { fixes: [fixRow("builder-3", "checking", "14:22", { sent: "Try another way: run one test at a time." })] });
   const card = screen.getByTestId("card");
   expect(card.className).toContain("assieme");
-  expect(within(card).getByText("Assieme is on it · since 14:22")).toBeTruthy();
-  expect(within(card).getByText("Stuck 9 min: the same test failed 4 times (38K tokens).")).toBeTruthy();
-  for (const s of ["Noticed 14:13", "Asked it to try another way 14:22", "◌ Checking until 14:32", "Fixed, or paused for you"])
-    expect(within(card).getByText(s)).toBeTruthy();
-  expect(card.querySelector(".btn-primary")).toBeNull();
+  expect(within(card).getByText("Assieme is on it. Started on its own at 14:22")).toBeTruthy();
+  expect(within(card).getByText("No progress for 9 min: the same test failed 4 times.")).toBeTruthy();
+  for (const t of ["✓ No progress since 14:13", "✓ Asked it to try another way 14:22", "Checking until 14:32", "Fixed or Still stuck"])
+    expect(card.textContent).toContain(t);
+  expect(card.querySelector(".ui-key-primary")).toBeNull();
   fireEvent.click(within(card).getByRole("button", { name: "Show the message Assieme sent ›" }));
   expect(within(card).getByText("Try another way: run one test at a time.")).toBeTruthy();
-  expect(within(card).getByRole("button", { name: "✎ Write a reply" })).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Write a reply" })).toBeTruthy();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Stop the fix" })); });
+  expect(b.fixStop).toHaveBeenCalledWith("shop", "builder-3");
+  expect(props.onChanged).toHaveBeenCalled();
 });
 
 test("finished with work to review: Review changes and the preview controls", async () => {
   preview.current = { state: "running", url: "http://localhost:5173" };
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "Added backoff and its test.", finished_at: "14:20" });
   const { props } = await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Finished 9 min ago · preview running at localhost:5173")).toBeTruthy();
-  expect(within(card).getByText("3 commits are ready to review.")).toBeTruthy();
+  expect(within(card).getByText("Finished at 14:20. Preview running at localhost:5173")).toBeTruthy();
+  expect(within(card).getByText("Added backoff and its test.")).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "Review changes" }));
   expect(props.onReview).toHaveBeenCalledWith("shop", "tester");
-  fireEvent.click(within(card).getByRole("button", { name: "■ Stop preview" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Stop preview" }));
   expect(pv.stop).toHaveBeenCalledWith("shop", "tester");
-  expect(within(card).getByRole("button", { name: "■ Stop preview" }).className).toBe("btn-ghost");
   fireEvent.click(within(card).getByRole("button", { name: "Open preview" }));
   expect(b.openLink).toHaveBeenCalledWith("http://localhost:5173");
 });
 
+test("finished without the agent's own words says how many changes are ready", async () => {
+  await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
+  expect(screen.getByText("3 changes are ready to review.")).toBeTruthy();
+});
+
 test("finished with no preview yet offers one", async () => {
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 1) });
-  expect(screen.getByText("Finished 9 min ago")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(screen.getByText("Finished at 14:20.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   expect(pv.start).toHaveBeenCalledWith("shop", "tester");
 });
 
@@ -156,16 +224,24 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   expect(within(assieme).getByText("✓ Fixed")).toBeTruthy();
 });
 
-test("memory and who wakes it sit under the history", async () => {
-  await show(pane("builder-3"));
-  expect(screen.getByText("40% full")).toBeTruthy();
-  expect(screen.getByText(/planner/)).toBeTruthy();
-});
-
-test("••• opens the agent's settings only", async () => {
+test("••• › Agent details opens the agent's settings only", async () => {
   await show(pane("builder-3"));
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Agent details" }));
   expect(screen.getByTestId("agent-settings").textContent).toBe("builder-3 settings");
+});
+
+test("Stop agent in the ••• menu says it stopped and offers Start again", async () => {
+  b.agentStop.mockResolvedValue({ ok: true, detail: "" });
+  await show(pane("builder-3"));
+  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  expect(b.agentStop).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
+  expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
+  expect(screen.getByRole("status").textContent).toContain("builder-3 stopped.");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-3");
 });
 
 test("Open full size hides the list", async () => {

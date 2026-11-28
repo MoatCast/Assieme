@@ -1,54 +1,60 @@
-// Team overview (Paper "Main window": team overview, all quiet with the notice, first team): what Assieme did first,
-// then a compact map of how the agents work together, the band, the daily limit and other teams' work to review.
+// Team overview (Paper "Main window": team overview, team starting, first team, all quiet with the one-time notice):
+// the task and the day's tokens, the stage as the team map, what Assieme did today, then "Today, agent by agent".
 import { useEffect, useState } from "react";
-import { getSettings, runFound, setSetting, type ReviewWaiting, type TeamMap } from "./bridge";
+import { getSettings, runFound, setSetting, teamTask, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits from "./DailyLimits";
-import FixRow, { AssiemeMark } from "./FixRow";
-import { and, today, tokens } from "./listModel";
-import Stage, { StageToggle, useStageShown } from "./Stage";
-import { AgentsMap, GroupsMap } from "./TeamMap";
+import FixRow from "./FixRow";
+import { today, tokens } from "./listModel";
+import { useMusicianMode } from "./musicianMode";
+import Stage, { useStageShown } from "./Stage";
+import TodayTimeline from "./TeamMap";
+import { AssiemeBadge, Key, TextAction } from "./ui";
 import "./TeamOverview.css";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const FIXES = ["nudge", "compact", "tell", "quiet"];
 
-function runningFor(min: number | null | undefined) {
-  if (min == null) return "";
-  if (min < 60) return `running for ${plural(Math.max(1, min), "minute")}`;
-  return `running for ${plural(Math.floor(min / 60), "hour")}`;
+/** "running since 11:20" after an hour, "started at 14:10" before; "starting" while every agent starts. */
+function since(map: TeamMap, starting: boolean, now = new Date()) {
+  if (starting) return "starting";
+  if (map.running_min == null) return "";
+  const at = hhmm(new Date(now.getTime() - map.running_min * 60_000));
+  return map.running_min >= 60 ? `running since ${at}` : `started at ${at}`;
 }
 
-/** A notice with Assieme's mark: the one-time "fixes run themselves", or a herdr team not handed over yet. */
-function AssiemeNotice({ children, action }: { children: React.ReactNode; action: React.ReactNode }) {
-  return (
-    <div className="overview-notice">
-      <AssiemeMark />
-      <span className="grow">{children}</span>
-      {action}
-    </div>
-  );
-}
-
-export default function TeamOverview({ team, map, waiting, onSelectAgent, onSeeAll, onReview, onRefresh, onOpenFixes }: {
+export default function TeamOverview({ team, map, waiting, starting = false, selected = null, onSelectAgent, onOpenGroup, onSeeAll, onReview,
+  onRefresh, onOpenFixes }: {
   team: string;
   map: TeamMap;
   waiting: ReviewWaiting[];
+  /** Every agent still starting (Paper "team starting"). */
+  starting?: boolean;
+  selected?: string | null;
   onSelectAgent: (role: string) => void;
+  onOpenGroup?: (group: string) => void;
   onSeeAll: () => void;
   onReview: (team: string, role: string) => void;
   onRefresh: () => void;
   onOpenFixes: () => void;
 }) {
   const [notice, setNotice] = useState(false);
-  const [fullMap, setFullMap] = useState(false);
   const [limits, setLimits] = useState(false);
-  const [group, setGroup] = useState<string | null>(null);
-  const stageShown = useStageShown();
+  const [task, setTask] = useState<string | null>(null);
+  const [fixesOn, setFixesOn] = useState(true);
+  const [stageShown, setStageShown] = useStageShown();
+  const mode = useMusicianMode();
 
   useEffect(() => {
     let stopped = false;
-    getSettings().then((s) => !stopped && setNotice(!!s?.fixes_notice), () => {});
+    getSettings().then((s) => {
+      if (stopped || !s) return;
+      setNotice(!!s.fixes_notice);
+      setFixesOn(Object.values(s.fixes ?? {}).some((m) => m !== "off"));
+    }, () => {});
+    teamTask(team).then((t) => !stopped && setTask(t.task || null), () => {}); // no brief: the task line leaves it out
     return () => { stopped = true; };
-  }, []);
+  }, [team]);
 
   const dismiss = async () => {
     setNotice(false);
@@ -61,42 +67,45 @@ export default function TeamOverview({ team, map, waiting, onSelectAgent, onSeeA
 
   const fixed = map.fixes_today?.fixed ?? 0;
   const checking = map.fixes_today?.checking ?? 0;
-  const live = map.panes.filter((p) => p.state !== "exited").length;
+  const live = map.panes.filter((p) => p.state !== "exited");
   const budget = map.budget ?? null;
   const cap = budget?.allowed ?? budget?.limit ?? null;
   const todays = map.done.filter((r) => r.by === "auto" && r.day === today());
+  const fixes = todays.filter((r) => FIXES.includes(r.action));
   const others = waiting.filter((w) => w.team !== team);
-  const checkingRoles = map.done.filter((r) => r.outcome === "checking" && r.agent).map((r) => r.agent!);
-  const opened = map.groups?.find((g) => g.name === group) ?? null;
-  const stage = stageShown && !map.unreachable && map.nodes.length > 0;
+  const otherTeams = [...new Set(others.map((w) => w.team))];
+  const watchOnly = map.found && !map.run_by_assieme;
+  const stage = mode !== "off" && !map.unreachable && map.nodes.length > 0;
+  const quietSoFar = !starting && !fixes.length;
+  const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
+    : quietSoFar ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
+  const heading = fixed || checking
+    ? `What Assieme did today: ${[fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ")}`
+    : "What Assieme did today";
 
   return (
     <div className="overview">
       {notice && (
-        <AssiemeNotice action={<button type="button" className="notice-ok" onClick={dismiss}>OK</button>}>
-          <b>Assieme now fixes problems on its own:</b> stuck agents, full memory, refused commands. If a fix doesn't work, it
-          pauses the agent and asks you. <button type="button" className="link-accent" onClick={onOpenFixes}>Settings › Fixes</button>
-        </AssiemeNotice>
+        <div className="overview-notice">
+          <AssiemeBadge />
+          <span className="grow"><b>Assieme now fixes problems on its own:</b> agents making no progress, full memory, refused commands. If a fix
+            doesn’t work, it pauses the agent and asks you. Each fix is listed below under What Assieme did today.</span>
+          <TextAction className="soft" onClick={onOpenFixes}>Change in Settings › Fixes</TextAction>
+          <Key size="sm" onClick={() => void dismiss()}>OK</Key>
+        </div>
       )}
-      {map.found && !map.run_by_assieme && (
-        <AssiemeNotice action={<button type="button" className="notice-ok" onClick={handOver}>Let Assieme run this team</button>}>
-          Assieme only watches this team. Let it run the team to fix problems on its own.
-        </AssiemeNotice>
+      {watchOnly && (
+        <div className="overview-notice">
+          <AssiemeBadge />
+          <span className="grow">Assieme only watches this team. Let it run the team to fix problems on its own.</span>
+          <Key size="sm" onClick={() => void handOver()}>Let Assieme run this team</Key>
+        </div>
       )}
       <div className="overview-head">
         <div className="overview-title">
           <h2>Team overview</h2>
-          <p>{[`${plural(live, "agent")} on ${team}`, runningFor(map.running_min)].filter(Boolean).join(" · ")}</p>
-          <div className="overview-numbers" data-testid="numbers">
-            {fixed ? <span><b>{fixed}</b> {fixed === 1 ? "problem" : "problems"} fixed today</span> : <span><b>0</b> problems so far</span>}
-            {checking ? <span><b>{checking}</b> being checked</span> : <span>No problem open</span>}
-            {map.spend && <span><b>{tokens(map.spend.tokens)}</b> tokens today</span>}
-          </div>
-          {Object.keys(map.shares ?? {}).length > 0 && (
-            <div className="overview-shares" data-testid="shares">
-              {Object.entries(map.shares!).map(([role, pct]) => <span key={role}>{`${role} · ${pct}% of today's work`}</span>)}
-            </div>
-          )}
+          <p>{task && <>Task: <b>{task}</b>. </>}{[plural(starting ? map.nodes.length : live.length, "agent"), since(map, starting)].filter(Boolean).join(", ")}</p>
+          {starting && !fixes.length && <p className="overview-quiet">No problems yet</p>}
           {budget && (
             <div className="overview-limit">
               {cap ? (
@@ -104,48 +113,57 @@ export default function TeamOverview({ team, map, waiting, onSelectAgent, onSeeA
                   <i className="limit-bar" role="img" aria-label={`${Math.min(100, Math.round((100 * budget.used) / cap))}% of today’s limit used`}>
                     <i className={budget.used >= cap ? "full" : ""} style={{ width: `${Math.min(100, (100 * budget.used) / cap)}%` }} />
                   </i>
-                  <span>Daily limit: {tokens(budget.used)} of {tokens(cap)} tokens</span>
-                  <button type="button" className="link-accent" onClick={() => setLimits(true)}>Change</button>
+                  <span>{tokens(budget.used)} of {tokens(cap)} tokens today</span>
                 </>
-              ) : <button type="button" className="link-accent" onClick={() => setLimits(true)}>Set a daily limit</button>}
+              ) : map.spend ? <span>{tokens(map.spend.tokens)} tokens today</span> : null}
+              <button type="button" className="overview-change" onClick={() => setLimits(true)}>Change…</button>
             </div>
           )}
         </div>
-        {stage && <div className="overview-stage"><Stage team={team} nodes={map.nodes} groups={map.groups ?? []} /></div>}
-        {!map.unreachable && <StageToggle />}
+        {stage && stageShown && <Key size="sm" className="stage-hide" onClick={() => setStageShown(false)}>Hide the stage</Key>}
       </div>
-      <div className="overview-did" data-testid="assieme-today">
+      {stage && stageShown && (
+        <Stage team={team} nodes={map.nodes} edges={map.edges} groups={map.groups} selected={selected}
+          checking={map.done.filter((r) => r.outcome === "checking" && r.agent).map((r) => r.agent!)} onSelect={onSelectAgent} onOpenGroup={onOpenGroup} />
+      )}
+      {stage && !stageShown && (
+        <div className="stage-shown-bar"><span>The stage is hidden</span><TextAction onClick={() => setStageShown(true)}>Show the stage</TextAction></div>
+      )}
+      <section className="overview-did" data-testid="assieme-today" aria-label="What Assieme did today">
         <div className="overview-did-head">
-          <span className="grow"><b>What Assieme did today</b> <span>· {fixed} fixed, {checking} being checked</span></span>
-          <button type="button" className="link-accent" onClick={onSeeAll}>See all in Activity ›</button>
+          <AssiemeBadge />
+          <span className="grow">{heading}</span>
+          {!watchOnly && <button type="button" className="overview-link" onClick={onOpenFixes}>Automatic fixes: {fixesOn ? "on" : "off"} ›</button>}
+          {fixes.length > 0 && <button type="button" className="overview-link strong" onClick={onSeeAll}>See all in Activity ›</button>}
         </div>
-        {todays.slice(0, 3).map((r, i) => <FixRow key={r.id ?? i} row={r} onChanged={onRefresh} />)}
-        {!todays.length && (
-          <p className="overview-empty">No problems so far. When an agent loops, repeats a refused command or runs low on memory, Assieme
-            fixes it on its own and lists the result here. If a fix doesn't work, it pauses the agent and asks you.</p>
+        {todays.filter((r) => !FIXES.includes(r.action)).slice(0, 3).map((r, i) => (
+          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{r.title}</span><span className="done">✓ Done</span></div>
+        ))}
+        {fixes.slice(0, 3).map((r, i) => <FixRow key={r.id ?? i} row={r} team={team} onChanged={onRefresh} />)}
+        {starting && (
+          <>
+            <div className="overview-step"><span className="fix-at" /><span className="grow">Watching your agents</span><span className="done">✓ Watching</span></div>
+            <p className="overview-explain">When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own and
+              lists what it did here. If a fix doesn’t work, Assieme pauses the agent and asks you.</p>
+          </>
         )}
-      </div>
-      <div className="overview-map-section">
-        <div className="overview-map-head">
-          <span className="grow">How they work together</span>
-          {opened && <button type="button" className="link-accent" onClick={() => setGroup(null)}>‹ All groups</button>}
-          <button type="button" className="link-accent" onClick={() => setFullMap(!fullMap)}>{fullMap ? "Show less ›" : "Open the full map ›"}</button>
-        </div>
-        <div className={fullMap ? "overview-map" : "overview-map compact"} data-testid="overview-map">
-          {map.groups && !opened ? (
-            <GroupsMap team={team} groups={map.groups} onOpen={setGroup} />
-          ) : (
-            <AgentsMap team={team} compact={!fullMap} checking={checkingRoles} edges={map.edges} waits={map.waits} onPick={onSelectAgent}
-              nodes={opened ? map.nodes.filter((n) => opened.roles.includes(n.role)) : map.nodes} />
-          )}
-        </div>
-        <span className="grow" />
+        {quietSoFar && !watchOnly && live.length > 0 && (
+          <div className="overview-watching">
+            <span className="watching-head"><AssiemeBadge /> Watching {plural(live.length, "agent")}</span>
+            <span className="watching-checks">
+              <span><b>✓</b> Every agent making progress</span>
+              <span><b>✓</b> No refused commands</span>
+              <span><b>✓</b> No agent’s memory is full</span>
+            </span>
+          </div>
+        )}
+      </section>
+      <div className="overview-lower">
+        <TodayTimeline team={team} map={map} lines={lines} />
         {others.length > 0 && (
           <div className="overview-others">
-            <span className="grow">
-              {`${others.length === 1 ? "1 change" : `${others.length} changes`} ready to review in ${and([...new Set(others.map((w) => w.team))])}`}
-            </span>
-            <button type="button" className="btn-outline small" onClick={() => onReview(others[0].team, others[0].role)}>Review changes</button>
+            <span className="grow">Ready to review in other teams: {otherTeams.map((t, i) => <span key={t}>{i ? ", " : ""}<code>{t}</code></span>)}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
+            <Key size="sm" onClick={() => onReview(others[0].team, others[0].role)}>Review ›</Key>
           </div>
         )}
       </div>

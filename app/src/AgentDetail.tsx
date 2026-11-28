@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { agentDetail, agentRestart, agentSetMusician, agentSetTools, agentTools, type AgentDetail as Detail, type AgentTools,
+import { agentDetail, agentRemove, agentRestart, agentStop, agentSetMusician, agentSetTools, agentTools, type AgentDetail as Detail, type AgentTools,
   type ToolChoice } from "./bridge";
 import { kindName } from "./kinds";
 import FixButtons from "./FixButtons";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
-import { AgentFace, forgetBand, useBand } from "./band";
+import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
+import { Key, MenuButton, MenuDivider, MenuItem, Sheet, SidePanel } from "./ui";
 import type { Instrument } from "./musicians.gen";
 
 const HEADS: Record<string, string> = { asking: "Asking you", stuck: "Seems stuck", waiting: "Has work waiting" };
@@ -198,28 +199,9 @@ export default function AgentDetail({ team, role, pollMs = 5000, only, onClose, 
     };
   }, [team, role, pollMs]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   return (
-    <>
-      <div className="dim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-label={`Agent ${role}`}>
-        <div className="sheet-head">
-          {d && <AgentFace team={team} role={role} state={d.state} size={3} noDot />}
-          <div className="sheet-who">
-            <h2 className="mono">{role}</h2>
-            {d && <p>{[kindName(d.cli), d.job].filter(Boolean).join(" · ")}</p>}
-          </div>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+    <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined} onClose={onClose}>
+      <div className="agent-details">
         {!only && d?.fix && (
           <div className="detail-fix">
             <div className="detail-fix-head"><span className="dot" />{(HEADS[d.state] ?? "Could use a hand") + forHow(d.since_s)}</div>
@@ -241,6 +223,69 @@ export default function AgentDetail({ team, role, pollMs = 5000, only, onClose, 
         )}
         {!only && d && <WakersSection d={d} />}
       </div>
+    </SidePanel>
+  );
+}
+
+/** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. */
+export function AgentMoreMenu({ team, role, full, question, onDetails, onFullSize, onChanged, onNote }: {
+  team: string;
+  role: string;
+  full: boolean;
+  /** Its question to the person, if any: the stop sheet says it closes. */
+  question?: string | null;
+  onDetails: () => void;
+  onFullSize: (full: boolean) => void;
+  onChanged: () => void;
+  /** What happened, for the panel to say: "planner stopped." */
+  onNote: (note: { text: string; startAgain?: boolean }) => void;
+}) {
+  const [asking, setAsking] = useState<"stop" | "remove" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fail = (e: unknown) => onNote({ text: e instanceof Error ? e.message : String(e) }); // NotAvailableYet carries its plain message
+  const run = async (call: () => Promise<{ ok: boolean; detail: string }>, done: string, startAgain = false) => {
+    setBusy(true);
+    try {
+      const r = await call();
+      onNote(r.ok ? { text: done, startAgain } : { text: r.detail });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+      setAsking(null);
+      onChanged();
+    }
+  };
+  return (
+    <>
+      <MenuButton className="panel-more" align="end" width={330} ariaLabel={`More for ${role}`} label="•••">
+        <MenuItem onSelect={onDetails}>Agent details</MenuItem>
+        <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>
+        <MenuDivider />
+        <MenuItem onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
+          <span className="more-item">Restart <code>{role}</code><small>Stops the current task, then resumes with its memory</small></span>
+        </MenuItem>
+        <MenuItem onSelect={() => setAsking("stop")}>
+          <span className="more-item">Stop <code>{role}</code>…<small>Its copy and changes stay, ready to review</small></span>
+        </MenuItem>
+        <MenuItem onSelect={() => setAsking("remove")}>
+          <span className="more-item">Remove <code>{role}</code> from the team…<small>Its copy and changes stay</small></span>
+        </MenuItem>
+      </MenuButton>
+      {asking === "stop" && (
+        <Sheet title={<>Stop <code>{role}</code>?</>} onClose={() => setAsking(null)}
+          actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), `${role} stopped.`, true)}>Stop <code>{role}</code></Key>
+            <Key kind="primary" onClick={() => setAsking(null)}>Keep it running</Key></>}>
+          <p>Its copy and changes stay, ready to review.{question ? " Its question to you closes." : ""} The other agents keep working.</p>
+        </Sheet>
+      )}
+      {asking === "remove" && (
+        <Sheet title={<>Remove <code>{role}</code> from the team?</>} onClose={() => setAsking(null)}
+          actions={<><Key disabled={busy} onClick={() => void run(() => agentRemove(team, role), `${role} was removed from the team.`)}>Remove</Key>
+            <Key kind="primary" onClick={() => setAsking(null)}>Keep it</Key></>}>
+          <p>Its copy and changes stay.</p>
+        </Sheet>
+      )}
     </>
   );
 }

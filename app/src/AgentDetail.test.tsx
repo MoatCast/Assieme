@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
 
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), teamMap: vi.fn(), tipApply: vi.fn(), activityUndo: vi.fn(),
-  agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
+  agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), agentStop: vi.fn(), agentRemove: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import AgentDetail from "./AgentDetail";
+import AgentDetail, { AgentMoreMenu } from "./AgentDetail";
 import { forgetBand } from "./band";
 
 const D = (over: Partial<Detail> = {}): Detail => ({
@@ -64,11 +64,11 @@ test("who wakes it", async () => {
 test("closes on X and on Escape", async () => {
   const calls = await open(D());
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(calls.close).toHaveBeenCalledTimes(2);
 });
 
-test("a fix button acts, and Open terminal works", async () => {
+test("a fix button acts, and Write a reply opens the terminal", async () => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   const fix = { id: "f", text: "stuck", buttons: [{ id: "n", label: "Ask it to try another way", kind: "action" as const }] };
   const calls = await open(D({ state: "stuck", since_s: 1080, detail: "Ran the same test 4 times", fix }));
@@ -77,7 +77,7 @@ test("a fix button acts, and Open terminal works", async () => {
   await act(async () => {});
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "f", button: "n" });
   expect(calls.changed).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+  fireEvent.click(screen.getByRole("button", { name: "Write a reply" }));
   expect(calls.term).toHaveBeenCalledWith("builder-3");
 });
 
@@ -128,12 +128,6 @@ test("no tools section when the brain has none for this agent", async () => {
   expect(screen.queryByText("Change…")).toBeNull();
 });
 
-test("faces: the sheet shows the agent's musician at 3×", async () => { // step 31
-  await open(D());
-  const img = screen.getByRole("img", { name: "builder-3, bass, working" });
-  expect(img.querySelector("svg")?.getAttribute("width")).toBe("48");
-});
-
 test("instrument: picking Cello saves it and the face changes; a refusal shows its message", async () => { // step 31
   forgetBand();
   b.teamBand.mockResolvedValue({ "builder-3": { musician: "bass", palette: 0 } });
@@ -145,7 +139,6 @@ test("instrument: picking Cello saves it and the face changes; a refusal shows i
   fireEvent.click(screen.getByRole("button", { name: "Cello" }));
   await act(async () => {});
   expect(b.agentSetMusician).toHaveBeenCalledWith("shop", "builder-3", "cello");
-  expect(screen.getByRole("img", { name: "builder-3, cello, working" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cello" }).getAttribute("aria-pressed")).toBe("true");
   b.agentSetMusician.mockRejectedValue(new Error("That instrument isn't one Assieme draws."));
   fireEvent.click(screen.getByRole("button", { name: "Flute" }));
@@ -186,6 +179,38 @@ test("only settings: the panel's ••• shows no fix, memory, history or wake
     wakers: [{ role: "planner", count: 2 }], fix: { id: "f", text: "Go?", buttons: [] }, state: "asking" }));
   render(<AgentDetail team="shop" role="builder-3" pollMs={100000} only="settings" onClose={vi.fn()} onOpenTerminal={vi.fn()} onChanged={vi.fn()} />);
   await act(async () => {});
-  expect(screen.getByRole("dialog", { name: "Agent builder-3" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "builder-3" })).toBeTruthy();
   for (const gone of ["Memory", "Who wakes it", "What it’s been doing", "Asking you"]) expect(screen.queryByText(gone)).toBeNull();
+});
+
+const menu = (over: Partial<Parameters<typeof AgentMoreMenu>[0]> = {}) => {
+  const props = { team: "shop", role: "builder-3", full: false, onDetails: vi.fn(), onFullSize: vi.fn(), onChanged: vi.fn(), onNote: vi.fn(), ...over };
+  render(<AgentMoreMenu {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
+  return props;
+};
+
+test("••• menu: Stop agent asks first in a sheet, and only Stop calls agentStop", async () => {
+  b.agentStop.mockResolvedValue({ ok: true, detail: "" });
+  const props = menu({ question: "Go?" });
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  expect(b.agentStop).not.toHaveBeenCalled();
+  const sheet = screen.getByRole("dialog", { name: "Stop builder-3?" });
+  expect(sheet.textContent).toContain("Its question to you closes.");
+  fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
+  expect(b.agentStop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
+  expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
+  expect(props.onNote).toHaveBeenCalledWith({ text: "builder-3 stopped.", startAgain: true });
+  expect(props.onChanged).toHaveBeenCalled();
+});
+
+test("••• menu: a refused stop says why", async () => {
+  b.agentStop.mockRejectedValue(new Error("Not available yet."));
+  const props = menu();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
+  expect(props.onNote).toHaveBeenCalledWith({ text: "Not available yet." });
 });

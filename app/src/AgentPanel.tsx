@@ -1,66 +1,170 @@
-// The panel for one agent (Paper "Main window": agent selected, Assieme fixing, paused, failed start, finished): its
-// card, its live terminal, what it did, what Assieme did, and its memory and who wakes it.
+// The panel for one agent (Paper "Main window": agent selected (A), Assieme fixing an agent, paused after a fix that
+// didn't work, finished agent with preview running, failed start, agent started outside Assieme, action results): its
+// card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
-import { agentDetail, agentRemove, agentRestart, openLink, type ActivityRow, type AgentDetail as Detail, type Pane,
-  type ReviewWaiting } from "./bridge";
-import AgentDetail, { MemorySection, Recent, WakersSection } from "./AgentDetail";
+import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
+import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
 import FixButtons from "./FixButtons";
-import FixRow, { AssiemeMark, didText } from "./FixRow";
+import FixRow, { didText } from "./FixRow";
 import { kindName } from "./kinds";
-import { tokens } from "./listModel";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
+import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const SAYS: Partial<Record<Pane["state"], string>> = { asking: "Asking you", stuck: "Seems stuck", waiting: "Has work waiting" };
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** "HH:MM" minus some minutes. */
 function before(at: string, minutes: number) {
   const [h, m] = at.split(":").map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return at;
-  const d = new Date(2000, 0, 1, h, m - minutes);
-  return hhmm(d);
+  return hhmm(new Date(2000, 0, 1, h, m - minutes));
 }
 
-/** "Stuck 9 min: the same test failed 4 times (38K tokens)." */
+/** "No progress for 9 min: the same test failed 4 times." */
 function problem(row: ActivityRow) {
   const m = row.measured;
-  if (!m) return `${row.title}.`;
-  const what = m.what ? (row.action === "nudge" && m.minutes != null ? lowerFirst(m.what) : capital(m.what)) : "";
-  const head = row.action === "nudge" && m.minutes != null ? `Stuck ${m.minutes} min${what ? ": " : ""}` : "";
-  return `${head}${what}${m.tokens ? ` (${tokens(m.tokens)} tokens)` : ""}.`;
+  if (!m) return `${row.problem ?? row.title}.`.replace(/\.\.$/, ".");
+  const what = m.what ? capital(m.what) : "";
+  if (row.action === "nudge" && m.minutes != null) return `No progress for ${m.minutes} min${what ? `: ${m.what.charAt(0).toLowerCase()}${m.what.slice(1)}` : ""}.`;
+  return `${what}.`;
 }
 
-function AssiemeCard({ row, onReply }: { row: ActivityRow; onReply: () => void }) {
+/** Paper "Assieme fixing an agent": what Assieme saw, what it did, how long it keeps checking. */
+function AssiemeCard({ team, role, row, onReply, onChanged }: { team: string; role: string; row: ActivityRow; onReply: () => void; onChanged: () => void }) {
   const [shown, setShown] = useState(false);
+  const [note, setNote] = useState("");
+  const [stopping, setStopping] = useState(false);
   const noticed = row.measured?.minutes != null ? before(row.at, row.measured.minutes) : null;
+  const stop = async () => {
+    setStopping(true);
+    try {
+      const r = await fixStop(team, role);
+      setNote(r.ok ? "" : r.detail);
+      onChanged();
+    } catch (e) {
+      setNote(message(e));
+    } finally {
+      setStopping(false);
+    }
+  };
   return (
     <div className="panel-card assieme" data-testid="card" data-card>
-      <div className="card-who assieme"><AssiemeMark /><span>Assieme is on it · since {row.at}</span></div>
+      <div className="card-who assieme"><AssiemeBadge /><span>Assieme is on it. Started on its own at {row.at}</span></div>
       <div className="card-big">{problem(row)}</div>
       <div className="card-steps">
-        {noticed && <><span className="step"><b className="tick">✓</b><span>Noticed {noticed}</span></span><i className="step-line" /></>}
-        <span className="step"><b className="tick">✓</b><span>{capital(didText(row))} {row.at}</span></span>
+        {noticed && <><span className="step"><b className="tick">✓</b> No progress since {noticed}</span><i className="step-line" /></>}
+        <span className="step"><b className="tick">✓</b> {capital(didText(row))} {row.at}</span>
         <i className="step-line" />
-        <span className="step-now">◌ Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
-        <i className="step-line soft" />
-        <span className="step-next">Fixed, or paused for you</span>
+        <span className="step-now"><Spinner label={null} /> Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
+        <i className="step-line" />
+        <span className="step-next">Fixed or Still stuck</span>
       </div>
       {shown && row.sent && <pre className="card-sent">{row.sent}</pre>}
+      {note && <p className="card-note" role="alert">{note}</p>}
       <div className="card-buttons">
-        {row.sent && !shown && <button type="button" className="link-accent" onClick={() => setShown(true)}>Show the message Assieme sent ›</button>}
+        <TextAction className="soft" disabled={stopping} onClick={() => void stop()}>Stop the fix</TextAction>
+        <TextAction className="reply" onClick={onReply}>Write a reply</TextAction>
         <span className="grow" />
-        <button type="button" className="btn-ghost on-tint" onClick={onReply}>✎ Write a reply</button>
+        <span className="card-aside">
+          {row.sent && !shown && <button type="button" className="card-link" onClick={() => setShown(true)}>Show the message Assieme sent ›</button>}
+          {row.check_until && <small>Assieme keeps checking until {row.check_until} after you reply.</small>}
+        </span>
       </div>
     </div>
   );
 }
 
-export default function AgentPanel({ team, pane, fixes, waiters, failed, review, full = false, onReview, onChanged, onFullSize }: {
+/** Sign in for a failed start (Paper "action results": Sign in to Codex). It starts by itself once signed in. */
+function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged: () => void }) {
+  const [address, setAddress] = useState<string | null>(null);
+  const [out, setOut] = useState<SigninOutcome | null>(null);
+  const [error, setError] = useState("");
+  const kind = kindName(pane.agent);
+  const start = async () => {
+    setError("");
+    setOut(null);
+    try {
+      setAddress((await agentSignin(team, pane.role)).address);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  useEffect(() => {
+    if (!address) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const got = await signinOutcome(pane.agent, address);
+        if (stopped) return;
+        setOut(got);
+        if (got.state === "waiting") timer = setTimeout(poll, 2000);
+        else onChanged();
+      } catch (e) {
+        if (!stopped) setError(message(e));
+      }
+    };
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [address, pane.agent, onChanged]);
+
+  if (!address && !error) return <Key kind="primary" onClick={() => void start()}>Sign in to {kind}</Key>;
+  const again = <TextAction onClick={() => void start()}>Try again</TextAction>;
+  return (
+    <div className="card-result">
+      {error ? <span className="bad">{error} {again}</span>
+        : !out || out.state === "waiting"
+          ? <CheckRow state="running">Waiting for you to finish in the browser. <TextAction onClick={() => void start()}>Open the sign-in page again</TextAction></CheckRow>
+        : out.state === "signed_in" ? <CheckRow state="done">Signed in. <code>{pane.role}</code> is starting</CheckRow>
+        : out.state === "timed_out" ? <span className="bad">No sign-in after 5 min. {again}</span>
+        : out.state === "cancelled" ? <span className="bad">Sign-in was cancelled. {again}</span>
+        : out.state === "no_plan" ? <span className="bad">This account’s plan doesn’t include {kind}. <TextAction onClick={() => void start()}>Use another account</TextAction></span>
+        : <span className="bad">{out.detail || "Sign-in didn’t work."} {again}</span>}
+    </div>
+  );
+}
+
+/** Paper "agent started outside Assieme": Assieme only watches it; Bring it into Assieme starts it in its own copy. */
+function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [error, setError] = useState("");
+  const bring = async () => {
+    setState("busy");
+    setError("");
+    try {
+      await agentBringIn(pane.role);
+      setState("done");
+      onChanged();
+    } catch (e) {
+      setState("idle");
+      setError(message(e));
+    }
+  };
+  return (
+    <div className="panel-card watch" data-testid="card" data-card>
+      <div className="card-big">Assieme can only watch this agent</div>
+      <p className="card-sub">It runs in Terminal, so you answer it there. If it stops making progress, Assieme tells you here but can’t fix it.</p>
+      {state === "idle" && !error && (
+        <div className="card-row">
+          <span className="grow">Bring it into Assieme so you can answer it here and Assieme fixes its problems on its own.</span>
+          <Key kind="primary" onClick={() => void bring()}>Bring it into Assieme</Key>
+        </div>
+      )}
+      {state === "busy" && <CheckRow state="running">Starting <code>{pane.role}</code> in Assieme…</CheckRow>}
+      {state === "done" && <CheckRow state="done"><code>{pane.role}</code> runs in Assieme. Assieme can now answer and fix it</CheckRow>}
+      {error && <p className="card-result bad">Assieme couldn’t start its {pane.role}; the Terminal session still runs. <TextAction onClick={() => void bring()}>Try again</TextAction>
+        <span className="sr-only"> {error}</span></p>}
+    </div>
+  );
+}
+
+export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize }: {
   team: string;
   pane: Pane;
   /** Assieme's fix rows for this agent, newest first. */
@@ -70,16 +174,23 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   /** Its start failed: why. */
   failed: { reason: string } | null;
   review: ReviewWaiting | null;
+  /** Started outside Assieme: Assieme only watches it. */
+  watchOnly?: boolean;
   full?: boolean;
   onReview: (team: string, role: string) => void;
   onChanged: () => void;
   onFullSize: (full: boolean) => void;
 }) {
   const [d, setD] = useState<Detail | null>(null);
-  const [settings, setSettings] = useState(false);
-  const [sent, setSent] = useState<{ label: string; at: string; state: Pane["state"] } | null>(null);
+  const [work, setWork] = useState<AgentWork | null>(null);
+  const [details, setDetails] = useState(false);
+  const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; state: Pane["state"] } | null>(null);
+  const [hinted, setHinted] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [readAt] = useState(() => hhmm(new Date()));
+  const [now, setNow] = useState(Date.now());
   const term = useRef<HTMLDivElement>(null);
   const pv = usePreviews(3000, onReview);
   const role = pane.role;
@@ -88,25 +199,25 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
-      try {
-        const got = await agentDetail(team, role);
-        if (!stopped) setD(got ?? null);
-      } catch {
-        // the last answer stays; the list says when the brain is away
-      }
-      if (!stopped) timer = setTimeout(poll, 5000);
+      const [got, w] = await Promise.all([agentDetail(team, role).catch(() => undefined), agentWork(team, role).catch(() => null)]);
+      if (stopped) return;
+      if (got !== undefined) setD(got ?? null); // a failed poll leaves the last answer; the list says when the brain is away
+      setWork(w);
+      timer = setTimeout(poll, 5000);
     };
     void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    return () => { stopped = true; clearTimeout(timer); };
   }, [team, role]);
 
-  // "Sent …" stays until the agent moves on.
+  // "Sent …" stays until the agent moves on; Undo only while the answer is held.
   useEffect(() => {
-    if (sent && pane.state !== sent.state) setSent(null);
+    if (sent && pane.state !== sent.state && !(sent.held && sent.held.until > Date.now())) setSent(null);
   }, [pane.state, sent]);
+  useEffect(() => {
+    if (!sent?.held) return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [sent]);
 
   const reply = () => term.current?.focus();
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
@@ -114,80 +225,95 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
       const r = await call();
       setNote(r.ok ? "" : r.detail);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(message(e));
+    }
+    onChanged();
+  };
+  const undo = async (held: HeldAnswer) => {
+    try {
+      const r = await answerUndo(held.id);
+      if (r.ok) setSent(null);
+      else setNote(r.detail);
+    } catch (e) {
+      setNote(message(e));
     }
     onChanged();
   };
 
   const checking = fixes.find((r) => r.outcome === "checking");
   const p = pv.of(team, role);
+  const holding = work?.part ? `holding up ${work.part}` : waiters.length ? `holding up ${waiters.join(" and ")}` : "";
+
   const card = (() => {
-    if (sent) return <p className="panel-sent" role="status">Sent ‘{sent.label}’ to {role} at {sent.at}</p>;
+    if (said) return <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>;
+    if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;
+    if (sent) {
+      const canUndo = sent.held && sent.held.until > now;
+      return (
+        <p className="panel-said sent" role="status">
+          <span className="ok">✓ Sent to <code>{role}</code> at {sent.at}:</span> “{sent.label}”
+          {canUndo && <> <TextAction onClick={() => void undo(sent.held!)}>Undo</TextAction></>}
+        </p>
+      );
+    }
+    if (hinted) return <p className="panel-said sent" role="status"><span className="ok">✓ Sent your hint at {hinted}. <code>{role}</code> is working again</span></p>;
     if (failed)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><span>Couldn't start</span></div>
+          <div className="card-who needs"><i className="card-dot" /><span>Didn’t start</span></div>
           <div className="card-big">{failed.reason}</div>
           <p className="card-sub">{/sign/i.test(failed.reason)
-            ? `Sign in from ${role}'s terminal below, then try again. The rest of the team keeps working.`
+            ? <>Sign in, and <code>{role}</code> starts by itself. The rest of the team keeps working.</>
             : "The rest of the team keeps working."}</p>
-          {note && <p className="card-note">{note}</p>}
-          {removing ? (
-            <div className="card-buttons">
-              <span className="card-ask">Remove {role} from the team? Its branch and files stay.</span>
-              <button type="button" className="btn-ghost" onClick={() => setRemoving(false)}>Keep it</button>
-              <button type="button" className="btn-outline" onClick={() => { setRemoving(false); void act(() => agentRemove(team, role)); }}>Remove</button>
-            </div>
-          ) : (
-            <div className="card-buttons">
-              <button type="button" className="btn-primary" onClick={() => act(() => agentRestart(team, role))}>Try again</button>
-              <button type="button" className="btn-outline" onClick={() => setRemoving(true)}>Remove agent</button>
-            </div>
-          )}
+          {note && <p className="card-note" role="alert">{note}</p>}
+          <div className="card-buttons">
+            {/sign/i.test(failed.reason) ? <SignIn team={team} pane={pane} onChanged={onChanged} />
+              : <Key kind="primary" onClick={() => void act(() => agentRestart(team, role))}>Try again</Key>}
+            <Key onClick={() => setRemoving(true)}>Remove agent</Key>
+          </div>
         </div>
       );
     if (pane.fix?.pause)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><span>Paused by Assieme at {pane.fix.pause.at} · Still stuck</span></div>
+          <div className="card-who needs"><i className="card-dot" /><AssiemeBadge /><span>Paused by Assieme at {pane.fix.pause.at}, still stuck</span></div>
           <div className="card-big">{pane.fix.text}</div>
-          <p className="card-sub">{[pane.fix.detail, "Assieme paused it so it stops using tokens; its work is kept. Resume lets it try again on its own."].filter(Boolean).join(" ")}</p>
-          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} />
+          {pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
+          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} onHinted={setHinted} />
         </div>
       );
-    if (pane.state === "stuck" && checking) return <AssiemeCard row={checking} onReply={reply} />;
+    if (pane.state === "stuck" && checking) return <AssiemeCard team={team} role={role} row={checking} onReply={reply} onChanged={onChanged} />;
     if (pane.fix) {
       const asking = pane.state === "asking" && !pane.fix.budget;
       const who = pane.fix.budget ? "Paused at the daily limit"
-        : [SAYS[pane.state] ?? "Could use a hand", mins(pane.since_s), waiters.length ? `holding up ${waiters.join(" and ")}` : ""].filter(Boolean).join(" · ");
+        : asking ? ["Asking you", mins(pane.since_s) && `for ${mins(pane.since_s)}`].filter(Boolean).join(" ") + (holding ? `, ${holding}` : "")
+        : [pane.state === "stuck" ? "Seems stuck" : "Has work waiting", mins(pane.since_s) && `for ${mins(pane.since_s)}`].filter(Boolean).join(" ");
       return (
         <div className="panel-card needs" data-testid="card" data-card>
           <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>
           <div className="card-big">{asking ? `“${pane.fix.text}”` : pane.fix.budget ? pane.fix.text : pane.detail || pane.fix.text}</div>
-          {asking && pane.detail && <p className="card-sub">{pane.detail}</p>}
           {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
           {pane.command && <pre className="card-code">{pane.command}</pre>}
-          {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so this one’s yours to do there.</p>}
+          {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply}
-            onSent={(label) => setSent({ label, at: hhmm(new Date()), state: pane.state })} />
+            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, state: pane.state })} />
         </div>
       );
     }
     if ((review?.ahead || p) && pane.state !== "working") {
       const n = review?.ahead ?? 0;
-      const ago = mins(pane.since_s);
+      const at = work?.finished_at ?? (pane.since_s != null ? hhmm(new Date(Date.now() - pane.since_s * 1000)) : null);
+      const head = [at ? `Finished at ${at}.` : "Finished.", p?.state === "running" ? `Preview running at ${host(p)}` : ""].filter(Boolean).join(" ");
       return (
         <div className="panel-card finished" data-testid="card" data-card>
-          <div className="card-who finished"><i className="card-dot" />
-            <span>{[ago ? `Finished ${ago} ago` : "Finished", p?.state === "running" ? `preview running at ${host(p)}` : ""].filter(Boolean).join(" · ")}</span>
-          </div>
-          {n > 0 && <div className="card-big">{n === 1 ? "1 commit is ready to review." : `${n} commits are ready to review.`}</div>}
+          <div className="card-who finished"><span>{head}</span></div>
+          <div className="card-big">{work?.summary ?? (n ? `${plural(n, "change")} ${n === 1 ? "is" : "are"} ready to review.` : "Its preview is ready.")}</div>
           <div className="card-buttons">
-            {n > 0 && <button type="button" className="btn-primary" onClick={() => onReview(team, role)}>Review changes</button>}
-            {!p && <button type="button" className="btn-outline" disabled={pv.busy} onClick={() => pv.start(team, role)}>Preview</button>}
-            {p?.state === "running" && <button type="button" className="btn-outline" onClick={() => p.url && openLink(p.url)}>Open preview</button>}
-            {p?.state === "failed" && <button type="button" className="btn-outline" onClick={() => onReview(team, role)}>See why</button>}
-            {p && p.state !== "failed" && <button type="button" className="btn-ghost" disabled={pv.busy} onClick={() => pv.stop(team, role)}>■ Stop preview</button>}
+            {n > 0 && <Key kind="primary" onClick={() => onReview(team, role)}>Review changes</Key>}
+            {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
+            {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
+            {p?.state === "failed" && <Key onClick={() => onReview(team, role)}>See why</Key>}
+            {p && p.state !== "failed" && <Key disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop preview</Key>}
           </div>
         </div>
       );
@@ -195,43 +321,57 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     return null;
   })();
 
+  const subtitle = watchOnly ? `${kindName(pane.agent)}: started outside Assieme, in Terminal`
+    : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
+  const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} />;
+
   return (
     <div className="agent-panel">
       <div className="panel-head">
         <div className="panel-who">
           <h2>{role}</h2>
-          {d && <p>{[kindName(d.cli), d.job].filter(Boolean).join(" · ")}</p>}
+          {subtitle && <p>{subtitle}</p>}
         </div>
-        <button type="button" className="panel-more" aria-label={`More for ${role}`} onClick={() => setSettings(true)}>•••</button>
+        <AgentMoreMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+          onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
       {card}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
           onFocus={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>("textarea")?.focus()}>
-          <div className="panel-term-bar">
-            <span className="grow">Terminal</span>
-            <span className="panel-term-hint">⌘L list</span>
-            <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button>
-          </div>
-          {pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live} />}
+          {watchOnly ? (
+            <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
+          ) : (
+            <TerminalFrame aside={<span className="term-aside">⌘L to leave
+              <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}>
+              {terminal}
+            </TerminalFrame>
+          )}
         </div>
-        {!full && (
+        {!full && !watchOnly && (
           <div className="panel-side">
             <section data-testid="agent-did">
               <h3>What {role} did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
               {d && !d.recent.length && <p className="fine">No actions yet.</p>}
             </section>
-            <section className="assieme-did" data-testid="assieme-did">
-              <h3>What Assieme did</h3>
-              {fixes.map((r, i) => <FixRow key={r.id ?? i} row={r} compact onChanged={onChanged} />)}
-              {!fixes.length && <p className="fine">No fixes for {role} today.</p>}
-            </section>
-            {d && <div className="panel-detail"><MemorySection memory={d.memory} /><WakersSection d={d} /></div>}
+            {fixes.length > 0 && (
+              <section className="assieme-did" data-testid="assieme-did">
+                <h3>What Assieme did</h3>
+                {fixes.map((r, i) => <FixRow key={r.id ?? i} row={r} compact team={team} panel={role} onChanged={onChanged} />)}
+              </section>
+            )}
           </div>
         )}
       </div>
-      {settings && <AgentDetail team={team} role={role} only="settings" onClose={() => setSettings(false)} onOpenTerminal={() => { setSettings(false); reply(); }} onChanged={onChanged} />}
+      {details && <AgentDetail team={team} role={role} only="settings" onClose={() => setDetails(false)} onOpenTerminal={() => { setDetails(false); reply(); }} onChanged={onChanged} />}
+      {removing && (
+        <Sheet title={<>Remove <code>{role}</code> from the team?</>} onClose={() => setRemoving(false)}
+          actions={<><Key onClick={() => { setRemoving(false); void act(() => agentRemove(team, role)); }}>Remove</Key>
+            <Key kind="primary" onClick={() => setRemoving(false)}>Keep it</Key></>}>
+          <p>Its copy and changes stay.</p>
+        </Sheet>
+      )}
     </div>
   );
 }

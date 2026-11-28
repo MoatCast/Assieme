@@ -22,11 +22,12 @@ const show = (selected: Selection = { kind: "agent", role: "planner" }, model = 
 test("draws the heading and the three sections", () => {
   show();
   expect(screen.getByText("1 agent needs you")).toBeTruthy();
-  expect(screen.getByText("2 working · 1 to review · 1 fix being checked")).toBeTruthy();
+  expect(screen.getByText("2 working · 1 to review")).toBeTruthy();
   for (const s of ["Needs you", "Working", "Done"]) expect(screen.getByText(s)).toBeTruthy();
   expect(screen.getByText("Asking: flag or main?")).toBeTruthy();
-  expect(screen.getByText("Assieme is checking its fix")).toBeTruthy();
-  expect(screen.getByText("3 commits to review")).toBeTruthy();
+  expect(screen.getByText("Assieme: try another way")).toBeTruthy();
+  expect(screen.getByText("1 checking, checked at 14:26")).toBeTruthy();
+  expect(screen.getByText("3 changes to review ›")).toBeTruthy();
 });
 
 test("clicking a row selects its agent", () => {

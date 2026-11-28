@@ -1,138 +1,177 @@
-// The list (Paper "Main window", node "List v4"): heading, Needs you / Working / Done, then the views pinned under a rule.
-import { useState, type ReactNode } from "react";
+// The list (Paper "Main window: agent selected (A)", node "List"): heading, Needs you / Working / Done with each agent's
+// musician, then the views pinned under a rule. A big team nests its agents in groups ("big team with groups").
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { guessSeat, useBand } from "./band";
+import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
+import { AssiemeBadge, Spinner } from "./ui";
 import "./AgentList.css";
 
 export type View = "overview" | "terminals" | "board" | "activity";
 export type Selection = { kind: "agent"; role: string } | { kind: "view"; view: View };
 
-const ICON = { fill: "none", stroke: "var(--quiet-slate)", strokeWidth: 1.4 } as const;
-export const VIEWS: { view: View; label: string; icon: ReactNode }[] = [
-  { view: "overview", label: "Team overview", icon: (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="2.5" r="2" {...ICON} /><circle cx="2.5" cy="11.5" r="2" {...ICON} /><circle cx="11.5" cy="11.5" r="2" {...ICON} /><path d="M6 4.3 3.5 9.7M8 4.3l2.5 5.4" {...ICON} /></svg>) },
-  { view: "terminals", label: "All terminals", icon: (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1" width="5" height="5" rx="1.2" {...ICON} /><rect x="8" y="1" width="5" height="5" rx="1.2" {...ICON} /><rect x="1" y="8" width="5" height="5" rx="1.2" {...ICON} /><rect x="8" y="8" width="5" height="5" rx="1.2" {...ICON} /></svg>) },
-  { view: "board", label: "Board", icon: (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="1.5" width="3.4" height="11" rx="1" {...ICON} /><rect x="5.3" y="1.5" width="3.4" height="7" rx="1" {...ICON} /><rect x="9.6" y="1.5" width="3.4" height="9" rx="1" {...ICON} /></svg>) },
-  { view: "activity", label: "Activity", icon: (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1 7h2.6l1.8-4.5 3.2 9 1.8-4.5H13" {...ICON} strokeLinecap="round" strokeLinejoin="round" /></svg>) },
+export const VIEWS: { view: View; label: string; key: string }[] = [
+  { view: "overview", label: "Team overview", key: "⌘⌥1" },
+  { view: "terminals", label: "All terminals", key: "⌘⌥2" },
+  { view: "board", label: "Board", key: "⌘⌥3" },
+  { view: "activity", label: "Activity", key: "⌘⌥4" },
 ];
 
-const TWO_LINES = ["needs", "assieme", "fixed"];
-
-function Spinner() {
+/** The agent's musician, its saved instrument or the guess from its name, at 1× (40 × 52; needs you rises above). */
+function Face({ team, row }: { team?: string | null; row: Row }) {
+  const band = useBand(team);
+  const seat = band[row.role] ?? guessSeat(row.role);
   return (
-    <svg className="list-spinner" width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-      <circle cx="6" cy="6" r="4.5" fill="none" stroke="var(--quiet-assieme-track)" strokeWidth="1.6" />
-      <path d="M6 1.5a4.5 4.5 0 0 1 4.5 4.5" fill="none" stroke="var(--quiet-accent)" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
+    <span className={row.dot === "done" ? "row-face done" : "row-face"} aria-hidden="true">
+      <Musician instrument={seat.musician} state={row.pose} role={row.role} scale={1} />
+    </span>
   );
 }
 
-function ReviewIcon() {
-  const s = { fill: "none", stroke: "var(--quiet-ink)", strokeWidth: 1.3 } as const;
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-      <circle cx="3" cy="3" r="1.6" {...s} /><circle cx="3" cy="9.5" r="1.6" {...s} /><circle cx="9" cy="6" r="1.6" {...s} />
-      <path d="M3 4.6v3.3M4.5 9.2C7 9.2 9 8.5 9 7.6" {...s} />
-    </svg>
-  );
+function Pending() {
+  return <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--color-border-strong)" strokeWidth="2" /></svg>;
 }
 
-function AgentRow({ row, selected, onSelect }: { row: Row; selected: boolean; onSelect: () => void }) {
-  const two = TWO_LINES.includes(row.tone);
-  const cls = ["list-row", row.dot === "needs" || (row.dot === "stale" && row.tone === "needs") ? "needs" : "", selected ? "selected" : ""];
+function AgentRow({ team, row, selected, onSelect }: { team?: string | null; row: Row; selected: boolean; onSelect: () => void }) {
+  const needs = row.dot === "needs" || (row.dot === "stale" && row.tone === "needs");
+  const cls = ["list-row", "agent", needs ? "needs" : "", selected ? "selected" : ""];
   return (
     <button type="button" className={cls.filter(Boolean).join(" ")} aria-label={row.spoken} aria-current={selected ? "true" : undefined}
       data-entry={`agent:${row.role}`} onClick={onSelect}>
-      <span className="dot-slot"><i className={`list-dot ${row.dot}`} /></span>
-      {two ? (
-        <span className="row-lines">
-          <span className="row-name">{row.role}</span>
-          <span className={`row-line ${row.tone}`}>{row.line}</span>
-        </span>
-      ) : (
-        <>
-          <span className="row-name grow">{row.role}</span>
-          <span className={`row-line ${row.tone}`}>{row.review !== null && <ReviewIcon />}{row.line}</span>
-        </>
-      )}
-      {(row.right || row.spinner) && (
-        <span className={`row-right ${row.tone}`}>{row.spinner && <Spinner />}{row.right}</span>
+      <Face team={team} row={row} />
+      <span className="row-lines">
+        <span className="row-name">{row.role}</span>
+        <span className={`row-line ${row.tone}`}>{row.line}</span>
+      </span>
+      {needs ? <span className="row-right needs">{row.right}</span> : (
+        <span className="row-mark">{row.spinner ? <Spinner label={null} /> : row.line === "Starting…" ? <Pending /> : null}</span>
       )}
     </button>
   );
 }
 
-function GroupRows({ group, selected, onSelect }: { group: Group; selected: Selection; onSelect: (s: Selection) => void }) {
+function GroupRows({ team, group, selected, onSelect }: { team?: string | null; group: Group; selected: Selection; onSelect: (s: Selection) => void }) {
   const [open, setOpen] = useState(group.open);
   const [lead, ...rest] = group.summary.split(" · ");
   return (
     <>
       <button type="button" className="list-group" aria-expanded={open} data-entry={`group:${group.name}`} onClick={() => setOpen(!open)}>
-        <span className="dot-slot"><span className={open ? "chevron open" : "chevron"} aria-hidden="true">›</span></span>
-        <span className="row-name grow">{group.name}</span>
-        <span className="row-line mute">
-          {group.fixing ? <><b className="assieme-text">{lead}</b>{rest.length ? ` · ${rest.join(" · ")}` : ""}</> : group.summary}
+        <span className="group-chevron" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d={open ? "M2 3.5l3 3 3-3" : "M3.5 2l3 3-3 3"} fill="none" stroke="var(--color-text-soft)"
+            strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </span>
+        <span className="group-name">{group.name}</span>
+        <span className="group-summary">
+          {group.fixing ? <>{rest.join(" · ")}{rest.length ? " · " : ""}<span className="assieme">{lead}</span></> : group.summary}
         </span>
       </button>
-      {open && <div className="group-rows">{group.rows.map((r) => <AgentRow key={r.role} row={r} selected={isAgent(selected, r.role)} onSelect={() => onSelect({ kind: "agent", role: r.role })} />)}</div>}
+      {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} selected={isAgent(selected, r.role)} onSelect={() => onSelect({ kind: "agent", role: r.role })} />)}
     </>
   );
 }
 
 const isAgent = (s: Selection, role: string) => s.kind === "agent" && s.role === role;
 
-function Section({ label, cls, items, selected, onSelect }: {
-  label: string; cls: string; items: (Row | Group)[]; selected: Selection; onSelect: (s: Selection) => void;
+function Section({ team, label, cls, items, selected, onSelect, at }: {
+  team?: string | null; label: string; cls: string; items: (Row | Group)[]; selected: Selection; onSelect: (s: Selection) => void;
+  at?: React.Ref<HTMLDivElement>;
 }) {
   if (!items.length) return null;
   return (
-    <>
-      <div className={`list-label ${cls}`}>{label}</div>
+    <div className={`list-section ${cls}`} ref={at}>
+      <div className="list-label">{label}</div>
       {items.map((x) => isGroup(x)
-        ? <GroupRows key={`g:${x.name}`} group={x} selected={selected} onSelect={onSelect} />
-        : <AgentRow key={x.role} row={x} selected={isAgent(selected, x.role)} onSelect={() => onSelect({ kind: "agent", role: x.role })} />)}
-    </>
+        ? <GroupRows key={`g:${x.name}`} team={team} group={x} selected={selected} onSelect={onSelect} />
+        : <AgentRow key={x.role} team={team} row={x} selected={isAgent(selected, x.role)} onSelect={() => onSelect({ kind: "agent", role: x.role })} />)}
+    </div>
   );
 }
 
-export default function AgentList({ model, selected, views, onSelect, children }: {
+/** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
+function doneSummary(done: (Row | Group)[]) {
+  const rows = done.flatMap((x) => (isGroup(x) ? x.rows : [x]));
+  const names = done.map((x) => (isGroup(x) ? x.name : x.role));
+  const review = rows.reduce((n, r) => n + (r.review ?? 0), 0);
+  return { count: rows.length, names, review };
+}
+
+export default function AgentList({ team, model, selected, views, onSelect, children, empty }: {
+  team?: string | null;
   model: ListModel;
   selected: Selection;
   /** The views' counts; none when no team runs (the list is its heading alone). */
   views?: Record<View, string>;
+  /** ⌘⌥1–4 beside the views instead of their counts while ⌘ and ⌥ are held (Paper "keyboard focus order"). */
   onSelect: (s: Selection) => void;
-  /** Under the heading, before the sections: New team when no team runs. */
+  /** Under the heading: the plan limits. */
   children?: ReactNode;
+  /** In place of the sections: Recent teams when no team runs. */
+  empty?: ReactNode;
 }) {
+  const sections = useRef<HTMLDivElement>(null);
+  const doneAt = useRef<HTMLDivElement>(null);
+  const [doneHidden, setDoneHidden] = useState(false);
+  const [keys, setKeys] = useState(false);
+
+  // The Done section out of sight: a line under the list says what is there.
+  useEffect(() => {
+    const el = doneAt.current;
+    if (!el || typeof IntersectionObserver === "undefined") return setDoneHidden(false);
+    const io = new IntersectionObserver(([e]) => setDoneHidden(!e.isIntersecting), { root: sections.current, threshold: 0 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [model.done.length]);
+
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => setKeys(e.metaKey && e.altKey);
+    const off = () => setKeys(false);
+    window.addEventListener("keydown", on);
+    window.addEventListener("keyup", on);
+    window.addEventListener("blur", off);
+    return () => { window.removeEventListener("keydown", on); window.removeEventListener("keyup", on); window.removeEventListener("blur", off); };
+  }, []);
+
+  const d = doneSummary(model.done);
   return (
     <nav className={model.stale ? "agent-list stale" : "agent-list"} aria-label="Agents">
       <div className="list-heading">
         <div className="list-verdict">{model.verdict}</div>
         {model.counts && <div className="list-counts">{model.counts}</div>}
         {model.assieme && (
-          <button type="button" className="list-assieme" onClick={() => onSelect({ kind: "view", view: "overview" })}>
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.5" fill="none" stroke="var(--quiet-accent)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            {model.assieme}
-          </button>
+          <div className="list-assieme">
+            <AssiemeBadge />
+            <span className="list-assieme-lines">
+              {model.assieme.endsWith("›")
+                ? <button type="button" onClick={() => onSelect({ kind: "view", view: "overview" })}>{model.assieme}</button>
+                : <span className="said">{model.assieme}</span>}
+              {model.note && <span className="list-assieme-note">{model.note}</span>}
+            </span>
+          </div>
         )}
         {children}
       </div>
-      <div className="agent-sections" data-testid="agent-sections">
-        <Section label="Needs you" cls="needs" items={model.needs} selected={selected} onSelect={onSelect} />
-        <Section label="Working" cls="" items={model.working} selected={selected} onSelect={onSelect} />
-        <Section label="Done" cls="" items={model.done} selected={selected} onSelect={onSelect} />
-      </div>
+      {empty ?? (
+        <div className="agent-sections" ref={sections} data-testid="agent-sections">
+          <Section team={team} label="Needs you" cls="needs" items={model.needs} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Working" cls="" items={model.working} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Done" cls="" items={model.done} selected={selected} onSelect={onSelect} at={doneAt} />
+        </div>
+      )}
+      {!empty && doneHidden && d.count > 0 && (
+        <button type="button" className="list-more" onClick={() => doneAt.current?.scrollIntoView({ block: "nearest" })}>
+          <span>{d.count} in Done: {d.names.map((n, i) => <span key={n}>{i ? (i === d.names.length - 1 ? " and " : ", ") : ""}<code>{n}</code></span>)}
+            {d.review ? `, ${d.review} to review` : ""}</span>
+          <span aria-hidden="true">↓</span>
+        </button>
+      )}
       {views && <div className="list-views">
         {VIEWS.map((v) => {
           const on = selected.kind === "view" && selected.view === v.view;
           return (
-            <button key={v.view} type="button" className={on ? "list-row view selected" : "list-row view"} aria-current={on ? "true" : undefined}
-              data-entry={`view:${v.view}`} onClick={() => onSelect({ kind: "view", view: v.view })}>
-              <span className="dot-slot">{v.icon}</span>
-              <span className="view-name grow">{v.label}</span>
-              <span className="row-line mute">{views[v.view]}</span>
+            <button key={v.view} type="button" className={on ? "list-view selected" : "list-view"} aria-current={on ? "true" : undefined}
+              aria-keyshortcuts={v.key.replace("⌘", "Meta+").replace("⌥", "Alt+")} data-entry={`view:${v.view}`} onClick={() => onSelect({ kind: "view", view: v.view })}>
+              <span className="view-name">{v.label}</span>
+              <span className="view-count">{keys ? v.key : views[v.view]}</span>
             </button>
           );
         })}

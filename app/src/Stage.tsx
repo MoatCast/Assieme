@@ -1,166 +1,288 @@
-import { useEffect, useState } from "react";
-import { AgentFace, guessSeat, useBand } from "./band";
-import type { MapGroup, MapNode } from "./bridge";
-import { Frame } from "./Musician";
+// The stage is the team map (Paper "Main window: the stage, storyboard"): the band seated on the 1x backdrop, Assieme
+// conducting from the podium, a name tag above each musician that selects its agent, and work moving as notes that hop
+// from one musician to another. Hovering or selecting a tag dims the agents it has no exchange with today and shows its
+// partners' counts on their tags. A big team sits in sections with a sign each. Pace: band 300 ms a frame (Musician's
+// clock), conductor 1.2 s a bar, a note's flight 2.5 s, one moment at a time with at least 4 s of quiet between; still
+// under Reduce Motion, with Musicians Still, or while the window is not in front.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { guessSeat, useBand } from "./band";
+import type { MapEdge, MapGroup, MapNode } from "./bridge";
+import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
-import { CONDUCTOR, type Instrument } from "./musicians.gen";
+import type { Instrument } from "./musicians.gen";
+import { AssiemeBadge } from "./ui";
+import backdrop from "./assets/stage/backdrop.png";
+import note from "./assets/stage/note.png";
 import "./Stage.css";
 
-/** Step 31: the stage strip is hidden until the person shows it (Paper "Team, stage hidden (default)", "… stage shown"). */
+const FILES = import.meta.glob<string>("./assets/stage/conductor-*.png", { eager: true, query: "?url", import: "default" });
+const conductor = (k: number | "hold") => FILES[`./assets/stage/conductor-${k}.png`];
+
+/** The 1x stage (art/test-2026-11-25/stage, sketch2.py): 445 × 100, floors at y 72 (back) and 95 (front). */
+export const W = 445;
+export const H = 100;
+const FRONT = 95;
+const BACK = 72;
+const COND = { x: 351, y: 84 }; // the podium: centre x, top surface y
+const BAND = { from: 14, to: 312 }; // x the band sits across, clear of the curtains and the podium
+const BAR_MS = 150; // 8 conductor frames make a 1.2 s bar
+const FLIGHT_MS = 2500;
+const QUIET_MS = 4000;
+const BIG = 8; // more agents than this, with groups: sections
+
+/** Strings and the reviewer in front; the piano and the bass at the back, as in the storyboard. */
+const BACK_ROW: Instrument[] = ["piano", "bass", "trumpet"];
+
+/** Hide the stage leaves a slim "Show the stage" bar; shown by default. Follows the other windows. */
 export const STAGE_KEY = "assieme.stage";
 const CHANGED = "assieme-stage";
-
-type Seat = "front" | "middle" | "back";
-/** Strings and piano in front, woodwinds and the reviewer in the middle, brass and timpani at the back. */
-export const SEATS: Record<Instrument, Seat> = { piano: "front", violin: "front", cello: "front", bass: "front",
-  reviewer: "middle", flute: "middle", clarinet: "middle", trumpet: "back", timpani: "back" };
-
-const W = 380;
-const H = 118; // the same for 3 agents or 30: the stage never pushes the map further down
-const FACE = 48; // 3×
-const ROW_Y: Record<Seat, number> = { back: 0, middle: 22, front: 58 };
-const GAP = { left: 150, right: 228 }; // the conductor stands between, at the front
-
-function savedShown() {
+const savedShown = () => {
   try {
-    return localStorage.getItem(STAGE_KEY) === "shown";
+    return localStorage.getItem(STAGE_KEY) !== "hidden";
   } catch {
-    return false;
+    return true;
   }
-}
-
-/** Whether the stage is shown: never with Musicians off. Follows this window and the others at once. */
-export function useStageShown() {
-  const mode = useMusicianMode();
+};
+export function useStageShown(): [boolean, (shown: boolean) => void] {
   const [shown, setShown] = useState(savedShown);
   useEffect(() => {
     const follow = () => setShown(savedShown());
     const fromOther = (e: StorageEvent) => (e.key === STAGE_KEY || e.key === null) && follow();
     window.addEventListener(CHANGED, follow);
     window.addEventListener("storage", fromOther);
-    return () => {
-      window.removeEventListener(CHANGED, follow);
-      window.removeEventListener("storage", fromOther);
-    };
+    return () => { window.removeEventListener(CHANGED, follow); window.removeEventListener("storage", fromOther); };
   }, []);
-  return shown && mode !== "off";
-}
-
-function setShown(shown: boolean) {
-  try {
-    if (shown) localStorage.setItem(STAGE_KEY, "shown");
-    else localStorage.removeItem(STAGE_KEY);
-  } catch {
-    // storage refused: the stage can't be kept shown
-  }
-  window.dispatchEvent(new Event(CHANGED));
-}
-
-/** The small round button after the Team heading. */
-export function StageToggle() {
-  const mode = useMusicianMode();
-  const shown = useStageShown();
-  if (mode === "off") return null;
-  return (
-    <button type="button" className={`stage-toggle${shown ? " on" : ""}`} aria-pressed={shown}
-      aria-label={shown ? "Hide the stage" : "Show the stage"} title={shown ? "Hide the stage" : "Show the stage"}
-      onClick={() => setShown(!shown)}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M6 12V3.6L13 2v8.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx="4.3" cy="12" r="1.8" stroke="currentColor" strokeWidth="1.5" />
-        <circle cx="11.3" cy="10.4" r="1.8" stroke="currentColor" strokeWidth="1.5" />
-      </svg>
-    </button>
-  );
-}
-
-type Player = { role: string; state: string; seat: Seat; count?: number };
-
-const needs = (s: string) => s === "asking" || s === "stuck";
-
-/** Evenly across [from, to], each FACE wide. */
-function spread(n: number, from: number, to: number) {
-  if (!n) return [];
-  const step = (to - from - FACE) / Math.max(n - 1, 1);
-  return Array.from({ length: n }, (_, i) => Math.round(n === 1 ? (from + to - FACE) / 2 : from + i * Math.min(step, FACE + 24)));
-}
-
-/** n faces packed against one end of [from, to], 16 apart, closer when they don't fit. */
-function pack(n: number, from: number, to: number, end: "left" | "right") {
-  const step = Math.min(FACE + 16, n > 1 ? (to - from - FACE) / (n - 1) : FACE);
-  const width = (n - 1) * step + FACE;
-  const start = end === "left" ? from : to - width;
-  return Array.from({ length: n }, (_, i) => Math.round(start + i * step));
-}
-
-const MIDDLE = { left: GAP.left - 6, right: GAP.right + 8 }; // clear of the back row and the conductor (Paper: x 96–144)
-
-/** Each player's place and the riser group it stands on ("middle-l" and "middle-r" are the two sides of the conductor). */
-function place(players: Player[]) {
-  const at: { p: Player; x: number; y: number; group: string }[] = [];
-  for (const seat of ["back", "middle", "front"] as Seat[]) {
-    const row = players.filter((p) => p.seat === seat);
-    const left = row.slice(0, Math.ceil(row.length / 2));
-    const right = row.slice(left.length);
-    if (seat === "front") {
-      spread(left.length, 0, GAP.left).forEach((x, i) => at.push({ p: left[i], x, y: ROW_Y.front, group: seat }));
-      spread(right.length, GAP.right, W).forEach((x, i) => at.push({ p: right[i], x, y: ROW_Y.front, group: seat }));
-    } else if (seat === "middle") {
-      pack(left.length, 0, MIDDLE.left, "right").forEach((x, i) => at.push({ p: left[i], x, y: ROW_Y.middle, group: "middle-l" }));
-      pack(right.length, MIDDLE.right, W, "left").forEach((x, i) => at.push({ p: right[i], x, y: ROW_Y.middle, group: "middle-r" }));
-    } else {
-      const width = row.length * FACE + (row.length - 1) * 16;
-      row.forEach((p, i) => at.push({ p, x: Math.round((W - width) / 2) + i * (FACE + 16), y: ROW_Y.back, group: seat }));
+  const set = (on: boolean) => {
+    try {
+      if (on) localStorage.removeItem(STAGE_KEY);
+      else localStorage.setItem(STAGE_KEY, "hidden");
+    } catch {
+      // storage refused: the choice lasts until the window closes
     }
-  }
-  return at;
+    window.dispatchEvent(new Event(CHANGED));
+  };
+  return [shown, set];
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+function useReducedMotion() {
+  const q = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const [reduced, setReduced] = useState(!!q?.matches);
+  useEffect(() => {
+    if (!q?.addEventListener) return;
+    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, [q]);
+  return reduced;
+}
 
-/** Step 31: the band on stage, you conducting from behind. Over twelve agents, one musician per group with its count.
- *  One image with one label: the musicians inside are hidden from screen readers. */
-export default function Stage({ team, nodes, groups }: { team?: string; nodes: MapNode[]; groups: MapGroup[] }) {
-  const band = useBand(team);
-  const seatOf = (role: string) => SEATS[(band[role] ?? guessSeat(role)).musician];
-  const byGroup = nodes.length > 12 && groups.length > 0;
-  const players: Player[] = byGroup
-    ? groups.map((g) => {
-      const states = g.roles.map((r) => g.states[r]);
-      const state = states.some(needs) ? "asking" : states.includes("working") ? "working" : "idle";
-      return { role: g.roles[0], state, seat: "front" as Seat, count: g.roles.length };
-    })
-    : nodes.slice(0, 12).map((n) => ({ role: n.role, state: n.paused ? "idle" : n.state, seat: seatOf(n.role) }));
-  const waiting = nodes.filter((n) => needs(n.state)).length;
-  const label = [`The band: ${plural(nodes.length, "agent", "agents")}${byGroup ? ` in ${groups.length} groups` : ""}`,
-    waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""].filter(Boolean).join(", ");
-  const at = place(players);
-  const risers = ["back", "middle-l", "middle-r"].map((group) => {
-    const xs = at.filter((a) => a.group === group).map((a) => a.x);
-    const seat: Seat = group === "back" ? "back" : "middle";
-    return xs.length ? { group, seat, x: Math.min(...xs) - 4, w: Math.max(...xs) - Math.min(...xs) + FACE + 8 } : null;
+/** The window is in front: the stage moves only then. */
+function useInFront() {
+  const get = () => typeof document === "undefined" || (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
+  const [front, setFront] = useState(get);
+  useEffect(() => {
+    const on = () => setFront(get());
+    ["focus", "blur", "visibilitychange"].forEach((e) => window.addEventListener(e, on));
+    return () => ["focus", "blur", "visibilitychange"].forEach((e) => window.removeEventListener(e, on));
+  }, []);
+  return front;
+}
+
+export type Seat = { role: string; instrument: Instrument; x: number; floor: number; group: string | null };
+
+/** Where each musician sits: evenly across the band's width, the piano and the bass a row back. A big team sits
+ *  group by group, so each section is together. */
+export function seat(nodes: { role: string; group: string | null }[], instrumentOf: (role: string) => Instrument, sections: boolean): Seat[] {
+  const order = sections
+    ? [...nodes].sort((a, b) => (a.group === b.group ? 0 : a.group === null ? 1 : b.group === null ? -1 : a.group.localeCompare(b.group)))
+    : nodes;
+  const n = order.length;
+  const step = n > 1 ? Math.min(52, (BAND.to - BAND.from - 40) / (n - 1)) : 0;
+  const start = n > 1 ? BAND.from : (BAND.from + BAND.to - 40) / 2;
+  return order.map((node, i) => {
+    const instrument = instrumentOf(node.role);
+    // Crowded: alternate rows so no two neighbours stand on one line.
+    const back = step < 44 ? i % 2 === 1 : BACK_ROW.includes(instrument);
+    return { role: node.role, instrument, x: Math.round(start + i * step), floor: back ? BACK : FRONT, group: sections ? node.group : null };
   });
+}
+
+/** A note's place along its arc from one head to another, u in [0, 1]; longer hops rise higher. */
+export function arc(a: { x: number; y: number }, b: { x: number; y: number }, u: number) {
+  const lift = 6 + 0.12 * Math.hypot(b.x - a.x, b.y - a.y);
+  const mx = (a.x + b.x) / 2;
+  const my = Math.max(4, Math.min(a.y, b.y) - lift);
+  const v = 1 - u;
+  return { x: v * v * a.x + 2 * v * u * mx + u * u * b.x, y: v * v * a.y + 2 * v * u * my + u * u * b.y };
+}
+
+/** Who an agent exchanged messages with today, from its side: "sent 41", "received 5", "3 messages with no new work". */
+export function partners(role: string, edges: MapEdge[]) {
+  const out = new Map<string, { sent: number; received: number; empty: number }>();
+  for (const e of edges) {
+    if (e.from !== role && e.to !== role) continue;
+    const other = e.from === role ? e.to : e.from;
+    const p = out.get(other) ?? { sent: 0, received: 0, empty: 0 };
+    if (e.from === role) p.received += e.wakes; // the partner's side: it received what this agent sent
+    else p.sent += e.wakes;
+    p.empty += e.empty;
+    out.set(other, p);
+  }
+  return out;
+}
+
+const needsYou = (s: string) => s === "asking" || s === "stuck";
+/** A stuck agent Assieme is fixing keeps playing; it raises its hand only when it needs the person. */
+const poseOf = (n: MapNode, fixing: boolean) => (n.paused ? "asking" : n.state === "stuck" && fixing ? "working" : n.state === "waiting" ? "idle" : n.state);
+
+export default function Stage({ team, nodes, edges = [], groups = [], checking = [], selected = null, onSelect, onOpenGroup }: {
+  team?: string | null;
+  /** Agents Assieme is fixing now. */
+  checking?: string[];
+  nodes: MapNode[];
+  edges?: MapEdge[];
+  groups?: MapGroup[] | null;
+  /** The agent selected in the list: its tag turns ivory and the stage shows its traffic. */
+  selected?: string | null;
+  onSelect?: (role: string) => void;
+  /** A section's sign opens that group in the list. */
+  onOpenGroup?: (group: string) => void;
+}) {
+  const band = useBand(team);
+  const mode = useMusicianMode();
+  const reduced = useReducedMotion();
+  const front = useInFront();
+  const moving = mode === "animated" && !reduced && front && nodes.length > 0; // an empty stage waits, still
+  const box = useRef<HTMLDivElement>(null);
+  const [k, setK] = useState(2);
+  const [hover, setHover] = useState<string | null>(null);
+  const [hoverGroup, setHoverGroup] = useState<string | null>(null);
+  const [bar, setBar] = useState(0);
+  const [flight, setFlight] = useState<{ from: string; to: string; t: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => el.clientWidth && setK(el.clientWidth / W);
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const sections = nodes.length > BIG && !!groups?.length;
+  const seats = useMemo(
+    () => seat(nodes, (r) => (band[r] ?? guessSeat(r)).musician, sections),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes.map((n) => n.role + n.group).join(), JSON.stringify(band), sections],
+  );
+  const at = new Map(seats.map((s) => [s.role, s]));
+  const head = (role: string) => {
+    const s = at.get(role);
+    return s ? { x: s.x + 20, y: s.floor - 52 + 4 } : { x: COND.x, y: COND.y - 45 };
+  };
+  const focus = hover ?? selected;
+  const mates = focus ? partners(focus, edges) : null;
+  const groupOf = new Map(nodes.map((n) => [n.role, n.group]));
+
+  // The conductor keeps a 1.2 s bar while the stage moves.
+  useEffect(() => {
+    if (!moving) return setBar(0);
+    const t = setInterval(() => setBar((b) => (b + 1) % 8), BAR_MS);
+    return () => clearInterval(t);
+  }, [moving]);
+
+  // One note at a time along today's links, a busier link more often; with an agent in focus, only its traffic.
+  useEffect(() => {
+    if (!moving) return setFlight(null);
+    const links = edges.filter((e) => at.has(e.from) && at.has(e.to) && e.wakes > 0 && (!focus || e.from === focus || e.to === focus));
+    if (!links.length) return setFlight(null);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const total = links.reduce((n, e) => n + e.wakes, 0);
+      let pick = Math.random() * total;
+      const e = links.find((l) => (pick -= l.wakes) < 0) ?? links[0];
+      const start = Date.now();
+      const step = () => {
+        if (stopped) return;
+        const t = (Date.now() - start) / FLIGHT_MS;
+        if (t >= 1) {
+          setFlight(null);
+          timer = setTimeout(next, QUIET_MS);
+          return;
+        }
+        setFlight({ from: e.from, to: e.to, t });
+        timer = setTimeout(step, 100);
+      };
+      step();
+    };
+    timer = setTimeout(next, 1000);
+    return () => { stopped = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moving, focus, JSON.stringify(edges), seats]);
+
+  const dim = (role: string) => {
+    if (hoverGroup) return groupOf.get(role) !== hoverGroup;
+    return !!focus && role !== focus && !mates?.has(role);
+  };
+  const tagShown = (s: Seat) => !sections || !s.group || s.group === hoverGroup;
+  const signs = sections ? groups!.map((g) => {
+    const xs = seats.filter((s) => s.group === g.name).map((s) => s.x);
+    return xs.length ? { name: g.name, count: g.roles.length, x: (Math.min(...xs) + Math.max(...xs)) / 2 + 20 } : null;
+  }).filter(Boolean) as { name: string; count: number; x: number }[] : [];
+
+  const waiting = nodes.filter((n) => (needsYou(n.state) && !checking.includes(n.role)) || n.paused).length;
+  const label = `The band: ${nodes.length} ${nodes.length === 1 ? "agent" : "agents"}${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
+  const p = flight ? arc(head(flight.from), head(flight.to), flight.t) : null;
+  const px = (n: number) => Math.round(n * k);
+
   return (
-    <div className="stage" role="img" aria-label={label} style={{ width: W, height: H }}>
-      <div aria-hidden="true">
-        <i className="stage-floor" />
-        {risers.map((r) => r && <i key={r.group} className="stage-riser" style={{ left: r.x, top: ROW_Y[r.seat] + 54, width: r.w }} />)}
-        {(["back", "middle", "front"] as Seat[]).map((seat) => (
-          <div key={seat} data-seat={seat}>
-            {at.filter((a) => a.p.seat === seat).map(({ p, x, y }) => (
-              <div key={p.role} className="stage-player" style={{ left: x, top: y }}>
-                <AgentFace team={team} role={p.role} state={p.state} size={3} />
-                {p.count !== undefined && <span className={`stage-count${needs(p.state) ? " needs" : ""}`}>{`×${p.count}`}</span>}
-              </div>
-            ))}
-          </div>
-        ))}
-        <span className="musician stage-you" style={{ left: (GAP.left + GAP.right) / 2 - 27, top: 61 }}>
-          <svg width={54} height={51} viewBox="0 0 18 17" shapeRendering="crispEdges">
-            <Frame grid={CONDUCTOR} colour={(k) => `var(--quiet-musician-${k.toLowerCase()})`} />
-          </svg>
-        </span>
+    <div className="stage" ref={box} style={{ height: px(H) }} role="group" aria-label={label} onMouseLeave={() => { setHover(null); setHoverGroup(null); }}>
+      <div className="stage-art" style={{ transform: `scale(${k})` }} aria-hidden="true">
+        <img className="stage-backdrop" src={backdrop} alt="" width={W} height={H} draggable={false} />
+        {[...seats].sort((a, b) => a.floor - b.floor).map((s) => {
+          const n = nodes.find((x) => x.role === s.role)!;
+          const done = n.state === "idle" || n.state === "exited";
+          return (
+            <span key={s.role} className={`stage-player${dim(s.role) ? " dim" : ""}${done ? " done" : ""}`} style={{ left: s.x, top: s.floor - 52 }}>
+              <Musician instrument={s.instrument} state={poseOf(n, checking.includes(s.role))} role={s.role} scale={1} />
+            </span>
+          );
+        })}
+        <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : 0)} alt="" width={38} height={45}
+          style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
+        {p && <img className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />}
       </div>
+      {signs.map((g) => (g.name === hoverGroup ? null : (
+        <button key={g.name} type="button" className="stage-sign" style={{ left: px(g.x), top: px(BACK - 52) - 26 }}
+          onMouseEnter={() => setHoverGroup(g.name)} onFocus={() => setHoverGroup(g.name)} onClick={() => onOpenGroup?.(g.name)}>
+          {g.name} <span>· {g.count}</span>
+        </button>
+      )))}
+      {seats.filter(tagShown).map((s) => {
+        const mate = mates?.get(s.role);
+        return (
+          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: px(s.x + 20), top: px(s.floor - 52 + 4) }}>
+            {mate && s.role !== focus && (
+              <span className="stage-chips">
+                {mate.sent > 0 && <span className="stage-chip">sent {mate.sent}</span>}
+                {mate.received > 0 && <span className="stage-chip">received {mate.received}</span>}
+                {mate.empty > 0 && <span className="stage-chip warm">{mate.empty} {mate.empty === 1 ? "message" : "messages"} with no new work</span>}
+              </span>
+            )}
+            <button type="button" className={`stage-tag${s.role === selected ? " selected" : ""}`} aria-pressed={s.role === selected}
+              onMouseEnter={() => setHover(s.role)} onFocus={() => setHover(s.role)} onBlur={() => setHover(null)}
+              onClick={() => onSelect?.(s.role)}>
+              {s.role}
+            </button>
+          </span>
+        );
+      })}
+      {nodes.length > 0 && <span className={`stage-tag-slot${focus || hoverGroup ? " dim" : ""}`} style={{ left: px(COND.x), top: px(COND.y - 45 + 2) }}>
+        <span className="stage-tag assieme"><AssiemeBadge />Assieme</span>
+      </span>}
     </div>
   );
 }
