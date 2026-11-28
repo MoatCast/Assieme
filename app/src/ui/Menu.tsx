@@ -46,7 +46,10 @@ export function MenuButton({ label, children, className = "", align = "start", w
       e.preventDefault();
       e.stopPropagation();
       close();
-    } else if (e.key === "Tab") setOpen(false);
+    } else if (e.key === "Tab") {
+      button.current?.focus(); // the browser then moves on from the menu button
+      setOpen(false);
+    }
   };
   const onClick = (e: React.MouseEvent) => (e.target as HTMLElement).closest(ITEMS) && close();
 

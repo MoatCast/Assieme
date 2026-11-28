@@ -132,3 +132,64 @@ test("Toast: Undo then closes; closes by itself after its time, even when re-ren
   expect(onUndo).toHaveBeenCalledOnce();
   vi.useRealTimers();
 });
+
+test("AnswerKeys: ignores held keys, handled keys, and keys inside a sheet or menu open over it", () => {
+  const onAnswer = vi.fn();
+  render(<>
+    <AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} />
+    <div role="dialog"><button type="button">Stop team</button></div>
+  </>);
+  fireEvent.keyDown(window, { key: "1", repeat: true });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Stop team" }), { key: "1" });
+  const handled = new KeyboardEvent("keydown", { key: "1", cancelable: true });
+  handled.preventDefault();
+  window.dispatchEvent(handled);
+  expect(onAnswer).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("button", { name: /Behind a flag/ }), { key: "2" }); // focus on its own key still answers
+  expect(onAnswer).toHaveBeenCalledWith(1);
+});
+
+test("Sheet: Tab also reaches inputs, selects and links", () => {
+  render(<Sheet title="Connect" onClose={() => {}} actions={<Key kind="primary">Test</Key>}><input aria-label="Address" /><a href="#x">Help</a></Sheet>);
+  const dialog = screen.getByRole("dialog");
+  const key = screen.getByRole("button", { name: "Test" });
+  fireEvent.keyDown(key, { key: "Tab" }); // last → first
+  expect(document.activeElement).toBe(screen.getByLabelText("Address"));
+  fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(key);
+});
+
+test("Segmented: with no enabled choice selected, the first enabled option is the Tab stop", () => {
+  render(<Segmented label="Review" value="end" onChange={() => {}}
+    options={[{ value: "every", label: "Every change", disabled: true }, { value: "mine", label: "Decide for me" }, { value: "end", label: "At the end", disabled: true }]} />);
+  expect(screen.getByRole("radio", { name: "Decide for me" }).tabIndex).toBe(0);
+});
+
+test("Toast: hover or focus holds it; leaving starts the full time again", () => {
+  vi.useFakeTimers();
+  const onClose = vi.fn();
+  render(<Toast onUndo={() => {}} onClose={onClose}>✓ Sent</Toast>);
+  const toast = screen.getByRole("status");
+  act(() => vi.advanceTimersByTime(4000));
+  fireEvent.mouseEnter(toast);
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.mouseLeave(toast);
+  fireEvent.focus(screen.getByRole("button", { name: "Undo" }));
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.blur(screen.getByRole("button", { name: "Undo" }));
+  act(() => vi.advanceTimersByTime(4999));
+  expect(onClose).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(1));
+  expect(onClose).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+});
+
+test("Menu: Tab closes it with focus back on its button", () => {
+  render(<MenuButton label="Appearance"><MenuItem checked>Dark</MenuItem></MenuButton>);
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Appearance" }));
+});

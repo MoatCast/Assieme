@@ -10,6 +10,8 @@ export function Segmented<T extends string>({ options, value, onChange, label, d
   disabled?: boolean;
 }) {
   const usable = options.filter((o) => !o.disabled);
+  // With no enabled option chosen, the first enabled one takes the Tab stop, so the group can still be reached.
+  const stop = usable.some((o) => o.value === value) ? value : usable[0]?.value;
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!step || disabled || !usable.length) return;
@@ -22,7 +24,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, d
     <div className="ui-seg" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" data-value={o.value} aria-checked={o.value === value}
-          tabIndex={o.value === value ? 0 : -1} disabled={disabled || o.disabled} onClick={() => onChange(o.value)}>
+          tabIndex={o.value === stop ? 0 : -1} disabled={disabled || o.disabled} onClick={() => onChange(o.value)}>
           {o.label}
         </button>
       ))}

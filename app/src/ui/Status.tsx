@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TextAction } from "./Key";
 import "./ui.css";
 
@@ -33,13 +33,16 @@ export function Toast({ children, onUndo, onClose, duration = 5000 }:
   { children: ReactNode; onUndo?: () => void; onClose: () => void; duration?: number }) {
   const close = useRef(onClose);
   close.current = onClose; // a new onClose each render must not restart the timer
+  const [held, setHeld] = useState(0); // hover and focus inside hold it open; leaving starts the full time again
   useEffect(() => {
-    if (!duration) return;
+    if (!duration || held) return;
     const t = setTimeout(() => close.current(), duration);
     return () => clearTimeout(t);
-  }, [duration]);
+  }, [duration, held]);
+  const hold = (d: number) => () => setHeld((n) => Math.max(0, n + d));
   return (
-    <div className="ui-toast" role="status">
+    <div className="ui-toast" role="status" onMouseEnter={hold(1)} onMouseLeave={hold(-1)}
+      onFocus={hold(1)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && hold(-1)()}>
       <span>{children}</span>
       {onUndo && <TextAction onClick={() => { onUndo(); onClose(); }}>Undo</TextAction>}
     </div>

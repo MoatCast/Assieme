@@ -23,6 +23,7 @@
 .ui-text-action:hover { text-decoration-color: currentColor; }
 .ui-text-action:disabled { color: var(--color-text-mute); cursor: default; }
 
+.ui-answers-keys { display: contents; }
 .ui-answers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
 
 /* Focus, from "keyboard focus order": a 2 px ring in --color-focus with a 2 px gap. */

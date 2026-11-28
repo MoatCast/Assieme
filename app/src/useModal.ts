@@ -18,7 +18,7 @@ export default function useModal(onEscape: () => void, refocus: unknown[]) {
       e.stopPropagation();
       onEscape();
     } else if (e.key === "Tab") {
-      const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), textarea, [tabindex]:not([tabindex='-1'])") ?? [])];
+      const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1'])") ?? [])];
       const [first, last] = [items[0], items[items.length - 1]];
       if (!first) return;
       if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
