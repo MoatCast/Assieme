@@ -37,7 +37,7 @@ MOMENTS = {
            "timed-out": "2b-timed-out", "not-in-plan": "2b-not-in-plan"},
     "2c": {"default": "2c"}, "3": {"default": "3"}, "4": {"default": "4"}, "4d": {"default": "4d"},
     "5": {"default": "5", "seat-changed": "5-blink"}, "5b": {"default": "5b"}, "5d": {"default": "5d"},
-    "5e": {"default": "5e"}, "6": {"default": "6"}, "6b": {"default": "6b"}, "8a": {"default": "8a"},
+    "5e": {"default": "5e"}, "6": {"default": "6"}, "6b": {"default": "6b", "choose-agents": "6b-choose"}, "8a": {"default": "8a"},
     "8b": {"default": "8b"}, "start": {"default": "start"},
 }
 SAME_AS = {"4b": "4", "4c": "4", "5a": "5", "5c": "5", "5f": "5", "6b-choose": "6b"}
@@ -90,10 +90,10 @@ def variant(scene):
     if scene in service.SCENES:
         dim, layers = service.SCENES[scene]
         ls = []
-        for path, x, y in layers:
+        for path, x, y, *scale in layers:
             kind, rest = path.split("/", 1)
             if kind == "props":
-                ls.append(layer("prop", rest.removesuffix(".png"), x, y))
+                ls.append(layer("prop", rest.removesuffix(".png"), x, y, sprite_scale=scale[0] if scale else None))
             else:
                 who, name = rest.split("/")
                 ls.append(layer(who, name.removesuffix(".png"), x, y))
@@ -133,7 +133,8 @@ def build():
                 "backstage": {"image": "backdrop/backstage-big.png", "size": [632, 400], "sprite_scale": service.SPRITE,
                               "align": "right", "fade": "service.opacity_for (dither) into --color-ground"},
                 "stage": {"image": "backdrop/stage-big.png", "size": [632, 400], "sprite_scale": service.SPRITE,
-                          "align": "right", "shift": service.SHIFT, "text_edge": service.TEXT_EDGE,
+                          "align": "right, top", "shift": service.SHIFT, "text_edge": service.TEXT_EDGE,
+                          "floor_front_fade": list(service.FLOOR_FRONT), "top_bar": list(service.TOP_BAR),
                           "fade": "service.veil + service.opacity_for(text_edge) into --color-ground",
                           "podium": {"x": service.PODIUM_AT[0], "y": service.PODIUM_AT[1]},
                           "conductor": {"x": service.PODIUM[0], "y": service.PODIUM[1]}},
