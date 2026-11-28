@@ -269,20 +269,12 @@ async fn quit_check() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// "Stop agents and quit?", as an alert of the app's own: one attached to the panel would hide with the panel.
+/// "Stop agents and quit?" is drawn by the panel's page (Paper "Menu bar: quitting while agents run"). It was a native
+/// alert because a sheet attached to the panel would hide with it; the panel's own window now grows to the sheet's size
+/// instead, so there is nothing to hide, and a click away leaves it up. `open` false: the person kept the agents running.
 #[tauri::command]
-async fn quit_ask(app: tauri::AppHandle, text: String) -> bool {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    menubar::hide_panel(&app);
-    app.dialog()
-        .message(text)
-        .title("Stop agents and quit?")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Stop agents and quit".into(),
-            "Keep them running".into(),
-        ))
-        .blocking_show()
+async fn quit_sheet(app: tauri::AppHandle, open: bool) -> Result<(), String> {
+    menubar::quit_sheet(&app, open)
 }
 
 /// Quit Assieme… in the menu bar panel. `stop`: the person chose to stop the agents, so the service stops too.
@@ -482,7 +474,7 @@ pub fn run() {
             cli_install,
             cli_remove,
             quit_check,
-            quit_ask,
+            quit_sheet,
             quit
         ])
         .build(tauri::generate_context!())

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const appMisplaced = vi.fn<() => Promise<boolean>>();
 const appMove = vi.fn<() => Promise<void>>();
-vi.mock("./bridge", () => ({ appMisplaced: () => appMisplaced(), appMove: () => appMove() }));
+const quitApp = vi.fn<(stop: boolean) => Promise<void>>();
+vi.mock("./bridge", () => ({ appMisplaced: () => appMisplaced(), appMove: () => appMove(), quitApp: (s: boolean) => quitApp(s) }));
 vi.mock("./Shell", () => ({ default: () => <div>first run</div> }));
 
 import App from "./App";
@@ -41,4 +42,13 @@ test("a failed move says how to do it by hand", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Move to Applications" }));
   await flush();
   screen.getByText(/couldn't copy Assieme to \/Applications\. Drag Assieme to Applications in Finder/);
+});
+
+test("Quit leaves the app without stopping any agent", async () => {
+  appMisplaced.mockResolvedValue(true);
+  render(<App />);
+  await flush();
+  screen.getByRole("heading", { name: "Move Assieme to Applications" });
+  fireEvent.click(screen.getByRole("button", { name: "Quit" }));
+  expect(quitApp).toHaveBeenCalledWith(false);
 });

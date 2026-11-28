@@ -4,6 +4,8 @@ import {
   type Every, type ProjectCheck, type Schedule, type ScheduleTeam,
 } from "./bridge";
 import FolderSheet from "./FolderSheet";
+import "./Settings.css";
+import { Key, Segmented, Sheet, SidePanel } from "./ui";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -33,13 +35,13 @@ function Select({ label, value, onChange, children }: { label: string; value: st
     <div className="select">
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select>
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </div>
   );
 }
 
-function Sheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams: ScheduleTeam[]; onClose: () => void; onSaved: (rows: Schedule[]) => void }) {
+function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams: ScheduleTeam[]; onClose: () => void; onSaved: (rows: Schedule[]) => void }) {
   const [name, setName] = useState(edit?.name ?? "");
   const [project, setProject] = useState(edit?.project ?? "");
   const [task, setTask] = useState(edit?.task ?? "");
@@ -55,18 +57,6 @@ function Sheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(0);
-
-  useEffect(() => {
-    // Capture, so Escape closes only this sheet: Settings, behind it, listens for Escape too.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || setup) return;
-      e.stopPropagation();
-      if (confirming) setConfirming(false);
-      else onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, setup, confirming]);
 
   const verify = async (p: string) => {
     const id = ++latest.current;
@@ -119,109 +109,89 @@ function Sheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams
   const error = (k: string) => errors[k] && <p className="error">{errors[k]}</p>;
   const chosen = teams.find((t) => t.id === preset);
 
+  const field = (label: string, control: React.ReactNode) => (
+    <div className="sched-field"><div className="label">{label}</div><div className="control">{control}</div></div>
+  );
+  const whenLine = kind === "hours" ? (
+    <div className="inline">
+      <span>every</span>
+      <input className="mono hours" aria-label="Hours" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} />
+      <span>hours{next ? ` · Next run: ${dayWords(next)}` : ""}</span>
+    </div>
+  ) : (
+    <div className="inline">
+      {kind === "week" && (
+        <>
+          <span>on</span>
+          <Select label="Day" value={day} onChange={(v) => setDay(Number(v))}>
+            {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+          </Select>
+        </>
+      )}
+      <span>at</span>
+      <input className="mono time" type="time" aria-label="Time" value={at} onChange={(e) => setAt(e.target.value)} />
+      {next && <span>Next run: {dayWords(next)}</span>}
+    </div>
+  );
+
   return (
     <>
-      <div className="dim" onClick={onClose} />
-      <div className="sheet schedule-sheet" role="dialog" aria-label={edit ? "Edit schedule" : "New schedule"} style={{ gap: 20 }}>
-        <div className="sheet-head">
-          <div>
-            <h2>{edit ? "Edit schedule" : "New schedule"}</h2>
-            <p>{edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does this, and stops when it says it is done."}</p>
-          </div>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-        <label className="field">
-          <span>Name</span>
-          <input value={name} placeholder="Nightly tests" onChange={(e) => setName(e.target.value)} />
-          {error("name")}
-        </label>
-        <div className="field">
-          <div className="label">Project folder</div>
-          <div className="folder-pick">
-            <span className="mono grow">{project ? shortPath(project) : "No folder chosen"}</span>
-            <button type="button" className="btn-small" onClick={choose}>Choose…</button>
-          </div>
-          {check && !check.ok && (
-            <div className="folder-note">
-              <span>{check.reason}</span>
-              {folderButton && <button type="button" className="btn-small" onClick={folderButton.act}>{folderButton.label}</button>}
-            </div>
-          )}
-          {error("project")}
-        </div>
-        <label className="field">
-          <span>What to do</span>
-          <textarea rows={3} value={task} placeholder="Run the tests. Fix what breaks, one commit per fix." onChange={(e) => setTask(e.target.value)} />
-          {error("task")}
-        </label>
-        <label className="field">
-          <span>Team</span>
-          <Select label="Team" value={preset} onChange={setPreset}>
-            {teams.map((t) => <option key={t.id} value={t.id}>{t.label} · {t.who}</option>)}
-            {!chosen && <option value={preset}>{preset.replace(/^saved:/, "")}</option>}
-          </Select>
-          <p className="hint">Or a team you saved, with its agents and models. Daily limits you set on it apply to every run.</p>
-          {error("preset")}
-        </label>
-        <div className="field">
-          <div className="label">When</div>
-          <div className="pills">
-            {([["day", "Every day"], ["week", "Every week"], ["hours", "Every few hours"]] as const).map(([k, label]) => (
-              <button key={k} type="button" className={kind === k ? "on" : ""} aria-pressed={kind === k} onClick={() => setKind(k)}>{label}</button>
-            ))}
-          </div>
-          <div className="when-row">
-            {kind === "week" && (
-              <>
-                <span>on</span>
-                <Select label="Day" value={day} onChange={(v) => setDay(Number(v))}>
-                  {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+      <SidePanel title={edit ? "Edit schedule" : "New schedule"} onClose={onClose}
+        subtitle={edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does the task below and stops when it says it is done."}
+        footer={(
+          <>
+            <span className="sched-foot-note">Runs start while Assieme is open.</span>
+            {edit && <button type="button" className="text danger" onClick={() => setConfirming(true)}>Remove schedule</button>}
+            <button type="button" className="text" onClick={onClose}>Cancel</button>
+            <Key kind="primary" disabled={pending || !name.trim() || !project || !task.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
+          </>
+        )}>
+        <div className="sched-form">
+          {field("Name", <><input aria-label="Name" value={name} placeholder="Nightly tests" onChange={(e) => setName(e.target.value)} />{error("name")}</>)}
+          {field("Project folder", (
+            <>
+              <div className="inline">
+                <span className="box mono">{project ? shortPath(project) : "No folder chosen"}</span>
+                <button type="button" className="text strong" onClick={choose}>Choose…</button>
+              </div>
+              {check && !check.ok && (
+                <div className="folder-note">
+                  <span>{check.reason}</span>
+                  {folderButton && <Key size="sm" onClick={folderButton.act}>{folderButton.label}</Key>}
+                </div>
+              )}
+              {error("project")}
+            </>
+          ))}
+          {field("What to do", <><textarea aria-label="What to do" rows={3} value={task} placeholder="Run the tests. Fix what breaks, one commit per fix." onChange={(e) => setTask(e.target.value)} />{error("task")}</>)}
+          {field("Team", (
+            <>
+              <div className="team-line">
+                <Select label="Team" value={preset} onChange={setPreset}>
+                  {teams.map((t) => <option key={t.id} value={t.id}>{t.label} · {t.who}</option>)}
+                  {!chosen && <option value={preset}>{preset.replace(/^saved:/, "")}</option>}
                 </Select>
-              </>
-            )}
-            {kind === "hours" ? (
-              <>
-                <span>every</span>
-                <input className="mono hours" aria-label="Hours" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} />
-                <span>hours{next ? ` · Next run: ${dayWords(next)}` : ""}</span>
-              </>
-            ) : (
-              <>
-                <span>at</span>
-                <input className="mono time" type="time" aria-label="Time" value={at} onChange={(e) => setAt(e.target.value)} />
-                {next && <span>Next run: {dayWords(next)}</span>}
-              </>
-            )}
-          </div>
-          {error("every")}
-        </div>
-        <div className="sheet-foot">
+              </div>
+              <p className="hint">Or a team you saved, with its agents and models. Its agents, models and daily limits apply to every run.</p>
+              {error("preset")}
+            </>
+          ))}
+          {field("When", (
+            <>
+              <Segmented<"day" | "week" | "hours"> label="When" value={kind} onChange={setKind}
+                options={[{ value: "day", label: "Daily" }, { value: "week", label: "Weekly" }, { value: "hours", label: "Every few hours" }]} />
+              {whenLine}
+              {error("every")}
+            </>
+          ))}
           {error("run")}
-          <p>Runs start even when this app is closed: the background service starts them.</p>
-          <div className="sheet-actions">
-            {edit && <button type="button" className="btn-quiet remove" onClick={() => setConfirming(true)}>Remove schedule</button>}
-            <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn-primary" disabled={pending || !name.trim() || !project || !task.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</button>
-          </div>
         </div>
-      </div>
+      </SidePanel>
       {confirming && edit && (
-        <div className="modal-dim">
-          <div className="modal small" role="dialog" aria-label={`Remove ${edit.name}?`}>
-            <div className="modal-head">
-              <h2>Remove {edit.name}?</h2>
-              <p className="big">It won’t run again. A run going now carries on, and what its runs committed stays in Review.</p>
-            </div>
-            <div className="sheet-actions">
-              <button type="button" className="btn-quiet" onClick={() => setConfirming(false)}>Keep it</button>
-              <button type="button" className="btn-primary" onClick={remove}>Remove schedule</button>
-            </div>
-          </div>
-        </div>
+        <Sheet title={`Remove ${edit.name}?`} onClose={() => setConfirming(false)}
+          actions={<><Key onClick={() => setConfirming(false)}>Keep it</Key><Key kind="primary" onClick={remove}>Remove schedule</Key></>}>
+          <p className="set-empty">It won’t run again. A run going now carries on, and what its runs committed stays in Review.</p>
+        </Sheet>
       )}
       {setup && <FolderSheet project={project} onClose={() => setSetup(false)} onSaved={() => { setSetup(false); void verify(project); }} />}
     </>
@@ -257,16 +227,18 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
 
   const buttons = (s: Schedule) => {
     const out: React.ReactNode[] = [];
+    const link = (key: string, label: string, onClick: () => void) => <button key={key} type="button" className="text" onClick={onClick}>{label}</button>;
     if (s.state === "running") {
-      out.push(<button key="open" type="button" className="btn-small" onClick={() => onOpen(s.team, null)}>Open</button>);
-      out.push(<button key="stop" type="button" className="btn-small" onClick={() => act(() => scheduleStop(s.id))}>Stop run</button>);
+      out.push(<Key key="open" size="sm" onClick={() => onOpen(s.team, null)}>Open</Key>);
+      out.push(link("stop", "Stop run", () => void act(() => scheduleStop(s.id))));
     } else if (!s.paused && s.result === "failed") {
-      out.push(<button key="again" type="button" className="btn-small" onClick={() => act(() => scheduleRunNow(s.id))}>Try again now</button>);
+      out.push(<Key key="again" size="sm" onClick={() => act(() => scheduleRunNow(s.id))}>Try again now</Key>);
     } else if (!s.paused && s.review_role && (s.result === "finished" || s.result === "ended" || s.result === "stopped")) {
-      out.push(<button key="review" type="button" className="btn-small" onClick={() => onOpen(s.team, s.review_role)}>Review</button>);
+      out.push(<Key key="review" size="sm" onClick={() => onOpen(s.team, s.review_role)}>Review</Key>);
     }
-    out.push(<button key="pause" type="button" className="btn-small" onClick={() => act(() => schedulePause(s.id, !s.paused))}>{s.paused ? "Resume" : "Pause"}</button>);
-    out.push(<button key="edit" type="button" className="btn-small" onClick={() => openSheet(s)}>Edit</button>);
+    if (s.paused) out.push(<Key key="pause" size="sm" onClick={() => act(() => schedulePause(s.id, false))}>Resume</Key>);
+    else out.push(link("pause", "Pause", () => void act(() => schedulePause(s.id, true))));
+    out.push(link("edit", "Edit", () => openSheet(s)));
     return out;
   };
   const tone = (s: Schedule) => (s.state === "running" ? "running" : s.paused ? "" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "");
@@ -275,7 +247,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     <>
       <div className="set-head">
         <h1>Scheduled runs</h1>
-        <p>Teams that start on their own, such as nightly tests. Each run works on its own branch and waits in Review: nothing is merged.</p>
+        <p>Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review: no change is merged without you.</p>
       </div>
       {rows && (rows.length ? (
         <div className="set-list">
@@ -283,7 +255,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
             <div className="set-row" key={s.id}>
               <div className="set-text">
                 <b>{s.name}</b>
-                <span>{s.project_name} · {s.when} · {s.preset_label}: {s.who}</span>
+                <span><span className="set-code">{s.project_name}</span>, {s.when}, {s.preset_label}: {s.who}</span>
                 <span className={`sched-line ${tone(s)}`}>{s.state === "running" && <i />}{s.line}</span>
                 {s.note && <span>{s.note}</span>}
               </div>
@@ -297,13 +269,14 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
           <span>For example: every night, run the tests and fix what breaks. Or every Monday, update the dependencies.</span>
         </div>
       ))}
-      <div className="set-list note-row">
-        <span className="grow">Runs start even when this app is closed. A run missed while the Mac slept starts once when it wakes.</span>
-        <button type="button" className={rows && !rows.length ? "btn-small primary" : "btn-small"} onClick={() => openSheet("new")}>New schedule</button>
+      {!rows && !error && <p className="set-empty">Loading the schedules…</p>}
+      <div className="set-foot">
+        <span className="grow">Runs start while Assieme is open; scheduled runs wait until you open Assieme again. A run missed while the Mac slept starts once when it wakes.</span>
+        <Key kind="primary" onClick={() => openSheet("new")}>New schedule</Key>
       </div>
       {error && <p className="set-error">{error}</p>}
       {editing && (
-        <Sheet edit={editing === "new" ? null : editing} teams={teams} onClose={() => setEditing(null)}
+        <ScheduleSheet edit={editing === "new" ? null : editing} teams={teams} onClose={() => setEditing(null)}
           onSaved={(r) => { setRows(r); setEditing(null); }} />
       )}
     </>
