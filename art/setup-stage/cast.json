@@ -59,13 +59,15 @@
   "character": "914ba6c0-97d2-4864-8e09-872d522419d0"
  },
  "stagehand": {
-  "pick": "picks/stagehand.png",
+  "pick": "picks/stagehand-adult.png",
   "option": 2,
   "image_job": "62a2986a-9499-4317-8d6d-45a75f31c385",
   "rejects": [
-   "brown apron, distinct from gemini-cli's mustard; 0, 1, 4, 8, 12 have a mustard apron; 3, 7, 11, 14, 15 longer hair"
+   "brown apron, distinct from gemini-cli's mustard; 0, 1, 4, 8, 12 have a mustard apron; 3, 7, 11, 14, 15 longer hair",
+   "character 39d469d2-ceaf-4b2e-91cc-157a49e6e43b (P13, 28 Nov): chibi proportions, head about a third of his height beside the players; redrawn"
   ],
-  "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b"
+  "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+  "redraw": "edit_image_pro_flash 0beb91ce-7b46-448c-a6bd-d86e8e271c08 on picks/stagehand.png: adult proportions, same clothes (seed 7 282b2a35 rejected: taller than the players)"
  },
  "poses": {
   "claude-code-kneel-open": "536f23c5-7d34-4168-b340-5c02821526eb",
@@ -86,10 +88,10 @@
   "antigravity-kneel-open": "53c625e2-fc93-4160-83ea-c76c1ebba8da",
   "antigravity-tune": "614e6fe6-fc4d-41e5-87d8-8c3ddc6fa3e3",
   "antigravity-sit-case": "5b03bd55-4ea9-451f-bec8-8815940b02e2",
-  "stagehand-at-board": "ffc42ad7-5c8a-43f6-be4e-2da5c3db1e4c",
-  "stagehand-crate": "24ed91c4-f056-4db2-b4af-fef988b46c33",
-  "stagehand-carry-chairs": "01bf3e95-2dab-457b-b935-0ebc01c02423",
-  "stagehand-hold-sheet": "0158c0c2-0fa7-4a88-a897-18bf84d9b4b0",
+  "stagehand-at-board": "18bd7614-392f-4e50-b07f-0762f54348fb",
+  "stagehand-crate": "8c294094-02aa-4b74-8ea5-1edc3d58c79a",
+  "stagehand-carry-chairs": "c73ce68c-866d-4aa0-ac15-59902db427cd",
+  "stagehand-hold-sheet": "13fc7bd3-3e05-4e4f-b194-b3d3334b8739",
   "conductor-score-shut": "90971350-355f-47c2-bae2-d6386a951700",
   "conductor-score-open": "0dd03dc9-4acb-4371-9065-42b0ed8385af",
   "conductor-baton-raised": "43218330-d779-4ed0-9884-90f4e03a1fa4",
@@ -106,9 +108,9 @@
   "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png.",
   "conductor-pick-score-2..7": "pixelart_workbench edit 78e118fe-a82a-4dbe-b40a-4a0a8429320d: the white collar beside the crouching face repainted jacket blue (15 px; it read as a second face)",
   "claude-code all 65 frames (P24)": "coat recoloured from the band reviewer's green (#2a5f2e, #3c7f3a) to rust (#a63a28, #d9533a) with pixelart_workbench map_colors (58f8fe29).",
-  "codex all 65 frames (P9)": "1 px #2b2a28 outline outside the silhouette, an eye pixel and a lighter face plane (#e2b08e) with pixelart_workbench patch_pixels, map_colors and outline (99210e43). 14 kneeling and sitting frames sit 1 px lower at the bottom (the outline under the lowest point).",
+  "codex all 65 frames (P9)": "1 px #2b2a28 outline outside the silhouette, an eye pixel and a lighter face plane (#e2b08e) with pixelart_workbench patch_pixels, map_colors and outline (99210e43). The outline row under the lowest point of 14 kneeling and sitting frames was erased again (c0730012), so every frame keeps its pre-outline floor line.",
   "claude-code check-watch 2-6, 10-14 (P18)": "the arm straight out with a fist redrawn as a forearm raised in front of the chest, wrist at chin height with a watch and a one-pixel glint, drawn on frame 4 and copied to the other arm-out frames with pixelart_workbench (a84c2a78, cf9ed09e).",
-  "stagehand carry-chairs (P4)": "rebuilt from lift-crate-0: the crate replaced by two folded chairs held upright in front of him, in the chair prop's wood ramp with a dark outline (pixelart_workbench b0eaa3fc). The 8 frames alternate the pose and a one-pixel breath; a stepping walk needs a PixelLab animation of this pose."
+  "stagehand redraw (P13)": "trouser patch #b8791a mapped to #9f6c3f on the new pick (e1dd7b72); the switch plate the at-board edit drew erased (2d70a009); the folded chairs left standing in set-chair-8 and a scrap of sheet in uncover-7 erased (61dc0c96). Motions are pixminimax from the four poses; carry-chairs is now a stepping walk (P4)."
  },
  "unused_jobs": {
   "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",
@@ -333,50 +335,50 @@
    "who": "stagehand",
    "motion": "throw-switches",
    "kind": "loop",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "ba777cab-5406-46db-a1bd-be1b3d6ae3ce"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "4f2fa188-6837-4c3c-bc93-7176b73e41ca"
   },
   {
    "who": "stagehand",
    "motion": "check-watch",
    "kind": "loop",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "40e17eaf-7162-4463-82f9-dbe9e8f1d82f"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "25f9b68e-9f17-4c40-92b1-6eeb6fc4e9a1"
   },
   {
    "who": "stagehand",
    "motion": "lift-crate",
    "kind": "loop",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "e070c34f-a461-43a4-8ff5-c248f54bb0cb"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "36916d1d-f2d1-4c40-b3f9-4c3d6146c120"
   },
   {
    "who": "stagehand",
    "motion": "carry-chairs",
    "kind": "cycle",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "cd43eb43-6f78-40d6-be5d-674ca7ebe86d"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "e51d55be-7051-4c23-891f-e32cea20abc4"
   },
   {
    "who": "stagehand",
    "motion": "shrug",
    "kind": "once",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "e73a5307-7bdf-4fc4-bb99-06971757b528"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "8e8205a0-0b00-4884-b15c-b09270fe1e4a"
   },
   {
    "who": "stagehand",
    "motion": "set-chair",
    "kind": "once",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "c2bfa190-9d24-435e-ae6d-ad77ad713f8a"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "639c7c9c-753e-49e1-8385-031c888364cd"
   },
   {
    "who": "stagehand",
    "motion": "uncover",
    "kind": "once",
-   "character": "39d469d2-ceaf-4b2e-91cc-157a49e6e43b",
-   "group": "a384c0b8-9cf0-4b90-84bc-7d38c48b5334"
+   "character": "298f14cf-ab4e-448c-aa43-75360804bc27",
+   "group": "b16901d0-cfb0-458c-b4e9-2a7652bb8d75"
   }
  ],
  "animation_rejects": {
@@ -390,6 +392,6 @@
   "pick-score": "1f5996f1-ba5e-4e0e-ae5f-02559def864e",
   "downbeat": "c50b2766-1e40-4826-ac53-f7ac897bd062 (last frame dropped: its podium is the thicker one from conductor-pick)"
  },
- "balance_end": 348.9,
- "generations_used": 424.0
+ "balance_end": 310.9,
+ "generations_used": 462.0
 }

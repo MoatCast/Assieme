@@ -22,7 +22,7 @@ import still
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 8
 KIND = {  # motion -> how it plays (fetch_anims.py and handmade.py made them)
-    "walk": "cycle", "carry-chairs": "cycle",  # carry-chairs breathes on the spot: a stepping walk needs a PixelLab animation (P4)
+    "walk": "cycle", "carry-chairs": "cycle",
     "tune": "loop", "check-watch": "loop", "wait": "loop", "sit-idle": "loop", "idle": "loop",
     "throw-switches": "loop", "lift-crate": "loop",
     "open-case": "once", "close-case": "once", "turn-away": "once", "step-forward": "once", "shrug": "once",

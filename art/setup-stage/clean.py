@@ -31,7 +31,9 @@ def order(frames, loop=False, reverse=False):
     return f + f[-2:0:-1] if loop else f
 
 
-def clean(base_path, sources, loop=False, reverse=False, size=None):
+def clean(base_path, sources, loop=False, reverse=False, size=None, one_offset=False):
+    """one_offset: match only the first source and move every frame by that offset. Use it for an animation, whose
+    frames share one canvas with the feet fixed: matching each frame alone slides a crouch or a reach off the floor."""
     sb = states_build
     base = sb.rgba(base_path)
     pal = sb.PAL  # the band palette only: PixelLab rotations add shades outside it
@@ -40,9 +42,10 @@ def clean(base_path, sources, loop=False, reverse=False, size=None):
     w, h = size or (sb.W, sb.H)  # the band uses 40 x 52; the setup cast uses 56 x 56 so an open case fits
     origin = ((l + r) // 2 - w // 2, b - h)
     out = []
+    off = sb.match(base, sb.rgba(sources[0])) if one_offset else None
     for s in order(sources, loop, reverse):
         im = sb.rgba(s)
-        img, _lost = sb.cut(sb.place(im, sb.match(base, im)), origin, w, h)
+        img, _lost = sb.cut(sb.place(im, off or sb.match(base, im)), origin, w, h)
         out.append(sb.remap(sb.finish(img, pal), pal))  # the lit edge lifts dark pixels off the palette; snap them back
     return out
 

@@ -82,6 +82,19 @@ def test_clean_slot_size():
     assert out[0].getbbox() is not None
 
 
+def test_clean_one_offset_keeps_a_crouch_on_the_floor():
+    base = Image.new("RGBA", (56, 56))
+    for y in range(20, 56):
+        base.putpixel((28, y), PAL[y - 20] + (255,))  # a standing figure, one colour per row so one offset fits
+    stand = Image.new("RGBA", (60, 76))
+    stand.paste(base, (2, 10))                  # the same pose on the animation's bigger canvas
+    crouch = Image.new("RGBA", (60, 76))
+    crouch.paste(base.crop((0, 20, 56, 40)), (2, 10 + 26))  # head and body 6 px lower...
+    crouch.paste(base.crop((0, 46, 56, 56)), (2, 10 + 46))  # ...feet where they were
+    out = clean.clean(saved(base), [saved(stand), saved(crouch)], size=(56, 56), one_offset=True)
+    assert out[0].getbbox()[3] == out[1].getbbox()[3] == 56, [o.getbbox() for o in out]
+
+
 def test_clean_output_in_palette():
     base = os.path.join(HERE, "chars", "opencode", "east.png")
     out = clean.clean(base, [base], size=(56, 56))[0]

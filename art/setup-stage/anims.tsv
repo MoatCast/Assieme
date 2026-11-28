@@ -22,10 +22,10 @@ antigravity	walk	cycle	914ba6c0-97d2-4864-8e09-872d522419d0	7c178e27-3340-4134-a
 antigravity	tune	loop	914ba6c0-97d2-4864-8e09-872d522419d0	0be0baaa-6dd1-430f-a2e9-386a8ca014d3
 antigravity	check-watch	loop	914ba6c0-97d2-4864-8e09-872d522419d0	75850db6-2da5-48e5-b340-c8f7455053be
 antigravity	open-case	once	914ba6c0-97d2-4864-8e09-872d522419d0	6b3ed034-cf45-4cb6-937b-7a6763db7312
-stagehand	throw-switches	loop	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	ba777cab-5406-46db-a1bd-be1b3d6ae3ce
-stagehand	check-watch	loop	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	40e17eaf-7162-4463-82f9-dbe9e8f1d82f
-stagehand	lift-crate	loop	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	e070c34f-a461-43a4-8ff5-c248f54bb0cb
-stagehand	carry-chairs	cycle	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	cd43eb43-6f78-40d6-be5d-674ca7ebe86d
-stagehand	shrug	once	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	e73a5307-7bdf-4fc4-bb99-06971757b528
-stagehand	set-chair	once	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	c2bfa190-9d24-435e-ae6d-ad77ad713f8a
-stagehand	uncover	once	39d469d2-ceaf-4b2e-91cc-157a49e6e43b	a384c0b8-9cf0-4b90-84bc-7d38c48b5334
+stagehand	throw-switches	loop	298f14cf-ab4e-448c-aa43-75360804bc27	4f2fa188-6837-4c3c-bc93-7176b73e41ca
+stagehand	check-watch	loop	298f14cf-ab4e-448c-aa43-75360804bc27	25f9b68e-9f17-4c40-92b1-6eeb6fc4e9a1
+stagehand	lift-crate	loop	298f14cf-ab4e-448c-aa43-75360804bc27	36916d1d-f2d1-4c40-b3f9-4c3d6146c120
+stagehand	carry-chairs	cycle	298f14cf-ab4e-448c-aa43-75360804bc27	e51d55be-7051-4c23-891f-e32cea20abc4
+stagehand	shrug	once	298f14cf-ab4e-448c-aa43-75360804bc27	8e8205a0-0b00-4884-b15c-b09270fe1e4a
+stagehand	set-chair	once	298f14cf-ab4e-448c-aa43-75360804bc27	639c7c9c-753e-49e1-8385-031c888364cd
+stagehand	uncover	once	298f14cf-ab4e-448c-aa43-75360804bc27	b16901d0-cfb0-458c-b4e9-2a7652bb8d75

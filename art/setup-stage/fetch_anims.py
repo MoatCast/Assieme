@@ -44,13 +44,15 @@ if __name__ == "__main__":
         base = os.path.join(HERE, "final", who, START.get(motion, "stand-case") + ".png")
         if not os.path.exists(base):  # the stagehand has no case: his standing pose is "stand"
             base = os.path.join(HERE, "final", who, "stand.png")
+        if who == "stagehand":  # redrawn 28 Nov without the palette: match() compares exact colours, so match on his raw view
+            base = os.path.join(HERE, "chars", who, "east.png")
         d = os.path.join(HERE, "final", who)
         motion = re.sub(r"-v\d+$", "", motion)  # a redone animation ("walk-v2") replaces the motion it redoes
         for old in [f for f in os.listdir(d) if re.match(re.escape(motion) + r"-\d+\.png$", f)]:
             os.remove(os.path.join(d, old))
         if kind == "cycle":  # a walk: forward only; the last frame was aimed back at the first, so drop it
             srcs = srcs[:-1]
-        out = clean.clean(base, srcs, loop=kind == "loop", size=(56, 56))
+        out = clean.clean(base, srcs, loop=kind == "loop", size=(56, 56), one_offset=True)
         for n, im in enumerate(out):
             im.save(os.path.join(d, f"{motion}-{n}.png"))
         print(f"{who}/{motion}: {len(srcs)} source frames -> {len(out)}")
