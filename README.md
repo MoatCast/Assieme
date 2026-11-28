@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src-tauri/icons/128x128@2x.png" width="128" alt="Assieme">
+  <img src="assets/readme/icon.png" width="128" alt="Assieme">
 </p>
 
 <h1 align="center">Assieme</h1>
@@ -17,7 +17,11 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/band.png" width="880" alt="The band: a pianist, a violinist, a cellist raising a hand because it needs you, a flautist, the conductor, a trumpeter, a clarinettist, a bassist and a timpanist.">
+  <img src="assets/readme/welcome.gif" width="880" alt="Assieme's welcome screen: the band plays on a theatre stage while the planner, at the piano, raises a hand to ask whether to ship the retry change behind a flag or straight to main, and Assieme notes that it asked builder-3 to try another way.">
+</p>
+
+<p align="center">
+  <sub>The screenshots show the new design that the next release is built on. Version 0.2.0 looks different.</sub>
 </p>
 
 Assieme ("together", in Italian) runs a team of coding agents on your Mac: Claude Code, Codex, Antigravity, Gemini
@@ -25,8 +29,11 @@ CLI, OpenCode and Cursor. Each agent works on its own branch, in its own live te
 working, who has stopped and who needs you. When an agent gets stuck, loops or runs low on memory, Assieme fixes it on
 its own and lists what it did. Questions, merges and money stay yours.
 
+Assieme is built in Rust: one small native program, with no Python or Node runtime to install. It idles at about 35 MB
+of memory, its agent hooks start in under 5 ms, and the whole app is a 30 MB download.
+
 <p align="center">
-  <img src="assets/readme/needs-you.png" width="880" alt="The Assieme window: on the left, the team's agents grouped as needs you, working and done; on the right, the planner asking whether to ship behind a flag or straight to main, with answer buttons above its live terminal.">
+  <img src="assets/readme/needs-you.png" width="880" alt="The Assieme window: on the left, the team's six agents grouped as needs you, working and done, each drawn as its musician; on the right, the planner asking whether to ship the retry change behind a flag or straight to main, with answer buttons above its live terminal.">
 </p>
 
 ---
@@ -38,9 +45,8 @@ its own and lists what it did. Questions, merges and money stay yours.
 - **It fixes problems on its own.** A stuck agent, a repeated refused command, memory filling up: Assieme acts, checks
   that the fix worked, and pauses the agent and asks you if it did not.
 - **You decide what matters.** Agents never push. You review each branch, then merge, with Undo.
-- **Fast and light, because it runs on Rust.** Assieme is one Rust program that runs the terminals, watches the agents
-  and answers the app. There is no Python or Node runtime to install. It idles at about 35 MB of memory, its agent
-  hooks start in under 5 ms, and the app is a 30 MB download.
+- **Fast and light, because it is built in Rust.** One Rust program runs the terminals, watches the agents and answers
+  the app. It idles at about 35 MB of memory, its agent hooks start in under 5 ms, and the app is a 30 MB download.
 
 ## Assieme fixes it, then tells you
 
@@ -54,10 +60,11 @@ the agent and asks you. Every action is in Activity, with Undo where it applies.
 ## The team at a glance
 
 <p align="center">
-  <img src="assets/readme/overview.png" width="880" alt="Team overview: 2 problems fixed today, $4.20 spent of a $10 daily limit, what Assieme did today, and a map of who works with whom.">
+  <img src="assets/readme/overview.gif" width="880" alt="Team overview: the six agents play as a band on stage, each under its name, with Assieme conducting; 4.2M of 10M tokens used today; what Assieme did today; and each agent's day on a timeline.">
 </p>
 
-What Assieme did today, what the team has spent against its daily limit, and a map of who works with whom.
+The team plays as a band: each agent is a musician on stage, and Assieme conducts. Below the stage, what Assieme did
+today, the tokens used against the daily limit, and each agent's day on one timeline.
 
 ## Every terminal, live
 
@@ -70,7 +77,7 @@ Real terminals that keep running when the window is closed. Answer from the pane
 ## Review, then merge
 
 <p align="center">
-  <img src="assets/readme/review.png" width="880" alt="A review of the tester's branch: tests pass 212 of 212, no conflicts with main, a reviewer's note on line 15 with Ask tester to fix it, and Merge into main.">
+  <img src="assets/readme/review.png" width="880" alt="A review of tester's Tests for retry: tests pass 212 of 212, no conflicts with main, changes test files only, a reviewer's comment on line 18, and the keys Ask tester to fix 1 comment and Merge into main.">
 </p>
 
 The diff, the test results, the conflict check and the reviewer's notes, on one screen. Ask for changes, open a pull
@@ -79,7 +86,7 @@ request, or merge. Assieme refuses a merge that would lose work, and Undo puts t
 ## A new team, ready to work
 
 <p align="center">
-  <img src="assets/readme/new-team.png" width="880" alt="New team, last step: what Assieme does before the agents start, while they work and always, then 6 agents on This Mac and Start 6 agents.">
+  <img src="assets/readme/new-team.png" width="880" alt="Team and start: Assieme suggests a builder and a reviewer for the task, each with its coding agent, model, permissions and tools; on the right, what Assieme does before they start, while they work and always; and Start 2 agents.">
 </p>
 
 Choose a project, a task and a team, from one agent to a planner with builders, a reviewer and a tester. Before you
