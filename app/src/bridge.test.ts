@@ -146,3 +146,21 @@ test("isNotAvailableYet also knows an older service's answer, and nothing else",
   expect(bridge.isNotAvailableYet("Not ported yet: fix.stop.")).toBe(true);
   expect(bridge.isNotAvailableYet(new Error("Couldn't reach the agent."))).toBe(false);
 });
+
+test("teamsByMachine groups running teams by machine and adds this Mac's stopped ones", async () => {
+  invoke.mockImplementation((_cmd: string, a?: { method: string }) => Promise.resolve(({
+    "teams.list": { teams: [
+      { name: "shop", kind: "assieme", agents: 3, need: 1 },
+      { name: "docs", kind: "assieme", agents: 2, machine: "build-server", reachable: true },
+      { name: "mine", kind: "found", agents: 1 },
+    ], found_agents: [] },
+    "remote.machines": [{ name: "build-server", target: "b", state: "connected" }],
+    "teams.recent": { teams: [{ name: "old", project: "/p", task: "", stopped_at: "14:20", minutes: 5, tasks_done: 1 }] },
+  } as Record<string, unknown>)[a?.method ?? ""]));
+  const { machines } = await bridge.teamsByMachine();
+  expect(machines).toEqual([
+    { machine: null, label: "This Mac", reachable: true, teams: [
+      { name: "shop", running: true, agents: 3, need: 1 }, { name: "old", running: false, agents: 0, need: 0 }] },
+    { machine: "build-server", label: "build-server", reachable: true, teams: [{ name: "docs", running: true, agents: 2, need: 0 }] },
+  ]);
+});

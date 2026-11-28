@@ -370,7 +370,9 @@ impl Tools {
             return fail(format!("No saved team named {team}."));
         };
         let roles: Vec<Value> = tm.roles.iter().map(newteam::role_dict).collect();
-        self.starter.start(&tm.project, task, &roles, &Value::Object(tm.practices), None, None, &[])
+        let goal = brief::load(team)["goal"].as_str().unwrap_or("").to_string();
+        let task = if task.trim().is_empty() { goal.as_str() } else { task }; // Start again: the task it had
+        self.starter.start(&tm.project, task, &roles, &Value::Object(tm.practices), Some(team), None, &[])
     }
 
     // --- drafts ------------------------------------------------------------------------------------------
@@ -511,7 +513,7 @@ impl Tools {
         fn s(p: &Value, k: &str) -> String {
             p[k].as_str().unwrap_or("").to_string()
         }
-        let table: [(&'static str, F); 22] = [
+        let table: [(&'static str, F); 23] = [
             ("mcp.teammates", |t, p| t.teammates(&s(p, "address"))),
             ("mcp.message", |t, p| t.message(&s(p, "address"), &s(p, "to"), &s(p, "text"))),
             ("mcp.report", |t, p| t.report(&s(p, "address"), &s(p, "state"), &s(p, "note"))),
@@ -528,6 +530,7 @@ impl Tools {
             }),
             ("mcp.stop_agent", |t, p| t.stop_agent(&s(p, "team"), &s(p, "role"))),
             ("mcp.start_saved", |t, p| t.start_saved(&s(p, "team"), &s(p, "task"))),
+            ("team.start_again", |t, p| t.start_saved(&s(p, "team"), &s(p, "task"))),
             ("mcp.draft_save", |t, p| {
                 let roles = p["roles"].as_array().cloned().unwrap_or_default();
                 let practices = p["practices"].as_object().cloned();

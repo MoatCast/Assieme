@@ -14,6 +14,7 @@ use std::cell::RefCell;
 
 const GROUPS_ABOVE: usize = 8; // agents; above this the map draws groups
 const REFRESH_S: f64 = 120.0;
+const RECENT_TEAMS: usize = 10; // the no-team screen and the This Mac menu show a few
 const DONE_FOR_YOU: [&str; 4] = ["nudge", "compact", "tell", "quiet"]; // fixes; what the person did is in Activity
 const WORDS: [&str; 11] = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 pub const NEEDS_YOU: [&str; 3] = ["asking", "stuck", "waiting"];
@@ -112,6 +113,13 @@ fn aliases(rows: &[Value]) -> BTreeMap<String, String> {
 
 /// `report::aggregate` on this team's sessions, with agents and senders named by role. A folder belongs to one role.
 pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
+    let mine = sessions_of(rows, today);
+    let hours = ((now - midnight(now)).as_secs_f64() / 3600.0).max(1.0);
+    report::aggregate(&mine, Some(now), Some(hours), &[], &[])
+}
+
+/// Today's sessions of a team's agents, each named by its role.
+fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
     let alias = aliases(rows);
     let mut by_cwd: BTreeMap<String, &String> = BTreeMap::new();
     for r in rows {
@@ -119,7 +127,7 @@ pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
             by_cwd.entry(c).or_insert(role);
         }
     }
-    let mine: Vec<Session> = today
+    today
         .iter()
         .filter_map(|x| {
             let role = by_cwd.get(&real(x.cwd.as_deref())?)?;
@@ -128,9 +136,34 @@ pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
             x.turns.iter_mut().for_each(|t| t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone());
             Some(x)
         })
-        .collect();
-    let hours = ((now - midnight(now)).as_secs_f64() / 3600.0).max(1.0);
-    report::aggregate(&mine, Some(now), Some(hours), &[], &[])
+        .collect()
+}
+
+/// A gap shorter than this between two busy stretches is drawn as one.
+const SPAN_GAP_S: i64 = 120;
+
+/// Busy spans of one agent today: each turn from its start to its last call before the next turn, joined when
+/// close. Times as epoch ms.
+fn busy_spans(sessions: &[&Session], since: Timestamp) -> Vec<(i64, i64)> {
+    let mut starts: Vec<i64> =
+        sessions.iter().flat_map(|x| x.turns.iter().filter_map(|t| t.ts)).map(|t| t.as_millisecond()).collect();
+    let mut calls: Vec<i64> = sessions.iter().flat_map(|x| x.samples.iter().map(|(t, _)| t.as_millisecond())).collect();
+    starts.sort_unstable();
+    calls.sort_unstable();
+    let mut out: Vec<(i64, i64)> = vec![];
+    for (i, &start) in starts.iter().enumerate() {
+        let next = starts.get(i + 1).copied().unwrap_or(i64::MAX);
+        let end = calls.iter().copied().filter(|&c| c >= start && c < next).max().unwrap_or(start);
+        let (start, end) = (start.max(since.as_millisecond()), end.max(start));
+        if end < since.as_millisecond() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if start - last.1 <= SPAN_GAP_S * 1000 => last.1 = last.1.max(end),
+            _ => out.push((start, end)),
+        }
+    }
+    out
 }
 
 fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {
@@ -955,6 +988,88 @@ impl Brain {
         Ok(json!({"stopped": n}))
     }
 
+    /// "Today, agent by agent": each agent's busy spans from its logs, and its current wait (asking, stuck,
+    /// waiting) as an open span. shortcut: only the current wait is known; earlier waits aren't recorded, so they
+    /// show as gaps. Record pane states over time if the timeline needs them.
+    pub fn timeline(&self, team_name: &str) -> Result<Value, BrainError> {
+        let now = status::now_utc();
+        let built = self.map(team_name)?;
+        let rows = self.assieme_rows(Some(team_name));
+        let sessions = sessions_of(&rows, &self.today.sessions());
+        let iso = |ms: i64| Timestamp::from_millisecond(ms).map_or(Value::Null, |t| json!(t.to_string()));
+        let out: Vec<Value> = objects(&built, "panes")
+            .iter()
+            .map(|p| {
+                let role = s(p, "role");
+                let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == role).collect();
+                let busy = busy_spans(&mine, midnight(now));
+                let open = p["state"] == "working";
+                let mut spans: Vec<Value> = busy
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(a, b))| {
+                        let last = open && i + 1 == busy.len();
+                        json!({"from": iso(a), "to": if last { Value::Null } else { iso(b) }, "state": "busy"})
+                    })
+                    .collect();
+                if panes::URGENT.contains(&s(p, "state")) {
+                    let since = now.as_millisecond() - p["since_s"].as_i64().unwrap_or(0) * 1000;
+                    spans.push(json!({"from": iso(since), "to": null, "state": "waiting"}));
+                }
+                json!({"role": role, "spans": spans})
+            })
+            .collect();
+        Ok(json!({"roles": out}))
+    }
+
+    /// Send the notes held for an agent now, instead of with its next turn.
+    pub fn send_held(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
+        let Some(row) = self.live_row(team_name, role) else {
+            return Err(BrainError::new(format!("{role} isn't running.")));
+        };
+        let sent = quiet::send_now(&quiet::real(s(&row, "cwd")));
+        if sent > 0 {
+            live::record(live::Record {
+                action: "deliver",
+                agent: role,
+                reason: "You sent the held notes now.",
+                team: Some(team_name),
+                ..Default::default()
+            });
+        }
+        Ok(json!({"sent": sent}))
+    }
+
+    /// Saved teams that aren't running, last stopped first, with their last run.
+    pub fn recent(&self) -> Value {
+        let mut out: Vec<(i64, Value)> = vec![];
+        let Ok(dirs) = std::fs::read_dir(newteam::teams_dir()) else { return json!({"teams": []}) };
+        for dir in dirs.flatten() {
+            let name = dir.file_name().to_string_lossy().into_owned();
+            let Ok(tm) = crate::preset::load(&dir.path(), false) else { continue };
+            let rows = self.assieme_rows(Some(&name));
+            if rows.iter().any(|r| r["state"] == "live") {
+                continue;
+            }
+            let done = activity::list_rows(Some(&name), "all", None, None);
+            let run = run_of(&rows, &objects(&done, "rows"), &name);
+            let saved = std::fs::metadata(dir.path().join("team.toml")).and_then(|m| m.modified()).ok();
+            let ms = rows.iter().filter_map(|r| r["status_ms"].as_i64()).max().unwrap_or_else(|| {
+                saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+            });
+            let goal = crate::brief::load(&name)["goal"].clone();
+            out.push((
+                ms,
+                json!({"name": name, "project": tm.project, "task": goal,
+                                 "stopped_at": run["stopped_at"].as_str().unwrap_or(""),
+                                 "minutes": run["minutes"].as_i64().unwrap_or(0),
+                                 "tasks_done": run["tasks_done"].as_i64().unwrap_or(0)}),
+            ));
+        }
+        out.sort_by_key(|(ms, _)| -ms);
+        json!({"teams": out.into_iter().take(RECENT_TEAMS).map(|(_, t)| t).collect::<Vec<_>>()})
+    }
+
     /// The live terminal row of one agent.
     fn live_row(&self, team_name: &str, role: &str) -> Option<Value> {
         let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
@@ -1148,6 +1263,14 @@ impl Brain {
                 xs.iter().map(move |a| json!({"name": a.name, "cwd": real(a.cwd.as_deref()), "group": g}))
             })
             .collect();
+        for t in out.iter_mut().filter(|t| t["kind"] == "assieme" && t["agents"] != 0) {
+            // the This Mac menu and the menu bar: who needs the person, and the roles running
+            let panes = self.map(s(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
+            t["need"] = json!(panes.iter().filter(|p| needs_you(p)).count());
+            t["roles"] =
+                json!(panes.iter().filter(|p| p["state"] != "exited").map(|p| p["role"].clone()).collect::<Vec<_>>());
+            t["host"] = Value::Null; // this Mac; a team on another machine carries its machine
+        }
         json!({"teams": out.into_iter().filter(|t| t["agents"] != 0).collect::<Vec<_>>(), "found_agents": found_agents})
     }
 
@@ -1453,6 +1576,9 @@ impl Brain {
         );
         add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));
         add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?)));
+        add("team.timeline", Box::new(|b, p| b.timeline(arg(p, "team")?)));
+        add("held.send_now", Box::new(|b, p| b.send_held(arg(p, "team")?, arg(p, "role")?)));
+        add("teams.recent", Box::new(|b, _| Ok(b.recent())));
         add("agent.work", Box::new(|b, p| Ok(b.work(arg(p, "team")?, arg(p, "role")?))));
         let b = this.clone();
         out.push((
@@ -1489,5 +1615,26 @@ mod found_tests {
             .map(|a| a.name)
             .collect();
         assert_eq!(names, ["mine"]);
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+    use crate::model::Turn;
+
+    #[test]
+    fn busy_spans_run_from_each_turn_to_its_last_call_and_join_when_close() {
+        let t = |hm: &str| -> Timestamp { format!("2026-11-28T{hm}:00Z").parse().unwrap() };
+        let turn = |hm: &str| Turn { ts: Some(t(hm)), ..Turn::default() };
+        let x = Session {
+            turns: vec![turn("10:00"), turn("10:11"), turn("11:00")],
+            samples: vec![(t("10:05"), 1), (t("10:10"), 1), (t("10:20"), 1), (t("11:00"), 1)],
+            ..Session::default()
+        };
+        let ms = |hm: &str| t(hm).as_millisecond();
+        // 10:00-10:10 and 10:11-10:20 are a minute apart: one span; 11:00 has no later call
+        assert_eq!(busy_spans(&[&x], t("00:00")), vec![(ms("10:00"), ms("10:20")), (ms("11:00"), ms("11:00"))]);
+        assert_eq!(busy_spans(&[&x], t("10:30")), vec![(ms("11:00"), ms("11:00"))], "before `since` is left out");
     }
 }

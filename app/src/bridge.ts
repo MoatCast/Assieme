@@ -654,25 +654,41 @@ export const agentWork = (team: string, role: string) => brain<AgentWork>("agent
 
 // B2 Teams and messages
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
-export const teamStartAgain = (_team: string, _task?: string) => notYet<{ team: string }>("teamStartAgain");
+export const teamStartAgain = (team: string, task = "") => slow<{ team: string }>("team.start_again", { team, task }, 120);
 export type RecentTeam = { name: string; project: string; task: string; stopped_at: string; minutes: number; tasks_done: number };
-export const recentTeams = () => notYet<{ teams: RecentTeam[] }>("recentTeams");
+export const recentTeams = () => brain<{ teams: RecentTeam[] }>("teams.recent");
 /** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
 export type MachineTeams = {
   machine: string | null; label: string; reachable: boolean;
   teams: { name: string; running: boolean; agents: number; need: number }[];
 };
-export const teamsByMachine = () => notYet<{ machines: MachineTeams[] }>("teamsByMachine");
+export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
+  const [{ teams }, others, recent] = await Promise.all([
+    listTeams(), brain<import("./remote").Machine[]>("remote.machines"), recentTeams().catch(() => ({ teams: [] as RecentTeam[] })),
+  ]);
+  const row = (t: TeamListing & { machine?: string }) => ({ name: t.name, running: true, agents: t.agents, need: t.need ?? 0 });
+  const here = teams.filter((t) => t.kind === "assieme" && !(t as { machine?: string }).machine).map(row);
+  here.push(...recent.teams.filter((r) => !here.some((t) => t.name === r.name)).map((r) => ({ name: r.name, running: false, agents: 0, need: 0 })));
+  return {
+    machines: [
+      { machine: null, label: "This Mac", reachable: true, teams: here },
+      ...others.map((m) => ({
+        machine: m.name, label: m.name, reachable: m.state === "connected",
+        teams: teams.filter((t) => (t as { machine?: string }).machine === m.name).map(row),
+      })),
+    ],
+  };
+}
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[] };
 /** Deliver the messages held for a busy agent now instead of on its next pause. */
-export const heldSendNow = (_team: string, _role: string) => notYet<{ sent: number }>("heldSendNow");
+export const heldSendNow = (team: string, role: string) => slow<{ sent: number }>("held.send_now", { team, role }, 70);
 /** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
 export type Span = { from: string; to: string | null; state: "busy" | "waiting" };
-export const teamTimeline = (_team: string) => notYet<{ roles: { role: string; spans: Span[] }[] }>("teamTimeline");
+export const teamTimeline = (team: string) => brain<{ roles: { role: string; spans: Span[] }[] }>("team.timeline", { team });
 /** The team's task text, for the overview's task line. */
-export const teamTask = (_team: string) => notYet<{ task: string }>("teamTask");
-/** Activity rows gain `kind`; "finished" rows carry the agent's summary in `reason`. */
+export const teamTask = async (team: string) => ({ task: (await briefGet(team)).goal });
+/** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
 export type ActivityKind = "fix" | "answer" | "finished";
 
 // B3 Board, Review, Limits

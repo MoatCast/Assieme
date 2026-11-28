@@ -446,3 +446,25 @@ pub fn urgent(text: &str) -> bool {
     let t = text.trim();
     t.ends_with('?') || t.to_uppercase().starts_with("URGENT") || t.starts_with('!')
 }
+
+/// Send every note held for the agents in `to_cwd` now, whether or not they are busy. How many notes went.
+pub fn send_now(to_cwd: &str) -> usize {
+    let Some(asm) = real_asm() else { return 0 };
+    let notes = held().remove(to_cwd).unwrap_or_default();
+    let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new();
+    for n in notes {
+        batches
+            .entry((n["session"].as_str().map(String::from), n["to"].as_str().unwrap_or("").into()))
+            .or_default()
+            .push(n);
+    }
+    let mut sent = 0;
+    for ((_, to), notes) in batches {
+        let last = &notes[notes.len() - 1];
+        if capture(&asm, &["send", &to, &batch_text(&notes)], &env(last), 60).is_some() {
+            forget_delivered(&notes);
+            sent += notes.len();
+        }
+    }
+    sent
+}

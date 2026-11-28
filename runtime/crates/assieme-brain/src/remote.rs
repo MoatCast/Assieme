@@ -369,7 +369,9 @@ impl Remotes {
             for name in names {
                 let n = rows.iter().filter(|r| r["team"] == name && r["state"] == "live").count();
                 if n > 0 {
-                    out.push(json!({"name": name, "kind": "assieme", "agents": n, "machine": m, "reachable": ok}));
+                    out.push(
+                        json!({"name": name, "kind": "assieme", "agents": n, "machine": m, "host": m, "reachable": ok}),
+                    );
                 }
             }
         }
