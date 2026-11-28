@@ -1,0 +1,89 @@
+"""Tests for check.py and clean.py. Run: python3 -I art/setup-stage/test_check.py"""
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from PIL import Image  # noqa: E402
+
+import check  # noqa: E402
+import clean  # noqa: E402
+
+PAL = check.PAL
+
+
+def frame(size=(40, 52), colour=None, at=(5, 5)):
+    im = Image.new("RGBA", size)
+    if colour:
+        im.putpixel(at, colour + (255,))
+    return im
+
+
+def saved(im):
+    f = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    im.save(f.name)
+    return f.name
+
+
+def test_rejects_wrong_size():
+    assert check.check_frame(saved(frame((41, 52), PAL[0])), PAL) == ["size 41x52, want 40x52"]
+
+
+def test_size_none_skips_size():
+    assert check.check_frame(saved(frame((48, 48), PAL[0])), PAL, size=None) == []
+
+
+def test_rejects_stray_colour():
+    assert check.check_frame(saved(frame(colour=(0xFF, 0x00, 0xFF))), PAL) == ["stray colour #ff00ff"]
+
+
+def test_prop_missing():
+    case = (0x6E, 0x45, 0x26)
+    frames = [frame(colour=case), frame(), frame(colour=case)]
+    assert check.held_prop_present(frames, {case}, 1) is False
+    assert check.held_prop_present([frames[0], frames[2]], {case}, 1) is True
+
+
+def write_manifest(layer):
+    m = {"stage": {"crop2x": [0, 0, 206, 167]}, "moments": {"2": {"variants": {"ready": {"lights": [], "layers": [layer]}}}}}
+    f = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w")
+    json.dump(m, f)
+    f.close()
+    return f.name
+
+
+def test_manifest_needs_hold():
+    p = saved(frame(colour=PAL[0]))
+    errs = check.check_manifest(write_manifest({"who": "codex", "motion": "open-case", "kind": "once", "x": 10, "y": 90, "frames": [p]}))
+    assert any("needs a hold frame" in e for e in errs), errs
+
+
+def test_manifest_missing_file():
+    errs = check.check_manifest(write_manifest({"who": "codex", "motion": "walk", "kind": "loop", "x": 10, "y": 90, "frames": ["/no/such/walk-0.png"]}))
+    assert "missing /no/such/walk-0.png" in errs, errs
+
+
+def test_import_does_not_shadow():
+    assert clean.states_build.W == 40
+
+
+def test_order():
+    assert clean.order([0, 1, 2], reverse=True) == [2, 1, 0]
+    assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            try:
+                fn()
+                print("ok  ", name)
+            except AssertionError as e:
+                fails += 1
+                print("FAIL", name, e)
+    print(f"{fails} failed")
+    sys.exit(1 if fails else 0)
