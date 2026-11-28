@@ -1,32 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import { briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
+import { briefGet, briefRemove, briefSave, fieldOf, getSettings, type TeamBriefData } from "./bridge";
+import { Key, SidePanel, TextAction } from "./ui";
+import "./Sheets.css";
 
-/** "today 14:02", or the date for an older one. */
+/** "today at 14:02", "yesterday", or the date for an older one. */
 export function when(ms: number, now = Date.now()) {
   const d = new Date(ms);
-  return d.toDateString() === new Date(now).toDateString()
-    ? `today ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-    : d.toLocaleDateString([], { day: "numeric", month: "short" });
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return `today at ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  if (d.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).toDateString()) return "yesterday";
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-/** The brief every agent in the team reads, from Paper "v2 — Team: team brief". Nothing changes until Save. */
+/** The brief every agent in the team reads, Paper "Team: team brief". Nothing changes until Save. */
 export default function TeamBrief({ team, onClose }: { team: string; onClose: () => void }) {
   const [brief, setBrief] = useState<TeamBriefData | null>(null);
   const [goal, setGoal] = useState("");
-  const [rules, setRules] = useState("");
+  const [constraints, setConstraints] = useState("");
   const [removed, setRemoved] = useState<string[]>([]);
+  const [ruleCount, setRuleCount] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
 
   useEffect(() => {
-    void briefGet(team).then((b) => { setBrief(b); setGoal(b.goal); setRules(b.rules); }).catch((e) => setError(fieldOf(e).message));
+    void briefGet(team).then((b) => { setBrief(b); setGoal(b.goal); setConstraints(b.rules); }).catch((e) => setError(fieldOf(e).message));
+    void getSettings().then((s) => setRuleCount(Object.values(s.practices).filter(Boolean).length)).catch(() => {});
   }, [team]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const save = async () => {
     if (saving.current) return;
@@ -34,7 +34,7 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
     setPending(true);
     setError("");
     try {
-      await briefSave(team, goal, rules);
+      await briefSave(team, goal, constraints);
       for (const id of removed) await briefRemove(team, id);
       onClose();
     } catch (e) {
@@ -47,56 +47,42 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
   const decisions = (brief?.decisions ?? []).filter((d) => !removed.includes(d.id));
 
   return (
-    <>
-      <div className="dim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-label="Team brief" style={{ gap: 20 }}>
-        <div className="sheet-head">
+    <SidePanel title="Team brief" subtitle="Agents read the team brief when they start and before they ask for a decision." onClose={onClose}
+      footer={<>
+        {error && <span className="sp-error" role="alert">{error}</span>}
+        <TextAction onClick={onClose}>Cancel</TextAction>
+        <Key kind="primary" disabled={pending || !brief} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
+      </>}>
+      <div className="sp-body">
+        <label className="sp-grow">
+          <span className="sp-mute">Goal</span>
+          <textarea className="sp-input" rows={3} value={goal} disabled={!brief} onChange={(e) => setGoal(e.target.value)} />
+        </label>
+        <label className="sp-grow">
+          <span className="sp-mute">Constraints</span>
+          <textarea className="sp-input" rows={3} value={constraints} disabled={!brief} onChange={(e) => setConstraints(e.target.value)} />
+          <span className="sp-small">Constraints for this team only. {ruleCount === null ? "The team rules" : `The ${ruleCount} team rules`} apply as well.</span>
+        </label>
+        <div className="sp-grow">
+          <div className="sp-decisions-head">
+            <span className="sp-mute">Decisions</span>
+            <span className="sp-mute">Your answers are saved here, so no agent asks twice.</span>
+          </div>
           <div>
-            <h2>Team brief</h2>
-            <p>Every agent in {team} reads this.</p>
-          </div>
-          <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="var(--quiet-slate)" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-        <label className="field">
-          <span>Goal</span>
-          <textarea rows={3} value={goal} disabled={!brief} onChange={(e) => setGoal(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Rules</span>
-          <textarea rows={4} value={rules} disabled={!brief} onChange={(e) => setRules(e.target.value)} />
-        </label>
-        <div className="field">
-          <div className="decisions-head">
-            <div className="label">Decisions</div>
-            <span>Your answers land here, so nobody asks twice</span>
-          </div>
-          <div className="decisions">
             {decisions.map((d) => (
-              <div key={d.id} className="decision">
+              <div key={d.id} className="sp-decision">
                 <div>
                   <p>{d.q}</p>
                   <b>{d.a}</b>
-                  <small>Asked by <code>{d.role}</code> · {when(d.ms)}</small>
+                  <span className="sp-small">Asked by <code>{d.role}</code> {when(d.ms)}</span>
                 </div>
-                <button type="button" className="link" aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])}>Remove</button>
+                <TextAction aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])}>Remove</TextAction>
               </div>
             ))}
-            {brief && !decisions.length && <p className="none">None yet.</p>}
-          </div>
-        </div>
-        <div className="sheet-foot">
-          {error && <p className="error">{error}</p>}
-          <p>Agents read the brief when they start and before they ask you anything.</p>
-          <div className="sheet-actions">
-            <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn-primary" disabled={pending || !brief} onClick={save}>{pending ? "Saving…" : "Save"}</button>
+            {brief && !decisions.length && <p className="sp-mute">None yet.</p>}
           </div>
         </div>
       </div>
-    </>
+    </SidePanel>
   );
 }

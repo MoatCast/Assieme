@@ -3,7 +3,7 @@ import type { ModelOptions, RoleDraft } from "./bridge";
 const EFFORT: Record<string, string> = {
   low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
 };
-const effortLabel = (e: string) => EFFORT[e] ?? e;
+export const effortLabel = (e: string) => EFFORT[e] ?? e;
 
 /** The row's button text: "Default", or what was picked ("Opus · High"). */
 export function choiceLabel(role: RoleDraft, options: ModelOptions | null): string {
