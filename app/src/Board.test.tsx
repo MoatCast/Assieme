@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { BoardCard, BoardData } from "./bridge";
 
-const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
+const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
+  boardEdit: vi.fn(), boardAddWithNote: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
@@ -33,14 +34,14 @@ afterEach(cleanup);
 test("cards sit in their columns, with the head counting them", async () => {
   await open(BOARD([
     card("1", { role: null, by: "you" }), card("2", { status: "doing" }), card("3", { status: "done", note: "212 tests pass", moved_s: 540 }),
-  ], { spend: { tokens: 12400, waste_share: 0.1 } }));
+  ]));
   expect(screen.getByRole("heading", { name: "Retry with backoff" })).toBeTruthy();
-  expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks · planned by planner · 1 done");
-  expect(screen.getByText(/Today:/).textContent).toBe("Today: 12K tokens");
+  expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks planned by planner, 1 done");
+  expect(screen.queryByText(/Today:/)).toBeNull();
   expect(column("To do").getByText("task 1")).toBeTruthy();
   expect(column("To do").getByText("Not assigned yet")).toBeTruthy();
   expect(column("Doing").getByText("task 2")).toBeTruthy();
-  expect(column("Done").getByText("212 tests pass · 9m ago")).toBeTruthy();
+  expect(column("Done").getByText("212 tests pass · 9 min ago")).toBeTruthy();
   expect(column("Review").getByText(/No work to review yet/)).toBeTruthy();
 });
 
@@ -50,10 +51,10 @@ test("a doing card shows its agent, and its fix when the agent needs you", async
     card("1", { status: "doing", agent: { role: "builder-1", state: "working", since_s: 120, detail: "", fix: null, reachable: true } }),
     card("2", { status: "doing", role: "builder-3", agent: { role: "builder-3", state: "stuck", since_s: 1080, detail: "", fix, reachable: true } }),
   ]));
-  expect(screen.getByTestId("task-1").textContent).toContain("working · 2m");
+  expect(screen.getByTestId("task-1").textContent).toContain("working for 2 min");
   const stuck = screen.getByTestId("task-2");
   expect(stuck.className).toContain("needs");
-  expect(stuck.textContent).toContain("seems stuck · 18m");
+  expect(stuck.textContent).toContain("seems stuck · 18 min");
   fireEvent.click(within(stuck).getByRole("button", { name: "Ask it to try another way" }));
   await flush();
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "f1", button: "b1" });
@@ -106,20 +107,25 @@ test("no team offers New team, and a new refresh key reads again", async () => {
   expect(task).toHaveBeenCalled();
 });
 
-test("a card's menu moves it to another column, or removes it", async () => {
-  b.boardMove.mockResolvedValue({});
+test("a card's menu moves it to another column, or removes it, and each change can be undone", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: false });
   b.boardRemove.mockResolvedValue({ ok: true });
+  b.boardUndo.mockResolvedValue({ told: false });
   await open(BOARD([card("1", { status: "doing" })]));
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["To do", "Doing", "Review", "Done"]);
+  expect(menu.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["To do", "✓Doing", "Review", "Done" + "builder-1 is told the task is done"]);
   expect((menu.getByRole("menuitemradio", { name: "Doing" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(menu.getByRole("menuitemradio", { name: "Review" }));
   await flush();
-  expect(b.boardMove).toHaveBeenCalledWith("shop", "1", "review");
+  expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "review");
   expect(screen.queryByRole("menu")).toBeNull();
   expect(b.boardGet).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("status").textContent).toContain("Moved to Review.");
+  fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(b.boardUndo).toHaveBeenCalledWith("shop", "1");
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
@@ -127,15 +133,62 @@ test("a card's menu moves it to another column, or removes it", async () => {
   fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
   await flush();
   expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
+  expect(screen.getByRole("status").textContent).toContain("Removed “task 1”.");
 });
 
-test("a move the brain refuses says why on the card", async () => {
-  b.boardMove.mockRejectedValue(new Error("No task 1 on this board."));
+test("moving a card to Done tells its agent, and the toast says so", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: true });
+  await open(BOARD([card("1", { status: "doing" })]));
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("Moved to Done. builder-1 was told the task is done.");
+});
+
+test("the undo toast stays as long as the brain keeps the undo: 30 s", async () => {
+  vi.useFakeTimers();
+  try {
+    b.boardRemove.mockResolvedValue({ ok: true });
+    await open(BOARD([card("1")]));
+    fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+    expect(screen.getByRole("status")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a move the brain refuses says why, with no Undo", async () => {
+  b.boardMoveTell.mockRejectedValue(new Error("No task 1 on this board."));
   await open(BOARD([card("1")]));
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Done" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
-  expect(screen.getByTestId("task-1").textContent).toContain("No task 1 on this board.");
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("No task 1 on this board.");
+  expect(within(status).queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("Give it to… hands a card to an agent; Edit… changes its words", async () => {
+  b.boardAssign.mockResolvedValue({ told: true });
+  b.boardEdit.mockResolvedValue({});
+  await open(BOARD([card("1", { role: null, by: "you" }), card("2", { status: "doing", role: "builder-3" })]));
+  fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "builder-3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Give it" }));
+  await flush();
+  expect(b.boardAssign).toHaveBeenCalledWith("shop", "1", "builder-3");
+  fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Edit/ }));
+  fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Renamed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.boardEdit).toHaveBeenCalledWith("shop", "1", { title: "Renamed", note: "" });
 });
 
 test("New task adds a card, for nobody or for an agent", async () => {
@@ -151,12 +204,24 @@ test("New task adds a card, for nobody or for an agent", async () => {
   expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null);
   expect(close).toHaveBeenCalledWith(true, undefined);
   fireEvent.change(screen.getByLabelText(/Give it to/), { target: { value: "builder-1" } });
-  expect(screen.getByText(/is told about it now/).textContent).toContain("builder-1");
+  expect(screen.getByText(/gets it after its current task/).textContent).toContain("builder-1");
   b.boardAdd.mockResolvedValue({ card: card("10"), told: false });
   fireEvent.click(add);
   await flush();
   expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1");
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
+});
+
+test("New task with notes sends them with the card", async () => {
+  b.boardAddWithNote.mockResolvedValue({ card: card("9"), told: true });
+  const close = vi.fn();
+  render(<NewTask team="shop" roles={["builder-1"]} onClose={close} />);
+  fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Log each retry attempt" } });
+  fireEvent.change(screen.getByLabelText(/Notes/), { target: { value: "see retry.py" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+  await flush();
+  expect(b.boardAddWithNote).toHaveBeenCalledWith("shop", "Log each retry attempt", null, "see retry.py");
+  expect(b.boardAdd).not.toHaveBeenCalled();
 });
 
 test("New task keeps the sheet open with the reason when adding fails, and Escape closes it", async () => {
@@ -168,7 +233,7 @@ test("New task keeps the sheet open with the reason when adding fails, and Escap
   await flush();
   expect(screen.getByText(/This board is full/)).toBeTruthy();
   expect(close).not.toHaveBeenCalled();
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(close).toHaveBeenCalledWith(false);
 });
 
@@ -181,19 +246,19 @@ test("a review card previews its branch: start, then open and stop, or see why i
   const { review } = await open(BOARD([card("1", { status: "review", branch }), card("2", { status: "review", role: "builder-2", branch }),
     card("3", { status: "review", role: "builder-3", branch })]));
   b.previewList.mockResolvedValue([PREVIEW("builder-2"), PREVIEW("builder-3", { state: "failed", url: null, reason: "npm run dev stopped." })]);
-  fireEvent.click(within(screen.getByTestId("task-1")).getByRole("button", { name: "Preview" }));
+  fireEvent.click(within(screen.getByTestId("task-1")).getByRole("button", { name: "Start preview" }));
   await flush();
   expect(b.previewStart).toHaveBeenCalledWith("shop", "builder-1", null, false, null);
   await flush();
   const two = screen.getByTestId("task-2");
-  expect(two.textContent).toContain("Preview at localhost:5175");
+  expect(two.textContent).toContain("Running at localhost:5175");
   fireEvent.click(within(two).getByRole("button", { name: "Open preview" }));
   expect(b.openLink).toHaveBeenCalledWith("http://localhost:5175");
   fireEvent.click(within(two).getByRole("button", { name: "Stop" }));
   await flush();
   expect(b.previewStop).toHaveBeenCalledWith("shop", "builder-2");
   const three = screen.getByTestId("task-3");
-  expect(three.textContent).toContain("The preview didn't start");
+  expect(three.textContent).toContain("The preview didn’t start");
   fireEvent.click(within(three).getByRole("button", { name: "See why" }));
   expect(review).toHaveBeenCalledWith("shop", "builder-3");
 });
@@ -205,7 +270,7 @@ test("faces: a card's agent chip shows its musician", async () => { // step 31
 
 test("New task sits in the Board's own header", async () => {
   const { task } = await open(BOARD([card("1")]));
-  const head = screen.getByRole("heading", { name: "Retry with backoff" }).parentElement!;
-  fireEvent.click(within(head).getByRole("button", { name: "New task" }));
+  const head = screen.getByRole("heading", { name: "Retry with backoff" }).parentElement!.parentElement!;
+  fireEvent.click(within(head).getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
 });
