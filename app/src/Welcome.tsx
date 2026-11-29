@@ -4,6 +4,7 @@ import SetupPage from "./SetupPage";
 import StageSlot from "./StageSlot";
 import { useMusicianMode } from "./musicianMode";
 import { useReducedMotion } from "./SetupStage";
+import { useInFront } from "./Stage";
 import sceneGif from "./assets/setup-pictures/welcome-scene.gif";
 import sceneStill from "./assets/setup-pictures/welcome-scene.png";
 
@@ -16,7 +17,8 @@ const STEPS = [
 /** Paper "1 Welcome (first launch)". The picture on the right is an example, not live: it is inert. */
 export default function Welcome({ onContinue, onBringOver, privacy }: { onContinue: () => void; onBringOver?: () => void; privacy: React.ReactNode }) {
   const mode = useMusicianMode();
-  const still = useReducedMotion() || mode === "still";
+  const front = useInFront();  // the GIF rests while the window is behind others, like the stage
+  const still = useReducedMotion() || mode === "still" || !front;
   const scene = mode === "off" ? undefined : `url(${still ? sceneStill : sceneGif})`;
   return (
     <SetupPage stage={{ step: "welcome", git: false, tools: {} }} bodyClass="welcome-main"

@@ -46,7 +46,7 @@ export type Kind = "pose" | "once" | "loop";
 export type Layer = {
   key: string; frames: string[]; kind: Kind; x: number; y: number;
   scale: 1 | 2; dim?: number; flip?: boolean; squash?: boolean; onPodium?: boolean;
-  play?: boolean;      // the scene's one moving layer (spec: at most one loop at a time)
+  play?: boolean;      // the scene's one moving layer (spec: at most one loop at a time), plus any 1.6 s walk-in
   arrive?: boolean;    // walks in from the right wing to its mark, then holds
   blink?: boolean;
 };
@@ -119,7 +119,7 @@ function band(seats: SeatOnStage[], blink: Set<string> = new Set()): Layer[] {
 
 const PLACES = [[448, FRONT], [392, BACK], [404, FRONT], [436, BACK], [360, FRONT], [480, BACK]] as const;
 
-function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: AgentKind } | undefined, arriving?: AgentKind): Layer[] {
+function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: AgentKind } | undefined, arriving: AgentKind[] = []): Layer[] {
   const layers: Layer[] = [prop("stand", 508, PODIUM[1], 1, { onPodium: true })];
   if (offer) {
     offer.kinds.filter((k) => k !== offer.highlight).forEach((k, i) =>
@@ -134,11 +134,13 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
     if (!p) return;
     layers.push(prop("mark", x, y + 1, 1, { key: `mark:${t.kind}`, dim: 0.55, squash: true }));
     const at = (motion: string, kind: Kind, extra: Partial<Layer> = {}) => {
-      const moving = kind !== "pose" && !main;
-      if (moving) main = true;
+      // A walk-in always walks; it doesn't take the one moving layer from a tool that is busy.
+      const moving = kind !== "pose" && (!!extra.arrive || !main);
+      if (moving && !extra.arrive) main = true;
       layers.push(who(t.kind, `${p}/${motion}`, kind, x, y, { play: moving, ...extra }));
     };
-    if (t.state === "ready") at(arriving === t.kind ? "walk" : "stand-case", arriving === t.kind ? "loop" : "pose", { arrive: arriving === t.kind });
+    const walks = arriving.includes(t.kind);
+    if (t.state === "ready") at(walks ? "walk" : "stand-case", walks ? "loop" : "pose", { arrive: walks });
     else if (t.state === "waiting") layers.push(who(t.kind, `${p}/wait`, "loop", x, y, { dim: 0.75 }));
     else if (t.state === "installing") at("open-case", "once");
     else if (t.state === "signing-in") { at("tune", "loop"); layers.push(prop("case-small", x + 34, y + 1)); }
@@ -164,8 +166,8 @@ const SERVICE = {
   move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 384 },
 } as const;
 
-/** The stage for a moment. blink: roles whose seat just changed. arriving: the tool walking in. */
-export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind } = {}): Stage {
+/** The stage for a moment. blink: roles whose seat just changed. arriving: the tools walking in. */
+export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind[] } = {}): Stage {
   const stage = (lights: Lights, layers: Layer[], edge: "task" | "team" = "task", covered = false): Stage =>
     ({ backdrop: `stage-${lights}-${edge}`, origin: STAGE_W, lights, layers: [...layers, podium(covered)] });
   switch (scene.at) {

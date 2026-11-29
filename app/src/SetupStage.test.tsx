@@ -40,6 +40,14 @@ describe("setup stage", () => {
     expect(page?.frames[page.frames.length - 1]).toBe("conductor/turn-page-15");
   });
 
+  it("walks every arriving tool in, even while another tool installs", () => {
+    const scene: SetupScene = { at: "ready", tools: [{ kind: "codex", state: "installing" }, { kind: "claude", state: "ready" }, { kind: "gemini", state: "ready" }] };
+    const walks = stageFor(scene, { arriving: ["claude", "gemini"] }).layers.filter((l) => l.frames[0]?.includes("/walk-"));
+    expect(walks).toHaveLength(2);
+    expect(walks.every((l) => l.play && l.arrive)).toBe(true);
+    expect(stageFor(scene, { arriving: ["claude", "gemini"] }).layers.find((l) => l.frames[0]?.includes("/open-case-"))?.play).toBe(true);
+  });
+
   it("keeps twelve seats right of the text column", () => {
     expect(Math.min(...seatSpots(12).map((p) => p.x))).toBeGreaterThanOrEqual(336);
   });

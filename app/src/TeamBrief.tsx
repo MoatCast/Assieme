@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { briefGet, briefRemove, briefSave, fieldOf, getSettings, type TeamBriefData } from "./bridge";
+import { briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
 import { PLAIN_TEXT, Key, SidePanel, TextAction } from "./ui";
 import "./Sheets.css";
 
@@ -18,14 +18,12 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
   const [goal, setGoal] = useState("");
   const [constraints, setConstraints] = useState("");
   const [removed, setRemoved] = useState<string[]>([]);
-  const [ruleCount, setRuleCount] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
 
   useEffect(() => {
     void briefGet(team).then((b) => { setBrief(b); setGoal(b.goal); setConstraints(b.rules); }).catch((e) => setError(fieldOf(e).message));
-    void getSettings().then((s) => setRuleCount(Object.values(s.practices).filter(Boolean).length)).catch(() => {});
   }, [team]);
 
   const save = async () => {
@@ -61,7 +59,7 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
         <label className="sp-grow">
           <span className="sp-mute">Constraints</span>
           <textarea {...PLAIN_TEXT} className="sp-input" rows={3} value={constraints} disabled={!brief} onChange={(e) => setConstraints(e.target.value)} />
-          <span className="sp-small">Constraints for this team only. {ruleCount === null ? "The team rules" : `The ${ruleCount} team rules`} apply as well.</span>
+          <span className="sp-small">Constraints for this team only. {brief?.rule_count == null ? "The team rules" : `The ${brief.rule_count} team rules`} apply as well.</span>
         </label>
         <div className="sp-grow">
           <div className="sp-decisions-head">

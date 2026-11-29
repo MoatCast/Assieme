@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), getSettings: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
+const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
 vi.mock("./bridge", () => b);
 
 import TeamBrief, { when } from "./TeamBrief";
 
-const BRIEF = { goal: "Ship retries", rules: "No API changes", decisions: [
+const BRIEF = { goal: "Ship retries", rules: "No API changes", rule_count: 14, decisions: [
   { id: "d1", q: "Flag or main?", a: "Behind a flag", role: "planner", by: "you", ms: Date.now() },
   { id: "d2", q: "Which Python?", a: "3.12 only", role: "tester", by: "agent", ms: 0 }] };
 const open = async () => {
@@ -21,7 +21,6 @@ beforeEach(() => {
   b.briefGet.mockResolvedValue(BRIEF);
   b.briefSave.mockResolvedValue(BRIEF);
   b.briefRemove.mockResolvedValue(BRIEF);
-  b.getSettings.mockResolvedValue({ practices: { a: true, b: true, c: false } });
 });
 afterEach(cleanup);
 
@@ -33,7 +32,7 @@ test("shows the goal, the rules and each decision with who asked", async () => {
   expect(screen.getByText("planner")).toBeTruthy();
   expect(when(Date.now())).toMatch(/^today at \d\d:\d\d$/);
   expect(when(Date.now() - 864e5)).toBe("yesterday");
-  screen.getByText("Constraints for this team only. The 2 team rules apply as well.");
+  screen.getByText("Constraints for this team only. The 14 team rules apply as well.");
   expect(when(0)).not.toMatch(/today/);
 });
 

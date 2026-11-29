@@ -81,7 +81,7 @@ function useReducedMotion() {
 }
 
 /** The window is in front: the stage moves only then. */
-function useInFront() {
+export function useInFront() {
   const get = () => typeof document === "undefined" || (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
   const [front, setFront] = useState(get);
   useEffect(() => {

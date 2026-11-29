@@ -85,18 +85,18 @@ function Stage({ scene }: { scene: SetupScene }) {
   const reduced = useReducedMotion();
   const still = reduced || mode === "still";
 
-  // A tool that becomes ready walks in, one at a time.
+  // A tool that becomes ready walks in; tools ready in the same update walk in together.
   const readyNow = scene.at === "ready" ? scene.tools.filter((t) => t.state === "ready").map((t) => t.kind) : [];
   const wasReady = useRef<AgentKind[] | null>(null);
-  const [arriving, setArriving] = useState<AgentKind | undefined>();
+  const [arriving, setArriving] = useState<AgentKind[]>([]);
   const readyKey = readyNow.join(",");
   useEffect(() => {
     const before = wasReady.current;
     wasReady.current = readyNow;
-    const fresh = before && readyNow.find((k) => !before.includes(k));  // none on the first draw: those were already there
-    if (!fresh) return setArriving(undefined);
+    const fresh = before ? readyNow.filter((k) => !before.includes(k)) : [];  // none on the first draw: those were already there
     setArriving(fresh);
-    const t = setTimeout(() => setArriving(undefined), ARRIVE_MS);
+    if (!fresh.length) return;
+    const t = setTimeout(() => setArriving([]), ARRIVE_MS);
     return () => clearTimeout(t);
   }, [readyKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
