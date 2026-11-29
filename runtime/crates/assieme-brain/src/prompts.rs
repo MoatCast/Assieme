@@ -16,6 +16,10 @@ static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›>]\s*)?
 static ALWAYS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^Yes, (and )?(don.t ask again|allow all|always)").unwrap());
 static AGENT_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[⏺•]\s?(.*)$").unwrap());
+/// A reply that leaves a decision to the person without asking it as a question ("Open issues: … a decision for you").
+static DECIDE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(a decision for you|for you to decide|your (decision|call|go-ahead|approval)|you('ll| will)? need to decide|needs? your (decision|input|go-ahead|approval))\b").unwrap()
+});
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
 fn strip(s: &str) -> &str {
@@ -150,7 +154,8 @@ pub fn question(screen: &str) -> Option<String> {
 
 /// The question a reply ends its turn on: its last paragraph when that ends in "?", else the last paragraph that is
 /// one line ending in "?" (a question set apart, then its options or reasons). A question with more text in the same
-/// paragraph is not one. Headings don't count; markdown emphasis around the question is dropped.
+/// paragraph is not one. Headings don't count; markdown emphasis around the question is dropped. Without a question,
+/// the last paragraph that leaves a decision to the person counts.
 pub fn asked_in(text: &str) -> Option<String> {
     let paragraphs: Vec<&str> = text.split("\n\n").filter(|p| !strip(p).is_empty()).collect();
     let flat = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -165,6 +170,7 @@ pub fn asked_in(text: &str) -> Option<String> {
         .filter(|p| splitlines(strip(p)).len() == 1 && !strip(p).starts_with('#'))
         .map(|p| bare(&flat(p)))
         .find(|p| p.ends_with('?'))
+        .or_else(|| paragraphs.iter().rev().map(|p| bare(&flat(p))).find(|p| DECIDE.is_match(p)))
 }
 
 #[cfg(test)]
@@ -181,6 +187,17 @@ mod tests {
             asked_in("Done.\n\nShould I also update the docs?").as_deref(),
             Some("Should I also update the docs?")
         );
+    }
+
+    #[test]
+    fn a_decision_left_to_the_person_counts_as_asking() {
+        let reply = "Added subtract() with a test.\n\nOpen issues: pytest needs to be installed to run the tests; \
+                     that is a decision for you.";
+        assert_eq!(
+            asked_in(reply).as_deref(),
+            Some("Open issues: pytest needs to be installed to run the tests; that is a decision for you.")
+        );
+        assert_eq!(asked_in("Added subtract() with a test. All tests pass."), None);
     }
 
     #[test]

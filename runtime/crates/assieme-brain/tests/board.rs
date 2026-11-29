@@ -36,5 +36,11 @@ fn edit_and_remove_can_be_undone_once() {
     tasks::r#move("t", done["id"].as_str().unwrap(), "done", None, false, None).unwrap();
     let got = tasks::for_project("/p/shop", &teams);
     assert_eq!(got["cards"], serde_json::json!([{"id": id, "title": "Retry backoff", "team": "t"}]));
+
+    // A started team's task: one card for its lead, kept when the team starts again with the same task
+    let first = tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap();
+    assert_eq!((&first["role"], &first["status"]), (&"builder".into(), &"todo".into()));
+    assert_eq!(tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap()["id"], first["id"]);
+    assert_eq!(tasks::board("new")["cards"].as_array().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

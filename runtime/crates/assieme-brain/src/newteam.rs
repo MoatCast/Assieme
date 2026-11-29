@@ -743,6 +743,10 @@ impl Starter {
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
             crate::brief::save(&name, Some(""), None)?;
+        } else {
+            // the lead moves its task's card on the Board; without one it had no card to move (L8)
+            let lead = tm.roles.iter().find(|r| r.parent.is_none()).map(|r| r.name.as_str());
+            let _ = crate::tasks::add_once(&name, task.trim(), lead);
         }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
         let notes = gone_notes(&tm.roles);

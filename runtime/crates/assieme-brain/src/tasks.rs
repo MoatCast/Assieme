@@ -119,6 +119,19 @@ pub fn add(team: &str, title: &str, role: Option<&str>, by: &str, now: Option<Ti
     })
 }
 
+/// The team's task as its first card, for its lead to move: a team started again with the same task, whose card is
+/// still open, keeps that card instead of getting a second.
+pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, BrainError> {
+    let want = clip(title, MAX_TITLE);
+    let open = board(team)["cards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["title"] == want.as_str() && c["status"] != "done")
+        .cloned();
+    open.map_or_else(|| add(team, title, role, "you", None), Ok)
+}
+
 /// Set a card's status. `note` None keeps the note it has.
 pub fn r#move(
     team: &str,

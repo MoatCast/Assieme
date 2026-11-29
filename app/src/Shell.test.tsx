@@ -255,6 +255,16 @@ test("a team started in New team is shown once it is live, not before", async ()
   expect(screen.getByText("window for delta")).toBeTruthy();
 });
 
+test("a started team shows as soon as its start is recorded, before its terminals exist", async () => {
+  snap.current = SNAP([row("alpha", "a")]);
+  render(<Shell />);
+  await flush();
+  act(() => newTeamAsked());
+  fireEvent.click(screen.getByText("start delta"));
+  act(() => snap.report!(SNAP([row("alpha", "a")], { starting: [{ team: "delta", project: "/p", done: false, error: null, roles: [] }] })));
+  expect(screen.getByText("window for delta")).toBeTruthy();
+});
+
 test("found teams alone still open, and started teams come first", () => {
   expect(liveTeams(SNAP([], { found_teams: ["docs"] }))).toEqual({ names: ["docs"], neediest: "docs" });
   expect(liveTeams(SNAP([row("a", "x")], { found_teams: ["a", "docs"] })).names).toEqual(["a", "docs"]);

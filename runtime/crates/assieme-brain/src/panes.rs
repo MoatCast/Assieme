@@ -229,6 +229,11 @@ pub fn view(
             }
             let about = if menu.is_empty() { String::new() } else { prompts::menu_context(&screen) };
             let ours = prompts::permission_labels(&menu);
+            // what a permission menu approves (the tool line or command above the question): the card shows it, as
+            // the person can't judge "Do you want to proceed?" alone
+            if let Some((above, _)) = about.rsplit_once('\n').filter(|_| !ours.is_empty()) {
+                p["command"] = json!(above);
+            }
             let mut buttons: Vec<Value> = menu
                 .iter()
                 .map(|(n, label)| {
@@ -502,6 +507,18 @@ mod trust_tests {
             v["panes"][0]["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
         assert!(!labels.contains(&"Trust this folder"), "{v}");
         assert_eq!(v["panes"][0]["fix"]["buttons"][0]["send"], "1", "{v}");
+    }
+
+    #[test]
+    fn a_permission_card_shows_what_it_approves() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked", "kind": "permission"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
+        let screen = " Bash command\n\n   python3 -c \"print(add(2, 3))\"\n   Check add\n\n Do you want to proceed?\n \
+            ❯ 1. Yes\n   2. Yes, and don't ask again for python3 commands in /work\n   3. No";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let p = &v["panes"][0];
+        assert_eq!(p["fix"]["text"], "Do you want to proceed?", "{v}");
+        assert_eq!(p["command"], "Bash command\npython3 -c \"print(add(2, 3))\"\nCheck add", "{v}");
     }
 
     #[test]

@@ -107,7 +107,9 @@ export default function Shell() {
   const { names, neediest } = liveTeams(snap);
   // A pick sticks while the service still lists the team's terminals: after a merge or a stop its finished agents
   // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
-  const keep = !!picked && (names.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
+  // A team being started counts at once: waiting for its terminals showed the old team for seconds (L3).
+  const startingTeams = (snap?.starting ?? []).filter((s) => !s.done).map((s) => s.team);
+  const keep = !!picked && (names.includes(picked) || startingTeams.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
   const team = keep ? picked : neediest;
   const started = (snap?.teams ?? []).some((t) => t.team === team && t.state === "live");
   const row = (snap?.teams ?? []).find((t) => t.team === team); // a team on another machine says which (step 15)
@@ -136,12 +138,12 @@ export default function Shell() {
   }, [shown, team, keep]);
 
   useEffect(() => {
-    if (!justStarted || !names.includes(justStarted)) return;
+    if (!justStarted || !(names.includes(justStarted) || startingTeams.includes(justStarted))) return;
     setPicked(justStarted);
     setOpen({ team: justStarted, role: null, view: null, nonce: Date.now() });
     setTab("window");
     setJustStarted(null);
-  }, [justStarted, names]);
+  }, [justStarted, names, startingTeams.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openTeam = () => {
     setTab("window");

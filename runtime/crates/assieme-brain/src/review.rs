@@ -127,6 +127,11 @@ fn plain_pytest(path: &Path) -> bool {
     tests_in(path) || tests_in(&path.join("tests"))
 }
 
+const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
+/// No test command found: the files Assieme looks for.
+const NO_COMMAND: &str = "No test command was found: a package.json test script, Cargo.toml, a Makefile test target or \
+                          Python test_*.py files.";
+
 /// What a finished test run means, in words for the Checks list.
 fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if rc == 5 && cmd.iter().any(|c| c == "pytest") {
@@ -141,7 +146,13 @@ fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     let (passed, failed) = (count("passed"), count("failed"));
     let total = passed + failed;
     if rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output)) {
-        return check("none", "Couldn't run the tests", ""); // a real failure may log those words too
+        // a real failure may log those words too. The line that says what is missing, and what to do about it.
+        let why = output
+            .lines()
+            .find(|l| CANT_START.is_match(l))
+            .or_else(|| output.lines().rev().find(|l| !l.trim().is_empty()));
+        let why = why.map_or(String::new(), |l| format!(": {}", l.trim()));
+        return check("none", "Couldn't run the tests", &format!("`{}` didn't start{why}\n{AGAIN}", cmd.join(" ")));
     }
     if rc == 0 {
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
@@ -391,7 +402,7 @@ impl Review {
         }
         let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
         let first = cmd.as_ref().map_or_else(
-            || check("none", "Couldn't run the tests", ""),
+            || check("none", "Couldn't run the tests", NO_COMMAND),
             |_| check("running", "Running the tests…", ""),
         );
         st.tests.insert(key, first.clone());
@@ -1176,7 +1187,8 @@ fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[
     let _one_suite_at_a_time = lock(&gate);
     let checkout = format!("{project}/.assieme/test-runs/{tip}");
     git(project, &["worktree", "remove", "--force", &checkout]); // left behind if the brain stopped mid-run
-    let cant = || check("none", "Couldn't run the tests", "");
+    let cant =
+        || check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it.");
     let result = if !git(project, &["worktree", "add", "--detach", &checkout, tip]).ok() {
         cant()
     } else {
@@ -1213,6 +1225,19 @@ mod testkit;
 mod tests {
     use super::testkit::{FakeCore, Temp};
     use super::*;
+
+    #[test]
+    fn tests_that_cant_start_say_why_and_what_to_do() {
+        let cmd: Vec<String> = ["python3", "-m", "pytest", "-q"].map(String::from).into();
+        let got = test_result(&cmd, 1, "/usr/bin/python3: No module named pytest\n");
+        assert_eq!(got["text"], "Couldn't run the tests");
+        let detail = got["detail"].as_str().unwrap();
+        assert!(
+            detail.starts_with("`python3 -m pytest -q` didn't start: /usr/bin/python3: No module named pytest"),
+            "{detail}"
+        );
+        assert!(detail.ends_with("open Review again to run the tests again."), "{detail}");
+    }
 
     #[test]
     fn plain_python_tests_get_pytest_and_a_folder_without_tests_gets_none() {
