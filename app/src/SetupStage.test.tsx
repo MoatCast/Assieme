@@ -34,6 +34,12 @@ describe("setup stage", () => {
     expect(layers.some((l) => l.frames[0] === "band/reviewer")).toBe(false);
   });
 
+  it("turns the page once while the team reads, as the art manifest says (5e)", () => {
+    const page = stageFor(scenes[10]).layers.find((l) => l.frames[0] === "conductor/turn-page-0");
+    expect(page?.kind).toBe("once");
+    expect(page?.frames[page.frames.length - 1]).toBe("conductor/turn-page-15");
+  });
+
   it("keeps twelve seats right of the text column", () => {
     expect(Math.min(...seatSpots(12).map((p) => p.x))).toBeGreaterThanOrEqual(336);
   });

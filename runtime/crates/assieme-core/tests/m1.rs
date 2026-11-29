@@ -113,6 +113,7 @@ fn a_read_missing_history_says_so() {
     let r = full("30000");
     assert!(!r["text"].as_str().unwrap().starts_with("1\n"), "older lines were dropped");
     assert_eq!(r["complete"], false, "and the read says so");
+    assert_eq!(full(&usize::MAX.to_string())["complete"], false, "the largest count reads all that is kept");
     s.json(&["kill", &t]);
     wait_finished(&s, &t);
     assert_eq!(full("30000")["complete"], false, "finished too");

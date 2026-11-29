@@ -208,6 +208,7 @@ fn toggle<R: Runtime>(app: &AppHandle<R>, rect: &Rect) {
         return;
     };
     if w.is_visible().unwrap_or(false) {
+        SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst); // the page drops its sheet on the next menu-opened
         let _ = w.hide();
         return;
     }
@@ -278,6 +279,7 @@ pub fn run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
 
 /// ⌘Q while agents run: the window and the Dock icon go, the menu bar icon stays.
 pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
+    SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     for label in ["main", "menu"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.hide();

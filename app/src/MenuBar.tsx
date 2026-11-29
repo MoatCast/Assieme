@@ -130,7 +130,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); refresh(); });
+    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };

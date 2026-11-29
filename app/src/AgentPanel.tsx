@@ -384,7 +384,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           </div>
         )}
       </div>
-      {details && <AgentDetail team={team} role={role} only="settings" onClose={() => setDetails(false)} onOpenTerminal={() => { setDetails(false); reply(); }} onChanged={onChanged} />}
+      {details && <AgentDetail team={team} role={role} onClose={() => setDetails(false)} onChanged={onChanged} />}
       {removing && (
         <Sheet title={<>Remove <code>{role}</code> from the team?</>} onClose={() => setRemoving(false)}
           actions={<><Key onClick={() => { setRemoving(false); void act(() => agentRemove(team, role)); }}>Remove</Key>

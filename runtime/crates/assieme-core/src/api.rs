@@ -175,10 +175,13 @@ fn resolve(core: &Core, address: &str) -> Result<u32, RpcError> {
     core.lock().reg.resolve(local)
 }
 
+/// A terminal removed after its address resolved (a --rm terminal can finish on a holder thread in between).
+fn removed(id: u32) -> RpcError {
+    RpcError::new("not_found", format!("{} was removed", crate::terminals::address(id)), "see `asm ls --all`")
+}
+
 fn record(core: &Core, id: u32) -> Result<Terminal, RpcError> {
-    core.lock().reg.terminals.get(&id).cloned().ok_or_else(|| {
-        RpcError::new("not_found", format!("{} was removed", crate::terminals::address(id)), "see `asm ls --all`")
-    })
+    core.lock().reg.terminals.get(&id).cloned().ok_or_else(|| removed(id))
 }
 
 async fn hello(core: Ctx<'_>, p: HelloParams) -> Result<HelloResult, RpcError> {
@@ -354,7 +357,7 @@ async fn terminal_keep(core: Ctx<'_>, p: KeepParams) -> Result<Public, RpcError>
     let id = resolve(core, &p.terminal)?;
     {
         let mut st = core.lock();
-        let t = st.reg.terminals.get_mut(&id).expect("resolved");
+        let t = st.reg.terminals.get_mut(&id).ok_or_else(|| removed(id))?;
         if !t.is_live() {
             return Err(RpcError::invalid_params("only live terminals can be kept"));
         }
@@ -389,7 +392,7 @@ async fn terminal_status_set(core: Ctx<'_>, p: StatusSetParams) -> Result<Public
     };
     {
         let mut st = core.lock();
-        let t = st.reg.terminals.get_mut(&id).expect("resolved");
+        let t = st.reg.terminals.get_mut(&id).ok_or_else(|| removed(id))?;
         if !t.is_live() {
             return Err(RpcError::invalid_params("only live terminals have a status"));
         }
@@ -457,7 +460,7 @@ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcEr
     }
     let result = {
         let st = core.lock();
-        let t = st.reg.terminals.get(&id).expect("resolved");
+        let t = st.reg.terminals.get(&id).ok_or_else(|| removed(id))?;
         let lines = if t.is_live() { p.lines } else { p.lines.min(FINISHED_LINES) };
         let rows = t.rows as usize;
         let exact = t.screen == "exact";
@@ -465,7 +468,7 @@ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcEr
         let mut complete = exact && text.is_some();
         let text = text.unwrap_or_default();
         let all: Vec<&str> = text.trim_end_matches('\n').lines().collect();
-        let start = all.len().saturating_sub(rows + lines);
+        let start = all.len().saturating_sub(rows.saturating_add(lines)); // lines comes from the caller
         // Asked for more than is kept, and more was printed than is kept: some is gone.
         let kept = all.len().saturating_sub(rows).min(lines);
         if p.lines > kept && t.printed > (kept + rows) as u64 {

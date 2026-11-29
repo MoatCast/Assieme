@@ -242,14 +242,13 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     review: toReview ? reviewNow : undefined,
     sendHeld: team && selectedRole ? sendHeld : undefined,
   }, !palette);
-  const stopTeam = () => onStopTeam?.();
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
     ...(team && onAddAgent && !map?.stopped ? [{ label: "Add a builder to this team", run: onAddAgent }] : []),
     { label: "New team", key: "⌘N", run: onNewTeam },
     ...(toReview ? [{ label: "Review changes", key: "⌘⌥R", run: reviewNow }] : []),
     ...(team && selectedRole ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
-    ...(team && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: stopTeam }] : []),
+    ...(team && onStopTeam && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: onStopTeam }] : []),
     ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
   ];

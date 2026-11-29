@@ -2,22 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { agentDetail, agentRemove, agentRestart, agentStop, agentSetMusician, agentSetTools, agentTools, type AgentDetail as Detail, type AgentTools,
   type ToolChoice } from "./bridge";
 import { kindName } from "./kinds";
-import FixButtons from "./FixButtons";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet, SidePanel } from "./ui";
 import type { Instrument } from "./instruments";
-
-const HEADS: Record<string, string> = { asking: "Asking you", stuck: "Seems stuck", waiting: "Has work waiting" };
-const times = (n: number) => (n === 1 ? "once" : `${n} times`);
-
-function forHow(s: number | null) {
-  if (s === null || s < 60) return "";
-  const m = Math.floor(s / 60);
-  return m < 120 ? ` for ${m} minutes` : ` for ${Math.floor(m / 60)} hours`;
-}
 
 /** "Ran pytest, failed" with the program in the mono face, as on Paper. */
 function Recent({ text }: { text: string }) {
@@ -134,48 +124,14 @@ function InstrumentSection({ team, role }: { team: string; role: string }) {
   );
 }
 
-/** One agent: what's wrong, how full its memory is, what it's been doing and who wakes it. */
-/** Memory, from today's agent detail; the agent panel shows it under the history. */
-export function MemorySection({ memory }: { memory: Detail["memory"] }) {
-  if (!memory) return null;
-  return (
-    <section>
-      <div className="meter-head"><b>Memory</b><span className={memory.amber ? "amber" : ""}>{memory.pct}% full</span></div>
-      <div className="meter"><i className={memory.amber ? "amber" : ""} style={{ width: `${memory.pct}%` }} /></div>
-      {memory.amber && <p className="fine">Once it’s done, Assieme can free up memory so it doesn’t slow down.</p>}
-    </section>
-  );
-}
-
-/** Who wakes it, from today's agent detail. */
-export function WakersSection({ d }: { d: Pick<Detail, "wakers" | "empty_wakes"> }) {
-  return (
-    <section>
-      <b>Who wakes it</b>
-      {d.wakers.length > 0 ? (
-        <>
-          <div className="wakers">
-            {d.wakers.map((w) => <span key={w.role}><code>{w.role}</code> {times(w.count)}</span>)}
-          </div>
-          <p className="fine">
-            All in the last hour. {d.empty_wakes ? `${d.empty_wakes} of today’s did nothing.` : "None of today’s were empty wake-ups."}
-          </p>
-        </>
-      ) : <p className="fine">No agent woke it in the last hour.</p>}
-    </section>
-  );
-}
-
 export { Recent };
 
-export default function AgentDetail({ team, role, pollMs = 5000, only, onClose, onOpenTerminal, onChanged }: {
+/** The agent's settings, from the agent panel's "•••": its instrument, skills and servers. */
+export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChanged }: {
   team: string;
   role: string;
   pollMs?: number;
-  /** "settings": only the instrument, skills and servers (the agent panel's "•••"). */
-  only?: "settings";
   onClose: () => void;
-  onOpenTerminal: (role: string) => void;
   onChanged: () => void;
 }) {
   const [d, setD] = useState<Detail | null>(null);
@@ -202,26 +158,8 @@ export default function AgentDetail({ team, role, pollMs = 5000, only, onClose, 
   return (
     <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined} onClose={onClose}>
       <div className="agent-details">
-        {!only && d?.fix && (
-          <div className="detail-fix">
-            <div className="detail-fix-head"><span className="dot" />{(HEADS[d.state] ?? "Could use a hand") + forHow(d.since_s)}</div>
-            <p>{d.state === "asking" ? d.fix.text : d.detail || d.fix.text}</p>
-            {d.command && <pre className="card-code">{d.command}</pre>}
-            <FixButtons team={team} pane={{ role, fix: d.fix, reachable: d.reachable }} onChanged={onChanged} onOpenTerminal={onOpenTerminal} />
-          </div>
-        )}
         <InstrumentSection team={team} role={role} />
         <ToolsSection team={team} role={role} onChanged={onChanged} />
-        {!only && <MemorySection memory={d?.memory ?? null} />}
-        {!only && d && d.recent.length > 0 && (
-          <section>
-            <b>What it’s been doing</b>
-            <div className="recent">
-              {d.recent.map((r, i) => <div key={i}><span>{r.at}</span><span><Recent text={r.text} /></span></div>)}
-            </div>
-          </section>
-        )}
-        {!only && d && <WakersSection d={d} />}
       </div>
     </SidePanel>
   );

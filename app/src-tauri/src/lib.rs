@@ -213,11 +213,17 @@ async fn app_move(app: tauri::AppHandle) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    std::process::Command::new("open")
+    let opened = std::process::Command::new("open")
         .arg("-n")
         .arg(&dest)
         .status()
         .map_err(|e| e.to_string())?;
+    if !opened.success() {
+        return Err(format!(
+            "Assieme was copied to {} but didn't open, so this copy keeps running.",
+            dest.display()
+        ));
+    }
     app.exit(0);
     Ok(())
 }
@@ -251,12 +257,16 @@ async fn cli_remove(app: tauri::AppHandle) -> Result<cli_install::CliStatus, Str
 
 /// The team of each agent running on this Mac: the core's live terminals that belong to a team.
 fn live_agents() -> Vec<String> {
-    let list = bridge::call_at_with(
-        &bridge::core_socket("assieme"),
-        "terminal.list",
-        serde_json::json!({}),
-        std::time::Duration::from_secs(1),
-    );
+    let ask = |secs| {
+        bridge::call_at_with(
+            &bridge::core_socket("assieme"),
+            "terminal.list",
+            serde_json::json!({}),
+            std::time::Duration::from_secs(secs),
+        )
+    };
+    // shortcut: a busy core gets a second, longer try; a core down for longer still reads as no agents, until quit can say "can't tell"
+    let list = ask(1).or_else(|_| ask(5));
     let rows = list
         .ok()
         .and_then(|v| v["terminals"].as_array().cloned())

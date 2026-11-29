@@ -9,7 +9,7 @@ const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct:
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
-  default: ({ only, role }: { only?: string; role: string }) => <div data-testid="agent-settings">{role} {only}</div> }));
+  default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
 const preview = vi.hoisted(() => ({ current: null as null | { state: string; url: string } }));
 const pv = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
 vi.mock("./Preview", () => ({

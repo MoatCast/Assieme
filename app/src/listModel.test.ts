@@ -211,3 +211,11 @@ test("an idle agent whose parent still works waits for it; once the parent is do
   const after = model(MAP({ nodes, panes: [pane("builder", { state: "idle", detail: "" }), pane("reviewer", { state: "idle", detail: "" })] }), [], [], {});
   expect((after.done as Row[]).map((r) => r.line)).toEqual(["Finished", "Finished"]);
 });
+
+test("a reviewer that has sent its verdict has finished, even while its parent asks", () => {
+  const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "claude" as const, parent, group: null });
+  const nodes = [node("builder", null), node("reviewer", "builder")];
+  const edges = [{ from: "reviewer", to: "builder", wakes: 1, empty: 0, noisy: null }];
+  const m = model(MAP({ nodes, edges, panes: [pane("builder", { state: "asking" }), pane("reviewer", { state: "idle", detail: "" })] }), [], [], {});
+  expect((m.done as Row[]).find((r) => r.role === "reviewer")).toMatchObject({ line: "Finished" });
+});

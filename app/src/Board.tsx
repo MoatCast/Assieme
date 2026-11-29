@@ -280,9 +280,11 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
+    let again = false; // a refresh asked for while a poll was out: that poll may have read the board before the change
     const poll = async () => {
-      if (busy) return;
+      if (busy) { again = true; return; }
       busy = true;
+      again = false;
       clearTimeout(timer);
       try {
         const d = await boardGet(team);
@@ -294,7 +296,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
         if (!stopped) setOffline(true);
       }
       busy = false;
-      if (!stopped) timer = setTimeout(poll, pollMs);
+      if (!stopped) timer = setTimeout(poll, again ? 0 : pollMs);
     };
     refresh.current = () => void poll();
     void poll();

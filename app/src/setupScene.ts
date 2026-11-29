@@ -193,7 +193,7 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
       : [conductor("open-score", "once", { play: true })]);
     case "team":
       if (scene.imported) return stage("half", [conductor("score-shut", "pose"), ...chairs(scene.seats.length)], "team");
-      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true })], "team");
+      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "once", { play: true })], "team");
       return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose")], "team");
     case "kept": {
       if (!scene.seats.length) return stage("half", [who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true })], "task", true);

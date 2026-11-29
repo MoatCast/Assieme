@@ -140,7 +140,8 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       // idle while its parent still works: it waits for work from it, it hasn't finished (a reviewer before the first commit)
       const parent = map.nodes.find((x) => x.role === p.role)?.parent ?? null;
       const busy = map.panes.find((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state));
-      if (!n && !fixed && busy) {
+      const reported = map.edges.some((e) => e.from === p.role && e.to === parent && e.wakes > 0); // it sent its parent a result
+      if (!n && !fixed && busy && !reported) {
         working.push(row(p.role, "working", `Waiting for ${parent}`, "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }

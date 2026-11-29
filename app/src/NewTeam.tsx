@@ -285,13 +285,13 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       asking = true;
       const id = latest.current;
       try {
-        const c = await checkProject(project);
+        const c = await (machine ? checkProjectOn(project, machine) : checkProject(project));
         if (!stopped && id === latest.current) setCheck(c);
       } catch { /* the next tick asks again */ }
       asking = false;
     }, recheckMs);
     return () => { stopped = true; clearInterval(timer); };
-  }, [check?.tools, project, recheckMs]);
+  }, [check?.tools, project, machine, recheckMs]);
 
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
@@ -655,6 +655,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         </Sheet>
       )}
       {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); onClose(); }} onStay={() => setLeaving(false)}
+        replaces={kept ? base(kept.project) : null}
         onKeep={() => { saveDraft(snapshot()); onClose(); }} />}
       {moreOf !== null && roles[moreOf] && (
         <AgentMore role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
@@ -683,13 +684,14 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
 
 /** 8b: leaving with Cancel or Escape keeps the answers as a draft unless the person discards them. A sheet hanging
  *  from the top bar. */
-function KeepDraft({ name, onDiscard, onStay, onKeep }: { name: string; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
+function KeepDraft({ name, replaces, onDiscard, onStay, onKeep }: { name: string; replaces: string | null; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
   const { ref, onKeyDown } = useModal(onStay, []);
   return (
     <div className="ui-scrim top-sheet-scrim">
       <div ref={ref} className="top-sheet" role="dialog" aria-modal="true" aria-labelledby="keep-draft-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 id="keep-draft-title" className="ui-sheet-title">Keep this team as a draft?</h2>
-        <p className="ui-sheet-body">Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it. Your project’s files stay as they are.</p>
+        <p className="ui-sheet-body">Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it. Your project’s files stay as they are.
+          {replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>}</p>
         <div className="top-sheet-actions">
           <Key onClick={onDiscard}>Discard</Key>
           <span><TextAction className="soft" onClick={onStay}>Keep setting up</TextAction><Key kind="primary" onClick={onKeep}>Keep as draft</Key></span>
