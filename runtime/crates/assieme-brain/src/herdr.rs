@@ -1,5 +1,3 @@
-//! Port of `assieme/herdr.py`, owned by session F (see OWNERS.md).
-//!
 //! Import from herdr: a saved herdr workspace or a launch script, as a New team draft.
 //!
 //! Read-only: herdr's files are only read, and nothing is started. What doesn't map is said in the draft's `notes`,
@@ -142,20 +140,22 @@ fn checkout(cwd: &str) -> (String, Option<String>) {
         return (cwd.to_string(), None);
     };
     let path = String::from_utf8_lossy(&common.stdout).trim().to_string();
-    let main = if py_basename(&path) == ".git" { py_dirname(&path) } else { path };
+    let main = if base_name(&path) == ".git" { dir_name(&path) } else { path };
     let branch = git(&["branch", "--show-current"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|b| !b.is_empty());
     (crate::quiet::real(&main), branch)
 }
 
-// --- Python's `os.path` and `str` ------------------------------------------------------------------------------------
+// --- paths as text ----------------------------------------------------------------------------------------------------
 
-pub(crate) fn py_basename(p: &str) -> String {
+/// The last part of a path: what follows the last `/` (nothing for a path ending in `/`).
+pub(crate) fn base_name(p: &str) -> String {
     p[p.rfind('/').map_or(0, |i| i + 1)..].to_string()
 }
 
-pub(crate) fn py_dirname(p: &str) -> String {
+/// The path without its last part and the slashes before it; `/` stays `/`.
+pub(crate) fn dir_name(p: &str) -> String {
     let head = &p[..p.rfind('/').map_or(0, |i| i + 1)];
     if !head.is_empty() && head.chars().any(|c| c != '/') {
         head.trim_end_matches('/').to_string()
@@ -164,11 +164,12 @@ pub(crate) fn py_dirname(p: &str) -> String {
     }
 }
 
-fn py_normpath(p: &str) -> String {
+/// A path with `.`, `..` and repeated slashes resolved as text; an empty path is `.`.
+fn normalize(p: &str) -> String {
     if p.is_empty() {
         return ".".into();
     }
-    let slashes = if p.starts_with("//") && !p.starts_with("///") { 2 } else { usize::from(p.starts_with('/')) };
+    let slashes = usize::from(p.starts_with('/'));
     let mut out: Vec<&str> = vec![];
     for c in p.split('/') {
         if c.is_empty() || c == "." {
@@ -185,7 +186,8 @@ fn py_normpath(p: &str) -> String {
     if joined.is_empty() { ".".into() } else { joined }
 }
 
-fn py_join(a: &str, b: &str) -> String {
+/// `b` after `a`, or `b` alone when it is absolute.
+fn join_path(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_string()
     } else if a.ends_with('/') {
@@ -195,43 +197,10 @@ fn py_join(a: &str, b: &str) -> String {
     }
 }
 
+use crate::adapters::as_text;
 use crate::quiet::expanduser;
 
-/// `str.splitlines`: Python ends a line at more than `\n`.
-fn splitlines(text: &str) -> Vec<String> {
-    let mut out = vec![];
-    let mut cur = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if matches!(
-            c,
-            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        ) {
-            if c == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            out.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn py_str(v: &Value) -> String {
-    match v {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// Python's `shlex` (POSIX, whitespace-split): `comments` makes `#` start a comment, `punct` makes `;&|<>()` words of
+/// Shell words (POSIX quoting, split at whitespace): `comments` makes `#` start a comment, `punct` makes `;&|<>()` words of
 /// their own. Returns the words read and whether it stopped on an error.
 fn lex(text: &str, comments: bool, punct: bool) -> (Vec<String>, bool) {
     crate::detect::Shlex {
@@ -253,7 +222,7 @@ enum V {
 }
 
 impl V {
-    fn truthy(&self) -> bool {
+    fn is_set(&self) -> bool {
         match self {
             V::S(s) => !s.is_empty(),
             V::Yes => true,
@@ -262,8 +231,8 @@ impl V {
     }
 }
 
-fn truthy(v: &Option<V>) -> bool {
-    v.as_ref().is_some_and(V::truthy)
+fn is_set(v: &Option<V>) -> bool {
+    v.as_ref().is_some_and(V::is_set)
 }
 
 /// {option: [values]} and the plain words (the first message, or Codex's subcommand and prompt).
@@ -318,7 +287,7 @@ fn read_brief(path: &Word, say: &mut dyn FnMut(&str, &str), base: &str) -> Strin
         say("brief-part", "its brief file is chosen when the script runs");
         return String::new();
     };
-    let path = py_join(base, &expanduser(path));
+    let path = join_path(base, &expanduser(path));
     let read = || -> Option<String> {
         if std::fs::metadata(&path).ok()?.len() > MAX_BRIEF {
             return None;
@@ -374,21 +343,21 @@ pub(crate) fn agent_role(
     }
     // `a or b`: the option when it says something, else the setting of the same meaning (taken out of `config`).
     let mut or_config =
-        |a: Option<V>, key: &str| -> Option<V> { if truthy(&a) { a } else { config.remove(key).map(V::S) } };
+        |a: Option<V>, key: &str| -> Option<V> { if is_set(&a) { a } else { config.remove(key).map(V::S) } };
     let model = or_config(first(&["--model", "-m"]), "model");
     let effort = or_config(first(&["--effort"]), "model_reasoning_effort");
-    if let Some(V::S(m)) = model.as_ref().filter(|m| m.truthy()) {
+    if let Some(V::S(m)) = model.as_ref().filter(|m| m.is_set()) {
         if let Some(problem) = model_problem(kind, m, &env.known) {
             say("model", &problem);
         } else {
             role["model"] = json!(m);
         }
     }
-    if let Some(V::S(e)) = effort.as_ref().filter(|e| e.truthy()) {
+    if let Some(V::S(e)) = effort.as_ref().filter(|e| e.is_set()) {
         if (env.effort_problem)(kind, e).is_none() {
             role["effort"] = json!(e);
         } else {
-            say("model", &format!("effort {}", crate::pyrules::repr_str(e)));
+            say("model", &format!("effort {e:?}"));
         }
     }
 
@@ -413,7 +382,7 @@ pub(crate) fn agent_role(
         if let Some(m) = mode.as_deref().filter(|m| has("auto acceptEdits bypassPermissions dontAsk", m)) {
             wide.push(format!("permission mode \"{m}\""));
         }
-        if truthy(&first(&["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"])) {
+        if is_set(&first(&["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"])) {
             wide.push("permission checks skipped".into());
         }
         if opts.contains_key("--allowedTools") || opts.contains_key("--allowed-tools") {
@@ -430,10 +399,10 @@ pub(crate) fn agent_role(
         if approval == Some(V::S("never".into())) {
             wide.push("no approval asked".into());
         }
-        if truthy(&first(&["--full-auto"])) {
+        if is_set(&first(&["--full-auto"])) {
             wide.push("\"--full-auto\"".into());
         }
-        if truthy(&first(&["--yolo", "--dangerously-bypass-approvals-and-sandbox"])) {
+        if is_set(&first(&["--yolo", "--dangerously-bypass-approvals-and-sandbox"])) {
             wide.push("approvals and sandbox turned off".into());
         }
         if config.keys().any(|k| k.starts_with("sandbox_")) {
@@ -506,7 +475,7 @@ pub(crate) fn agent_role(
 fn model_problem(kind: &str, model: &str, known: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     static OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(crate::launch::MODEL).unwrap());
     let ids = known.get(kind).cloned().unwrap_or_default();
-    let quoted = crate::pyrules::repr_str(model);
+    let quoted = format!("{model:?}");
     if !OK.is_match(model) {
         return Some(format!("model {quoted}"));
     }
@@ -596,10 +565,10 @@ fn command(text: &str, env: &Vars) -> Word {
     if w.len() == 2 && (is(0, "dirname") || is(0, "basename")) && w[1].as_deref().is_some_and(|x| !x.is_empty()) {
         let arg = w[1].as_deref().unwrap_or("").trim_end_matches('/');
         let arg = if arg.is_empty() { "/" } else { arg };
-        return Some(if is(0, "dirname") { py_dirname(arg) } else { py_basename(arg) });
+        return Some(if is(0, "dirname") { dir_name(arg) } else { base_name(arg) });
     }
     if w.len() >= 4 && is(0, "cd") && w[1].as_deref().is_some_and(|x| !x.is_empty()) && is(2, "&&") && is(3, "pwd") {
-        return Some(py_normpath(w[1].as_deref().unwrap_or("")));
+        return Some(normalize(w[1].as_deref().unwrap_or("")));
     }
     None
 }
@@ -639,7 +608,7 @@ pub(crate) fn split(argv: &[Word]) -> (Word, Vec<Word>, Vars) {
     static ASSIGN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_]\w*=").unwrap());
     let (mut env, mut i) = (Vars::new(), 0);
     while let Some(Some(a)) = argv.get(i) {
-        if py_basename(a) == "env" {
+        if base_name(a) == "env" {
             i += 1;
         } else if ASSIGN.is_match(a) {
             let (k, v) = a.split_once('=').unwrap_or((a, ""));
@@ -650,15 +619,15 @@ pub(crate) fn split(argv: &[Word]) -> (Word, Vec<Word>, Vars) {
         }
     }
     let Some(Some(prog)) = argv.get(i) else { return (None, vec![], env) };
-    let (prog, args) = (py_basename(prog), argv[i + 1..].to_vec());
+    let (prog, args) = (base_name(prog), argv[i + 1..].to_vec());
     let c = args.iter().position(|a| a.as_deref() == Some("-c"));
     if matches!(prog.as_str(), "sh" | "bash" | "zsh") && c.is_some_and(|c| c + 1 < args.len()) {
         let script = args[c.unwrap_or(0) + 1].clone().unwrap_or_default();
-        for line in splitlines(&script) {
-            let ws = words(&line, &env); // the variables set in front of it fill in its words
+        for line in crate::util::lines(&script) {
+            let ws = words(line, &env); // the variables set in front of it fill in its words
             for (j, w) in ws.iter().enumerate() {
-                if let Some(w) = w.as_deref().filter(|w| has(HERDR_KINDS, &py_basename(w))) {
-                    return (Some(py_basename(w)), ws[j + 1..].to_vec(), env);
+                if let Some(w) = w.as_deref().filter(|w| has(HERDR_KINDS, &base_name(w))) {
+                    return (Some(base_name(w)), ws[j + 1..].to_vec(), env);
                 }
             }
         }
@@ -749,7 +718,7 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
     }
     let places: BTreeMap<&str, (String, Option<String>)> =
         cwds.iter().filter(|(_, c)| !c.is_empty()).map(|(s, c)| (s.as_str(), (env.checkout)(c))).collect();
-    let mut mains: Vec<(String, usize)> = vec![]; // in the order first seen, as Python's Counter
+    let mut mains: Vec<(String, usize)> = vec![]; // in the order first seen, so ties go to the first
     for (s, _) in cwds.iter().filter(|(_, c)| !c.is_empty()) {
         let main = &places[s.as_str()].0;
         if main.is_empty() {
@@ -896,8 +865,8 @@ fn sessions(cfg: &Path) -> Vec<(String, Vec<Value>)> {
     found
         .into_iter()
         .filter_map(|(name, path)| {
-            let data = crate::pyrules::json_loads_bytes(&std::fs::read(path).ok()?).ok()?;
-            let workspaces = data.as_object()?.get("workspaces").filter(|w| crate::pyrules::truthy(w))?;
+            let data = crate::util::parse_json_bytes(&std::fs::read(path).ok()?).ok()?;
+            let workspaces = data.as_object()?.get("workspaces").filter(|w| crate::util::is_set(w))?;
             Some((name, workspaces.as_array().cloned().unwrap_or_default()))
         })
         .collect()
@@ -907,9 +876,7 @@ fn agent_panes(ws: &Value) -> Vec<&Value> {
     let tabs = ws["tabs"].as_array().into_iter().flatten();
     let panes = tabs.filter_map(|t| t["panes"].as_object()).flat_map(|p| p.values());
     panes
-        .filter(|p| {
-            crate::pyrules::truthy(&p["managed_agent_kind"]) || crate::pyrules::truthy(&p["agent_session"]["agent"])
-        })
+        .filter(|p| crate::util::is_set(&p["managed_agent_kind"]) || crate::util::is_set(&p["agent_session"]["agent"]))
         .collect()
 }
 
@@ -941,11 +908,12 @@ fn from_script(env: &Env, text: &str, path: &str) -> Value {
     static FUNC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(\s*)(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{\s*(#.*)?$").unwrap());
     let capped: String = text.chars().take((MAX_BRIEF * 4) as usize).collect();
-    let raw = splitlines(&CONT.replace_all(&capped, " "));
+    let joined = CONT.replace_all(&capped, " ");
+    let raw = crate::util::lines(&joined);
     let (mut lines, mut buf): (Vec<String>, Vec<String>) = (vec![], vec![]);
     for line in raw {
         // a quoted text may run over several lines (sh -c '...')
-        buf.push(line);
+        buf.push(line.to_string());
         if lex(&buf.join("\n"), true, false).1 && buf.len() < 50 {
             continue;
         }
@@ -1019,7 +987,7 @@ fn from_script(env: &Env, text: &str, path: &str) -> Value {
         }
     }
     run(&walk, &mut vars, 0, &starts, &funcs, &calls, &mut members);
-    let base = py_dirname(&path);
+    let base = dir_name(&path);
     let project = (env.checkout)(&base).0;
     let any_cwd = members.iter().any(|m| m.4.as_deref().is_some_and(|c| !c.is_empty()));
     team(env, members, if any_cwd { None } else { Some(project) }, vec![], &base)
@@ -1116,9 +1084,9 @@ fn find_in(cfg: &Path) -> Value {
             }
             let folder = ws["identity_cwd"].as_str().unwrap_or("");
             let label = ws["custom_name"].as_str().filter(|n| !n.is_empty()).map(String::from);
-            let label = label.or_else(|| Some(py_basename(folder.trim_end_matches('/'))).filter(|b| !b.is_empty()));
+            let label = label.or_else(|| Some(base_name(folder.trim_end_matches('/'))).filter(|b| !b.is_empty()));
             teams.push(json!({
-                "id": format!("saved:{session}:{}", py_str(&ws["id"])),
+                "id": format!("saved:{session}:{}", as_text(&ws["id"])),
                 "label": label.unwrap_or("workspace".into()),
                 "where": format!("Saved in herdr{}", if session == "default" { String::new() } else { format!(", session {session}") }),
                 "agents": panes.len(), "running": false,
@@ -1140,7 +1108,7 @@ fn draft_with(env: &Env, source: &str, cfg: &Path) -> Result<Value, BrainError> 
             let (session, ws_id) = rest.rsplit_once(':').unwrap_or(("", rest));
             for (name, workspaces) in sessions(cfg) {
                 for ws in workspaces.iter().filter(|_| name == session) {
-                    if py_str(&ws["id"]) == ws_id {
+                    if as_text(&ws["id"]) == ws_id {
                         return Ok(from_workspace(env, ws));
                     }
                 }
@@ -1152,7 +1120,7 @@ fn draft_with(env: &Env, source: &str, cfg: &Path) -> Result<Value, BrainError> 
             let text = text.ok_or_else(|| BrainError::new("That launch script couldn't be read."))?;
             Ok(from_script(env, &text, rest))
         }
-        _ => Err(BrainError::new(format!("Unknown herdr source {}.", crate::pyrules::repr_str(source)))),
+        _ => Err(BrainError::new(format!("Unknown herdr source {source:?}."))),
     }
 }
 

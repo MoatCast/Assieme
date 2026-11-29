@@ -1,5 +1,3 @@
-//! Port of `assieme/review.py`, owned by session E (see OWNERS.md).
-//!
 //! Review and merge: each agent's branch, its diff and checks, and what the person decides about it.
 //!
 //! Git is the source of truth: the branches `assieme/<team>/<role>` are the list. The brain keeps only test results
@@ -448,12 +446,12 @@ impl Review {
         let slug =
             Regex::new("[^A-Za-z0-9]").expect("a pattern").replace_all(&real.to_string_lossy(), "-").into_owned();
         let mut out = vec![];
-        for f in crate::pyrules::glob(&home.join(".claude/projects").join(slug).join("*.jsonl")) {
+        for f in crate::util::glob(&home.join(".claude/projects").join(slug).join("*.jsonl")) {
             out.extend(self.read_once(&f, claude_said));
         }
         let meta = std::fs::metadata(path);
         let since = meta.and_then(|m| m.created().or_else(|_| m.modified())).unwrap_or(SystemTime::UNIX_EPOCH);
-        for f in crate::pyrules::glob(&home.join(".codex/sessions/*/*/*/*.jsonl")) {
+        for f in crate::util::glob(&home.join(".codex/sessions/*/*/*/*.jsonl")) {
             // sessions older than this worktree can't be about it
             if std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
                 let (cwd, said) = self.read_once(&f, codex_said);

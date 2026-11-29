@@ -1,7 +1,5 @@
-//! Port of `assieme/machine.py`, owned by session E (see OWNERS.md).
-//!
 //! The optional F6 sampler: free memory and load, once a minute from the brain's tick, in a small capped file.
-//! `machine.read` is trimmed: only the writer is ported.
+//! Only the writer is here; nothing reads the samples back yet.
 use crate::prelude::*;
 use serde_json::json;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -36,7 +34,7 @@ fn last_at(file: &Path) -> Option<Timestamp> {
     f.seek(SeekFrom::End(-512.min(f.metadata().ok()?.len() as i64))).ok()?;
     let mut tail = vec![];
     f.read_to_end(&mut tail).ok()?;
-    let row = crate::pyrules::json_loads_bytes(tail.split(|&b| b == b'\n').rfind(|l| !l.is_empty())?).ok()?;
+    let row = crate::util::parse_json_bytes(tail.split(|&b| b == b'\n').rfind(|l| !l.is_empty())?).ok()?;
     crate::model::parse_ts(&row["at"])
 }
 

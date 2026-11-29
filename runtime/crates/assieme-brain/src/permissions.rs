@@ -1,5 +1,3 @@
-//! Port of `assieme/permissions.py`, owned by session D (see OWNERS.md).
-//!
 //! What each agent may do: three levels and the person's own rules, written as each agent's own settings.
 use crate::prelude::*;
 use regex::Regex;
@@ -305,7 +303,7 @@ pub fn codex_args(role: &Role) -> Vec<String> {
     a
 }
 
-/// A rule's program as JSON text, spaced as Python's `json.dumps` spaces it.
+/// A rule's program as a JSON list with `, ` between its words, as Codex rules files write it.
 fn dumps(program: &[String]) -> String {
     format!("[{}]", program.iter().map(|w| json!(w).to_string()).collect::<Vec<_>>().join(", "))
 }

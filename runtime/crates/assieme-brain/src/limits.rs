@@ -1,5 +1,3 @@
-//! Port of `assieme/limits.py`, owned by session A (see OWNERS.md).
-//!
 //! Plan limits, read from each agent kind's own logs: how much of the plan's window is used, and when it comes back.
 //! Limits are per account, not per agent: every agent of one kind shares one entry, and the latest log line wins.
 //! Only the limit fields are read, never message text.
@@ -8,8 +6,8 @@
 //!   reached, from `rate_limit_info` (`status`, `resetsAt`, `rateLimitType`).
 use crate::adapters::{mtime_or_zero, seconds};
 use crate::prelude::*;
-use crate::pyrules;
 use crate::status::tail_rows;
+use crate::util;
 use serde_json::json;
 
 const NEWEST: usize = 5; // logs per kind read: the account's latest state is in the newest ones
@@ -36,14 +34,6 @@ fn timed_rows(paths: &[PathBuf]) -> Vec<(f64, Map<String, Value>)> {
     out
 }
 
-/// A number as JSON: whole numbers Python kept as int stay int.
-fn number(v: &Value) -> Value {
-    match v {
-        Value::Number(_) => v.clone(),
-        other => json!(pyrules::float(other)),
-    }
-}
-
 fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
     let mut latest = None;
     for (t, o) in timed_rows(paths) {
@@ -58,18 +48,15 @@ fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
     let mut windows: Vec<(f64, Option<Value>)> = vec![];
     for w in [rl.get("primary"), rl.get("secondary")] {
         let Some(Value::Object(w)) = w else { continue };
-        let Some(used) = w.get("used_percent").filter(|v| pyrules::is_number(v) || v.is_boolean()) else { continue };
-        let used = if let Value::Bool(b) = used { *b as i64 as f64 } else { pyrules::float(used)? };
-        let at = |k: &str| w.get(k).filter(|v| pyrules::is_number(v) || v.is_boolean());
-        let flag = |v: &Value| if let Value::Bool(b) = v { json!(*b as i64) } else { number(v) };
+        let Some(used) = w.get("used_percent").and_then(Value::as_f64) else { continue };
         // missing or malformed: an unknown reset time, not a crash; older Codex gives resets_in_seconds
-        let mut resets = at("resets_at").map(flag);
+        let mut resets = w.get("resets_at").filter(|v| v.is_number()).cloned();
         if resets.is_none()
-            && let Some(r) = at("resets_in_seconds")
+            && let Some(r) = w.get("resets_in_seconds").and_then(Value::as_f64)
         {
-            resets = Some(json!(t + pyrules::float(&flag(r)).unwrap_or(0.0)));
+            resets = Some(json!(t + r));
         }
-        if resets.as_ref().and_then(pyrules::float).is_some_and(|r| r <= now) {
+        if resets.as_ref().and_then(Value::as_f64).is_some_and(|r| r <= now) {
             continue; // that window has started over: its old use no longer counts
         }
         windows.push((used, resets));
@@ -97,11 +84,7 @@ fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
     if latest.get("status").and_then(Value::as_str) != Some("rejected") {
         return None;
     }
-    let resets = latest.get("resetsAt").filter(|v| pyrules::is_number(v) || v.is_boolean());
-    let resets = match resets? {
-        Value::Bool(b) => *b as i64 as f64,
-        v => pyrules::float(v)?,
-    };
+    let resets = latest.get("resetsAt").and_then(Value::as_f64)?;
     if resets <= now {
         return None; // past its reset: back to work, even before a new line arrives
     }
@@ -113,7 +96,7 @@ fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
 pub fn read(claude_dir: &Path, codex_dir: &Path, now: Timestamp) -> Result<Value, BrainError> {
     let now = seconds(now);
     let mut out = Map::new();
-    if let Some(c) = claude(&newest(pyrules::glob(&claude_dir.join("*/*.jsonl"))), now) {
+    if let Some(c) = claude(&newest(util::glob(&claude_dir.join("*/*.jsonl"))), now) {
         out.insert("claude".into(), c);
     }
     if let Some(c) = codex(&newest(crate::adapters::glob_deep(codex_dir)), now) {

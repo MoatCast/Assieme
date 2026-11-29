@@ -1,11 +1,11 @@
-//! Session A's readers against Python's answers in `tests/data/readers_a.json` (`record/readers_a.py`): plan
+//! The log readers on the recorded answers in `tests/data/readers_a.json`: plan
 //! limits, the log adapters, status's log reading, recent actions and detect's command readers. Each case's folder
 //! tree is rebuilt in a scratch folder with the same file times, and every call uses paths relative to it, as the
 //! recording did. One test: it changes the process's folder and environment.
 #![cfg(unix)]
 use assieme_brain::model::Session;
 use assieme_brain::status::Agent;
-use assieme_brain::{adapters, detect, limits, live, pyrules, status};
+use assieme_brain::{adapters, detect, limits, live, status, util};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -53,15 +53,15 @@ fn agent(a: &Agent) -> Value {
            "samples": a.samples.iter().map(|(x, n)| json!([t(*x), n])).collect::<Vec<_>>()})
 }
 
-/// Python's form -> the form the Rust keeps: a missing id or tool name is "", a missing label "None"; dict-ordered
+/// A recorded answer in the form the brain keeps: a missing id or tool name is "", a missing label "?"; collections
 /// collections that Rust keeps sorted are sorted on both sides.
-fn python(v: &Value, key: &str) -> Value {
+fn as_kept(v: &Value, key: &str) -> Value {
     match (key, v) {
         ("pending", Value::Array(rows)) => Value::Array(
             rows.iter()
                 .map(|r| {
                     let s = |i: usize, none: &str| r[i].as_str().unwrap_or(none).to_string();
-                    json!([s(0, ""), s(1, ""), s(2, "None"), s(3, "")])
+                    json!([s(0, ""), s(1, ""), s(2, "?"), s(3, "")])
                 })
                 .collect(),
         ),
@@ -83,20 +83,20 @@ fn python(v: &Value, key: &str) -> Value {
                 })
                 .collect(),
         ),
-        (_, Value::Object(o)) => Value::Object(o.iter().map(|(k, x)| (k.clone(), python(x, k))).collect()),
-        (_, Value::Array(a)) => Value::Array(a.iter().map(|x| python(x, key)).collect()),
+        (_, Value::Object(o)) => Value::Object(o.iter().map(|(k, x)| (k.clone(), as_kept(x, k))).collect()),
+        (_, Value::Array(a)) => Value::Array(a.iter().map(|x| as_kept(x, key)).collect()),
         _ => v.clone(),
     }
 }
 
-/// Equal, numbers within a millionth (Python keeps some as floats, some as ints); Python's NaN is Rust's null.
+/// Equal, numbers within a millionth (some were recorded as floats, some as integers).
 fn same(want: &Value, got: &Value) -> bool {
     match (want, got) {
         (Value::Object(a), Value::Object(b)) => {
             a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))
         }
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y)),
-        _ => match (pyrules::float(want), pyrules::float(got)) {
+        _ => match (want.as_f64(), got.as_f64()) {
             (Some(x), _) if x.is_nan() => got.is_null(),
             (Some(x), Some(y)) => x == y || (x - y).abs() <= 1e-6 * x.abs().max(1.0),
             _ => want == got,
@@ -104,7 +104,7 @@ fn same(want: &Value, got: &Value) -> bool {
     }
 }
 
-/// Order-free compare for lists whose order Python took from the folder listing.
+/// Order-free compare for lists whose recorded order came from the folder listing.
 fn sorted(v: Value) -> Value {
     match v {
         Value::Array(mut a) => {
@@ -192,9 +192,9 @@ fn call(root: &Path, f: &str, a: &Value) -> Value {
     }
 }
 
-/// Order-free where Python's order came from the folder listing.
+/// Order-free where the recorded order came from the folder listing.
 fn expected(f: &str, out: &Value) -> Value {
-    let out = python(out, "");
+    let out = as_kept(out, "");
     if f.starts_with("adapters.") && f != "adapters.box_metrics" { sorted(out) } else { out }
 }
 
@@ -204,7 +204,7 @@ fn strings(data: &Value) -> Vec<String> {
     let mut wrong = vec![];
     let mut check = |what: &str, c: &Value, got: Value| {
         if !same(&c["out"], &got) {
-            wrong.push(format!("{what}({:?}): got {got}, Python {}", c["in"], c["out"]));
+            wrong.push(format!("{what}({:?}): got {got}, recorded {}", c["in"], c["out"]));
         }
     };
     for c in s["heavy_runs"].as_array().unwrap() {
@@ -245,9 +245,9 @@ fn strings(data: &Value) -> Vec<String> {
 }
 
 #[test]
-fn readers_match_python() {
+fn readers_match_the_recorded_answers() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/readers_a.json");
-    let data = pyrules::json_loads(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let data = util::parse_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     let scratch = std::env::temp_dir().join(format!("readers-a-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(scratch.join("state")).unwrap();
@@ -269,13 +269,13 @@ fn readers_match_python() {
             let f = c["fn"].as_str().unwrap();
             let want = &c["out"];
             let Some(ok) = want.get("ok") else {
-                wrong.push(format!("{} {f}: Python raised {}", case["name"], want["error"]));
+                wrong.push(format!("{} {f}: the recorded call failed: {}", case["name"], want["error"]));
                 continue;
             };
             let got = call(&root, f, &c["args"]);
             let ok = expected(f, ok);
             if !same(&ok, &got) {
-                wrong.push(format!("{} {f} {}:\n  got    {got}\n  Python {ok}", case["name"], c["args"]));
+                wrong.push(format!("{} {f} {}:\n  got    {got}\n  recorded {ok}", case["name"], c["args"]));
             }
         }
     }

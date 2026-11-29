@@ -1,5 +1,3 @@
-//! Port of `assieme/reports.py`, owned by session A (see OWNERS.md).
-//!
 //! What agents say about themselves through the MCP server: stuck, or needing a decision. One report per team and
 //! role, in a small file so it survives a brain restart. A report lasts until the agent's next turn (the core counts
 //! turns), or a new one replaces it. A teammate's note isn't the person's answer, so a turn it wakes doesn't count.
@@ -37,14 +35,14 @@ pub fn save(
     if !STATES.contains(&state) {
         return Err(BrainError::new(format!("report one of: {}.", STATES.join(", "))));
     }
-    let note = note.trim_matches(crate::pyrules::isspace);
+    let note = note.trim_matches(char::is_whitespace);
     if SHOWN.contains(&state) && note.is_empty() {
         return Err(BrainError::new("Say in one line what is wrong or what needs deciding."));
     }
     let _held = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut reports = all();
     let key = format!("{team}/{role}");
-    let had = reports.remove(&key).is_some_and(|r| crate::pyrules::truthy(&r));
+    let had = reports.remove(&key).is_some_and(|r| crate::util::is_set(&r));
     if SHOWN.contains(&state) {
         let ms = crate::adapters::seconds(now.unwrap_or_else(Timestamp::now)) * 1000.0;
         let note: String = note.chars().take(300).collect();
@@ -88,7 +86,7 @@ pub fn current(team: &str, role: &str, row: &Value) -> Option<Value> {
         Value::Object(r) => {
             let turn = running_turn(row);
             let reported = r.get("turn").and_then(Value::as_i64);
-            !r.get("note").is_some_and(crate::pyrules::truthy)
+            !r.get("note").is_some_and(crate::util::is_set)
                 || num(row.get("created_ms")) > num(r.get("ms"))
                 || matches!((turn, reported), (Some(t), Some(at)) if t > at + num(r.get("noted")) as i64)
         }
@@ -107,7 +105,7 @@ fn finished_file() -> PathBuf {
 
 /// An agent reported done with a summary: kept, like a report, only until its next turn.
 pub fn finish(team: &str, role: &str, note: &str, now: Option<Timestamp>, turn: Option<i64>) {
-    let note: String = note.trim_matches(crate::pyrules::isspace).chars().take(300).collect();
+    let note: String = note.trim_matches(char::is_whitespace).chars().take(300).collect();
     if note.is_empty() {
         return;
     }

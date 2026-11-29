@@ -1,5 +1,3 @@
-//! Port of `assieme/connect.py`, owned by session E (see OWNERS.md).
-//!
 //! Settings → Your assistants (step 18a): Assieme installed into each app the way that app expects, and removed.
 //!
 //! - Claude Code: a plugin from a local marketplace Assieme writes (`plugin`), with its ask hook.

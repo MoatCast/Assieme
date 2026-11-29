@@ -1,5 +1,3 @@
-//! Port of `assieme/team.py`, owned by session D (see OWNERS.md).
-//!
 //! Start, list and stop a team of agents from a preset, through the runtime (Assieme's own core, `asm`).
 //!
 //! Starting one agent: its worktree, the agent with our status hook, the folder-trust prompt (asked once per

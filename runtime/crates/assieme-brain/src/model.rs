@@ -1,14 +1,12 @@
-//! Port of `assieme/model.py`, owned by the foundation (see OWNERS.md).
-//!
 //! The data model every adapter produces: sessions made of turns, each turn opened by a wake.
-use crate::pyrules;
+use crate::util;
 use jiff::Timestamp;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const HUMAN: &str = "human";
 
-/// Insertion-ordered counts, as Python's `collections.Counter`.
+/// Counts kept in the order their keys were first counted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Counter<K>(pub Vec<(K, i64)>);
 
@@ -19,7 +17,7 @@ impl<K> Default for Counter<K> {
 }
 
 impl<K: PartialEq> Counter<K> {
-    /// `counter[key] += n`.
+    /// Adds `n` to a key's count.
     pub fn add(&mut self, key: K, n: i64) {
         match self.0.iter_mut().find(|(k, _)| *k == key) {
             Some((_, v)) => *v += n,
@@ -31,7 +29,7 @@ impl<K: PartialEq> Counter<K> {
         self.0.iter().find(|(k, _)| k == key).map_or(0, |(_, v)| *v)
     }
 
-    /// Most common first; ties keep the order they were first counted, as Python's.
+    /// Most common first; ties keep the order they were first counted.
     pub fn most_common(&self) -> Vec<&(K, i64)> {
         let mut out: Vec<_> = self.0.iter().collect();
         out.sort_by_key(|(_, v)| std::cmp::Reverse(*v));
@@ -98,7 +96,7 @@ impl Session {
         ts: Option<Timestamp>,
         branch: Option<&str>,
     ) {
-        let text = if show_text { pyrules::split(text).join(" ").chars().take(80).collect() } else { String::new() };
+        let text = if show_text { util::words(text).join(" ").chars().take(80).collect() } else { String::new() };
         self.turns.push(Turn {
             sender: sender.into(),
             channel: channel.into(),
@@ -126,5 +124,5 @@ impl Session {
 
 /// ISO-8601 string -> a time, or None. A time with no zone is UTC.
 pub fn parse_ts(ts: &Value) -> Option<Timestamp> {
-    pyrules::fromisoformat(&ts.as_str()?.replace('Z', "+00:00"))
+    util::timestamp(ts.as_str()?)
 }

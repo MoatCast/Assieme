@@ -1,5 +1,3 @@
-//! Port of `assieme/remote.py`, owned by session E (see OWNERS.md).
-//!
 //! Remote machines (step 15): another machine's agents and brain, reached only through the core's machine line.
 //!
 //! Each machine runs its own brain beside its agents, in a terminal of its own `assieme` core, so a remote team keeps
@@ -10,8 +8,8 @@
 //!
 //! Machines there run `asm`: `machine add` copies it, and the setup's `assieme` step writes the launcher for it.
 use crate::prelude::*;
-use crate::pyrules::truthy;
 use crate::server::Handler;
+use crate::util::is_set;
 use assieme_core::put;
 use regex::Regex;
 use serde_json::json;
@@ -138,14 +136,14 @@ fn tailscale_hosts() -> Vec<Value> {
         Path::new(TAILSCALE_APP).exists()
             && run("pgrep", &["-x", "IPNExtension"], 2).is_some_and(|o| o.status.success())
     };
-    let Some(exe) = crate::pyrules::which("tailscale")
+    let Some(exe) = crate::util::which("tailscale")
         .map(|p| p.to_string_lossy().into_owned())
         .or_else(|| app_running().then(|| TAILSCALE_APP.into()))
     else {
         return vec![];
     };
     let Some(out) = run(&exe, &["status", "--json"], 3) else { return vec![] };
-    let Ok(data) = crate::pyrules::json_loads(&String::from_utf8_lossy(&out.stdout)) else { return vec![] };
+    let Ok(data) = crate::util::parse_json(&String::from_utf8_lossy(&out.stdout)) else { return vec![] };
     let mut hosts: Vec<(bool, String, Value)> = data["Peer"]
         .as_object()
         .into_iter()
@@ -405,7 +403,7 @@ impl Remotes {
         let text = |k: &str| {
             String::from_utf8_lossy(&put::decode(r[k].as_str().unwrap_or_default()).unwrap_or_default()).into_owned()
         };
-        if truthy(&r["timed_out"]) {
+        if is_set(&r["timed_out"]) {
             return Err(err(format!("{machine} took too long to answer.")));
         }
         Ok((r["code"].as_i64().unwrap_or(-1) as i32, text("stdout"), text("stderr")))
@@ -423,7 +421,7 @@ impl Remotes {
         let params = strip(params.unwrap_or(&json!({})), machine).to_string();
         let line = format!("exec {ASSIEME} call {}", quote(method));
         let (_, out, stderr) = self.exec(machine, &line, timeout, params.as_bytes())?;
-        let Ok(reply) = out.trim().lines().next_back().map_or(Err(String::new()), crate::pyrules::json_loads) else {
+        let Ok(reply) = out.trim().lines().next_back().map_or(Err(String::new()), crate::util::parse_json) else {
             let last = stderr.trim().lines().next_back().unwrap_or_default();
             return Err(err(format!(
                 "Assieme on {machine} didn't answer{}",
@@ -495,7 +493,7 @@ impl Remotes {
         Box::new(move |params, call| {
             let mut p = params.as_object().cloned().unwrap_or_default();
             let machine = me.where_(&mut p);
-            let unnamed = name == "team.start" && !p.get("name").is_some_and(truthy);
+            let unnamed = name == "team.start" && !p.get("name").is_some_and(is_set);
             let Some(m) = machine else {
                 if unnamed && !me.teams().is_empty() {
                     p.insert("name".into(), json!(me.team_name(&p)));
@@ -554,7 +552,7 @@ impl Remotes {
     /// A list across teams: each remote's rows added, marked with their machine. An id gets the machine in front, so
     /// the button that sends it back (Undo) goes there.
     fn listed(&self, method: &str, key: Option<&str>, p: &Value, r: &mut Value, sort: Option<fn(&Value) -> String>) {
-        if truthy(&p["team"]) {
+        if is_set(&p["team"]) {
             return;
         }
         let mut more = vec![];
@@ -680,7 +678,7 @@ impl Remotes {
         for m in pending {
             let Ok(got) = self.call(&m, "brain.snapshot", None, Some(LIST_S)) else { continue };
             let rows = got["starting"].as_array().cloned().unwrap_or_default();
-            if rows.iter().all(|r| truthy(&r["done"])) {
+            if rows.iter().all(|r| is_set(&r["done"])) {
                 self.st().starts.remove(&m);
             }
             out.extend(rows.iter().map(|r| merged(r, json!({"machine": m}))));
@@ -826,7 +824,7 @@ impl Remotes {
     }
 
     fn asm_cli(&self, args: &[&str]) -> Result<Value, RemoteError> {
-        let mut cmd = std::process::Command::new(crate::pyrules::which("asm").unwrap_or_else(|| "asm".into()));
+        let mut cmd = std::process::Command::new(crate::util::which("asm").unwrap_or_else(|| "asm".into()));
         cmd.args(args).arg("--json").env_clear().envs(crate::runtime::clean_env(&std::env::vars().collect()));
         cmd.env("ASM_SOCKET", &self.rt.sock).env("ASM_SESSION", &self.rt.session);
         let Some(out) = crate::setup::run(cmd, None, Duration::from_secs(600)).ok().flatten() else {
@@ -834,7 +832,7 @@ impl Remotes {
         };
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let said = if stdout.trim().is_empty() { stderr.trim() } else { stdout.trim() };
-        let Ok(reply) = said.lines().next_back().map_or(Err(String::new()), crate::pyrules::json_loads) else {
+        let Ok(reply) = said.lines().next_back().map_or(Err(String::new()), crate::util::parse_json) else {
             let said = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
             return Err(err(if said.is_empty() { "the core failed" } else { said }));
         };
@@ -921,7 +919,7 @@ impl Remotes {
             if !self.machines().iter().any(|x| x["name"] == machine) {
                 return Err(err(format!("No machine named {machine}.")));
             }
-            let asm = crate::pyrules::which("asm").map_or("asm".into(), |p| p.to_string_lossy().into_owned());
+            let asm = crate::util::which("asm").map_or("asm".into(), |p| p.to_string_lossy().into_owned());
             let (sock, session) = (self.rt.sock.to_string_lossy().into_owned(), &self.rt.session);
             format!(
                 "ASM_SOCKET={} ASM_SESSION={} exec {} machine login {}",
@@ -1113,7 +1111,7 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
     let ask = || -> Result<String, &'static str> {
         let mut raw = String::new();
         std::io::stdin().read_to_string(&mut raw).map_err(|_| "Assieme isn't running on this machine.")?;
-        let params = if raw.trim().is_empty() { Ok(json!({})) } else { crate::pyrules::json_loads(&raw) };
+        let params = if raw.trim().is_empty() { Ok(json!({})) } else { crate::util::parse_json(&raw) };
         let params = params.map_err(|_| "The parameters were not JSON.")?;
         let down = |_| "Assieme isn't running on this machine.";
         let mut stream = std::os::unix::net::UnixStream::connect(
@@ -1134,9 +1132,9 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
 mod tests {
     use super::*;
 
-    /// `parse_ssh` against Python's `ssh_hosts` (`record/ssh_hosts_cases.py`).
+    /// `parse_ssh` on the recorded cases in `tests/data/ssh_hosts.json`.
     #[test]
-    fn ssh_hosts_as_python_reads_them() {
+    fn ssh_hosts_as_recorded() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/ssh_hosts.json");
         let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         for c in cases {

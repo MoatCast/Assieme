@@ -82,7 +82,7 @@ fn by_assistant_reaches_the_handler() {
 }
 
 #[test]
-fn detail_is_appended_as_python_does() {
+fn detail_is_appended_after_the_message() {
     let mut c = Client::new(&start(echo()));
     let r = c.call(json!({"id": 1, "method": "fail"}));
     assert_eq!(r["error"], json!({"code": -32000, "message": "It broke.\n\nDetails:\nline 1"}));
@@ -94,11 +94,11 @@ fn detail_is_appended_as_python_does() {
 fn unknown_method_is_32601() {
     let mut c = Client::new(&start(echo()));
     let r = c.call(json!({"id": 1, "method": "nope"}));
-    assert_eq!(r, json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no method 'nope'"}}));
+    assert_eq!(r, json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no method \"nope\""}}));
     let r = c.call(json!({"id": 2, "method": "it's"}));
     assert_eq!(r["error"]["message"], "no method \"it's\"");
     let r = c.call(json!({"id": 3}));
-    assert_eq!(r["error"]["message"], "no method None");
+    assert_eq!(r["error"]["message"], "no method null");
 }
 
 #[test]

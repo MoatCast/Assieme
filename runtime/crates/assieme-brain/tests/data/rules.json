@@ -71,14 +71,6 @@
    ],
    "out": [
     [
-     "Bash(x)",
-     "~/proj4/.claude/settings.json"
-    ],
-    [
-     "Bash(y)",
-     "~/proj4/.claude/settings.json"
-    ],
-    [
      "Bash(curl:*)",
      "~/user.json"
     ],
@@ -94,14 +86,6 @@
     "user.json"
    ],
    "out": [
-    [
-     "a",
-     "~/proj5/.claude/settings.json"
-    ],
-    [
-     "b",
-     "~/proj5/.claude/settings.json"
-    ],
     [
      "Bash(curl:*)",
      "~/user.json"

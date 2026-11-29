@@ -1,5 +1,3 @@
-//! Port of `assieme/runtime.py`, owned by the foundation (see OWNERS.md).
-//!
 //! The runtime layer: talks to Assieme's own core (`asm`, the fork in runtime/) over its socket. One JSON-RPC request
 //! and reply per line, one connection per call.
 use crate::server::BrainError;
@@ -69,7 +67,7 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
-/// A whole number as an integer, as Python's own numbers go out.
+/// A whole number as an integer.
 fn number(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 9e15 { json!(x as i64) } else { json!(x) }
 }
@@ -92,7 +90,7 @@ impl Runtime {
         if UnixStream::connect(&self.sock).is_ok() {
             return Ok(());
         }
-        if crate::pyrules::which("asm").is_none() {
+        if crate::util::which("asm").is_none() {
             return Err(RuntimeError::new(
                 "asm_missing",
                 "Assieme's runtime is not installed",
@@ -126,7 +124,7 @@ impl Runtime {
         if !out.status.success() {
             let said = if out.stderr.is_empty() { &out.stdout } else { &out.stderr };
             let said = String::from_utf8_lossy(said);
-            let said = said.trim_matches(crate::pyrules::isspace);
+            let said = said.trim_matches(char::is_whitespace);
             return Err(RuntimeError::new("start_failed", format!("Assieme's runtime did not start: {said}"), ""));
         }
         Ok(())
@@ -155,7 +153,7 @@ impl Runtime {
         if reader.read_until(b'\n', &mut reply).unwrap_or(0) == 0 {
             return Err(closed());
         }
-        // Python fails there with its own error; here it is a bad reply from the core.
+        // A bad reply from the core.
         let bad = || {
             RuntimeError::new(
                 "bad_reply",
@@ -163,9 +161,9 @@ impl Runtime {
                 "",
             )
         };
-        let msg = crate::pyrules::json_loads_bytes(&reply).map_err(|_| bad())?;
+        let msg = crate::util::parse_json_bytes(&reply).map_err(|_| bad())?;
         if let Some(e) = msg.get("error") {
-            let data = e.get("data").filter(|d| crate::pyrules::truthy(d)).cloned().unwrap_or(json!({}));
+            let data = e.get("data").filter(|d| crate::util::is_set(d)).cloned().unwrap_or(json!({}));
             let text = |v: Option<&Value>, default: &str| v.and_then(Value::as_str).unwrap_or(default).to_string();
             return Err(RuntimeError {
                 kind: text(data.get("kind"), "error"),

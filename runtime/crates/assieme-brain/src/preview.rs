@@ -1,5 +1,3 @@
-//! Port of `assieme/preview.py`, owned by session E (see OWNERS.md).
-//!
 //! Live preview: the project's dev server, run in one agent's worktree on a port of its own, so the person can look at
 //! the branch before merging it.
 //!
@@ -54,7 +52,7 @@ fn read(path: &str, name: &str) -> Option<String> {
 
 /// The `scripts` of a package.json text: an object, or nothing.
 fn scripts_of(text: Option<String>) -> Map<String, Value> {
-    let package = text.and_then(|t| crate::pyrules::json_loads(&t).ok());
+    let package = text.and_then(|t| crate::util::parse_json(&t).ok());
     package.as_ref().and_then(|p| p["scripts"].as_object()).cloned().unwrap_or_default()
 }
 
@@ -88,8 +86,8 @@ fn install_command(path: &str) -> Option<String> {
 
 /// A Node project whose packages aren't in this worktree yet. Yarn Plug'n'Play keeps them without node_modules.
 fn needs_install(path: &str) -> bool {
-    let package = read(path, "package.json").and_then(|t| crate::pyrules::json_loads(&t).ok()).unwrap_or(Value::Null);
-    let wants = ["dependencies", "devDependencies"].iter().any(|k| crate::pyrules::truthy(&package[k]));
+    let package = read(path, "package.json").and_then(|t| crate::util::parse_json(&t).ok()).unwrap_or(Value::Null);
+    let wants = ["dependencies", "devDependencies"].iter().any(|k| crate::util::is_set(&package[k]));
     wants && !Path::new(path).join("node_modules").is_dir() && !(has(path, ".pnp.cjs") || has(path, ".pnp.js"))
 }
 
@@ -274,7 +272,7 @@ impl Previews {
     pub fn remember(&self, project: &str, command: &str) {
         let st = lock(&self.state);
         let mut saved = self.saved("commands");
-        if !saved.get(project).is_some_and(crate::pyrules::truthy) {
+        if !saved.get(project).is_some_and(crate::util::is_set) {
             saved.insert(project.into(), json!(crate::scripts::rewrite(command).0));
             self.save(&st, Some(saved));
         }
@@ -542,7 +540,7 @@ impl Previews {
                 "preview.start",
                 Box::new(move |p, _| {
                     let (command, confirm) = (p["command"].as_str(), p["confirm"].as_str());
-                    let install = crate::pyrules::truthy(&p["install"]);
+                    let install = crate::util::is_set(&p["install"]);
                     Ok(b.start(&text(&p, "team"), &text(&p, "role"), command, install, confirm)?)
                 }),
             ),

@@ -1,5 +1,3 @@
-//! Port of `assieme/bringover.py`, owned by session F (see OWNERS.md).
-//!
 //! Bring your team over (step 30): agent work from other tools on this Mac, as a New team draft.
 //!
 //! Two layers. The general scan works for any tool that uses git worktrees: it looks in the repositories Claude Code and
@@ -8,7 +6,7 @@
 //!
 //! Everything here only reads. It never writes, moves or deletes the other tool's files, opens databases read-only, and
 //! never sends to or stops another tool's terminals.
-use crate::herdr::{py_basename, py_dirname};
+use crate::herdr::{base_name, dir_name};
 use crate::prelude::*;
 use rusqlite::types::Value as Sql;
 use serde::Serialize;
@@ -90,14 +88,14 @@ use crate::quiet::real;
 
 // --- what agents ran where -------------------------------------------------------------------------------------------
 
-/// The first `n` JSON rows of a log; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone `\r`, as Python's text
+/// The first `n` JSON rows of a log; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone `\r`, as text
 /// files read it.
 fn rows(path: &Path, n: usize) -> Vec<Value> {
     let Ok(bytes) = std::fs::read(path) else { return vec![] };
     let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
     let mut out = vec![];
     for line in text.split_inclusive('\n') {
-        if let Ok(v) = crate::pyrules::json_loads_bytes(line.as_bytes()) {
+        if let Ok(v) = crate::util::parse_json_bytes(line.as_bytes()) {
             out.push(v);
         }
         if out.len() >= n {
@@ -151,7 +149,7 @@ pub(crate) fn history(claude_dir: &Path, codex_dir: &Path, now: Timestamp, days:
             .iter()
             .find(|r| r["type"] == "turn_context")
             .map(|r| r["payload"].get("model").cloned().unwrap_or(Value::Null));
-        let id = meta.get("id").filter(|i| crate::pyrules::truthy(i));
+        let id = meta.get("id").filter(|i| crate::util::is_set(i));
         if let (Some(cwd), Some(id)) = (meta["cwd"].as_str(), id) {
             let session = id.as_str().map_or_else(|| id.to_string(), String::from);
             out.push(Sess {
@@ -166,7 +164,7 @@ pub(crate) fn history(claude_dir: &Path, codex_dir: &Path, now: Timestamp, days:
     out
 }
 
-/// The agent programs Assieme knows that are running, from their working folders (`lsof`, as the Python brain asked it:
+/// The agent programs Assieme knows that are running, from their working folders (`lsof`, asked as
 /// `sysinfo` would add crates the notices script can't give a license text for).
 pub(crate) fn running_agents() -> Vec<Proc> {
     let mut cmd = std::process::Command::new("lsof");
@@ -217,7 +215,7 @@ fn main_checkout(folder: &str, deadline: Instant) -> std::io::Result<Option<Stri
         return Ok(None);
     }
     let common = out(&r);
-    Ok(if py_basename(&common) == ".git" { Some(py_dirname(&common)) } else { None })
+    Ok(if base_name(&common) == ".git" { Some(dir_name(&common)) } else { None })
 }
 
 /// The main checkout of each repository the sessions ran in, once each, in the order first seen.
@@ -307,7 +305,7 @@ fn project_of(path: &str) -> Option<String> {
 
 /// Assieme's agent kind for a command line another tool ran, or None.
 fn kind_of(program: Option<&str>) -> Option<&'static str> {
-    let first = program.unwrap_or("").split_whitespace().next().map_or(String::new(), py_basename);
+    let first = program.unwrap_or("").split_whitespace().next().map_or(String::new(), base_name);
     AGENT_PROGRAMS
         .iter()
         .find(|(p, _)| *p == first)
@@ -336,15 +334,15 @@ fn read_claude_squad(home: &Path) -> (Vec<Found>, Option<String>) {
         )
     };
     let Ok(state) =
-        std::fs::read(&path).map_err(|_| ()).and_then(|b| crate::pyrules::json_loads_bytes(&b).map_err(|_| ()))
+        std::fs::read(&path).map_err(|_| ()).and_then(|b| crate::util::parse_json_bytes(&b).map_err(|_| ()))
     else {
         return sorry();
     };
     let Some(state) = state.as_object() else { return sorry() };
-    let mut instances = state.get("instances").filter(|i| crate::pyrules::truthy(i)).cloned().unwrap_or(json!([]));
+    let mut instances = state.get("instances").filter(|i| crate::util::is_set(i)).cloned().unwrap_or(json!([]));
     if let Some(s) = instances.as_str() {
         // some versions keep the list as a JSON string
-        match crate::pyrules::json_loads_bytes(s.as_bytes()) {
+        match crate::util::parse_json_bytes(s.as_bytes()) {
             Ok(v) => instances = v,
             Err(_) => return sorry(),
         }
@@ -362,10 +360,8 @@ fn read_claude_squad(home: &Path) -> (Vec<Found>, Option<String>) {
             let program = i["program"].as_str().filter(|p| !p.is_empty()).unwrap_or("an unknown program");
             vec![format!("It ran {}, which Assieme doesn't run yet.", program.split_whitespace().next().unwrap_or(""))]
         };
-        let title = i["title"]
-            .as_str()
-            .filter(|t| !t.is_empty())
-            .map_or_else(|| py_basename(folder.unwrap_or("")), String::from);
+        let title =
+            i["title"].as_str().filter(|t| !t.is_empty()).map_or_else(|| base_name(folder.unwrap_or("")), String::from);
         let branch = [&wt["branch_name"], &i["branch"]]
             .into_iter()
             .find_map(|b| b.as_str().filter(|b| !b.is_empty()))
@@ -438,7 +434,8 @@ fn sql_text(v: &Sql) -> Option<String> {
     }
 }
 
-fn sql_truthy(v: &Sql) -> bool {
+/// Whether a database value says something: not null, zero or empty.
+fn sql_is_set(v: &Sql) -> bool {
     match v {
         Sql::Null => false,
         Sql::Integer(i) => *i != 0,
@@ -487,7 +484,7 @@ fn vibe_query(con: &rusqlite::Connection) -> rusqlite::Result<Option<VibeRead>> 
         let given = [("setup", &r[1]), ("run", &r[3]), ("archive", &r[2])];
         let got = given
             .into_iter()
-            .filter(|(_, v)| sql_truthy(v))
+            .filter(|(_, v)| sql_is_set(v))
             .filter_map(|(k, v)| Some((k.to_string(), sql_text(v)?)))
             .collect();
         scripts.insert(real(&path), got);
@@ -523,12 +520,12 @@ fn vibe_query(con: &rusqlite::Connection) -> rusqlite::Result<Option<VibeRead>> 
             project_repo.insert(key(&t[0]), project.clone());
             newest_branch.insert(key(tid), branch.clone());
         }
-        if sql_truthy(archived) {
+        if sql_is_set(archived) {
             continue;
         }
-        let mut folder = container.clone().filter(|c| !c.is_empty() && Path::new(c).is_dir() && !sql_truthy(deleted));
-        if let Some(f) = folder.clone().filter(|f| Path::new(f).join(py_basename(&project)).is_dir()) {
-            folder = Some(format!("{f}/{}", py_basename(&project))); // a workspace over several repositories
+        let mut folder = container.clone().filter(|c| !c.is_empty() && Path::new(c).is_dir() && !sql_is_set(deleted));
+        if let Some(f) = folder.clone().filter(|f| Path::new(f).join(base_name(&project)).is_dir()) {
+            folder = Some(format!("{f}/{}", base_name(&project))); // a workspace over several repositories
         }
         let sess = q("SELECT id, executor FROM sessions WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1", &[wid])?;
         let kind = sess.first().and_then(|s| vk_agent(&sql_text(&s[1]).unwrap_or_default().to_uppercase()));
@@ -540,7 +537,7 @@ fn vibe_query(con: &rusqlite::Connection) -> rusqlite::Result<Option<VibeRead>> 
         }
         let title = task(tid).and_then(|t| sql_text(&t[1])).filter(|t| !t.is_empty());
         let branch = branch.unwrap_or_default();
-        let name = title.unwrap_or_else(|| py_basename(&container.filter(|c| !c.is_empty()).unwrap_or(branch.clone())));
+        let name = title.unwrap_or_else(|| base_name(&container.filter(|c| !c.is_empty()).unwrap_or(branch.clone())));
         let mut f = Found::new("vibe-kanban", &project, &name, folder.map(|f| real(&f)), &branch);
         (f.kind, f.session) = (kind.map(String::from), session);
         found.push(f);
@@ -603,15 +600,15 @@ fn read_conductor(home: &Path) -> (Vec<Found>, Scripts, Option<String>) {
         if real(folder) == project {
             continue;
         }
-        found.push(Found::new("conductor", &project, &py_basename(folder), Some(real(folder)), &branch_of(folder)));
+        found.push(Found::new("conductor", &project, &base_name(folder), Some(real(folder)), &branch_of(folder)));
     }
     let projects: BTreeSet<String> = found.iter().map(|f| f.project.clone()).chain(mains).collect();
     let mut scripts = BTreeMap::new();
     for project in projects {
         let Some(given) = std::fs::read(Path::new(&project).join("conductor.json"))
             .ok()
-            .and_then(|b| crate::pyrules::json_loads_bytes(&b).ok())
-            .and_then(|c| c.get("scripts").filter(|s| crate::pyrules::truthy(s)).cloned())
+            .and_then(|b| crate::util::parse_json_bytes(&b).ok())
+            .and_then(|c| c.get("scripts").filter(|s| crate::util::is_set(s)).cloned())
         else {
             continue;
         };
@@ -664,7 +661,7 @@ pub(crate) fn scan(
                     continue; // the person's own worktree: no agent worked there
                 }
                 let last = here.last();
-                let mut f = Found::new(tool, &real(&trees[0].0), &py_basename(path), Some(real(path)), branch);
+                let mut f = Found::new(tool, &real(&trees[0].0), &base_name(path), Some(real(path)), branch);
                 f.ahead = ahead;
                 f.dirty = dirty;
                 f.kind = last.map(|l| l.kind.clone()).or_else(|| there.first().map(|p| p.kind.clone()));
@@ -881,7 +878,7 @@ pub fn find(folder: Option<&str>) -> Value {
         };
         let where_ = tool_label(&tool);
         projects.push(json!({
-            "id": id, "tool": tool, "label": py_basename(&project), "summary": summary(&group.items), "count": group.items.len(),
+            "id": id, "tool": tool, "label": base_name(&project), "summary": summary(&group.items), "count": group.items.len(),
             "running": if group.items.iter().any(|f| f.running_elsewhere) { json!(format!("Still running in {where_}: stop it there first.")) } else { Value::Null },
         }));
         last.insert(id, Arc::new(group));
@@ -892,7 +889,7 @@ pub fn find(folder: Option<&str>) -> Value {
         projects.push(json!({
             "id": format!("herdr:{}", t["id"].as_str().unwrap_or("")), "tool": "herdr", "label": t["label"], "count": n,
             "summary": format!("{} · {}", t["where"].as_str().unwrap_or(""), plural(n, "agent", "agents")),
-            "running": if crate::pyrules::truthy(&t["running"]) { json!("Still running in herdr: stop it there first.") } else { Value::Null },
+            "running": if crate::util::is_set(&t["running"]) { json!("Still running in herdr: stop it there first.") } else { Value::Null },
         }));
     }
     let problems: Vec<String> = [squad_problem, vibe_problem, cond_problem].into_iter().flatten().collect();
@@ -941,7 +938,7 @@ pub fn workspaces(id: &str) -> Result<Value, BrainError> {
             Some(json!({"which": k, "line": crate::scripts::rewrite(g.scripts.get(*k)?).0, "becomes": script_words(k)}))
         })
         .collect();
-    Ok(json!({"label": py_basename(&g.project), "tool": tool_label(&g.tool), "rows": rows, "scripts": lines}))
+    Ok(json!({"label": base_name(&g.project), "tool": tool_label(&g.tool), "rows": rows, "scripts": lines}))
 }
 
 /// The New team draft: one agent per ticked workspace, working in that folder on that branch.
@@ -1076,7 +1073,7 @@ pub fn draft(id: &str, ticked: &[String]) -> Result<Value, BrainError> {
         chosen.iter().any(|f| f.running_elsewhere).then(|| format!("Still running in {tool}: stop it there first."));
     Ok(json!({"project": g.project, "task": "", "roles": roles, "cards": cards, "scripts": scripts,
               "notes": notes.iter().map(|(t, a)| json!({"text": t, "agents": a})).collect::<Vec<_>>(), "running": running,
-              "from": "bringover", "tool": tool, "label": py_basename(&g.project)}))
+              "from": "bringover", "tool": tool, "label": base_name(&g.project)}))
 }
 
 // --- at Start --------------------------------------------------------------------------------------------------------

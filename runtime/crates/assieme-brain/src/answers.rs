@@ -1,5 +1,3 @@
-//! Port of `assieme/answers.py`, owned by session B (see OWNERS.md).
-//!
 //! Two short suggested answers to an agent's plain-word question, from the person's own agent.
 //!
 //! Asked once per question in a background thread, so the Terminals view never waits; cached in memory for a day.

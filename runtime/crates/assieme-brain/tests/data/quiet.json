@@ -27,11 +27,7 @@
   },
   {
    "in": "tests/data/quiet_files/nan.json",
-   "out": {
-    "n": {
-     "$py": "nan"
-    }
-   }
+   "out": "DEFAULT"
   },
   {
    "in": "tests/data/quiet_files/not_utf8.json",

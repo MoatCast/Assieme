@@ -1,5 +1,3 @@
-//! Port of `assieme/adapters.py`, owned by session A (see OWNERS.md).
-//!
 //! Adapters: turn one tool's local logs into Sessions. Each takes (root, since, show_text) and yields Sessions.
 //! Wake markers (Assieme's `asm`, herdr `hc`, Claude Code Agent Teams, task notifications) are shared: any adapter
 //! whose transport carries user-turn text runs it through [`wake_sender`].
@@ -7,10 +5,10 @@
 use crate::detect;
 use crate::model::{HUMAN, parse_ts};
 use crate::prelude::*;
-use crate::pyrules;
+use crate::util;
 use regex::Regex;
 
-/// A row Python would have failed on (AttributeError, TypeError): the log it is in is lost, never the whole read.
+/// A row in a shape the reader cannot use (a field of the wrong type): the log it is in is skipped, never the whole read.
 #[derive(Debug)]
 pub(crate) struct Bad;
 
@@ -52,7 +50,7 @@ pub fn wake_sender(text: &str) -> (String, String) {
 
 /// The program a shell command runs. Never a leading `API_KEY=...`: that can be a secret.
 pub fn program(command: &str) -> String {
-    pyrules::split(command).into_iter().find(|w| !ASSIGNMENT.is_match(w)).map(basename).unwrap_or_default().into()
+    util::words(command).into_iter().find(|w| !ASSIGNMENT.is_match(w)).map(basename).unwrap_or_default().into()
 }
 
 /// A refused call -> a short label. Only the program name unless show_text: arguments can hold secrets.
@@ -61,24 +59,24 @@ pub fn command_label(tool: &str, command: &str, show_text: bool) -> String {
         return tool.into();
     }
     let shown = if show_text {
-        pyrules::split(command).into_iter().take(3).collect::<Vec<_>>().join(" ").chars().take(60).collect()
+        util::words(command).into_iter().take(3).collect::<Vec<_>>().join(" ").chars().take(60).collect()
     } else {
         program(command)
     };
     format!("{tool}: {shown}")
 }
 
-/// `os.path.basename`.
+/// The last part of a path.
 pub(crate) fn basename(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 
-/// A file's text, read as Python's `errors='ignore'` does: bytes that are not UTF-8 are dropped.
+/// A file's text: bytes that are not UTF-8 are dropped.
 pub(crate) fn decode_ignore(bytes: &[u8]) -> String {
     bytes.utf8_chunks().map(|c| c.valid()).collect()
 }
 
-/// Python's text-mode lines (universal newlines: `\n`, `\r` and `\r\n` end a line).
+/// The lines of a text, each with its line end: `\n`, `\r` and `\r\n` end a line.
 pub(crate) fn text_lines(text: &str) -> Vec<&str> {
     let mut out = vec![];
     let (b, mut start, mut i) = (text.as_bytes(), 0, 0);
@@ -97,9 +95,9 @@ pub(crate) fn text_lines(text: &str) -> Vec<&str> {
     out
 }
 
-/// `json.loads(line)` of a line that may carry its line end: Python skips surrounding whitespace.
+/// One JSON value from a line that may carry its line end.
 pub(crate) fn loads(line: &str) -> Option<Value> {
-    pyrules::json_loads(line.trim_matches([' ', '\t', '\n', '\r'])).ok()
+    util::parse_json(line.trim_matches([' ', '\t', '\n', '\r'])).ok()
 }
 
 /// The JSON objects of a JSONL file, skipping lines that are not objects.
@@ -119,16 +117,16 @@ pub(crate) fn into_object(v: Value) -> Option<Map<String, Value>> {
     }
 }
 
-/// `x.get(key) or {}` where x must be a dict when it is truthy.
+/// An object, or None for a value that is missing or empty; any other value makes the row bad.
 pub(crate) fn or_obj(v: Option<&Value>) -> Read<Option<&Map<String, Value>>> {
     match v {
         Some(Value::Object(o)) => Ok(Some(o)),
-        Some(v) if pyrules::truthy(v) => Err(Bad),
+        Some(v) if util::is_set(v) => Err(Bad),
         _ => Ok(None),
     }
 }
 
-/// `d.get(key)` of a dict that may be missing.
+/// A field of an object that may be missing.
 pub(crate) fn get<'a>(d: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value> {
     d.and_then(|d| d.get(key))
 }
@@ -137,12 +135,12 @@ pub(crate) fn get_str<'a>(d: Option<&'a Map<String, Value>>, key: &str) -> Optio
     get(d, key).and_then(Value::as_str)
 }
 
-/// `bool(d.get(key))`.
+/// Whether a field is set (see [`util::is_set`]).
 pub(crate) fn get_true(d: Option<&Map<String, Value>>, key: &str) -> bool {
-    get(d, key).is_some_and(pyrules::truthy)
+    get(d, key).is_some_and(util::is_set)
 }
 
-/// A count as Python adds it: missing is 0; None or text fails the sum.
+/// A count: missing is 0; null or text makes the row bad.
 pub(crate) fn int(v: Option<&Value>) -> Read<i64> {
     match v {
         None => Ok(0),
@@ -152,7 +150,7 @@ pub(crate) fn int(v: Option<&Value>) -> Read<i64> {
     }
 }
 
-/// `int(x or 0)`: what Gemini and OpenCode counts go through.
+/// A count from Gemini or OpenCode: a number, or text holding one; anything else is 0.
 fn int_or_zero(v: Option<&Value>) -> i64 {
     match v {
         Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(0),
@@ -162,51 +160,13 @@ fn int_or_zero(v: Option<&Value>) -> i64 {
     }
 }
 
-/// Python's `str()` of a JSON value.
-pub(crate) fn py_str(v: &Value) -> String {
+/// A JSON value as text: a string as it is, null as nothing, anything else as its JSON.
+pub(crate) fn as_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
-            (Some(i), _, _) => i.to_string(),
-            (_, Some(u), _) => u.to_string(),
-            (_, _, Some(f)) if f.fract() == 0.0 && f.abs() < 1e16 => format!("{f:.1}"),
-            _ => n.to_string(),
-        },
-        other => py_dumps(other),
+        Value::Null => String::new(),
+        other => other.to_string(),
     }
-}
-
-/// `json.dumps(v)`: `", "` and `": "` between items, non-ASCII escaped.
-pub(crate) fn py_dumps(v: &Value) -> String {
-    use serde::Serialize;
-    use std::io::{Result, Write};
-    struct Py;
-    impl serde_json::ser::Formatter for Py {
-        fn begin_array_value<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> Result<()> {
-            w.write_all(if first { b"" } else { b", " })
-        }
-        fn begin_object_key<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> Result<()> {
-            w.write_all(if first { b"" } else { b", " })
-        }
-        fn begin_object_value<W: ?Sized + Write>(&mut self, w: &mut W) -> Result<()> {
-            w.write_all(b": ")
-        }
-        fn write_string_fragment<W: ?Sized + Write>(&mut self, w: &mut W, s: &str) -> Result<()> {
-            for c in s.chars() {
-                match c {
-                    ' '..='~' => write!(w, "{c}")?,
-                    c => c.encode_utf16(&mut [0; 2]).iter().try_for_each(|u| write!(w, "\\u{u:04x}"))?,
-                }
-            }
-            Ok(())
-        }
-    }
-    let mut out = vec![];
-    let _ = v.serialize(&mut serde_json::Serializer::with_formatter(&mut out, Py));
-    String::from_utf8(out).unwrap_or_default()
 }
 
 /// User content -> its typed text, or None when it only carries tool results.
@@ -214,7 +174,7 @@ pub fn text_of(content: &Value) -> Option<String> {
     try_text_of(content).unwrap_or(None)
 }
 
-/// `_text_of`, failing where Python's join would (a text block whose text is not a string).
+/// [`text_of`], with a bad row for a text block whose text is not a string.
 pub(crate) fn try_text_of(content: &Value) -> Read<Option<String>> {
     match content {
         Value::String(s) => Ok(Some(s.clone())),
@@ -223,8 +183,8 @@ pub(crate) fn try_text_of(content: &Value) -> Read<Option<String>> {
     }
 }
 
-/// `sep.join(b.get('text', '') for b in blocks if isinstance(b, dict))`, only `text` blocks when `typed`; None when
-/// no block counts. Fails where Python's join would: a text that isn't a string.
+/// The texts of the object blocks joined by `sep` (only `text` blocks when `typed`); None when no block counts. A
+/// text that isn't a string makes the row bad.
 pub(crate) fn texts(blocks: &[Value], sep: &str, typed: bool) -> Read<Option<String>> {
     let blocks = blocks.iter().filter_map(Value::as_object);
     let texts = blocks
@@ -238,12 +198,12 @@ pub(crate) fn texts(blocks: &[Value], sep: &str, typed: bool) -> Read<Option<Str
     Ok((!texts.is_empty()).then(|| texts.join(sep)))
 }
 
-/// Codex's message text: `sep.join(b.get('text', '') for b in content or [] if isinstance(b, dict))`.
+/// Codex's message text: the texts of its object blocks joined by `sep`.
 pub(crate) fn joined(content: Option<&Value>, sep: &str) -> Read<String> {
     match content {
         Some(Value::Array(a)) => Ok(texts(a, sep, false)?.unwrap_or_default()),
-        Some(v @ (Value::Number(_) | Value::Bool(true))) if pyrules::truthy(v) => Err(Bad), // not iterable
-        _ => Ok(String::new()), // falsy, or a text or dict: iterating it gives no dicts
+        Some(v @ (Value::Number(_) | Value::Bool(true))) if util::is_set(v) => Err(Bad), // not iterable
+        _ => Ok(String::new()), // empty, a text or an object: no blocks
     }
 }
 
@@ -265,10 +225,10 @@ pub fn box_metrics(path: &Path, since: Timestamp) -> Vec<Value> {
     let mut out = vec![];
     for mut r in rows {
         let Some(ts) = r.get("ts").and_then(parse_ts) else { continue };
-        if ts < since || !r.get("box").is_some_and(pyrules::truthy) {
+        if ts < since || !r.get("box").is_some_and(util::is_set) {
             continue;
         }
-        let name = py_str(&r["box"]);
+        let name = as_text(&r["box"]);
         r.insert("ts".into(), seconds(ts).into());
         r.insert("box".into(), name.into());
         out.push(Value::Object(r));
@@ -281,7 +241,7 @@ pub(crate) fn secs(a: Timestamp, b: Timestamp) -> f64 {
     (a.as_nanosecond() - b.as_nanosecond()) as f64 / 1e9
 }
 
-/// A time as seconds since 1970, as Python's `timestamp()`.
+/// A time as seconds since 1970.
 pub(crate) fn seconds(t: Timestamp) -> f64 {
     t.as_nanosecond() as f64 / 1e9
 }
@@ -291,7 +251,7 @@ pub(crate) fn output_text(out: Option<&Value>) -> Read<String> {
     match out {
         Some(Value::Array(_)) => joined(out, "\n"),
         Some(Value::String(s)) => Ok(s.clone()),
-        other => Ok(py_dumps(other.unwrap_or(&Value::Null))),
+        other => Ok(other.unwrap_or(&Value::Null).to_string()),
     }
 }
 
@@ -348,7 +308,7 @@ fn recent(paths: Vec<PathBuf>, since: Timestamp) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| mtime(p).is_some_and(|t| t >= cutoff)).collect()
 }
 
-/// `glob(os.path.join(root, '**', name), recursive=True)`: any depth, the top included, dot entries skipped.
+/// Files called `name` at any depth below `root`, the top included; dot entries skipped.
 pub(crate) fn glob_deep(root: &Path) -> Vec<PathBuf> {
     let options = glob::MatchOptions { require_literal_leading_dot: true, ..Default::default() };
     let pattern = root.join("**/*.jsonl");
@@ -383,8 +343,8 @@ pub fn claude_code(
             })
             .clone()
     };
-    let mut paths = pyrules::glob(&root.join("*/*.jsonl"));
-    paths.extend(pyrules::glob(&root.join("*/*/subagents/*.jsonl")));
+    let mut paths = util::glob(&root.join("*/*.jsonl"));
+    paths.extend(util::glob(&root.join("*/*/subagents/*.jsonl")));
     let paths = recent(paths, since);
     let relative = |p: &Path| -> Vec<String> {
         p.strip_prefix(root).unwrap_or(p).iter().map(|s| s.to_string_lossy().into_owned()).collect()
@@ -400,8 +360,8 @@ pub fn claude_code(
             // a subagent: name it after its parent and type
             let meta_path = PathBuf::from(format!("{}.meta.json", path.to_string_lossy().trim_end_matches(".jsonl")));
             let meta = std::fs::read(&meta_path).ok().and_then(|b| loads(&decode_ignore(&b)));
-            let kind = meta.as_ref().and_then(|m| m.get("agentType")).filter(|v| pyrules::truthy(v));
-            let kind = kind.map_or("subagent".into(), py_str);
+            let kind = meta.as_ref().and_then(|m| m.get("agentType")).filter(|v| util::is_set(v));
+            let kind = kind.map_or("subagent".into(), as_text);
             parent = Some(agent.clone());
             agent = format!("{agent}/{kind}");
         }
@@ -429,8 +389,8 @@ fn claude_session(
     let (mut seen, mut tools) = (BTreeSet::<String>::new(), BTreeMap::<String, ClaudeTool>::new());
     let (mut cwd, mut jobs, mut refused_at) = (None::<String>, BTreeMap::<String, usize>::new(), None);
     for o in &rows {
-        if let Some(c) = o.get("cwd").filter(|v| pyrules::truthy(v)) {
-            cwd = Some(py_str(c));
+        if let Some(c) = o.get("cwd").filter(|v| util::is_set(v)) {
+            cwd = Some(as_text(c));
         }
         s.cwd = cwd.clone();
         let branch = o.get("gitBranch").and_then(Value::as_str);
@@ -445,7 +405,7 @@ fn claude_session(
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_object).collect(),
             _ => vec![],
         };
-        if kind == Some("user") && !o.get("isMeta").is_some_and(pyrules::truthy) {
+        if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             if let Some(text) = try_text_of(content.unwrap_or(&Value::Null))? {
                 let (mut sender, mut channel) = wake_sender(&text);
                 if let (Some(p), true) = (parent, s.turns.is_empty()) {
@@ -459,7 +419,7 @@ fn claude_session(
                 }
                 let out = match b.get("content") {
                     Some(Value::String(t)) => t.clone(),
-                    other => py_dumps(other.unwrap_or(&Value::Null)),
+                    other => other.unwrap_or(&Value::Null).to_string(),
                 };
                 let id = id_of(b.get("tool_use_id"));
                 let (label, name, cmd, fpath) =
@@ -467,7 +427,7 @@ fn claude_session(
                 if crate::rules::REFUSED.is_match(&out) {
                     let (why, note) = crate::rules::explain(
                         &out,
-                        name.as_deref().unwrap_or("None"),
+                        name.as_deref().unwrap_or("?"),
                         cmd.as_deref().unwrap_or(""),
                         &rules_for(cwd.as_deref()),
                         fpath.as_deref(),
@@ -513,7 +473,7 @@ fn claude_session(
                 if let Some(job) = detect::note_call(&mut s, name, command, ts, &id, branch) {
                     jobs.insert(id.clone(), job);
                 }
-                let label = command_label(name.unwrap_or("None"), command.unwrap_or(""), show_text);
+                let label = command_label(name.unwrap_or("?"), command.unwrap_or(""), show_text);
                 let fpath = get_str(inp, "file_path").map(String::from);
                 tools.insert(id, (label, name.map(String::from), command.map(String::from), fpath));
             }
@@ -528,7 +488,7 @@ pub(crate) fn id_of(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => String::new(),
-        Some(other) => py_str(other),
+        Some(other) => as_text(other),
     }
 }
 
@@ -560,20 +520,18 @@ pub fn codex(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
 
 /// A Codex function call's command: `cmd` or `command` from its arguments, a list joined by spaces.
 pub(crate) fn codex_command(p: &Map<String, Value>) -> Read<String> {
-    let raw = [p.get("arguments"), p.get("input")].into_iter().flatten().find(|v| pyrules::truthy(v));
+    let raw = [p.get("arguments"), p.get("input")].into_iter().flatten().find(|v| util::is_set(v));
     let args = match raw {
-        Some(Value::String(s)) => pyrules::json_loads(s).unwrap_or_else(|_| Value::String(s.clone())),
+        Some(Value::String(s)) => util::parse_json(s).unwrap_or_else(|_| Value::String(s.clone())),
         Some(v) => v.clone(),
         None => Value::String(String::new()),
     };
     let cmd = match &args {
-        Value::Object(o) => {
-            [o.get("cmd"), o.get("command")].into_iter().flatten().find(|v| pyrules::truthy(v)).cloned()
-        }
+        Value::Object(o) => [o.get("cmd"), o.get("command")].into_iter().flatten().find(|v| util::is_set(v)).cloned(),
         other => Some(other.clone()),
     };
     Ok(match cmd {
-        Some(Value::Array(a)) => a.iter().map(py_str).collect::<Vec<_>>().join(" "),
+        Some(Value::Array(a)) => a.iter().map(as_text).collect::<Vec<_>>().join(" "),
         Some(Value::String(s)) => s,
         _ => String::new(),
     })
@@ -583,7 +541,7 @@ const INJECTED: [&str; 3] = ["<environment_context>", "# AGENTS.md", "<user_inst
 
 /// Injected context, not a wake.
 pub(crate) fn injected(text: &str) -> bool {
-    let text = text.trim_start_matches(pyrules::isspace);
+    let text = text.trim_start_matches(char::is_whitespace);
     INJECTED.iter().any(|p| text.starts_with(p))
 }
 
@@ -592,20 +550,20 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
     let (mut thread, mut parent, mut branch) = (None, None, None::<String>);
     let (mut last_total, mut labels, mut jobs) = (None::<Value>, BTreeMap::<String, String>::new(), BTreeMap::new());
     for o in try_rows(path).map_err(|_| Bad)? {
-        let payload = or_obj(o.get("payload")); // a payload that isn't a dict fails where it is first read
+        let payload = or_obj(o.get("payload")); // a payload that isn't an object makes the row bad where it is first read
         if o.get("type").and_then(Value::as_str) == Some("session_meta") {
             let p = payload?;
-            thread = get(p, "id").filter(|v| !v.is_null()).map(py_str);
+            thread = get(p, "id").filter(|v| !v.is_null()).map(as_text);
             let src = get(p, "source").and_then(Value::as_object);
             let sub = get(src, "subagent").and_then(Value::as_object);
             let spawn = get(sub, "thread_spawn").and_then(Value::as_object);
-            parent = get(spawn, "parent_thread_id").filter(|v| !v.is_null()).map(py_str);
+            parent = get(spawn, "parent_thread_id").filter(|v| !v.is_null()).map(as_text);
             let kind = if spawn.is_some_and(|m| !m.is_empty()) {
                 "subagent".into()
             } else {
-                get(sub, "other").filter(|v| pyrules::truthy(v)).map(py_str).unwrap_or_default()
+                get(sub, "other").filter(|v| util::is_set(v)).map(as_text).unwrap_or_default()
             };
-            let cwd = get(p, "cwd").filter(|v| pyrules::truthy(v)).map(py_str);
+            let cwd = get(p, "cwd").filter(|v| util::is_set(v)).map(as_text);
             let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
             s.agent = format!("codex:{folder}") + &if kind.is_empty() { String::new() } else { format!("/{kind}") };
             s.cwd = get(p, "cwd").and_then(Value::as_str).map(String::from);
@@ -645,7 +603,7 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
                 let p = p.ok_or(Bad)?;
                 let cmd = codex_command(p)?;
                 let inner = detect::commands_of(Some(&cmd));
-                let name = p.get("name").filter(|v| pyrules::truthy(v)).map_or("?".into(), py_str);
+                let name = p.get("name").filter(|v| util::is_set(v)).map_or("?".into(), as_text);
                 let id = id_of(p.get("call_id"));
                 labels.insert(id.clone(), command_label(&name, inner.first().unwrap_or(&cmd), show_text));
                 let tool = p.get("name").and_then(Value::as_str);
@@ -692,11 +650,11 @@ pub fn gemini(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
     let mut folders = BTreeMap::new();
     if let Some(Value::Object(ps)) = projects.as_ref().and_then(|p| p.get("projects")) {
         for (path, short) in ps {
-            folders.insert(py_str(short), path.clone());
+            folders.insert(as_text(short), path.clone());
         }
     }
     let mut out = vec![];
-    for path in recent(pyrules::glob(&root.join("tmp/*/chats/*.jsonl")), since) {
+    for path in recent(util::glob(&root.join("tmp/*/chats/*.jsonl")), since) {
         let project = path.parent().and_then(Path::parent).and_then(Path::file_name);
         let cwd = project.and_then(|p| folders.get(&*p.to_string_lossy())).cloned();
         let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
@@ -704,7 +662,7 @@ pub fn gemini(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
         let mut messages: Vec<(String, Map<String, Value>)> = vec![];
         for o in rows(&path) {
             if let (Some(id), true) = (o.get("id"), o.contains_key("type")) {
-                let id = py_dumps(id);
+                let id = id.to_string();
                 match messages.iter_mut().find(|(k, _)| *k == id) {
                     Some(slot) => slot.1 = o,
                     None => messages.push((id, o)),
@@ -764,7 +722,7 @@ fn opencode_read(db: &Path, since: Timestamp, show_text: bool) -> rusqlite::Resu
             .query_map(rusqlite::params![sid, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (mid, at, data) in rows {
-            let Ok(Value::Object(m)) = pyrules::json_loads(&data) else { continue };
+            let Ok(Value::Object(m)) = util::parse_json(&data) else { continue };
             let ts = Timestamp::from_millisecond(at).unwrap_or(Timestamp::UNIX_EPOCH);
             match m.get("role").and_then(Value::as_str) {
                 Some("user") => {
@@ -775,9 +733,7 @@ fn opencode_read(db: &Path, since: Timestamp, show_text: bool) -> rusqlite::Resu
                     let text = parts
                         .iter()
                         .filter(|d| d.contains("\"text\""))
-                        .map(|d| {
-                            pyrules::json_loads(d).ok().and_then(|v| v.get("text").map(py_str)).unwrap_or_default()
-                        })
+                        .map(|d| util::parse_json(d).ok().and_then(|v| v.get("text").map(as_text)).unwrap_or_default())
                         .collect::<Vec<_>>()
                         .join("\n");
                     let (mut sender, mut channel) = wake_sender(&text);

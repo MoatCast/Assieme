@@ -1,5 +1,3 @@
-//! Port of `assieme/newteam.py`, owned by session D (see OWNERS.md).
-//!
 //! New team in the app: the starting teams, checks, saving a team folder, starting it in the background, and
 //! Help me choose. The app sends the form; this module turns it into an ordinary team folder for `preset::load`.
 use crate::launch::d2;
@@ -511,7 +509,7 @@ pub fn forget_role(folder: &Path, name: &str) -> Result<(), BrainError> {
     resave(&tm, &roles, folder)
 }
 
-/// Save the team again with one role's fields changed. `changes` holds the fields by their Python names.
+/// Save the team again with one role's fields changed. `changes` holds the fields by their saved names.
 pub fn rewrite_role(folder: &Path, name: &str, changes: &Map<String, Value>) -> Result<(), BrainError> {
     let (tm, mut roles) = saved(folder)?;
     if let Some(m) = roles.iter_mut().find(|r| r["name"] == name).and_then(|r| r.as_object_mut()) {

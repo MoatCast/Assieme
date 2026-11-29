@@ -1,5 +1,3 @@
-//! Port of `assieme/plugin.py`, owned by session D (see OWNERS.md).
-//!
 //! Step 18a: Assieme packaged the way each app expects, written at install time because it must name this Mac's own
 //! Assieme (the Claude app doesn't see a terminal's PATH):
 //!

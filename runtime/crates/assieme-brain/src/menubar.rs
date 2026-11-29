@@ -1,5 +1,3 @@
-//! Port of `assieme/menubar.py`, owned by session B (see OWNERS.md).
-//!
 //! The menu bar panel and Mac notifications: what the icon counts, what its panel shows, what should pop up.
 //!
 //! Nothing is detected here. Teams and buttons come from `Brain` (the same cards as the Team tab), finished work
@@ -292,7 +290,7 @@ impl Menubar {
             let wait = if n == 1 { "1 agent waits".to_string() } else { format!("{n} agents wait") };
             let body = back.map_or(format!("{wait} for it to reset."), |b| format!("{wait} until {b}."));
             let name = KIND_NAMES.iter().find(|k| k.0 == kind).map_or(kind.as_str(), |k| k.1);
-            let key = format!("limit|{kind}|{}", crate::pyrules::repr(&lim["resets_at"]));
+            let key = format!("limit|{kind}|{}", lim["resets_at"]);
             out.push((
                 key,
                 event("stalls", None, None, None, &Value::Null, &format!("{name} reached its limit"), &body, vec![]),
@@ -371,12 +369,7 @@ impl Menubar {
             if state == "working" || NEEDS_YOU.contains(&state) || age > live::NOTIFY_MAX_AGE as f64 {
                 continue; // a busy agent's commit is routine progress; a question notifies on its own
             }
-            let key = format!(
-                "ready|{}|{}|{}",
-                s(w, "team"),
-                s(w, "role"),
-                if w["tip"].is_null() { "None" } else { s(w, "tip") }
-            );
+            let key = format!("ready|{}|{}|{}", s(w, "team"), s(w, "role"), s(w, "tip"));
             if known.contains_key(&key) {
                 out.push((key, Value::Null)); // still true: remembered, so it can't pop up again
                 continue;

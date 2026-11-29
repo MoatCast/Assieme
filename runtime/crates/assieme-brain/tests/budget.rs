@@ -115,5 +115,5 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
 #[test]
 fn words_round_as_the_app_writes_them() {
     let got: Vec<String> = [999, 1500, 2500, 4_200_000, 1_000_000, 999_999].map(budget::words).into();
-    assert_eq!(got, ["999", "2K", "2K", "4.2M", "1M", "1000K"]);
+    assert_eq!(got, ["999", "2K", "3K", "4.2M", "1M", "1000K"]);
 }

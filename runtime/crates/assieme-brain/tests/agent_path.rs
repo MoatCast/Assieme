@@ -1,4 +1,4 @@
-//! `setup::agent_path` against Python's answers in `tests/data/agent_path.json` (`record/agent_path_cases.py`).
+//! `setup::agent_path` on the recorded answers in `tests/data/agent_path.json`.
 //! One test: it sets PATH and HOME.
 #![cfg(unix)]
 use assieme_brain::setup;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const D: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/agent_path");
 
 #[test]
-fn agent_path_as_python() {
+fn agent_path_as_recorded() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/agent_path.json");
     let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     unsafe { std::env::set_var("HOME", format!("{D}/home")) };

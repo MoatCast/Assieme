@@ -1,5 +1,3 @@
-//! Port of `assieme/launch.py`, owned by session D (see OWNERS.md).
-//!
 //! Each agent's command line: its CLI, model, read-only settings, the status hook and the team tools.
 //!
 //! The brief is not on the command line: it is sent after the agent's first turn ends.

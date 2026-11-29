@@ -1,4 +1,4 @@
-//! Every socket method, written by `record/cross_names.py` from `cli.handler_names()`.
+//! Every socket method, sorted; `tests/declared.rs` checks the table against `tests/data/methods.json`.
 
 pub const METHOD_NAMES: &[&str] = &[
     "activity.list",
