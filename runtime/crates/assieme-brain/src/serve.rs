@@ -45,8 +45,7 @@ pub fn snapshot(
     let teams = team::status(rt, None).unwrap_or_default(); // the assieme core isn't running: no Assieme teams yet
     let st = settings::load(None);
     let groups = st["groups"].as_object().cloned().unwrap_or_default();
-    let live_cwds =
-        teams.iter().filter(|t| t["state"] == "live").filter_map(|t| t["cwd"].as_str().map(String::from)).collect();
+    let live_cwds = teammap::assieme_cwds(&teams, now.as_millisecond().max(0) as u64);
     let mut found: Vec<String> =
         teammap::found_groups(&agents, &groups, &live_cwds).into_iter().map(|(name, _)| name).collect();
     found.sort();

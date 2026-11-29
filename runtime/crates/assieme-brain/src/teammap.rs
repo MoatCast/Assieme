@@ -770,6 +770,19 @@ pub fn is_own_session(a: &Agent) -> bool {
     real(a.cwd.as_deref()) == real(crate::answers::default_workdir().to_str())
 }
 
+/// The folders Assieme's own agents work in: running terminals', and those of terminals that ended within the time
+/// a closed session still reads as open (`EXIT_GRACE`). Without the second, a read-only agent, which works in the
+/// project folder itself, shows as an agent started outside Assieme for a while after its team stops.
+pub fn assieme_cwds(rows: &[Value], now_ms: u64) -> BTreeSet<String> {
+    let grace_ms = (status::EXIT_GRACE * 1000.0) as u64 + 60_000;
+    rows.iter()
+        .filter(|r| {
+            r["state"] == "live" || r["finished_ms"].as_u64().is_some_and(|f| now_ms.saturating_sub(f) <= grace_ms)
+        })
+        .filter_map(|r| r["cwd"].as_str().map(String::from))
+        .collect()
+}
+
 /// Teams of agents started outside Assieme, in the order they first appear. Closed sessions don't make a team.
 pub fn found_groups(
     agents: &[Agent],
@@ -882,12 +895,7 @@ impl Brain {
 
     fn found(&self, now: Timestamp) -> (Vec<Agent>, Vec<(String, Vec<Agent>)>) {
         let agents = self.collect(now);
-        let taken = self
-            .assieme_rows(None)
-            .iter()
-            .filter(|r| r["state"] == "live")
-            .filter_map(|r| r["cwd"].as_str().map(String::from))
-            .collect();
+        let taken = assieme_cwds(&self.assieme_rows(None), now.as_millisecond().max(0) as u64);
         let groups = found_groups(&agents, settings::load(None)["groups"].as_object().unwrap_or(&Map::new()), &taken);
         (agents, groups)
     }
@@ -1680,6 +1688,20 @@ impl Brain {
 #[cfg(test)]
 mod found_tests {
     use super::*;
+
+    /// A read-only agent works in the project folder itself: just after its team stops, its session is still
+    /// Assieme's, not an agent started outside; long after, an agent there is the person's own.
+    #[test]
+    fn a_folder_assieme_just_stopped_in_is_still_assieme_s() {
+        let now = 10_000_000u64;
+        let rows = [
+            json!({"cwd": "/p/live", "state": "live", "finished_ms": null}),
+            json!({"cwd": "/p/just", "state": "finished", "finished_ms": now - 30_000}),
+            json!({"cwd": "/p/long", "state": "finished", "finished_ms": now - 3_600_000}),
+        ];
+        let got: Vec<String> = assieme_cwds(&rows, now).into_iter().collect();
+        assert_eq!(got, ["/p/just", "/p/live"]);
+    }
 
     /// A merged agent's log lives on in its old copy: it is no found team, while the person's own agent is.
     #[test]

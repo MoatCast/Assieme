@@ -51,7 +51,8 @@ fn tail(rt: &Runtime, t: &str) -> String {
 pub fn row(x: &Value) -> Option<Value> {
     let (labels, team) = (&x["labels"], x["labels"][TEAM].as_str()?);
     Some(json!({"team": team, "role": labels[ROLE], "address": x["address"], "state": x["state"],
-                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"]}))
+                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"],
+                "finished_ms": x["finished_ms"]}))
 }
 
 /// The terminals of a team (all teams when None).
