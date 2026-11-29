@@ -110,7 +110,9 @@
   "claude-code all 65 frames (P24)": "coat recoloured from the band reviewer's green (#2a5f2e, #3c7f3a) to rust (#a63a28, #d9533a) with pixelart_workbench map_colors (58f8fe29).",
   "codex all 65 frames (P9)": "1 px #2b2a28 outline outside the silhouette, an eye pixel and a lighter face plane (#e2b08e) with pixelart_workbench patch_pixels, map_colors and outline (99210e43). The outline row under the lowest point of 14 kneeling and sitting frames was erased again (c0730012), so every frame keeps its pre-outline floor line.",
   "claude-code check-watch 2-6, 10-14 (P18)": "the arm straight out with a fist redrawn as a forearm raised in front of the chest, wrist at chin height with a watch and a one-pixel glint, drawn on frame 4 and copied to the other arm-out frames with pixelart_workbench (a84c2a78, cf9ed09e).",
-  "stagehand redraw (P13)": "trouser patch #b8791a mapped to #9f6c3f on the new pick (e1dd7b72); the switch plate the at-board edit drew erased (2d70a009); the folded chairs left standing in set-chair-8 and a scrap of sheet in uncover-7 erased (61dc0c96). Motions are pixminimax from the four poses; carry-chairs is now a stepping walk (P4)."
+  "stagehand redraw (P13)": "trouser patch #b8791a mapped to #9f6c3f on the new pick (e1dd7b72); the switch plate the at-board edit drew erased (2d70a009); the folded chairs left standing in set-chair-8 and a scrap of sheet in uncover-7 erased (61dc0c96). Motions are pixminimax from the four poses; carry-chairs is now a stepping walk (P4).",
+  "codex kneel-open (P3)": "canvas widened 1 px on the left and the coat's back outline (#2b2a28) drawn at rows 36-40, where it fell past the edge. Unused by the app; if it is used, its anchor needs +1.",
+  "setup-stage open-case and close-case (P3)": "16 open-case frames of codex, antigravity, cursor and opencode widened to 61 px with the cut case carried on 4 px and closed in its outline colour; close-case is open-case reversed. cursor 4-5 and opencode 7 are left as drawn."
  },
  "unused_jobs": {
   "4a64ef05-d1b0-4ea5-8ff3-4ca8721ec669": "violin redraw at 48x64, superseded by the hand fix (10 generations)",

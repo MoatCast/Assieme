@@ -7,7 +7,7 @@ import AgentPanel from "./AgentPanel";
 import Board from "./Board";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import Stage from "./Stage";
-import { Key, TextAction } from "./ui";
+import { Key, Spinner, TextAction } from "./ui";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
 import Unreachable, { awayTitle } from "./Unreachable";
@@ -349,7 +349,11 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       </div>
     );
   }
-  if (!map || !model) return <div className="window"><div className="window-panel">{offline && <Offline team />}</div></div>;
+  // until the first map answers (after a restart the service takes a few seconds): say so, not a blank window
+  if (!map || !model) return (
+    <div className="window"><div className="window-panel">{offline ? <Offline team />
+      : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>}</div></div>
+  );
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
   const fixed = map.fixes_today?.fixed ?? 0;
   const watchOnly = map.found && !map.run_by_assieme;

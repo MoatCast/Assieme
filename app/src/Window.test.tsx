@@ -470,3 +470,11 @@ test("Activity's last time says the day when it isn't today", () => {
   ];
   for (const [at, day, want] of cases) expect(lastActivity(at, day, "2026-11-21")).toBe(want);
 });
+
+test("until the first map answers, the window says it is opening the team", async () => {
+  b.teamMap.mockReturnValue(new Promise(() => {}));
+  render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()}
+    onBringOver={vi.fn()} boardKey={0} pollMs={100000} />);
+  await flush();
+  expect(screen.getByRole("status").textContent).toBe("Opening shop…");
+});

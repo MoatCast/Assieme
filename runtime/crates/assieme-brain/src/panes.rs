@@ -41,6 +41,19 @@ pub fn matching(rows: &[Value], agents: &[Agent]) -> BTreeMap<String, Agent> {
     out
 }
 
+/// The lines above a permission menu without the agent's own tips ("Tip: auto mode handles these prompts…"), which
+/// are about its menu, not what is approved. A tip wrapped onto more lines goes on in lower case.
+fn without_tips(text: &str) -> String {
+    let mut tip = false;
+    text.lines()
+        .filter(|l| {
+            tip = l.starts_with("Tip:") || (tip && l.starts_with(|c: char| c.is_lowercase()));
+            !tip
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A short stable id. Never stored: a button is only ever compared with the ones on the pane right now.
 pub fn id(parts: &[&str]) -> String {
     Sha1::digest(parts.join("\u{1f}")).iter().take(5).map(|b| format!("{b:02x}")).collect()
@@ -232,7 +245,7 @@ pub fn view(
             // what a permission menu approves (the tool line or command above the question): the card shows it, as
             // the person can't judge "Do you want to proceed?" alone
             if let Some((above, _)) = about.rsplit_once('\n').filter(|_| !ours.is_empty()) {
-                p["command"] = json!(above);
+                p["command"] = json!(without_tips(above));
             }
             let mut buttons: Vec<Value> = menu
                 .iter()
@@ -519,6 +532,12 @@ mod trust_tests {
         let p = &v["panes"][0];
         assert_eq!(p["fix"]["text"], "Do you want to proceed?", "{v}");
         assert_eq!(p["command"], "Bash command\npython3 -c \"print(add(2, 3))\"\nCheck add", "{v}");
+        assert_eq!(
+            without_tips(
+                "Bash command\nTip: auto mode handles these prompts for you — choose \"switch to auto\nmode\" below\nRun the tests\npython3 -m pytest"
+            ),
+            "Bash command\nRun the tests\npython3 -m pytest"
+        );
     }
 
     #[test]

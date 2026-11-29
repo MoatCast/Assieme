@@ -16,3 +16,4 @@
 /* an action that failed (Start again, Send held messages, a palette answer): needs the person's eye */
 .window-panel .panel-failed { margin: var(--spacing-4) var(--spacing-6) 0; padding: var(--spacing-3) var(--spacing-4); border: 1px solid var(--color-needs-you-border);
   border-radius: var(--radius-card); background: var(--color-needs-you-tint); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 20px; }
+.window-panel .panel-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: auto; color: var(--color-text-soft); font-size: var(--text-sm); }
