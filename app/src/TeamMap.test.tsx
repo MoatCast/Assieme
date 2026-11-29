@@ -35,7 +35,7 @@ test("legend lists only the marks that are on the timeline", () => {
   expect(legendItems([{ spans: [], marks: [] }])).toEqual([]);
 });
 
-const map = { nodes: [{ role: "planner" }, { role: "builder" }], done: [row("builder", "fixed", 12)] } as unknown as TeamMap;
+const map = { nodes: [{ role: "planner" }, { role: "builder" }], panes: [], done: [row("builder", "fixed", 12)] } as unknown as TeamMap;
 
 test("renders strips with a text summary, the axis and per-agent lines", async () => {
   b.teamTimeline.mockResolvedValue({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }, { from: iso(14, 19), to: null, state: "waiting" }] }] });
@@ -52,4 +52,15 @@ test("an error shows empty strips and its message", async () => {
   render(<TodayTimeline team="t" map={map} />);
   expect(await screen.findByText("no method team.timeline")).toBeTruthy();
   expect(screen.getAllByRole("img")).toHaveLength(2);
+});
+
+test("an agent that stops working reloads the strips at once, not on the next 15 s tick", async () => {
+  b.teamTimeline.mockResolvedValue({ roles: [] });
+  const at = (state: string) => ({ ...map, panes: [{ role: "planner", state }] }) as unknown as TeamMap;
+  const { rerender } = render(<TodayTimeline team="t" map={at("working")} />);
+  await screen.findAllByRole("img");
+  rerender(<TodayTimeline team="t" map={at("working")} />); // the same states: no reload
+  expect(b.teamTimeline).toHaveBeenCalledTimes(1);
+  rerender(<TodayTimeline team="t" map={at("idle")} />);
+  expect(b.teamTimeline).toHaveBeenCalledTimes(2);
 });
