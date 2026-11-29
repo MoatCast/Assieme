@@ -16,6 +16,8 @@ identity=$(security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-
 [ -n "$identity" ] || { echo "No Developer ID Application certificate in the keychain"; exit 1; }
 [ -f "$key" ] || { echo "No updater key at $key"; exit 1; }
 out="$app/release/$version"
+# Shipped builds: the smallest binaries, slower to build. Overrides [profile.release] in both Cargo.toml files.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_INCREMENTAL=false
 rm -rf "$out" && mkdir -p "$out"
 
 notarise() {  # Apple's answer must be Accepted; notarytool exits 0 for Invalid too

@@ -31,9 +31,11 @@ tauri-plugin-process = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# Fast local builds; app/scripts/release.sh overrides these for shipped builds, as in runtime/Cargo.toml.
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 16
+lto = false
+incremental = true
 opt-level = 3
 panic = "abort"
 strip = true

@@ -9,10 +9,13 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
-# Release builds use LTO and strip symbols.
+# Release builds strip symbols.
+# Fast local builds that use every core. app/scripts/release.sh overrides these for shipped builds
+# (fat LTO, one codegen unit: smaller and a little faster, but each binary's last step runs on one core).
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = false
+codegen-units = 16
+incremental = true
 strip = true
 
 # On top of clippy's defaults (CI denies warnings).
