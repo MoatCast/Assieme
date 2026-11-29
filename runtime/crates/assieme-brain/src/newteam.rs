@@ -606,6 +606,24 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// Workers report to one agent: a second top agent got the whole task or none, and nobody sent it work. Every top
+/// agent after the first reports to the first; the steward waits for stops, not work, and stays on its own.
+fn one_lead(roles: &[Value]) -> Vec<Value> {
+    let top = |r: &Value| str_of(r, "parent").is_none_or(str::is_empty) && str_of(r, "name") != Some(preset::STEWARD);
+    let lead = roles.iter().find(|r| top(r)).and_then(|r| str_of(r, "name")).map(String::from);
+    roles
+        .iter()
+        .map(|r| match (&lead, top(r)) {
+            (Some(l), true) if str_of(r, "name") != Some(l) => {
+                let mut r = r.clone();
+                r["parent"] = json!(l);
+                r
+            }
+            _ => r.clone(),
+        })
+        .collect()
+}
+
 /// A finished start stays on First run for 10 minutes; one that failed until the person retries or removes it.
 const KEEP_DONE_S: f64 = 600.0;
 
@@ -661,6 +679,7 @@ impl Starter {
         allow_scripts: &[String],
     ) -> Result<Value, BrainError> {
         validate(roles)?;
+        let roles = &one_lead(roles);
         let project = expanduser(project);
         let check = project_check(&project);
         if check["ok"] != true {
@@ -815,6 +834,8 @@ impl Starter {
         }
         all.pop();
         all.push(role.clone());
+        all = one_lead(&all); // added with no lead of its own, it reports to the team's
+        role = all.last().cloned().unwrap_or(role);
         validate(&all)?;
         let new = Role {
             container: role["container"] == true,
@@ -1237,6 +1258,18 @@ pub fn rule_draft(project: &str, words: &str) -> Result<Value, NewTeamError> {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    #[test]
+    fn a_second_top_agent_reports_to_the_first() {
+        let roles = vec![
+            json!({"name": "builder", "parent": null}),
+            json!({"name": "reviewer", "parent": null}),
+            json!({"name": preset::STEWARD}),
+            json!({"name": "tester", "parent": "builder"}),
+        ];
+        let got: Vec<Value> = one_lead(&roles).iter().map(|r| r["parent"].clone()).collect();
+        assert_eq!(got, vec![Value::Null, json!("builder"), Value::Null, json!("builder")]);
+    }
 
     #[test]
     fn a_start_error_counts_as_a_failed_start_so_its_row_stays() {
