@@ -76,8 +76,9 @@ const notificationSettingsOpen = vi.hoisted(() => vi.fn());
 let opened: (r: { team: string; role: string | null; view: string | null }) => void = () => {};
 let settingsAsked: () => void = () => {};
 let newTeamAsked: () => void = () => {};
+const listTeams = vi.hoisted(() => vi.fn(() => Promise.resolve({ teams: [] as { name: string; asking?: string[] }[], found_agents: [] })));
 vi.mock("./bridge", () => ({
-  setSetting, reviewUndo: undo, stopTeam: vi.fn(() => Promise.resolve({ stopped: 1 })), takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
+  listTeams, setSetting, reviewUndo: undo, stopTeam: vi.fn(() => Promise.resolve({ stopped: 1 })), takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
   onOpen: (run: typeof opened) => { opened = run; return Promise.resolve(() => {}); },
   onOpenSettings: (run: () => void) => { settingsAsked = run; return Promise.resolve(() => {}); },
   onNewTeam: (run: () => void) => { newTeamAsked = run; return Promise.resolve(() => {}); },
@@ -177,7 +178,7 @@ test("Stop team asks first, from the menu or ⌘.; keeping them running is the i
   await flush();
   fireEvent.keyDown(window, { key: ".", metaKey: true });
   const sheet = screen.getByRole("dialog", { name: "Stop beta?" });
-  expect(sheet.textContent).toContain("1 agent stop.");
+  expect(sheet.textContent).toContain("1 agent stops. Its work stays in its own copy, ready to review, and b’s question waits for you.");
   expect(screen.getByRole("button", { name: "Keep them running" }).className).toContain("primary");
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -186,6 +187,18 @@ test("Stop team asks first, from the menu or ⌘.; keeping them running is the i
   fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
   await flush();
   expect(b.stopTeam).toHaveBeenCalledWith("beta");
+});
+
+test("who needs you comes from the service: a question it found counts though the terminal shows no prompt", async () => {
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("beta", "b2")]);
+  listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", asking: ["b2"] }, { name: "alpha", asking: [] }], found_agents: [] });
+  render(<Shell />);
+  await flush();
+  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  expect(screen.getByRole("dialog", { name: "Stop beta?" }).textContent).toContain("2 agents stop. Their work stays in their own copies, ready to review, and b2’s question waits for you.");
+  fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
+  fireEvent.click(switcher());
+  expect(screen.getByRole("menuitemradio", { name: /^beta/ }).textContent).toContain("1 needs you");
 });
 
 test("Appearance: Dark only for now, and the musicians' mode", async () => {

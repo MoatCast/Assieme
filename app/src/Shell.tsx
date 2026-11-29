@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
+import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
@@ -37,7 +37,11 @@ export function liveTeams(snap: Snapshot | null): { names: string[]; neediest: s
 const HERE = "This Mac";
 
 /** The This Mac menu's teams, grouped by machine (this Mac first), each with what its agents are doing. */
-export function teamsByMachine(snap: Snapshot | null, names: string[]) {
+/** Who needs the person in each team, by the service's own rule (asking, stuck, paused by a fix); a team it doesn't
+ *  list falls back to the terminals that show a prompt. */
+export type Asking = Record<string, string[]>;
+
+export function teamsByMachine(snap: Snapshot | null, names: string[], asking: Asking = {}) {
   const rows = (snap?.teams ?? []).filter((t) => t.state === "live");
   const groups = new Map<string, { reachable: boolean; teams: { name: string; agents: number; needs: number; found: boolean }[] }>();
   for (const name of names) {
@@ -45,7 +49,7 @@ export function teamsByMachine(snap: Snapshot | null, names: string[]) {
     const machine = mine[0]?.machine ?? HERE;
     const g = groups.get(machine) ?? { reachable: true, teams: [] };
     if (mine.some((t) => t.reachable === false)) g.reachable = false;
-    g.teams.push({ name, agents: mine.length, needs: mine.filter((t) => t.status === "blocked").length,
+    g.teams.push({ name, agents: mine.length, needs: asking[name]?.length ?? mine.filter((t) => t.status === "blocked").length,
       found: !mine.length && !!snap?.found_teams?.includes(name) });
     groups.set(machine, g);
   }
@@ -61,6 +65,16 @@ const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 
 export default function Shell() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [askingByTeam, setAskingByTeam] = useState<Asking>({});
+  useEffect(() => {
+    let stopped = false;
+    const poll = () => listTeams()
+      .then(({ teams }) => !stopped && setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!]))))
+      .catch(() => {}); // the next poll tries again
+    void poll();
+    const timer = setInterval(poll, 5000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [bringing, setBringing] = useState(false);
@@ -162,10 +176,10 @@ export default function Shell() {
   const covered = creating || bringing || adding || briefing || tasking || settings || stopping || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
-  const asking = (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
+  const asking = (team ? askingByTeam[team] : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
   const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
   // Another team needs you: a coral dot by the machine name (Paper "another team needs you").
-  const otherNeeds = teamsByMachine(snap, names).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
+  const otherNeeds = teamsByMachine(snap, names, askingByTeam).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
   const canStop = shown === "window" && started && !away && !covered;
   useEffect(() => {
     if (!canStop) return;
@@ -191,7 +205,7 @@ export default function Shell() {
             <span className="team-name">{team ?? "Choose a team"}</span>
             <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
           </>}>
-            {teamsByMachine(snap, names).map(([machine, g], i) => (
+            {teamsByMachine(snap, names, askingByTeam).map(([machine, g], i) => (
               <div key={machine} role="group" aria-label={`On ${machine}`}>
                 {i > 0 && <MenuDivider />}
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
@@ -281,7 +295,7 @@ export default function Shell() {
       {stopping && team && (
         <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
           actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>Keep them running</Key></>}>
-          <p>{agents(agentsHere)} stop. Their work stays in their own copies, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
+          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agents(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
             {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
         </Sheet>
       )}

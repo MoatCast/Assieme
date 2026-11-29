@@ -1310,7 +1310,9 @@ impl Brain {
         for t in out.iter_mut().filter(|t| t["kind"] == "assieme" && t["agents"] != 0) {
             // the This Mac menu and the menu bar: who needs the person, and the roles running
             let panes = self.map(s(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
-            t["need"] = json!(panes.iter().filter(|p| needs_you(p)).count());
+            let asking: Vec<&Value> = panes.iter().filter(|p| needs_you(p)).map(|p| &p["role"]).collect();
+            t["need"] = json!(asking.len());
+            t["asking"] = json!(asking); // the stop sheet names whose question waits
             t["roles"] =
                 json!(panes.iter().filter(|p| p["state"] != "exited").map(|p| p["role"].clone()).collect::<Vec<_>>());
             t["host"] = Value::Null; // this Mac; a team on another machine carries its machine

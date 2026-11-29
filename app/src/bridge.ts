@@ -686,7 +686,7 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
   };
 }
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
-export type TeamListingMore = { need?: number; host?: string | null; roles?: string[] };
+export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[] };
 /** Deliver the messages held for a busy agent now instead of on its next pause. */
 export const heldSendNow = (team: string, role: string) => slow<{ sent: number }>("held.send_now", { team, role }, 70);
 /** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
