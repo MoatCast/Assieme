@@ -343,6 +343,17 @@ test("a stopped team: the run in the heading, and the panel says when it stopped
   expect(screen.getByTestId("panel-activity")).toBeTruthy();
 });
 
+test("a stopped team lists its own work waiting in the agents' copies, with Review, and names a lone agent", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "shop", role: "builder", ahead: 1 }, { team: "other", role: "writer", ahead: 2 }]);
+  await show(MAP({ stopped: true, panes: [pane("builder", { state: "exited" })], run: { minutes: 3, fixed: 0, tasks_done: 0, stopped_at: "15:50" } }));
+  expect(screen.getByText("builder stopped at 15:50.")).toBeTruthy();
+  expect(screen.getByText("Ready to review")).toBeTruthy();
+  expect(screen.getByText("shop, 1 change")).toBeTruthy();
+  expect(screen.queryByText("other, 2 changes")).toBeNull(); // another team's work isn't this team's
+  fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of builder");
+});
+
 test("an unreachable machine keeps the rows, hollow, and says when it went", async () => {
   const away = { name: "Mac mini", target: "mini", state: "unreachable" as const, since_ms: new Date(2026, 10, 20, 14, 2).getTime() };
   await show(MAP({ unreachable: away, panes: [pane("a"), pane("b", { state: "idle" })] }));

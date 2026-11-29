@@ -1,6 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import AgentPanel from "./AgentPanel";
@@ -336,17 +336,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
                 <p>Pick a folder and describe the work. Assieme starts the agents, each in its own terminal and its own copy of the project, and fixes
                   problems on its own while they work.</p>
                 <div><Key kind="primary" onClick={onNewTeam}>New team</Key></div>
-                {waiting.length > 0 && (
-                  <section className="panel-start-review" aria-label="Ready to review from stopped teams">
-                    <h3>Ready to review from stopped teams</h3>
-                    {waiting.map((w) => (
-                      <div className="panel-start-row" key={`${w.team}/${w.role}`}>
-                        <span className="grow"><code>{w.role}</code><small>{`${w.team}, ${w.ahead === 1 ? "1 change" : `${w.ahead} changes`}`}</small></span>
-                        <TextAction onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
-                      </div>
-                    ))}
-                  </section>
-                )}
+                <ReadyToReview title="Ready to review from stopped teams" rows={waiting} onReview={onReview} />
               </div>
             </div>
           )}
@@ -392,13 +382,15 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && map.stopped && (
           <div className="panel-empty">
-            <h2>{`All ${map.panes.length === 1 ? "1 agent" : `${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>
+            <h2>{`${map.panes.length === 1 ? map.panes[0].role : `All ${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>
             {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
               `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].join(" · ")}</p>}
             <div className="panel-empty-buttons">
               <Key kind="primary" onClick={() => void teamStartAgain(team).then(refresh, (e) => setSaid(e instanceof Error ? e.message : String(e)))}>Start again</Key>
               <Key onClick={() => select({ kind: "view", view: "activity" })}>Open Activity</Key>
             </div>
+            {/* the stop sheet promised their work stays in their copies, ready to review */}
+            <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
           </div>
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && !map.stopped && (
@@ -419,6 +411,22 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       <div role="status" aria-live="polite" className="sr-only">{said}</div>
       {paletteShown}
     </div>
+  );
+}
+
+/** Work waiting in agents' copies, each with Review (Paper "Main window: no team running"). Nothing when there is none. */
+function ReadyToReview({ title, rows, onReview }: { title: string; rows: ReviewWaiting[]; onReview: (team: string, role: string) => void }) {
+  if (!rows.length) return null;
+  return (
+    <section className="panel-start-review" aria-label={title}>
+      <h3>{title}</h3>
+      {rows.map((w) => (
+        <div className="panel-start-row" key={`${w.team}/${w.role}`}>
+          <span className="grow"><code>{w.role}</code><small>{`${w.team}, ${w.ahead === 1 ? "1 change" : `${w.ahead} changes`}`}</small></span>
+          <TextAction onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
+        </div>
+      ))}
+    </section>
   );
 }
 

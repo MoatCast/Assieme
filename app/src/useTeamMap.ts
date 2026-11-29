@@ -24,9 +24,11 @@ export function useTeamMap(team: string | null, pollMs: number) {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
+    let again = false; // a refresh asked for while a poll was out: that poll may have read the state before the change
     const poll = async () => {
-      if (busy) return;
+      if (busy) { again = true; return; }
       busy = true;
+      again = false;
       clearTimeout(timer);
       try {
         const [m, w] = await Promise.all([teamMap(team), reviewWaiting().catch(() => [] as ReviewWaiting[])]);
@@ -39,7 +41,7 @@ export function useTeamMap(team: string | null, pollMs: number) {
         if (!stopped) setOffline(true); // the last map stays: rows keep their strength (Review Focus 3)
       }
       busy = false;
-      if (!stopped) timer = setTimeout(poll, pollMs);
+      if (!stopped) timer = setTimeout(poll, again ? 0 : pollMs);
     };
     refresh.current = () => void poll();
     void poll();

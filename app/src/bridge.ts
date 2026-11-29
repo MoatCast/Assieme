@@ -268,7 +268,7 @@ export const paneAct = (a: { team: string; role: string; fix: string; button: st
 
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"] };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
-export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[] };
+export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number }; // review: changes ready to review
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
   limits?: Record<string, Limit> };
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
@@ -364,6 +364,8 @@ export type TeamMap = {
   open_tasks?: number;
   /** Minutes since the running team's first agent started; null once it stopped. */
   running_min?: number | null;
+  /** When the running team's first agent started, epoch ms; null once it stopped. */
+  started_ms?: number | null;
   last_at?: string | null;
   /** The day of `last_at`, YYYY-MM-DD in the Mac's time zone. */
   last_day?: string | null;

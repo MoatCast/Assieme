@@ -52,6 +52,8 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // An agent's state changing (working → done) reloads at once: a 15 s wait left its bar open and growing after it finished.
+  const states = map.panes.map((p) => `${p.role}:${p.state}`).join(",");
 
   useEffect(() => {
     let live = true;
@@ -64,14 +66,14 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
     load();
     const id = setInterval(load, 15000);
     return () => { live = false; clearInterval(id); };
-  }, [team]);
+  }, [team, states]);
 
   const strips = map.nodes.map((n) => {
     const spans = rows?.find((r) => r.role === n.role)?.spans ?? [];
     return { role: n.role, spans, marks: marksFor(map.done, n.role) };
   });
   const times = [...strips.flatMap((s) => s.spans.map((x) => Date.parse(x.from))), ...strips.flatMap((s) => s.marks.map((m) => m.at))].filter((t) => !Number.isNaN(t));
-  const start = times.length ? Math.min(...times) : map.running_min != null ? now - map.running_min * 60000 : now;
+  const start = times.length ? Math.min(...times) : map.started_ms ?? (map.running_min != null ? now - map.running_min * 60000 : now);
   const legend = legendItems(strips);
 
   return (

@@ -63,7 +63,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
   if (!team.need) {
     return (
       <div className="mb-line-row mb-soft">
-        <Code>{team.name}</Code>{away && <> on <Code>{team.where}</Code></>}: all quiet
+        <Code>{team.name}</Code>{away && <> on <Code>{team.where}</Code></>}: {team.review ? `${team.review} change${team.review === 1 ? "" : "s"} to review` : "all quiet"}
       </div>
     );
   }

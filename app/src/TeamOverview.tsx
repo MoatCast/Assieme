@@ -19,7 +19,7 @@ const FIXES = ["nudge", "compact", "tell", "quiet"];
 function since(map: TeamMap, starting: boolean, now = new Date()) {
   if (starting) return "starting";
   if (map.running_min == null) return "";
-  const at = hhmm(new Date(now.getTime() - map.running_min * 60_000));
+  const at = hhmm(new Date(map.started_ms ?? now.getTime() - map.running_min * 60_000)); // the brain's start: now minus whole minutes drifts
   return map.running_min >= 60 ? `running since ${at}` : `started at ${at}`;
 }
 
@@ -77,8 +77,9 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const watchOnly = map.found && !map.run_by_assieme;
   const stage = mode !== "off" && !map.unreachable && map.nodes.length > 0;
   const quietSoFar = !starting && !fixes.length;
-  // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes.
-  const allQuiet = !live.some((p) => p.state === "asking" || p.state === "stuck" || p.state === "waiting");
+  // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes. The brain's needs-you
+  // (asking, stuck, waiting, or paused after a fix), and an agent held at a limit isn't making progress either.
+  const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix);
   const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
     : quietSoFar ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
   const heading = fixed || checking
