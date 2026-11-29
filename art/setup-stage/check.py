@@ -5,10 +5,12 @@ python3 art/setup-stage/check.py --props <png>...    props and backdrops, any si
 python3 art/setup-stage/check.py --backdrop <png>... backdrops, any size, ground and curtain colours allowed
 python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames
 python3 art/setup-stage/check.py --manifest <json>
+python3 art/setup-stage/check.py --anchors <setupScene.gen.json>\npython3 art/setup-stage/check.py --body-x <final dir>
 Exits 1 and lists every failure.
 """
 import json
 import os
+import re
 import sys
 
 from PIL import Image
@@ -60,10 +62,58 @@ def check_manifest(path):
     return errs
 
 
+def check_anchors(boxes):
+    """Frames must not slide: a character with a standing pose (stand-case, stand) shares one x anchor across all its
+    poses, the centre of that pose's box; anything else shares one per animation (name-N), the centre of its union box."""
+    ref = {}
+    for k, b in boxes.items():
+        who, _, name = k.partition("/")
+        if name in ("stand-case", "stand") and who not in ref:
+            ref[who] = (b[2] + b[4]) / 2
+    groups, errs = {}, []
+    for k, b in boxes.items():
+        groups.setdefault(re.sub(r"-\d+$", "", k), []).append((k, b))
+    for stem, fs in groups.items():
+        want = (min(b[2] for _, b in fs) + max(b[4] for _, b in fs)) / 2
+        for k, b in fs:
+            w = ref.get(k.split("/")[0], want)
+            if len(b) < 7 or b[6] != w:
+                errs.append(f"{k}: anchor {b[6] if len(b) > 6 else None}, want {w}")
+    return errs
+
+
+STANDING = ("stand-case", "stand", "wait", "walk", "step-forward", "idle")
+
+
+def check_body_x(final_dir, tol=1.0):
+    """The head must sit at the same canvas x (within tol px) in every standing frame of a character, else the body
+    jumps when a scene switches pose. Head = mean x of the top 5 opaque rows."""
+    errs = []
+    for who in sorted(os.listdir(final_dir)):
+        d = os.path.join(final_dir, who)
+        if who == "rejected" or not os.path.isdir(d):
+            continue
+        heads = {}
+        for f in sorted(os.listdir(d)):
+            if not f.endswith(".png") or re.sub(r"(-\d+)?\.png$", "", f) not in STANDING:
+                continue
+            im = Image.open(os.path.join(d, f)).convert("RGBA")
+            rows = [[x for x in range(im.width) if im.getpixel((x, y))[3]] for y in range(im.height)]
+            top = [r for r in rows if r][:5]
+            heads[f] = sum(sum(r) / len(r) for r in top) / len(top)
+        if heads and max(heads.values()) - min(heads.values()) > tol:
+            errs.append(f"{who}: head x varies {min(heads.values()):.1f}..{max(heads.values()):.1f} across standing poses")
+    return errs
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     errs = []
-    if args[:1] == ["--manifest"]:
+    if args[:1] == ["--anchors"]:
+        errs = check_anchors(json.load(open(args[1]))["boxes"])
+    elif args[:1] == ["--body-x"]:
+        errs = check_body_x(args[1])
+    elif args[:1] == ["--manifest"]:
         errs = check_manifest(args[1])
     else:
         size, pal = (40, 52), PAL

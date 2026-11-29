@@ -8,6 +8,7 @@ text column (x >= 376), where the fade is all but clear, so drawing them unfaded
 """
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -42,6 +43,26 @@ def backstage_backdrop(dim):
                                service.GROUND)
 
 
+REFERENCE = ("stand-case", "stand")  # the standing pose that fixes a character's body x
+
+
+def anchor_frames(boxes):
+    """Append each frame's x anchor. A character drawn in place keeps its body at one canvas x in every pose, so one
+    anchor serves all its poses: the centre of its standing pose's box (placements keep their old centre). Anything
+    without a standing pose (the conductor, props) takes the centre of its animation's union box."""
+    ref = {}
+    for k, b in boxes.items():
+        who, _, name = k.partition("/")
+        if name in REFERENCE and who not in ref:
+            ref[who] = (b[2] + b[4]) / 2
+    stems = {}
+    for k, b in boxes.items():
+        stems.setdefault(re.sub(r"-\d+$", "", k), []).append(b)
+    for k, b in boxes.items():
+        group = stems[re.sub(r"-\d+$", "", k)]
+        b.append(ref.get(k.split("/")[0], (min(g[2] for g in group) + max(g[4] for g in group)) / 2))
+
+
 def main():
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
@@ -74,8 +95,9 @@ def main():
         if os.path.exists(p):
             im = Image.open(p).convert("RGBA")
             boxes[f"band/{inst}"] = [*im.size, *im.getbbox()]
+    anchor_frames(boxes)
     with open(GEN, "w") as fh:
-        json.dump({"note": "Written by art/setup-stage/app_export.py: [w, h, left, top, right, bottom] per frame.",
+        json.dump({"note": "Written by art/setup-stage/app_export.py: [w, h, left, top, right, bottom, anchorX] per frame.",
                    "boxes": boxes}, fh, separators=(",", ":"))
         fh.write("\n")
 
