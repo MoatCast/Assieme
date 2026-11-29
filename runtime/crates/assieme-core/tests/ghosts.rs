@@ -246,3 +246,35 @@ fn a_program_that_starts_after_its_run_gave_up_is_ended() {
         gone(&[pid]);
     }
 }
+
+#[test]
+fn a_viewer_of_a_run_that_gave_up_sees_its_stream_end() {
+    use assieme_core::wire;
+    let mut s = Session::new();
+    s.env.push(("ASM_SPAWN_MS".into(), "1500".into()));
+    assert_eq!(common::run(&s, &["true"]), "t1"); // a holder now runs
+    let holder = s.json(&["server", "status"])["holder"]["pid"].as_i64().unwrap();
+    unsafe { libc::kill(holder as i32, libc::SIGSTOP) };
+    let started = {
+        let mut cmd = s.cmd();
+        cmd.args(["run", "--bg", "sleep", "300"]);
+        std::thread::spawn(move || cmd.output().unwrap())
+    };
+    // Recorded while its holder doesn't answer: a viewer attaches meanwhile.
+    let mut conn = common::framed::Framed::open(&s);
+    let start = std::time::Instant::now();
+    let channel = loop {
+        let reply = conn.call("terminal.attach", serde_json::json!({"terminal": "t2", "cols": 80, "rows": 24}));
+        if let Some(channel) = reply["result"]["channel"].as_u64() {
+            break channel as u32;
+        }
+        assert!(start.elapsed() < Duration::from_secs(1), "{reply}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let output = started.join().unwrap();
+    unsafe { libc::kill(holder as i32, libc::SIGCONT) };
+    assert!(String::from_utf8_lossy(&output.stderr).contains("spawn_failed"), "{output:?}");
+    let ended = std::iter::from_fn(|| conn.stash.pop_front().or_else(|| conn.read(Duration::from_secs(5))))
+        .any(|(ch, kind, _)| ch == channel && kind == wire::CLOSE);
+    assert!(ended, "the viewer's stream must end with the run");
+}

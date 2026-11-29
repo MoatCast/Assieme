@@ -665,6 +665,49 @@ fn a_reconnect_that_fails_leaves_the_holders_terminals_live() {
 }
 
 #[cfg(unix)]
+#[test]
+fn startup_skips_a_holder_that_never_answers_or_speaks_another_protocol_version() {
+    let root = crate::test_tmp().join(format!("asm-holder-skip-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    // Stopped: connecting works (the backlog), its welcome never comes.
+    let _hung = platform::listen(&root.join("run/core.holder.hung.sock")).unwrap();
+    let other = root.join("run/core.holder.other.sock");
+    let listener = platform::listen(&other).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = proto::read(&mut stream);
+            let welcome = proto::Welcome {
+                version: proto::VERSION + 1,
+                instance: "other".into(),
+                pid: 0,
+                build: crate::client::build_id(),
+                login_session: None,
+                draining: false,
+                previous: "none".into(),
+                terminals: vec![],
+            };
+            let _ = io::Write::write_all(&mut stream, &proto::json_frame(proto::WELCOME, 0, &welcome));
+        }
+    });
+    let start = Instant::now();
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    assert!(start.elapsed() < RELINK_WAIT * 10, "startup waited on a holder that never answered");
+    assert!(core.lock().holders.is_empty());
+    assert_eq!(core.lock().disconnected.len(), 2, "a stop still reaches both");
+    let refused = core.take_over(platform::connect(&other).unwrap(), false, &other, None).unwrap_err();
+    assert!(refused.to_string().contains("protocol version"), "{refused}");
+    drop(core);
+    remove_root(&root);
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn waiting_for_holder_start_does_not_block_the_core_executor() {
     let root = crate::test_tmp().join(format!("asm-holder-start-{}", platform::random_hex()));

@@ -208,6 +208,11 @@ pub(super) async fn start(
                 }
             } else {
                 st.screens.remove(&id);
+                st.relays.remove(&id);
+                // Viewers that attached while it was starting: their streams end with it.
+                for v in st.viewers.remove(&id).unwrap_or_default() {
+                    v.conn.with(|out| out.finish(v.channel, b""));
+                }
                 core.remove(&mut st, id);
             }
             let error = match other {

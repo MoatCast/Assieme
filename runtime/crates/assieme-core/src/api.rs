@@ -681,6 +681,9 @@ async fn events_subscribe(core: Ctx<'_>, p: SubscribeParams) -> Result<Subscribe
     };
     let (seq, terminals) = {
         let mut st = core.lock();
+        if core.conn.is_some_and(|c| c.gone.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(RpcError::new("unavailable", "the subscriber disconnected", ""));
+        }
         let terminals = core.matching(&st, &filter);
         core.subscribe(&mut st, filter, sink);
         (st.events.seq, terminals)

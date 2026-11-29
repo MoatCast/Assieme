@@ -152,6 +152,21 @@ const RELINK_GAP: Duration = Duration::from_secs(5);
 /// How long a reconnect waits for the holder's welcome.
 const RELINK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 
+/// Past `RELINK_WAIT` without the holder's welcome and tails, `stream` is cut,
+/// which ends the wait (no read timeouts on Windows). Drop the returned sender
+/// once they are in: only the handshake is timed, what follows is ours, however slow.
+fn handshake_deadline(stream: &UnixStream) -> mpsc::Sender<()> {
+    let (answered, waiting) = mpsc::channel::<()>();
+    if let Ok(watch) = stream.try_clone() {
+        std::thread::spawn(move || {
+            if waiting.recv_timeout(RELINK_WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let _ = watch.shutdown(std::net::Shutdown::Both);
+            }
+        });
+    }
+    answered
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -325,24 +340,39 @@ impl Core {
             .collect();
         sockets.sort();
         let mut adopted = HashSet::new();
+        let mut skipped = false;
         for socket in sockets {
             match platform::connect(&socket) {
-                Ok(stream) => adopted.extend(self.take_over(stream, false, &socket, None)?),
+                Ok(stream) => {
+                    let answered = handshake_deadline(&stream);
+                    match self.take_over(stream, false, &socket, Some(answered)) {
+                        Ok(ids) => adopted.extend(ids),
+                        // One bad holder must not stop the core: its terminals wait for the next start.
+                        Err(e) => {
+                            eprintln!("core: skipped holder {}: {e}", socket.display());
+                            skipped = true;
+                            self.lock().disconnected.insert(socket.display().to_string(), socket);
+                        }
+                    }
+                }
                 Err(_) => {
                     platform::remove_endpoint(&socket); // its holder is gone
                 }
             }
         }
         let mut st = self.lock();
+        let reached: HashSet<String> = st.holders.iter().map(|l| l.instance.clone()).collect();
         // Kept records already waiting for a shell retain why they stopped.
         // A normal stop must not turn into crash cleanup on the next start.
         // A replacement still claimed by a holder (holder set, no pid yet) is
         // not waiting: if that holder is gone, it was lost like any other.
+        // With a holder skipped, only records of a holder that answered are known to be lost.
         let lost: Vec<u32> = st
             .reg
             .terminals
             .values()
             .filter(|t| t.is_live() && !(t.program_lost() && t.holder.is_none()) && !adopted.contains(&t.id()))
+            .filter(|t| !skipped || t.holder.as_ref().is_some_and(|h| reached.contains(h)))
             .map(|t| t.id())
             .collect();
         for id in lost {
@@ -379,6 +409,7 @@ impl Core {
             Some((proto::WELCOME, _, payload)) => proto::parse(&payload)?,
             _ => return Err(io::Error::other("holder sent no welcome")),
         };
+        proto::same_version(welcome.version)?;
         let mut tails = HashMap::new();
         for _ in &welcome.terminals {
             match proto::read(&mut stream)? {
@@ -631,17 +662,8 @@ impl Core {
     fn relink(self: &Arc<Self>, stream: UnixStream, instance: &str, socket: &std::path::Path) {
         let last = self.lock().relinked.insert(instance.into(), Instant::now());
         let ours = stream.try_clone();
-        // A holder that doesn't answer must not keep `holder_start` (runs, stops) waiting:
-        // past the deadline its link is cut, which ends the wait (no read timeouts on Windows).
-        // Only the handshake is timed: what follows it is ours, however slow.
-        let (answered, waiting) = mpsc::channel::<()>();
-        if let Ok(watch) = stream.try_clone() {
-            std::thread::spawn(move || {
-                if waiting.recv_timeout(RELINK_WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    let _ = watch.shutdown(std::net::Shutdown::Both);
-                }
-            });
-        }
+        // A holder that doesn't answer must not keep `holder_start` (runs, stops) waiting.
+        let answered = handshake_deadline(&stream);
         let taken = last.is_none_or(|at| at.elapsed() >= RELINK_GAP)
             && matches!(
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.take_over(

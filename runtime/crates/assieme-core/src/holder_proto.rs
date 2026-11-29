@@ -117,6 +117,14 @@ pub struct SpawnFailed {
     pub error: String,
 }
 
+/// Core and holder each refuse a peer that speaks another version of this wire.
+pub fn same_version(theirs: u32) -> io::Result<()> {
+    if theirs == VERSION {
+        return Ok(());
+    }
+    Err(io::Error::other(format!("holder protocol version {theirs}, this side speaks {VERSION}")))
+}
+
 pub fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(9 + payload.len());
     out.push(kind);

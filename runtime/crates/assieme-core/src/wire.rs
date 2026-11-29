@@ -122,7 +122,7 @@ pub struct Conn {
     /// It fell too far behind (`MAX_CONTROL`): the connection must end.
     pub overflowed: tokio::sync::Notify,
     next_channel: std::sync::atomic::AtomicU32,
-    /// Its connection closed and its relayed streams were ended: a remote attach finishing later must not add one.
+    /// Its connection closed: an attach or subscribe finishing later must not add a viewer, stream or subscription.
     pub gone: std::sync::atomic::AtomicBool,
 }
 

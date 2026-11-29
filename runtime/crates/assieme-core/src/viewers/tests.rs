@@ -92,3 +92,37 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn an_attach_that_runs_after_its_connection_closed_adds_no_viewer() {
+    let root = crate::test_tmp().join(format!("asm-late-local-attach-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let id = {
+        let mut st = core.lock();
+        let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], cols: 80, rows: 24, ..Default::default() };
+        let id = st.reg.create(new, 0).unwrap();
+        st.screens.insert(id, ghostty_vt::Terminal::new(80, 24, 1 << 20));
+        id
+    };
+    let conn = Arc::new(Conn::default());
+    core.detach(&conn, None); // the client closed before its spawned call ran
+    let request = AttachRequest {
+        observe: false,
+        resize_notifications: false,
+        history: 0,
+        size: (80, 24),
+        display: Display::default(),
+        resumed: false,
+    };
+    assert!(core.attach(&conn, id, request).is_err());
+    assert!(!core.lock().viewers.contains_key(&id), "a dead connection must not lead the size");
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}

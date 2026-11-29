@@ -38,23 +38,26 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
         let reply = line.call_into(&m.name, "terminal.attach", params, Some(sink), deadline).await;
         let lost_resize = matches!(&reply, Err(e) if e.message == RESIZE_LOST);
         let mut st = core.lock();
-        // Gone meanwhile (the viewer detached): nothing to resume.
+        let reply = reply.ok();
+        let opened = reply.as_ref().and_then(|reply| reply["channel"].as_u64()).map(|there| there as u32);
+        // Gone meanwhile (the viewer detached): nothing to resume, and the stream just opened there ends.
         if !st.relayed.contains_key(&(key, here)) {
+            if let Some(there) = opened {
+                end_there(&line, there);
+            }
             continue;
         }
-        let reply = reply.ok();
         if r.automatic_input && reply.as_ref().is_some_and(|reply| !automatic_input(&line, reply)) {
             st.relayed.remove(&(key, here));
-            if let Some(there) = reply.as_ref().and_then(|reply| reply["channel"].as_u64()) {
-                lock(&line.streams).remove(&(there as u32));
-                let _ = line.frames.send(wire::encode(there as u32, wire::CLOSE, b""));
+            if let Some(there) = opened {
+                end_there(&line, there);
             }
             r.conn.with(|out| out.close(here, b""));
             continue;
         }
-        match reply.and_then(|reply| reply["channel"].as_u64()) {
+        match opened {
             Some(there) => {
-                st.relayed.insert((key, here), Relayed { line: line.clone(), there: there as u32, ..r });
+                st.relayed.insert((key, here), Relayed { line: line.clone(), there, ..r });
             }
             None => {
                 st.relayed.remove(&(key, here));
@@ -104,8 +107,7 @@ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Valu
             let mut st = core.lock();
             // the viewer left while the call crossed the network: conn_gone has run, so end the stream there now
             if conn.gone.load(std::sync::atomic::Ordering::Relaxed) {
-                lock(&line.streams).remove(&there);
-                let _ = line.frames.send(wire::encode(there, wire::CLOSE, b""));
+                end_there(&line, there);
                 return Err(RpcError::new("unavailable", "the viewer disconnected", ""));
             }
             let viewer = Relayed { automatic_input, line, there, conn: conn.clone(), machine: m.id.clone(), params };
@@ -159,7 +161,12 @@ pub fn conn_gone(core: &Core, conn: &Arc<Conn>) {
         .collect();
     for (here, line, there) in gone {
         st.relayed.remove(&(key, here));
-        lock(&line.streams).remove(&there);
-        let _ = line.frames.send(wire::encode(there, wire::CLOSE, b""));
+        end_there(&line, there);
     }
+}
+
+/// Ends stream `there` on the line: nothing is relayed from it any more.
+fn end_there(line: &Line, there: u32) {
+    lock(&line.streams).remove(&there);
+    let _ = line.frames.send(wire::encode(there, wire::CLOSE, b""));
 }

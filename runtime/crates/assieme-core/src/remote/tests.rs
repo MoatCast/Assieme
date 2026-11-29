@@ -396,6 +396,48 @@ fn the_line_lost_notice_shows_even_if_the_line_dropped_mid_sequence() {
 }
 
 #[tokio::test]
+async fn a_reattach_that_finishes_after_its_viewer_left_ends_the_new_stream_there() {
+    let root =
+        crate::test_tmp().join(format!("asm-late-reattach-{}-{}", std::process::id(), crate::platform::random_hex()));
+    let paths = Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
+    let machine: Machine = serde_json::from_value(json!({
+        "name": "away", "target": "away", "id": "away", "host": "away", "version": "test", "session": null
+    }))
+    .unwrap();
+    let conn = Arc::new(Conn::default());
+    let (old_frames, _old_rx) = mpsc::unbounded_channel();
+    let relayed = Relayed {
+        automatic_input: false,
+        line: Line::new(old_frames, &json!({})),
+        there: 9,
+        conn: conn.clone(),
+        machine: machine.id.clone(),
+        params: json!({"terminal": "t1"}),
+    };
+    core.lock().relayed.insert((conn_key(&conn), 7), relayed);
+    let (frames, mut rx) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({}));
+    let task = tokio::spawn(reattach(core.clone(), machine, line.clone()));
+    let request = rx.recv().await.unwrap();
+    let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
+    conn_gone(&core, &conn); // the viewer left while the reattach crossed the network
+    line.take_reply(json!({"id": request["id"], "result": {"channel": 11}}));
+    task.await.unwrap();
+    assert!(core.lock().relayed.is_empty());
+    assert!(!lock(&line.streams).contains_key(&11));
+    assert_eq!(rx.recv().await.unwrap(), wire::encode(11, wire::CLOSE, b""));
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
 async fn an_attach_that_finishes_after_its_viewer_left_ends_the_stream_there() {
     let root =
         crate::test_tmp().join(format!("asm-late-attach-{}-{}", std::process::id(), crate::platform::random_hex()));

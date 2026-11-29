@@ -27,6 +27,9 @@ struct Term {
     rows: u16,
     tail: VecDeque<u8>,
     exit: Option<Exit>,
+    /// Its program was waited for: its pid may belong to someone else now. Set
+    /// before `exit`, which waits for the last output.
+    reaped: bool,
     reader_done: bool,
     /// Since when its output could drain; None while its reader waits for a
     /// core that fell behind. An exit waits for its output from then on.
@@ -185,9 +188,9 @@ impl Holder {
 
     fn serve(self: &Arc<Self>, mut stream: Stream) -> io::Result<()> {
         match proto::read(&mut stream)? {
-            Some((proto::HELLO, _, payload)) => proto::parse::<proto::Hello>(&payload)?,
+            Some((proto::HELLO, _, payload)) => proto::same_version(proto::parse::<proto::Hello>(&payload)?.version)?,
             _ => return Ok(()),
-        };
+        }
         let generation = {
             let mut st = self.lock();
             if st.core.is_some() {
@@ -257,7 +260,7 @@ impl Holder {
                     let sig: proto::Signal = proto::parse(&payload)?;
                     let st = self.lock();
                     // Never signal after reaping: the pid may belong to someone else now.
-                    if let Some(t) = st.terms.get(&id).filter(|t| t.exit.is_none()) {
+                    if let Some(t) = st.terms.get(&id).filter(|t| !t.reaped) {
                         t.pty.signal(t.pid, sig.signal);
                     }
                 }
@@ -293,7 +296,7 @@ impl Holder {
                     if mode == Goodbye::Shutdown {
                         // A spawn may have completed after the core gave up waiting.
                         // End its program and foreground job, not detached descendants.
-                        for t in st.terms.values().filter(|t| t.exit.is_none()) {
+                        for t in st.terms.values().filter(|t| !t.reaped) {
                             t.pty.signal(t.pid, crate::platform::signal::KILL);
                         }
                         self.to_core(&mut st, &proto::frame(proto::BYE, 0, &[]));
@@ -328,8 +331,18 @@ impl Holder {
             );
             return self.to_core(&mut st, &frame);
         }
-        let started = platform::spawn_pty(&spec.argv, &spec.env, &spec.cwd, spec.cols, spec.rows)
-            .and_then(|(pty, child)| Ok((pty.reader()?, pty.writer()?, pty, child)));
+        let started =
+            platform::spawn_pty(&spec.argv, &spec.env, &spec.cwd, spec.cols, spec.rows).and_then(|(pty, mut child)| {
+                match pty.reader().and_then(|reader| Ok((reader, pty.writer()?))) {
+                    Ok((reader, writer)) => Ok((reader, writer, pty, child)),
+                    // It already runs (out of descriptors, say): end and reap it, nobody else will.
+                    Err(e) => {
+                        pty.signal(child.id(), crate::platform::signal::KILL);
+                        let _ = platform::wait(&mut child);
+                        Err(e)
+                    }
+                }
+            });
         let frame = match started {
             Err(e) => {
                 let error = format!("cannot start {:?}: {e}", spec.argv.first().map_or("", |s| s.as_str()));
@@ -356,6 +369,7 @@ impl Holder {
                         rows: spec.rows,
                         tail: VecDeque::new(),
                         exit: None,
+                        reaped: false,
                         reader_done: false,
                         drains_since: Some(Instant::now()),
                     },
@@ -415,6 +429,9 @@ impl Holder {
         let exit = Exit { code, signal };
         let exited = Instant::now();
         let mut st = self.lock();
+        if let Some(t) = st.terms.get_mut(&id) {
+            t.reaped = true;
+        }
         while let Some(t) = st.terms.get(&id).filter(|t| !t.reader_done) {
             // Its output goes first: time a slow core holds the reader back doesn't count.
             let Some(since) = t.drains_since else {
