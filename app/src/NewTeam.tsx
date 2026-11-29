@@ -584,7 +584,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                 <input aria-label="Change the team in your own words" value={words} disabled={changing}
                   placeholder="Change the team in your own words, for example “add a tester”"
                   onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
-                <span className="own-words-hint">{changing ? "Changing the team…" : `with ${asker} ▾   Return ↵`}</span>
+                <span className="own-words-hint">{changing ? "Changing the team…" : `with ${asker}   Return ↵`}</span>
               </div>
               {changeError && <p className="row-error" role="alert">{changeError}</p>}
               {!report && (
