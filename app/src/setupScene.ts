@@ -54,7 +54,7 @@ export type Lights = "work" | "spot-wide" | "full" | "half";
 export type Stage = { backdrop: string; origin: number; lights: Lights | "backstage"; layers: Layer[] };
 
 const BOXES = (GEN as { boxes: Record<string, number[]> }).boxes;
-export const box = (frame: string) => BOXES[frame] as [number, number, number, number, number, number] | undefined;
+export const box = (frame: string) => BOXES[frame] as [number, number, number, number, number, number, number] | undefined;
 
 /** "codex/wait" → its frames in order; a single pose ("codex/stand-case") is itself. */
 export function framesOf(motion: string): string[] {

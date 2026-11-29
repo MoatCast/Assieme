@@ -32,7 +32,7 @@
 }
 /* A tool's player walks in from the right wing to its mark. */
 .setup-figure.arrive {
-  animation: setup-arrive var(--arrive-ms) linear;
+  animation: setup-arrive var(--arrive-ms) steps(120); /* 2 px a step: whole pixels only */
 }
 @keyframes setup-arrive {
   from { translate: 240px 0; }

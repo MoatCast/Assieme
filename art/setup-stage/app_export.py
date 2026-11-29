@@ -8,6 +8,7 @@ text column (x >= 376), where the fade is all but clear, so drawing them unfaded
 """
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -42,6 +43,17 @@ def backstage_backdrop(dim):
                                service.GROUND)
 
 
+def anchor_frames(boxes):
+    """Append each frame's x anchor: the centre of its animation's union box, so every frame of a walk, step or
+    check-watch shares one origin (frames are drawn in place; centring each on its own box slid the body)."""
+    stems = {}
+    for k, b in boxes.items():
+        stems.setdefault(re.sub(r"-\d+$", "", k), []).append(b)
+    for k, b in boxes.items():
+        group = stems[re.sub(r"-\d+$", "", k)]
+        b.append((min(g[2] for g in group) + max(g[4] for g in group)) / 2)
+
+
 def main():
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
@@ -74,8 +86,9 @@ def main():
         if os.path.exists(p):
             im = Image.open(p).convert("RGBA")
             boxes[f"band/{inst}"] = [*im.size, *im.getbbox()]
+    anchor_frames(boxes)
     with open(GEN, "w") as fh:
-        json.dump({"note": "Written by art/setup-stage/app_export.py: [w, h, left, top, right, bottom] per frame.",
+        json.dump({"note": "Written by art/setup-stage/app_export.py: [w, h, left, top, right, bottom, anchorX] per frame.",
                    "boxes": boxes}, fh, separators=(",", ":"))
         fh.write("\n")
 

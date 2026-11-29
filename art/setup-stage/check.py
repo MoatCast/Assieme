@@ -5,10 +5,12 @@ python3 art/setup-stage/check.py --props <png>...    props and backdrops, any si
 python3 art/setup-stage/check.py --backdrop <png>... backdrops, any size, ground and curtain colours allowed
 python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames
 python3 art/setup-stage/check.py --manifest <json>
+python3 art/setup-stage/check.py --anchors <setupScene.gen.json>
 Exits 1 and lists every failure.
 """
 import json
 import os
+import re
 import sys
 
 from PIL import Image
@@ -60,10 +62,24 @@ def check_manifest(path):
     return errs
 
 
+def check_anchors(boxes):
+    """Every frame of one animation (name-N) must carry the same x anchor, the centre of the animation's union box."""
+    groups, errs = {}, []
+    for k, b in boxes.items():
+        groups.setdefault(re.sub(r"-\d+$", "", k), []).append((k, b))
+    for stem, fs in groups.items():
+        want = (min(b[2] for _, b in fs) + max(b[4] for _, b in fs)) / 2
+        errs += [f"{k}: anchor {b[6] if len(b) > 6 else None}, want {want} shared by {stem}"
+                 for k, b in fs if len(b) < 7 or b[6] != want]
+    return errs
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     errs = []
-    if args[:1] == ["--manifest"]:
+    if args[:1] == ["--anchors"]:
+        errs = check_anchors(json.load(open(args[1]))["boxes"])
+    elif args[:1] == ["--manifest"]:
         errs = check_manifest(args[1])
     else:
         size, pal = (40, 52), PAL

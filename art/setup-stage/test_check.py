@@ -211,6 +211,18 @@ def test_order():
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
 
 
+def test_anchors_shared_per_animation():
+    ok = {"a/walk-0": [56, 56, 10, 0, 30, 56, 25.0], "a/walk-1": [56, 56, 12, 0, 40, 56, 25.0]}
+    assert check.check_anchors(ok) == []
+    assert check.check_anchors({**ok, "a/walk-1": [56, 56, 12, 0, 40, 56, 26.0]})  # slid
+    assert check.check_anchors({"a/walk-0": [56, 56, 10, 0, 30, 56]})  # no anchor
+
+
+def test_shipped_anchors():
+    gen = json.load(open(os.path.join(HERE, "..", "..", "app", "src", "setupScene.gen.json")))["boxes"]
+    assert check.check_anchors(gen) == []
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
