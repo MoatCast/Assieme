@@ -80,8 +80,6 @@ fn cap(text: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-/// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions.
-/// The panel's words for Claude Code's folder-trust prompt.
 /// The trust prompt's keys only while it is the prompt on screen: nothing after its last option may be another menu
 /// or a question (older trust text in the scrollback must not turn a live permission menu into "Trust this folder").
 fn current_trust_keys(screen: &str) -> Option<Vec<&'static str>> {
@@ -92,8 +90,10 @@ fn current_trust_keys(screen: &str) -> Option<Vec<&'static str>> {
     (prompts::menu(&after).is_empty() && prompts::asked_in(&after).is_none()).then_some(keys)
 }
 
+/// The panel's words for Claude Code's folder-trust prompt.
 const TRUST_QUESTION: &str = "Trust this folder so the agent can read, edit and run files in it?";
 
+/// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions.
 pub fn button(role: &str, kind: &str, label: &str, send: Option<&str>, about: &str) -> Value {
     json!({"id": id(&[role, kind, label, send.unwrap_or("\0"), about]), "label": label, "kind": kind, "send": send})
 }
