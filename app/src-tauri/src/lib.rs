@@ -50,24 +50,30 @@ async fn terminal_open(
     on_data: Channel<InvokeResponseBody>,
     on_close: Channel<String>,
 ) -> Result<u32, String> {
-    let s = Stream::open(
-        &bridge::core_socket("assieme"),
-        &address,
-        cols,
-        rows,
-        observe,
-        move |b| {
-            let _ = on_data.send(InvokeResponseBody::Raw(b));
-        },
-        move |why| {
-            let _ = on_close.send(why);
-        },
-    )?;
+    // Socket I/O blocks: off the async workers, like brain_call
+    let s = tauri::async_runtime::spawn_blocking(move || {
+        Stream::open(
+            &bridge::core_socket("assieme"),
+            &address,
+            cols,
+            rows,
+            observe,
+            move |b| {
+                let _ = on_data.send(InvokeResponseBody::Raw(b));
+            },
+            move |why| {
+                let _ = on_close.send(why);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let id = streams.next.fetch_add(1, Ordering::Relaxed);
     streams.open.lock().unwrap().insert(id, s);
     Ok(id)
 }
 
+// Input, resize and close only queue a frame (Stream writes on a thread of its own), so holding the lock is brief.
 #[tauri::command]
 async fn terminal_input(streams: State<'_, Streams>, id: u32, data: Vec<u8>) -> Result<(), String> {
     match streams.open.lock().unwrap().get(&id) {
@@ -255,38 +261,54 @@ async fn cli_remove(app: tauri::AppHandle) -> Result<cli_install::CliStatus, Str
     cli_install::remove(&asm, &home, "osascript")
 }
 
-/// The team of each agent running on this Mac: the core's live terminals that belong to a team.
-fn live_agents() -> Vec<String> {
+/// The team of each agent running on this Mac: the core's live terminals that belong to a team. None when the core
+/// doesn't answer while a holder (which keeps agents' terminals alive without the core) is still there: can't tell.
+fn live_agents() -> Option<Vec<String>> {
+    let sock = bridge::core_socket("assieme");
     let ask = |secs| {
         bridge::call_at_with(
-            &bridge::core_socket("assieme"),
+            &sock,
             "terminal.list",
             serde_json::json!({}),
             std::time::Duration::from_secs(secs),
         )
     };
-    // shortcut: a busy core gets a second, longer try; a core down for longer still reads as no agents, until quit can say "can't tell"
-    let list = ask(1).or_else(|_| ask(5));
-    let rows = list
-        .ok()
-        .and_then(|v| v["terminals"].as_array().cloned())
-        .unwrap_or_default();
-    rows.iter()
-        .filter(|t| t["state"] == "live")
-        .filter_map(|t| t["labels"]["assieme.team"].as_str().map(String::from))
-        .collect()
+    let Ok(list) = ask(1).or_else(|_| ask(5)) else {
+        return (!holders_at(&sock)).then(Vec::new);
+    };
+    let rows = list["terminals"].as_array().cloned().unwrap_or_default();
+    Some(
+        rows.iter()
+            .filter(|t| t["state"] == "live")
+            .filter_map(|t| t["labels"]["assieme.team"].as_str().map(String::from))
+            .collect(),
+    )
+}
+
+/// Holders listen beside the core's socket, on `<name>.holder.sock` and `<name>.holder.<id>.sock`.
+fn holders_at(core: &std::path::Path) -> bool {
+    let (Some(dir), Some(stem)) = (core.parent(), core.file_stem().and_then(|s| s.to_str())) else {
+        return false;
+    };
+    let prefix = format!("{stem}.holder.");
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && name.ends_with("sock")
+        })
 }
 
 #[tauri::command]
-async fn quit_check() -> Vec<String> {
+async fn quit_check() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(live_agents)
         .await
-        .unwrap_or_default()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Assieme's service isn't answering, so it can't tell whether agents are running. Try again in a moment.".into())
 }
 
-/// "Stop agents and quit?" is drawn by the panel's page (Paper "Menu bar: quitting while agents run"). It was a native
-/// alert because a sheet attached to the panel would hide with it; the panel's own window now grows to the sheet's size
-/// instead, so there is nothing to hide, and a click away leaves it up. `open` false: the person kept the agents running.
 #[tauri::command]
 async fn quit_sheet(app: tauri::AppHandle, open: bool) -> Result<(), String> {
     menubar::quit_sheet(&app, open)
@@ -455,8 +477,8 @@ pub fn run() {
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "quit" {
-                // ⌘Q while agents run: Assieme stays in the menu bar, so it never runs out of sight
-                if live_agents().is_empty() {
+                // ⌘Q while agents run, or when it can't tell: Assieme stays in the menu bar, so it never runs out of sight
+                if live_agents().is_some_and(|a| a.is_empty()) {
                     app.exit(0);
                 } else {
                     menubar::to_background(app);

@@ -347,8 +347,11 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     const builder = kinds.builder;
     // It reports to the team's lead, which sends it work: a second top agent would get the whole task or none.
     const lead = roles.find((r) => !r.parent)?.name ?? null;
-    setRoles([...roles, fit([{ name: freeName("builder", roles), agent: installed[0]?.[0] ?? "claude", job: builder?.job ?? "Builds one piece at a time",
-      checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], defaults ?? null)[0]]);
+    // the same coding agent, model and effort as the first: the person's own pick there beats the saved defaults
+    const like = roles[0];
+    setRoles([...roles, fit([{ name: freeName("builder", roles), agent: like?.agent ?? installed[0]?.[0] ?? "claude",
+      model: like?.model ?? null, effort: like?.effort ?? null, job: builder?.job ?? "Builds one piece at a time",
+      checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], like ? null : defaults ?? null)[0]]);
     touched();
   };
   const saveDefaults = (d: Partial<TeamDefaults>) => {

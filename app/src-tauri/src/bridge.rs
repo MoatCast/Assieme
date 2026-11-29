@@ -90,8 +90,13 @@ pub fn read_text_at(sock: &Path, address: &str) -> Result<String, String> {
         .to_string())
 }
 
+/// How long opening a terminal stream waits for each of the core's answers.
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct Stream {
-    writer: Arc<Mutex<UnixStream>>,
+    /// Frames to send, in order; None shuts the socket. A thread of its own writes them, so a core that stops reading
+    /// blocks only this terminal, never the caller.
+    out: std::sync::mpsc::Sender<Option<Vec<u8>>>,
     channel: u32,
 }
 
@@ -108,6 +113,9 @@ impl Stream {
         on_close: impl Fn(String) + Send + 'static,
     ) -> Result<Stream, String> {
         let s = connect(sock)?;
+        // a core that accepts but never answers must not hold the open forever; the stream itself has no limit
+        s.set_read_timeout(Some(OPEN_WAIT))
+            .map_err(|e| e.to_string())?;
         let mut w = s.try_clone().map_err(|e| e.to_string())?;
         let mut r = BufReader::new(s);
         w.write_all(
@@ -138,6 +146,8 @@ impl Stream {
                 None => return Err("the core closed the connection during attach".into()),
             }
         };
+        // fails (EINVAL) only once the core has gone; the reader below then reports "lost"
+        let _ = r.get_ref().set_read_timeout(None);
         let writer = Arc::new(Mutex::new(w));
         let credit = writer.clone();
         std::thread::spawn(move || {
@@ -169,15 +179,26 @@ impl Stream {
             };
             on_close(why);
         });
-        Ok(Stream { writer, channel })
+        let (out, queue) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        std::thread::spawn(move || {
+            for frame in queue {
+                let mut w = writer.lock().unwrap();
+                match frame {
+                    Some(b) if w.write_all(&b).is_ok() => {}
+                    _ => {
+                        let _ = w.shutdown(std::net::Shutdown::Both);
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Stream { out, channel })
     }
 
     fn send(&self, kind: u8, payload: &[u8]) -> Result<(), String> {
-        self.writer
-            .lock()
-            .unwrap()
-            .write_all(&frame::encode(self.channel, kind, payload))
-            .map_err(|e| e.to_string())
+        self.out
+            .send(Some(frame::encode(self.channel, kind, payload)))
+            .map_err(|_| "the terminal stream has closed".to_string())
     }
 
     pub fn input(&self, data: &[u8]) -> Result<(), String> {
@@ -192,11 +213,7 @@ impl Stream {
 
     pub fn close(&self) {
         let _ = self.send(CLOSE, b"");
-        let _ = self
-            .writer
-            .lock()
-            .unwrap()
-            .shutdown(std::net::Shutdown::Both);
+        let _ = self.out.send(None);
     }
 }
 

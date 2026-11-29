@@ -61,6 +61,16 @@ test("coding agent, model and effort; an agent not on this Mac offers Install…
   expect(c.onDefaults).toHaveBeenCalledWith({ agent: "claude", model: null });
 });
 
+test("no effort chosen ticks the effort's Default; a Codex model shows Codex's own line for it", () => {
+  const models = { ...(MODELS as object), codex: { models: [{ id: "gpt-6-luna", label: "gpt-6-luna", efforts: ["low"],
+    about: "Fast and affordable model for easier tasks" }], efforts: ["low"] } } as never;
+  show([r("reviewer", { agent: "codex", model: "gpt-6-luna" })], { models });
+  open(/Coding agent for reviewer/);
+  const defaults = screen.getAllByRole("menuitemradio", { name: /^Default/ });
+  expect(defaults.map((d) => d.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+  expect(screen.getByRole("menuitemradio", { name: /gpt-6-luna.*Fast and affordable model for easier tasks/ })).toBeTruthy();
+});
+
 test("permissions: a level, or a rule in the person's own words", () => {
   const c = show([r("builder")]);
   open(/Permissions for builder/);

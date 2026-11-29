@@ -209,6 +209,18 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
                 path,
             ));
         }
+        // the folder has no team in its path: another team's role of the same name may have left it on its branch
+        let now = run(&path, &["branch", "--show-current"]).out;
+        if role.checkout != "read-only" && !role.container && now != branch {
+            let there = if now.is_empty() { "no branch" } else { &now };
+            return Err(WorktreeError::new(
+                format!(
+                    "{}'s copy is on {there}, another team's work. Rename this agent, or remove the old copy.",
+                    role.name
+                ),
+                path,
+            ));
+        }
         return Ok(path);
     }
     let read_only = role.checkout == "read-only";
@@ -346,6 +358,16 @@ mod tests {
         assert!(Path::new(&path).join("a.txt").is_file());
         assert!(run(&p, &["status", "--porcelain"]).out.is_empty(), "the .assieme folder is excluded");
         assert_eq!(ensure(&tm, &r).unwrap(), path, "a clean copy is reused");
+    }
+
+    #[test]
+    fn another_teams_copy_of_the_same_role_is_never_reused() {
+        let (_d, p) = repo();
+        let path = ensure(&team(&p), &role("builder")).unwrap();
+        let other = Team { name: "t2".into(), ..team(&p) };
+        let e = ensure(&other, &role("builder")).unwrap_err();
+        assert!(e.message.contains("is on assieme/t/builder, another team's work"), "{e}");
+        assert_eq!(run(&path, &["branch", "--show-current"]).out, "assieme/t/builder", "left as it was");
     }
 
     #[test]

@@ -4,7 +4,8 @@ import FolderNote, { type FolderNoteProps } from "./FolderSetup";
 import { PLAIN_TEXT, Key } from "./ui";
 import "./NewTeam.css";
 
-const STARTERS = ["Fix the failing tests", "Add missing tests", "Bring the README up to date"];
+// true of any project: a project whose tests pass was offered "Fix the failing tests"
+const STARTERS = ["Review the code for bugs", "Add missing tests", "Bring the README up to date"];
 
 /** The page shell every Setup page shares: the top bar (Back, Cancel), the stage behind, a body and a footer. */
 export function SetupPage({ stage, onBack, onCancel, children, footer, className = "" }: {
@@ -53,6 +54,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
           <h1>{first ? "What should your first team work on?" : "What should the team work on?"}</h1>
           <p>{first ? "One line is enough." : "Agents start on this. It becomes the goal in the team brief."}</p>
         </div>
+        <div className="composer-slot">
         <div className="composer">
           <input {...PLAIN_TEXT} ref={field} className="composer-input" aria-label="Task" value={task} onChange={(e) => onTask(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go())} />
@@ -62,6 +64,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
           </div>
         </div>
         {folder && <FolderNote {...folder} />}
+        </div>
         <div className="starters">
           <div className="starters-label">{board ? "From this project’s Board" : "Or start with one of these"}</div>
           <div className="starters-row">

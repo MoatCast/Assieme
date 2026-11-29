@@ -7,8 +7,9 @@ import "./Terminals.css";
 import "./WindowPanels.css";
 import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
 
+// idle says only that it isn't working: an agent waiting for work, or one stopped at a screen, isn't done
 const STATE: Record<Pane["state"], string> = {
-  asking: "asking you", stuck: "seems stuck", waiting: "work waiting", working: "working", "at-limit": "waiting for a limit", idle: "done", exited: "exited",
+  asking: "asking you", stuck: "seems stuck", waiting: "work waiting", working: "working", "at-limit": "waiting for a limit", idle: "idle", exited: "exited",
 };
 
 export function ago(s: number | null): string {

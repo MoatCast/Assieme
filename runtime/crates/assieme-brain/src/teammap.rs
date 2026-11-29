@@ -301,6 +301,16 @@ fn row_ms(r: &Value) -> Option<i64> {
     Some(at.to_zoned_datetime(TimeZone::system()).ok()?.timestamp().as_millisecond())
 }
 
+/// The team's latest Activity row. While it runs, only one from this run: a new team named like an old one would
+/// otherwise read "Last on 8 Nov" until it does something. Rows carry minutes, so the start's own minute counts.
+fn last_row<'a>(every: &'a [Value], rows: &[Value], stopped: bool) -> Option<&'a Value> {
+    let first = every.first()?;
+    match (stopped, started_ms(rows), row_ms(first)) {
+        (false, Some(start), Some(at)) if at < start - 60_000 => None,
+        _ => Some(first),
+    }
+}
+
 /// A stopped team's last run: from its first agent's start to its last agent's stop, with the fixes and the board
 /// cards finished inside it (not every card the board ever finished, nor today's fixes before it).
 fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
@@ -506,8 +516,8 @@ fn build(
     });
     let mut out = json!({
         "team": team_name, "found": found, "stopped": stopped, "fixes_today": fixes_today,
-        "last_at": every.first().map_or(Value::Null, |r| r["at"].clone()),
-        "last_day": every.first().map_or(Value::Null, |r| r["day"].clone()),
+        "last_at": last_row(&every, rows, stopped).map_or(Value::Null, |r| r["at"].clone()),
+        "last_day": last_row(&every, rows, stopped).map_or(Value::Null, |r| r["day"].clone()),
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
         "started_ms": if stopped { None } else { started_ms(rows) },
         "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
@@ -1723,6 +1733,18 @@ mod found_tests {
             .map(|a| a.name)
             .collect();
         assert_eq!(names, ["mine"]);
+    }
+
+    /// A running team's "Last at" is from this run only; a stopped team keeps its last row, however old.
+    #[test]
+    fn a_new_run_never_shows_an_older_team_s_last_activity() {
+        let old = json!({"day": "2026-11-08", "at": "10:00"});
+        let ms = row_ms(&json!({"day": "2026-11-29", "at": "15:00"})).unwrap();
+        let running = [json!({"state": "live", "created_ms": ms})];
+        assert!(last_row(std::slice::from_ref(&old), &running, false).is_none());
+        assert!(last_row(std::slice::from_ref(&old), &running, true).is_some());
+        let now = json!({"day": "2026-11-29", "at": "15:00"});
+        assert!(last_row(std::slice::from_ref(&now), &running, false).is_some(), "the start's own minute counts");
     }
 }
 

@@ -109,10 +109,12 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
               <MenuItem checked={!r.model} hint={`${kindName(r.agent)} chooses`} onSelect={() => p.onEdit(i, { model: null, effort: null })}>Default</MenuItem>
               {cli.models.map((m) => (
                 <MenuItem key={m.id} checked={r.model === m.id}
-                  onSelect={() => p.onEdit(i, { model: m.id, effort: r.effort && m.efforts.includes(r.effort) ? r.effort : null })}>{m.label}</MenuItem>
+                  onSelect={() => p.onEdit(i, { model: m.id, effort: r.effort && m.efforts.includes(r.effort) ? r.effort : null })}>
+                  {m.about ? <span className="menu-two"><b>{m.label}</b><span>{m.about}</span></span> : m.label}</MenuItem>
               ))}
               {efforts.length > 0 && <>
                 <MenuHeading>Thinking effort</MenuHeading>
+                <MenuItem checked={!r.effort} hint={`${kindName(r.agent)} chooses`} onSelect={() => p.onEdit(i, { effort: null })}>Default</MenuItem>
                 {efforts.map((e) => <MenuItem key={e} checked={r.effort === e} onSelect={() => p.onEdit(i, { effort: e })}>{EFFORT[e] ?? e}</MenuItem>)}
               </>}
             </>}

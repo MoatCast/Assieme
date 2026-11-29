@@ -71,6 +71,10 @@
 
 /* 4b: one folder note under the field. */
 .folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+/* The task field and its folder note. "Checking this folder…" sits in the gap under the field and takes no room, so the
+   starters don't jump up when the check ends with nothing to say. */
+.composer-slot { position: relative; display: flex; flex-direction: column; gap: var(--spacing-7); }
+.composer-slot > .folder-checking { position: absolute; top: calc(100% + var(--spacing-1)); left: 0; }
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-code) var(--font-ui); }

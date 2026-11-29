@@ -369,6 +369,17 @@ test("an added agent does a builder's job, and a new role renames an agent named
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["builder", null], ["reviewer", "builder"]]);
 });
 
+test("an added agent starts on the first agent's coding agent, model and effort", async () => {
+  await open({ draft: { id: "d", project: PROJECT, task: "Fix login", practices: {}, why: "",
+    roles: [{ ...r("builder"), agent: "claude", model: "haiku", effort: "low" }] } });
+  fireEvent.click(button("+ Add an agent"));
+  await flush();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  const added = b.startTeam.mock.calls[0][0].roles[1] as RoleDraft;
+  expect([added.agent, added.model, added.effort]).toEqual(["claude", "haiku", "low"]);
+});
+
 test("the last project chosen for the person is no draft: Cancel closes without asking", async () => {
   const { onClose } = await open();
   expect(stored()).toBeNull();

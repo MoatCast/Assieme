@@ -664,6 +664,17 @@ impl Review {
         {
             return Some(format!("Couldn't stop {role}: {e}"));
         }
+        // a commit made after the person looked, before the agent stopped: `branch -D` below would lose it
+        let late = self::tip(project, branch);
+        let mut late_note = None;
+        if !late.is_empty() && late != tip {
+            if !git(project, &["update-ref", &format!("{keep}-late"), &late]).ok() {
+                return Some(format!(
+                    "{role} committed after you looked, and that commit couldn't be set aside, so its copy was left in place."
+                ));
+            }
+            late_note = Some(format!("{role} committed after you looked; that commit is kept under {keep}-late."));
+        }
         if self.kept(name).contains_key(role) {
             // brought over (step 30): its folder and branch belong to the other tool
             if let Err(e) = newteam::clear_worktree(&self.teams.join(name), role) {
@@ -694,7 +705,7 @@ impl Review {
             return Some(format!("Its branch {branch} isn't Assieme's, so it was left as it is."));
         }
         let r = git(project, &["branch", "-D", branch]);
-        (!r.ok()).then(|| format!("Couldn't delete its branch: {}", r.err.trim()))
+        (!r.ok()).then(|| format!("Couldn't delete its branch: {}", r.err.trim())).or(late_note)
     }
 
     /// The team's archive script (brought over, step 30) in the copy about to go, if the person said yes to it.
@@ -1515,5 +1526,23 @@ mod tests {
         let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/discard/dev/"]);
         assert_eq!(kept, tip, "the work is still in git");
         assert_eq!(w.core.calls("terminal.kill").len(), 1);
+    }
+
+    /// A commit the agent makes after the person looked (between the tip check and the stop) is kept too.
+    #[test]
+    fn a_commit_made_after_the_check_is_kept() {
+        let w = world("late", true);
+        commit(&w.dev, "a", "a\n");
+        let tip = w.tip();
+        let dev = w.dev.clone();
+        w.review.set_on_archive(Box::new(move |_, _| {
+            commit(&dev, "b", "b\n");
+            json!({})
+        }));
+        let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
+        assert!(out["problem"].as_str().is_some_and(|p| p.contains("committed after you looked")), "{out}");
+        let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/late/dev/"]);
+        assert_eq!(kept.lines().count(), 2, "the looked-at tip and the late commit: {kept}");
+        assert!(kept.lines().any(|k| k == tip), "{kept}");
     }
 }

@@ -27,7 +27,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
     return () => document.removeEventListener("mousedown", outside);
   }, [open]);
 
-  // A menu that would run past the window's bottom opens upward when that fits, else scrolls within the room below.
+  // A menu that would run past the window's bottom opens upward when that fits, else scrolls on the side with more room.
   const [place, setPlace] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!open || !menu.current || !anchor.current) return setPlace({});
@@ -35,7 +35,9 @@ export function MenuButton({ label, children, className = "", align = "start", w
     const box = menu.current.getBoundingClientRect(), at = anchor.current.getBoundingClientRect();
     const below = window.innerHeight - at.bottom - MARGIN, above = at.top - MARGIN;
     if (box.height <= below) return;
-    if (box.height <= above) setPlace({ top: "auto", bottom: "calc(100% + var(--spacing-1_5))" });
+    const up = { top: "auto", bottom: "calc(100% + var(--spacing-1_5))" };
+    if (box.height <= above) setPlace(up);
+    else if (above > below) setPlace({ ...up, maxHeight: above, overflowY: "auto" });
     else setPlace({ maxHeight: Math.max(below, 160), overflowY: "auto" });
   }, [open]);
 

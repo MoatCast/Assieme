@@ -97,7 +97,8 @@ export type KindInfo = { brief: string; job: string; checkout: "branch" | "read-
 export type PermissionLevel = { id: Level; title: string; about: string; summary: string; allowed: string[]; blocked: string[] };
 export type PermissionTable = { levels: PermissionLevel[]; items: Record<string, { words: string; note: string; notes?: Partial<Record<AgentKind, string>> }> };
 
-export type ModelChoice = { id: string; label: string; efforts: string[] };
+/** `about`: the coding agent's own line for the model, when it gives one (Codex: "Fast and affordable model for easier tasks"). */
+export type ModelChoice = { id: string; label: string; efforts: string[]; about?: string };
 /** Per CLI: the models offered and the efforts offered when the model is left at Default. */
 export type ModelOptions = Record<AgentKind, { models: ModelChoice[]; efforts: string[] }>;
 
