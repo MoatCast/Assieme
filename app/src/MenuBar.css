@@ -19,7 +19,7 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-ask + .mb-ask, .mb-ask + .mb-paused, .mb-paused + .mb-ask { margin-top: var(--spacing-1); }
 .mb-ask-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-2_5); line-height: var(--leading-code); }
 .mb-buttons { display: flex; flex-wrap: wrap; gap: var(--spacing-2_5); }
-.mb-face { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 36px; height: 44px; overflow: visible; }
+.mb-face { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 40px; height: 52px; overflow: visible; } /* the 40 x 52 sprite at 1x, never shrunk (Paper "Menu bar") */
 .mb-row { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1_5) var(--spacing-2_5) var(--spacing-1_5) var(--spacing-1_5); }
 .mb-line-row { padding: var(--spacing-2) var(--spacing-2_5); }
 .mb-link { min-height: 0; padding: 0; font-size: var(--text-sm); white-space: nowrap; }

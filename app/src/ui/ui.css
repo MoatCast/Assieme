@@ -77,6 +77,13 @@
 .ui-menu-item .hint { flex-shrink: 0; max-width: 160px; color: var(--color-text-mute); text-align: right; } /* a long hint wraps */
 .ui-menu-item:disabled .hint { font-size: var(--text-xs); }
 
+/* Choices three to a row (Paper "Team and start: the four menus", Thinking effort); the chosen one an ivory key. */
+.ui-menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--spacing-0_5); padding: 0 var(--spacing-0_5); }
+.ui-menu-grid .ui-menu-item { justify-content: center; text-align: center; padding-inline: 0; }
+.ui-menu-grid .ui-menu-item .check { display: none; }
+.ui-menu-grid .ui-menu-item .label { flex: none; }
+.ui-menu-grid .ui-menu-item[aria-checked="true"] { background: var(--color-key); color: var(--color-key-text); font-weight: 600; }
+
 /* Segmented control and the Off/On toggle: the chosen part is a small ivory key. */
 .ui-seg, .ui-toggle { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .ui-seg { background: var(--color-surface); border-radius: var(--radius-key); }

@@ -261,4 +261,8 @@ def test_band_and_team_stage_in_palette():
     files.append(os.path.join(app, "stage", "note.png"))
     assert len(files) > 100
     errs = [(p, check.check_frame(p, PAL, size=None)) for p in files]
+    # The team stage's back wall keeps its four warm shades (shadow to spotlight): the palette has no dark grey-browns,
+    # and mapped onto it the spotlight turned red-brown. Its floor, podium and curtains are on the palette.
+    wall = [(0x22, 0x1E, 0x1B), (0x32, 0x25, 0x1C), (0x36, 0x2D, 0x26), (0x44, 0x36, 0x2D)]
+    errs.append(("backdrop", check.check_frame(os.path.join(app, "stage", "backdrop.png"), check.BACKDROP_PAL + wall, size=None)))
     assert not [e for e in errs if e[1]], [(os.path.relpath(p, app), e[:3]) for p, e in errs if e]

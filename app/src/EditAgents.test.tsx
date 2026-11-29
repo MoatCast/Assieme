@@ -68,6 +68,9 @@ test("no effort chosen ticks the effort's Default; a Codex model shows Codex's o
   open(/Coding agent for reviewer/);
   const defaults = screen.getAllByRole("menuitemradio", { name: /^Default/ });
   expect(defaults.map((d) => d.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+  const effort = screen.getByRole("group", { name: "Thinking effort" }); // three to a row, the default's hint in the heading
+  expect(effort.contains(defaults[1])).toBe(true);
+  expect(screen.getByText("Default: Codex chooses")).toBeTruthy();
   expect(screen.getByRole("menuitemradio", { name: /gpt-6-luna.*Fast and affordable model for easier tasks/ })).toBeTruthy();
 });
 
