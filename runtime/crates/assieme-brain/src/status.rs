@@ -712,8 +712,9 @@ pub fn collect(
         }
     }
     for a in agents.iter_mut() {
-        // it ended its turn with a question, in a turn a person started: the person owes an answer
-        if a.state == "idle" && a.asked && a.turn_by.as_deref() == Some(HUMAN) {
+        // it ended its turn with a question, in a turn a person started: the person owes an answer. No known sender
+        // (the turn began before the part of the log that was read, as a long brief does) is the person too.
+        if a.state == "idle" && a.asked && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
             a.state = "waiting on you".into();
             a.ask_kind = "a question in its reply".into();
             let since = a.ask_since.or(a.last).unwrap_or(now);
