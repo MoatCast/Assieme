@@ -93,6 +93,24 @@ test("a folder with unsaved files blocks Continue until it is saved or skipped",
   screen.getByRole("heading", { name: "Builder and reviewer" });
 });
 
+test("a copy left with unsaved changes says so plainly, keeps the path under Details, and can be saved before starting", async () => {
+  const { onStarted } = await open();
+  await toTeam();
+  const path = "/Users/me/shop/.assieme/worktrees/builder";
+  b.startTeam.mockRejectedValueOnce(new Error(`builder's copy has changes that aren't saved yet. Save or remove them, then start again.\n\nDetails:\n${path}`));
+  b.folderSave.mockResolvedValue({ ok: true });
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("builder's copy has changes from an earlier run that aren't saved yet.");
+  expect(alert.textContent).not.toContain(path);
+  fireEvent.click(button("Save them for review and start"));
+  await flush();
+  expect(b.folderSave).toHaveBeenCalledWith(path);
+  expect(b.startTeam).toHaveBeenCalledTimes(2);
+  expect(onStarted).toHaveBeenCalledWith("shop");
+});
+
 test("Start sends the team with its task, and says how many agents start", async () => {
   const { onStarted, onClose } = await open();
   await toTeam();

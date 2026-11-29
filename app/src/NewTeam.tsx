@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import AgentMore, { GET_DOCKER } from "./AgentMore";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, checkProject, containerBuild, containerOpen, containerStatus, draftEdit, fieldOf, getSettings, herdrFind, installTools, openLink, pickScript,
+  bringOverFind, checkProject, containerBuild, folderSave, containerOpen, containerStatus, draftEdit, fieldOf, getSettings, herdrFind, installTools, openLink, pickScript,
   herdrImport, setTeamDefaults, startTeam, suggestTeam, teamPresets, toolsFind, toolsSuggest,
   type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
   type ProjectCheck, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
@@ -27,6 +27,7 @@ import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
 import { Key, Segmented, Sheet, TextAction } from "./ui";
+import Details, { splitDetail } from "./Details";
 import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
@@ -97,6 +98,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [imported, setImported] = useState<Imported | null>(null);
   const [practiceOn, setPracticeOn] = useState<Record<string, boolean>>({});
   const [startError, setStartError] = useState("");
+  const [startDetail, setStartDetail] = useState("");
+  // An agent's copy left with unsaved changes by an earlier run of this team: its folder, so they can be saved for review.
+  const [dirtyCopy, setDirtyCopy] = useState<{ role: string; path: string } | null>(null);
   const [pending, setPending] = useState(false);
   const starting = useRef(false); // a second click before React re-renders must not start a second team
   // A setup left when the window closed. While it is in storage and not continued or discarded, nothing here saves over
@@ -432,6 +436,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     starting.current = true;
     setPending(true);
     setStartError("");
+    setStartDetail("");
+    setDirtyCopy(null);
     try {
       const brought = imported?.from === "bringover" ? {
         scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [],
@@ -446,11 +452,33 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       const { field, message: m } = fieldOf(e);
       if (field === "project") { setFolderNote(m); setPage("task"); }
       else if (field.startsWith("role:")) setRoleErrors({ [roles.findIndex((x) => x.name === startable[Number(field.slice(5))]?.name)]: m });
-      else setStartError(m);
+      else {
+        // The message by itself; git's words or a path go under Details.
+        const { message: said, detail } = splitDetail(m);
+        const dirty = /^(.+)'s copy has changes that aren't saved yet/.exec(said);
+        if (dirty && detail) {
+          setDirtyCopy({ role: dirty[1], path: detail });
+          setStartError(`${dirty[1]}'s copy has changes from an earlier run that aren't saved yet. Save them to review later, or remove them, then start again.`);
+        } else setStartError(said);
+        setStartDetail(detail);
+      }
     } finally {
       starting.current = false;
       setPending(false);
     }
+  };
+  // Commits the copy's leftover changes on its own branch (they show up for review), then starts again.
+  const saveDirtyCopy = async () => {
+    if (!dirtyCopy) return;
+    try {
+      await folderSave(dirtyCopy.path);
+    } catch (e) {
+      setStartError(message(e));
+      setStartDetail("");
+      setDirtyCopy(null);
+      return;
+    }
+    await start();
   };
   const checkAgain = async () => {
     if (!imported) return;
@@ -598,7 +626,12 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                       options={PRIORITY.map(([value, label]) => ({ value, label }))} onChange={(v) => void answer({ ...answers, priority: v })} /></div>
                 </div>
               )}
-              {startError && <p className="row-error" role="alert">{startError}</p>}
+              {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
+              {dirtyCopy && (
+                <div className="row-error-keys">
+                  <Key size="sm" onClick={() => void saveDirtyCopy()}>Save them for review and start</Key>
+                </div>
+              )}
             </div>
           )}
           {side}
