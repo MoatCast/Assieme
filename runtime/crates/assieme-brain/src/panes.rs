@@ -82,6 +82,16 @@ fn cap(text: &str) -> String {
 
 /// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions.
 /// The panel's words for Claude Code's folder-trust prompt.
+/// The trust prompt's keys only while it is the prompt on screen: nothing after its last option may be another menu
+/// or a question (older trust text in the scrollback must not turn a live permission menu into "Trust this folder").
+fn current_trust_keys(screen: &str) -> Option<Vec<&'static str>> {
+    let keys = prompts::trust_keys(screen)?;
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().rposition(|l| l.contains("Yes, I trust this folder") || l.contains("Trust and continue"))?;
+    let after = lines[at + 1..].join("\n");
+    (prompts::menu(&after).is_empty() && prompts::asked_in(&after).is_none()).then_some(keys)
+}
+
 const TRUST_QUESTION: &str = "Trust this folder so the agent can read, edit and run files in it?";
 
 pub fn button(role: &str, kind: &str, label: &str, send: Option<&str>, about: &str) -> Value {
@@ -199,7 +209,7 @@ pub fn view(
         } else if state == "asking" {
             let screen = read(address);
             // Claude Code's folder-trust prompt: its own keys (it may not number its choices), never "Allow once"
-            let trust = prompts::trust_keys(&screen);
+            let trust = current_trust_keys(&screen);
             let menu = if report.is_some() || trust.is_some() { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
             if trust.is_some() {
@@ -463,5 +473,18 @@ mod trust_tests {
             assert_eq!(labels, ["Trust this folder", "Reply"]);
             assert_eq!(fix["buttons"][0]["send"], keys);
         }
+    }
+
+    #[test]
+    fn old_trust_text_above_a_live_permission_menu_gets_no_trust_button() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked", "kind": "permission"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
+        let screen = "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit\n\n\
+            ● Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let labels: Vec<&str> =
+            v["panes"][0]["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
+        assert!(!labels.contains(&"Trust this folder"), "{v}");
+        assert_eq!(v["panes"][0]["fix"]["buttons"][0]["send"], "1", "{v}");
     }
 }
