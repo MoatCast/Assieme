@@ -7,7 +7,7 @@ const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import Board, { NewTask } from "./Board";
+import Board, { NewTask, cardState } from "./Board";
 
 const card = (id: string, over: Partial<BoardCard> = {}): BoardCard => ({
   id, title: `task ${id}`, role: "builder-1", status: "todo", by: "planner", note: "", needs_you: false, moved_s: 0, ...over,
@@ -301,4 +301,14 @@ test("an older service says so plainly on a card", async () => {
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Review" }));
   await flush();
   expect(screen.getByRole("status").textContent).toBe("This action isn’t available yet. Update Assieme to use it.");
+});
+
+test("a card's musician shows the card's own state; only Doing follows the agent live", () => {
+  const card = (status: BoardCard["status"], needs_you = false) => ({ status, needs_you });
+  expect(cardState(card("done"), "working")).toBe("done");
+  expect(cardState(card("review"), "working")).toBe("done");
+  expect(cardState(card("todo"), "working")).toBe("idle");
+  expect(cardState(card("doing"), "working")).toBe("working");
+  expect(cardState(card("doing"), undefined)).toBe("idle");
+  expect(cardState(card("review", true), "working")).toBe("asking");
 });

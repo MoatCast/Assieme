@@ -94,7 +94,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const review = new Map(waiting.filter((w) => w.team === map.team).map((w) => [w.role, w.ahead]));
   const row = (role: string, dot: Row["dot"], line: string, tone: Tone, section: string, extra: Partial<Row> = {}): Row => {
     const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", spinner: false, review: null, spoken: "", waited: 0,
-      pose: dot === "needs" ? "asking" : dot === "working" || dot === "assieme" ? "working" : "idle", ...extra };
+      pose: dot === "needs" ? "asking" : !stale && (dot === "working" || dot === "assieme") ? "working" : "idle", ...extra };
     const wait = section === "needs you" && r.right && r.right !== "now" ? `, ${r.right.replace("min", "minutes")}` : "";
     r.spoken = `${role}, ${section}, ${lowerFirst(line)}${wait}`;
     return r;

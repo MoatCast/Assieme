@@ -224,7 +224,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       {m && m.teams.filter((t) => t.need).map((t) => <Team key={t.name} team={t} press={press} />)}
       {checking.map((r) => (
         <div className="mb-row" key={r.id ?? r.agent}>
-          {r.team && <Face team={r.team} role={r.agent!} state="working" />}
+          {r.team && <Face team={r.team} role={r.agent!} state="checking" />}
           <span className="mb-grow mb-soft"><Code>{r.agent}</Code> <span className="mb-assieme">◌ Assieme is checking</span></span>
         </div>
       ))}
