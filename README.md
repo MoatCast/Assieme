@@ -20,10 +20,6 @@
   <img src="assets/readme/welcome.gif" width="880" alt="Assieme's welcome screen: the band plays on a theatre stage while the planner, at the piano, raises a hand to ask whether to ship the retry change behind a flag or straight to main, and Assieme notes that it asked builder-3 to try another way.">
 </p>
 
-<p align="center">
-  <sub>The screenshots show the new design that the next release is built on. Version 0.2.0 looks different.</sub>
-</p>
-
 Assieme ("together", in Italian) runs a team of coding agents on your Mac: Claude Code, Codex, Antigravity, Gemini
 CLI, OpenCode and Cursor. Each agent works on its own branch, in its own live terminal. One window shows who is
 working, who has stopped and who needs you. When an agent gets stuck, loops or runs low on memory, Assieme fixes it on

@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.2.0"
+version = "0.3.0"
 description = "Run a team of Claude Code and Codex agents without babysitting it."
 authors = ["the Assieme authors"]
 edition = "2024"
