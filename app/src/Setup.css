@@ -11,10 +11,12 @@
 .setup-bar .grow { flex: 1; align-self: stretch; }
 .setup-bar .ui-text-action { font-size: var(--text-sm); text-decoration: none; color: var(--color-text-soft); }
 .setup-bar .ui-text-action:hover { color: var(--color-text); }
-.setup-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-7); box-sizing: border-box;
-  padding: 56px 0 var(--spacing-4) 56px; }
-.setup-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-6); flex-shrink: 0; box-sizing: border-box;
-  border-top: 1px solid var(--color-border); padding: var(--spacing-5_5) 48px 26px 56px; }
+/* Scoped to .setup: NewTeam.css has its own .setup-body, .setup-head and .setup-foot for the pages after Ready check, and
+   the later stylesheet would otherwise win. The body scrolls, so a long list stops at the footer instead of running under it. */
+.setup .setup-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-7);
+  box-sizing: border-box; padding: 64px 0 var(--spacing-4) 56px; }
+.setup .setup-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-6); flex-shrink: 0; box-sizing: border-box;
+  background: none; border-top: 1px solid var(--color-border); padding: var(--spacing-5_5) 48px 26px 56px; }
 .setup-foot .notes { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .setup-foot .soft { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-foot .mute { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
@@ -23,7 +25,7 @@
 .setup h1, .setup h2 { margin: 0; font-weight: 500; letter-spacing: -0.01em; }
 .setup-title { font-size: var(--text-xl); line-height: 32px; color: var(--color-text); }
 .setup-lede { margin: 0; color: var(--color-text-soft); font: var(--text-md)/23px var(--font-ui); }
-.setup-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2_5); width: 600px; max-width: 100%; }
+.setup .setup-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2_5); width: 600px; max-width: 100%; }
 
 /* Service screens 0a, 0b, 0c: the text column at the left, the stage behind. */
 .service { flex-direction: row; align-items: center; padding-left: 56px; gap: var(--spacing-10); }
@@ -53,7 +55,8 @@
 .setup-steps .n { flex-shrink: 0; width: 22px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-steps b { display: block; font: 600 var(--text-md)/var(--leading-body) var(--font-ui); }
 .setup-steps span.d { display: block; margin-top: 3px; color: var(--color-text-soft); font: var(--text-sm)/19px var(--font-ui); }
-.welcome-demo { position: relative; flex-shrink: 0; width: 784px; height: 428px; overflow: clip; }
+.welcome-demo { position: relative; flex-shrink: 0; width: 784px; height: 428px; overflow: clip;
+  background: no-repeat 0 0 / 784px 448px; image-rendering: pixelated; } /* the band's picture, set inline; Paper clips its last 20 px */
 .welcome-demo .ask { position: absolute; left: 32px; top: 64px; width: 356px; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--spacing-3);
   padding: var(--spacing-4) var(--spacing-4_5) var(--spacing-4_5); background: var(--color-needs-you-tint); border-radius: var(--radius-card);
   box-shadow: var(--color-needs-you-border) 0 0 0 1px inset, var(--color-scrim) 0 8px 24px; }
@@ -68,7 +71,9 @@
 .welcome-demo .fix code { font-family: var(--font-code); }
 .welcome-demo .fix em { font-style: normal; color: var(--color-assieme); }
 
-/* Why Assieme (1b) */
+/* Why Assieme (1b): one picture across the page, without Assieme at the left and with it at the right (Paper: 1280 x 800 from the
+   top left; here the bottom right, so the art stays above the footer in a taller window). */
+.setup.why.art { background: var(--color-ground) url("./assets/setup-pictures/why-split.png") no-repeat right bottom / 1280px 800px; image-rendering: pixelated; }
 .why-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 64px; box-sizing: border-box; padding: 64px 56px 0; }
 .why-body .setup-head { width: 640px; gap: var(--spacing-3); }
 .why-cols { display: flex; justify-content: space-between; width: 1168px; max-width: 100%; }
