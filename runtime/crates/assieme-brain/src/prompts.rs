@@ -18,7 +18,7 @@ static ALWAYS: LazyLock<Regex> =
 static AGENT_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[⏺•]\s?(.*)$").unwrap());
 /// A reply that leaves a decision to the person without asking it as a question ("Open issues: … a decision for you").
 static DECIDE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(a decision for you|for you to decide|your (decision|call|go-ahead|approval)|you('ll| will)? need to decide|needs? your (decision|input|go-ahead|approval))\b").unwrap()
+    Regex::new(r"(?i)\b(a decision for you|for you to decide|your (decision|call|go-ahead|approval)|you('ll| will)? need to decide|needs? (your|a) (decision|input|go-ahead|approval)|a decision (is )?needed)\b").unwrap()
 });
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
@@ -198,6 +198,9 @@ mod tests {
             Some("Open issues: pytest needs to be installed to run the tests; that is a decision for you.")
         );
         assert_eq!(asked_in("Added subtract() with a test. All tests pass."), None);
+        let live = "Reviewer: I sent commit 8b5bd0b to the reviewer.\n\nDone, with the pytest run blocked on the missing \
+                    package. Needs a decision: install pytest here, or accept the stdlib run as the evidence.";
+        assert!(asked_in(live).is_some_and(|q| q.starts_with("Done, with the pytest run")));
     }
 
     #[test]
