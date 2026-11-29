@@ -3,7 +3,7 @@
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
 import { useState, type ReactNode } from "react";
 import { agentHint, paneAct, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
-import { AnswerKeys, Key, TextAction } from "./ui";
+import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 
@@ -71,7 +71,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   if (hint !== null)
     return (
       <div className="fix-hint">
-        <input className="fix-hint-field" autoFocus value={hint} aria-label={`A hint for ${pane.role}`}
+        <input {...PLAIN_TEXT} className="fix-hint-field" autoFocus value={hint} aria-label={`A hint for ${pane.role}`}
           onChange={(e) => setHint(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void sendHint(); if (e.key === "Escape") { e.stopPropagation(); setHint(null); } }} />
         <div className="fix-hint-foot">

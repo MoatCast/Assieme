@@ -7,7 +7,7 @@ import {
 } from "./remote";
 import type { AgentKind } from "./bridge";
 import useModal from "./useModal";
-import { CheckRow, Key, TextAction } from "./ui";
+import { PLAIN_TEXT, CheckRow, Key, TextAction } from "./ui";
 import "./Remote.css";
 import "./ConnectMachine.css";
 
@@ -286,7 +286,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       <div className="cm-hand">
         <b>Enter a host by hand</b>
         <div className="cm-fields">
-          <input className="cm-input" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name" onChange={(e) => setTyped(e.target.value)} />
+          <input {...PLAIN_TEXT} className="cm-input" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name" onChange={(e) => setTyped(e.target.value)} />
           <input className="cm-input port" aria-label="Port" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value)} />
         </div>
         <span className="cm-keys">Uses your SSH keys</span>

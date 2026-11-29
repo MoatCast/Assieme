@@ -11,7 +11,7 @@ import {
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
+import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
 
 const Refused = ({ text }: { text: string }) => {
@@ -416,7 +416,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               refresh.current();
             })}>Send to {role}</Key>
           </>}>
-          <textarea className="review-ask" aria-label="Your request" autoFocus rows={4} value={request}
+          <textarea {...PLAIN_TEXT} className="review-ask" aria-label="Your request" autoFocus rows={4} value={request}
             onChange={(e) => setRequest(e.target.value)} />
         </Sheet>
       )}
