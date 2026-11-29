@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
-import { Key, Spinner, TextAction } from "./ui";
+import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
 import "./Preview.css";
 
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -213,7 +213,7 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
         <label id="preview-sheet-title" className="ui-sheet-title" htmlFor="preview-command">
           How does <code>{asking.project}</code> start its dev server?
         </label>
-        <input id="preview-command" ref={input} value={command} spellCheck={false} placeholder="npm run dev"
+        <input {...PLAIN_TEXT} id="preview-command" ref={input} value={command} placeholder="npm run dev"
           onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
         <p className="preview-small">
           {asking.command ? "" : "Assieme couldn’t find one in the project. "}It’s saved for <code>{asking.project}</code> and used for
