@@ -34,7 +34,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
     const MARGIN = 8;
     const box = menu.current.getBoundingClientRect(), at = anchor.current.getBoundingClientRect();
     const below = window.innerHeight - at.bottom - MARGIN, above = at.top - MARGIN;
-    if (box.height <= below) return;
+    if (box.height <= below) return setPlace({ maxHeight: below, overflowY: "auto" }); // room to grow, then it scrolls
     const up = { top: "auto", bottom: "calc(100% + var(--spacing-1_5))" };
     if (box.height <= above) setPlace(up);
     else if (above > below) setPlace({ ...up, maxHeight: above, overflowY: "auto" });
@@ -65,7 +65,10 @@ export function MenuButton({ label, children, className = "", align = "start", w
       setOpen(false);
     }
   };
-  const onClick = (e: React.MouseEvent) => (e.target as HTMLElement).closest(ITEMS) && close();
+  const onClick = (e: React.MouseEvent) => {
+    const item = (e.target as HTMLElement).closest(ITEMS);
+    if (item && !item.hasAttribute("data-keep-open")) close();
+  };
 
   return (
     <span className="ui-menu-anchor" ref={anchor}>
@@ -84,19 +87,21 @@ export function MenuButton({ label, children, className = "", align = "start", w
   );
 }
 
-/** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status). */
-export function MenuItem({ children, onSelect, checked, hint, disabled, mono }: {
+/** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status).
+ *  `keepOpen`: choosing it changes the open menu (shows more items) instead of closing it. */
+export function MenuItem({ children, onSelect, checked, hint, disabled, mono, keepOpen }: {
   children: ReactNode;
   onSelect?: () => void;
   checked?: boolean;
   hint?: ReactNode;
   disabled?: boolean;
   mono?: boolean;
+  keepOpen?: boolean;
 }) {
   const radio = checked !== undefined;
   return (
     <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
-      className="ui-menu-item" disabled={disabled} onClick={onSelect}>
+      className="ui-menu-item" disabled={disabled} onClick={onSelect} data-keep-open={keepOpen || undefined}>
       {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
       <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
       {hint !== undefined && <span className="hint">{hint}</span>}

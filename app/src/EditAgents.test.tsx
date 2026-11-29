@@ -103,3 +103,15 @@ test("a changed setting is ringed, a name error shows on its row, More and + Add
   fireEvent.click(screen.getByRole("button", { name: "+ Add an agent" }));
   expect(c.onAdd).toHaveBeenCalled();
 });
+
+test("with more than two coding agents installed, the menu lists the one in use and Change coding agent… shows the rest", () => {
+  const c = show([r("builder")], { installed: { claude: true, codex: true, gemini: true, opencode: true } });
+  open(/Coding agent for builder/);
+  expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).toBeNull();
+  const change = screen.getByRole("menuitem", { name: /^Change coding agent…/ });
+  expect(change.textContent).toContain("3 more");
+  fireEvent.click(change);
+  expect(screen.getByRole("menu")).toBeTruthy(); // the menu stays open, now with every installed agent
+  item(/^Codex/);
+  expect(c.onEdit).toHaveBeenCalledWith(0, { agent: "codex" });
+});

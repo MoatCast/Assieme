@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentKind, KindInfo, Level, ModelOptions, RoleDraft, TeamDefaults, TeamDraft, ToolChoice, ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
 import Musician from "./Musician";
@@ -26,6 +26,39 @@ const LEVELS: { id: Level; title: string; lines: string }[] = [
 ];
 const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
 const AGENT_HINT: Partial<Record<AgentKind, string>> = { codex: "OpenAI: ChatGPT plan, limited on the free plan" };
+
+type Kind = (typeof AGENT_KINDS)[number];
+/** The coding agents in the agent menu (Paper "5a Coding agent menu, more than two agents installed"). With more than
+ *  two installed, only the one in use and "Change coding agent…", which lists them all in the open menu, so the model
+ *  and thinking effort fit the window. */
+function AgentChoices({ here, missing, agent, onPick, onInstall }: {
+  here: Kind[]; missing: Kind[]; agent: AgentKind; onPick: (agent: AgentKind) => void; onInstall: (agent: AgentKind) => void;
+}) {
+  const [all, setAll] = useState(here.length <= 2);
+  const first = useRef<HTMLDivElement>(null);
+  const [opened, setOpened] = useState(false);
+  useEffect(() => { if (opened) first.current?.querySelector<HTMLElement>("[role^=menuitem]")?.focus(); }, [opened]);
+  if (!all) {
+    const current = here.find((k) => k.id === agent);
+    return <>
+      {current && <MenuItem checked onSelect={() => {}}>{current.name}</MenuItem>}
+      <MenuItem keepOpen hint={`${here.length - (current ? 1 : 0)} more`} onSelect={() => { setAll(true); setOpened(true); }}>
+        Change coding agent…</MenuItem>
+    </>;
+  }
+  return <div ref={first} style={{ display: "contents" }}>
+    {here.map((k) => (
+      <MenuItem key={k.id} checked={agent === k.id} hint={AGENT_HINT[k.id] && <span className="menu-side-hint">{AGENT_HINT[k.id]}</span>}
+        onSelect={() => onPick(k.id)}>{k.name}</MenuItem>
+    ))}
+    {missing.length > 0 && <>
+      <MenuHeading>Not on this Mac yet</MenuHeading>
+      <MenuItem hint="Install…" onSelect={() => onInstall(missing[0].id)}>
+        <span className="soft">{missing.map((k) => k.name).join(", ")}</span>
+      </MenuItem>
+    </>}
+  </div>;
+}
 const MODEL_NOTE: Partial<Record<AgentKind, string>> = { claude: "Opus uses more of your plan. Sonnet is a good default for reviews." };
 
 /** "Claude Code, Opus, High": the coding agent chip. */
@@ -92,16 +125,8 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
           <MenuButton className="chip-button" width={292} ariaLabel={`Coding agent for ${r.name}: ${agentLabel(r, p.models)}`}
             label={<Chip ring={ring("agent")}>{agentLabel(r, p.models)}</Chip>}>
             <MenuHeading>Coding agent</MenuHeading>
-            {here.map((k) => (
-              <MenuItem key={k.id} checked={r.agent === k.id} hint={AGENT_HINT[k.id] && <span className="menu-side-hint">{AGENT_HINT[k.id]}</span>}
-                onSelect={() => k.id !== r.agent && p.onEdit(i, { agent: k.id })}>{k.name}</MenuItem>
-            ))}
-            {missing.length > 0 && <>
-              <MenuHeading>Not on this Mac yet</MenuHeading>
-              <MenuItem hint="Install…" onSelect={() => p.onInstall(missing[0].id)}>
-                <span className="soft">{missing.map((k) => k.name).join(", ")}</span>
-              </MenuItem>
-            </>}
+            <AgentChoices here={here} missing={missing} agent={r.agent} onPick={(agent) => agent !== r.agent && p.onEdit(i, { agent })}
+              onInstall={p.onInstall} />
             {cli && <>
               <MenuDivider />
               <MenuHeading>Model</MenuHeading>
