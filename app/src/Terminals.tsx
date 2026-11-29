@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { answerUndo, fixStop, isNotAvailableYet, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
 import { host, usePreviews } from "./Preview";
 import Offline from "./Offline";
@@ -239,7 +239,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
   return (
     <div className="terminals">
       {offline && <Offline team />}
-      <div className="grid">{view.panes.map((p) => card(p))}</div>
+      <div className="grid" style={{ "--tile-columns": Math.min(view.panes.length, 3) } as CSSProperties}>{view.panes.map((p) => card(p))}</div>
       {pv.sheet}
       {held && (
         <Toast onUndo={() => void undo()} onClose={() => setHeld(null)}>

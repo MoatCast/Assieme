@@ -198,7 +198,7 @@ test("reads to VoiceOver, and ⌘L leaves the terminal while Escape still reache
   await flush();
   const term = xterms[0];
   expect((term.options as { screenReaderMode?: boolean }).screenReaderMode).toBe(true);
-  screen.getByText("⌘L leaves the terminal");
+  expect(screen.queryByText("⌘L leaves the terminal")).toBeNull(); // the frame header says it
   const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
   expect(term.keyHandler(key({ key: "Escape" }))).toBe(true);
   expect(term.keyHandler(key({ key: "Tab" }))).toBe(true);
