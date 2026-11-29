@@ -7,7 +7,7 @@
 .setup button { font-family: inherit; }
 
 .setup-bar { display: flex; align-items: center; gap: var(--spacing-3_5); height: var(--size-bar); flex-shrink: 0; box-sizing: border-box;
-  padding: 0 var(--spacing-4_5) 0 84px; /* past the window buttons */ }
+  padding: 0 var(--spacing-4_5) 0 92px; /* 14 px past the window buttons' visible edge */ }
 .setup-bar .grow { flex: 1; align-self: stretch; }
 .setup-bar .ui-text-action { font-size: var(--text-sm); text-decoration: none; color: var(--color-text-soft); }
 .setup-bar .ui-text-action:hover { color: var(--color-text); }

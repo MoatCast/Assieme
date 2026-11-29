@@ -10,7 +10,7 @@
 
 /* The top bar: the window's own controls sit left of Back. */
 .setup-bar { display: flex; align-items: center; flex-shrink: 0; gap: var(--spacing-3_5); height: var(--size-bar); box-sizing: border-box;
-  padding: 0 var(--spacing-4_5) 0 84px; }
+  padding: 0 var(--spacing-4_5) 0 92px; } /* 92: 14 px past the window buttons' visible edge, as in Paper */
 .setup-bar-action { min-height: 28px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text-soft);
   font: var(--text-sm)/28px var(--font-ui); }
 .setup-bar-action.cancel { margin-left: auto; }
