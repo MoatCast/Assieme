@@ -160,6 +160,11 @@ pub fn view(
         let address = r["address"].as_str().unwrap_or("");
         let a = matched.get(address);
         let mut state = state_of(r, a, &roots);
+        // Codex's hook review: its hooks can't report until the person answers, so it would read as idle.
+        let early = (!matches!(state, "exited" | "asking" | "working")).then(|| read(address)); // read once per pane
+        if early.as_deref().is_some_and(prompts::hook_review) {
+            state = "asking";
+        }
         // The agent's own word beats guessing from logs; a real prompt on screen beats both.
         let mut report = None;
         if state == "exited" {
@@ -197,13 +202,20 @@ pub fn view(
             let screen = read(address);
             p["detail"] = json!(screen.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or(""));
         } else if state == "asking" {
-            let screen = read(address);
+            let screen = early.unwrap_or_else(|| read(address));
             // Claude Code's folder-trust prompt: its own keys (it may not number its choices), never "Allow once"
             let trust = prompts::trust_keys(&screen);
-            let menu = if report.is_some() || trust.is_some() { vec![] } else { prompts::menu(&screen) };
+            // never answered from Assieme: the person reviews hooks in the agent's own terminal
+            let review = prompts::hook_review(&screen);
+            let menu = if report.is_some() || trust.is_some() || review { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
             if trust.is_some() {
                 q = Some(TRUST_QUESTION.into());
+            } else if review {
+                q = Some(format!(
+                    "{} has new hooks to review before they run. Open its terminal to choose.",
+                    launch::name_of(&kind)
+                ));
             }
             let about = if menu.is_empty() { String::new() } else { prompts::menu_context(&screen) };
             let ours = prompts::permission_labels(&menu);
@@ -215,6 +227,8 @@ pub fn view(
                 .collect();
             if let Some(keys) = &trust {
                 buttons = vec![button(role, "menu", "Trust this folder", Some(&keys.join(" ")), "")];
+            } else if review {
+                // no buttons: its answers stay in its terminal
             } else if menu.is_empty() {
                 q = q.or_else(|| prompts::question(&screen));
                 let got = q.as_deref().and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
@@ -224,7 +238,9 @@ pub fn view(
                     .map(|x| button(role, "answer", x, Some(x), ""))
                     .collect();
             }
-            buttons.push(button(role, "reply", "Reply", None, ""));
+            if !review {
+                buttons.push(button(role, "reply", "Reply", None, ""));
+            }
             let blocks = a.and_then(|a| holds.get(a.name.as_str())).map_or(0, Vec::len);
             p["detail"] = json!(if blocks > 0 {
                 format!("Holding up {blocks} agent{}", if blocks == 1 { "" } else { "s" })
@@ -463,5 +479,17 @@ mod trust_tests {
             assert_eq!(labels, ["Trust this folder", "Reply"]);
             assert_eq!(fix["buttons"][0]["send"], keys);
         }
+    }
+
+    #[test]
+    fn a_hook_review_needs_the_person_and_offers_no_answer() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {},
+            "labels": {team::TEAM: "shop", team::ROLE: "reviewer", team::KIND: "codex"}, "argv": ["codex"]});
+        let screen = "Hooks need review\n1 hook is new or changed.\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let p = &v["panes"][0];
+        assert_eq!(p["state"], "asking", "{v}");
+        assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
+        assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
     }
 }

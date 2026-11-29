@@ -217,9 +217,11 @@ const CODEX_EVENTS: [(&str, &str); 4] = [
 ];
 
 /// Codex's trust fingerprint for one command hook: sha256 of its normalized identity as sorted, compact JSON.
+/// `event` is Codex's snake_case label (`session_start`), as in its `hook_event_key_label` (codex-rs/hooks).
 pub fn codex_hook_hash(event: &str, command: &str) -> String {
-    let ident = json!({"event_name": event, "hooks": [{"type": "command", "command": command, "timeout": 600, "async": false}]});
-    let digest = Sha256::digest(ident.to_string()); // serde_json writes keys sorted and compact
+    let mut ident = json!({"event_name": event, "hooks": [{"type": "command", "command": command, "timeout": 600, "async": false}]});
+    ident.sort_all_objects(); // as Codex does: this crate's serde_json keeps insertion order
+    let digest = Sha256::digest(ident.to_string());
     format!("sha256:{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
@@ -244,11 +246,11 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     c("approval_policy=\"on-request\"".into());
     c("approvals_reviewer=\"user\"".into());
     let mut trust = vec![];
-    for ((e, s), (_, key)) in HOOKS.iter().zip(CODEX_EVENTS) {
+    for ((e, s), (_, label)) in HOOKS.iter().zip(CODEX_EVENTS) {
         // A JSON string is a valid TOML basic string.
         c(format!("hooks.{e}=[{{hooks=[{{type=\"command\",command={}}}]}}]", json!(hook_command(s, exe))));
-        let key = json!(format!("/<session-flags>/config.toml:{key}:0:0"));
-        let hash = json!(codex_hook_hash(e, &hook_command(s, exe)));
+        let key = json!(format!("/<session-flags>/config.toml:{label}:0:0"));
+        let hash = json!(codex_hook_hash(label, &hook_command(s, exe)));
         trust.push(format!("{key}={{trusted_hash={hash}}}"));
     }
     // Trust these four hooks for this run only, so a first Codex team doesn't stop at "Hooks need review". Any
@@ -826,6 +828,15 @@ pub fn argv(
 mod tests {
     use super::*;
     use crate::worktree::run;
+
+    #[test]
+    fn codex_hook_trust_matches_what_codex_0_169_accepts() {
+        // Taken from a codex-cli 0.169.0 run that skipped "Hooks need review" for this hook (and showed it for "SessionStart").
+        let want = "sha256:696abd07fc74736ff2d809abef82925e1ea697cd2e547d73317c677b0d407441";
+        assert_eq!(codex_hook_hash("session_start", "true"), want);
+        let a = codex(&Role::default(), None, None).join(" ");
+        assert!(a.contains("\"/<session-flags>/config.toml:session_start:0:0\"={trusted_hash="), "{a}");
+    }
 
     fn repo() -> (tempfile::TempDir, String) {
         let d = tempfile::tempdir().unwrap();
