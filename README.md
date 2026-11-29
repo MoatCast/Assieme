@@ -28,6 +28,9 @@ its own and lists what it did. Questions, merges and money stay yours.
 Assieme is built in Rust: one small native program, with no Python or Node runtime to install. It idles at about 35 MB
 of memory, its agent hooks start in under 5 ms, and the whole app is a 30 MB download.
 
+**[Download for Mac](https://github.com/MoatCast/assieme/releases/latest)**: needs an Apple silicon Mac and at least
+one coding agent, such as Claude Code or Codex. See [Install](#install) for details.
+
 <p align="center">
   <img src="assets/readme/needs-you.png" width="880" alt="The Assieme window: on the left, the team's six agents grouped as needs you, working and done, each drawn as its musician; on the right, the planner asking whether to ship the retry change behind a flag or straight to main, with answer buttons above its live terminal.">
 </p>
@@ -146,8 +149,15 @@ prompt for you. Pushing is blocked by default; an agent's work stays on its own 
 Assieme runs on your Mac with no telemetry, and talks only to your agents, your git remote and any assistant you
 connect.
 
+## Help and contributing
+
+- **A bug or a question:** open an [issue](https://github.com/MoatCast/assieme/issues). If the background service
+  fails to start, Copy diagnostics on that screen gives a report to paste in, with your home folder and email
+  addresses left out.
+- **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) describes.
+- **Code, art or design:** see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE). The runtime in `runtime/` is a fork of
-[herdr-core](https://github.com/herdrdev/herdr-core), also Apache-2.0. Bug reports and ideas are welcome; see
-[CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+[herdr-core](https://github.com/herdrdev/herdr-core), also Apache-2.0.
