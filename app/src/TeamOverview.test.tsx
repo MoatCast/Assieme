@@ -74,6 +74,24 @@ test("the all-quiet checks don't show while an agent waits on you", async () => 
   expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();
 });
 
+test("no progress is claimed for an agent paused after a fix or held at a limit", async () => {
+  for (const b of [pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
+    await show(MAP({ panes: [pane("a"), b] }));
+    expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();
+    cleanup();
+  }
+});
+
+test("started at: the brain's start time, not now minus whole minutes", async () => {
+  const started = new Date(2026, 10, 29, 15, 46, 50).getTime();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 29, 15, 48, 10)); // 1 min 20 s later: now minus 1 whole minute reads 15:47
+  try {
+    await show(MAP({ panes: [pane("a")], running_min: 1, started_ms: started }));
+    expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toMatch(/started at 15:46$/);
+  } finally { vi.useRealTimers(); }
+});
+
 test("what Assieme did: at most three rows, then See all in Activity", async () => {
   const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`));
   const props = await show(MAP({ panes: [pane("a")], done, fixes_today: { fixed: 4, checking: 0 } }));

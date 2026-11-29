@@ -284,11 +284,15 @@ fn subtitle(panes_: &[Value], groups: &Option<Vec<Value>>, need: usize) -> Strin
     }
 }
 
-/// Minutes since the first live agent started; a row with no start time is left out.
+/// When the first live agent started, epoch ms; a row with no start time is left out. The window's "started at"
+/// reads this, never now minus whole minutes, which moves a minute on its own.
+fn started_ms(rows: &[Value]) -> Option<i64> {
+    rows.iter().filter(|r| r["state"] == "live").filter_map(|r| r["created_ms"].as_i64()).filter(|m| *m != 0).min()
+}
+
+/// Minutes since the first live agent started.
 fn running_min(rows: &[Value], now: Timestamp) -> Value {
-    let first =
-        rows.iter().filter(|r| r["state"] == "live").filter_map(|r| r["created_ms"].as_i64()).filter(|m| *m != 0).min();
-    first.map_or(Value::Null, |f| json!((now.as_millisecond() - f).max(0) / 60_000))
+    started_ms(rows).map_or(Value::Null, |f| json!((now.as_millisecond() - f).max(0) / 60_000))
 }
 
 /// An Activity row's local day and minute, as epoch ms (rows carry no finer time).
@@ -505,6 +509,7 @@ fn build(
         "last_at": every.first().map_or(Value::Null, |r| r["at"].clone()),
         "last_day": every.first().map_or(Value::Null, |r| r["day"].clone()),
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
+        "started_ms": if stopped { None } else { started_ms(rows) },
         "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
         "title": title, "subtitle": sub, "budget": bud, "panes": panes_, "strip": strip, "nodes": nodes, "edges": edges,
         "waits": waits, "groups": gs, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,

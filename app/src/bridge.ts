@@ -364,6 +364,8 @@ export type TeamMap = {
   open_tasks?: number;
   /** Minutes since the running team's first agent started; null once it stopped. */
   running_min?: number | null;
+  /** When the running team's first agent started, epoch ms; null once it stopped. */
+  started_ms?: number | null;
   last_at?: string | null;
   /** The day of `last_at`, YYYY-MM-DD in the Mac's time zone. */
   last_day?: string | null;
