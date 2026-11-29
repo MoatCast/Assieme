@@ -8,8 +8,6 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const LABEL: &str = "dev.assieme.service";
-/// The Python brain's login job, booted out and removed by every install.
-pub const OLD_LABEL: &str = "dev.assieme.brain";
 const BOOTSTRAP_TRIES: u32 = 20; // half a second apart: bootout returns while the old job is still stopping
 const LOG_LIMIT: u64 = 5 << 20;
 
@@ -448,23 +446,15 @@ pub fn install(
         let _ = std::fs::rename(&log, layout.state.join("service.log.1"));
     }
     write(&layout.plist(), plist(layout, &env).as_bytes())?;
-    // Or the Python brain comes back at the next login.
-    let _ = std::fs::remove_file(
-        layout
-            .home
-            .join(format!("Library/LaunchAgents/{OLD_LABEL}.plist")),
-    );
     let uid = Command::new("id")
         .arg("-u")
         .output()
         .map_err(|e| e.to_string())?
         .stdout;
     let domain = format!("gui/{}", String::from_utf8_lossy(&uid).trim());
-    for label in [OLD_LABEL, LABEL] {
-        let _ = Command::new(launchctl)
-            .args(["bootout", &format!("{domain}/{label}")])
-            .output(); // not loaded is fine
-    }
+    let _ = Command::new(launchctl)
+        .args(["bootout", &format!("{domain}/{LABEL}")])
+        .output(); // not loaded is fine
     let mut tries = 0;
     loop {
         let out = Command::new(launchctl)
@@ -781,12 +771,6 @@ mod tests {
             &launchctl,
             &format!(r#"echo "launchctl $*" >> {}"#, log.display()),
         );
-        std::fs::create_dir_all(r.join("home/Library/LaunchAgents")).unwrap();
-        std::fs::write(
-            r.join("home/Library/LaunchAgents/dev.assieme.brain.plist"),
-            "old",
-        )
-        .unwrap();
         let calls = fake_core(&l.core_socket(), Value::Null);
         assert!(needs_install(&l));
 
@@ -796,27 +780,21 @@ mod tests {
         assert!(lines[0].starts_with("core --asm-install-bundle "), "{got}");
         assert!(
             lines[1].starts_with("launchctl bootout gui/")
-                && lines[1].ends_with("/dev.assieme.brain"),
-            "{got}"
-        );
-        assert!(lines[2].ends_with("/dev.assieme.service"), "{got}");
-        assert!(
-            lines[3].starts_with("launchctl bootstrap gui/")
-                && lines[3].ends_with("dev.assieme.service.plist"),
+                && lines[1].ends_with("/dev.assieme.service"),
             "{got}"
         );
         assert!(
-            lines[4].starts_with("asm server start USER=me SECRET= PATH="),
+            lines[2].starts_with("launchctl bootstrap gui/")
+                && lines[2].ends_with("dev.assieme.service.plist"),
             "{got}"
         );
         assert!(
-            lines[4].contains("/Assieme.app/Contents/Resources/asm-bin:/usr/bin"),
+            lines[3].starts_with("asm server start USER=me SECRET= PATH="),
             "{got}"
         );
         assert!(
-            !r.join("home/Library/LaunchAgents/dev.assieme.brain.plist")
-                .exists(),
-            "the old job is gone for good"
+            lines[3].contains("/Assieme.app/Contents/Resources/asm-bin:/usr/bin"),
+            "{got}"
         );
         assert_eq!(
             *calls.lock().unwrap(),
@@ -957,32 +935,6 @@ mod tests {
             p.contains("/opt/homebrew/bin") && p.contains("/.local/bin"),
             "{p}"
         );
-    }
-
-    #[test]
-    fn install_leaves_one_brain() {
-        let r = root("one");
-        let l = layout(&r, "Assieme.app");
-        std::fs::create_dir_all(&l.state).unwrap();
-        let log = r.join("log");
-        script(&l.program(), "exit 0");
-        script(&core(&l), "exit 0");
-        // The old job is loaded while its plist exists; bootout unloads it.
-        let launchctl = r.join("launchctl");
-        script(&launchctl, &format!(r#"echo "$*" >> {}"#, log.display()));
-        let old = r.join("home/Library/LaunchAgents/dev.assieme.brain.plist");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "old").unwrap();
-        fake_core(&l.core_socket(), json!({"state": "running"}));
-        install(&l, "/usr/bin", launchctl.to_str().unwrap(), var).unwrap();
-        let got = std::fs::read_to_string(&log).unwrap();
-        let (out, new) = (
-            got.find("/dev.assieme.brain").expect("old job booted out"),
-            got.find("bootstrap").unwrap(),
-        );
-        assert!(got.contains("bootout gui/") && out < new, "{got}");
-        assert!(got.contains("/dev.assieme.service.plist"), "{got}");
-        assert!(!old.exists());
     }
 
     #[test]

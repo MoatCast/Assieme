@@ -1,0 +1,4 @@
+# `just test` runs the tests with cargo-nextest, every test as its own process across all cores.
+# Most tests wait on real timers, not the CPU, so twice the cores is safe; 40 made a timing test fail.
+[profile.default]
+test-threads = 20

@@ -42,3 +42,9 @@ test("an Assieme line takes the Assieme colour class", () => {
   setup();
   expect(screen.getByText("Assieme: try another way").className).toContain("assieme");
 });
+
+test("a search that matches no agent or action says so", () => {
+  setup();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "stop" } });
+  expect(screen.getByRole("status").textContent).toBe("No agent or action matches “stop”.");
+});

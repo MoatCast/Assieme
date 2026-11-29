@@ -6,10 +6,3 @@ This app bundles, unmodified:
 - herdr-core (hc) 0.1.18, https://github.com/herdrdev/herdr-core
   Copyright the herdr-core authors. Licensed under the Apache License, Version 2.0.
   "herdr" is a name of its authors; Assieme is not affiliated with or endorsed by them.
-
-- Python 3.13 from python-build-standalone, https://github.com/astral-sh/python-build-standalone
-  Python is licensed under the Python Software Foundation License; the build's own licence files
-  are inside the bundled python folder (python/lib/python3.13/LICENSE.txt and the build's licences).
-
-- The official MCP Python SDK (mcp), https://github.com/modelcontextprotocol/python-sdk, MIT License, with the packages
-  it installs. Their licence files are inside the bundled python folder (python/lib/python3.13/site-packages).

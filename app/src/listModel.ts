@@ -164,7 +164,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
   const counts = map.stopped
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
-       map.run && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")
+       map.run?.tasks_done && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")  // no "0 tasks done" beside finished work
     : startingNow ? ""
     : [working.length - limited && `${working.length - limited} working`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
       .filter(Boolean).join(" · ");

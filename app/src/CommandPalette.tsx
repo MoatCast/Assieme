@@ -90,6 +90,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
               {x.key && <span className="palette-hint">{x.key}</span>}
             </div>
           ))}
+          {all.length === 0 && <div className="palette-empty" role="status">No agent or action matches “{query.trim()}”.</div>}
         </div>
         <div className="palette-foot"><span>↑↓ Move</span><span>Return Open</span><span>Esc Close</span></div>
       </div>

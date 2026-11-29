@@ -392,7 +392,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
           <div className="panel-empty">
             <h2>{`${map.panes.length === 1 ? map.panes[0].role : `All ${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>
             {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
-              `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].join(" · ")}</p>}
+              map.run.tasks_done && `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].filter(Boolean).join(" · ")}</p>}
             <div className="panel-empty-buttons">
               <Key kind="primary" onClick={() => { setFailure(""); void teamStartAgain(team).then(refresh, failed); }}>Start again</Key>
               <Key onClick={() => select({ kind: "view", view: "activity" })}>Open Activity</Key>
@@ -465,7 +465,7 @@ function RecentTeams() {
         <div className="recent-team" key={t.name}>
           <div className="recent-team-head"><code>{t.name}</code>
             <TextAction disabled={busy === t.name} onClick={() => void again(t.name)}>{busy === t.name ? "Starting…" : "Start again ›"}</TextAction></div>
-          <p>Stopped at {t.stopped_at} with {t.tasks_done === 1 ? "1 task" : `${t.tasks_done} tasks`} done.</p>
+          <p>Stopped at {t.stopped_at}{t.tasks_done ? ` with ${t.tasks_done === 1 ? "1 task" : `${t.tasks_done} tasks`} done` : ""}.</p>
         </div>
       ))}
       {error && <p className="recent-error" role="alert">{error}</p>}

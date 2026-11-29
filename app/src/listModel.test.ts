@@ -144,6 +144,8 @@ test("a stopped team summarises its run", () => {
   const m = model(MAP({ stopped: true, panes: [], run: { minutes: 192, fixed: 4, tasks_done: 3, stopped_at: "12:40" } }), [], [], {});
   expect(m.counts).toBe("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done");
   expect(m.assieme).toBeNull();
+  const none = model(MAP({ stopped: true, panes: [], run: { minutes: 2, fixed: 0, tasks_done: 0, stopped_at: "19:25" } }), [], [], {});
+  expect(none.counts).toBe("Ran 2 min · Assieme fixed 0 problems"); // no "0 tasks done" beside finished work
 });
 
 test("needs-you rows are ordered by how long they have waited", () => {

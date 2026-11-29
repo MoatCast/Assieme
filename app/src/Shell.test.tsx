@@ -182,15 +182,15 @@ test("teams on another machine are grouped under it, after this Mac", async () =
   expect(groups[1].textContent).toContain("Keeps working while this Mac sleeps");
 });
 
-test("Stop team asks first, from the menu or ⌘.; keeping them running is the ivory key", async () => {
+test("Stop team asks first, from the menu or ⌘.; keeping one agent running is the ivory key", async () => {
   const b = await import("./bridge") as unknown as { stopTeam: ReturnType<typeof vi.fn> };
   render(<Shell />);
   await flush();
   fireEvent.keyDown(window, { key: ".", metaKey: true });
   const sheet = screen.getByRole("dialog", { name: "Stop beta?" });
   expect(sheet.textContent).toContain("1 agent stops. Its work stays in its own copy, ready to review, and b’s question waits for you.");
-  expect(screen.getByRole("button", { name: "Keep them running" }).className).toContain("primary");
-  fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
+  expect(screen.getByRole("button", { name: "Keep it running" }).className).toContain("primary");
+  fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(switcher());
   fireEvent.click(screen.getByRole("menuitem", { name: /Stop beta/ }));

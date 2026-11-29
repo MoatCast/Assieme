@@ -299,7 +299,7 @@ export default function Shell() {
       )}
       {stopping && team && (
         <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
-          actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>Keep them running</Key></>}>
+          actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>{agentsHere === 1 ? "Keep it running" : "Keep them running"}</Key></>}>
           <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agents(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
             {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
         </Sheet>

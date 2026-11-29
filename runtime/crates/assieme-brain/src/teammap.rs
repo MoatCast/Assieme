@@ -303,10 +303,12 @@ fn row_ms(r: &Value) -> Option<i64> {
 
 /// The team's latest Activity row. While it runs, only one from this run: a new team named like an old one would
 /// otherwise read "Last on 8 Nov" until it does something. Rows carry minutes, so the start's own minute counts.
-fn last_row<'a>(every: &'a [Value], rows: &[Value], stopped: bool) -> Option<&'a Value> {
+/// A running team with no start Assieme knows (one it only watches) shows only a row from today (`today_ms`).
+fn last_row<'a>(every: &'a [Value], rows: &[Value], stopped: bool, today_ms: i64) -> Option<&'a Value> {
     let first = every.first()?;
     match (stopped, started_ms(rows), row_ms(first)) {
         (false, Some(start), Some(at)) if at < start - 60_000 => None,
+        (false, None, Some(at)) if at < today_ms => None,
         _ => Some(first),
     }
 }
@@ -504,6 +506,8 @@ fn build(
     let fixes_today = json!({"fixed": mine.iter().filter(|r| r["outcome"] == "fixed" || r["action"] == "quiet").count(),
                              "checking": mine.iter().filter(|r| r["outcome"] == "checking").count()});
     let stopped = !rows.iter().any(|r| r["state"] == "live");
+    let today_ms = local(now).start_of_day().map_or(0, |d| d.timestamp().as_millisecond());
+    let last = last_row(&every, rows, stopped, today_ms);
     let open_tasks = objects(&tasks::board(team_name), "cards").iter().filter(|c| c["status"] != "done").count();
     let shares: Map<String, Value> = if total == 0 {
         Map::new()
@@ -516,8 +520,8 @@ fn build(
     });
     let mut out = json!({
         "team": team_name, "found": found, "stopped": stopped, "fixes_today": fixes_today,
-        "last_at": last_row(&every, rows, stopped).map_or(Value::Null, |r| r["at"].clone()),
-        "last_day": last_row(&every, rows, stopped).map_or(Value::Null, |r| r["day"].clone()),
+        "last_at": last.map_or(Value::Null, |r| r["at"].clone()),
+        "last_day": last.map_or(Value::Null, |r| r["day"].clone()),
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
         "started_ms": if stopped { None } else { started_ms(rows) },
         "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
@@ -1741,10 +1745,17 @@ mod found_tests {
         let old = json!({"day": "2026-11-08", "at": "10:00"});
         let ms = row_ms(&json!({"day": "2026-11-29", "at": "15:00"})).unwrap();
         let running = [json!({"state": "live", "created_ms": ms})];
-        assert!(last_row(std::slice::from_ref(&old), &running, false).is_none());
-        assert!(last_row(std::slice::from_ref(&old), &running, true).is_some());
+        let today = row_ms(&json!({"day": "2026-11-29", "at": "00:00"})).unwrap();
+        assert!(last_row(std::slice::from_ref(&old), &running, false, today).is_none());
+        assert!(last_row(std::slice::from_ref(&old), &running, true, today).is_some());
         let now = json!({"day": "2026-11-29", "at": "15:00"});
-        assert!(last_row(std::slice::from_ref(&now), &running, false).is_some(), "the start's own minute counts");
+        assert!(
+            last_row(std::slice::from_ref(&now), &running, false, today).is_some(),
+            "the start's own minute counts"
+        );
+        let watched = [json!({"state": "live"})]; // no start Assieme knows: only today's rows
+        assert!(last_row(std::slice::from_ref(&old), &watched, false, today).is_none());
+        assert!(last_row(std::slice::from_ref(&now), &watched, false, today).is_some());
     }
 }
 

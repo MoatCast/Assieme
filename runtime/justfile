@@ -21,9 +21,10 @@ docs-check:
 docs-check:
     Remove-Item Env:ASM_UPDATE_DOCS -ErrorAction SilentlyContinue; cargo test --locked -p assieme-core --test cli_docs
 
+# cargo-nextest (brew install cargo-nextest) runs every test in parallel; cargo test is the fallback.
 [unix]
 test:
-    cargo test --locked
+    if command -v cargo-nextest >/dev/null; then cargo nextest run --locked && cargo test --locked --doc; else cargo test --locked; fi
 
 # Windows' own ConPTY swallows answers to programs: asm's tests need the one it ships.
 [windows]
