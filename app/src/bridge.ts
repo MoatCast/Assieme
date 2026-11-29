@@ -433,7 +433,7 @@ export const agentSetTools = (team: string, role: string, choice: ToolChoice) =>
   brain<{ ok: boolean; id: string }>("agent.set_tools", { team, role, ...choice });
 export type AgentTools = { items: ToolItem[]; notices: string[]; value: ToolChoice; suggested: string[];
   role_kind: string | null; agent: AgentKind };
-/** Step 31: each role's instrument and colours (assieme/musicians.py); {} for a team with no saved folder. */
+/** Step 31: each role's instrument and colours (runtime/crates/assieme-brain/src/musicians.rs); {} for a team with no saved folder. */
 /** chosen_for: why the rule picked the instrument ("the third builder"), null once the person picked another. */
 export type Band = Record<string, { musician: import("./instruments").Instrument; palette: 0 | 1; chosen_for?: string | null }>;
 export const teamBand = (team: string) => brain<Band>("team.band", { team });

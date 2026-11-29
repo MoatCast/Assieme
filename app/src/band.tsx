@@ -10,7 +10,7 @@ const STRINGS: Instrument[] = ["violin", "cello", "bass"];
 const WINDS: Instrument[] = ["flute", "clarinet", "trumpet"];
 const known = (m: unknown): m is Instrument => INSTRUMENTS.includes(m as Instrument);
 
-/** The brain's rule (assieme/musicians.py), for New team's rows before anything is saved. A test keeps the two in step. */
+/** The brain's rule (runtime/crates/assieme-brain/src/musicians.rs), for New team's rows before anything is saved. A test keeps the two in step. */
 export function assignMusicians(roles: Draft[]): Seat[] {
   let builders = 0;
   let custom = 0;

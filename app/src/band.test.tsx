@@ -7,7 +7,7 @@ import { assignMusicians, guessSeat, useBand } from "./band";
 
 afterEach(cleanup);
 
-test("the rule matches the brain's (tests/test_musicians.py TEAM)", () => {
+test("the rule matches the brain's (musicians.rs)", () => {
   const kinds = ["planner", "builder", "builder", "builder", "builder", "reviewer", "tester", null, null];
   expect(assignMusicians(kinds.map((kind) => ({ kind }))).map((s) => s.musician))
     .toEqual(["piano", "violin", "cello", "bass", "violin", "reviewer", "timpani", "flute", "clarinet"]);

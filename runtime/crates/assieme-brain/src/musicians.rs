@@ -1,5 +1,5 @@
 //! Step 31: the instrument each agent plays. Chosen by role when the team is made, then saved with the role, so it never
-//! changes when other agents come or go. The pictures are drawn by the app (art/musicians.py).
+//! changes when other agents come or go. The pictures are drawn by the app (app/src/Musician.tsx).
 use crate::prelude::*;
 
 pub const INSTRUMENTS: &[&str] =
