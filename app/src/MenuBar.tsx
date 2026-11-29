@@ -30,19 +30,11 @@ type Press = (t: string, i: MenuItem, b: MenuButton) => void;
 
 function Item({ team, item, press }: { team: string; item: MenuItem; press: Press }) {
   const buttons = item.buttons.length ? item.buttons : [OPEN]; // an agent Assieme can only watch: you can still go and look
-  if (item.state === "asking") {
-    return (
-      <div className="mb-ask">
-        <Face team={team} role={item.role} state={item.state} />
-        <div className="mb-ask-body">
-          <div><Code>{item.role}</Code> asks: “{item.text}”</div>
-          <div className="mb-buttons">
-            {buttons.map((b, i) => <Key key={b.id} size="sm" kind={i === 0 ? "primary" : "secondary"} onClick={() => press(team, item, b)}>{b.label}</Key>)}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const keys = (
+    <div className="mb-buttons">
+      {buttons.map((b, i) => <Key key={b.id} size="sm" kind={i === 0 ? "primary" : "secondary"} onClick={() => press(team, item, b)}>{b.label}</Key>)}
+    </div>
+  );
   if (item.buttons.some((b) => b.id === "hint")) // Assieme's fix didn't work and it paused the agent
     return (
       <div className="mb-paused">
@@ -53,11 +45,15 @@ function Item({ team, item, press }: { team: string; item: MenuItem; press: Pres
         </div>
       </div>
     );
+  // Paper "Menu bar and notifications": every agent that needs you is in the red card, with its answers as keys.
   return (
-    <div className="mb-row">
+    <div className="mb-ask">
       <Face team={team} role={item.role} state={item.state} />
-      <span className="mb-grow"><Code>{item.role}</Code><span className="mb-soft"> {item.says}</span></span>
-      <TextAction className="mb-link" onClick={() => press(team, item, buttons[0])}>{buttons[0].label}</TextAction>
+      <div className="mb-ask-body">
+        {item.state === "asking" ? <div><Code>{item.role}</Code> asks: “{item.text}”</div>
+          : <div><Code>{item.role}</Code> {item.says}</div>}
+        {keys}
+      </div>
     </div>
   );
 }

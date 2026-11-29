@@ -5,13 +5,13 @@ import {
 } from "react-diff-view";
 import "react-diff-view/style/index.css";
 import {
-  isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
+  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
   reviewSetAsideAndMerge, reviewUnsaved,
   type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { Key, MenuButton, MenuItem, Sheet, TextAction } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
 
 const Refused = ({ text }: { text: string }) => {
@@ -44,7 +44,8 @@ export function Notice({ children, ms, onDone, action }: {
   );
 }
 
-const MARKS: Record<ReviewCheck["state"], string> = { ok: "✓", bad: "✕", warn: "!", running: "◌", none: "◌" };
+/** Paper marks a check that was not run, like a note, with "!"; a running one shows the spinner. */
+const MARKS: Record<ReviewCheck["state"], ReactNode> = { ok: "✓", bad: "✕", warn: "!", running: <Spinner label={null} />, none: "!" };
 
 /** File names inside a check's words are set in the code face, as in Paper. */
 function rich(id: string, text: string): ReactNode {
@@ -212,7 +213,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [dialog, setDialog] = useState<Dialog>(null);
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
-  const [details, setDetails] = useState(false);
+  const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
+  const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | null>(null);
   const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
@@ -230,6 +232,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
           loaded.current = true;
           setData(d);
+          setCheckedAt(new Date().toTimeString().slice(0, 5));
         }
       } catch (e) {
         if (!stopped && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
@@ -243,6 +246,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       clearTimeout(timer);
     };
   }, [team, role, pollMs]);
+
+  useEffect(() => {
+    let stopped = false;
+    agentWork(team, role).then((w) => !stopped && setTitle(w.task?.trim() || null), () => {}); // no task: the screen names the agent
+    return () => { stopped = true; };
+  }, [team, role]);
 
   /** Every action: one at a time, its refusal shown on the screen, the view fresh afterwards. */
   const act = async (fn: () => Promise<unknown>) => {
@@ -265,7 +274,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     <div className="crumbs">
       <button type="button" className="crumb" onClick={onBack}>‹ <span className="mono">{from}</span></button>
       <span className="crumb-sep">/</span>
-      <strong>{data?.project ?? team}</strong>
+      <strong>{title ?? data?.project ?? team}</strong>
     </div>
   );
   if (!data)
@@ -324,7 +333,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             Merge into {data.base}
           </Key>
           <TextAction disabled={busy} onClick={() => setDialog("discard")}>Discard changes</TextAction>
-          <MenuButton label="···" className="more" ariaLabel="More" align="end" width={240}>
+          <MenuButton label="•••" className="more" ariaLabel="More" align="end" width={240}>
             <MenuItem onSelect={() => setDialog("ask")}>Ask for changes</MenuItem>
             <MenuItem disabled={busy || data.ahead === 0} onSelect={() => void pullRequest()}>Open pull request</MenuItem>
           </MenuButton>
@@ -340,13 +349,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       <div className="review-body">
         <aside className="review-side">
           <div className="side-group title">
-            <h1>{role}</h1>
-            <div className="by">Its own copy of <code>{data.project}</code>. <button type="button" className="link" aria-expanded={details}
-              onClick={() => setDetails(!details)}>Details ›</button></div>
-            {details && <p className="branch-line">Branch <code>{data.branch}</code>, based on <code>{data.base}</code>.</p>}
+            {title ? <h1 className="task">{title}</h1> : <h1>{role}</h1>}
+            <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
           </div>
           <div className="side-group">
-            <h2>Checks</h2>
+            {checkedAt && <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}</span></div>}
             {data.checks.map((c) => c.id === "own-files" && c.state === "warn"
               ? c.text.split("; ").map((seg) => {
                 const other = seg.match(/^(\S+) also changed/)?.[1];

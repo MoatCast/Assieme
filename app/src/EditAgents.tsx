@@ -35,7 +35,7 @@ export function agentLabel(r: RoleDraft, models: ModelOptions | null) {
 }
 
 const Chip = ({ children, ring }: { children: ReactNode; ring?: boolean }) =>
-  <span className={`agent-chip${ring ? " changed" : ""}`}>{children}<span className="caret"> ▾</span></span>;
+  <span className={`agent-chip${ring ? " changed" : ""}`}>{children}<span className="caret">▾</span></span>;
 
 export type RowProps = {
   roles: RoleDraft[]; seats: { musician: Instrument }[]; installed: Clis; models: ModelOptions | null;
