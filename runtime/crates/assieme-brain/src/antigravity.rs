@@ -1,5 +1,3 @@
-//! Port of `assieme/antigravity.py`, owned by session F (see OWNERS.md).
-//!
 //! Antigravity (`agy`) and Assieme's plugin for it.
 //!
 //! Antigravity loads MCP servers only from the person's own settings or from a plugin, so its agents get the team tools
@@ -44,7 +42,7 @@ pub fn connected(agy: &Path) -> bool {
     let Ok(Some(out)) = crate::setup::run(cmd, None, TIMEOUT) else { return false };
     let listed = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|_| json!([]));
     let mine = listed.as_array().and_then(|l| l.iter().find(|p| p["name"] == NAME && p.is_object()));
-    let Some(path) = mine.filter(|m| crate::pyrules::truthy(&m["enabled"])).and_then(|m| m["path"].as_str()) else {
+    let Some(path) = mine.filter(|m| crate::util::is_set(&m["enabled"])).and_then(|m| m["path"].as_str()) else {
         return false;
     };
     let Ok(text) = std::fs::read_to_string(Path::new(path).join("mcp_config.json")) else { return false };

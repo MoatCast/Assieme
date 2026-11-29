@@ -1,17 +1,15 @@
-//! Port of `assieme/status.py`, owned by session A (see OWNERS.md).
-//!
 //! F1 live health and F2 stall alarm: what each agent is doing right now, read from its own logs.
 //! States: working, stuck, waiting on subagents, waiting on you, idle with work waiting, idle, exited. Only the tail of
 //! each log is read, so polling stays cheap on large sessions. The person's own herdr is not read.
 #![allow(clippy::todo)]
 use crate::adapters::{
-    Bad, Read, basename, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj, output_text,
-    program, py_dumps, py_str, secs, wake_sender,
+    Bad, Read, as_text, basename, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj,
+    output_text, program, secs, wake_sender,
 };
 use crate::detect;
 use crate::model::HUMAN;
 use crate::prelude::*;
-use crate::pyrules;
+use crate::util;
 use regex::Regex;
 use serde_json::json;
 
@@ -29,7 +27,7 @@ pub struct Agent {
     pub turn_start: Option<Timestamp>,
     pub detail: String,
     /// The calls still open, in the order they started: tool id -> (tool name, label, command). A missing id or
-    /// name is "", a missing label "None", as Python's str() would show them.
+    /// name is "", a missing label "?".
     pub pending: Vec<(String, (String, String, String))>,
     pub cmds: Vec<String>,
     /// (time, target) messages this agent sent
@@ -109,11 +107,11 @@ pub(crate) fn tail_rows(path: &Path, size: u64) -> std::io::Result<Vec<Map<Strin
     let mut bytes = vec![];
     f.read_to_end(&mut bytes)?;
     let text = decode_ignore(&bytes);
-    let mut lines = pyrules::splitlines(&text);
+    let mut lines = util::lines(&text);
     if end > size && !lines.is_empty() {
         lines.remove(0);
     }
-    Ok(lines.into_iter().filter_map(|l| pyrules::json_loads(l).ok()).filter_map(crate::adapters::into_object).collect())
+    Ok(lines.into_iter().filter_map(|l| util::parse_json(l).ok()).filter_map(crate::adapters::into_object).collect())
 }
 
 /// The log's first line as JSON; `{}` when it isn't JSON.
@@ -129,7 +127,7 @@ pub(crate) fn hc_targets(command: &str, verb: &str) -> Vec<String> {
     let mut out = vec![];
     for seg in SEPARATORS.split(command) {
         let words =
-            detect::shlex_split(seg).unwrap_or_else(|| pyrules::split(seg).into_iter().map(String::from).collect());
+            detect::shlex_split(seg).unwrap_or_else(|| util::words(seg).into_iter().map(String::from).collect());
         for i in 0..words.len().saturating_sub(1) {
             if matches!(basename(&words[i]), "asm" | "hc") && words[i + 1] == verb {
                 let mut rest = &words[i + 2..];
@@ -178,9 +176,9 @@ fn user_text(content: Option<&Value>) -> Read<String> {
     }
 }
 
-/// The text a log shows for a missing value, as Python's f-strings do.
+/// A missing tool name or label, as the log shows it.
 fn shown(v: Option<&str>) -> String {
-    v.unwrap_or("None").into()
+    v.unwrap_or("?").into()
 }
 
 /// The deny rules that apply in a folder.
@@ -196,8 +194,8 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
         let msg = or_obj(o.get("message"))?;
         let content = get(msg, "content");
-        if let Some(cwd) = o.get("cwd").filter(|v| pyrules::truthy(v)) {
-            agent.cwd = Some(py_str(cwd));
+        if let Some(cwd) = o.get("cwd").filter(|v| util::is_set(v)) {
+            agent.cwd = Some(as_text(cwd));
         }
         let blocks: Vec<&Map<String, Value>> = match content {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_object).collect(),
@@ -223,7 +221,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
                     Some(Value::String(t)) => t,
                     Some(_) => return Err(Bad),
                 };
-                if !text.trim_matches(pyrules::isspace).is_empty() {
+                if !text.trim_matches(char::is_whitespace).is_empty() {
                     texts.push(text);
                 }
             }
@@ -253,10 +251,10 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
             }
             match get(msg, "stop_reason") {
                 Some(Value::String(r)) if r == "end_turn" => agent.state = "idle".into(),
-                Some(r) if pyrules::truthy(r) => agent.state = "working".into(),
+                Some(r) if util::is_set(r) => agent.state = "working".into(),
                 _ => {}
             }
-        } else if kind == Some("user") && !o.get("isMeta").is_some_and(pyrules::truthy) {
+        } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             agent.last = Some(ts);
             agent.state = "working".into();
             let text = user_text(content)?;
@@ -279,7 +277,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
                 agent.heavy_end.insert(id, ts);
                 let out = match b.get("content") {
                     Some(Value::String(t)) => t.clone(),
-                    other => py_dumps(other.unwrap_or(&Value::Null)),
+                    other => other.unwrap_or(&Value::Null).to_string(),
                 };
                 let Some((name, label, cmd)) = tool.filter(|_| get_true(Some(b), "is_error")) else { continue };
                 if crate::rules::REFUSED.is_match(&out) {
@@ -297,7 +295,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
 
 fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -> Read<()> {
     for o in rows {
-        let payload = or_obj(o.get("payload")); // a payload that isn't a dict fails where it is first read
+        let payload = or_obj(o.get("payload")); // a payload that isn't an object makes the row bad where it is first read
         let row_type = o.get("type").and_then(Value::as_str);
         if row_type == Some("compacted") {
             agent.context = 0; // history was summarised: the old context size no longer applies
@@ -305,11 +303,11 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
         }
         if row_type == Some("session_meta") {
             let p = payload?;
-            agent.thread = get(p, "id").filter(|v| !v.is_null()).map(py_str);
+            agent.thread = get(p, "id").filter(|v| !v.is_null()).map(as_text);
             let src = get(p, "source").and_then(Value::as_object);
             let sub = get(src, "subagent").and_then(Value::as_object);
             let spawn = get(sub, "thread_spawn").and_then(Value::as_object);
-            agent.parent_thread = get(spawn, "parent_thread_id").filter(|v| !v.is_null()).map(py_str);
+            agent.parent_thread = get(spawn, "parent_thread_id").filter(|v| !v.is_null()).map(as_text);
             continue;
         }
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
@@ -328,7 +326,7 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
             }
             Some("message") if role == Some("assistant") => {
                 let text = crate::adapters::joined(get(p, "content"), " ")?;
-                let text = text.trim_end_matches(pyrules::isspace);
+                let text = text.trim_end_matches(char::is_whitespace);
                 if !text.is_empty() {
                     agent.asked = crate::prompts::asked_in(text).is_some();
                     agent.ask_since = Some(ts);
@@ -352,7 +350,7 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(Bad)?;
                 let cmd = crate::adapters::codex_command(p)?;
-                let name = p.get("name").filter(|v| pyrules::truthy(v)).map(py_str);
+                let name = p.get("name").filter(|v| util::is_set(v)).map(as_text);
                 let label = command_label(name.as_deref().unwrap_or("?"), &cmd, show_text);
                 let id = id_of(p.get("call_id"));
                 let tool_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
@@ -381,11 +379,11 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
             Some("token_count") if get(p, "info").is_some_and(Value::is_object) => {
                 let info = get(p, "info").and_then(Value::as_object);
                 let last = or_obj(get(info, "last_token_usage"))?;
-                let input = get(last, "input_tokens").filter(|v| pyrules::truthy(v));
+                let input = get(last, "input_tokens").filter(|v| util::is_set(v));
                 if let Some(n) = input {
                     agent.context = int(Some(n))?;
                 }
-                if let Some(w) = get(info, "model_context_window").filter(|v| pyrules::truthy(v)) {
+                if let Some(w) = get(info, "model_context_window").filter(|v| util::is_set(v)) {
                     agent.context_limit = Some(int(Some(w))?);
                 }
                 if input.is_some() {
@@ -454,11 +452,11 @@ pub fn memory_limit(agent: &Agent) -> Option<i64> {
 
 fn short(command: &Value, show_text: bool) -> String {
     let command = match command {
-        Value::Array(a) => a.iter().map(py_str).collect::<Vec<_>>().join(" "),
+        Value::Array(a) => a.iter().map(as_text).collect::<Vec<_>>().join(" "),
         Value::String(s) => s.clone(),
         _ => String::new(),
     };
-    if show_text { pyrules::split(&command).join(" ") } else { program(&command) }
+    if show_text { util::words(&command).join(" ") } else { program(&command) }
 }
 
 /// An agent's last few commands and edits, newest first, as (time, plain words). Program and file names only unless
@@ -473,15 +471,15 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
             let Ok(p) = or_obj(o.get("payload")) else { return vec![] };
             let kind = get(p, "type").and_then(Value::as_str);
             if let (Some("function_call" | "custom_tool_call"), Some(p)) = (kind, p) {
-                let raw = [p.get("arguments"), p.get("input")].into_iter().flatten().find(|v| pyrules::truthy(v));
+                let raw = [p.get("arguments"), p.get("input")].into_iter().flatten().find(|v| util::is_set(v));
                 let args = match raw {
-                    Some(Value::String(s)) => pyrules::json_loads(s).unwrap_or_else(|_| json!({})),
+                    Some(Value::String(s)) => util::parse_json(s).unwrap_or_else(|_| json!({})),
                     Some(v) => v.clone(),
                     None => json!(""),
                 };
                 let cmd = args
                     .as_object()
-                    .and_then(|a| [a.get("cmd"), a.get("command")].into_iter().flatten().find(|v| pyrules::truthy(v)));
+                    .and_then(|a| [a.get("cmd"), a.get("command")].into_iter().flatten().find(|v| util::is_set(v)));
                 if let Some(cmd) = cmd {
                     out.push((ts, format!("Ran {}", short(cmd, show_text))));
                 } else if p.get("name").and_then(Value::as_str) == Some("apply_patch") {
@@ -507,15 +505,15 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                     let file = [get(inp, "file_path"), get(inp, "notebook_path")]
                         .into_iter()
                         .flatten()
-                        .find(|v| pyrules::truthy(v))
-                        .map_or("a file".into(), py_str);
+                        .find(|v| util::is_set(v))
+                        .map_or("a file".into(), as_text);
                     out.push((ts, format!("Edited {}", basename(&file))));
                 } else {
                     continue;
                 }
                 by_id.insert(id_of(b.get("id")), out.len() - 1);
             }
-        } else if kind == Some("user") && !o.get("isMeta").is_some_and(pyrules::truthy) {
+        } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             let Ok(text) = user_text(content) else { return vec![] };
             let (sender, _) = wake_sender(&text);
             if !text.is_empty() && sender != HUMAN {
@@ -561,7 +559,7 @@ pub fn collect(
     let mut agents: Vec<Agent> = vec![];
 
     let mut latest: Vec<(String, PathBuf)> = vec![];
-    for p in pyrules::glob(&claude_dir.join("*/*.jsonl")) {
+    for p in util::glob(&claude_dir.join("*/*.jsonl")) {
         if mtime(&p) < cutoff {
             continue;
         }
@@ -580,7 +578,7 @@ pub fn collect(
         let read = || -> Read<Vec<Agent>> {
             let mut children = vec![];
             let base = path.to_string_lossy();
-            for sp in pyrules::glob(&PathBuf::from(format!("{}/subagents/*.jsonl", base.trim_end_matches(".jsonl")))) {
+            for sp in util::glob(&PathBuf::from(format!("{}/subagents/*.jsonl", base.trim_end_matches(".jsonl")))) {
                 if crate::adapters::seconds(now) - mtime(&sp) > SUBAGENT_WINDOW {
                     continue;
                 }
@@ -634,9 +632,9 @@ pub fn collect(
         let kind = if a.parent_thread.is_some() {
             "subagent".to_string()
         } else {
-            sub.and_then(|s| s.get("other")).filter(|v| pyrules::truthy(v)).map(py_str).unwrap_or_default()
+            sub.and_then(|s| s.get("other")).filter(|v| util::is_set(v)).map(as_text).unwrap_or_default()
         };
-        let cwd = meta.get("cwd").filter(|v| pyrules::truthy(v)).map(py_str);
+        let cwd = meta.get("cwd").filter(|v| util::is_set(v)).map(as_text);
         let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
         a.name = format!("codex:{folder}") + &if kind.is_empty() { String::new() } else { format!("/{kind}") };
         a.cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
@@ -936,10 +934,10 @@ pub fn running_cwds() -> Option<BTreeSet<String>> {
         LazyLock::new(|| Regex::new(r"(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)").unwrap());
     let ps = Command::new("ps").args(["-axo", "pid=,command="]).output().ok()?;
     let ps = String::from_utf8_lossy(&ps.stdout);
-    let pids: Vec<&str> = pyrules::splitlines(&ps)
+    let pids: Vec<&str> = util::lines(&ps)
         .into_iter()
         .filter_map(|line| {
-            let mut words = line.trim_matches(pyrules::isspace).splitn(2, char::is_whitespace);
+            let mut words = line.trim_matches(char::is_whitespace).splitn(2, char::is_whitespace);
             let pid = words.next().filter(|p| !p.is_empty())?;
             AGENT.is_match(words.next().unwrap_or("").trim_start()).then_some(pid)
         })
@@ -955,10 +953,10 @@ pub fn running_cwds() -> Option<BTreeSet<String>> {
     // macOS: one lsof call for all of them
     let lsof = Command::new("lsof").args(["-a", "-d", "cwd", "-p", &pids.join(","), "-Fn"]).output().ok()?;
     let out = String::from_utf8_lossy(&lsof.stdout);
-    Some(pyrules::splitlines(&out).into_iter().filter_map(|l| l.strip_prefix('n')).map(String::from).collect())
+    Some(util::lines(&out).into_iter().filter_map(|l| l.strip_prefix('n')).map(String::from).collect())
 }
 
-/// Python's `datetime.isoformat()` of a UTC time.
+/// A UTC time as `2027-01-15T08:00:00.123456+00:00` (microseconds only when there are any).
 fn isoformat(t: Timestamp) -> String {
     let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
     t.strftime(fmt).to_string()

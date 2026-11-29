@@ -1,5 +1,3 @@
-//! Port of `assieme/quiet.py`, owned by session C (see OWNERS.md).
-//!
 //! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it.
 use crate::prelude::*;
 use serde_json::json;
@@ -48,7 +46,7 @@ pub fn path(parts: &[&str]) -> PathBuf {
 pub fn read_json(path: &Path, default: Value) -> Value {
     let Ok(bytes) = std::fs::read(path) else { return default };
     let Ok(text) = String::from_utf8(bytes) else { return default };
-    crate::pyrules::json_loads(&text).unwrap_or(default)
+    crate::util::parse_json(&text).unwrap_or(default)
 }
 
 /// Folders are compared resolved: /var and /private/var, or a symlinked checkout, are the same place.
@@ -58,7 +56,7 @@ pub fn real(path: &str) -> String {
     }
     let mut abs = std::path::absolute(path).unwrap_or_else(|_| path.into());
     let mut rest = vec![];
-    // Python's realpath resolves what exists and keeps the rest as written.
+    // What exists is resolved; the rest is kept as written.
     loop {
         if let Ok(done) = abs.canonicalize() {
             return rest.iter().rev().fold(done, |p, x| p.join(x)).to_string_lossy().into_owned();
@@ -74,7 +72,7 @@ pub fn stamp(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-/// Python's `os.path.expanduser`: a leading `~` becomes $HOME.
+/// A leading `~` becomes $HOME.
 pub fn expanduser(p: &str) -> String {
     match p.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
@@ -102,7 +100,7 @@ pub fn locked() -> std::io::Result<Locked> {
     let dir = state_dir();
     std::fs::create_dir_all(&dir)?;
     let file = std::fs::File::create(dir.join("held.lock"))?;
-    // flock, as Python's fcntl.flock: the Python shims and the Rust brain take the same lock.
+    // flock: every process that takes this lock takes the same one.
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -166,20 +164,20 @@ fn real_asm() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|d| !d.as_os_str().is_empty() && real(&d.to_string_lossy()) != shim)
         .map(|d| d.join("asm"))
-        .find(|p| p.is_file() && crate::pyrules::executable(p))
+        .find(|p| p.is_file() && crate::util::executable(p))
 }
 
 /// Terminal addresses get reused: the note goes only if this address is still the agent it was held for.
 fn still_there(asm: &Path, note: &Value) -> bool {
     capture(asm, &["get", note["to"].as_str().unwrap_or(""), "--json"], &env(note), 10)
-        .and_then(|s| crate::pyrules::json_loads(&s).ok())
+        .and_then(|s| crate::util::parse_json(&s).ok())
         .is_some_and(|v| real(v["cwd"].as_str().unwrap_or("")) == note["to_cwd"].as_str().unwrap_or("-"))
 }
 
 /// Where an agent restarted in the same folder now is: the one live terminal there that no other held note is for.
 /// None when there is none, or several (never guess which agent a note was for).
 fn moved_to(asm: &Path, note: &Value, others: &BTreeSet<String>) -> Option<String> {
-    let got = crate::pyrules::json_loads(&capture(asm, &["ls", "--json"], &env(note), 10)?).ok()?;
+    let got = crate::util::parse_json(&capture(asm, &["ls", "--json"], &env(note), 10)?).ok()?;
     let here: Vec<&str> = got["terminals"]
         .as_array()?
         .iter()
@@ -412,7 +410,7 @@ pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> 
         return go(&args);
     }
     let info = capture(&asm, &["get", target, "--json"], &[], 10)
-        .and_then(|s| crate::pyrules::json_loads(&s).ok())
+        .and_then(|s| crate::util::parse_json(&s).ok())
         .unwrap_or(json!({}));
     let here = std::env::current_dir().unwrap_or_default();
     let sender = real(cwd.unwrap_or(&here.to_string_lossy()));
@@ -438,7 +436,7 @@ pub fn state_dir() -> PathBuf {
     match std::env::var_os("XDG_STATE_HOME").filter(|x| !x.is_empty()) {
         Some(base) => PathBuf::from(base).join("assieme"),
         None => {
-            // Python's expanduser: HOME without its trailing slashes.
+            // HOME without its trailing slashes.
             let home = std::env::home_dir().unwrap_or_default();
             let home = home.to_str().map_or(home.clone(), |h| PathBuf::from(h.trim_end_matches('/')));
             PathBuf::from(format!("{}/.local/state/assieme", home.display()))

@@ -1,5 +1,3 @@
-//! Port of `assieme/tasks.py`, owned by session C (see OWNERS.md).
-//!
 //! The task board: what a team is doing, as cards in To do, Doing, Review and Done.
 //!
 //! A card's status is said, never guessed: an agent says it through the MCP server, the person moves the card, or the
@@ -8,9 +6,9 @@
 use crate::fixes::obj;
 use crate::live::{self, Record};
 use crate::prelude::*;
-use crate::pyrules::{split, splitlines};
 use crate::quiet;
 use crate::server::{Call, Handler};
+use crate::util::{lines, words};
 use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
@@ -63,7 +61,7 @@ fn card<'a>(b: &'a mut Value, id: &str) -> Result<&'a mut Value, BrainError> {
 }
 
 fn clip(text: &str, n: usize) -> String {
-    split(text).join(" ").chars().take(n).collect()
+    words(text).join(" ").chars().take(n).collect()
 }
 
 /// "From this project's Board": open cards (To do and Doing) of every team that worked in `project`, newest first.
@@ -87,7 +85,7 @@ pub fn for_project(project: &str, teams: &Path) -> Value {
 
 /// A new team's board: empty, titled with the first sentence of its task.
 pub fn fresh(team: &str, task: &str) {
-    let line = splitlines(task.trim()).first().map_or("", |l| l.trim());
+    let line = lines(task.trim()).first().map_or("", |l| l.trim());
     // up to the first space that follows . ! or ?
     let end = line
         .char_indices()
@@ -488,7 +486,7 @@ impl Board {
         let mut status = status;
         if status == "done"
             && !role.is_empty()
-            && self.reviews.card(&team, &role).is_some_and(|c| crate::pyrules::truthy(&c["ahead"]))
+            && self.reviews.card(&team, &role).is_some_and(|c| crate::util::is_set(&c["ahead"]))
         {
             status = "review"; // a fact about the branch beats the agent's word
             detail = format!("{role}'s branch isn't merged yet, so the card is in Review. The person merges it there.");
@@ -520,7 +518,7 @@ impl Board {
                     s(p, "task"),
                     s(p, "status"),
                     s(p, "note"),
-                    crate::pyrules::truthy(&p["waiting_for_person"]),
+                    crate::util::is_set(&p["waiting_for_person"]),
                 )
             }),
         ];

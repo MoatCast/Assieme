@@ -1,5 +1,3 @@
-//! Port of `assieme/teammap.py`, owned by session B (see OWNERS.md).
-//!
 //! The Team tab: who wakes whom, what needs you, what could be saved and today's spend.
 //!
 //! Nothing is detected here. Cards come from `panes::view` (so the same advice as the command line), counts from

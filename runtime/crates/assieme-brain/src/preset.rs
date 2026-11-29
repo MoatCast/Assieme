@@ -1,5 +1,3 @@
-//! Port of `assieme/preset.py`, owned by session D (see OWNERS.md).
-//!
 //! Team presets: a folder with team.toml and one Markdown brief per role (briefs use the core's template format).
 use crate::launch::d2;
 use crate::prelude::*;
@@ -240,7 +238,7 @@ fn bigger(mut roles: Vec<Role>, chosen: &Map<String, Value>) -> Vec<Role> {
     roles
 }
 
-/// A path as `os.path.abspath` makes it: made absolute, `.` and `..` folded away, no symlinks followed.
+/// A path made absolute, `.` and `..` folded away, no symlinks followed.
 pub fn absolute(path: &Path) -> PathBuf {
     let full =
         if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };

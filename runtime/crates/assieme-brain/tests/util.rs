@@ -1,0 +1,48 @@
+//! `src/util.rs` on the recorded cases in `tests/data/util.json`.
+#![cfg(unix)]
+use assieme_brain::util;
+use serde_json::{Value, json};
+
+fn cases(name: &str) -> Vec<Value> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/util.json");
+    let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    all[name].as_array().unwrap().clone()
+}
+
+fn check(name: &str, got: impl Fn(&Value) -> Value) {
+    let wrong: Vec<String> = cases(name)
+        .iter()
+        .filter(|c| got(c) != c["out"])
+        .map(|c| format!("{}: got {}, recorded {}", c["in"], got(c), c["out"]))
+        .collect();
+    assert!(wrong.is_empty(), "{name}, {} of {} differ:\n{}", wrong.len(), cases(name).len(), wrong.join("\n"));
+}
+
+#[test]
+fn timestamp() {
+    check("timestamp", |c| json!(util::timestamp(c["in"].as_str().unwrap()).map(|t| t.as_nanosecond().to_string())));
+}
+
+#[test]
+fn parse_json() {
+    check("parse_json", |c| json!(util::parse_json(c["in"].as_str().unwrap()).ok().map(|v| json!({"ok": v}))));
+}
+
+#[test]
+fn lines() {
+    check("lines", |c| json!(util::lines(c["in"].as_str().unwrap())));
+}
+
+#[test]
+fn glob() {
+    let tree = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/glob_tree/");
+    check("glob", |c| {
+        let found = util::glob(&std::path::Path::new(tree).join(c["in"].as_str().unwrap()));
+        json!(found.iter().map(|p| p.to_str().unwrap().strip_prefix(tree).unwrap().to_string()).collect::<Vec<_>>())
+    });
+}
+
+#[test]
+fn matches() {
+    check("matches", |c| json!(util::matches(c["in"][0].as_str().unwrap(), c["in"][1].as_str().unwrap())));
+}

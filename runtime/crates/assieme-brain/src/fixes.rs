@@ -1,11 +1,9 @@
-//! Port of `assieme/fixes.py`, owned by session C (see OWNERS.md).
-//!
 //! Automatic fixes: one attempt per problem, and the problem measured when it is attempted.
 use crate::live::{self, Record};
 use crate::model::parse_ts;
 use crate::prelude::*;
-use crate::pyrules::truthy;
 use crate::quiet;
+use crate::util::is_set;
 use serde_json::json;
 
 pub const CHECK_S: i64 = 600;
@@ -254,7 +252,7 @@ pub fn stop_checking(team: &str, role: &str, log: Option<&Path>, now: Option<Tim
 /// working is enough, as answering a permission prompt continues its turn rather than starting one.
 fn carried_on(pane: &Value, x: &Value) -> bool {
     parse_ts(&pane["turn_at"]).zip(parse_ts(&x["at"])).is_some_and(|(turn, at)| turn > at)
-        || (!truthy(&x["stopped"]) && pane["state"] == "working")
+        || (!is_set(&x["stopped"]) && pane["state"] == "working")
 }
 
 /// Judge each automatic fix not yet judged, once, and log an `outcome` entry. Everything is read from the log, so a
@@ -274,7 +272,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
         for e in &entries {
             let Some(until) = parse_ts(&e["check_until"]) else { continue };
             let id = e["id"].as_str().unwrap_or("");
-            if e["by"] != "auto" || !truthy(&e["problem"]) || done.contains(id) || e["ok"] == false {
+            if e["by"] != "auto" || !is_set(&e["problem"]) || done.contains(id) || e["ok"] == false {
                 continue;
             }
             let (team, agent) = (e["team"].as_str().unwrap_or(""), e["agent"].as_str().unwrap_or(""));
@@ -282,10 +280,10 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
             let action = e["action"].as_str().unwrap_or("");
             let fixed = match action {
                 "nudge" => pane["state"] == "working",
-                "compact" => !truthy(&pane["memory_full"]),
+                "compact" => !is_set(&pane["memory_full"]),
                 _ => {
                     // tell: still stuck once the command it was about is refused after the fix, fixed if not by the time is up
-                    let Some(at) = parse_ts(&e["at"]).filter(|_| truthy(&e["refused"])) else { continue }; // an older entry, or a warning tell
+                    let Some(at) = parse_ts(&e["at"]).filter(|_| is_set(&e["refused"])) else { continue }; // an older entry, or a warning tell
                     let again = pane["refused"]
                         .as_array()
                         .into_iter()

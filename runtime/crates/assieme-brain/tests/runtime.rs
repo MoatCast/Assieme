@@ -1,4 +1,4 @@
-//! `src/runtime.rs` against Python's answers in `tests/data/runtime.json` (`record/runtime_cases.py`): the same
+//! `src/runtime.rs` on the recorded answers in `tests/data/runtime.json`: the
 //! requests reach a fake core, and its replies give the same results and errors.
 #![cfg(unix)]
 use assieme_brain::runtime::{Runtime, RuntimeError, clean_env};
@@ -65,7 +65,7 @@ fn run(rt: &Runtime, call: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 #[test]
-fn calls_as_python() {
+fn calls_as_recorded() {
     for (n, c) in data()["calls"].as_array().unwrap().iter().enumerate() {
         let dir = scratch(&n.to_string());
         let sock = dir.join("asm.sock");
@@ -101,7 +101,7 @@ fn calls_without_a_core_or_asm() {
 }
 
 #[test]
-fn clean_env_as_python() {
+fn clean_env_as_recorded() {
     let c = data()["clean_env"].clone();
     let env: BTreeMap<String, String> = serde_json::from_value(c["in"].clone()).unwrap();
     assert_eq!(json!(clean_env(&env)), c["out"]);

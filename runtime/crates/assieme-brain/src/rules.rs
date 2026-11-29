@@ -1,7 +1,5 @@
-//! Port of `assieme/rules.py`, owned by the foundation (see OWNERS.md).
-//!
 //! F4: say why a command was refused, which rule did it, and suggest a narrower rule. Suggestions only.
-use crate::pyrules;
+use crate::util;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -28,13 +26,13 @@ static SAFETY_RE: LazyLock<Regex> = LazyLock::new(|| re(SAFETY));
 static SLEEP_RE: LazyLock<Regex> = LazyLock::new(|| re(SLEEP));
 static PATH_RULE_RE: LazyLock<Regex> = LazyLock::new(|| re(PATH_RULE));
 
-/// Any Claude Code refusal wording (the patterns above, unanchored, as Python joins them).
+/// Any Claude Code refusal wording (the patterns above, unanchored).
 pub static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
     let parts: Vec<&str> = [DENY_RULE, CLASSIFIER, SAFETY, SLEEP, PATH_RULE].map(|p| p.trim_start_matches('^')).into();
     re(&format!("{}|^Permission (for this|to use)", parts.join("|")))
 });
 
-/// `os.path.expanduser("~")`: HOME without its trailing slashes.
+/// The home folder: HOME without its trailing slashes.
 pub fn home() -> String {
     std::env::home_dir().and_then(|h| h.to_str().map(|h| h.trim_end_matches('/').to_string())).unwrap_or_default()
 }
@@ -42,19 +40,14 @@ pub fn home() -> String {
 /// The deny rules a settings file holds; nothing when it can't be read.
 fn deny_rules(path: &Path) -> Option<Vec<String>> {
     let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    let settings = pyrules::json_loads(&text).ok()?;
+    let settings = util::parse_json(&text).ok()?;
     let permissions = match settings.as_object()?.get("permissions") {
-        Some(p) if pyrules::truthy(p) => p.as_object()?.clone(),
+        Some(p) if util::is_set(p) => p.as_object()?.clone(),
         _ => return Some(vec![]),
     };
-    // Python iterates whatever `deny` is: a list's strings, a dict's keys, a string's characters. Python fails on a
-    // number there; here it reads no rules.
-    Some(match permissions.get("deny") {
-        Some(Value::Array(a)) => a.iter().filter_map(|r| r.as_str().map(String::from)).collect(),
-        Some(Value::Object(o)) => o.keys().cloned().collect(),
-        Some(Value::String(s)) => s.chars().map(String::from).collect(),
-        _ => vec![],
-    })
+    // `deny` is a list of rules: its texts are read, anything else in it or in place of it is skipped.
+    let deny = permissions.get("deny").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    Some(deny.iter().filter_map(|r| r.as_str().map(String::from)).collect())
 }
 
 /// Deny rules that apply in cwd -> [(rule, file)], project files first.
@@ -82,13 +75,13 @@ fn short(path: &str) -> String {
 /// 'a && b | c' -> ['a', 'b', 'c']: Claude Code checks each part of a compound command.
 fn parts(command: &str) -> Vec<&str> {
     static SPLIT: LazyLock<Regex> = LazyLock::new(|| re(r"&&|\|\||[;|\n]"));
-    SPLIT.split(command).map(|p| p.trim_matches(pyrules::isspace)).filter(|p| !p.is_empty()).collect()
+    SPLIT.split(command).map(|p| p.trim_matches(char::is_whitespace)).filter(|p| !p.is_empty()).collect()
 }
 
 fn bash_match(rule_body: &str, part: &str) -> bool {
     match rule_body.strip_suffix(":*") {
         Some(head) => part == head || part.starts_with(&format!("{head} ")),
-        None => pyrules::fnmatchcase(part, rule_body),
+        None => util::matches(part, rule_body),
     }
 }
 
@@ -106,7 +99,7 @@ pub fn explain(
 ) -> (String, String) {
     if let Some(m) = CLASSIFIER_RE.captures(text) {
         static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.-]+$"));
-        let words = pyrules::split(command);
+        let words = util::words(command);
         let cmd = words.iter().take(2).filter(|w| WORD.is_match(w)).copied().collect::<Vec<_>>().join(" ");
         let why = format!("auto-mode classifier ({})", m.get(1).map_or("no reason given", |r| r.as_str()));
         let note = if cmd.is_empty() {
@@ -158,8 +151,8 @@ fn text_only_note(body: &str, part: &str) -> String {
         return String::new();
     }
     let spaced = body.replace(":*", " ").replace('*', " ");
-    let words = pyrules::split(&spaced);
-    let program = pyrules::split(part).first().map_or("", |w| basename(w));
+    let words = util::words(&spaced);
+    let program = util::words(part).first().map_or("", |w| basename(w));
     if words.is_empty() || program == basename(words[0]) {
         return String::new();
     }
@@ -169,7 +162,7 @@ fn text_only_note(body: &str, part: &str) -> String {
     )
 }
 
-/// Python's `os.path.expanduser` for `~` and `~/...` (another user's `~name` is left as it is).
+/// `~` and `~/...` with the home folder (another user's `~name` is left as it is).
 fn expanduser(p: &str) -> String {
     match p.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", home()),
@@ -180,8 +173,7 @@ fn expanduser(p: &str) -> String {
 fn path_match(pattern: &str, path: &str) -> bool {
     let pattern = expanduser(if pattern.starts_with("//") { &pattern[1..] } else { pattern });
     let pattern = pattern.replace("**", "*");
-    pyrules::fnmatchcase(path, &pattern)
-        || pyrules::fnmatchcase(path, &format!("*/{}", pattern.trim_start_matches(['.', '/'])))
+    util::matches(path, &pattern) || util::matches(path, &format!("*/{}", pattern.trim_start_matches(['.', '/'])))
 }
 
 /// Deny rules from one settings file given with --rules.
@@ -203,8 +195,8 @@ pub fn running_settings() -> BTreeMap<String, Vec<(String, String)>> {
 pub fn settings_of(ps: &str, cwd_of: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, Vec<(String, String)>> {
     static SETTINGS: LazyLock<Regex> = LazyLock::new(|| re(r"\bclaude\b.*--settings[= ](\S+)"));
     let mut out: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for line in pyrules::splitlines(ps) {
-        let line = line.trim_matches(pyrules::isspace);
+    for line in util::lines(ps) {
+        let line = line.trim_matches(char::is_whitespace);
         let (pid, cmd) = line.split_once(' ').unwrap_or((line, ""));
         let Some(m) = SETTINGS.captures(cmd) else { continue };
         let file = &m[1];
@@ -231,5 +223,5 @@ fn proc_cwd(pid: &str) -> Option<String> {
     }
     let lsof = std::process::Command::new("lsof").args(["-a", "-p", pid, "-d", "cwd", "-Fn"]).output().ok()?;
     let text = String::from_utf8_lossy(&lsof.stdout).into_owned();
-    pyrules::splitlines(&text).into_iter().find_map(|l| l.strip_prefix('n').map(String::from))
+    util::lines(&text).into_iter().find_map(|l| l.strip_prefix('n').map(String::from))
 }

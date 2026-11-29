@@ -1,12 +1,10 @@
-//! Port of `assieme/detect.py`, owned by session A (see OWNERS.md).
-//!
 //! F5 context meter additions, F6 heavy-job guard, F7 retry loops and F10 paid compute: reading commands, and the
 //! checks. No command, output or message text is kept: only program names, counts, times and a failure's fingerprint.
 //! Every finding says what is wrong, why it matters and the one thing that fixes it.
 use crate::adapters::{basename, secs};
 use crate::model::{HUMAN, Job};
 use crate::prelude::*;
-use crate::pyrules;
+use crate::util;
 use regex::Regex;
 use serde_json::json;
 use std::collections::HashSet;
@@ -104,10 +102,10 @@ static CODEX_FAILED: LazyLock<Regex> =
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| re(r"^\w+="));
 static REDIRECT: LazyLock<Regex> = LazyLock::new(|| re(r"^\d*>"));
 
-// --- shlex ------------------------------------------------------------------------------------------------------------
+// --- shell words ------------------------------------------------------------------------------------------------------
 
-/// Python's `shlex.shlex(posix=True)` with `whitespace_split=True`, ported from CPython's `read_token`: the brain
-/// reads commands exactly as the Python did (comments mid-word, an escape only of `"` and `\` inside double quotes).
+/// Shell words as POSIX quoting reads them, split at whitespace: a `#` starts a comment even mid-word, and inside
+/// double quotes a backslash escapes only `"` and `\`.
 pub(crate) struct Shlex<'a> {
     pub whitespace: &'a str,
     pub commenters: &'a str,
@@ -115,7 +113,7 @@ pub(crate) struct Shlex<'a> {
 }
 
 impl Shlex<'_> {
-    /// The tokens, or None where Python raises ("No closing quotation", "No escaped character").
+    /// The words, or None for an open quote or a backslash at the end.
     pub fn tokens(&self, text: &str) -> Option<Vec<String>> {
         let (out, bad) = self.read(text);
         (!bad).then_some(out)
@@ -252,7 +250,7 @@ impl Shlex<'_> {
     }
 }
 
-/// `shlex.split(s)`.
+/// The shell words of a command line, with `#` comments; None for an open quote.
 pub(crate) fn shlex_split(s: &str) -> Option<Vec<String>> {
     Shlex { whitespace: " \t\r\n", commenters: "", punctuation: "" }.tokens(s)
 }
@@ -268,7 +266,7 @@ pub fn commands_of(raw: Option<&str>) -> Vec<String> {
     script_commands(raw).into_iter().map(|body| unescape(&body)).collect()
 }
 
-/// Bodies of `cmd: "..."` (or `'...'`, or backquotes) in a script, as the Python's `SCRIPT_CMD` finds them.
+/// Bodies of `cmd: "..."` (or `'...'`, or backquotes) in a script.
 fn script_commands(raw: &str) -> Vec<String> {
     let c: Vec<char> = raw.chars().collect();
     let word = |i: usize| c.get(i).is_some_and(|&ch| ch.is_alphanumeric() || ch == '_');
@@ -280,14 +278,14 @@ fn script_commands(raw: &str) -> Vec<String> {
             continue;
         }
         let mut j = at + 3;
-        while j < c.len() && pyrules::isspace(c[j]) {
+        while j < c.len() && c[j].is_whitespace() {
             j += 1;
         }
         if c.get(j) != Some(&':') {
             continue;
         }
         j += 1;
-        while j < c.len() && pyrules::isspace(c[j]) {
+        while j < c.len() && c[j].is_whitespace() {
             j += 1;
         }
         let Some(&q) = c.get(j).filter(|q| matches!(q, '"' | '\'' | '`')) else { continue };
@@ -327,7 +325,7 @@ fn unescape(body: &str) -> String {
     out
 }
 
-/// The Python's `HEREDOC.sub(r'\2', ...)`: a heredoc's body is dropped, the rest of its first line kept.
+/// A heredoc's body is dropped, the rest of its first line kept.
 fn drop_heredocs(text: &str) -> String {
     let c: Vec<char> = text.chars().collect();
     let word = |ch: char| ch.is_alphanumeric() || ch == '_';
@@ -356,7 +354,7 @@ fn heredoc_at(c: &[char], i: usize, word: impl Fn(char) -> bool) -> Option<((usi
     if c.get(j) == Some(&'-') {
         j += 1;
     }
-    while j < c.len() && pyrules::isspace(c[j]) {
+    while j < c.len() && c[j].is_whitespace() {
         j += 1;
     }
     if matches!(c.get(j), Some('\'' | '"')) {
@@ -385,14 +383,14 @@ fn heredoc_at(c: &[char], i: usize, word: impl Fn(char) -> bool) -> Option<((usi
         while p <= c.len() {
             if p == k + 1 || c[p - 1] == '\n' {
                 let mut q = p;
-                while q < c.len() && pyrules::isspace(c[q]) {
+                while q < c.len() && c[q].is_whitespace() {
                     q += 1;
                 }
                 if c[q..].starts_with(name) {
                     let after = q + name.len();
                     let mut r = after;
                     let mut last_newline = None;
-                    while r < c.len() && pyrules::isspace(c[r]) {
+                    while r < c.len() && c[r].is_whitespace() {
                         if c[r] == '\n' {
                             last_newline = Some(r);
                         }
@@ -519,7 +517,7 @@ pub fn project_heavy(cwd: Option<&str>) -> Vec<String> {
     let text = String::from_utf8_lossy(&bytes);
     crate::adapters::text_lines(&text)
         .into_iter()
-        .map(|l| l.trim_matches(pyrules::isspace))
+        .map(|l| l.trim_matches(char::is_whitespace))
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(String::from)
         .collect()
@@ -557,9 +555,9 @@ pub fn failure_sig(text: &str) -> Option<String> {
     use sha1::{Digest, Sha1};
     static PATH: LazyLock<Regex> = LazyLock::new(|| re(r"[\w.~-]*/[^\s:]*"));
     static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"\d+"));
-    let lines: Vec<&str> = pyrules::splitlines(text)
+    let lines: Vec<&str> = util::lines(text)
         .into_iter()
-        .map(|x| x.trim_matches(pyrules::isspace))
+        .map(|x| x.trim_matches(char::is_whitespace))
         .filter(|x| !x.is_empty() && !LOG_NOISE.is_match(x))
         .collect();
     let tail = lines[lines.len().saturating_sub(2)..].join(" ").to_lowercase();
@@ -629,15 +627,9 @@ fn at(t: Timestamp) -> String {
     t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()
 }
 
-/// Python's `round()` to a whole number: halves go to the even neighbour.
-fn round_even(x: f64) -> i64 {
-    let r = x.round();
-    if (x - x.trunc()).abs() == 0.5 && r % 2.0 != 0.0 { (r - x.signum()) as i64 } else { r as i64 }
-}
-
-/// Python's `f'{x:.0%}'`.
+/// A share as a whole percent: 0.125 -> "13%".
 fn percent(x: f64) -> String {
-    format!("{:.0}%", x * 100.0)
+    format!("{}%", (x * 100.0).round())
 }
 
 /// (time, context) calls -> runs between compactions, each as (growth per active hour, active hours).
@@ -659,7 +651,7 @@ fn runs(samples: &[(Timestamp, i64)]) -> Vec<(i64, f64)> {
     spans
         .into_iter()
         .filter(|r| r.2 >= GROWTH_MIN_HOURS * 3600.0)
-        .map(|(a, b, sec)| (round_even((b.1 - a.1) as f64 / (sec / 3600.0)), sec / 3600.0))
+        .map(|(a, b, sec)| (((b.1 - a.1) as f64 / (sec / 3600.0)).round() as i64, sec / 3600.0))
         .collect()
 }
 
@@ -762,7 +754,7 @@ pub fn gate_hours(sessions: &[Session]) -> BTreeMap<String, f64> {
 }
 
 /// Sessions -> `{findings, agents: new columns per agent, detectors: each one's count and why it is quiet}`.
-/// Machine samples came from `machine.read`, which is not ported: `machine` only shows in the detector line.
+/// Machine samples are not read here: `machine` only shows in the detector line.
 pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], machine: &[Value]) -> Value {
     let mut findings: Vec<Value> = vec![];
     let mut per: Vec<(&str, Vec<&Session>)> = vec![];
@@ -1065,7 +1057,7 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
 /// F10: boxes using far less than what is paid for, or slower than the local run.
 pub fn box_findings(rows: &[Value]) -> Vec<Value> {
     let mean = |v: Vec<f64>| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
-    let num = |r: &Value, k: &str| r.get(k).and_then(pyrules::float);
+    let num = |r: &Value, k: &str| r.get(k).and_then(Value::as_f64);
     let local = mean(rows.iter().filter(|r| r["box"] == "local").filter_map(|r| num(r, "rate")).collect());
     let boxes: BTreeSet<&str> = rows.iter().filter_map(|r| r["box"].as_str()).filter(|b| *b != "local").collect();
     let mut out = vec![];

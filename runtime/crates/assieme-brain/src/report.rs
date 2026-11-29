@@ -1,7 +1,5 @@
-//! Port of `assieme/report.py`, owned by session A (see OWNERS.md).
-//!
 //! Sessions -> per-agent totals, the wake graph, refusals and flags; rendered as Markdown or JSON.
-// Rendering (`to_md`, `to_json`) belongs to `assieme report`, which is not ported.
+// Rendering (`to_md`, `to_json`) belongs to `assieme report`, which is not here.
 #![allow(clippy::todo, unused_variables)]
 use crate::model::HUMAN;
 use crate::prelude::*;

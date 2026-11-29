@@ -1,10 +1,10 @@
-//! `tools::find_in` against Python's answers in `tests/data/tools.json` (`record/tools_cases.py`): the skills, plugins
+//! `tools::find_in` on the recorded answers in `tests/data/tools.json`: the skills, plugins
 //! and servers each agent kind has installed, read from a home folder and project rebuilt in a scratch folder.
 #![cfg(unix)]
 use serde_json::Value;
 
 #[test]
-fn what_is_installed_reads_as_python_reads_it() {
+fn what_is_installed_reads_as_recorded() {
     let data: Value = serde_json::from_str(include_str!("data/tools.json")).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();

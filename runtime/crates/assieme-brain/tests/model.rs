@@ -1,4 +1,4 @@
-//! `src/model.rs` against Python's answers in `tests/data/model.json` (`record/model_cases.py`).
+//! `src/model.rs` on the recorded answers in `tests/data/model.json`.
 #![cfg(unix)]
 use assieme_brain::model::{Session, parse_ts};
 use serde_json::{Value, json};
@@ -13,14 +13,14 @@ fn ns(t: Option<jiff::Timestamp>) -> Value {
 }
 
 #[test]
-fn parse_ts_as_python() {
+fn parse_ts_as_recorded() {
     for c in data()["parse_ts"].as_array().unwrap() {
         assert_eq!(ns(parse_ts(&c["in"])), c["out"], "{}", c["in"]);
     }
 }
 
 #[test]
-fn session_wake_and_call_as_python() {
+fn session_wake_and_call_as_recorded() {
     for c in data()["session"].as_array().unwrap() {
         let mut s = Session { agent: "agent".into(), source: "claude".into(), ..Session::default() };
         for op in c["in"].as_array().unwrap() {

@@ -602,7 +602,7 @@ impl Server {
             json!({"project": p.project, "roles": p.roles, "task": p.task, "why": p.why, "practices": p.practices});
         done(self.call("mcp.draft_save", params).map(|got| {
             let where_ = if got["opened"] == true { "It is open in Assieme" } else { "Open the Assieme app to see it" };
-            let agents: Vec<&str> = p.roles.iter().map(|r| r.get("name").and_then(Value::as_str).unwrap_or("None")).collect();
+            let agents: Vec<&str> = p.roles.iter().map(|r| r.get("name").and_then(Value::as_str).unwrap_or("?")).collect();
             format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), basename(&p.project)).into()
         }))
     }

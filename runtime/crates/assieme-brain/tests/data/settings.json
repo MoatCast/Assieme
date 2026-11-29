@@ -685,7 +685,7 @@
     "quiet": "auto"
    },
    "fixes_notice": false,
-   "fixes_version": 1,
+   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -709,32 +709,8 @@
   "call": [
    "migrate"
   ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "groups": {},
-   "first_run_done": false,
-   "thresholds": {
-    "quiet_minutes": 15,
-    "memory_full": 0.75
-   }
-  }
+  "ok": false,
+  "after": null
  },
  {
   "file": "{\"notify_paused_until\": 5}",
@@ -1051,7 +1027,7 @@
    "fixes.nudge",
    "never"
   ],
-  "error": "no setting 'fixes.nudge' with that value",
+  "error": "no setting \"fixes.nudge\" with that value",
   "after": null
  },
  {
@@ -1061,7 +1037,7 @@
    "fixes.other",
    "ask"
   ],
-  "error": "no setting 'fixes.other' with that value",
+  "error": "no setting \"fixes.other\" with that value",
   "after": null
  },
  {
@@ -1071,7 +1047,7 @@
    "fixes",
    "ask"
   ],
-  "error": "no setting 'fixes' with that value",
+  "error": "no setting \"fixes\" with that value",
   "after": null
  },
  {
@@ -1139,7 +1115,7 @@
    "notify.stalls",
    0
   ],
-  "error": "no setting 'notify.stalls' with that value",
+  "error": "no setting \"notify.stalls\" with that value",
   "after": null
  },
  {
@@ -1149,7 +1125,7 @@
    "notify.other",
    true
   ],
-  "error": "no setting 'notify.other' with that value",
+  "error": "no setting \"notify.other\" with that value",
   "after": null
  },
  {
@@ -1221,7 +1197,7 @@
    "practices.tests",
    "yes"
   ],
-  "error": "no setting 'practices.tests' with that value",
+  "error": "no setting \"practices.tests\" with that value",
   "after": null
  },
  {
@@ -1231,7 +1207,7 @@
    "practices",
    true
   ],
-  "error": "no setting 'practices' with that value",
+  "error": "no setting \"practices\" with that value",
   "after": null
  },
  {
@@ -1299,7 +1275,7 @@
    "show_commands",
    1
   ],
-  "error": "no setting 'show_commands' with that value",
+  "error": "no setting \"show_commands\" with that value",
   "after": null
  },
  {
@@ -1309,7 +1285,7 @@
    "show_commands.x",
    true
   ],
-  "error": "no setting 'show_commands.x' with that value",
+  "error": "no setting \"show_commands.x\" with that value",
   "after": null
  },
  {
@@ -1561,7 +1537,7 @@
    "run_found",
    true
   ],
-  "error": "no setting 'run_found' with that value",
+  "error": "no setting \"run_found\" with that value",
   "after": null
  },
  {
@@ -1745,7 +1721,7 @@
    "notify_paused_until",
    5
   ],
-  "error": "no setting 'notify_paused_until' with that value",
+  "error": "no setting \"notify_paused_until\" with that value",
   "after": null
  },
  {
@@ -1821,7 +1797,7 @@
     "a"
    ]
   ],
-  "error": "no setting 'groups' with that value",
+  "error": "no setting \"groups\" with that value",
   "after": null
  },
  {
@@ -1831,7 +1807,7 @@
    "groups.a",
    "x"
   ],
-  "error": "no setting 'groups.a' with that value",
+  "error": "no setting \"groups.a\" with that value",
   "after": null
  },
  {
@@ -2211,7 +2187,7 @@
    "thresholds.other",
    1
   ],
-  "error": "no setting 'thresholds.other' with that value",
+  "error": "no setting \"thresholds.other\" with that value",
   "after": null
  },
  {
@@ -2221,7 +2197,7 @@
    "thresholds",
    {}
   ],
-  "error": "no setting 'thresholds' with that value",
+  "error": "no setting \"thresholds\" with that value",
   "after": null
  },
  {
@@ -2231,7 +2207,7 @@
    "unknown",
    1
   ],
-  "error": "no setting 'unknown' with that value",
+  "error": "no setting \"unknown\" with that value",
   "after": null
  },
  {
@@ -2251,7 +2227,7 @@
    "fixes.it's\"",
    "ask"
   ],
-  "error": "no setting 'fixes.it\\'s\"' with that value",
+  "error": "no setting \"fixes.it's\\\"\" with that value",
   "after": null
  },
  {
@@ -2261,7 +2237,7 @@
    "",
    true
   ],
-  "error": "no setting '' with that value",
+  "error": "no setting \"\" with that value",
   "after": null
  },
  {
@@ -2271,7 +2247,7 @@
    ".",
    true
   ],
-  "error": "no setting '.' with that value",
+  "error": "no setting \".\" with that value",
   "after": null
  },
  {
@@ -2281,7 +2257,7 @@
    "practices.",
    true
   ],
-  "error": "no setting 'practices.' with that value",
+  "error": "no setting \"practices.\" with that value",
   "after": null
  },
  {
@@ -2291,7 +2267,7 @@
    "fixes_version",
    1
   ],
-  "error": "no setting 'fixes_version' with that value",
+  "error": "no setting \"fixes_version\" with that value",
   "after": null
  },
  {
@@ -2299,9 +2275,7 @@
   "call": [
    "set_value",
    "thresholds.quiet_minutes",
-   {
-    "$py": "nan"
-   }
+   null
   ],
   "error": "Enter a number of minutes from 5 to 120.",
   "after": null
@@ -2465,7 +2439,7 @@
    "fixes.nudge",
    "never"
   ],
-  "error": "no setting 'fixes.nudge' with that value",
+  "error": "no setting \"fixes.nudge\" with that value",
   "after": null
  },
  {
@@ -2475,7 +2449,7 @@
    "fixes.other",
    "ask"
   ],
-  "error": "no setting 'fixes.other' with that value",
+  "error": "no setting \"fixes.other\" with that value",
   "after": null
  },
  {
@@ -2485,7 +2459,7 @@
    "fixes",
    "ask"
   ],
-  "error": "no setting 'fixes' with that value",
+  "error": "no setting \"fixes\" with that value",
   "after": null
  },
  {
@@ -2571,7 +2545,7 @@
    "notify.stalls",
    0
   ],
-  "error": "no setting 'notify.stalls' with that value",
+  "error": "no setting \"notify.stalls\" with that value",
   "after": null
  },
  {
@@ -2581,7 +2555,7 @@
    "notify.other",
    true
   ],
-  "error": "no setting 'notify.other' with that value",
+  "error": "no setting \"notify.other\" with that value",
   "after": null
  },
  {
@@ -2667,7 +2641,7 @@
    "practices.tests",
    "yes"
   ],
-  "error": "no setting 'practices.tests' with that value",
+  "error": "no setting \"practices.tests\" with that value",
   "after": null
  },
  {
@@ -2677,7 +2651,7 @@
    "practices",
    true
   ],
-  "error": "no setting 'practices' with that value",
+  "error": "no setting \"practices\" with that value",
   "after": null
  },
  {
@@ -2763,7 +2737,7 @@
    "show_commands",
    1
   ],
-  "error": "no setting 'show_commands' with that value",
+  "error": "no setting \"show_commands\" with that value",
   "after": null
  },
  {
@@ -2773,7 +2747,7 @@
    "show_commands.x",
    true
   ],
-  "error": "no setting 'show_commands.x' with that value",
+  "error": "no setting \"show_commands.x\" with that value",
   "after": null
  },
  {
@@ -3090,7 +3064,7 @@
    "run_found",
    true
   ],
-  "error": "no setting 'run_found' with that value",
+  "error": "no setting \"run_found\" with that value",
   "after": null
  },
  {
@@ -3328,7 +3302,7 @@
    "notify_paused_until",
    5
   ],
-  "error": "no setting 'notify_paused_until' with that value",
+  "error": "no setting \"notify_paused_until\" with that value",
   "after": null
  },
  {
@@ -3416,7 +3390,7 @@
     "a"
    ]
   ],
-  "error": "no setting 'groups' with that value",
+  "error": "no setting \"groups\" with that value",
   "after": null
  },
  {
@@ -3426,7 +3400,7 @@
    "groups.a",
    "x"
   ],
-  "error": "no setting 'groups.a' with that value",
+  "error": "no setting \"groups.a\" with that value",
   "after": null
  },
  {
@@ -3896,7 +3870,7 @@
    "thresholds.other",
    1
   ],
-  "error": "no setting 'thresholds.other' with that value",
+  "error": "no setting \"thresholds.other\" with that value",
   "after": null
  },
  {
@@ -3906,7 +3880,7 @@
    "thresholds",
    {}
   ],
-  "error": "no setting 'thresholds' with that value",
+  "error": "no setting \"thresholds\" with that value",
   "after": null
  },
  {
@@ -3916,7 +3890,7 @@
    "unknown",
    1
   ],
-  "error": "no setting 'unknown' with that value",
+  "error": "no setting \"unknown\" with that value",
   "after": null
  },
  {
@@ -3936,7 +3910,7 @@
    "fixes.it's\"",
    "ask"
   ],
-  "error": "no setting 'fixes.it\\'s\"' with that value",
+  "error": "no setting \"fixes.it's\\\"\" with that value",
   "after": null
  },
  {
@@ -3946,7 +3920,7 @@
    "",
    true
   ],
-  "error": "no setting '' with that value",
+  "error": "no setting \"\" with that value",
   "after": null
  },
  {
@@ -3956,7 +3930,7 @@
    ".",
    true
   ],
-  "error": "no setting '.' with that value",
+  "error": "no setting \".\" with that value",
   "after": null
  },
  {
@@ -3966,7 +3940,7 @@
    "practices.",
    true
   ],
-  "error": "no setting 'practices.' with that value",
+  "error": "no setting \"practices.\" with that value",
   "after": null
  },
  {
@@ -3976,7 +3950,7 @@
    "fixes_version",
    1
   ],
-  "error": "no setting 'fixes_version' with that value",
+  "error": "no setting \"fixes_version\" with that value",
   "after": null
  },
  {
@@ -3984,9 +3958,7 @@
   "call": [
    "set_value",
    "thresholds.quiet_minutes",
-   {
-    "$py": "nan"
-   }
+   null
   ],
   "error": "Enter a number of minutes from 5 to 120.",
   "after": null
@@ -4114,7 +4086,7 @@
    "fixes.nudge",
    "never"
   ],
-  "error": "no setting 'fixes.nudge' with that value",
+  "error": "no setting \"fixes.nudge\" with that value",
   "after": null
  },
  {
@@ -4124,7 +4096,7 @@
    "fixes.other",
    "ask"
   ],
-  "error": "no setting 'fixes.other' with that value",
+  "error": "no setting \"fixes.other\" with that value",
   "after": null
  },
  {
@@ -4134,7 +4106,7 @@
    "fixes",
    "ask"
   ],
-  "error": "no setting 'fixes' with that value",
+  "error": "no setting \"fixes\" with that value",
   "after": null
  },
  {
@@ -4202,7 +4174,7 @@
    "notify.stalls",
    0
   ],
-  "error": "no setting 'notify.stalls' with that value",
+  "error": "no setting \"notify.stalls\" with that value",
   "after": null
  },
  {
@@ -4212,7 +4184,7 @@
    "notify.other",
    true
   ],
-  "error": "no setting 'notify.other' with that value",
+  "error": "no setting \"notify.other\" with that value",
   "after": null
  },
  {
@@ -4284,7 +4256,7 @@
    "practices.tests",
    "yes"
   ],
-  "error": "no setting 'practices.tests' with that value",
+  "error": "no setting \"practices.tests\" with that value",
   "after": null
  },
  {
@@ -4294,7 +4266,7 @@
    "practices",
    true
   ],
-  "error": "no setting 'practices' with that value",
+  "error": "no setting \"practices\" with that value",
   "after": null
  },
  {
@@ -4362,7 +4334,7 @@
    "show_commands",
    1
   ],
-  "error": "no setting 'show_commands' with that value",
+  "error": "no setting \"show_commands\" with that value",
   "after": null
  },
  {
@@ -4372,7 +4344,7 @@
    "show_commands.x",
    true
   ],
-  "error": "no setting 'show_commands.x' with that value",
+  "error": "no setting \"show_commands.x\" with that value",
   "after": null
  },
  {
@@ -4624,7 +4596,7 @@
    "run_found",
    true
   ],
-  "error": "no setting 'run_found' with that value",
+  "error": "no setting \"run_found\" with that value",
   "after": null
  },
  {
@@ -4808,7 +4780,7 @@
    "notify_paused_until",
    5
   ],
-  "error": "no setting 'notify_paused_until' with that value",
+  "error": "no setting \"notify_paused_until\" with that value",
   "after": null
  },
  {
@@ -4884,7 +4856,7 @@
     "a"
    ]
   ],
-  "error": "no setting 'groups' with that value",
+  "error": "no setting \"groups\" with that value",
   "after": null
  },
  {
@@ -4894,7 +4866,7 @@
    "groups.a",
    "x"
   ],
-  "error": "no setting 'groups.a' with that value",
+  "error": "no setting \"groups.a\" with that value",
   "after": null
  },
  {
@@ -5274,7 +5246,7 @@
    "thresholds.other",
    1
   ],
-  "error": "no setting 'thresholds.other' with that value",
+  "error": "no setting \"thresholds.other\" with that value",
   "after": null
  },
  {
@@ -5284,7 +5256,7 @@
    "thresholds",
    {}
   ],
-  "error": "no setting 'thresholds' with that value",
+  "error": "no setting \"thresholds\" with that value",
   "after": null
  },
  {
@@ -5294,7 +5266,7 @@
    "unknown",
    1
   ],
-  "error": "no setting 'unknown' with that value",
+  "error": "no setting \"unknown\" with that value",
   "after": null
  },
  {
@@ -5314,7 +5286,7 @@
    "fixes.it's\"",
    "ask"
   ],
-  "error": "no setting 'fixes.it\\'s\"' with that value",
+  "error": "no setting \"fixes.it's\\\"\" with that value",
   "after": null
  },
  {
@@ -5324,7 +5296,7 @@
    "",
    true
   ],
-  "error": "no setting '' with that value",
+  "error": "no setting \"\" with that value",
   "after": null
  },
  {
@@ -5334,7 +5306,7 @@
    ".",
    true
   ],
-  "error": "no setting '.' with that value",
+  "error": "no setting \".\" with that value",
   "after": null
  },
  {
@@ -5344,7 +5316,7 @@
    "practices.",
    true
   ],
-  "error": "no setting 'practices.' with that value",
+  "error": "no setting \"practices.\" with that value",
   "after": null
  },
  {
@@ -5354,7 +5326,7 @@
    "fixes_version",
    1
   ],
-  "error": "no setting 'fixes_version' with that value",
+  "error": "no setting \"fixes_version\" with that value",
   "after": null
  },
  {
@@ -5362,9 +5334,7 @@
   "call": [
    "set_value",
    "thresholds.quiet_minutes",
-   {
-    "$py": "nan"
-   }
+   null
   ],
   "error": "Enter a number of minutes from 5 to 120.",
   "after": null

@@ -1,5 +1,3 @@
-//! Port of `assieme/bridge.py`, owned by session E (see OWNERS.md).
-//!
 //! The team tools' way in for agents in containers. A container on a Mac can't open the brain's Unix socket, so the
 //! brain also listens on 127.0.0.1 for the eight calls an agent's tools make. Each container agent gets its own ticket,
 //! which stands for its terminal: the call is made as that agent, whatever address it sends.
@@ -75,7 +73,7 @@ pub fn revoke(addresses: &[String]) {
 }
 
 fn handle(line: &[u8], methods: &Methods) -> Value {
-    let Ok(Value::Object(request)) = crate::pyrules::json_loads_bytes(line) else {
+    let Ok(Value::Object(request)) = crate::util::parse_json_bytes(line) else {
         return json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}});
     };
     let address = request.get("ticket").and_then(Value::as_str).and_then(|t| load().remove(t));

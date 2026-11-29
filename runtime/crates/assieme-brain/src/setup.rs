@@ -1,5 +1,3 @@
-//! Port of `assieme/setup.py`, owned by session F (see OWNERS.md).
-//!
 //! First-run setup: Apple's developer tools, where the agents are installed, and whether they are signed in.
 // `agent_path` is the foundation's and is still declared with `todo!()`; its owner removes this allow.
 #![allow(clippy::todo, unused_variables)]
@@ -59,13 +57,13 @@ pub const LOGIN_PATH_TTL: std::time::Duration = std::time::Duration::from_secs(6
 
 /// `agent_path` with the login shell's PATH from `login` (read only when this process's PATH has no such program).
 pub fn agent_path_with(name: &str, login: &dyn Fn() -> String) -> Option<PathBuf> {
-    if let Some(found) = crate::pyrules::which(name) {
+    if let Some(found) = crate::util::which(name) {
         return Some(found);
     }
     let local = format!("{}/.local/bin", crate::rules::home());
     for d in login().split(':').chain([local.as_str()]) {
         let p = Path::new(d).join(name);
-        if !d.is_empty() && p.is_file() && crate::pyrules::executable(&p) {
+        if !d.is_empty() && p.is_file() && crate::util::executable(&p) {
             return Some(p);
         }
     }
@@ -100,8 +98,8 @@ fn login_path() -> String {
     }
     let Ok(out) = child.wait_with_output() else { return String::new() };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let last = crate::pyrules::splitlines(&text).into_iter().rev().find_map(|l| l.split_once(PATH_MARK));
-    last.map_or(String::new(), |(_, path)| path.trim_matches(crate::pyrules::isspace).to_string())
+    let last = crate::util::lines(&text).into_iter().rev().find_map(|l| l.split_once(PATH_MARK));
+    last.map_or(String::new(), |(_, path)| path.trim_matches(char::is_whitespace).to_string())
 }
 
 // --- whether the agents are signed in --------------------------------------------------------------------------------
@@ -474,7 +472,7 @@ fn write(project: &str, lock: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> R
     match git(project, args, SAVE_TIMEOUT, stdin) {
         Ok(_) => Ok(()),
         Err(SetupError::TooLarge(_)) => {
-            // the only way `git` raises it is the timeout
+            // only the timeout gives `git` this error
             if !had {
                 let _ = std::fs::remove_file(lock);
             }
@@ -532,7 +530,7 @@ fn folder_create(path: &str) -> Result<Value, SetupError> {
         return Err(SetupError::failed("That folder already exists."));
     }
     std::fs::create_dir_all(&path).map_err(|e| {
-        // Python's `strerror`: the words without "(os error N)"
+        // The words without "(os error N)"
         let text = e.to_string();
         SetupError::failed(text.split(" (os error").next().unwrap_or(&text))
     })?;

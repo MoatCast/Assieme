@@ -1,5 +1,3 @@
-//! Port of `assieme/improve.py`, owned by session F (see OWNERS.md).
-//!
 //! Improve this team: a team started outside Assieme, compared with the recommended setup.
 //!
 //! Nothing new is detected here. Findings come from what already runs: the found agents' folders, step 21's reading of
@@ -66,7 +64,7 @@ fn note_text(groups: &[&Group]) -> String {
 fn delivered(team_name: &str, entries: &[Value], undone: &BTreeSet<String>) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
     for e in entries {
-        let ok = e.get("ok").is_none_or(crate::pyrules::truthy);
+        let ok = e.get("ok").is_none_or(crate::util::is_set);
         if e["action"] != "improve"
             || e["team"] != team_name
             || !ok

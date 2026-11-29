@@ -1,27 +1,17 @@
-//! quiet's state files (the foundation's part) against Python's answers in `tests/data/quiet.json`
-//! (`record/quiet_cases.py`), and the lock. One test: it sets the process environment.
+//! quiet's state files on the recorded answers in `tests/data/quiet.json`, and the lock. One test: it sets the process environment.
 #![cfg(unix)]
-use assieme_brain::{pyrules, quiet};
+use assieme_brain::quiet;
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn canonical(v: &Value) -> Value {
-    match v {
-        Value::String(s) if s.starts_with(pyrules::MARK) => json!({"$py": &s[pyrules::MARK.len_utf8()..]}),
-        Value::Array(a) => Value::Array(a.iter().map(canonical).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), canonical(v))).collect()),
-        other => other.clone(),
-    }
-}
-
 #[test]
-fn state_files_as_python() {
+fn state_files_as_recorded() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let data: Value =
         serde_json::from_str(&std::fs::read_to_string(crate_dir.join("tests/data/quiet.json")).unwrap()).unwrap();
     for c in data["read_json"].as_array().unwrap() {
         let got = quiet::read_json(&crate_dir.join(c["in"].as_str().unwrap()), json!("DEFAULT"));
-        assert_eq!(canonical(&got), c["out"], "{}", c["in"]);
+        assert_eq!(got, c["out"], "{}", c["in"]);
     }
     for c in data["state_dir"].as_array().unwrap() {
         unsafe {
@@ -42,7 +32,7 @@ fn state_files_as_python() {
     assert_eq!(quiet::read_json(&file, json!(null)), json!([1, 2]));
     assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
 
-    // locked() makes the state folder and holds held.lock against any other holder, Python's flock included.
+    // locked() makes the state folder and holds held.lock against any other holder.
     unsafe { std::env::set_var("XDG_STATE_HOME", root.join("state")) };
     let lock = quiet::locked().unwrap();
     let other = std::fs::File::open(root.join("state/assieme/held.lock")).unwrap();

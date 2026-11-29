@@ -1,5 +1,3 @@
-//! Port of `assieme/agenttools.py`, owned by session D (see OWNERS.md).
-//!
 //! Step 32: the brain methods for one agent's skills, plugins and MCP servers.
 use crate::live::Record;
 use crate::prelude::*;

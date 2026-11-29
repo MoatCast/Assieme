@@ -1,11 +1,9 @@
-//! Port of `assieme/activity.py`, owned by session B (see OWNERS.md).
-//!
 //! Activity: the action log as rows in plain words, and Undo.
 //!
 //! Undo exists only where it really undoes something. A message already delivered, or memory already freed, has none.
 //! The brain checks the time limit, never the app.
 use crate::prelude::*;
-use crate::pyrules::truthy;
+use crate::util::is_set;
 use crate::{launch, live, newteam, permissions, preset, quiet, settings, status, team};
 use serde_json::json;
 
@@ -55,7 +53,7 @@ fn text<'a>(e: &'a Value, k: &str) -> &'a str {
 }
 
 fn ok(e: &Value) -> bool {
-    e.get("ok").is_none_or(truthy)
+    e.get("ok").is_none_or(is_set)
 }
 
 fn title(e: &Value) -> String {
@@ -63,7 +61,7 @@ fn title(e: &Value) -> String {
         return t.into();
     }
     let action = text(e, "action");
-    let agent = e["agent"].as_str().unwrap_or("None");
+    let agent = e["agent"].as_str().unwrap_or("?");
     match action {
         "fix_mode" => {
             let fix = text(e, "fix");
@@ -77,7 +75,7 @@ fn title(e: &Value) -> String {
                 }
             )
         }
-        "practice" => format!("Turned {agent} {}", if truthy(&e["new"]) { "on" } else { "off" }),
+        "practice" => format!("Turned {agent} {}", if is_set(&e["new"]) { "on" } else { "off" }),
         "undo" => format!("Undid: {}", e["undid"].as_str().filter(|u| !u.is_empty()).unwrap_or("an action")),
         _ => TITLES.iter().find(|t| t.0 == action).map_or(format!("{action} {agent}"), |t| t.1.replace("{}", agent)),
     }
@@ -95,7 +93,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
 }
 
 fn confirm(e: &Value) -> Option<String> {
-    let agent = e["agent"].as_str().unwrap_or("None");
+    let agent = e["agent"].as_str().unwrap_or("?");
     match text(e, "action") {
         "add_agent" => Some(format!("This ends {agent} and anything it's doing right now. Its branch and files stay.")),
         "bringover" => Some("Stop this team's agents and forget the team? Branches and folders stay.".into()),
@@ -121,7 +119,7 @@ fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&
         "quiet" => e["pair"]
             .as_array()
             .is_some_and(|p| p.len() > 1 && quiet::is_quiet(p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""))),
-        "merge" => truthy(&e["restore"]), // after a brain restart the record is only in the log
+        "merge" => is_set(&e["restore"]), // after a brain restart the record is only in the log
         _ => true,
     };
     (!applies).then_some("This has already stopped.")
@@ -240,8 +238,8 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
             }
         }
         "fix_mode" => drop(settings::set_value(&format!("fixes.{}", s("fix")), &e["old"], None)?),
-        "run_found" => drop(settings::set_value(&format!("run_found.{}", s("team")), &json!(truthy(&e["old"])), None)?),
-        "practice" => apply_practice(s("group"), truthy(&e["old"]), rt)?,
+        "run_found" => drop(settings::set_value(&format!("run_found.{}", s("team")), &json!(is_set(&e["old"])), None)?),
+        "practice" => apply_practice(s("group"), is_set(&e["old"]), rt)?,
         "improve" => crate::improve::undo(e, rt)?,
         "add_agent" => {
             let info = rt.get(s("address"))?;
@@ -302,7 +300,7 @@ fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
         note += " You no longer need to follow it.";
     }
     let Ok(rows) = rt.list(&BTreeMap::new(), false) else { return Ok(()) }; // no core running means no agents to tell
-    for r in rows.iter().filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && truthy(&r["cwd"])) {
+    for r in rows.iter().filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && is_set(&r["cwd"])) {
         quiet::hold_note(
             text(r, "address"),
             text(r, "cwd"),
@@ -326,7 +324,7 @@ pub fn change_practice(
     now: Option<Timestamp>,
 ) -> Result<Value, BrainError> {
     let bigger = preset::practices(None)["bigger"].as_array().into_iter().flatten().any(|b| b["id"] == key);
-    let old = settings::load(None)["practices"].get(key).map_or(!bigger, truthy);
+    let old = settings::load(None)["practices"].get(key).map_or(!bigger, is_set);
     apply_practice(key, on, rt)?;
     let extra = Map::from_iter([("group".into(), json!(key)), ("old".into(), json!(old)), ("new".into(), json!(on))]);
     let title = practice_item(key).0;

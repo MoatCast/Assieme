@@ -1,4 +1,4 @@
-//! `src/rules.rs` against Python's answers in `tests/data/rules.json` (`record/rules_cases.py`). HOME is the fixture
+//! `src/rules.rs` on the recorded answers in `tests/data/rules.json`. HOME is the fixture
 //! home in every test of this file.
 #![cfg(unix)]
 use assieme_brain::rules;
@@ -24,7 +24,7 @@ fn pairs(v: &Value) -> Vec<(String, String)> {
 }
 
 #[test]
-fn load_as_python() {
+fn load_as_recorded() {
     let home = format!("{FILES}/home");
     for c in data()["load"].as_array().unwrap() {
         let cwd = c["in"][0].as_str().map(|d| if d.is_empty() { String::new() } else { format!("{home}/{d}") });
@@ -34,7 +34,7 @@ fn load_as_python() {
 }
 
 #[test]
-fn explain_and_refused_as_python() {
+fn explain_and_refused_as_recorded() {
     for c in data()["explain"].as_array().unwrap() {
         let i = &c["in"];
         let path = i[4].as_str().map(|p| p.replace("<files>", FILES));
@@ -51,7 +51,7 @@ fn explain_and_refused_as_python() {
 }
 
 #[test]
-fn running_settings_as_python() {
+fn running_settings_as_recorded() {
     let d = data()["running_settings"].clone();
     let dir = format!("{FILES}/home");
     std::fs::write(format!("{dir}/proj1/team.json"), r#"{"permissions": {"deny": ["Bash(sudo:*)"]}}"#).unwrap();

@@ -336,7 +336,7 @@
 [
 "model",
 "test-runner",
-"model 'nonsense-model' isn't on this Mac's list"
+"model \"nonsense-model\" isn't on this Mac's list"
 ],
 [
 "standard-brief",
@@ -374,7 +374,7 @@
 [
 "model",
 "builder",
-"model 'nonsense-model' isn't on this Mac's list"
+"model \"nonsense-model\" isn't on this Mac's list"
 ],
 [
 "standard-brief",
@@ -412,7 +412,7 @@
 [
 "model",
 "coordinator",
-"model 'bad model!'"
+"model \"bad model!\""
 ],
 [
 "standard-brief",
@@ -450,7 +450,7 @@
 [
 "model",
 "builder",
-"model 'bad model!'"
+"model \"bad model!\""
 ],
 [
 "standard-brief",
@@ -554,7 +554,7 @@
 [
 "model",
 "planner",
-"effort 'ludicrous'"
+"effort \"ludicrous\""
 ],
 [
 "standard-brief",
@@ -592,7 +592,7 @@
 [
 "model",
 "builder",
-"effort 'ludicrous'"
+"effort \"ludicrous\""
 ],
 [
 "standard-brief",
@@ -3064,7 +3064,7 @@ null,
 [
 "model",
 "lead",
-"model 'gpt-4' isn't on this Mac's list"
+"model \"gpt-4\" isn't on this Mac's list"
 ],
 [
 "standard-brief",
@@ -3102,7 +3102,7 @@ null,
 [
 "model",
 "builder",
-"model 'gpt-4' isn't on this Mac's list"
+"model \"gpt-4\" isn't on this Mac's list"
 ],
 [
 "standard-brief",
@@ -3328,7 +3328,7 @@ null,
 [
 "model",
 "coordinator",
-"model 'nope' isn't on this Mac's list"
+"model \"nope\" isn't on this Mac's list"
 ],
 [
 "standard-brief",
@@ -3366,7 +3366,7 @@ null,
 [
 "model",
 "builder",
-"model 'nope' isn't on this Mac's list"
+"model \"nope\" isn't on this Mac's list"
 ],
 [
 "standard-brief",

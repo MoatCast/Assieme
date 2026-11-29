@@ -1,5 +1,3 @@
-//! Port of `assieme/budget.py`, owned by session C (see OWNERS.md).
-//!
 //! Daily token limits for a team and for single agents. At a limit: pause and ask (the default), or only tell.
 //!
 //! A pause never ends an agent. It presses the agent's own stop key if it is working, and messages sent to it through
@@ -96,7 +94,7 @@ pub fn words(n: i64) -> String {
     if f >= 1e6 {
         format!("{:.1}", f / 1e6).trim_end_matches(".0").to_string() + "M"
     } else if f >= 1e3 {
-        format!("{}K", (f / 1e3).round_ties_even()) // Python's round(): halves go to even
+        format!("{}K", (f / 1e3).round())
     } else {
         n.to_string()
     }
@@ -171,7 +169,7 @@ pub fn check(
     log: Option<&Path>,
 ) -> Vec<Value> {
     let bud = &built["budget"];
-    if !crate::pyrules::truthy(bud) || built["spend_ready"] == false {
+    if !crate::util::is_set(bud) || built["spend_ready"] == false {
         return vec![];
     }
     let used: BTreeMap<String, i64> = bud["agents"]
@@ -271,8 +269,7 @@ pub fn check(
                 continue; // a real question from its CLI is the person's to answer first
             }
             // an agent that seems stuck is often still mid-turn
-            if (crate::pyrules::truthy(&p["busy"]) || p["state"] == "working") && rt.interrupt(&x.address, 3.0).is_err()
-            {
+            if (crate::util::is_set(&p["busy"]) || p["state"] == "working") && rt.interrupt(&x.address, 3.0).is_err() {
                 continue; // tried again at the next tick
             }
             x.stopped = true;

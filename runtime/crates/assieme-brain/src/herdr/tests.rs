@@ -5,7 +5,7 @@ fn fixtures() -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The answers `record/herdr_fixtures.py` gave New team's side with: a fixed list of models, jobs and refusals.
+/// New team's side, fixed for the recorded answers: a list of models, jobs and refusals.
 fn env() -> Env {
     let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
     Env {
@@ -25,7 +25,7 @@ fn env() -> Env {
             if ["low", "medium", "high", "xhigh"].contains(&e) { None } else { Some("bad effort".into()) }
         }),
         checkout: Box::new(|cwd| match cwd.split_once("/wt/") {
-            Some((main, _)) => (main.to_string(), Some(format!("branch-{}", py_basename(cwd)))),
+            Some((main, _)) => (main.to_string(), Some(format!("branch-{}", base_name(cwd)))),
             None => (cwd.to_string(), None),
         }),
     }
@@ -39,9 +39,9 @@ fn vars_of(v: &Value) -> Vars {
     v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().map(String::from))).collect()
 }
 
-/// Python's answers for each command line, shell word, script and saved workspace.
+/// The recorded answers for each command line, shell word, script and saved workspace.
 #[test]
-fn matches_the_recorded_python_answers() {
+fn matches_the_recorded_answers() {
     let (data, env) = (fixtures(), env());
     for c in data["agent_roles"].as_array().unwrap() {
         let names: Vec<String> = c["env"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().into()).collect();

@@ -1,11 +1,9 @@
-//! Port of `assieme/prompts.py`, owned by session B (see OWNERS.md).
-//!
 //! Prompts and questions an agent shows, recognised from its screen text.
 //!
 //! Claude Code's folder-trust prompt defaults to "No, exit", so it is never answered with a bare Enter.
 //! Codex's hook review is never answered by Assieme: the user reviews hooks themselves.
 use crate::prelude::*;
-use crate::pyrules::{isspace, splitlines};
+use crate::util::lines;
 use regex::Regex;
 
 const META: [&str; 2] = ["Type something.", "Chat about this"]; // Claude's own extras: Reply covers them
@@ -23,7 +21,7 @@ static DECIDE: LazyLock<Regex> = LazyLock::new(|| {
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
 fn strip(s: &str) -> &str {
-    s.trim_matches(isspace)
+    s.trim_matches(char::is_whitespace)
 }
 
 /// The keys that answer "yes" to a folder-trust prompt on screen, or None.
@@ -41,7 +39,7 @@ pub fn trust_keys(screen: &str) -> Option<Vec<&'static str>> {
 /// or say what to be careful about, else None. Never the sign-in, which stays the person's. Compared without
 /// spaces, since a screen read can lose them.
 pub fn first_run_keys(screen: &str) -> Option<Vec<&'static str>> {
-    let flat: String = screen.chars().filter(|c| !isspace(*c)).collect();
+    let flat: String = screen.chars().filter(|c| !c.is_whitespace()).collect();
     let has = |s: &str| flat.contains(s);
     (has("Choosethetextstylethatlooksbestwithyourterminal")
         || has("Chooseyourcolorscheme:")
@@ -56,7 +54,7 @@ pub fn hook_review(screen: &str) -> bool {
 /// The last 40 lines that matter: runs of blank lines squeezed to one (a tall screen is mostly blank).
 fn tail(screen: &str) -> Vec<&str> {
     let mut out: Vec<&str> = vec![];
-    for line in splitlines(screen) {
+    for line in lines(screen) {
         if !strip(line).is_empty() || out.last().is_some_and(|l| !strip(l).is_empty()) {
             out.push(line);
         }
@@ -151,7 +149,7 @@ pub fn question(screen: &str) -> Option<String> {
     };
     for l in &lines[start..] {
         // The message's own lines are indented; the CLI's status lines ("✻ Brewed for 3s") and the input box aren't.
-        if BOX.is_match(l) || (!strip(l).is_empty() && !l.starts_with(isspace)) {
+        if BOX.is_match(l) || (!strip(l).is_empty() && !l.starts_with(char::is_whitespace)) {
             break;
         }
         body.push(strip(l).to_string());
@@ -166,7 +164,7 @@ pub fn question(screen: &str) -> Option<String> {
 pub fn asked_in(text: &str) -> Option<String> {
     let paragraphs: Vec<&str> = text.split("\n\n").filter(|p| !strip(p).is_empty()).collect();
     let flat = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
-    let bare = |s: &str| s.trim_matches(|c: char| isspace(c) || matches!(c, '*' | '_')).to_string();
+    let bare = |s: &str| s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_')).to_string();
     let last = bare(&flat(paragraphs.last()?));
     if last.ends_with('?') {
         return Some(last);
@@ -174,7 +172,7 @@ pub fn asked_in(text: &str) -> Option<String> {
     paragraphs
         .iter()
         .rev()
-        .filter(|p| splitlines(strip(p)).len() == 1 && !strip(p).starts_with('#'))
+        .filter(|p| lines(strip(p)).len() == 1 && !strip(p).starts_with('#'))
         .map(|p| bare(&flat(p)))
         .find(|p| p.ends_with('?'))
         .or_else(|| paragraphs.iter().rev().map(|p| bare(&flat(p))).find(|p| DECIDE.is_match(p)))

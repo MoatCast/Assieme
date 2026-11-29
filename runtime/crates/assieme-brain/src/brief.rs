@@ -1,5 +1,3 @@
-//! Port of `assieme/brief.py`, owned by session D (see OWNERS.md).
-//!
 //! The shared team brief: one small file per team with the goal, the person's rules and the decisions they made.
 //!
 //! Every agent gets it in its first message and can read it again with the `team_brief` tool, so a question the person

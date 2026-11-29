@@ -1,10 +1,10 @@
-//! Assieme's brain, ported from the Python package `assieme/`.
+//! Assieme's brain.
 #![cfg(unix)]
 
 pub mod method_names;
 mod prelude;
-pub mod pyrules;
 pub mod server;
+pub mod util;
 
 pub mod actions;
 pub mod activity;
@@ -19,7 +19,6 @@ pub mod brief;
 pub mod bringover;
 pub mod budget;
 pub mod cli;
-pub mod configcheck;
 pub mod connect;
 pub mod container;
 pub mod detect;
@@ -67,7 +66,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Every socket method; each session replaces its `not_ported` entries.
+/// Every socket method; each module replaces its `not_ported` entries.
 pub fn methods() -> server::Methods {
     let mut methods = server::Methods::default();
     for &name in method_names::METHOD_NAMES {

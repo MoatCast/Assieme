@@ -33,9 +33,9 @@ fn found(v: &Value) -> Found {
         .unwrap()
 }
 
-/// What Python's readers gave for each of the other tools' files and for the sheet's words.
+/// The recorded answers for each of the other tools' files and for the sheet's words.
 #[test]
-fn matches_the_recorded_python_answers() {
+fn matches_the_recorded_answers() {
     let data = fixtures();
     // agent history
     let dir = tempfile::tempdir().unwrap();

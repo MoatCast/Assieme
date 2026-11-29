@@ -1,5 +1,3 @@
-//! Port of `assieme/scripts.py`, owned by session D (see OWNERS.md).
-//!
 //! Setup, run and archive scripts a team brought over from another tool (step 30).
 //!
 //! Each script runs only after the person has said yes to that exact line for that team, in its agent's copy, with the

@@ -1,7 +1,5 @@
-//! Port of `assieme/live.py`, owned by session A (see OWNERS.md).
-//!
 //! What the live view was built on: suggestions for each alert, the Activity log, and notifications. The terminal
-//! view itself and `assieme watch` are not ported.
+//! view itself and `assieme watch` are not here.
 #![allow(clippy::todo, unused_variables)]
 use crate::adapters::{home, secs};
 use crate::prelude::*;
@@ -41,7 +39,7 @@ pub fn announce(
         Some(Value::Object(o)) => o,
         _ => Map::new(),
     };
-    let on = |k: &str| switches.and_then(|s| s.get(k)).is_none_or(crate::pyrules::truthy);
+    let on = |k: &str| switches.and_then(|s| s.get(k)).is_none_or(crate::util::is_set);
     let mut sent: Vec<(String, String, String)> = vec![];
     for q in queue.iter().filter(|_| on("needs_you")) {
         let key = q["key"].as_str().unwrap_or("");
@@ -84,7 +82,7 @@ pub fn announce(
     sent.into_iter().map(|(_, t, b)| (t, b)).collect()
 }
 
-/// Python's `datetime.isoformat()` of a UTC time, as the seen store keeps it.
+/// A UTC time as the seen store keeps it: `2027-01-15T08:00:00.123456+00:00`, microseconds only when there are any.
 fn isoformat(t: Timestamp) -> String {
     let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
     t.strftime(fmt).to_string()
@@ -124,7 +122,7 @@ pub fn notify(title: &str, body: &str) {
     let _ = child.wait();
 }
 
-/// The last `n` entries of the Activity log (all of them for 0, as Python's `[-0:]`).
+/// The last `n` entries of the Activity log (all of them for 0).
 pub fn recent_actions(path: Option<&Path>, n: usize) -> Vec<Value> {
     let path = path.map(PathBuf::from).unwrap_or_else(log_path);
     let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
@@ -133,7 +131,7 @@ pub fn recent_actions(path: Option<&Path>, n: usize) -> Vec<Value> {
     lines[from..].iter().filter_map(|l| crate::adapters::loads(l)).filter(Value::is_object).collect()
 }
 
-/// Twelve random hex digits, as Python's `uuid.uuid4().hex[:12]`.
+/// Twelve random hex digits.
 fn short_id() -> String {
     use std::io::Read;
     let mut b = [0u8; 6];
@@ -146,7 +144,7 @@ fn short_id() -> String {
 }
 
 /// One Activity row. `extra` is what Undo needs (see activity.UNDO). Returns the entry. An empty `agent` is written
-/// as null (Python callers passed None).
+/// as null.
 pub fn record(row: Record<'_>) -> Value {
     let by = match row.by {
         "" | "you" => match crate::serve::caller() {
@@ -173,7 +171,7 @@ pub struct Record<'a> {
     pub action: &'a str,
     pub agent: &'a str,
     pub reason: &'a str,
-    /// Python's default is True.
+    /// On unless given.
     pub failed: bool,
     pub detail: &'a str,
     pub team: Option<&'a str>,
@@ -250,7 +248,7 @@ pub fn suggest(
         }
     };
     let names = |v: &Value| -> Vec<String> {
-        v.as_array().map(|a| a.iter().map(crate::adapters::py_str).collect()).unwrap_or_default()
+        v.as_array().map(|a| a.iter().map(crate::adapters::as_text).collect()).unwrap_or_default()
     };
 
     for st in stalls {
@@ -281,13 +279,13 @@ pub fn suggest(
         queue
     };
     for q in queue {
-        let agent = crate::adapters::py_str(&q["agent"]);
+        let agent = crate::adapters::as_text(&q["agent"]);
         let place = addr.get(&agent).map_or("its terminal".into(), |a| format!("hc attach {a}"));
         let waited = q["seconds"].as_f64().map_or(String::new(), |s| format!(", waiting {}", ago(s)));
         let blocks = names(&q["blocks"]);
         let held = if blocks.is_empty() { String::new() } else { format!("; holds up {}", blocks.join(", ")) };
         let mut s = suggestion(
-            format!("{agent}: {}{waited}{held}", crate::adapters::py_str(&q["kind"])),
+            format!("{agent}: {}{waited}{held}", crate::adapters::as_text(&q["kind"])),
             &agent,
             addr.get(&agent),
             None,
@@ -409,12 +407,12 @@ pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Op
     let last = notes.last()?;
     let mut senders = Map::new();
     for n in notes {
-        let from = crate::adapters::py_str(&n["from_cwd"]);
+        let from = crate::adapters::as_text(&n["from_cwd"]);
         let count = senders.get(&from).and_then(Value::as_i64).unwrap_or(0);
         senders.insert(from, json!(count + 1));
     }
-    let to = crate::adapters::py_str(&last["to"]);
-    let role = last.get("role").filter(|r| crate::pyrules::truthy(r)).map_or(to.clone(), crate::adapters::py_str);
+    let to = crate::adapters::as_text(&last["to"]);
+    let role = last.get("role").filter(|r| crate::util::is_set(r)).map_or(to.clone(), crate::adapters::as_text);
     let mut extra = Map::new();
     extra.insert("to_cwd".into(), last["to_cwd"].clone());
     extra.insert("from".into(), Value::Object(senders));
@@ -436,8 +434,8 @@ pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Op
 /// The Activity row for held notes dropped after a day because their agent has stopped.
 pub fn record_given_up(notes: &[Value], now: Option<Timestamp>) -> Option<Value> {
     let last = notes.last()?;
-    let to = crate::adapters::py_str(&last["to"]);
-    let role = last.get("role").filter(|r| crate::pyrules::truthy(r)).map_or(to.clone(), crate::adapters::py_str);
+    let to = crate::adapters::as_text(&last["to"]);
+    let role = last.get("role").filter(|r| crate::util::is_set(r)).map_or(to.clone(), crate::adapters::as_text);
     let reason = format!("{} note(s) waited a day, but it has stopped.", notes.len());
     Some(record(Record {
         action: "dropped",

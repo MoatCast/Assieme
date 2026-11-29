@@ -1,8 +1,8 @@
 use super::*;
 
-/// Python's answers for every time case: the same slots, words and refusals.
+/// The recorded answers for every time case: the same slots, words and refusals.
 #[test]
-fn matches_the_recorded_python_answers() {
+fn matches_the_recorded_answers() {
     let path = format!("{}/tests/data/schedule.json", env!("CARGO_MANIFEST_DIR"));
     let data: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let ts = |v: &Value| v.as_str().unwrap().parse::<Timestamp>().unwrap();

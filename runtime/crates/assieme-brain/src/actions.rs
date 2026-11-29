@@ -1,5 +1,3 @@
-//! Port of `assieme/actions.py`, owned by session C (see OWNERS.md).
-//!
 //! Step 18a: the brain's actions, described for assistants (Claude Code, Codex, the Claude app), so a session can do
 //! what the app does. `assistant.actions` lists them and `assistant.do` runs one; the MCP server asks first when one
 //! changes something.
@@ -11,7 +9,7 @@ use serde_json::json;
 pub struct Action {
     pub description: &'static str,
     pub params: Vec<(&'static str, &'static str)>,
-    /// Python's default is False.
+    /// Off unless given.
     pub changes: bool,
 }
 

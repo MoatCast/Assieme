@@ -1,5 +1,3 @@
-//! Port of `assieme/panes.py`, owned by session B (see OWNERS.md).
-//!
 //! The Terminals view: one pane per Assieme agent, with its state, the needs-you strip, and the buttons that act.
 //!
 //! Panes are built from the core's terminal rows (hook status, folder, program), the log agents `status::collect` finds,
@@ -166,7 +164,7 @@ pub fn view(
     let roots: BTreeSet<String> = stalls
         .iter()
         .flat_map(|s| s["roots"].as_array().into_iter().flatten())
-        .filter(|r| crate::pyrules::truthy(&r["waiting"]))
+        .filter(|r| crate::util::is_set(&r["waiting"]))
         .filter_map(|r| r["agent"].as_str().map(String::from))
         .collect();
     let holds: BTreeMap<&str, Vec<&Value>> =

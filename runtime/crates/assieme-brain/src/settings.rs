@@ -1,9 +1,7 @@
-//! Port of `assieme/settings.py`, owned by the foundation (see OWNERS.md).
-//!
 //! The app's settings: a small JSON file in the state folder. A damaged file gives the defaults, which are Automatic:
 //! only the exact words 'ask' and 'off' keep a fix on asking or off.
-use crate::pyrules;
 use crate::server::BrainError;
+use crate::util;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -38,18 +36,17 @@ pub fn path() -> PathBuf {
 
 fn in_bounds(name: &str, value: &Value) -> bool {
     let Some(&(_, lo, hi, _)) = BOUNDS.iter().find(|b| b.0 == name) else { return false };
-    !value.is_boolean() && pyrules::is_number(value) && pyrules::float(value).is_some_and(|v| lo <= v && v <= hi)
+    !value.is_boolean() && value.is_number() && value.as_f64().is_some_and(|v| lo <= v && v <= hi)
 }
 
 fn dict(raw: &Map<String, Value>, key: &str) -> Map<String, Value> {
     raw.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
-/// Python's `isinstance(v, int) and not isinstance(v, bool)`.
+/// A whole number, kept as it is.
 fn int(v: Option<&Value>) -> Option<Value> {
     let v = v?;
-    let is_int =
-        v.is_i64() || v.is_u64() || v.as_str().is_some_and(|s| s.starts_with(&format!("{}int:", pyrules::MARK)));
+    let is_int = v.is_i64() || v.is_u64();
     is_int.then(|| v.clone())
 }
 
@@ -68,7 +65,7 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["practices"] = dict(raw, "practices").into_iter().filter(|(_, v)| v.is_boolean()).collect();
     s["groups"] = dict(raw, "groups")
         .into_iter()
-        .filter(|(_, v)| v.as_str().is_some_and(|t| !pyrules::split(t).is_empty()))
+        .filter(|(_, v)| v.as_str().is_some_and(|t| !util::words(t).is_empty()))
         .collect();
     s["show_commands"] = is_true("show_commands");
     s["notify_paused_until"] = raw.get("notify_paused_until").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
@@ -93,7 +90,7 @@ fn clean(raw: &Map<String, Value>) -> Value {
 
 fn read(file: &Path) -> Option<Value> {
     let text = String::from_utf8(std::fs::read(file).ok()?).ok()?;
-    pyrules::json_loads(&text).ok()
+    util::parse_json(&text).ok()
 }
 
 /// Defaults for new teams: {agent, model, level, container}, each optional.
@@ -128,7 +125,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         _ => false,
     };
     if !good {
-        return Err(BrainError::new(format!("no setting {} with that value", pyrules::repr_str(key))));
+        return Err(BrainError::new(format!("no setting {key:?} with that value")));
     }
     Ok((top.into(), sub.into()))
 }
@@ -147,13 +144,13 @@ pub fn migrate(file: Option<&Path>) -> bool {
     let file = file.map_or_else(path, Path::to_path_buf);
     let Some(Value::Object(raw)) = read(&file) else { return false };
     let mut s = clean(&raw);
-    if pyrules::float(&s["fixes_version"]).unwrap_or(0.0) >= 2.0 {
+    if s["fixes_version"].as_f64().unwrap_or(0.0) >= 2.0 {
         return false;
     }
     s["fixes"] = FIXES.iter().map(|&k| (k.to_string(), json!("auto"))).collect();
     s["fixes_notice"] = json!(true);
     s["fixes_version"] = json!(2);
-    // Python lets a failed write escape and the brain logs it; here it is a no.
+    // A failed write is a no.
     crate::quiet::write_json(&file, &s).is_ok()
 }
 
@@ -173,5 +170,5 @@ pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value,
 
 /// The saved value of a fix threshold, or its default.
 pub fn threshold(name: &str) -> f64 {
-    pyrules::float(&load(None)["thresholds"][name]).expect("a fix threshold's name")
+    load(None)["thresholds"][name].as_f64().expect("a fix threshold's name")
 }

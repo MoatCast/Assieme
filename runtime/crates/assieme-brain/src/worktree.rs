@@ -1,5 +1,3 @@
-//! Port of `assieme/worktree.py`, owned by session D (see OWNERS.md).
-//!
 //! One git worktree per role, under <project>/.assieme/worktrees/<role>. Uses the git command.
 //!
 //! A role that runs in a container gets a clone at that path instead: a worktree's `.git` points into the project's

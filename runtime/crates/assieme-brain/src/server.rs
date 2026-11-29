@@ -1,4 +1,4 @@
-//! The brain's socket (newline JSON-RPC, Python's `serve.py` error form) and its 15-second loop.
+//! The brain's socket (newline JSON-RPC) and its 15-second loop.
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,27 +59,27 @@ impl Methods {
         self.0.insert(name, h);
     }
 
-    /// Sorted, as Python's `cli.handler_names()`.
+    /// Sorted.
     pub fn names(&self) -> Vec<&'static str> {
         self.0.keys().copied().collect()
     }
 
     /// The reply to one request line.
     pub fn reply(&self, line: &[u8]) -> Value {
-        let request = match crate::pyrules::json_loads_bytes(line) {
+        let request = match crate::util::parse_json_bytes(line) {
             Ok(Value::Object(o)) => o,
             _ => return json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}}),
         };
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").cloned().unwrap_or(Value::Null);
         let Some(handler) = method.as_str().and_then(|m| self.0.get(m)) else {
-            let message = format!("no method {}", crate::pyrules::repr(&method));
+            let message = format!("no method {method}");
             return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": message}});
         };
         let by = if request.get("by").and_then(Value::as_str) == Some("assistant") { By::Assistant } else { By::You };
-        // Python's `request.get('params') or {}`.
+        // Missing or empty params are `{}`.
         let params = match request.get("params") {
-            Some(p) if crate::pyrules::truthy(p) => p.clone(),
+            Some(p) if crate::util::is_set(p) => p.clone(),
             _ => json!({}),
         };
         let result = catch_unwind(AssertUnwindSafe(|| handler(params, &Call { by })))
@@ -96,7 +96,7 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     what.unwrap_or_else(|| "the brain failed".into())
 }
 
-/// A method no session has ported yet.
+/// A method with no handler yet.
 pub fn not_ported(name: &'static str) -> Handler {
     Box::new(move |_, _| Err(BrainError::new(format!("Not ported yet: {name}."))))
 }

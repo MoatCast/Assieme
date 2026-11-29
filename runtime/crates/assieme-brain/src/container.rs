@@ -1,5 +1,3 @@
-//! Port of `assieme/container.py`, owned by session D (see OWNERS.md).
-//!
 //! An agent in a container that sees only its own copy of the project, with Docker.
 //!
 //! Assieme never installs either. The copy and the agent's settings file are mounted at the same paths they have on

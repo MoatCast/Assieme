@@ -1,11 +1,11 @@
-//! Session B's readers against Python's answers in `tests/data/window_b.json` (`record/window_b.py`): the screen
+//! The screen readers on the recorded answers in `tests/data/window_b.json`: the screen
 //! readers of `prompts` and the Activity rows. The HH:MM columns follow the machine's time zone and are left out.
 #![cfg(unix)]
-use assieme_brain::{activity, prompts, pyrules};
+use assieme_brain::{activity, prompts, util};
 use serde_json::{Value, json};
 
 #[test]
-fn screens_match_python() {
+fn screens_match_the_recorded_answers() {
     let data = load();
     for case in data["screens"].as_array().unwrap() {
         let screen = case["in"].as_str().unwrap();
@@ -20,7 +20,7 @@ fn screens_match_python() {
 }
 
 #[test]
-fn activity_rows_match_python() {
+fn activity_rows_match_the_recorded_answers() {
     let data = &load()["activity"];
     let log = std::env::temp_dir().join(format!("window-b-{}.jsonl", std::process::id()));
     let lines: Vec<String> = data["entries"].as_array().unwrap().iter().map(Value::to_string).collect();
@@ -32,7 +32,7 @@ fn activity_rows_match_python() {
         assert_eq!(got.len(), want.len(), "{case}");
         for (g, w) in got.iter().zip(want) {
             let (mut g, mut w) = (g.clone(), w.clone());
-            // Fields added after the Python port (the UI rebuild's `team` and `held_for`) have no Python answer.
+            // Fields added after the answers were recorded (the UI rebuild's `team` and `held_for`) have none.
             for k in ["team", "held_for"] {
                 if w.get(k).is_none() {
                     g.as_object_mut().unwrap().remove(k);
@@ -42,7 +42,7 @@ fn activity_rows_match_python() {
                 for k in ["at", "day", "outcome_at", "check_until"] {
                     row[k] = Value::Null;
                 }
-                row["ok"] = json!(pyrules::truthy(&row["ok"])); // Python passes a stored 0 through
+                row["ok"] = json!(util::is_set(&row["ok"])); // a stored 0 was recorded as it was
             }
             assert_eq!(g, w, "team {} filter {}", case["team"], case["filter"]);
         }
@@ -51,7 +51,7 @@ fn activity_rows_match_python() {
 }
 
 fn load() -> Value {
-    pyrules::json_loads(
+    util::parse_json(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/window_b.json")).unwrap(),
     )
     .unwrap()

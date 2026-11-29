@@ -1,5 +1,3 @@
-//! Port of `assieme/schedule.py`, owned by session F (see OWNERS.md).
-//!
 //! Scheduled runs: a small team that starts on its own at set times, works on its own branches and stops when done.
 //! The brain's tick fires runs. A time missed while the Mac slept runs once when it wakes; a run still going at the next
 //! time is skipped. A run ends when its top agent reports done: the agents stop and their branches wait in Review.
@@ -58,9 +56,7 @@ fn file() -> PathBuf {
 /// The saved schedules.
 pub fn load() -> Vec<Value> {
     match crate::quiet::read_json(&file(), json!([])) {
-        Value::Array(items) => {
-            items.into_iter().filter(|s| s.is_object() && crate::pyrules::truthy(&s["id"])).collect()
-        }
+        Value::Array(items) => items.into_iter().filter(|s| s.is_object() && crate::util::is_set(&s["id"])).collect(),
         _ => vec![],
     }
 }
@@ -194,7 +190,7 @@ fn parse_every(raw: &Value) -> Result<Value, ScheduleError> {
     }
 }
 
-/// Python's `os.path.abspath(os.path.expanduser(path))`.
+/// A path with `~` expanded, made absolute, `.` and `..` folded away.
 fn abspath(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let joined = match path.strip_prefix('~') {
@@ -515,7 +511,7 @@ impl Scheduler {
     /// An agent reported done. Some when that ends a scheduled run: only the team's top agent can.
     pub fn done(&self, team: &str, role: &str) -> Option<String> {
         let roster = crate::newteam::roster(team, Some(&self.teams));
-        if roster.get(role)?.get("parent").is_some_and(crate::pyrules::truthy) {
+        if roster.get(role)?.get("parent").is_some_and(crate::util::is_set) {
             return None;
         }
         let _lock = lock();
@@ -732,7 +728,7 @@ impl Scheduler {
             ("schedule.tick", |s, _| Ok(s.app_tick())),
             ("schedule.list", |s, p| {
                 let mut out = json!({"schedules": s.rows()});
-                if crate::pyrules::truthy(&p["teams"]) {
+                if crate::util::is_set(&p["teams"]) {
                     out["teams"] = Value::Array(options(&s.teams));
                 }
                 Ok(out)
@@ -744,7 +740,7 @@ impl Scheduler {
             }),
             // `paused` defaults to true.
             ("schedule.pause", |s, p| {
-                Ok(s.pause(p["id"].as_str().unwrap_or(""), p.get("paused").is_none_or(crate::pyrules::truthy))?)
+                Ok(s.pause(p["id"].as_str().unwrap_or(""), p.get("paused").is_none_or(crate::util::is_set))?)
             }),
             ("schedule.remove", |s, p| Ok(s.remove(p["id"].as_str().unwrap_or(""))?)),
             ("schedule.stop", |s, p| Ok(s.stop(p["id"].as_str().unwrap_or(""))?)),
