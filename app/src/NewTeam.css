@@ -54,7 +54,8 @@
 .field-chip code { font: var(--text-sm)/var(--leading-sm) var(--font-code); }
 .field-chip-pre { color: var(--color-text-soft); }
 .field-chip-pre.mute { color: var(--color-text-mute); }
-.field-chip .caret, .agent-chip .caret, .plain-menu .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
+.field-chip .caret, .plain-menu .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
+.agent-chip .caret { color: var(--color-text-mute); } /* Paper: the caret is 14 px, 4 px after the words */
 .field-chip.remote { cursor: default; }
 .field-chip.remote input { width: 240px; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-code); }
 .starters { display: flex; flex-direction: column; gap: var(--spacing-2_5); width: 640px; }
@@ -108,7 +109,7 @@
 .agent-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-1_5); color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .chip-button, .plain-menu { padding: 0; border: 0; background: none; cursor: pointer; }
-.agent-chip { display: inline-flex; align-items: center; padding: 3px var(--spacing-2); border-radius: var(--radius-key-sm); background: var(--color-raised);
+.agent-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); padding: 3px var(--spacing-2); border-radius: var(--radius-key-sm); background: var(--color-raised);
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); white-space: nowrap; }
 .agent-chip.changed { box-shadow: var(--color-key) 0 0 0 1px inset; }
 .agent-chip.fixed .caret { display: none; }

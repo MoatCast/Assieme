@@ -14,11 +14,13 @@
 .review .crumbs { display: flex; align-items: center; gap: var(--spacing-2_5); flex: 1; min-width: 0; color: var(--color-text-soft); font-size: var(--text-md); line-height: var(--leading-sm); }
 .review .crumbs .mono { color: var(--color-text-soft); }
 .review .crumbs strong { font-weight: 600; color: var(--color-text); }
+.review .crumb { white-space: pre; } /* keeps the space after ‹, as in Paper */
 .review .crumb:hover { text-decoration: underline; }
 .review .crumb-sep { color: var(--color-text-mute); }
 .review .merge-caption { align-self: flex-end; margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-sm); }
-.review .more { padding: var(--spacing-1_5) var(--spacing-2_5); border: 0; background: none; color: var(--color-text-soft); cursor: pointer;
-  font: var(--text-md)/var(--leading-sm) var(--font-ui); border-radius: var(--radius-key-sm); }
+/* Paper: "•••" (three bullets, not middle dots, which some fonts draw as a dash) in a 24 px box. */
+.review .more { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; box-sizing: border-box; padding: 0; border: 0; background: none;
+  color: var(--color-text-soft); cursor: pointer; font: var(--text-md)/16px var(--font-ui); border-radius: var(--radius-key-sm); }
 .review .more:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
 /* A refusal, and the unsaved-changes card with its one way out. */
@@ -37,9 +39,9 @@
 .review h1 { margin: 0; font: 500 var(--text-xl)/28px var(--font-code); }
 .review h2 { margin: 0; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-sm) var(--font-ui); }
 .review .by { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.review .by .link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
-.review .by .link:hover { text-decoration: underline; }
-.review .branch-line { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.review h1.task { font: 500 var(--text-xl)/28px var(--font-ui); }
+.review .checked { display: flex; align-items: flex-start; gap: var(--spacing-2); padding-bottom: var(--spacing-0_5); color: var(--color-assieme); font-size: var(--text-sm); line-height: 18px; }
+.review .checked .ui-badge { margin-top: var(--spacing-0_5); }
 
 /* Checks: ✕ and ✓ and ! and ◌ in a 16 px column, a follow-up link under the one that failed. */
 .review .check { display: flex; align-items: flex-start; gap: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text); }
@@ -48,7 +50,9 @@
 .review .check-ok .check-mark { color: var(--color-working); font-weight: 600; }
 .review .check-bad, .review .check-bad .check-mark { color: var(--color-needs-you-text); }
 .review .check-warn, .review .check-warn .check-mark { color: var(--color-note-text); }
-.review .check-running, .review .check-none, .review .check-running .check-mark, .review .check-none .check-mark { color: var(--color-text-mute); font-weight: 400; }
+.review .check-none, .review .check-none .check-mark { color: var(--color-note-text); }
+.review .check-running, .review .check-running .check-mark { color: var(--color-text-mute); font-weight: 400; }
+.review .check-running .ui-spinner { margin-top: 2px; }
 .review .check-link { padding: 3px 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit;
   text-decoration: underline 1px; text-underline-position: from-font; }
 .review .check-link:hover { text-decoration-color: currentColor; }

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReviewData } from "./bridge";
 
 const b = vi.hoisted(() => ({
-  reviewGet: vi.fn(), reviewMerge: vi.fn(), reviewDiscard: vi.fn(), reviewAsk: vi.fn(), reviewNote: vi.fn(),
+  agentWork: vi.fn(), reviewGet: vi.fn(), reviewMerge: vi.fn(), reviewDiscard: vi.fn(), reviewAsk: vi.fn(), reviewNote: vi.fn(),
   reviewEditor: vi.fn(), reviewPullRequest: vi.fn(), openLink: vi.fn(),
   reviewSetAsideAndMerge: vi.fn(), reviewConflicts: vi.fn(), reviewCompare: vi.fn(), reviewUnsaved: vi.fn(),
   previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), 
@@ -72,6 +72,7 @@ const click = async (name: string | RegExp) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
   b.reviewGet.mockResolvedValue(DATA);
   b.reviewMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u1" });
   b.reviewDiscard.mockResolvedValue({ role: "builder-1", problem: null });
@@ -86,13 +87,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("shows the agent, its real branch, checks and files", async () => {
+test("shows the task, the agent, the check time, checks and files", async () => {
+  b.agentWork.mockResolvedValue({ task: "Tests for retry", part: null, summary: null, finished_at: null });
   await open();
-  expect(screen.getByRole("heading", { name: "builder-1" })).toBeInTheDocument();
-  expect(screen.getByText(/Its own copy of/).textContent).toContain("checkout-service");
-  expect(screen.queryByText("assieme/shop/builder-1")).toBeNull();
-  await click("Details ›");
-  expect(screen.getByText("assieme/shop/builder-1")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Tests for retry" })).toBeInTheDocument();
+  expect(screen.getByText(/on its own copy/).textContent).toBe("By builder-1, on its own copy3 changes · 2 files");
+  expect(screen.getByText(/^Checked by Assieme at \d\d:\d\d$/)).toBeInTheDocument();
+  expect(screen.getByText("Tests for retry", { selector: "strong" })).toBeInTheDocument();
   expect(screen.getByText("Tests pass, 212 of 212")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /config\.py/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
@@ -448,4 +449,11 @@ test("an older service says so plainly, not \"no method\"", async () => {
   await open();
   await click("Show conflicts ›");
   expect(screen.getByText("This action isn’t available yet. Update Assieme to use it.")).toBeInTheDocument();
+});
+
+test("without a task the heading and the breadcrumb name the agent and the project", async () => {
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
+  await open();
+  expect(screen.getByRole("heading", { name: "builder-1" })).toBeInTheDocument();
+  expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
