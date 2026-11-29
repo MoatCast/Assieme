@@ -201,3 +201,13 @@ test("limit cleared returns the agent to working", () => {
   expect(m.working[0]).toMatchObject({ dot: "working", line: "Editing retry.py" });
   expect(m.counts).toBe("1 working");
 });
+
+test("an idle agent whose parent still works waits for it; once the parent is done too, it has finished", () => {
+  const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "claude" as const, parent, group: null });
+  const nodes = [node("builder", null), node("reviewer", "builder")];
+  const m = model(MAP({ nodes, panes: [pane("builder", { state: "working" }), pane("reviewer", { state: "idle", detail: "" })] }), [], [], {});
+  expect((m.working as Row[]).find((r) => r.role === "reviewer")).toMatchObject({ line: "Waiting for builder" });
+  expect(m.done).toEqual([]);
+  const after = model(MAP({ nodes, panes: [pane("builder", { state: "idle", detail: "" }), pane("reviewer", { state: "idle", detail: "" })] }), [], [], {});
+  expect((after.done as Row[]).map((r) => r.line)).toEqual(["Finished", "Finished"]);
+});

@@ -315,7 +315,16 @@ pub fn brain() -> (Arc<Methods>, Loop) {
                 Some(&scripts),
                 &p.allow_scripts,
             )?;
-            tasks::fresh(got["team"].as_str().unwrap_or(""), &p.task); // a new team, a new board; restarting a saved team keeps its cards
+            let team_name = got["team"].as_str().unwrap_or("").to_string();
+            tasks::fresh(&team_name, &p.task); // a new team, a new board; restarting a saved team keeps its cards
+            if !p.task.trim().is_empty() {
+                // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
+                let lead = roles
+                    .iter()
+                    .find(|r| r["parent"].as_str().is_none_or(str::is_empty))
+                    .and_then(|r| r["name"].as_str());
+                let _ = tasks::add_once(&team_name, p.task.trim(), lead);
+            }
             if let Some(o) = &p.origin {
                 let origin = json!({"tool": o.tool, "label": o.label});
                 bringover::started(

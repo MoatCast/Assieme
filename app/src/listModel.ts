@@ -137,6 +137,13 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       working.push(row(p.role, "working", fixed?.line ?? (p.detail || "Working"), fixed?.tone ?? "mute", "working"));
     } else {
       const n = review.get(p.role) ?? null;
+      // idle while its parent still works: it waits for work from it, it hasn't finished (a reviewer before the first commit)
+      const parent = map.nodes.find((x) => x.role === p.role)?.parent ?? null;
+      const busy = map.panes.find((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state));
+      if (!n && !fixed && busy) {
+        working.push(row(p.role, "working", `Waiting for ${parent}`, "mute", "working", { pose: "idle", spinner: false }));
+        continue;
+      }
       const line = fixed?.line ?? (n ? plural(n, "change") + " to review ›" : p.detail || "Finished");
       done.push(row(p.role, "done", line, fixed?.tone ?? (n ? "ink" : "mute"), "done", { review: n || null }));
     }

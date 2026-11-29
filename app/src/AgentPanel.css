@@ -29,8 +29,9 @@
 .panel-card .card-buttons .grow, .panel-card .card-row .grow { flex: 1; min-width: 0; }
 .panel-card .ui-text-action.soft { color: var(--color-text-soft); }
 .panel-card .card-note { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
+/* one height whatever the screen shows above the menu: a card that resized moved the terminal, which changed the screen */
 .panel-card .card-code { margin: 0; padding: var(--spacing-2) var(--spacing-2_5); border-radius: var(--radius-row); background: var(--color-terminal);
-  color: var(--color-terminal-text); font: var(--text-xs)/19px var(--font-code); white-space: pre-wrap; }
+  color: var(--color-terminal-text); font: var(--text-xs)/19px var(--font-code); white-space: pre-wrap; height: calc(19px * 5 + var(--spacing-2) * 2); overflow-y: auto; flex-shrink: 0; }
 .card-row { display: flex; align-items: center; gap: var(--spacing-4_5); padding-top: var(--spacing-1); color: var(--color-text); font-size: var(--text-sm); line-height: 20px; }
 .card-steps { display: flex; align-items: center; gap: var(--spacing-2); flex-wrap: wrap; font-size: var(--text-sm); line-height: 18px; }
 .card-steps .step { color: var(--color-text-soft); }
@@ -50,7 +51,9 @@
 .panel-said .ok { color: var(--color-working); }
 
 .panel-lower { display: flex; gap: var(--spacing-6); flex: 1; min-height: 0; padding: var(--spacing-5) var(--spacing-7) var(--spacing-6); }
-.panel-term { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 240px; }
+/* tall enough for an agent's whole permission menu: a shorter terminal folds it ("↑ 6 more lines"), the screen read
+   then finds no menu, the card shrinks, the terminal grows and the menu comes back, every poll */
+.panel-term { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 320px; }
 .panel-term > .ui-terminal { flex: 1; min-height: 0; }
 .panel-term:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-md); }
 .term-aside { display: inline-flex; gap: var(--spacing-5); color: var(--color-terminal-dim); font-size: var(--text-xs); line-height: 16px; }
