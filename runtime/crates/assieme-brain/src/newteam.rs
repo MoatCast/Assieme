@@ -617,14 +617,13 @@ fn record(team: &str, project: &str, roles: &[&str]) -> Shared {
     ))
 }
 
+/// The end states of a start that didn't run: "failed" is a start error, the rest an agent that never got going.
+const FAILED: [&str; 3] = ["failed", "not-reporting", "exited"];
+
 fn failed(r: &Value) -> bool {
     r["done"] == true
         && (!r["error"].is_null()
-            || r["roles"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|x| ["not-reporting", "exited"].iter().any(|s| x["state"] == *s)))
+            || r["roles"].as_array().into_iter().flatten().any(|x| FAILED.iter().any(|s| x["state"] == *s)))
 }
 
 /// Starts teams in the background and remembers the ones starting. Checks and saves at once, then runs
@@ -857,7 +856,8 @@ impl Starter {
                     .next()
                     .ok_or_else(|| BrainError::new("no agent was started"))?;
                 fill(&rec, std::slice::from_ref(&s));
-                if s.state == "exited" {
+                // it never ran: it doesn't stay in team.toml to start again on the next Start again
+                if matches!(s.state.as_str(), "exited" | "failed") {
                     forget_role(&folder, &name)?;
                 } else {
                     crate::live::record(crate::live::Record {
@@ -1233,6 +1233,14 @@ pub fn rule_draft(project: &str, words: &str) -> Result<Value, NewTeamError> {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    #[test]
+    fn a_start_error_counts_as_a_failed_start_so_its_row_stays() {
+        let rec = |state: &str| json!({"done": true, "error": null, "roles": [{"role": "builder", "state": state}]});
+        assert!(failed(&rec("failed")));
+        assert!(failed(&rec("exited")));
+        assert!(!failed(&rec("running")));
+    }
 
     /// Every built-in role names its kind, so New team shows its role and picks its tools and musician by it.
     #[test]

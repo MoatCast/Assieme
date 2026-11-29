@@ -101,8 +101,16 @@ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Valu
             params["resize_notifications"] = enabled.into();
             let automatic_input = automatic_input(&line, &r);
             r["automatic_input"] = automatic_input.into();
+            let mut st = core.lock();
+            // the viewer left while the call crossed the network: conn_gone has run, so end the stream there now
+            if conn.gone.load(std::sync::atomic::Ordering::Relaxed) {
+                lock(&line.streams).remove(&there);
+                let _ = line.frames.send(wire::encode(there, wire::CLOSE, b""));
+                return Err(RpcError::new("unavailable", "the viewer disconnected", ""));
+            }
             let viewer = Relayed { automatic_input, line, there, conn: conn.clone(), machine: m.id.clone(), params };
-            core.lock().relayed.insert((conn_key(conn), here), viewer);
+            st.relayed.insert((conn_key(conn), here), viewer);
+            drop(st);
             r["channel"] = here.into();
             Ok(localize(core, &m.name, &[], r))
         }
@@ -142,6 +150,7 @@ pub fn relay_in(core: &Core, conn: &Arc<Conn>, here: u32, kind: u8, payload: &[u
 pub fn conn_gone(core: &Core, conn: &Arc<Conn>) {
     let key = conn_key(conn);
     let mut st = core.lock();
+    conn.gone.store(true, std::sync::atomic::Ordering::Relaxed); // under the core lock, as attach reads it
     let gone: Vec<(u32, Arc<Line>, u32)> = st
         .relayed
         .iter()

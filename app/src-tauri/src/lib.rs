@@ -124,7 +124,12 @@ fn layout(app: &tauri::AppHandle) -> Result<assieme_service::Layout, String> {
 /// Why the last install failed, for Show details and Copy diagnostics; cleared by one that works.
 static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// One install or restart at a time: two at once race on launchctl, the copied core and the tmp files. A second
+/// one waits, then finds the service up (an install is safe to repeat).
+static SERVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
+    let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let path = assieme_service::login_path(&shell, &std::env::var("PATH").unwrap_or_default());
     let got = assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok());
@@ -415,6 +420,7 @@ pub fn run() {
                         &shell,
                         &std::env::var("PATH").unwrap_or_default(),
                     );
+                    let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
                     if let Err(e) = assieme_service::restart_if_outdated(&layout, &path, |n| {
                         std::env::var(n).ok()
                     }) {

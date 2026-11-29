@@ -330,6 +330,13 @@ test("Recent teams: a Start again that fails says why", async () => {
   expect(screen.getByText("Stopped at 12:40 with 1 task done.")).toBeTruthy();
 });
 
+test("a stopped team's Start again that fails shows why in the panel", async () => {
+  await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
+  b.teamStartAgain.mockRejectedValue(new Error("The project folder was moved."));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  expect(screen.getByRole("alert").textContent).toBe("The project folder was moved.");
+});
+
 test("a stopped team: the run in the heading, and the panel says when it stopped", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" }), pane("b", { state: "exited" })],
     run: { minutes: 192, fixed: 4, tasks_done: 3, stopped_at: "12:40" } }));

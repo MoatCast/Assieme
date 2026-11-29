@@ -111,6 +111,9 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [said, setSaid] = useState("");
+  // An action that failed: shown in the panel, not only announced, until the next action or row
+  const [failure, setFailure] = useState("");
+  const failed = (e: unknown) => setFailure(e instanceof Error ? e.message : String(e));
   const [intoPanel, setIntoPanel] = useState(0);
   const [full, setFull] = useState(false);
   const [toList, setToList] = useState(0);
@@ -138,6 +141,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const select = (s: Selection) => {
     if (!team) return;
     setChosen({ team, sel: s });
+    setFailure("");
     setReviewing(null);
     setMerged(null);
     if (s.kind === "agent" && map) {
@@ -225,8 +229,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
   const sendHeld = () => {
     if (!team || !selectedRole) return;
-    heldSendNow(team, selectedRole).then((r) => setSaid(r.sent === 1 ? "1 held message sent" : `${r.sent} held messages sent`),
-      (e) => setSaid(e instanceof Error ? e.message : String(e)));
+    setFailure("");
+    heldSendNow(team, selectedRole).then((r) => setSaid(r.sent === 1 ? "1 held message sent" : `${r.sent} held messages sent`), failed);
   };
   useShortcuts({
     palette: () => setPalette(true),
@@ -257,9 +261,9 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         goAgent(p.role);
         void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
           if (r.ok) setAnswered({ role: p.role, label: b.label, held: r.held ?? null, nonce: Date.now() });
-          else setSaid(r.detail);
+          else setFailure(r.detail);
           refresh();
-        }, (e) => setSaid(e instanceof Error ? e.message : String(e)));
+        }, failed);
       },
     })));
   useEffect(() => { if (paletteKey) setPalette(true); }, [paletteKey]);
@@ -369,6 +373,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       <div ref={panel} className="window-panel">
         {offline && <div className="panel-offline"><Offline team /></div>}
         {map.unreachable && <div className="panel-away"><Unreachable line={map.unreachable} onRetried={refresh} /></div>}
+        {failure && <p className="panel-failed" role="alert">{failure}</p>}
         {reviewPanel}
         {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
         {!reviewing && merged && (selectedPane?.role === merged.role || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
@@ -386,7 +391,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
               `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].join(" · ")}</p>}
             <div className="panel-empty-buttons">
-              <Key kind="primary" onClick={() => void teamStartAgain(team).then(refresh, (e) => setSaid(e instanceof Error ? e.message : String(e)))}>Start again</Key>
+              <Key kind="primary" onClick={() => { setFailure(""); void teamStartAgain(team).then(refresh, failed); }}>Start again</Key>
               <Key onClick={() => select({ kind: "view", view: "activity" })}>Open Activity</Key>
             </div>
             {/* the stop sheet promised their work stays in their copies, ready to review */}

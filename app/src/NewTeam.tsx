@@ -88,6 +88,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [project, setProject] = useState("");
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [checkError, setCheckError] = useState("");
+  // the chosen machine didn't answer: kept apart from the folder check, which a chosen folder clears
+  const [machineError, setMachineError] = useState("");
   const [without, setWithout] = useState(false); // Continue without the unsaved files
   const latest = useRef(0); // only the newest folder check may change what is shown
   const [task, setTask] = useState("");
@@ -210,11 +212,12 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   // Another machine: its own agents, once it answers.
   useEffect(() => {
     setThere(null);
+    setMachineError("");
     if (!machine) return;
     let gone = false;
     Promise.resolve(remoteCheck(machine)).then((c) => {
       if (!gone && c?.agents) setThere(Object.fromEntries(Object.entries(c.agents).map(([k, a]) => [k, !!a?.installed && !!a?.signed_in])) as Clis);
-    }, (e) => !gone && setCheckError(message(e)));
+    }, (e) => !gone && setMachineError(`${machine} can’t be reached, so its agents can’t be listed. ${message(e)}`));
     return () => { gone = true; };
   }, [machine]);
   // Containers need Docker Desktop running and the container built: asked again every few seconds on Team and start.
@@ -342,8 +345,10 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const add = () => {
     // the builder role's own job, not a preset's (the one-agent preset's builder "does the whole task")
     const builder = kinds.builder;
+    // It reports to the team's lead, which sends it work: a second top agent would get the whole task or none.
+    const lead = roles.find((r) => !r.parent)?.name ?? null;
     setRoles([...roles, fit([{ name: freeName("builder", roles), agent: installed[0]?.[0] ?? "claude", job: builder?.job ?? "Builds one piece at a time",
-      checkout: "branch", parent: null, brief: builder?.brief ?? "", kind: "builder" }], defaults ?? null)[0]]);
+      checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], defaults ?? null)[0]]);
     touched();
   };
   const saveDefaults = (d: Partial<TeamDefaults>) => {
@@ -520,7 +525,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         }}
         onUse={(p) => { touched(); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
         onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(message(e)))} />}
-      folder={project || folderNote ? { name, check, error: folderNote || checkError, setup: folder,
+      folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(message(e))),
         onSaved: () => void verify(project, true), onContinueWithout: () => { setWithout(true); setPage("team"); } } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}

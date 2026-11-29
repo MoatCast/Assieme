@@ -84,6 +84,17 @@ test("after an answer the card says what was sent, until the agent moves on", as
   expect(screen.queryByText(/Sent to planner/)).toBeNull();
 });
 
+test("an answer from the palette shows as sent, and an old one doesn't cover the next question", async () => {
+  const answered = { role: "planner", label: "Behind a flag", held: null, nonce: 1 };
+  const { rerender, props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }), { answered: null });
+  rerender(<AgentPanel {...props} answered={answered} />);
+  expect(screen.getByRole("status").textContent).toMatch(/Sent to planner .*Behind a flag/);
+  cleanup();
+  await show(pane("planner", { state: "asking", fix: Q("Which file?") }), { answered });
+  expect(screen.getByTestId("card")).toBeTruthy();
+  expect(screen.queryByText(/Sent to planner/)).toBeNull();
+});
+
 test("a digit answers the question, once", async () => {
   await show(pane("planner", { state: "asking", fix: Q("Go?") }));
   await act(async () => { fireEvent.keyDown(window, { key: "2" }); });

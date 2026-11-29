@@ -246,6 +246,22 @@ test("a remote machine's project is typed for it, checked there and started ther
   expect(b.startTeam).not.toHaveBeenCalled();
 });
 
+test("a machine that can't be reached says so, and still says so once a folder is typed", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
+  rm.remoteCheck.mockRejectedValue(new Error("ssh: connect to host gpu-box: Connection refused"));
+  rm.checkProjectOn.mockRejectedValue(new Error("unreachable"));
+  await open();
+  fireEvent.click(button("Machine: This Mac"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /gpu-box/ }));
+  await flush();
+  screen.getByText(/gpu-box can’t be reached, so its agents can’t be listed\. ssh: connect/);
+  const path = screen.getByLabelText("Project folder");
+  fireEvent.change(path, { target: { value: "~/shop" } });
+  fireEvent.keyDown(path, { key: "Enter" });
+  await flush();
+  screen.getByText(/gpu-box can’t be reached/);
+});
+
 const PROJECT = "/Users/me/shop";
 const stored = () => JSON.parse(localStorage.getItem("assieme.newteam.draft") ?? "null");
 const keep = (extra = {}) => localStorage.setItem("assieme.newteam.draft", JSON.stringify({ machine: null, project: "/Users/me/old",
@@ -348,6 +364,9 @@ test("an added agent does a builder's job, and a new role renames an agent named
   expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeTruthy();
   expect(screen.queryByText("builder-2")).toBeNull();
   expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeTruthy();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["builder", null], ["reviewer", "builder"]]);
 });
 
 test("the last project chosen for the person is no draft: Cancel closes without asking", async () => {

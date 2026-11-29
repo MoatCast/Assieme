@@ -229,9 +229,13 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     setHinted(null);
     setSaid(null);
   }, [was]);
-  // An answer sent from the command palette shows here as if pressed on the card.
+  // An answer sent from the command palette shows here as if pressed on the card. Only a new one: the panel remounts
+  // when another agent is chosen, and an old answer would cover the question asked since.
+  const seenAnswer = useRef(answered?.nonce);
   useEffect(() => {
-    if (answered && answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? hhmm(new Date()), held: answered.held, was });
+    if (!answered || answered.nonce === seenAnswer.current) return;
+    seenAnswer.current = answered.nonce;
+    if (answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? hhmm(new Date()), held: answered.held, was });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 

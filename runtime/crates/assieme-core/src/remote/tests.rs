@@ -394,3 +394,39 @@ fn the_line_lost_notice_shows_even_if_the_line_dropped_mid_sequence() {
     screen.write(lost_notice("rohan").as_bytes());
     assert!(screen.plain_text().contains("[line to rohan lost"));
 }
+
+#[tokio::test]
+async fn an_attach_that_finishes_after_its_viewer_left_ends_the_stream_there() {
+    let root =
+        crate::test_tmp().join(format!("asm-late-attach-{}-{}", std::process::id(), crate::platform::random_hex()));
+    let paths = Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
+    let machine: Machine = serde_json::from_value(json!({
+        "name": "away", "target": "away", "id": "away", "host": "away", "version": "test", "session": null
+    }))
+    .unwrap();
+    let (frames, mut rx) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({"features": []}));
+    core.lock().lines.insert("away".into(), LineState::Connected(line.clone()));
+    let conn = Arc::new(Conn::default());
+    let task = tokio::spawn({
+        let (core, conn) = (core.clone(), conn.clone());
+        async move { attach(&core, &conn, &machine, json!({"terminal": "t1"})).await }
+    });
+    let request = rx.recv().await.unwrap();
+    let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
+    conn_gone(&core, &conn); // the viewer pressed Ctrl-C while the call crossed the network
+    line.take_reply(json!({"id": request["id"], "result": {"channel": 10}}));
+    assert!(task.await.unwrap().is_err());
+    assert!(core.lock().relayed.is_empty());
+    assert!(!lock(&line.streams).contains_key(&10));
+    assert_eq!(rx.recv().await.unwrap(), wire::encode(10, wire::CLOSE, b""));
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}

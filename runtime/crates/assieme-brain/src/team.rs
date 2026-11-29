@@ -179,6 +179,27 @@ pub fn plain_start_error(message: &str) -> String {
     out
 }
 
+fn blocked_hint(role: &Role) -> String {
+    format!(
+        "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
+        launch::name_of(&role.agent),
+        role.name
+    )
+}
+
+/// A live agent that never got its brief, e.g. after the person answered Codex's hook review: its screen decides,
+/// as at start. Whatever is still on screen stays the person's; Assieme only types the brief into a clear prompt.
+fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, status: &Value) -> Started {
+    let step = rt.read(t, 0).map(|screen| next_step(&screen, status));
+    let done = match step {
+        Ok(Step::Brief) => send_brief(rt, t, role, task, tm).map(|()| started(&role.name, Some(t), "running", "")),
+        Ok(Step::Review | Step::Wait) => Ok(started(&role.name, Some(t), "needs-you", &review_hint(role))),
+        Ok(_) => Ok(started(&role.name, Some(t), "needs-you", &blocked_hint(role))),
+        Err(e) => Err(e.into()),
+    };
+    done.unwrap_or_else(|e: BrainError| started(&role.name, Some(t), "failed", &plain_start_error(&e.message)))
+}
+
 /// What a starting agent's screen and status call for next.
 #[derive(Debug, PartialEq)]
 enum Step {
@@ -293,15 +314,8 @@ fn start_role(
                 continue;
             }
             Step::Review => return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role))),
-            Step::Blocked => {
-                // its own setup or terms: the person's to answer, not ours
-                let hint = format!(
-                    "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
-                    launch::name_of(&role.agent),
-                    role.name
-                );
-                return Ok(started(&role.name, Some(&t), "needs-you", &hint));
-            }
+            // its own setup or terms: the person's to answer, not ours
+            Step::Blocked => return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role))),
             Step::Brief => {
                 send_brief(rt, &t, role, task, tm)?;
                 return Ok(started(&role.name, Some(&t), "running", ""));
@@ -383,12 +397,8 @@ pub fn start(
                 s
             }
             Some(row) if row["briefed"] == true => started(&role.name, row["address"].as_str(), "already-running", ""),
-            Some(row) if !row["status"].is_null() => {
-                // live but never briefed, e.g. after the user answered Codex's hook review
-                send_brief(rt, row["address"].as_str().unwrap_or(""), role, mine, tm)?;
-                started(&role.name, row["address"].as_str(), "running", "")
-            }
-            Some(row) => started(&role.name, row["address"].as_str(), "needs-you", &review_hint(role)),
+            // one that can't take its brief doesn't stop the rest either
+            Some(row) => brief_live(rt, row["address"].as_str().unwrap_or(""), role, mine, tm, &row["status"]),
         };
         addresses.insert(role.name.clone(), s.address.clone());
         out.push(s);
