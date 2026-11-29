@@ -29,6 +29,10 @@ const BAR_MS = 150; // 8 conductor frames make a 1.2 s bar
 const FLIGHT_MS = 2500;
 const QUIET_MS = 4000;
 const BIG = 8; // more agents than this, with groups: sections
+const SPREAD = 96; // the widest gap between neighbours, so a small band still fills the stage
+const TAG_MAX = 128; // a name tag's widest, CSS px (Stage.css)
+const TAG_H = 26; // a tag's height with its edge, CSS px
+const ASSIEME_TAG = 96; // about the width of the Assieme tag, CSS px
 
 /** Strings and the reviewer in front; the piano and the bass at the back, as in the storyboard. */
 const BACK_ROW: Instrument[] = ["piano", "bass", "trumpet"];
@@ -97,13 +101,28 @@ export function seat(nodes: { role: string; group: string | null }[], instrument
     ? [...nodes].sort((a, b) => (a.group === b.group ? 0 : a.group === null ? 1 : b.group === null ? -1 : a.group.localeCompare(b.group)))
     : nodes;
   const n = order.length;
-  const step = n > 1 ? Math.min(52, (BAND.to - BAND.from - 40) / (n - 1)) : 0;
-  const start = n > 1 ? BAND.from : (BAND.from + BAND.to - 40) / 2;
+  const step = n > 1 ? Math.min(SPREAD, (BAND.to - BAND.from - 40) / (n - 1)) : 0;
+  const start = BAND.from + (BAND.to - BAND.from - 40 - step * (n - 1)) / 2; // the band centred, not bunched on the left
   return order.map((node, i) => {
     const instrument = instrumentOf(node.role);
     // Crowded: alternate rows so no two neighbours stand on one line.
     const back = step < 44 ? i % 2 === 1 : BACK_ROW.includes(instrument);
     return { role: node.role, instrument, x: Math.round(start + i * step), floor: back ? BACK : FRONT, group: sections ? node.group : null };
+  });
+}
+
+/** How wide each name tag may be, in CSS px at scale k, so no two tags overlap: half the gap to the nearest tag on a
+ *  line near enough to touch, the Assieme tag over the podium included. A long name ends in "…". */
+export function tagRoom(seats: Seat[], k: number): number[] {
+  const tagY = (s: Seat) => (s.floor - 52 + 4) * k;
+  return seats.map((s) => {
+    let room = TAG_MAX;
+    for (const t of seats) {
+      if (t === s || Math.abs(tagY(t) - tagY(s)) >= TAG_H) continue;
+      room = Math.min(room, Math.abs(t.x - s.x) * k - 4); // two tags each this wide meet halfway, 4 px apart
+    }
+    if (Math.abs((COND.y - 45 + 2) * k - tagY(s)) < TAG_H) room = Math.min(room, 2 * ((COND.x - s.x - 20) * k - ASSIEME_TAG / 2 - 4));
+    return Math.max(24, Math.floor(room));
   });
 }
 
@@ -133,7 +152,7 @@ export function partners(role: string, edges: MapEdge[]) {
 
 const needsYou = (s: string) => s === "asking" || s === "stuck";
 /** A stuck agent Assieme is fixing keeps playing; it raises its hand only when it needs the person. */
-const poseOf = (n: MapNode, fixing: boolean) => (n.paused ? "asking" : n.state === "stuck" && fixing ? "working" : n.state === "waiting" ? "idle" : n.state);
+export const poseOf = (n: MapNode, fixing: boolean) => (n.paused ? "asking" : n.state === "stuck" && fixing ? "working" : n.state === "waiting" ? "idle" : n.state);
 
 export default function Stage({ team, nodes, edges = [], groups = [], checking = [], selected = null, onSelect, onOpenGroup }: {
   team?: string | null;
@@ -152,7 +171,9 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   const mode = useMusicianMode();
   const reduced = useReducedMotion();
   const front = useInFront();
-  const moving = mode === "animated" && !reduced && front && nodes.length > 0; // an empty stage waits, still
+  // The conductor conducts, and notes fly, only while someone plays; otherwise Assieme rests with the baton down.
+  const playing = nodes.some((n) => poseOf(n, checking.includes(n.role)) === "working");
+  const moving = mode === "animated" && !reduced && front && playing;
   const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState({ k: 2, left: 0, width: 2 * W });
   const k = fit.k;
@@ -182,6 +203,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
     [nodes.map((n) => n.role + n.group).join(), JSON.stringify(band), sections],
   );
   const at = new Map(seats.map((s) => [s.role, s]));
+  const room = tagRoom(seats, k);
   const head = (role: string) => {
     const s = at.get(role);
     return s ? { x: s.x + 20, y: s.floor - 52 + 4 } : { x: COND.x, y: COND.y - 45 };
@@ -248,14 +270,14 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         <img className="stage-backdrop" src={backdrop} alt="" width={W} height={H} draggable={false} />
         {[...seats].sort((a, b) => a.floor - b.floor).map((s) => {
           const n = nodes.find((x) => x.role === s.role)!;
-          const done = n.state === "idle" || n.state === "exited";
+          const done = n.state === "idle"; // stopped already shows grey (Musician.css): one treatment, not both
           return (
             <span key={s.role} className={`stage-player${dim(s.role) ? " dim" : ""}${done ? " done" : ""}`} style={{ left: s.x, top: s.floor - 52 }}>
               <Musician instrument={s.instrument} state={poseOf(n, checking.includes(s.role))} role={s.role} scale={1} />
             </span>
           );
         })}
-        <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : 0)} alt="" width={38} height={45}
+        <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={45}
           style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
         {p && <img className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />}
       </div>
@@ -265,7 +287,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
           {g.name} <span>· {g.count}</span>
         </button>
       )))}
-      {seats.filter(tagShown).map((s) => {
+      {seats.map((s, i) => [s, room[i]] as const).filter(([s]) => tagShown(s)).map(([s, max]) => {
         const mate = mates?.get(s.role);
         return (
           <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: x0 + px(s.x + 20), top: px(s.floor - 52 + 4) }}>
@@ -278,7 +300,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
             )}
             <button type="button" className={`stage-tag${s.role === selected ? " selected" : ""}`} aria-pressed={s.role === selected}
               onMouseEnter={() => setHover(s.role)} onFocus={() => setHover(s.role)} onBlur={() => setHover(null)}
-              onClick={() => onSelect?.(s.role)} title={s.role}>
+              onClick={() => onSelect?.(s.role)} title={s.role} style={max < TAG_MAX ? { maxWidth: max } : undefined}>
               <span className="stage-tag-name">{s.role}</span>
             </button>
           </span>

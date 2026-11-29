@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MapEdge, MapNode } from "./bridge";
-import Stage, { arc, partners, seat, STAGE_KEY, useStageShown } from "./Stage";
+import Stage, { arc, partners, seat, STAGE_KEY, tagRoom, useStageShown } from "./Stage";
 
 afterEach(() => {
   cleanup();
@@ -56,7 +56,8 @@ test("seats spread across the band, the piano and the bass a row back, a crowd a
   const inst = (r: string) => (r === "planner" ? "piano" : r === "bass" ? "bass" : "violin") as never;
   const s = seat([{ role: "a", group: null }, { role: "planner", group: null }, { role: "b", group: null }], inst, false);
   expect(s.map((x) => x.floor)).toEqual([95, 72, 95]);
-  expect(s[1].x - s[0].x).toBe(52);
+  expect(s[1].x - s[0].x).toBe(96); // a small band spreads out, centred on the band's width rather than bunched on the left
+  expect(s[0].x - 14).toBe(312 - (s[2].x + 40));
   const crowd = seat(Array.from({ length: 12 }, (_, i) => ({ role: `r${i}`, group: i < 6 ? "x" : "y" })), inst, true);
   expect(new Set(crowd.map((x) => x.floor)).size).toBe(2);
   expect(Math.max(...crowd.map((x) => x.x)) + 40).toBeLessThanOrEqual(312);
@@ -78,4 +79,36 @@ test("a big team sits in sections with a sign each", () => {
   expect(screen.queryByRole("button", { name: "a0" })).toBeNull();
   fireEvent.mouseEnter(screen.getByRole("button", { name: "backend · 5" }));
   expect(screen.getByRole("button", { name: "a0" })).toBeTruthy();
+});
+
+test("the conductor conducts only while someone plays; idle, asking or stopped bands leave it resting", () => {
+  vi.useFakeTimers();
+  const src = (c: HTMLElement) => c.querySelector<HTMLImageElement>(".stage-conductor")!.getAttribute("src")!;
+  const { container, rerender } = render(<Stage nodes={[node("a", "exited"), node("b", "idle"), node("c", "asking")]} edges={[edge("a", "b", 3)]} />);
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(src(container)).toMatch(/conductor-hold/);
+  expect(container.querySelector(".stage-note")).toBeNull();
+  rerender(<Stage nodes={[node("a", "working"), node("b", "idle")]} edges={[edge("a", "b", 3)]} />);
+  const seen = new Set<string>();
+  for (let i = 0; i < 8; i++) { act(() => { vi.advanceTimersByTime(150); }); seen.add(src(container)); }
+  expect(seen.size).toBeGreaterThan(1);
+  vi.useRealTimers();
+});
+
+test("a stopped musician is grey only, without the idle fade on top", () => {
+  const { container } = render(<Stage nodes={[node("a", "exited"), node("b", "idle")]} />);
+  const players = [...container.querySelectorAll(".stage-player")];
+  expect(players.filter((p) => p.classList.contains("done"))).toHaveLength(1);
+  expect(container.querySelectorAll(".musician.stopped")).toHaveLength(1);
+});
+
+test("name tags never overlap: each is at most as wide as the room to its nearest neighbour on a touching line", () => {
+  for (const n of [2, 3, 5, 8]) for (const k of [1, 2]) {
+    const s = seat(Array.from({ length: n }, (_, i) => ({ role: `r${i}`, group: null })), () => "violin", false);
+    const room = tagRoom(s, k);
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      if (Math.abs(s[i].floor - s[j].floor) * k >= 26) continue;
+      expect((room[i] + room[j]) / 2).toBeLessThanOrEqual(Math.abs(s[i].x - s[j].x) * k);
+    }
+  }
 });

@@ -16,7 +16,7 @@ export function poseFor(state: string): Pose {
 const NAMES: Record<Instrument, string> = { piano: "piano", reviewer: "score", violin: "violin", cello: "cello", bass: "bass",
   timpani: "timpani", flute: "flute", clarinet: "clarinet", trumpet: "trumpet" };
 const WORDS: Record<string, string> = { working: "working", asking: "needs you", stuck: "needs you", idle: "idle",
-  waiting: "has work waiting", exited: "stopped" };
+  waiting: "has work waiting", exited: "stopped", done: "done", checking: "Assieme is checking" };
 
 /** "builder-2, violin, needs you": what a screen reader hears. The state words stay on screen beside the picture too. */
 export const musicianLabel = (role: string, instrument: Instrument, state: string) =>

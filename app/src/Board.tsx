@@ -35,6 +35,10 @@ function noted(authors: string[]) {
   return [...new Set(authors)].map((a) => ({ author: a, n: authors.filter((x) => x === a).length }));
 }
 
+/** The card's own state, not what its agent does elsewhere: only a card in Doing follows the agent live. */
+export const cardState = (card: Pick<BoardCard, "status" | "needs_you">, live: string | undefined) =>
+  card.needs_you ? "asking" : card.status === "doing" ? live ?? "idle" : card.status === "todo" ? "idle" : "done";
+
 /** An agent as its sprite beside its name, as on Paper's board cards. */
 function Seat({ team, role, state }: { team: string; role: string; state: string }) {
   const band = useBand(team);
@@ -206,7 +210,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, run, onGive
       {card.needs_you && <div className="task-waits"><i />{card.note || "Waiting for your answer"}</div>}
       {(card.role || line) && (
         <div className="task-who">
-          {card.role && <Seat team={team} role={card.role} state={agent?.state ?? "idle"} />}
+          {card.role && <Seat team={team} role={card.role} state={cardState(card, agent?.state)} />}
           {branch ? <span>{plural(branch.files, "file")} · <b className="add">+{branch.add}</b> <b className="del">−{branch.del}</b></span>
             : line && <span className={needs ? "says" : ""}>{line}</span>}
         </div>

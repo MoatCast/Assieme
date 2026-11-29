@@ -86,14 +86,19 @@ const conductor = (motion: string, kind: Kind, extra: Partial<Layer> = {}) =>
 const ROW: Record<string, number> = { piano: 0, pianist: 0, violin: 0, cello: 0, bass: 0, harp: 0,
   reviewer: 1, flute: 1, clarinet: 1, trumpet: 2, horn: 2, tuba: 2, timpani: 2 };
 
-/** Seats in two rows facing the podium, alternating back and front from the podium out, closing up as the team grows
- *  so the band stays right of the text column (x >= 336). */
+/** Seats between the text column (x >= 336) and the podium, the first nearest the podium. Neighbours stand one step
+ *  apart; a step under a seated player's width (72 px) adds a row further back, so no two in one row overlap and the
+ *  rows behind show heads and instruments over the front. Two fit side by side; feet stay clear of the floor's edge.
+ *  shortcut: from eight seats the 110 px between the text column and the podium crowds one row; letting the band reach
+ *  left of x 336 on wide windows would fix it. */
 export function seatSpots(n: number): { x: number; y: number }[] {
-  const back = Math.ceil(n / 2), front = Math.floor(n / 2);
-  const step = (count: number) => (count > 1 ? Math.min(46, 84 / (count - 1)) : 0);
-  return Array.from({ length: n }, (_, i) => (i % 2 === 0
-    ? { x: Math.round(420 - step(back) * (i / 2)), y: BACK }
-    : { x: Math.round(462 - step(front) * ((i - 1) / 2)), y: FRONT }));
+  const LEFT = 336, RIGHT = 446, WIDE = 72, BACK_Y = 280, FRONT_Y = 332;
+  const step = n > 1 ? Math.min(78, (RIGHT - LEFT) / (n - 1)) : 0;
+  const rows = n > 1 ? Math.min(4, Math.ceil(WIDE / step)) : 1;
+  return Array.from({ length: n }, (_, i) => ({
+    x: Math.round(RIGHT - step * i),
+    y: rows === 1 ? FRONT_Y - 8 : Math.round(BACK_Y + ((FRONT_Y - BACK_Y) * (i % rows)) / (rows - 1)),
+  }));
 }
 const ordered = (seats: SeatOnStage[]) =>
   seats.map((s, i) => ({ s, i })).sort((a, b) => (ROW[a.s.instrument] ?? 1) - (ROW[b.s.instrument] ?? 1) || a.i - b.i).map((x) => x.s);

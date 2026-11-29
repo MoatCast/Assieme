@@ -137,6 +137,7 @@ test("an unreachable machine keeps every row, with hollow dots", () => {
   const m = model(MAP({ unreachable: { name: "Mac mini" } as never, panes: [pane("a"), pane("b", { state: "asking", fix: Q("Go?") })] }), [], [], {});
   expect(m.stale).toBe(true);
   expect([...m.needs, ...(m.working as Row[])].map((r) => r.dot)).toEqual(["stale", "stale"]);
+  expect((m.working as Row[])[0].pose).toBe("idle"); // the data is old: a working musician stops playing
 });
 
 test("a stopped team summarises its run", () => {
