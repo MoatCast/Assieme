@@ -43,15 +43,24 @@ def backstage_backdrop(dim):
                                service.GROUND)
 
 
+REFERENCE = ("stand-case", "stand")  # the standing pose that fixes a character's body x
+
+
 def anchor_frames(boxes):
-    """Append each frame's x anchor: the centre of its animation's union box, so every frame of a walk, step or
-    check-watch shares one origin (frames are drawn in place; centring each on its own box slid the body)."""
+    """Append each frame's x anchor. A character drawn in place keeps its body at one canvas x in every pose, so one
+    anchor serves all its poses: the centre of its standing pose's box (placements keep their old centre). Anything
+    without a standing pose (the conductor, props) takes the centre of its animation's union box."""
+    ref = {}
+    for k, b in boxes.items():
+        who, _, name = k.partition("/")
+        if name in REFERENCE and who not in ref:
+            ref[who] = (b[2] + b[4]) / 2
     stems = {}
     for k, b in boxes.items():
         stems.setdefault(re.sub(r"-\d+$", "", k), []).append(b)
     for k, b in boxes.items():
         group = stems[re.sub(r"-\d+$", "", k)]
-        b.append((min(g[2] for g in group) + max(g[4] for g in group)) / 2)
+        b.append(ref.get(k.split("/")[0], (min(g[2] for g in group) + max(g[4] for g in group)) / 2))
 
 
 def main():

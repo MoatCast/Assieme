@@ -211,11 +211,27 @@ def test_order():
     assert clean.order([0, 1, 2], loop=True) == [0, 1, 2, 1]
 
 
-def test_anchors_shared_per_animation():
-    ok = {"a/walk-0": [56, 56, 10, 0, 30, 56, 25.0], "a/walk-1": [56, 56, 12, 0, 40, 56, 25.0]}
+def test_anchors_shared_per_character_and_animation():
+    ok = {"a/stand-case": [56, 56, 10, 0, 30, 56, 20.0], "a/walk-0": [56, 56, 10, 0, 30, 56, 20.0],
+          "a/walk-1": [56, 56, 12, 0, 40, 56, 20.0], "p/walk-0": [56, 56, 10, 0, 30, 56, 20.0]}
     assert check.check_anchors(ok) == []
-    assert check.check_anchors({**ok, "a/walk-1": [56, 56, 12, 0, 40, 56, 26.0]})  # slid
+    assert check.check_anchors({**ok, "a/walk-1": [56, 56, 12, 0, 40, 56, 26.0]})  # slid in the animation
+    assert check.check_anchors({**ok, "a/step-forward-0": [56, 56, 10, 0, 30, 56, 30.0]})  # jump between poses
     assert check.check_anchors({"a/walk-0": [56, 56, 10, 0, 30, 56]})  # no anchor
+
+
+def test_body_x_fails_when_a_pose_moves_the_head():
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "a"))
+        for name, x in (("stand-case", 20), ("walk-0", 20), ("walk-1", 24)):
+            frame(colour=PAL[0], at=(x, 5)).save(os.path.join(d, "a", name + ".png"))
+        assert check.check_body_x(d)
+        frame(colour=PAL[0], at=(20, 5)).save(os.path.join(d, "a", "walk-1.png"))
+        assert check.check_body_x(d) == []
+
+
+def test_shipped_body_x():
+    assert check.check_body_x(os.path.join(HERE, "final")) == []
 
 
 def test_shipped_anchors():
