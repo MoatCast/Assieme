@@ -140,9 +140,16 @@ pub fn menu_context(screen: &str) -> String {
 /// The agent's last message, when its last paragraph is a question, as one line.
 pub fn question(screen: &str) -> Option<String> {
     let lines = tail(screen);
-    let start = lines.iter().rposition(|l| AGENT_TEXT.is_match(l))?;
-    let mut body = vec![AGENT_TEXT.captures(lines[start])?[1].to_string()];
-    for l in &lines[start + 1..] {
+    // a long reply's first line ("⏺ …") can be above the screen: its indented lines still are on it
+    let (start, mut body) = match lines.iter().rposition(|l| AGENT_TEXT.is_match(l)) {
+        Some(i) => (i + 1, vec![AGENT_TEXT.captures(lines[i])?[1].to_string()]),
+        // never a menu's own prompt: only a reply's lines, indented by two spaces, with no menu below them
+        None if menu(screen).is_empty() => {
+            (lines.iter().position(|l| l.starts_with("  ") && !strip(l).is_empty())?, vec![])
+        }
+        None => return None,
+    };
+    for l in &lines[start..] {
         // The message's own lines are indented; the CLI's status lines ("✻ Brewed for 3s") and the input box aren't.
         if BOX.is_match(l) || (!strip(l).is_empty() && !l.starts_with(isspace)) {
             break;
@@ -201,6 +208,16 @@ mod tests {
         let live = "Reviewer: I sent commit 8b5bd0b to the reviewer.\n\nDone, with the pytest run blocked on the missing \
                     package. Needs a decision: install pytest here, or accept the stdlib run as the evidence.";
         assert!(asked_in(live).is_some_and(|q| q.starts_with("Done, with the pytest run")));
+    }
+
+    #[test]
+    fn a_reply_whose_first_line_scrolled_away_still_gives_its_question() {
+        let screen = "  Open issue: install pytest yourself, or tell me which interpreter has it.\n\n  Done. Needs a \
+                      decision: install pytest here, or accept the stdlib run.\n\n✻ Cogitated for 18s\n❯ \n";
+        assert_eq!(
+            question(screen).as_deref(),
+            Some("Done. Needs a decision: install pytest here, or accept the stdlib run.")
+        );
     }
 
     #[test]
