@@ -251,3 +251,14 @@ if __name__ == "__main__":
                 print("FAIL", name, e)
     print(f"{fails} failed")
     sys.exit(1 if fails else 0)
+
+
+def test_band_and_team_stage_in_palette():
+    # P4: the band's musicians and the team stage's conductor and note are on the Assieme palette too.
+    import glob
+    app = os.path.join(HERE, "..", "..", "app", "src", "assets")
+    files = glob.glob(os.path.join(app, "musicians", "*", "*.png")) + glob.glob(os.path.join(app, "stage", "conductor-*.png"))
+    files.append(os.path.join(app, "stage", "note.png"))
+    assert len(files) > 100
+    errs = [(p, check.check_frame(p, PAL, size=None)) for p in files]
+    assert not [e for e in errs if e[1]], [(os.path.relpath(p, app), e[:3]) for p, e in errs if e]

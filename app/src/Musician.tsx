@@ -5,7 +5,7 @@ import "./Musician.css";
 
 export type Pose = "play" | "rest" | "hand" | "grey";
 
-/** Working plays; asking or stuck raises a hand; stopped is grey; any other state, known or not yet, rests. */
+/** Working plays; asking or stuck raises a hand; stopped is grey; any other state, known or not yet, rests (and breathes). */
 export function poseFor(state: string): Pose {
   if (state === "working") return "play";
   if (state === "asking" || state === "stuck") return "hand";
@@ -42,6 +42,8 @@ export const SPRITE_W = 40;
 export const SPRITE_H = 52;
 const HAND = { w: 56, h: 66, x: 8, y: 14 };
 const LOOP = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]; // the loops play forward and back
+const BOB = ["needs-you", "needs-you-1", "needs-you-2", "needs-you-2", "needs-you-1", "needs-you"]; // the "!" bubble rises 2 px and settles, on the band's clock
+const BREATH = ["resting", "resting", "resting", "resting-1", "resting-1", "resting-1"]; // resting: the shoulders drop 1 px under a still head, and rise
 export const FRAME_MS = 300; // Paper "the stage, storyboard": the band moves 300 ms a frame
 
 /** One clock for every playing musician, so they keep time together. It stops while the window is not in front. */
@@ -98,15 +100,16 @@ export default function Musician({ instrument, state, role, scale = 1, noDot = f
   const reduced = useReducedMotion();
   const mode = useMusicianMode();
   const pose = poseFor(state);
-  const playing = pose === "play" && !reduced && mode === "animated"; // Still, or Reduce Motion: first frame
+  const moves = !reduced && mode === "animated"; // Still, or Reduce Motion: first frame
+  const playing = pose === "play" && moves;
   const [el, setEl] = useState<HTMLSpanElement | null>(null);
   const shown = useShown(el);
-  const frame = useBandFrame(playing && shown);
+  const frame = useBandFrame((playing || ((pose === "hand" || pose === "rest") && moves)) && shown);
   const label = musicianLabel(role, instrument, state);
   if (mode === "off") return noDot ? null : <span className={`dot state-${state}`} role="img" aria-label={label} />; // as before
   const name = ART[instrument] ?? (sprite(instrument, "resting") ? instrument : "violin");
   const hand = pose === "hand";
-  const file = hand ? "needs-you" : pose === "grey" ? "stopped" : pose === "rest" ? "resting" : `playing-${frame}`;
+  const file = hand ? BOB[frame] : pose === "grey" ? "stopped" : pose === "rest" ? BREATH[frame] : `playing-${frame}`;
   return (
     <span ref={setEl} className={`musician sprite${pose === "grey" ? " stopped" : ""}${playing ? " playing" : ""}`} role="img" aria-label={label}
       style={{ width: SPRITE_W * scale, height: SPRITE_H * scale }}>

@@ -90,6 +90,34 @@ describe("the PixelLab sprites", () => {
     vi.useRealTimers();
   });
 
+  test("needs you keeps the figure still while its bubble rises 2 px and settles, on the band's clock", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { container } = render(<Musician instrument="violin" state="asking" role="a" />);
+    const bob = () => container.querySelector("img")!.getAttribute("src")!.match(/needs-you(?:-(\d))?\.png/)![1] ?? "0";
+    const seen = [bob()];
+    for (let i = 0; i < 10; i++) {
+      act(() => vi.advanceTimersByTime(FRAME_MS));
+      seen.push(bob());
+    }
+    expect(seen.join("")).toBe("01221012210");
+    vi.useRealTimers();
+  });
+
+  test("a resting musician breathes on the band's clock: shoulders down a pixel under a still head, then back", () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { container } = render(<Musician instrument="cello" state="idle" role="a" />);
+    const breath = () => (container.querySelector("img")!.getAttribute("src")!.includes("resting-1") ? "1" : "0");
+    const seen = [breath()];
+    for (let i = 0; i < 10; i++) {
+      act(() => vi.advanceTimersByTime(FRAME_MS));
+      seen.push(breath());
+    }
+    expect(seen.join("")).toBe("00011111000");
+    vi.useRealTimers();
+  });
+
   test("a musician that is not drawn (hidden, or scrolled away) takes no part in the clock", () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);

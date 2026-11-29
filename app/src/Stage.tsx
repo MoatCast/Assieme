@@ -126,6 +126,21 @@ export function tagRoom(seats: Seat[], k: number): number[] {
   });
 }
 
+/** The stage's scale and left edge, CSS px, in a box `width` wide (Paper "the stage, storyboard", sketch 8). Whole
+ *  pixels only. The whole stage at the largest scale that fits; below 2x, still 2x when the band and the podium fit,
+ *  with the curtains and the empty floor at the sides cut off and the band and podium centred. Name tags (TAG_MAX
+ *  and ASSIEME_TAG CSS px wide) count, so a musician or a tag is never cut. */
+export function stageFit(width: number, seats: Seat[]): { k: number; x0: number } {
+  const whole = Math.max(1, Math.floor(width / W));
+  const k = whole >= 2 ? whole : 2;
+  const lo = Math.min(COND.x - 19, ...seats.map((s) => Math.min(s.x, s.x + 20 - TAG_MAX / 2 / k))) - 4;
+  const hi = Math.max(COND.x + 19, COND.x + ASSIEME_TAG / 2 / k) + 4;
+  if (whole < 2 && (hi - lo) * k > width) return { k: 1, x0: Math.max(0, Math.round((width - W) / 2)) };
+  if (W * k <= width) return { k, x0: Math.round((width - W * k) / 2) };
+  const centred = Math.round(width / 2 - ((lo + hi) / 2) * k);
+  return { k, x0: Math.min(0, Math.max(width - W * k, centred)) }; // the art always fills the box
+}
+
 /** A note's place along its arc from one head to another, u in [0, 1]; longer hops rise higher. */
 export function arc(a: { x: number; y: number }, b: { x: number; y: number }, u: number) {
   const lift = 6 + 0.12 * Math.hypot(b.x - a.x, b.y - a.y);
@@ -175,9 +190,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   const playing = nodes.some((n) => poseOf(n, checking.includes(n.role)) === "working");
   const moving = mode === "animated" && !reduced && front && playing;
   const box = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState({ k: 2, left: 0, width: 2 * W });
-  const k = fit.k;
-  const x0 = Math.max(0, Math.round((fit.width - W * k) / 2));
+  const [width, setWidth] = useState(2 * W);
   const [hover, setHover] = useState<string | null>(null);
   useEffect(() => { setHover(null); setHoverGroup(null); }, [team]);
   const [hoverGroup, setHoverGroup] = useState<string | null>(null);
@@ -188,7 +201,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
     const el = box.current;
     if (!el) return;
     // Whole pixels only: the art never smooths, and the spare width is shared on both sides.
-    const fit = () => el.clientWidth && setFit({ k: Math.max(1, Math.floor(el.clientWidth / W)), left: 0, width: el.clientWidth });
+    const fit = () => el.clientWidth && setWidth(el.clientWidth);
     fit();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(fit);
@@ -202,6 +215,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [nodes.map((n) => n.role + n.group).join(), JSON.stringify(band), sections],
   );
+  const { k, x0 } = stageFit(width, seats);
   const at = new Map(seats.map((s) => [s.role, s]));
   const room = tagRoom(seats, k);
   const head = (role: string) => {

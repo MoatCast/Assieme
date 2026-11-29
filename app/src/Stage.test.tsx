@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MapEdge, MapNode } from "./bridge";
-import Stage, { arc, partners, seat, STAGE_KEY, tagRoom, useStageShown } from "./Stage";
+import Stage, { arc, partners, seat, STAGE_KEY, stageFit, tagRoom, useStageShown, W } from "./Stage";
 
 afterEach(() => {
   cleanup();
@@ -111,4 +111,21 @@ test("name tags never overlap: each is at most as wide as the room to its neares
       expect((room[i] + room[j]) / 2).toBeLessThanOrEqual(Math.abs(s[i].x - s[j].x) * k);
     }
   }
+});
+
+test("the stage keeps 2x in a narrower box by cutting its sides, and drops to 1x only when the band and podium don't fit", () => {
+  const two = seat([{ role: "a", group: null }, { role: "b", group: null }], () => "violin", false);
+  expect(stageFit(2 * W, two)).toEqual({ k: 2, x0: 0 }); // the whole stage fits
+  expect(stageFit(2 * W + 40, two)).toEqual({ k: 2, x0: 20 }); // spare width shared on both sides
+  const narrow = stageFit(640, two);
+  expect(narrow.k).toBe(2);
+  expect(narrow.x0).toBeLessThan(0); // the left curtain is cut
+  expect(narrow.x0).toBeGreaterThanOrEqual(640 - 2 * W); // the art still fills the box
+  const left = Math.min(...two.map((s) => s.x + 20 - 64 / 2)) * 2 + narrow.x0;
+  const right = (351 + 48 / 2) * 2 + narrow.x0;
+  expect(left).toBeGreaterThanOrEqual(0); // no musician or tag cut
+  expect(right).toBeLessThanOrEqual(640);
+  const six = seat(["a", "b", "c", "d", "e", "f"].map((role) => ({ role, group: null })), () => "violin", false);
+  expect(stageFit(640, six)).toEqual({ k: 1, x0: Math.round((640 - W) / 2) }); // a wide band can't be cropped: 1x
+  expect(stageFit(3 * W, six).k).toBe(3);
 });
