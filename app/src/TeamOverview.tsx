@@ -77,6 +77,8 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const watchOnly = map.found && !map.run_by_assieme;
   const stage = mode !== "off" && !map.unreachable && map.nodes.length > 0;
   const quietSoFar = !starting && !fixes.length;
+  // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes.
+  const allQuiet = !live.some((p) => p.state === "asking" || p.state === "stuck" || p.state === "waiting");
   const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
     : quietSoFar ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
   const heading = fixed || checking
@@ -148,7 +150,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
               lists what it did here. If a fix doesn’t work, Assieme pauses the agent and asks you.</p>
           </>
         )}
-        {quietSoFar && !watchOnly && live.length > 0 && (
+        {quietSoFar && allQuiet && !watchOnly && live.length > 0 && (
           <div className="overview-watching">
             <span className="watching-head"><AssiemeBadge /> Watching {plural(live.length, "agent")}</span>
             <span className="watching-checks">

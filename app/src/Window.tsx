@@ -361,7 +361,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const watchOnly = map.found && !map.run_by_assieme;
   const startingNow = model.starting;
   const views: Record<View, string> = {
-    overview: startingNow ? "Starting" : watchOnly ? "Watching only" : fixed ? `${fixed} fixed today` : "No problems yet",
+    // "No problems yet" only while nobody needs you, or it contradicts the list beside it
+    overview: startingNow ? "Starting" : watchOnly ? "Watching only" : fixed ? `${fixed} fixed today` : model.needs.length ? "" : "No problems yet",
     terminals: startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
     board: map.open_tasks ? `${map.open_tasks} open task${map.open_tasks === 1 ? "" : "s"}` : "No tasks yet",
     activity: lastActivity(map.last_at, map.last_day),

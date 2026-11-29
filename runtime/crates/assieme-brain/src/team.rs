@@ -154,6 +154,30 @@ fn review_hint(role: &Role) -> String {
     )
 }
 
+/// A start error in the person's words. The runtime's own messages name terminal ids, builds and holders; the
+/// unknown rest is kept, or its first sentence when long.
+pub fn plain_start_error(message: &str) -> String {
+    let m = message.trim();
+    if m.contains("not current for core build") || m.contains("replaced this core's binary") || m.contains("no holder")
+    {
+        return "Assieme's background service is out of date. Quit Assieme and open it again, then choose Try again."
+            .into();
+    }
+    if m.contains(" is blocked (") {
+        return "It was asking a question before it got its task. Open its terminal, answer it, then choose Try again."
+            .into();
+    }
+    if m.chars().count() <= 160 {
+        return m.into();
+    }
+    let first = m.split_inclusive(". ").next().unwrap_or(m).trim_end();
+    let mut out: String = first.chars().take(160).collect();
+    if out.len() < first.len() {
+        out.push('…');
+    }
+    out
+}
+
 /// What a starting agent's screen and status call for next.
 #[derive(Debug, PartialEq)]
 enum Step {
@@ -343,7 +367,9 @@ pub fn start(
         let s = match live.get(&role.name) {
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);
-                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name])?;
+                // one agent that can't start doesn't stop the rest: its row says why
+                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name])
+                    .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
                 if let (Some(p), true) = (parent, only.is_some() && task.is_none() && s.state == "running") {
                     // an agent added to a running team: its parent's first message is long gone. The parent may
                     // have gone: the new agent still started.
@@ -384,6 +410,21 @@ mod tests {
         );
         assert_eq!(next_step(TRUST, &json!({"state": "idle"})), Step::Trust(vec!["down", "enter"]));
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
+    }
+
+    #[test]
+    fn start_errors_read_plainly() {
+        let holder =
+            "no holder: holder build 16777234:1 / login Some(LoginSession { id: 1 }) is not current for core build 2";
+        assert!(plain_start_error(holder).starts_with("Assieme's background service is out of date."));
+        assert!(plain_start_error("t8 is blocked (permission)").starts_with("It was asking a question"));
+        assert_eq!(
+            plain_start_error("not installed: codex. Install it, then start again."),
+            "not installed: codex. Install it, then start again."
+        );
+        let long = format!("First sentence. {}", "y".repeat(200));
+        assert_eq!(plain_start_error(&long), "First sentence.");
+        assert_eq!(plain_start_error(&"x".repeat(200)).chars().count(), 161);
     }
 
     #[test]

@@ -38,7 +38,7 @@ export const today = (d = new Date()) =>
 export const isGroup = (x: Row | Group): x is Group => "rows" in x;
 
 /** A starting agent has settled when its state is none of these (as the Team tab read it). */
-const UNSETTLED = ["needs-you", "not-reporting", "exited"];
+const UNSETTLED = ["needs-you", "not-reporting", "exited", "failed"];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);

@@ -69,6 +69,11 @@ test("no fixes yet: Assieme says what it is watching for", async () => {
   expect(within(did).queryByRole("button", { name: "See all in Activity ›" })).toBeNull();
 });
 
+test("the all-quiet checks don't show while an agent waits on you", async () => {
+  await show(MAP({ panes: [pane("a"), pane("b", { state: "asking" })] }));
+  expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();
+});
+
 test("what Assieme did: at most three rows, then See all in Activity", async () => {
   const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`));
   const props = await show(MAP({ panes: [pane("a")], done, fixes_today: { fixed: 4, checking: 0 } }));

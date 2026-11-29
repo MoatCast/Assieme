@@ -81,6 +81,9 @@ fn cap(text: &str) -> String {
 }
 
 /// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions.
+/// The panel's words for Claude Code's folder-trust prompt.
+const TRUST_QUESTION: &str = "Trust this folder so the agent can read, edit and run files in it?";
+
 pub fn button(role: &str, kind: &str, label: &str, send: Option<&str>, about: &str) -> Value {
     json!({"id": id(&[role, kind, label, send.unwrap_or("\0"), about]), "label": label, "kind": kind, "send": send})
 }
@@ -195,8 +198,13 @@ pub fn view(
             p["detail"] = json!(screen.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or(""));
         } else if state == "asking" {
             let screen = read(address);
-            let menu = if report.is_some() { vec![] } else { prompts::menu(&screen) };
+            // Claude Code's folder-trust prompt: its own keys (it may not number its choices), never "Allow once"
+            let trust = prompts::trust_keys(&screen);
+            let menu = if report.is_some() || trust.is_some() { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
+            if trust.is_some() {
+                q = Some(TRUST_QUESTION.into());
+            }
             let about = if menu.is_empty() { String::new() } else { prompts::menu_context(&screen) };
             let ours = prompts::permission_labels(&menu);
             let mut buttons: Vec<Value> = menu
@@ -205,7 +213,9 @@ pub fn view(
                     button(role, "menu", ours.get(n).copied().unwrap_or(label), Some(&n.to_string()), &about)
                 })
                 .collect();
-            if menu.is_empty() {
+            if let Some(keys) = &trust {
+                buttons = vec![button(role, "menu", "Trust this folder", Some(&keys.join(" ")), "")];
+            } else if menu.is_empty() {
                 q = q.or_else(|| prompts::question(&screen));
                 let got = q.as_deref().and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
                 buttons = got
@@ -303,7 +313,8 @@ pub fn act(
         _ => {}
     }
     let result = if kind == "menu" {
-        rt.keys(address, &[send]).map(|_| format!("pressed {send}"))
+        // a digit, or a few keys for a prompt that isn't numbered (the trust prompt: "down enter")
+        rt.keys(address, &send.split_whitespace().collect::<Vec<_>>()).map(|_| format!("pressed {send}"))
     } else {
         rt.send(address, send, 30.0).map(|_| "sent".into())
     };
@@ -422,5 +433,35 @@ mod hold_tests {
         fire(&id, move || s.store(true, Ordering::SeqCst));
         assert!(sent.load(Ordering::SeqCst));
         assert!(!unhold(&id), "too late: it has gone");
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn the_trust_prompt_gets_a_trust_key_not_allow_once() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked", "kind": "permission"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
+        let numbered = "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit";
+        let plain = "Accessing workspace:\n /tmp/x\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm";
+        for (screen, keys) in [(numbered, "down enter"), (plain, "down enter")] {
+            let v = view(
+                "shop",
+                std::slice::from_ref(&row),
+                &[],
+                status::now_utc(),
+                &|_: &str| screen.to_string(),
+                &Answers::new(),
+                false,
+            );
+            let fix = &v["panes"][0]["fix"];
+            assert_eq!(fix["text"], TRUST_QUESTION, "{v}");
+            let labels: Vec<&str> =
+                fix["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
+            assert_eq!(labels, ["Trust this folder", "Reply"]);
+            assert_eq!(fix["buttons"][0]["send"], keys);
+        }
     }
 }

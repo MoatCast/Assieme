@@ -2,6 +2,8 @@
 .setup-page { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; overflow: auto; isolation: isolate;
   background: var(--color-ground); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .setup-page > :not(.setup-stage) { position: relative; z-index: 1; }
+/* The part with an open menu sits above the footer, which comes later and would cover the menu. */
+.setup-page > :not(.setup-stage):has(.ui-menu) { z-index: 2; }
 .setup-page code { font-family: var(--font-code); }
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }

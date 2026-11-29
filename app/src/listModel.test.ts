@@ -160,6 +160,16 @@ test("a start that failed part-way leaves the agents that came up alone", () => 
   expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "boom" });
 });
 
+test("one agent's failed start names only that agent, with its own reason", () => {
+  const s = starting([{ role: "a", state: "running" }, { role: "b", state: "failed", detail: "It was asking a question before it got its task." }],
+    { done: true, error: null });
+  const panes = [pane("a")];
+  const m = model(MAP({ panes }), [], [s], {});
+  expect(m.needs.map((r) => (r as Row).line)).toEqual(["Didn’t start: it was asking a question before it got its task."]);
+  expect(failedStart([s], "shop", "a", panes)).toBeNull();
+  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "It was asking a question before it got its task." });
+});
+
 test("work waiting with nothing to review needs you, as the brain counts it", () => {
   const m = model(MAP({ panes: [pane("tester", { state: "waiting", since_s: 300 })] }), [], [], {});
   expect(m.needs[0]).toMatchObject({ role: "tester", line: "Has work waiting", tone: "needs", right: "5 min" });

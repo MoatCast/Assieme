@@ -27,7 +27,9 @@
 .row-face.done { opacity: 0.8; }
 .row-lines { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; align-self: center; padding-block: var(--spacing-1); }
 .row-name { overflow: hidden; color: var(--color-text); font: 500 var(--text-sm)/18px var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
-.row-line { color: var(--color-text-soft); font-size: var(--text-sm); line-height: 17px; }
+/* Two lines at most: the panel's card has the whole reason. */
+.row-line { display: -webkit-box; overflow: hidden; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 17px;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .row-line.needs { color: var(--color-needs-you-text); }
 .row-line.assieme, .row-line.fixed { color: var(--color-assieme); }
 .row-line.ink { color: var(--color-text); }

@@ -925,7 +925,7 @@ fn fill(rec: &Shared, results: &[team::Started]) {
 fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>, on_error: impl FnOnce(&str)) {
     let error = match outcome {
         Ok(Ok(())) => None,
-        Ok(Err(e)) => Some(e.message),
+        Ok(Err(e)) => Some(team::plain_start_error(&e.message)),
         Err(p) => Some(
             p.downcast_ref::<&str>()
                 .map(|s| s.to_string())

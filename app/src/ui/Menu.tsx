@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import "./ui.css";
 
 const ITEMS = '[role^="menuitem"]:not(:disabled)';
@@ -25,6 +25,18 @@ export function MenuButton({ label, children, className = "", align = "start", w
     const outside = (e: MouseEvent) => !anchor.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);
+  }, [open]);
+
+  // A menu that would run past the window's bottom opens upward when that fits, else scrolls within the room below.
+  const [place, setPlace] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!open || !menu.current || !anchor.current) return setPlace({});
+    const MARGIN = 8;
+    const box = menu.current.getBoundingClientRect(), at = anchor.current.getBoundingClientRect();
+    const below = window.innerHeight - at.bottom - MARGIN, above = at.top - MARGIN;
+    if (box.height <= below) return;
+    if (box.height <= above) setPlace({ top: "auto", bottom: "calc(100% + var(--spacing-1_5))" });
+    else setPlace({ maxHeight: Math.max(below, 160), overflowY: "auto" });
   }, [open]);
 
   const close = () => {
@@ -61,7 +73,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
         {label}
       </button>
       {open && (
-        <div ref={menu} id={id} role="menu" className={`ui-menu${align === "end" ? " end" : ""}`} style={width ? { width } : undefined}
+        <div ref={menu} id={id} role="menu" className={`ui-menu${align === "end" ? " end" : ""}`} style={{ ...(width ? { width } : {}), ...place }}
           onKeyDown={onKeyDown} onClick={onClick}>
           {children}
         </div>

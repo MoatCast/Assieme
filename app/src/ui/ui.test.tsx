@@ -201,3 +201,25 @@ test("AnswerKeys: a modal open elsewhere owns the digits, even with focus on the
   fireEvent.keyDown(document.body, { key: "1" });
   expect(onAnswer).not.toHaveBeenCalled();
 });
+
+test("a menu that would pass the window's bottom opens upward, or scrolls when neither side has room", () => {
+  const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  const open = (anchorTop: number, menuHeight: number) => {
+    spy.mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute("role") === "menu" ? rect(anchorTop + 30, menuHeight) : rect(anchorTop, 24)) as DOMRect;
+    });
+    render(<MenuButton label="Model"><MenuItem>Haiku</MenuItem></MenuButton>);
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    const style = screen.getByRole("menu").style;
+    cleanup();
+    return style;
+  };
+  vi.stubGlobal("innerHeight", 800);
+  expect(open(100, 300).bottom).toBe(""); // fits below
+  expect(open(600, 300).bottom).toBe("calc(100% + var(--spacing-1_5))"); // room above
+  const tall = open(300, 700);
+  expect([tall.maxHeight, tall.overflowY]).toEqual(["468px", "auto"]); // the room below
+  spy.mockRestore();
+  vi.unstubAllGlobals();
+});
