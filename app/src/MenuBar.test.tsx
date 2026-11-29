@@ -48,6 +48,15 @@ test("shows what needs you, every team, and today's spend", async () => {
   expect(b.menuFit).toHaveBeenCalled();
 });
 
+test("a team with nobody waiting but changes ready to review says so instead of all quiet", async () => {
+  b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [{ name: "flow-demo", where: "This Mac", need: 0, items: [], review: 1 },
+    { name: "docs-site", where: "This Mac", need: 0, items: [], review: 0 }] });
+  render(<MenuBar />);
+  await flush();
+  expect(screen.getByText(/: 1 change to review/)).toBeTruthy();
+  expect(screen.getByText(/: all quiet/)).toBeTruthy();
+});
+
 test("Escape closes the panel", async () => {
   render(<MenuBar />);
   await flush();

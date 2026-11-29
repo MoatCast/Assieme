@@ -95,6 +95,21 @@ fn plain(buttons: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Changes ready to review in a team: commits ahead, over all its agents, as the window's list counts them.
+fn to_review(team: &str, waiting: &[Value]) -> i64 {
+    waiting.iter().filter(|w| w["team"] == team).map(|w| w["ahead"].as_i64().unwrap_or(0)).sum()
+}
+
+/// Today's tokens, as each team's overview counts them, over the teams Assieme runs. A found team is the person's
+/// own sessions, which Assieme only watches: counting them made "Today" hundreds of times any overview.
+fn spent(teams: &Teams) -> i64 {
+    teams
+        .iter()
+        .filter(|(_, b, _)| b["found"] != true)
+        .map(|(_, b, _)| b["spend"]["tokens"].as_i64().unwrap_or(0))
+        .sum()
+}
+
 /// When a pause ends, or None. A damaged or finished pause is no pause.
 pub fn pause_until() -> Option<Timestamp> {
     status::parse_ts(&settings::load(None)["notify_paused_until"]).filter(|at| *at > status::now_utc())
@@ -147,7 +162,8 @@ impl Menubar {
             .collect()
     }
 
-    fn panel(&self, teams: &Teams, st: &Value) -> Value {
+    /// `waiting`: `Review::waiting`, the changes ready to review.
+    fn panel(&self, teams: &Teams, st: &Value, waiting: &[Value]) -> Value {
         let mut shown: Vec<Value> = vec![];
         for (name, built, _) in teams {
             let mut items: Vec<Value> = panes_of(built)
@@ -163,19 +179,19 @@ impl Menubar {
                 json!({"role": a["role"], "state": "asking", "since_s": a["since_s"], "text": short(s(a, "title"), MAX_BODY), "says": "",
                        "fix": a["fix"], "buttons": plain(&a["buttons"])})
             }));
-            shown.push(json!({"name": name, "where": "This Mac", "need": items.len(), "items": items}));
+            shown.push(json!({"name": name, "where": "This Mac", "need": items.len(), "items": items,
+                              "review": to_review(name, waiting)}));
         }
         shown.sort_by_key(|t| -t["need"].as_i64().unwrap_or(0)); // stable: what needs you first, otherwise as the Team tab lists them
-        let tokens: i64 = teams.iter().map(|(_, b, _)| b["spend"]["tokens"].as_i64().unwrap_or(0)).sum();
         json!({"count": shown.iter().map(|t| t["need"].as_i64().unwrap_or(0)).sum::<i64>(), "teams": shown,
-               "spend_tokens": self.brain.today.ready().then_some(tokens),
+               "spend_tokens": self.brain.today.ready().then_some(spent(teams)),
                "auto_fixes": st["fixes"].as_object().map_or(0, |f| f.values().filter(|v| *v == "auto").count()),
                "paused_until": pause_until().map(|p| p.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()),
                "limits": self.brain.limits(status::now_utc())})
     }
 
     pub fn state(&self) -> Value {
-        self.panel(&self.teams(status::now_utc()), &settings::load(None))
+        self.panel(&self.teams(status::now_utc()), &settings::load(None), &self.reviews.waiting())
     }
 
     fn needs(teams: &Teams) -> Events {
@@ -478,8 +494,9 @@ impl Menubar {
             Some(&|_: &str, _: &str| {}),
             Some(&st["notify"]),
         );
-        let panel = self.panel(&teams, &st);
-        let events = self.events(&teams, &self.reviews.waiting(), &stalls, now, &st, &panel["limits"]);
+        let waiting = self.reviews.waiting();
+        let panel = self.panel(&teams, &st, &waiting);
+        let events = self.events(&teams, &waiting, &stalls, now, &st, &panel["limits"]);
         json!({"count": panel["count"], "panel": panel, "events": events})
     }
 
@@ -520,4 +537,28 @@ fn iso(t: Timestamp) -> String {
     let mut out = String::new();
     let _ = write!(out, "{}", t.strftime("%Y-%m-%dT%H:%M:%S%.6fZ"));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn today_counts_only_teams_assieme_runs() {
+        let team = |found: bool, tokens: i64| {
+            ("t".to_string(), json!({"found": found, "spend": {"tokens": tokens}}), BTreeMap::new())
+        };
+        assert_eq!(spent(&vec![team(false, 401_651), team(true, 303_964_630), team(false, 1)]), 401_652);
+    }
+
+    #[test]
+    fn a_team_counts_the_changes_ready_to_review() {
+        let w = [
+            json!({"team": "flow-demo", "ahead": 1}),
+            json!({"team": "flow-demo", "ahead": 2}),
+            json!({"team": "x", "ahead": 5}),
+        ];
+        assert_eq!(to_review("flow-demo", &w), 3);
+        assert_eq!(to_review("shop", &w), 0);
+    }
 }

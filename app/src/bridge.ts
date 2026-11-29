@@ -268,7 +268,7 @@ export const paneAct = (a: { team: string; role: string; fix: string; button: st
 
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"] };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
-export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[] };
+export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number }; // review: changes ready to review
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
   limits?: Record<string, Limit> };
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
