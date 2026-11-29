@@ -15,7 +15,7 @@ import sys
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATES = os.path.join(os.path.dirname(HERE), "test-2026-11-25", "states")
+STATES = os.path.join(os.path.dirname(HERE), "band", "states")
 
 # Load states/build.py by path: a plain `import build` could find another file of that name.
 # Its badge.py loads tries/badge/1.png from its own folder, so that folder goes first on the path.

@@ -21,7 +21,7 @@ FLOOR = 136          # feet line for players standing mid-stage
 BACK_ROW = 118       # feet line for the back row of seats
 PODIUM = (178, 143)  # the conductor's feet on the podium
 LIGHTS = json.load(open(os.path.join(HERE, "backdrop", "lights.json")))
-BAND = os.path.join(ART, "test-2026-11-25", "states", "final")
+BAND = os.path.join(ART, "band", "states", "final")
 
 
 def sprite(who, name):
@@ -123,7 +123,7 @@ def compose(scene):
     if backdrop == "backstage":
         base = Image.open(os.path.join(HERE, "backdrop", "backstage.png")).convert("RGBA")
     else:
-        base = Image.open(os.path.join(ART, "test-2026-11-25", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
+        base = Image.open(os.path.join(ART, "band", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
     for layer in sorted(layers, key=lambda l: l[3]):  # back to front by feet line
         who, name, x, y = layer[:4]
         s = sprite(who, name.removesuffix("@half"))
@@ -139,12 +139,12 @@ def compose(scene):
 def layout_check():
     """Six marks with six players, and twelve seated band members with the conductor, on the 2x crop."""
     base = compose("2")
-    six = Image.open(os.path.join(ART, "test-2026-11-25", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
+    six = Image.open(os.path.join(ART, "band", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
     for i, w in enumerate(("claude-code", "codex", "gemini-cli", "opencode", "cursor", "antigravity")):
         s = sprite(w, "stand-case")
         l, t, r, b = s.getbbox()
         six.alpha_composite(s, (12 + i * 26 - (l + r) // 2, FLOOR - b))
-    twelve = Image.open(os.path.join(ART, "test-2026-11-25", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
+    twelve = Image.open(os.path.join(ART, "band", "stage", "stage-a.png")).convert("RGBA").crop(CROP)
     inst = ("harp", "bass", "tuba", "horn", "trumpet", "clarinet", "flute", "timpani", "cello", "violin", "reviewer", "pianist")
     for i, n in enumerate(inst):
         s = sprite("band", f"{n}/resting")

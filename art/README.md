@@ -1,9 +1,24 @@
 # Art
 
 The musicians, the stage and the app icon were made with [PixelLab](https://pixellab.ai), whose output may be used
-commercially. The scripts next to the art only place, align and recolour what PixelLab drew.
+commercially. The scripts next to the art only place, align and recolour what PixelLab drew. This folder keeps the
+PixelLab sources, the scripts that build the shipped images and their outputs; drafts and rejected options are not
+kept.
 
 - `palette/`: the Assieme pixel palette (`.gpl` for Aseprite, `.hex`).
-- `test-2026-11-25/`: the band (12 musicians and the conductor), their states, the Team overview stage and the logo,
-  with the scripts that build the final images (`states/build.py`, `stage/*.py`) and the motion prototypes
-  (`stage/proto/`).
+- `band/`: the band (12 musicians and the conductor) and the Team stage.
+  - `states/build.py` builds `states/final/<musician>/` from the PixelLab sources in `states/`, `pianist/` and
+    `picks/`; `states/bob.py` adds the bobbing Needs you frames. The app copies are in `app/src/assets/musicians/`.
+    Some final frames were then edited by hand in PixelLab's editor (the palette pass, `resting-1.png`), so a rebuild
+    replaces those edits.
+  - `stage/welcome.py` builds the Welcome scene (`app/src/assets/setup-pictures/welcome-scene.*`) from `stage-a.png`,
+    the conductor frames and the band.
+  - `logo/final/`: the app icon, menu bar and top bar marks.
+- `setup-stage/`: the Setup stage cast, props and backdrops. `app_export.py` writes `app/src/assets/setup-stage/` and
+  `app/src/setupScene.gen.json`; `service.py` draws `stills/window-1b-split.png`, the source of
+  `app/src/assets/setup-pictures/why-split.png`. `fetch_anims.py` downloads the animations listed in `anims.tsv` from
+  PixelLab. Tests: `uv run --with pytest --with pillow python -m pytest -q test_check.py`.
+- `musicians.py`: the earlier hand-drawn musicians, kept for `tests/test_art_build.py`.
+
+The team stage art in `app/src/assets/stage/` (backdrop, conductor, note) was edited in PixelLab's editor after export
+and has no build script; the app copies are the source.

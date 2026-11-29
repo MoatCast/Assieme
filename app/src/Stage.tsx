@@ -18,7 +18,7 @@ import "./Stage.css";
 const FILES = import.meta.glob<string>("./assets/stage/conductor-*.png", { eager: true, query: "?url", import: "default" });
 const conductor = (k: number | "hold") => FILES[`./assets/stage/conductor-${k}.png`];
 
-/** The 1x stage (art/test-2026-11-25/stage, sketch2.py): 445 × 100, floors at y 72 (back) and 95 (front). */
+/** The 1x stage (art/band/stage, stage_v2.py): 445 × 100, floors at y 72 (back) and 95 (front). */
 export const W = 445;
 export const H = 100;
 const FRONT = 95;

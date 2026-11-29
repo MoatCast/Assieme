@@ -143,7 +143,7 @@ def build():
                           "fade": "service.veil + service.opacity_for(text_edge) into --color-ground",
                           "podium": {"x": service.PODIUM_AT[0], "y": service.PODIUM_AT[1]},
                           "conductor": {"x": service.PODIUM[0], "y": service.PODIUM[1]}},
-                "stage-crop": {"image": "../test-2026-11-25/stage/stage-a.png", "crop": list(still.CROP), "sprite_scale": 1,
+                "stage-crop": {"image": "../band/stage/stage-a.png", "crop": list(still.CROP), "sprite_scale": 1,
                                "note": "Team and start: no stage in Paper yet; twelve seats do not fit the full-window stage at 2x"},
             },
             "lights": "backdrop/lights.json",

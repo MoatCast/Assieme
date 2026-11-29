@@ -54,7 +54,7 @@
     }
    },
    "stage-crop": {
-    "image": "../test-2026-11-25/stage/stage-a.png",
+    "image": "../band/stage/stage-a.png",
     "crop": [
      214,
      57,
@@ -1103,7 +1103,7 @@
        "seat": "violin",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/violin/resting.png"
+        "../band/states/final/violin/resting.png"
        ],
        "x": 420,
        "y": 312,
@@ -1124,7 +1124,7 @@
        "seat": "reviewer",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/reviewer/resting.png"
+        "../band/states/final/reviewer/resting.png"
        ],
        "x": 462,
        "y": 344,
@@ -1157,7 +1157,7 @@
        "seat": "violin",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/violin/resting.png"
+        "../band/states/final/violin/resting.png"
        ],
        "x": 104,
        "y": 118,
@@ -1169,7 +1169,7 @@
        "seat": "reviewer",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/reviewer/resting.png"
+        "../band/states/final/reviewer/resting.png"
        ],
        "x": 132,
        "y": 136,
@@ -1215,7 +1215,7 @@
        "seat": "violin",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/violin/resting.png"
+        "../band/states/final/violin/resting.png"
        ],
        "x": 104,
        "y": 118,
@@ -1274,7 +1274,7 @@
        "seat": "violin",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/violin/resting.png"
+        "../band/states/final/violin/resting.png"
        ],
        "x": 392,
        "y": 308,
@@ -1285,7 +1285,7 @@
        "seat": "cello",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/cello/resting.png"
+        "../band/states/final/cello/resting.png"
        ],
        "x": 440,
        "y": 308,
@@ -1306,7 +1306,7 @@
        "seat": "timpani",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/timpani/resting.png"
+        "../band/states/final/timpani/resting.png"
        ],
        "x": 490,
        "y": 344,
@@ -1843,7 +1843,7 @@
        "seat": "violin",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/violin/resting.png"
+        "../band/states/final/violin/resting.png"
        ],
        "x": 104,
        "y": 118,
@@ -1855,7 +1855,7 @@
        "seat": "reviewer",
        "kind": "pose",
        "frames": [
-        "../test-2026-11-25/states/final/reviewer/resting.png"
+        "../band/states/final/reviewer/resting.png"
        ],
        "x": 132,
        "y": 136,

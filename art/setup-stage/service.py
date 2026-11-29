@@ -223,20 +223,6 @@ def compose_stage(scene, height=WIN[1]):
     return win
 
 
-if __name__ == "__main__":
-    out = os.path.join(HERE, "stills")
-    for name in sys.argv[1:] or [*SCENES, *STAGE]:
-        if name in SCENES:
-            compose(name).convert("RGB").save(os.path.join(out, f"service-{name}.png"))
-        else:
-            compose_stage(name).convert("RGB").save(os.path.join(out, f"window-{name}.png"))
-    if not sys.argv[1:]:  # the taller frames: 4b (917 px) reuses 4, 6b choose agents is 938 px
-        compose_stage("4", 917).convert("RGB").save(os.path.join(out, "window-4-917.png"))
-        compose_stage("6b-choose", 938).convert("RGB").save(os.path.join(out, "window-6b-choose.png"))
-        compose_split().convert("RGB").save(os.path.join(out, "window-1b-split.png"))
-        print(name)
-
-
 # 1b: one stage split down the middle. Left, without Assieme: the same four players stopped, sheet music piling up,
 # no conductor, the light down. Right, with Assieme: playing, one raising a question, the conductor on the podium.
 # The whole stage is shown (no shift, no text veil); the title and the two captions sit above it on plain ground.
@@ -268,3 +254,17 @@ def compose_split():
     win = Image.new("RGBA", WIN, GROUND + (255,))
     win.alpha_composite(big, (WIN[0] - big.width, 0))
     return win
+
+
+if __name__ == "__main__":
+    out = os.path.join(HERE, "stills")
+    for name in sys.argv[1:] or [*SCENES, *STAGE]:
+        if name in SCENES:
+            compose(name).convert("RGB").save(os.path.join(out, f"service-{name}.png"))
+        else:
+            compose_stage(name).convert("RGB").save(os.path.join(out, f"window-{name}.png"))
+    if not sys.argv[1:]:  # the taller frames: 4b (917 px) reuses 4, 6b choose agents is 938 px
+        compose_stage("4", 917).convert("RGB").save(os.path.join(out, "window-4-917.png"))
+        compose_stage("6b-choose", 938).convert("RGB").save(os.path.join(out, "window-6b-choose.png"))
+        compose_split().convert("RGB").save(os.path.join(out, "window-1b-split.png"))
+        print(name)

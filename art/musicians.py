@@ -1,6 +1,5 @@
 # The musicians each agent appears as (step 31). Grids start from the website's art (site/art/orchestra.py on the
-# website branch), seated, in the same 4px style. One letter per pixel, '.' is empty. The app no longer reads this file (it draws the PixelLab sprites);
-# only art/test-2026-11-25/today.py still renders it.
+# website branch), seated, in the same 4px style. One letter per pixel, '.' is empty. The app no longer reads this file (it draws the PixelLab sprites).
 #
 # Letters: D hair and shoes, L face and hands (and the violin bow), M clothes, C clothes trim and notes (in the air too),
 # K wood, B wood edge and brass rim, W strings, bow hair, drum heads, keys, paper and the flute (D is also the clarinet),

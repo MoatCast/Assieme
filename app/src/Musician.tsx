@@ -34,7 +34,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-// The PixelLab sprites (art/test-2026-11-25/states/final): 40 x 52, needs you 56 x 66 with the 40 x 52 window at (8, 14).
+// The PixelLab sprites (art/band/states/final): 40 x 52, needs you 56 x 66 with the 40 x 52 window at (8, 14).
 const FILES = import.meta.glob<string>("./assets/musicians/*/*.png", { eager: true, query: "?url", import: "default" });
 const sprite = (name: string, file: string) => FILES[`./assets/musicians/${name}/${file}.png`];
 const ART: Partial<Record<Instrument, string>> = { piano: "pianist" };
