@@ -145,8 +145,54 @@ pub fn question(screen: &str) -> Option<String> {
         }
         body.push(strip(l).to_string());
     }
-    let body = body.join("\n");
-    let last =
-        body.split("\n\n").filter(|p| !strip(p).is_empty()).last()?.split_whitespace().collect::<Vec<_>>().join(" ");
-    last.ends_with('?').then(|| last.chars().take(300).collect())
+    asked_in(&body.join("\n")).map(|q| q.chars().take(300).collect())
+}
+
+/// The question a reply ends its turn on: its last paragraph when that ends in "?", else the last paragraph that is
+/// one line ending in "?" (a question set apart, then its options or reasons). A question with more text in the same
+/// paragraph is not one. Headings don't count; markdown emphasis around the question is dropped.
+pub fn asked_in(text: &str) -> Option<String> {
+    let paragraphs: Vec<&str> = text.split("\n\n").filter(|p| !strip(p).is_empty()).collect();
+    let flat = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bare = |s: &str| s.trim_matches(|c: char| isspace(c) || matches!(c, '*' | '_')).to_string();
+    let last = bare(&flat(paragraphs.last()?));
+    if last.ends_with('?') {
+        return Some(last);
+    }
+    paragraphs
+        .iter()
+        .rev()
+        .filter(|p| splitlines(strip(p)).len() == 1 && !strip(p).starts_with('#'))
+        .map(|p| bare(&flat(p)))
+        .find(|p| p.ends_with('?'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_set_apart_counts_even_with_options_after_it() {
+        let reply = "Before I change anything, I need your answer on one question:\n\n**Should `add()` accept floats?**\n\n\
+                     - Yes: add() takes ints and floats.\n- No: add() stays int-only.\n\n\
+                     I haven't touched the repo yet. Once you answer, I'll make the change.";
+        assert_eq!(asked_in(reply).as_deref(), Some("Should `add()` accept floats?"));
+        assert_eq!(
+            asked_in("Done.\n\nShould I also update the docs?").as_deref(),
+            Some("Should I also update the docs?")
+        );
+    }
+
+    #[test]
+    fn a_question_inside_a_paragraph_or_a_heading_does_not() {
+        assert_eq!(asked_in("Is this a question?\nIt has an answer after."), None);
+        assert_eq!(asked_in("## Why did it fail?\n\nThe test used the wrong port. Fixed it."), None);
+        assert_eq!(asked_in("All tests pass."), None);
+    }
+
+    #[test]
+    fn the_screen_question_is_the_one_set_apart() {
+        let screen = "⏺ Before I change anything, I need your answer:\n\n  Should add() accept floats?\n\n  - Yes: ints and floats.\n\n  Once you answer, I'll make the change.\n\n✻ Crunched for 5s\n";
+        assert_eq!(question(screen).as_deref(), Some("Should add() accept floats?"));
+    }
 }

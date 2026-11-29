@@ -229,7 +229,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
             }
             if let Some(last) = texts.last() {
                 // only whether it ends with a question is kept, never the text
-                agent.asked = last.trim_end_matches(pyrules::isspace).ends_with('?');
+                agent.asked = crate::prompts::asked_in(last).is_some();
                 agent.ask_since = Some(ts);
             }
             if blocks.iter().any(|b| is(b, "tool_use")) {
@@ -330,7 +330,7 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
                 let text = crate::adapters::joined(get(p, "content"), " ")?;
                 let text = text.trim_end_matches(pyrules::isspace);
                 if !text.is_empty() {
-                    agent.asked = text.ends_with('?');
+                    agent.asked = crate::prompts::asked_in(text).is_some();
                     agent.ask_since = Some(ts);
                 }
             }
