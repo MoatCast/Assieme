@@ -11,6 +11,7 @@
 .list-assieme-lines button, .list-assieme-lines .said { padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
   color: var(--color-assieme); font: var(--text-sm)/18px var(--font-ui); }
 .list-assieme-lines .said { cursor: default; }
+.list-assieme-lines .nowrap { white-space: nowrap; }
 .list-assieme-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 17px; }
 
 .agent-sections { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }

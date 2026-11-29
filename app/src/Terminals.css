@@ -4,7 +4,7 @@
   font-size: var(--text-md); }
 .terminals .mono { font-family: var(--font-code); }
 /* shortcut: more than six agents keep the grid scrolling (no design for it); rows hold a 240 px minimum. */
-.terminals .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
+.terminals .grid { display: grid; grid-template-columns: repeat(var(--tile-columns, 3), minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
   background: var(--color-border); flex: 1; min-height: 0; overflow-y: auto; }
 .terminals .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
 .terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
@@ -21,8 +21,15 @@
 .terminals .pane-screen .terminal { flex: 1; min-width: 0; gap: 0; }
 .terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3_5); min-height: 20px; }
 .terminals .pane-screen .terminal-screen { border-radius: 0; }
-.terminals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-3);
+/* A tile selects its agent (Paper has no "Type here" on it); the bar stays only for a note such as "Reconnecting…". */
+.terminals .pane-screen .terminal-bar button { display: none; }
+.terminals .pane-screen .terminal-bar:not(:has(.terminal-note)) { display: none; }
+.terminals .foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-3);
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: 18px; color: var(--color-text-soft); }
+/* Paper: answers and "Write a reply" share one row and wrap only when they do not fit; a long answer wraps inside its key. */
+.terminals .foot .ui-key-answer { max-width: 100%; height: auto; padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-key-sm); text-align: left; }
+.terminals .foot .ui-key-answer.ui-key-primary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
+.terminals .foot .ui-key-answer.ui-key-secondary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge); }
 .terminals .foot-text { flex: 1; min-width: 0; }
 .terminals .foot-text.bad { color: var(--color-needs-you-text); }
 .terminals .assieme-foot { color: var(--color-assieme); gap: var(--spacing-1_5); }

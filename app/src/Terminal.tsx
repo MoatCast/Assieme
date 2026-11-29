@@ -149,7 +149,6 @@ export default function Terminal({ session, address, typing: startTyping = false
             Type here
           </button>
         )}
-        {live && typing && !finished && <span className="terminal-note">⌘L leaves the terminal</span>}
         {reconnecting && <span className="terminal-note">Reconnecting…</span>}
         {finished && <span className="terminal-note">This agent has finished.</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}

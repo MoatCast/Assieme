@@ -28,6 +28,12 @@ function Face({ team, row }: { team?: string | null; row: Row }) {
   );
 }
 
+/** Keeps the last word and the › together, so the chevron never wraps onto a line of its own. */
+function NoOrphan({ text }: { text: string }) {
+  const at = text.lastIndexOf(" ", text.length - 3);
+  return at < 0 ? <>{text}</> : <>{text.slice(0, at + 1)}<span className="nowrap">{text.slice(at + 1)}</span></>;
+}
+
 function Pending() {
   return <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--color-border-strong)" strokeWidth="2" /></svg>;
 }
@@ -142,7 +148,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
             <AssiemeBadge />
             <span className="list-assieme-lines">
               {model.assieme.endsWith("›")
-                ? <button type="button" onClick={() => onSelect({ kind: "view", view: "overview" })}>{model.assieme}</button>
+                ? <button type="button" onClick={() => onSelect({ kind: "view", view: "overview" })}><NoOrphan text={model.assieme} /></button>
                 : <span className="said">{model.assieme}</span>}
               {model.note && <span className="list-assieme-note">{model.note}</span>}
             </span>
