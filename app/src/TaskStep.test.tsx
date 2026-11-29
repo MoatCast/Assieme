@@ -51,3 +51,12 @@ test("Back shows only when there is somewhere to go back to; Cancel cancels", ()
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(c.onCancel).toHaveBeenCalled();
 });
+
+test("the task field leaves macOS autocorrect off, so calc.py stays calc.py", async () => {
+  show();
+  await flush();
+  const f = screen.getByRole("textbox", { name: "Task" });
+  expect(f).toHaveAttribute("spellcheck", "false");
+  expect(f).toHaveAttribute("autocorrect", "off");
+  expect(f).toHaveAttribute("autocapitalize", "off");
+});

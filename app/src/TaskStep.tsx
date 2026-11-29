@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
 import FolderNote, { type FolderNoteProps } from "./FolderSetup";
-import { Key } from "./ui";
+import { PLAIN_TEXT, Key } from "./ui";
 import "./NewTeam.css";
 
 const STARTERS = ["Fix the failing tests", "Add missing tests", "Bring the README up to date"];
@@ -54,7 +54,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
           <p>{first ? "One line is enough." : "Agents start on this. It becomes the goal in the team brief."}</p>
         </div>
         <div className="composer">
-          <input ref={field} className="composer-input" aria-label="Task" value={task} onChange={(e) => onTask(e.target.value)}
+          <input {...PLAIN_TEXT} ref={field} className="composer-input" aria-label="Task" value={task} onChange={(e) => onTask(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go())} />
           <div className="composer-controls">
             <div className="composer-chips">{chips}</div>

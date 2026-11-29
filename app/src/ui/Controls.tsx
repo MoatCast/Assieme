@@ -48,3 +48,6 @@ export function Chip({ pressed, mono, className = "", type = "button", ...rest }
   ButtonHTMLAttributes<HTMLButtonElement> & { pressed?: boolean; mono?: boolean }) {
   return <button type={type} aria-pressed={pressed} className={`ui-chip${mono ? " mono" : ""} ${className}`.trim()} {...rest} />;
 }
+
+/** Spread on free-text fields: file names, commands and code words must not be autocorrected by macOS. */
+export const PLAIN_TEXT = { spellCheck: false, autoCorrect: "off", autoCapitalize: "off", autoComplete: "off" } as const;

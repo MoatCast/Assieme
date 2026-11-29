@@ -26,7 +26,7 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
-import { Key, Segmented, Sheet, TextAction } from "./ui";
+import { PLAIN_TEXT, Key, Segmented, Sheet, TextAction } from "./ui";
 import Details, { splitDetail } from "./Details";
 import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
@@ -609,7 +609,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                 onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
                 onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
               <div className="own-words">
-                <input aria-label="Change the team in your own words" value={words} disabled={changing}
+                <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
                   placeholder="Change the team in your own words, for example “add a tester”"
                   onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
                 <span className="own-words-hint">{changing ? "Changing the team…" : `with ${asker}   Return ↵`}</span>

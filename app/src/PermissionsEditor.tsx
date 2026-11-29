@@ -1,3 +1,4 @@
+import { PLAIN_TEXT } from "./ui";
 import { kindName } from "./kinds";
 import { useState } from "react";
 import { fieldOf, ruleDraft, type Level, type PermissionTable, type RoleDraft, type Rule } from "./bridge";
@@ -121,7 +122,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
           <div className="perm-add">
             <label htmlFor="perm-words" className="editor-label">Add a rule</label>
             <div className="perm-add-row">
-              <input id="perm-words" className="editor-input" value={words} placeholder="Don’t run the cloud launcher"
+              <input {...PLAIN_TEXT} id="perm-words" className="editor-input" value={words} placeholder="Don’t run the cloud launcher"
                 onChange={(e) => setWords(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
               <button type="button" className="btn-secondary" disabled={!words.trim() || checking} onClick={() => void add()}>Add</button>

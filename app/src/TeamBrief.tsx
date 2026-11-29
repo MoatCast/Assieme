@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { briefGet, briefRemove, briefSave, fieldOf, getSettings, type TeamBriefData } from "./bridge";
-import { Key, SidePanel, TextAction } from "./ui";
+import { PLAIN_TEXT, Key, SidePanel, TextAction } from "./ui";
 import "./Sheets.css";
 
 /** "today at 14:02", "yesterday", or the date for an older one. */
@@ -56,11 +56,11 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
       <div className="sp-body">
         <label className="sp-grow">
           <span className="sp-mute">Goal</span>
-          <textarea className="sp-input" rows={3} value={goal} disabled={!brief} onChange={(e) => setGoal(e.target.value)} />
+          <textarea {...PLAIN_TEXT} className="sp-input" rows={3} value={goal} disabled={!brief} onChange={(e) => setGoal(e.target.value)} />
         </label>
         <label className="sp-grow">
           <span className="sp-mute">Constraints</span>
-          <textarea className="sp-input" rows={3} value={constraints} disabled={!brief} onChange={(e) => setConstraints(e.target.value)} />
+          <textarea {...PLAIN_TEXT} className="sp-input" rows={3} value={constraints} disabled={!brief} onChange={(e) => setConstraints(e.target.value)} />
           <span className="sp-small">Constraints for this team only. {ruleCount === null ? "The team rules" : `The ${ruleCount} team rules`} apply as well.</span>
         </label>
         <div className="sp-grow">

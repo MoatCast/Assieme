@@ -13,7 +13,7 @@ import PhoneGuide from "./PhoneGuide";
 import { ruleCount } from "./Practices";
 import Schedules from "./Schedules";
 import "./Settings.css";
-import { CheckRow, Key, MenuButton, MenuItem, Segmented, Sheet, Toggle } from "./ui";
+import { PLAIN_TEXT, CheckRow, Key, MenuButton, MenuItem, Segmented, Sheet, Toggle } from "./ui";
 
 const SECTIONS = [
   ["general", "General"], ["fixes", "Fixes"], ["practices", "Team rules"],
@@ -489,7 +489,7 @@ function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | 
           <Segmented<"claude" | "codex"> label="Coding agent" value={draft.agent === "codex" ? "codex" : "claude"}
             options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} onChange={(agent) => setDraft({ ...draft, agent })} />
           <label className="set-text"><span>Model</span>
-            <input className="threshold" style={{ textAlign: "left", width: "100%" }} aria-label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
+            <input {...PLAIN_TEXT} className="threshold" style={{ textAlign: "left", width: "100%" }} aria-label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
               onChange={(e) => setDraft({ ...draft, model: e.target.value || null })} />
           </label>
         </div>

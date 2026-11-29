@@ -10,7 +10,7 @@ import ToolPicker from "./ToolPicker";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat } from "./band";
 import Musician from "./Musician";
-import { Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
+import { PLAIN_TEXT, Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
 import "./Sheets.css";
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
@@ -129,7 +129,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
         <div className="sp-body sp-rows">
           <label className="sp-row">
             <span className="sp-label">Name</span>
-            <input className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
+            <input {...PLAIN_TEXT} className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
           </label>
           <div className="sp-row">
             <span className="sp-label">Role</span>
@@ -186,7 +186,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           <div className="sp-row top">
             <span className="sp-label">First task</span>
             <div className="sp-grow">
-              <input className="sp-input" aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={(e) => setTask(e.target.value)} />
+              <input {...PLAIN_TEXT} className="sp-input" aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={(e) => setTask(e.target.value)} />
               {parent && <span className="sp-small">Or <code>{parent}</code> hands one out.</span>}
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { PLAIN_TEXT } from "./ui";
 import { useEffect, useState } from "react";
 import { remoteRepos } from "./remote";
 import "./Remote.css";
@@ -13,7 +14,7 @@ export function RemoteProject({ machine, value, onChange, onDone }: {
   useEffect(() => { if (machine) void remoteRepos(machine).then(setRepos, () => setRepos([])); }, [machine]);
   return (
     <>
-      <input className="grow rm-path" aria-label="Project folder" list="rm-repos" value={value} disabled={!machine}
+      <input {...PLAIN_TEXT} className="grow rm-path" aria-label="Project folder" list="rm-repos" value={value} disabled={!machine}
         placeholder={machine ? `~/project on ${machine}` : "Choose a machine first"} onChange={(e) => onChange(e.target.value)}
         onBlur={(e) => e.target.value.trim() && onDone(e.target.value.trim())}
         onKeyDown={(e) => e.key === "Enter" && value.trim() && onDone(value.trim())} />

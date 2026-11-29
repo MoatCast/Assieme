@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { RoleDraft, ToolChoice, ToolItem } from "./bridge";
-import { AssiemeBadge, MenuDivider, MenuHeading, MenuItem, Toggle } from "./ui";
+import { PLAIN_TEXT, AssiemeBadge, MenuDivider, MenuHeading, MenuItem, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./ToolPicker.css";
 
@@ -75,7 +75,7 @@ export default function ToolPicker({ items, value, suggested, roleName, roleKind
               <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.4" />
               <path d="M9.5 9.5L12.5 12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
-            <input type="search" placeholder="Search skills and servers" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input {...PLAIN_TEXT} type="search" placeholder="Search skills and servers" value={query} onChange={(e) => setQuery(e.target.value)} />
           </label>
           <button type="button" className="link-btn" onClick={all}>Select all</button>
           <button type="button" className="link-btn" onClick={none}>Clear</button>
@@ -145,7 +145,7 @@ export function ToolsMenu({ items, role, onChange, onChoose }: {
   const onCount = (xs: ToolItem[]) => xs.filter((i) => !off.includes(i.id)).length;
   return (
     <div className="tools-menu">
-      <input className="tools-search" aria-label="Search tools" value={query} onChange={(e) => setQuery(e.target.value)}
+      <input {...PLAIN_TEXT} className="tools-search" aria-label="Search tools" value={query} onChange={(e) => setQuery(e.target.value)}
         placeholder={`Search tools (${onCount(free)} of ${free.length} on)`} />
       {servers.length > 0 && <>
         <MenuHeading>Servers</MenuHeading>

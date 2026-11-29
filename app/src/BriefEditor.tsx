@@ -1,3 +1,4 @@
+import { PLAIN_TEXT } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import { fieldOf, improveBrief, type AgentKind, type KindInfo, type PermissionTable, type RoleDraft } from "./bridge";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -128,14 +129,14 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
             </div>
             <label className="editor-field">
               <span className="editor-label">Its job, in one line</span>
-              <input className="editor-input" value={draft.job} onChange={(e) => change({ job: e.target.value })} />
+              <input {...PLAIN_TEXT} className="editor-input" value={draft.job} onChange={(e) => change({ job: e.target.value })} />
             </label>
             <label className="editor-field grow">
               <span className="editor-label-row">
                 <span className="editor-label">Brief</span>
                 <span className="editor-small">Sent once, when it starts</span>
               </span>
-              <textarea className="editor-text" aria-label={`Brief for ${role.name}`} value={draft.brief}
+              <textarea {...PLAIN_TEXT} className="editor-text" aria-label={`Brief for ${role.name}`} value={draft.brief}
                 onChange={(e) => { change({ brief: e.target.value }); setUndo(null); }} />
             </label>
           </div>
@@ -153,7 +154,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
                 {adding === null ? (
                   <button type="button" className="owned-add" onClick={() => setAdding("")}>+ Add</button>
                 ) : (
-                  <input className="owned-input" autoFocus aria-label="A file it owns, from the project folder"
+                  <input {...PLAIN_TEXT} className="owned-input" autoFocus aria-label="A file it owns, from the project folder"
                     placeholder="src/retry.py" value={adding} onChange={(e) => setAdding(e.target.value)}
                     onBlur={addPath}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPath(); } }} />

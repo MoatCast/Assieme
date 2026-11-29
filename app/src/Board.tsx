@@ -8,7 +8,7 @@ import Offline from "./Offline";
 import FixButtons from "./FixButtons";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
-import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Sheet, SidePanel, TextAction, Toast } from "./ui";
+import { PLAIN_TEXT, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Sheet, SidePanel, TextAction, Toast } from "./ui";
 import "./Board.css";
 
 export const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["review", "Review"], ["done", "Done"]] as const;
@@ -100,8 +100,8 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
   return (
     <Sheet title="Edit task" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={!title.trim()} onClick={() => onSave({ title: title.trim(), note })}>Save</Key></>}>
-      <label className="field"><span>What needs doing</span><input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /></label>
-      <label className="field"><span>Notes</span><textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <label className="field"><span>What needs doing</span><input {...PLAIN_TEXT} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label className="field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Sheet>
   );
 }
@@ -153,7 +153,7 @@ export function NewTask({ team, roles, onClose }: {
       <form id="new-task" className="new-task" onSubmit={add}>
         <label className="field">
           <span>What needs doing</span>
-          <input ref={first} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+          <input {...PLAIN_TEXT} ref={first} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label className="field">
           <span>Give it to</span>
@@ -165,7 +165,7 @@ export function NewTask({ team, roles, onClose }: {
         </label>
         <label className="field">
           <span>Notes <em>Optional</em></span>
-          <textarea rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
+          <textarea {...PLAIN_TEXT} rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
         <p className="new-task-says">{role

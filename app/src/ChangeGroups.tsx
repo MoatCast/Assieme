@@ -1,3 +1,4 @@
+import { PLAIN_TEXT } from "./ui";
 import { useEffect, useState } from "react";
 import { getSettings, listTeams, setGroups, type FoundAgent } from "./bridge";
 import "./Settings.css";
@@ -59,7 +60,7 @@ export default function ChangeGroups({ onClose }: { onClose: () => void }) {
               <div className="group-row" key={a.cwd + a.name}>
                 <span>{a.name}</span>
                 {naming?.cwd === a.cwd ? (
-                  <input autoFocus aria-label={`New group for ${a.name}`} placeholder="Group name" value={naming.name}
+                  <input {...PLAIN_TEXT} autoFocus aria-label={`New group for ${a.name}`} placeholder="Group name" value={naming.name}
                     onChange={(e) => setNaming({ cwd: a.cwd, name: e.target.value })} onBlur={finishNaming}
                     onKeyDown={(e) => { if (e.key === "Enter") finishNaming(); e.stopPropagation(); }} />
                 ) : (
