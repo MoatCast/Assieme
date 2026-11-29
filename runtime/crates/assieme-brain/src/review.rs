@@ -109,9 +109,22 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
     } else if has("Makefile") {
         let text = String::from_utf8_lossy(&std::fs::read(path.join("Makefile")).unwrap_or_default()).into_owned();
         text.lines().any(|l| l.starts_with("test:")).then(|| vec!["make".into(), "test".into()])
+    } else if plain_pytest(path) {
+        cmd(&["python3", "-m", "pytest", "-q"])
     } else {
         None
     }
+}
+
+/// Python tests with no project file: `test_*.py` at the top, or a `tests` folder of them.
+fn plain_pytest(path: &Path) -> bool {
+    let tests_in = |dir: &Path| {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("test_") && name.ends_with(".py")
+        })
+    };
+    tests_in(path) || tests_in(&path.join("tests"))
 }
 
 /// What a finished test run means, in words for the Checks list.
@@ -1200,6 +1213,21 @@ mod testkit;
 mod tests {
     use super::testkit::{FakeCore, Temp};
     use super::*;
+
+    #[test]
+    fn plain_python_tests_get_pytest_and_a_folder_without_tests_gets_none() {
+        let d = std::env::temp_dir().join(format!("plain-pytest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("tests")).unwrap();
+        std::fs::write(d.join("calc.py"), "").unwrap();
+        assert_eq!(test_command(&d), None);
+        std::fs::write(d.join("tests/test_calc.py"), "").unwrap();
+        assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
+        std::fs::remove_file(d.join("tests/test_calc.py")).unwrap();
+        std::fs::write(d.join("test_calc.py"), "").unwrap();
+        assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn sh(dir: &Path, args: &[&str]) -> String {
         let o = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();

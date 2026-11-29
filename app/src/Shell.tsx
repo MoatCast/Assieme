@@ -105,7 +105,10 @@ export default function Shell() {
     void notificationsAsk().then((ok) => setNotifyOff(!ok), () => {});
   };
   const { names, neediest } = liveTeams(snap);
-  const team = picked && names.includes(picked) ? picked : neediest; // a pick sticks until that team stops
+  // A pick sticks while the service still lists the team's terminals: after a merge or a stop its finished agents
+  // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
+  const keep = !!picked && (names.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
+  const team = keep ? picked : neediest;
   const started = (snap?.teams ?? []).some((t) => t.team === team && t.state === "live");
   const row = (snap?.teams ?? []).find((t) => t.team === team); // a team on another machine says which (step 15)
   const away = row?.reachable === false;
@@ -129,8 +132,8 @@ export default function Shell() {
   // The team shown stays put while another becomes neediest: switching under the person would move focus, and
   // typing, to another team's agent. It changes when they pick one or it stops.
   useEffect(() => {
-    if (shown === "window" && team && !(picked && names.includes(picked))) setPicked(team);
-  }, [shown, team, picked, names]);
+    if (shown === "window" && team && !keep) setPicked(team);
+  }, [shown, team, keep]);
 
   useEffect(() => {
     if (!justStarted || !names.includes(justStarted)) return;

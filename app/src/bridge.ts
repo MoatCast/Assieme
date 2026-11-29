@@ -287,6 +287,8 @@ export type OpenRequest = { team: string; role: string | null; view: "terminals"
 /** Bring the main window forward, on this agent if one is given. Closes the menu bar panel. */
 export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window_open", a);
 /** Light or dark window chrome; "system" follows the Mac. */
+/** The menu bar panel closes itself (Escape). */
+export const menuHide = () => getCurrentWindow().hide();
 export const windowTheme = async (t: "light" | "dark" | "system") => getCurrentWindow().setTheme(t === "system" ? null : t);
 /** The menu bar or a notification asks the main window to show an agent. */
 /** Settings… (⌘,) in the app menu. */

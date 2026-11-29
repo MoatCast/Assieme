@@ -317,6 +317,19 @@ test("an assistant's draft or an import opened while a draft is stored doesn't o
   expect(stored().task).toBe("Old task");
 });
 
+test("an added agent does a builder's job, and a new role renames an agent named after its old one", async () => {
+  await open({ draft: { id: "d", project: PROJECT, task: "Fix login", roles: [r("builder")], practices: {}, why: "" } });
+  fireEvent.click(button("+ Add an agent"));
+  await flush();
+  expect(screen.getByText("builds.", { selector: "*" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Role of builder-2/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Reviewer/ }));
+  await flush();
+  expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeTruthy();
+  expect(screen.queryByText("builder-2")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeTruthy();
+});
+
 test("the last project chosen for the person is no draft: Cancel closes without asking", async () => {
   const { onClose } = await open();
   expect(stored()).toBeNull();

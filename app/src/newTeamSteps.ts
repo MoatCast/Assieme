@@ -128,6 +128,9 @@ export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Wa
   return parts.join(" ");
 }
 
+const EFFORT_WORD: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max", ultra: "ultra" };
+const LEVEL_WORD: Record<string, string> = { "read-only": "read-only", safe: "Safe", trusted: "Trusted" };
+
 /** What an edit in the person's own words changed, as the card's report, and which settings to ring. */
 export function editReport(before: RoleDraft[], after: RoleDraft[], kindName: (k: string) => string): { text: string; changed: string[] } {
   const was = new Map(before.map((r) => [r.name, r]));
@@ -142,9 +145,19 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], kindName: (k
     const o = was.get(r.name);
     if (!o) continue;
     if (o.agent !== r.agent) { lines.push(`${r.name} now uses ${kindName(r.agent)}.`); changed.push(`${r.name}:agent`); }
-    else if (o.model !== r.model || o.effort !== r.effort) changed.push(`${r.name}:agent`);
-    if ((o.level ?? null) !== (r.level ?? null)) changed.push(`${r.name}:level`);
-    if ((o.kind ?? null) !== (r.kind ?? null)) changed.push(`${r.name}:kind`);
+    else if (o.model !== r.model || o.effort !== r.effort) {
+      const model = r.model ? cap(r.model) : "the default model";
+      lines.push(`${r.name} now uses ${model}${r.effort && r.effort !== o.effort ? `, ${EFFORT_WORD[r.effort] ?? r.effort} effort` : ""}.`);
+      changed.push(`${r.name}:agent`);
+    }
+    if ((o.level ?? null) !== (r.level ?? null)) {
+      if (r.level) lines.push(`${r.name} now has ${LEVEL_WORD[r.level]} permissions.`);
+      changed.push(`${r.name}:level`);
+    }
+    if ((o.kind ?? null) !== (r.kind ?? null)) {
+      lines.push(`${r.name} is now ${r.kind ? `a ${r.kind}` : "a custom role"}.`);
+      changed.push(`${r.name}:kind`);
+    }
   }
   return { text: lines.join(" ") || "The team is the same.", changed };
 }

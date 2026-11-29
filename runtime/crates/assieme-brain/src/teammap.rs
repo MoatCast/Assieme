@@ -1307,8 +1307,9 @@ impl Brain {
                 xs.iter().map(move |a| json!({"name": a.name, "cwd": real(a.cwd.as_deref()), "group": g}))
             })
             .collect();
-        for t in out.iter_mut().filter(|t| t["kind"] == "assieme" && t["agents"] != 0) {
-            // the This Mac menu and the menu bar: who needs the person, and the roles running
+        for t in out.iter_mut().filter(|t| t["agents"] != 0) {
+            // the This Mac menu and the menu bar: who needs the person, and the roles running; a team started outside
+            // Assieme too, so the window's "another team needs you" dot agrees with the menu bar
             let panes = self.map(s(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
             let asking: Vec<&Value> = panes.iter().filter(|p| needs_you(p)).map(|p| &p["role"]).collect();
             t["need"] = json!(asking.len());

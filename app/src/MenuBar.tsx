@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState,
-  paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
+  menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
@@ -183,6 +183,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     setStopping(true);
     try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(e instanceof Error ? e.message : String(e)); }
   };
+  // Escape closes the panel, like any menu; with the quit sheet open it closes the sheet first.
+  useEffect(() => {
+    if (quitting) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") void menuHide().catch(() => {}); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quitting]);
   useEffect(() => {
     if (!quitting) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !stopping) keepRunning(); };

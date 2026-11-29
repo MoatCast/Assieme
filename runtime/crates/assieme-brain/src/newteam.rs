@@ -741,6 +741,10 @@ impl Starter {
         })();
         lock(&self.recs).1.remove(&project);
         let (tm, fresh) = built?;
+        if task.trim().is_empty() {
+            // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
+            crate::brief::save(&name, Some(""), None)?;
+        }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
         let notes = gone_notes(&tm.roles);
         if !notes.is_empty() {

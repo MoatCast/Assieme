@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const pushed = vi.hoisted(() => ({ run: (_: unknown) => {} }));
 const b = vi.hoisted(() => ({
-  menuState: vi.fn(), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
+  menuState: vi.fn(), menuHide: vi.fn(() => Promise.resolve()), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
   notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
   notificationsPause: vi.fn(), notificationsResume: vi.fn(),
   quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()), quitSheet: vi.fn(() => Promise.resolve()),
@@ -46,6 +46,13 @@ test("shows what needs you, every team, and today's spend", async () => {
   expect(screen.getByText("docs-site")).toBeTruthy();
   expect(screen.getByText("Today: 4.2M tokens")).toBeTruthy();
   expect(b.menuFit).toHaveBeenCalled();
+});
+
+test("Escape closes the panel", async () => {
+  render(<MenuBar />);
+  await flush();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(b.menuHide).toHaveBeenCalled();
 });
 
 test("an answer goes to the agent right here, and the panel refreshes", async () => {

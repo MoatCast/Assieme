@@ -53,6 +53,14 @@ export function badName(roles: RoleDraft[]): number {
  *  (5f), Bring your team over (3, 6) and the draft dialogs (8a, 8b). It owns the form and the start.
  *  clis: null until the service has said which are installed. onBack: where Task's Back goes (the Ready check, when
  *  the first-run pages open it); without it Task has no Back. */
+/** The role's name if free, else role-2, role-3…: the name a new agent of that role gets. */
+export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
+  if (!roles.some((r) => r.name === kind)) return kind;
+  let n = 2;
+  while (roles.some((r) => r.name === `${kind}-${n}`)) n++;
+  return `${kind}-${n}`;
+};
+
 export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
@@ -317,6 +325,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
 
   const edit = (i: number, change: Partial<RoleDraft>) => {
     const old = roles[i].name;
+    // A name that only says its role ("builder-2") follows a new role, so the name and the heading stay true.
+    const named = /^(planner|builder|reviewer|tester)(-\d+)?$/.exec(old);
+    if (change.kind && change.name === undefined && named && named[1] !== change.kind) change = { ...change, name: freeName(change.kind, roles.filter((_, j) => j !== i)) };
     const renamed = change.name !== undefined && change.name !== old;
     // Model names belong to one coding agent: switching goes back to its defaults, and to its own tools.
     if (change.agent && change.agent !== roles[i].agent) change = { ...change, model: null, effort: null, tools_off: undefined, tools_new: undefined };
@@ -325,11 +336,10 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     touched();
   };
   const add = () => {
-    let n = 2;
-    while (roles.some((r) => r.name === `builder-${n}`)) n++;
-    const template = presets.flatMap((p) => p.roles).find((r) => r.name.startsWith("builder"));
-    setRoles([...roles, fit([{ name: `builder-${n}`, agent: installed[0]?.[0] ?? "claude", job: template?.job ?? "Builds one piece at a time",
-      checkout: "branch", parent: null, brief: template?.brief ?? "", kind: "builder" }], defaults ?? null)[0]]);
+    // the builder role's own job, not a preset's (the one-agent preset's builder "does the whole task")
+    const builder = kinds.builder;
+    setRoles([...roles, fit([{ name: freeName("builder", roles), agent: installed[0]?.[0] ?? "claude", job: builder?.job ?? "Builds one piece at a time",
+      checkout: "branch", parent: null, brief: builder?.brief ?? "", kind: "builder" }], defaults ?? null)[0]]);
     touched();
   };
   const saveDefaults = (d: Partial<TeamDefaults>) => {

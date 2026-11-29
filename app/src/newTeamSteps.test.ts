@@ -98,6 +98,14 @@ test("editReport says what own words changed and rings those settings", () => {
     text: "Added tester. reviewer now uses Codex.", changed: ["reviewer:agent"] });
 });
 
+test("editReport names model, permission and role changes too, so a change never reads as the team is the same", () => {
+  const before = [role("builder"), role("reviewer")];
+  const after = [{ ...role("builder"), model: "haiku" }, { ...role("reviewer"), model: "haiku", level: "trusted" as const, kind: "tester" }];
+  expect(editReport(before, after, (k) => k).text).toBe(
+    "builder now uses Haiku. reviewer now uses Haiku. reviewer now has Trusted permissions. reviewer is now a tester.");
+  expect(editReport(before, before, (k) => k).text).toBe("The team is the same.");
+});
+
 test("withDefaults applies Settings defaults, never to a read-only agent's level", () => {
   const d = { agent: "codex" as const, model: "gpt-5", level: "trusted" as const, container: false };
   expect(withDefaults(role("builder"), d, () => true)).toMatchObject({ agent: "codex", model: "gpt-5", level: "trusted" });

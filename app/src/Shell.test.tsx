@@ -151,6 +151,16 @@ test("a pick sticks while new teams appear, until that team stops", async () => 
   expect(screen.getByText("window for alpha")).toBeTruthy();
 });
 
+test("a picked team whose agents have all finished stays shown, as stopped, until it goes", async () => {
+  render(<Shell />);
+  await flush();
+  pick("gamma");
+  act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("gamma", "c", "idle", "finished")])));
+  expect(screen.getByText("window for gamma")).toBeTruthy();
+  act(() => snap.report!(SNAP([row("alpha", "a", "blocked")])));
+  expect(screen.getByText("window for alpha")).toBeTruthy();
+});
+
 test("the This Mac menu lists found teams too, with what each is doing, then New team and Connect", async () => {
   snap.current = SNAP([row("alpha", "a", "blocked"), row("alpha", "b")], { found_teams: ["docs"] });
   render(<Shell />);

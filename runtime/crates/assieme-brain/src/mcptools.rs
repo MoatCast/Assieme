@@ -419,7 +419,8 @@ impl Tools {
             if r.get("tools_new").is_some_and(|v| *v != false) {
                 r.insert("tools_new".into(), true.into());
             }
-            let kind = r.remove("kind").and_then(|k| k.as_str().map(String::from));
+            // kept on the role, so New team shows its role and picks its tools by it, whatever its name
+            let kind = r.get("kind").and_then(Value::as_str).map(String::from);
             if let Some((_, (_, checkout))) = newteam::KINDS.iter().find(|(k, _)| Some(*k) == kind.as_deref()) {
                 r.entry("checkout").or_insert((*checkout).into());
                 if r.get("brief").and_then(Value::as_str).is_none_or(|b| b.trim().is_empty()) {
