@@ -64,6 +64,7 @@ async function toTeam(task = "Add rate limiting") {
 }
 
 test("Task opens on the last project, and Continue waits for a task and a usable folder", async () => {
+  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last: PRESETS[0], models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
   await open();
   screen.getByRole("heading", { name: "What should the team work on?" });
   expect(b.checkProject).toHaveBeenCalledWith("/Users/me/shop");
@@ -72,10 +73,11 @@ test("Task opens on the last project, and Continue waits for a task and a usable
   expect(button("Continue")).toBeEnabled();
 });
 
-test("a first team gets the first-team heading and starters", async () => {
-  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: [] });
-  await open();
+test("a first team gets the first-team heading and starters, and no Skip line, even with recent projects", async () => {
+  await open(); // no earlier team, one recent project
   screen.getByRole("heading", { name: "What should your first team work on?" });
+  screen.getByText("One line is enough.");
+  expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   fireEvent.click(button("Add missing tests"));
   expect(screen.getByLabelText("Task")).toHaveValue("Add missing tests");
 });

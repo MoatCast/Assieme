@@ -469,7 +469,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const scene: SetupScene = kept && asking ? { at: "kept", seats: kept.at === "task" ? [] : onStage }
     : leaving && page !== "task" ? { at: "discard", seats: onStage }
     : pending ? { at: "start", seats: onStage }
-    : page === "task" ? { at: "task", later: !(!last && !recent.length) }
+    : page === "task" ? { at: "task", later: !!last }
     : page === "other" ? (helping ? { at: "team", seats: [], reading: true } : { at: "team", seats: onStage })
     : { at: "team", seats: onStage, imported: !!imported?.running };
   const stage = <SetupStage scene={scene} />;
@@ -482,7 +482,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     <BringOver onClose={() => setPage("task")} onImported={(d) => apply(d)} />
   );
   else if (page === "task") body = (
-    <TaskStep first={!last && !recent.length} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
+    <TaskStep first={!last} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
       canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && without))}
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {

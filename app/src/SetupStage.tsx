@@ -18,7 +18,7 @@ const ARRIVE_MS = 1600; // a tool's player walking in from the right wing
 const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
 const BLINK_MS = 400;
 
-function useReducedMotion() {
+export function useReducedMotion() {
   const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   const [reduced, setReduced] = useState(!!query?.matches);
   useEffect(() => {

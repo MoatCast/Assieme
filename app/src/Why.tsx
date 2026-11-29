@@ -1,10 +1,12 @@
 import { Key } from "./ui";
 import SetupPage from "./SetupPage";
+import { useMusicianMode } from "./musicianMode";
 
 /** Paper "1b Why Assieme (first launch, after Welcome)". */
 export default function Why({ onBack, onContinue }: { onBack: () => void; onContinue: () => void }) {
+  const mode = useMusicianMode();
   return (
-    <SetupPage stage={{ step: "why", git: false, tools: {} }} onBack={onBack} bodyClass="why-body"
+    <SetupPage stage={{ step: "why", git: false, tools: {} }} onBack={onBack} bodyClass="why-body" className={mode === "off" ? "why" : "why art"}
       footer={<>
         <div className="notes">
           <p className="soft">Runs on this Mac, with no account and no AI model of its own. Next: what Assieme found on this Mac.</p>
