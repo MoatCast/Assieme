@@ -27,9 +27,9 @@ describe("setup stage", () => {
     expect(framesOf("stagehand/throw-switches")).toHaveLength(16);
   });
 
-  it("the stagehand presses the switches with the clean frames only, a frame every 300 ms like the band", () => {
+  it("the stagehand presses the switches with the whole motion, a frame every 300 ms like the band", () => {
     const hand = stageFor(scenes[0]).layers.find((l) => l.key === "stagehand");
-    expect(hand?.frames).toEqual([0, 1, 2, 1].map((i) => `stagehand/throw-switches-${i}`));
+    expect(hand?.frames).toEqual(framesOf("stagehand/throw-switches"));
     expect(frameMs(hand!)).toBe(300);
   });
 

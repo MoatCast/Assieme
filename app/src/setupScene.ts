@@ -174,9 +174,6 @@ const SERVICE = {
   move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 384 },
 } as const;
 
-// Only frames 0-2 of the switch motion are clean (3-7 lose the sleeve and melt the fist): a slow press and release.
-const SWITCHES = { frames: [0, 1, 2, 1].map((i) => `stagehand/throw-switches-${i}`) };
-
 /** The stage for a moment. blink: roles whose seat just changed. arriving: the tools walking in. */
 export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind[] } = {}): Stage {
   const stage = (lights: Lights, layers: Layer[], edge: "task" | "team" = "task", covered = false): Stage =>
@@ -188,7 +185,7 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
         ? [prop("stage-door", 316, 272, 2), prop("crate", 424, FLOOR_Y + 2, 1), prop("crate", 424, FLOOR_Y - 27, 1)]
         : [prop(s.board, 422, FLOOR_Y)];
       return { backdrop: s.lit ? "backstage-lit" : "backstage-dark", origin: BACKSTAGE_W, lights: "backstage",
-        layers: [...layers, who("stagehand", `stagehand/${s.motion}`, s.kind, s.x, FLOOR_Y, { play: true, ...(s.motion === "throw-switches" ? SWITCHES : {}) })] };
+        layers: [...layers, who("stagehand", `stagehand/${s.motion}`, s.kind, s.x, FLOOR_Y, { play: true })] };
     }
     case "ready": return stage("work", ready(scene.tools, scene.offer, opts.arriving));
     case "bring": return stage("work", [
