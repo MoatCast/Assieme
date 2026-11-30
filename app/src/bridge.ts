@@ -412,6 +412,8 @@ export type Settings = {
   practices: Record<string, boolean>;
   notify: { needs_you: boolean; stalls: boolean; finished: boolean };
   show_commands: boolean;
+  /** Claude Code and Codex sessions started outside Assieme show as teams (Settings › Teams). */
+  show_found_teams?: boolean;
   groups: Record<string, string>;
   first_run_done: boolean;
   /** What the fixes act on: minutes of quiet (5–120), and memory full as a share (0.5–0.95). */

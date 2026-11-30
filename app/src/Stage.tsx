@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { guessSeat, useBand } from "./band";
 import type { MapEdge, MapGroup, MapNode } from "./bridge";
-import Musician from "./Musician";
+import Musician, { poseFor } from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import type { Instrument } from "./instruments";
 import { AssiemeBadge } from "./ui";
@@ -33,6 +33,7 @@ const SPREAD = 96; // the widest gap between neighbours, so a small band still f
 const TAG_MAX = 128; // a name tag's widest, CSS px (Stage.css)
 const TAG_H = 26; // a tag's height with its edge, CSS px
 const ASSIEME_TAG = 96; // about the width of the Assieme tag, CSS px
+const BUBBLE = 12; // the "!" bubble rises up to 11 px above the 40 × 52 sprite (cello): a raised hand's tag sits over it
 
 /** Strings and the reviewer in front; the piano and the bass at the back, as in the storyboard. */
 const BACK_ROW: Instrument[] = ["piano", "bass", "trumpet"];
@@ -111,10 +112,16 @@ export function seat(nodes: { role: string; group: string | null }[], instrument
   });
 }
 
+/** Where a tag's bottom edge sits, CSS px from the stage's top: on the musician's head, or above the "!" bubble of a
+ *  raised hand. Never above the stage's top edge, where it would be cut off. */
+export function tagBottom(s: Seat, k: number, raised: boolean): number {
+  return raised ? Math.max(TAG_H, Math.round((s.floor - 52 - BUBBLE) * k)) : Math.round((s.floor - 52 + 4) * k);
+}
+
 /** How wide each name tag may be, in CSS px at scale k, so no two tags overlap: half the gap to the nearest tag on a
  *  line near enough to touch, the Assieme tag over the podium included. A long name ends in "…". */
-export function tagRoom(seats: Seat[], k: number): number[] {
-  const tagY = (s: Seat) => (s.floor - 52 + 4) * k;
+export function tagRoom(seats: Seat[], k: number, raised: ReadonlySet<string> = new Set()): number[] {
+  const tagY = (s: Seat) => tagBottom(s, k, raised.has(s.role));
   return seats.map((s) => {
     let room = TAG_MAX;
     for (const t of seats) {
@@ -217,7 +224,8 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   );
   const { k, x0 } = stageFit(width, seats);
   const at = new Map(seats.map((s) => [s.role, s]));
-  const room = tagRoom(seats, k);
+  const raised = new Set(nodes.filter((n) => poseFor(poseOf(n, checking.includes(n.role))) === "hand").map((n) => n.role));
+  const room = tagRoom(seats, k, raised);
   const head = (role: string) => {
     const s = at.get(role);
     return s ? { x: s.x + 20, y: s.floor - 52 + 4 } : { x: COND.x, y: COND.y - 45 };
@@ -304,7 +312,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
       {seats.map((s, i) => [s, room[i]] as const).filter(([s]) => tagShown(s)).map(([s, max]) => {
         const mate = mates?.get(s.role);
         return (
-          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: x0 + px(s.x + 20), top: px(s.floor - 52 + 4) }}>
+          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: x0 + px(s.x + 20), top: tagBottom(s, k, raised.has(s.role)) }}>
             {mate && s.role !== focus && (
               <span className="stage-chips">
                 {mate.sent > 0 && <span className="stage-chip">sent {mate.sent}</span>}
@@ -314,7 +322,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
             )}
             <button type="button" className={`stage-tag${s.role === selected ? " selected" : ""}`} aria-pressed={s.role === selected}
               onMouseEnter={() => setHover(s.role)} onFocus={() => setHover(s.role)} onBlur={() => setHover(null)}
-              onClick={() => onSelect?.(s.role)} title={s.role} style={max < TAG_MAX ? { maxWidth: max } : undefined}>
+              onClick={() => onSelect?.(s.role)} style={max < TAG_MAX ? { maxWidth: max } : undefined}>
               <span className="stage-tag-name">{s.role}</span>
             </button>
           </span>

@@ -509,6 +509,9 @@ function Teams({ values, onValues, onChangeGroups }: { values: Values | null; on
   const [error, setError] = useState("");
   const load = () => listTeams().then((r) => setTeams(r.teams)).catch((e) => setError(String(e)));
   useEffect(() => { void load(); }, []);
+  const showFound = (on: boolean) => {
+    void setSetting("show_found_teams", on).then((v) => { onValues(v); setError(""); void load(); }).catch((e) => setError(String(e)));
+  };
   const [stoppingNow, setStoppingNow] = useState(false);
   const stop = async () => {
     setStoppingNow(true);
@@ -543,10 +546,15 @@ function Teams({ values, onValues, onChangeGroups }: { values: Values | null; on
           ))}
         </div>
       ) : <p className="set-empty">No teams are running.</p>)}
-      <div className="note-row">
+      <div className="set-list">
+        <Row title="Show agents started outside Assieme" sub="Claude Code and Codex sessions you started yourself appear as teams you can watch.">
+          <Toggle label="Show agents started outside Assieme" checked={values?.show_found_teams === true} disabled={!values} onChange={showFound} />
+        </Row>
+      </div>
+      {values?.show_found_teams && <div className="note-row">
         <span className="grow">Agents you started yourself are grouped by project folder.</span>
         <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
-      </div>
+      </div>}
       <div className="set-block">
         <div className="set-sub">
           <h2>Defaults for new teams</h2>

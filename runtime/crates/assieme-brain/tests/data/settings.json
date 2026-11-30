@@ -22,6 +22,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -62,6 +63,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -102,6 +104,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -142,6 +145,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -182,6 +186,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -215,6 +220,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -246,6 +252,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -286,6 +293,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -319,6 +327,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -356,6 +365,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -399,6 +409,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -432,6 +443,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -463,6 +475,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -496,6 +509,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -527,6 +541,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -567,6 +582,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -600,6 +616,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -631,6 +648,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -664,6 +682,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -695,6 +714,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -735,6 +755,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -768,6 +789,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -799,6 +821,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -832,6 +855,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -863,6 +887,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -896,6 +921,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -929,6 +955,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -954,6 +981,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -987,6 +1015,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1012,6 +1041,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1075,6 +1105,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1100,6 +1131,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1155,6 +1187,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1182,6 +1215,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1235,6 +1269,7 @@
    },
    "notify_paused_until": null,
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1260,6 +1295,7 @@
    },
    "notify_paused_until": null,
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1313,6 +1349,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1338,6 +1375,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1373,6 +1411,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1400,6 +1439,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1435,6 +1475,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1462,6 +1503,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1495,6 +1537,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1522,6 +1565,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1565,6 +1609,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": true,
    "thresholds": {
@@ -1590,6 +1635,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": true,
    "thresholds": {
@@ -1623,6 +1669,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1648,6 +1695,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1681,6 +1729,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1706,6 +1755,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1751,6 +1801,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -1778,6 +1829,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -1835,6 +1887,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1860,6 +1913,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1893,6 +1947,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1918,6 +1973,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -1981,6 +2037,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2006,6 +2063,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2059,6 +2117,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2084,6 +2143,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2117,6 +2177,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2142,6 +2203,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -2311,6 +2373,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2345,6 +2408,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2387,6 +2451,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2421,6 +2486,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2493,6 +2559,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2527,6 +2594,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2589,6 +2657,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2623,6 +2692,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2685,6 +2755,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2719,6 +2790,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2781,6 +2853,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2815,6 +2888,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2858,6 +2932,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2893,6 +2968,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2935,6 +3011,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -2969,6 +3046,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3011,6 +3089,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3046,6 +3125,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3098,6 +3178,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3132,6 +3213,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3174,6 +3256,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3208,6 +3291,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3250,6 +3334,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3284,6 +3369,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3338,6 +3424,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -3371,6 +3458,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -3434,6 +3522,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3468,6 +3557,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3510,6 +3600,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3544,6 +3635,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3616,6 +3708,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3650,6 +3743,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3712,6 +3806,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3746,6 +3841,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3788,6 +3884,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3822,6 +3919,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "One",
     "d": " x "
@@ -3988,6 +4086,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4013,6 +4112,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4046,6 +4146,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4071,6 +4172,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4134,6 +4236,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4159,6 +4262,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4214,6 +4318,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4241,6 +4346,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4294,6 +4400,7 @@
    },
    "notify_paused_until": null,
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4319,6 +4426,7 @@
    },
    "notify_paused_until": null,
    "show_commands": true,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4372,6 +4480,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4397,6 +4506,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4432,6 +4542,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4459,6 +4570,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4494,6 +4606,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4521,6 +4634,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4554,6 +4668,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4581,6 +4696,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4624,6 +4740,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": true,
    "thresholds": {
@@ -4649,6 +4766,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": true,
    "thresholds": {
@@ -4682,6 +4800,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4707,6 +4826,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4740,6 +4860,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4765,6 +4886,7 @@
    },
    "notify_paused_until": "2027-01-15T08:00:00Z",
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4810,6 +4932,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -4837,6 +4960,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {
     "a": "x"
    },
@@ -4894,6 +5018,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4919,6 +5044,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4952,6 +5078,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -4977,6 +5104,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5040,6 +5168,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5065,6 +5194,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5118,6 +5248,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5143,6 +5274,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5176,6 +5308,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {
@@ -5201,6 +5334,7 @@
    },
    "notify_paused_until": null,
    "show_commands": false,
+   "show_found_teams": false,
    "groups": {},
    "first_run_done": false,
    "thresholds": {

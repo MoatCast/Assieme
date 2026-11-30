@@ -913,7 +913,11 @@ impl Brain {
     fn found(&self, now: Timestamp) -> (Vec<Agent>, Vec<(String, Vec<Agent>)>) {
         let agents = self.collect(now);
         let taken = assieme_cwds(&self.assieme_rows(None), now.as_millisecond().max(0) as u64);
-        let groups = found_groups(&agents, settings::load(None)["groups"].as_object().unwrap_or(&Map::new()), &taken);
+        let st = settings::load(None);
+        if st["show_found_teams"] != true {
+            return (agents, vec![]); // Settings › Teams: agents started outside Assieme are not teams
+        }
+        let groups = found_groups(&agents, st["groups"].as_object().unwrap_or(&Map::new()), &taken);
         (agents, groups)
     }
 

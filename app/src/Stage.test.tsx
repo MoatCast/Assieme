@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MapEdge, MapNode } from "./bridge";
-import Stage, { arc, partners, seat, STAGE_KEY, stageFit, tagRoom, useStageShown, W } from "./Stage";
+import Stage, { arc, partners, seat, STAGE_KEY, stageFit, tagBottom, tagRoom, useStageShown, W } from "./Stage";
 
 afterEach(() => {
   cleanup();
@@ -128,4 +128,16 @@ test("the stage keeps 2x in a narrower box by cutting its sides, and drops to 1x
   const six = seat(["a", "b", "c", "d", "e", "f"].map((role) => ({ role, group: null })), () => "violin", false);
   expect(stageFit(640, six)).toEqual({ k: 1, x0: Math.round((640 - W) / 2) }); // a wide band can't be cropped: 1x
   expect(stageFit(3 * W, six).k).toBe(3);
+});
+
+test("a raised hand's tag sits above its \"!\" bubble, never off the stage, and no tag opens a title tooltip", () => {
+  const front = { role: "a", instrument: "cello" as const, x: 100, floor: 95, group: null };
+  expect(tagBottom(front, 2, false)).toBe((95 - 52 + 4) * 2);
+  expect(tagBottom(front, 2, true)).toBe((95 - 52 - 12) * 2); // the cello's bubble rises 11 px above its sprite
+  expect(tagBottom({ ...front, floor: 72 }, 1, true)).toBe(26); // a back-row tag stops at the stage's top edge
+  // a lifted front-row tag can now meet a back-row neighbour: the room shrinks for it
+  const seats = [front, { ...front, role: "b", x: 130, floor: 72 }];
+  expect(tagRoom(seats, 2, new Set(["a"]))[0]).toBeLessThan(tagRoom(seats, 2)[0]);
+  render(<Stage nodes={SIX} />);
+  expect(screen.getByRole("button", { name: "planner" }).getAttribute("title")).toBeNull();
 });

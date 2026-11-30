@@ -6,8 +6,6 @@
 .card-code { margin: 0; padding: 10px 12px; background: var(--color-ground); border-radius: var(--radius-row); font-family: var(--font-code); font-size: var(--text-xs); line-height: 18px;
   color: var(--color-text-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* Panels from the right, over the dimmed map. */
-.dim { position: fixed; inset: 53px 0 0 0; background: var(--color-scrim); z-index: 5; }
 .sheet { position: fixed; top: 53px; right: 0; bottom: 0; width: 440px; max-width: 100%; z-index: 6; display: flex; flex-direction: column; gap: 24px; padding: 24px 28px; box-sizing: border-box; overflow: auto;
   background: var(--color-surface); border-left: 1px solid var(--color-border); box-shadow: -8px 0 24px color-mix(in srgb, var(--color-scrim) 15%, transparent); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); }
 .sheet section { display: flex; flex-direction: column; gap: 10px; }

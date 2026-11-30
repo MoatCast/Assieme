@@ -505,3 +505,14 @@ test("the phone guide's Keep awake switch moves General's switch too", async () 
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
 });
+
+test("Teams: agents started outside Assieme are hidden until the switch is on, and the list reloads", async () => {
+  b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, [k]: v }));
+  await open("Teams");
+  expect(screen.queryByRole("button", { name: "Change the groups" })).toBeNull();
+  fireEvent.click(screen.getByRole("switch", { name: "Show agents started outside Assieme" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("show_found_teams", true);
+  expect(b.listTeams).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: "Change the groups" })).toBeTruthy();
+});

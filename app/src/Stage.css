@@ -17,7 +17,7 @@
 .stage-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); height: 24px; box-sizing: border-box; padding: 0 var(--spacing-2); border: 0;
   border-radius: var(--radius-key-sm); background: var(--color-key-secondary); box-shadow: 0 2px 0 var(--color-key-secondary-edge);
   color: var(--color-text); font: var(--text-xs)/16px var(--font-code); cursor: pointer; }
-/* A long name ends in "…" so the tag stays over its player; the full name is the button's text and its tooltip. */
+/* A long name ends in "…" so the tag stays over its player; the full name is the button's text (no title tooltip: it drew a second tag). */
 .stage-tag { max-width: 128px; }
 .stage-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stage-tag.selected { background: var(--color-key); box-shadow: 0 2px 0 var(--color-key-edge); color: var(--color-key-text); }

@@ -25,6 +25,7 @@ pub fn defaults() -> Value {
            "notify": {"needs_you": true, "stalls": true, "finished": true},
            "notify_paused_until": null,
            "show_commands": false,
+           "show_found_teams": false,
            "groups": {},
            "first_run_done": false,
            "thresholds": {"quiet_minutes": 15, "memory_full": 0.75}})
@@ -68,6 +69,7 @@ fn clean(raw: &Map<String, Value>) -> Value {
         .filter(|(_, v)| v.as_str().is_some_and(|t| !util::words(t).is_empty()))
         .collect();
     s["show_commands"] = is_true("show_commands");
+    s["show_found_teams"] = is_true("show_found_teams");
     s["notify_paused_until"] = raw.get("notify_paused_until").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
     s["first_run_done"] = is_true("first_run_done");
     s["fixes_notice"] = is_true("fixes_notice");
@@ -118,7 +120,9 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
         "practices" | "run_found" => !sub.is_empty() && value.is_boolean(),
-        "show_commands" | "fixes_notice" | "first_run_done" => sub.is_empty() && value.is_boolean(),
+        "show_commands" | "show_found_teams" | "fixes_notice" | "first_run_done" => {
+            sub.is_empty() && value.is_boolean()
+        }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),
         "groups" => sub.is_empty() && value.is_object(),
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),

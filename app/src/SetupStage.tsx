@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
-import { box, lightAt, sceneFromSlot, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
+import { box, frameMs, lightAt, sceneFromSlot, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
 export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
@@ -12,7 +12,6 @@ const url = (frame: string) => frame.startsWith("band/")
   ? BAND[`./assets/musicians/${frame.slice(5)}/resting.png`]
   : FILES[`./assets/setup-stage/${frame}.png`];
 
-const FPS = 8;
 const WIN = 2;          // window px per stage art px
 const ARRIVE_MS = 1600; // a tool's player walking in from the right wing
 const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
@@ -41,9 +40,9 @@ function useFrame(layer: Layer, moving: boolean) {
     const t = setInterval(() => setI((f) => {
       if (layer.kind === "once" && f >= n - 1) { clearInterval(t); return f; }
       return (f + 1) % n;
-    }), 1000 / FPS);
+    }), frameMs(layer));
     return () => clearInterval(t);
-  }, [moving, n, layer.kind, layer.frames[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [moving, n, layer.kind, layer.frames[0], layer.arrive]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!moving && layer.kind === "once") return n - 1;
   return Math.min(i, n - 1);
 }

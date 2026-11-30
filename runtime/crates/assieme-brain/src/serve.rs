@@ -46,8 +46,10 @@ pub fn snapshot(
     let st = settings::load(None);
     let groups = st["groups"].as_object().cloned().unwrap_or_default();
     let live_cwds = teammap::assieme_cwds(&teams, now.as_millisecond().max(0) as u64);
-    let mut found: Vec<String> =
-        teammap::found_groups(&agents, &groups, &live_cwds).into_iter().map(|(name, _)| name).collect();
+    // Agents started outside Assieme show as teams only when Settings › Teams asks for them.
+    let shown =
+        if st["show_found_teams"] == true { teammap::found_groups(&agents, &groups, &live_cwds) } else { vec![] };
+    let mut found: Vec<String> = shown.into_iter().map(|(name, _)| name).collect();
     found.sort();
     let clis: Map<String, Value> = launch::CLIS
         .iter()

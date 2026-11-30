@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { framesOf, sceneFromSlot, seatSpots, stageFor, type SetupScene } from "./setupScene";
+import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -25,6 +25,22 @@ describe("setup stage", () => {
       expect(layers.filter((l) => l.play && l.kind !== "pose").length, s.at).toBeLessThanOrEqual(1);
     }
     expect(framesOf("stagehand/throw-switches")).toHaveLength(16);
+  });
+
+  it("the stagehand presses the switches with the clean frames only, a frame every 300 ms like the band", () => {
+    const hand = stageFor(scenes[0]).layers.find((l) => l.key === "stagehand");
+    expect(hand?.frames).toEqual([0, 1, 2, 1].map((i) => `stagehand/throw-switches-${i}`));
+    expect(frameMs(hand!)).toBe(300);
+  });
+
+  it("no setup motion is faster than the team stage: loops 300 ms a frame, two-frame idles 900 ms, gestures and walk-ins 150 ms", () => {
+    for (const s of scenes) {
+      for (const l of stageFor(s, { arriving: ["claude"] }).layers) {
+        if (l.kind === "pose" || l.frames.length < 2) continue;
+        expect(frameMs(l), `${s.at} ${l.key}`).toBeGreaterThanOrEqual(150);
+        if (l.kind === "loop" && !l.arrive) expect(frameMs(l), `${s.at} ${l.key}`).toBeGreaterThanOrEqual(300);
+      }
+    }
   });
 
   it("shows a blocked seat as an empty chair with its case, never the musician", () => {
