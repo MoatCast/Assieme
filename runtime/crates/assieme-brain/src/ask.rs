@@ -39,9 +39,22 @@ pub fn ask_agent(
     timeout_label: Option<&str>,
     tools: bool,
 ) -> Result<String, AskError> {
+    ask_agent_as(None, prompt, cwd, timeout_s, timeout_label, tools)
+}
+
+/// [`ask_agent`] with the agent the person chose, when it is installed; otherwise the first one installed.
+pub fn ask_agent_as(
+    prefer: Option<&str>,
+    prompt: &str,
+    cwd: &str,
+    timeout_s: f64,
+    timeout_label: Option<&str>,
+    tools: bool,
+) -> Result<String, AskError> {
     let err = |message: String| AskError { message, missing: false };
     // the only two that answer one-off questions here
-    let Some(agent) = installed().into_iter().find(|a| a == "claude" || a == "codex") else {
+    let here: Vec<String> = installed().into_iter().filter(|a| a == "claude" || a == "codex").collect();
+    let Some(agent) = here.iter().find(|a| Some(a.as_str()) == prefer).or(here.first()).cloned() else {
         return Err(AskError { message: "Install Claude Code or Codex, then reopen New team.".into(), missing: true });
     };
     let mut args: Vec<&str> = if agent == "claude" {

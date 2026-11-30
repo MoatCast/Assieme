@@ -34,6 +34,14 @@ fn local(t: Timestamp) -> jiff::ZonedDateTime {
     t.to_zoned_datetime(TimeZone::system())
 }
 
+/// "14:40" today, "14:40 on 28 Nov" another day: when a team stopped. Empty when it is unknown.
+fn stopped_at(ms: i64, now: Timestamp) -> String {
+    let Some(t) = Some(ms).filter(|ms| *ms > 0).and_then(|ms| Timestamp::from_millisecond(ms).ok()).map(local) else {
+        return String::new();
+    };
+    t.strftime(if t.date() == local(now).date() { "%H:%M" } else { "%H:%M on %-d %b" }).to_string()
+}
+
 fn midnight(now: Timestamp) -> Timestamp {
     local(now).start_of_day().map_or(now, |z| z.timestamp())
 }
@@ -1081,9 +1089,12 @@ impl Brain {
         Ok(json!({"sent": sent}))
     }
 
-    /// Saved teams that aren't running, last stopped first, with their last run.
+    /// Saved teams that aren't running, last stopped first, with their last run. Teams last active before Clear
+    /// history are left out until they run again.
     pub fn recent(&self) -> Value {
         let mut out: Vec<(i64, Value)> = vec![];
+        let cleared = crate::settings::load(None)["recent_cleared_ms"].as_i64().unwrap_or(0);
+        let now = status::now_utc();
         let Ok(dirs) = std::fs::read_dir(newteam::teams_dir()) else { return json!({"teams": []}) };
         for dir in dirs.flatten() {
             let name = dir.file_name().to_string_lossy().into_owned();
@@ -1098,17 +1109,26 @@ impl Brain {
             let ms = rows.iter().filter_map(|r| r["status_ms"].as_i64()).max().unwrap_or_else(|| {
                 saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
             });
+            if ms <= cleared {
+                continue;
+            }
             let goal = crate::brief::load(&name)["goal"].clone();
             out.push((
                 ms,
                 json!({"name": name, "project": tm.project, "task": goal,
-                                 "stopped_at": run["stopped_at"].as_str().unwrap_or(""),
+                                 "stopped_at": stopped_at(ms, now),
                                  "minutes": run["minutes"].as_i64().unwrap_or(0),
                                  "tasks_done": run["tasks_done"].as_i64().unwrap_or(0)}),
             ));
         }
         out.sort_by_key(|(ms, _)| -ms);
         json!({"teams": out.into_iter().take(RECENT_TEAMS).map(|(_, t)| t).collect::<Vec<_>>()})
+    }
+
+    /// Clear history: hide the teams listed now from Recent teams. Nothing else changes.
+    pub fn clear_recent(&self) -> Result<Value, BrainError> {
+        crate::settings::set_value("recent_cleared_ms", &json!(status::now_utc().as_millisecond()), None)?;
+        Ok(json!({"teams": []}))
     }
 
     /// The live terminal row of one agent.
@@ -1689,6 +1709,7 @@ impl Brain {
             }),
         );
         add("teams.recent", Box::new(|b, _| Ok(b.recent())));
+        add("teams.clear_recent", Box::new(|b, _| b.clear_recent()));
         add("agent.work", Box::new(|b, p| Ok(b.work(arg(p, "team")?, arg(p, "role")?))));
         let b = this.clone();
         out.push((
@@ -1709,6 +1730,17 @@ impl Brain {
 #[cfg(test)]
 mod found_tests {
     use super::*;
+
+    /// Recent teams: a team with no terminal rows left still says when it stopped, with the day when not today.
+    #[test]
+    fn stopped_at_names_the_day_unless_it_is_today() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        assert_eq!(stopped_at(0, now), "");
+        let today = stopped_at(now.as_millisecond() - 60_000, now);
+        assert_eq!(today.len(), 5, "{today}");
+        let earlier = stopped_at(now.as_millisecond() - 3 * 86_400_000, now);
+        assert!(earlier.contains(" on ") && !earlier.contains(" 0"), "{earlier}");
+    }
 
     /// A read-only agent works in the project folder itself: just after its team stops, its session is still
     /// Assieme's, not an agent started outside; long after, an agent there is the person's own.

@@ -62,6 +62,8 @@
 /* Recent teams, when no team runs (Paper "no team running"). */
 .list-recent { display: flex; flex-direction: column; gap: var(--spacing-4); padding: 0 var(--spacing-2_5); overflow-y: auto; }
 .list-recent .list-label { padding: 0; }
+.recent-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); }
+.recent-label .ui-text-action { min-height: 0; padding: 0; color: var(--color-text-soft); font-size: var(--text-xs); font-weight: 400; line-height: 16px; }
 .recent-team { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .recent-team-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); }
 .recent-team-head code { color: var(--color-text); font: 500 var(--text-sm)/18px var(--font-code); }

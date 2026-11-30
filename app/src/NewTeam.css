@@ -144,6 +144,21 @@
 .own-words input::placeholder { color: var(--color-text-mute); }
 .own-words:focus-within { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .own-words-hint { flex-shrink: 0; white-space: pre-wrap; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.own-words .chip-button { flex-shrink: 0; }
+/* Paper 5c "What changed": a card under the field, a row per change. */
+.change-list { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--color-surface);
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
+.change-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3);
+  padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-2_5) var(--spacing-4_5); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.change-row { display: flex; align-items: baseline; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-4_5); border-top: 1px solid var(--color-border); }
+.change-tag { flex-shrink: 0; width: 68px; }
+.change-tag span, .agent-new { display: inline-block; padding: 1px var(--spacing-1_5); border-radius: var(--radius-xs);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.change-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); min-width: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.change-text code { font-family: var(--font-code); }
+.change-detail { color: var(--color-text-soft); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.change-detail s { color: var(--color-text-mute); }
+.change-detail .now { color: var(--color-text); }
 .team-questions { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .team-questions > b { padding-bottom: var(--spacing-0_5); color: var(--color-text); font: 600 var(--text-md)/var(--leading-body) var(--font-ui); }
 .team-question { display: flex; align-items: center; gap: var(--spacing-3); }

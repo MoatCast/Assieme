@@ -9,13 +9,13 @@ import {
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
 import BringOver from "./BringOver";
-import EditAgents, { type Imported } from "./EditAgents";
+import EditAgents, { agentLabel, type Imported } from "./EditAgents";
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
-import { agentsCount, editReport, startingRoles, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
+import { agentsCount, editReport, startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -26,13 +26,15 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Key, Segmented, Sheet, TextAction } from "./ui";
+import { PLAIN_TEXT, Key, MenuButton, MenuItem, Segmented, Sheet, TextAction } from "./ui";
 import Details, { splitDetail } from "./Details";
 import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
 
 const NAME = /^[a-z0-9-]+$/;
+/** Which agent changes a team in your own words, when both are installed: the one picked last. */
+const EDITOR_KEY = "assieme.team-editor";
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
@@ -120,8 +122,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [words, setWords] = useState("");
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState("");
-  const [report, setReport] = useState<{ text: string; changed: string[]; undo: { roles: RoleDraft[]; why: string; chosen: string;
-    answers: { review: string; priority: string } } } | null>(null);
+  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: { roles: RoleDraft[]; why: string;
+    chosen: string; answers: { review: string; priority: string } } } | null>(null);
+  const [editorPick, setEditorPick] = useState(() => localStorage.getItem(EDITOR_KEY));
   const [answers, setAnswers] = useState<{ review: string; priority: string }>({ review: "", priority: "" });
   const [docker, setDocker] = useState<Partial<Record<AgentKind, ContainerState>>>({});
   const [folderNote, setFolderNote] = useState("");
@@ -379,6 +382,14 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     touched();
   };
   const form = () => ({ project, task: task.trim(), roles, practices: practiceOn });
+  // The change list names settings as the agents card's chips do.
+  const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
+    kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
+  // Who changes the team in your own words: Claude Code or Codex, the one you picked last when both are installed.
+  const editors = installed.filter(([id]) => id === "claude" || id === "codex");
+  const editor = editors.find(([id]) => id === editorPick) ?? editors[0];
+  const pickEditor = (id: string) => { localStorage.setItem(EDITOR_KEY, id); setEditorPick(id); };
+  const undoChange = () => { if (!report) return; const u = report.undo; setRoles(u.roles); setWhy(u.why); setChosen(u.chosen); setAnswers(u.answers); setReport(null); };
 
   /** 5c: the team changed in the person's own words; the card says what changed, with Undo. */
   const changeTeam = async () => {
@@ -387,11 +398,11 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setChangeError("");
     const before = roles;
     try {
-      const d = await draftEdit(form(), words.trim());
+      const d = await draftEdit(form(), words.trim(), editor?.[0]);
       // A new agent starts from Settings › Defaults for new teams; an agent already here keeps what the words left it.
       const after = d.roles.map((x) => fit([x], before.some((o) => o.name === x.name) ? null : defaults ?? null)[0]);
       setRoles(after);
-      setReport({ ...editReport(before, after, (k) => kindName(k as AgentKind)), undo: { roles: before, why, chosen, answers } });
+      setReport({ ...editReport(before, after, describe), by: editor?.[1] ?? "Assieme", undo: { roles: before, why, chosen, answers } });
       touched();
       setWhy(d.why || why);
       setChosen("");
@@ -414,7 +425,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       const s = await (machine ? suggestTeamOn(a, machine) : suggestTeam(a));
       const after = fit(s.roles, defaults ?? null);
       setRoles(after);
-      setReport({ ...editReport(before, after, (k) => kindName(k as AgentKind)), undo: { roles: before, why, chosen, answers: was } });
+      setReport({ ...editReport(before, after, describe), by: "Assieme", undo: { roles: before, why, chosen, answers: was } });
       setWhy(s.why);
       touched();
       setChosen("");
@@ -564,8 +575,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     </>;
     const docked = roles.find(noDocker);
     const reviewer = roles.findIndex((r) => (r.kind ?? guessKind(r.name)) === "reviewer");
-    const foot = report ? <>{`${report.text} `}<TextAction onClick={() => { const u = report.undo; setRoles(u.roles); setWhy(u.why); setChosen(u.chosen); setAnswers(u.answers); setReport(null); }}>Undo</TextAction></>
-      : docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
+    const foot = docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
           <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></>
         : !box(docked)!.running ? <>{`Docker Desktop isn’t running, so ${docked.name} can’t start yet. `}
           <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(message(e)))}>Open Docker</TextAction></>
@@ -620,8 +630,16 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                 <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
                   placeholder="Change the team in your own words, for example “add a tester”"
                   onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
-                <span className="own-words-hint">{changing ? "Changing the team…" : `with ${asker}   Return ↵`}</span>
+                {changing ? <span className="own-words-hint">{`${editor?.[1] ?? asker} is changing the team…`}</span> : <>
+                  <span className="own-words-hint">with</span>
+                  {editors.length > 1
+                    ? <MenuButton className="chip-button" width={200} ariaLabel={`Changes made by ${editor![1]}`} label={<span className="agent-chip">{editor![1]}<span className="caret">▾</span></span>}>
+                        {editors.map(([id, label]) => <MenuItem key={id} checked={id === editor![0]} onSelect={() => pickEditor(id)}>{label}</MenuItem>)}
+                      </MenuButton>
+                    : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
+                  <span className="own-words-hint">{"  Return ↵"}</span></>}
               </div>
+              {report && <ChangeList by={report.by} changes={report.changes} onUndo={undoChange} />}
               {changeError && <p className="row-error" role="alert">{changeError}</p>}
               {!report && (
                 <div className="team-questions">
@@ -687,6 +705,29 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
 
 /** 8b: leaving with Cancel or Escape keeps the answers as a draft unless the person discards them. A sheet hanging
  *  from the top bar. */
+/** Paper 5c "What changed": under the own-words field, a row per change with what it was and what it is now. */
+function ChangeList({ by, changes, onUndo }: { by: string; changes: TeamChange[]; onUndo: () => void }) {
+  return (
+    <section className="change-list" aria-label="What changed">
+      <div className="change-head">
+        <b>{changes.length ? `${by} made ${changes.length === 1 ? "1 change" : `${changes.length} changes`}` : "The team is the same"}</b>
+        <Key size="sm" onClick={onUndo}>Undo</Key>
+      </div>
+      {changes.map((c, i) => (
+        <div className="change-row" key={i}>
+          <span className="change-tag"><span>{c.tag}</span></span>
+          <div className="change-text">
+            <span><code>{c.name}</code>{c.tag === "Changed" ? `’s ${c.what}` : `, ${c.what}`}</span>
+            <span className="change-detail">
+              {c.from && c.to ? <><s>{c.from}</s>{" → "}<span className="now">{c.to}</span></> : c.from ? <s>{c.from}</s> : c.to}
+            </span>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function KeepDraft({ name, replaces, onDiscard, onStay, onKeep }: { name: string; replaces: string | null; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
   const { ref, onKeyDown } = useModal(onStay, []);
   return (

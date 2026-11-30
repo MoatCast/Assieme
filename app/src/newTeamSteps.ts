@@ -128,38 +128,46 @@ export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Wa
   return parts.join(" ");
 }
 
-const EFFORT_WORD: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "extra high", max: "max", ultra: "ultra" };
-const LEVEL_WORD: Record<string, string> = { "read-only": "read-only", safe: "Safe", trusted: "Trusted" };
+const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
 
-/** What an edit in the person's own words changed, as the card's report, and which settings to ring. */
-export function editReport(before: RoleDraft[], after: RoleDraft[], kindName: (k: string) => string): { text: string; changed: string[] } {
+/** One change an own-words edit or the two questions made: Paper 5c "What changed". */
+export type TeamChange = { tag: "Added" | "Changed" | "Removed"; name: string; what: string; from?: string; to?: string };
+
+/** How the agents card names an agent's settings, so the change list says what its chips say. */
+export type Describe = { label: (r: RoleDraft) => string; level: (r: RoleDraft) => string; kind: (r: RoleDraft) => string | null };
+
+/** What an edit changed, a row per change, and which settings to ring (":new" marks an added agent). */
+export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe): { changes: TeamChange[]; changed: string[] } {
   const was = new Map(before.map((r) => [r.name, r]));
   const now = new Set(after.map((r) => r.name));
-  const lines: string[] = [];
+  const changes: TeamChange[] = [];
   const changed: string[] = [];
-  const added = after.filter((r) => !was.has(r.name)).map((r) => r.name);
-  const removed = before.filter((r) => !now.has(r.name)).map((r) => r.name);
-  if (added.length) lines.push(`Added ${and(added)}.`);
-  if (removed.length) lines.push(`Removed ${and(removed)}.`);
+  const { label } = d;
+  const role = (r: RoleDraft) => cap(d.kind(r) ?? "custom");
+  const level = (r: RoleDraft) => `${LEVEL_WORD[d.level(r)] ?? d.level(r)} permissions`;
+  for (const r of after.filter((r) => !was.has(r.name))) {
+    const k = d.kind(r);
+    changes.push({ tag: "Added", name: r.name, what: k ? `a ${cap(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
+    changed.push(`${r.name}:new`);
+  }
+  for (const r of before.filter((r) => !now.has(r.name))) changes.push({ tag: "Removed", name: r.name, what: role(r), from: label(r) });
   for (const r of after) {
     const o = was.get(r.name);
     if (!o) continue;
-    if (o.agent !== r.agent) { lines.push(`${r.name} now uses ${kindName(r.agent)}.`); changed.push(`${r.name}:agent`); }
-    else if (o.model !== r.model || o.effort !== r.effort) {
-      const model = r.model ? cap(r.model) : "the default model";
-      lines.push(`${r.name} now uses ${model}${r.effort && r.effort !== o.effort ? `, ${EFFORT_WORD[r.effort] ?? r.effort} effort` : ""}.`);
+    if (o.agent !== r.agent || o.model !== r.model || o.effort !== r.effort) {
+      changes.push({ tag: "Changed", name: r.name, what: "coding agent", from: label(o), to: label(r) });
       changed.push(`${r.name}:agent`);
     }
-    if ((o.level ?? null) !== (r.level ?? null)) {
-      if (r.level) lines.push(`${r.name} now has ${LEVEL_WORD[r.level]} permissions.`);
+    if (d.level(o) !== d.level(r)) {
+      changes.push({ tag: "Changed", name: r.name, what: "permissions", from: level(o), to: level(r) });
       changed.push(`${r.name}:level`);
     }
-    if ((o.kind ?? null) !== (r.kind ?? null)) {
-      lines.push(`${r.name} is now ${r.kind ? `a ${r.kind}` : "a custom role"}.`);
+    if (d.kind(o) !== d.kind(r)) {
+      changes.push({ tag: "Changed", name: r.name, what: "role", from: role(o), to: role(r) });
       changed.push(`${r.name}:kind`);
     }
   }
-  return { text: lines.join(" ") || "The team is the same.", changed };
+  return { changes, changed };
 }
 
 /** Settings › Defaults for new teams, applied to a preset's agent as New team opens. A read-only agent keeps its level. */

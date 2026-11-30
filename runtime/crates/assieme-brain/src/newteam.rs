@@ -1139,7 +1139,14 @@ fn answer_roles(
 
 /// Change the team in your own words (5c): the person's own agent, read-only in the project, rewrites the draft's
 /// agents, or asks up to two questions back when the words leave it unclear. Nothing is saved.
-pub fn edit_draft(project: &str, task: &str, roles: &[Value], words: &str) -> Result<Value, NewTeamError> {
+/// `agent`: "claude" or "codex", the agent that makes the change; `None` asks the first one installed.
+pub fn edit_draft(
+    project: &str,
+    task: &str,
+    roles: &[Value],
+    words: &str,
+    agent: Option<&str>,
+) -> Result<Value, NewTeamError> {
     let words = words.trim();
     if words.is_empty() {
         return Err(NewTeamError::new("suggest", "Say how the team should change first."));
@@ -1167,7 +1174,8 @@ pub fn edit_draft(project: &str, task: &str, roles: &[Value], words: &str) -> Re
     );
     let pre = "Couldn't change the team: ";
     let wrong = |m: String| NewTeamError::new("suggest", format!("{pre}{m}"));
-    let text = ask(&prompt, project, "3 minutes").map_err(|e| ask_error(e, pre))?;
+    let text = crate::ask::ask_agent_as(agent, &prompt, project, SUGGEST_S, Some("3 minutes"), false)
+        .map_err(|e| ask_error(e, pre))?;
     let data = crate::ask::first_json(&text).ok_or_else(|| wrong("the answer wasn't a team.".into()))?;
     let questions: Vec<Value> = data["questions"]
         .as_array()

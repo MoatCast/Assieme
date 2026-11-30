@@ -76,6 +76,9 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["fixes_version"] = int(raw.get("fixes_version")).unwrap_or(json!(1)); // a file without it is from before 2
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
     // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
+    if let Some(ms) = int(raw.get("recent_cleared_ms")) {
+        s["recent_cleared_ms"] = ms; // Clear history in Recent teams: only once set, so older files read as before
+    }
     if raw.get("keep_awake") == Some(&Value::Bool(true)) {
         s["keep_awake"] = json!(true);
     }
@@ -117,6 +120,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     let good = match top {
         "fixes" => FIXES.contains(&sub) && (value == "ask" || value == "auto" || value == "off"),
         "keep_awake" => sub.is_empty() && value.is_boolean(),
+        "recent_cleared_ms" => sub.is_empty() && (value.is_i64() || value.is_u64()),
         "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
         "practices" | "run_found" => !sub.is_empty() && value.is_boolean(),

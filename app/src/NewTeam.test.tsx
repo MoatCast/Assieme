@@ -167,9 +167,32 @@ test("own words change the team, report it with Undo, and Undo puts the agents b
   fireEvent.keyDown(words, { key: "Enter" });
   await flush();
   screen.getByRole("heading", { name: "Builder, reviewer and tester" });
-  screen.getByText(/Added tester\. reviewer now uses Codex\./);
+  expect(b.draftEdit).toHaveBeenLastCalledWith(expect.anything(), "add a tester", "claude");
+  const list = screen.getByRole("region", { name: "What changed" });
+  expect(list.textContent).toContain("Claude Code made 2 changes");
+  expect(list.textContent).toContain("Addedtester, a Tester");
+  expect(list.textContent).toContain("Changedreviewer’s coding agentClaude Code → Codex");
+  screen.getByText("New"); // beside the added agent in the agents card
   fireEvent.click(button("Undo"));
   screen.getByRole("heading", { name: "Builder and reviewer" });
+  expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
+});
+
+test("with Claude Code and Codex installed, the person picks who changes the team, and the pick is remembered", async () => {
+  localStorage.removeItem("assieme.team-editor");
+  b.draftEdit.mockResolvedValue({ roles: [r("builder", { kind: "builder" })], why: "", questions: [] });
+  await open();
+  await toTeam();
+  fireEvent.click(button("Changes made by Claude Code"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+  expect(localStorage.getItem("assieme.team-editor")).toBe("codex");
+  const words = screen.getByLabelText("Change the team in your own words");
+  fireEvent.change(words, { target: { value: "one builder" } });
+  fireEvent.keyDown(words, { key: "Enter" });
+  await flush();
+  expect(b.draftEdit).toHaveBeenLastCalledWith(expect.anything(), "one builder", "codex");
+  expect(screen.getByRole("region", { name: "What changed" }).textContent).toContain("Codex made");
+  localStorage.removeItem("assieme.team-editor");
 });
 
 test("an imported team still running in herdr can't start until Check again finds it stopped", async () => {

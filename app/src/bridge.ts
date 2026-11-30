@@ -670,6 +670,8 @@ export const teamStartAgain = (team: string, task = "") => slow<{ team: string }
 /** `task` is null when the team has no goal in its brief. */
 export type RecentTeam = { name: string; project: string; task: string | null; stopped_at: string; minutes: number; tasks_done: number };
 export const recentTeams = () => brain<{ teams: RecentTeam[] }>("teams.recent");
+/** Clear history: the teams leave Recent teams; their copies, branches and changes stay. */
+export const clearRecentTeams = () => brain<{ teams: RecentTeam[] }>("teams.clear_recent");
 /** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
 export type MachineTeams = {
   machine: string | null; label: string; reachable: boolean;
@@ -744,8 +746,9 @@ export const diagnostics = () => invoke<string>("diagnostics");
 /** Change a draft team in the person's own words (5c); may ask up to two questions back. */
 export type DraftEdit = { roles: RoleDraft[]; why: string; questions: string[] };
 /** Runs the person's own agent, so it may take minutes. */
-export const draftEdit = (form: TeamForm, words: string) =>
-  slow<DraftEdit>("team.edit_draft", { project: form.project, task: form.task, roles: form.roles, words }, 180);
+/** `agent`: "claude" or "codex" makes the change; left out, the first one installed does. */
+export const draftEdit = (form: TeamForm, words: string, agent?: string) =>
+  slow<DraftEdit>("team.edit_draft", { project: form.project, task: form.task, roles: form.roles, words, ...(agent ? { agent } : {}) }, 180);
 /** "From this project's Board": open cards left by earlier teams in this project. */
 export const projectBoard = (project: string) => brain<{ cards: { id: string; title: string; team: string }[] }>("board.for_project", { project });
 /** Keep the Mac awake while a team runs. */

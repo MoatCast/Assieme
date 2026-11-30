@@ -383,7 +383,8 @@ pub fn brain() -> (Arc<Methods>, Loop) {
         typed(|p: BTreeMap<String, Value>| {
             let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
             let roles = p.get("roles").and_then(Value::as_array).cloned().unwrap_or_default();
-            Ok(newteam::edit_draft(text("project"), text("task"), &roles, text("words"))?)
+            let agent = Some(text("agent")).filter(|a| !a.is_empty());
+            Ok(newteam::edit_draft(text("project"), text("task"), &roles, text("words"), agent)?)
         }),
     ));
     table.push((

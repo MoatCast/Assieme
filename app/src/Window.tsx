@@ -1,13 +1,13 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
+import { clearRecentTeams, heldSendNow, paneAct, recentTeams, teamStartAgain, type HeldAnswer, type MergeResult, type Pane, type RecentTeam, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import AgentPanel from "./AgentPanel";
 import Board from "./Board";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import Stage from "./Stage";
-import { Key, Spinner, TextAction } from "./ui";
+import { Key, Sheet, Spinner, TextAction } from "./ui";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
 import Unreachable, { awayTitle } from "./Unreachable";
@@ -443,6 +443,7 @@ function RecentTeams() {
   const [teams, setTeams] = useState<RecentTeam[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   useEffect(() => {
     recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(e instanceof Error ? e.message : String(e)); });
   }, []);
@@ -457,10 +458,18 @@ function RecentTeams() {
       setBusy(null);
     }
   };
+  const clear = async () => {
+    setClearing(false);
+    try {
+      setTeams((await clearRecentTeams()).teams);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   if (!teams?.length && !error) return null;
   return (
     <div className="list-recent">
-      {teams && teams.length > 0 && <div className="list-label">Recent teams</div>}
+      {teams && teams.length > 0 && <div className="list-label recent-label">Recent teams<TextAction onClick={() => setClearing(true)}>Clear history</TextAction></div>}
       {teams?.map((t) => (
         <div className="recent-team" key={t.name}>
           <div className="recent-team-head"><code>{t.name}</code>
@@ -469,6 +478,12 @@ function RecentTeams() {
         </div>
       ))}
       {error && <p className="recent-error" role="alert">{error}</p>}
+      {clearing && teams && (
+        <Sheet title="Clear the recent teams?" onClose={() => setClearing(false)}
+          actions={<><Key onClick={() => void clear()}>Clear history</Key><Key kind="primary" onClick={() => setClearing(false)}>Keep the list</Key></>}>
+          <p>{`${teams.length === 1 ? "The team leaves" : `The ${teams.length} teams leave`} this list. Their copies, branches and changes to review stay.`}</p>
+        </Sheet>
+      )}
     </div>
   );
 }

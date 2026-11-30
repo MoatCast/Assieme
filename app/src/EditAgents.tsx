@@ -118,6 +118,7 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
             <MenuDivider />
             <MenuNote>A new role resets the agent’s copy, permissions, job and instructions.</MenuNote>
           </MenuButton>
+          {ring("new") && <span className="agent-new">New</span>}
           <span className="agent-job">{jobPhrase(r.job)}</span>
         </div>
         <div className="agent-settings">

@@ -91,19 +91,34 @@ test("planNote counts only the agents that start", () => {
     .toBe("builder and tester use tokens from your Claude plan. reviewer uses tokens from your ChatGPT plan.");
 });
 
-test("editReport says what own words changed and rings those settings", () => {
+const describe = {
+  label: (r: RoleDraft) => [r.agent === "codex" ? "Codex" : "Claude Code", r.model].filter(Boolean).join(", "),
+  level: (r: RoleDraft) => r.level ?? (r.checkout === "read-only" ? "read-only" : "safe"),
+  kind: (r: RoleDraft) => (r.kind !== undefined ? r.kind : /^(planner|builder|reviewer|tester)/.exec(r.name)?.[1] ?? null),
+};
+
+test("editReport lists each change with its before and after, and rings those settings", () => {
   const before = [role("builder"), role("reviewer")];
   const after = [role("builder"), { ...role("reviewer"), agent: "codex" as const }, role("tester")];
-  expect(editReport(before, after, (k) => (k === "codex" ? "Codex" : k))).toEqual({
-    text: "Added tester. reviewer now uses Codex.", changed: ["reviewer:agent"] });
+  expect(editReport(before, after, describe)).toEqual({
+    changes: [
+      { tag: "Added", name: "tester", what: "a Tester", to: "Claude Code · Safe permissions" },
+      { tag: "Changed", name: "reviewer", what: "coding agent", from: "Claude Code", to: "Codex" },
+    ],
+    changed: ["tester:new", "reviewer:agent"],
+  });
 });
 
-test("editReport names model, permission and role changes too, so a change never reads as the team is the same", () => {
-  const before = [role("builder"), role("reviewer")];
-  const after = [{ ...role("builder"), model: "haiku" }, { ...role("reviewer"), model: "haiku", level: "trusted" as const, kind: "tester" }];
-  expect(editReport(before, after, (k) => k).text).toBe(
-    "builder now uses Haiku. reviewer now uses Haiku. reviewer now has Trusted permissions. reviewer is now a tester.");
-  expect(editReport(before, before, (k) => k).text).toBe("The team is the same.");
+test("editReport names model, permission, role and removed agents, and an unchanged team has no rows", () => {
+  const before = [role("builder"), role("reviewer"), role("tester")];
+  const after = [{ ...role("builder"), model: "haiku" }, { ...role("reviewer"), level: "trusted" as const, kind: "planner" }];
+  expect(editReport(before, after, describe).changes).toEqual([
+    { tag: "Removed", name: "tester", what: "Tester", from: "Claude Code" },
+    { tag: "Changed", name: "builder", what: "coding agent", from: "Claude Code", to: "Claude Code, haiku" },
+    { tag: "Changed", name: "reviewer", what: "permissions", from: "Safe permissions", to: "Trusted permissions" },
+    { tag: "Changed", name: "reviewer", what: "role", from: "Reviewer", to: "Planner" },
+  ]);
+  expect(editReport(before, before, describe).changes).toEqual([]);
 });
 
 test("withDefaults applies Settings defaults, never to a read-only agent's level", () => {

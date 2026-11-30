@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { MAP, Q, fixRow, pane, today } from "./windowFixtures";
 
-const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn() }));
+const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn(), clearRecentTeams: vi.fn() }));
 vi.mock("./bridge", () => b);
 // The panels have their own tests; here each one only says which it is.
 vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview }: { team: string; pane: { role: string }; fixes: unknown[]; onReview: (t: string, r: string) => void }) => (
@@ -319,6 +319,22 @@ test("no team running: the heading alone, Recent teams with Start again, and the
   expect(screen.getByText("website, 2 changes")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs-writer");
+});
+
+test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
+    { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });
+  b.clearRecentTeams.mockResolvedValue({ teams: [] });
+  await show(MAP(), null);
+  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+  screen.getByText("The 2 teams leave this list. Their copies, branches and changes to review stay.");
+  fireEvent.click(screen.getByRole("button", { name: "Keep the list" }));
+  expect(b.clearRecentTeams).not.toHaveBeenCalled();
+  expect(screen.getByText("Stopped at 09:10 on 28 Nov.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+  await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear history" })); });
+  expect(b.clearRecentTeams).toHaveBeenCalled();
+  expect(screen.queryByText("Recent teams")).toBeNull();
 });
 
 test("Recent teams: a Start again that fails says why", async () => {

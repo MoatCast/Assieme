@@ -139,6 +139,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "team.suggest",
     "team.timeline",
     "team.view",
+    "teams.clear_recent",
     "teams.list",
     "teams.recent",
     "tip.apply",
