@@ -164,13 +164,13 @@ test("faces: the opened menu shows each agent's musician", async () => { // step
   expect(screen.getByRole("img", { name: "builder-3, bass, needs you" })).toBeTruthy();
 });
 
-test("quitting with no agents running quits at once", async () => {
+test("quitting with no agents running quits at once and stops the service", async () => {
   b.quitCheck.mockResolvedValue([]);
   render(<MenuBar />);
   await flush();
   fireEvent.click(screen.getByText("Quit Assieme…"));
   await flush();
-  expect(b.quitApp.mock.calls).toEqual([[false]]);
+  expect(b.quitApp.mock.calls).toEqual([[true]]);
   expect(b.quitSheet).not.toHaveBeenCalled();
 });
 

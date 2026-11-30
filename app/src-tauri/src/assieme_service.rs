@@ -395,6 +395,36 @@ fn run(program: &Path, args: &[&std::ffi::OsStr], env: &[(String, String)]) -> R
     ))
 }
 
+/// launchd's domain for this person's login session, `gui/<uid>`.
+fn gui_domain() -> Result<String, String> {
+    let uid = Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|e| e.to_string())?
+        .stdout;
+    Ok(format!("gui/{}", String::from_utf8_lossy(&uid).trim()))
+}
+
+/// A complete quit: stops the core and its brain, then removes the login job, so no part of Assieme runs until the app
+/// opens again; that start finds the job missing (`needs_install`) and installs it. Safe to repeat.
+pub fn remove(layout: &Layout, launchctl: &str) -> Result<(), String> {
+    let sock = layout.core_socket();
+    if bridge::call_at(&sock, "server.stop", serde_json::json!({})).is_err()
+        && answers(&sock, Duration::from_secs(1))
+    {
+        return Err("Assieme's background service didn't stop. Try Quit Assieme… again.".into());
+    }
+    let _ = Command::new(launchctl)
+        .args(["bootout", &format!("{}/{LABEL}", gui_domain()?)])
+        .output(); // not loaded is fine
+    match std::fs::remove_file(layout.plist()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("can't remove {}: {e}", layout.plist().display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Install Assieme's service; safe to repeat. Boots out both jobs, bootstraps the new one, runs `asm server start` and
 /// waits for the core, then asks for `brain.restart` only when the brain is down or absent.
 pub fn install(
@@ -446,12 +476,7 @@ pub fn install(
         let _ = std::fs::rename(&log, layout.state.join("service.log.1"));
     }
     write(&layout.plist(), plist(layout, &env).as_bytes())?;
-    let uid = Command::new("id")
-        .arg("-u")
-        .output()
-        .map_err(|e| e.to_string())?
-        .stdout;
-    let domain = format!("gui/{}", String::from_utf8_lossy(&uid).trim());
+    let domain = gui_domain()?;
     let _ = Command::new(launchctl)
         .args(["bootout", &format!("{domain}/{LABEL}")])
         .output(); // not loaded is fine
@@ -742,6 +767,37 @@ mod tests {
             assert_eq!(*calls.lock().unwrap(), ["server.status"]);
             let _ = std::fs::remove_dir_all(&r);
         }
+    }
+
+    #[test]
+    fn remove_stops_the_core_and_the_login_start_and_is_safe_to_repeat() {
+        let r = root("remove");
+        let l = layout(&r, "Assieme.app");
+        std::fs::create_dir_all(&l.state).unwrap();
+        std::fs::create_dir_all(l.plist().parent().unwrap()).unwrap();
+        std::fs::write(l.plist(), "job").unwrap();
+        let log = r.join("log");
+        let launchctl = r.join("launchctl");
+        script(
+            &launchctl,
+            &format!(r#"echo "launchctl $*" >> {}"#, log.display()),
+        );
+        let calls = fake_core(&l.core_socket(), Value::Null);
+
+        remove(&l, launchctl.to_str().unwrap()).unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["server.stop"]);
+        let got = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            got.starts_with("launchctl bootout gui/") && got.trim_end().ends_with("/dev.assieme.service"),
+            "{got}"
+        );
+        assert!(!l.plist().exists());
+        assert!(needs_install(&l), "the next start installs the job again");
+
+        // No core and no job left: still fine.
+        std::fs::remove_file(l.core_socket()).unwrap();
+        remove(&l, launchctl.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]

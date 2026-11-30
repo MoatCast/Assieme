@@ -166,7 +166,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const quit = async () => {
     try {
       const agents = await quitCheck();
-      if (!agents.length) return await quitApp(false);
+      if (!agents.length) return await quitApp(true); // nothing to keep running: the service stops too
       await quitSheet(true);
       setQuitting(agents);
     } catch (e) {

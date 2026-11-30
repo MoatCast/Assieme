@@ -314,19 +314,21 @@ async fn quit_sheet(app: tauri::AppHandle, open: bool) -> Result<(), String> {
     menubar::quit_sheet(&app, open)
 }
 
-/// Quit Assieme… in the menu bar panel. `stop`: the person chose to stop the agents, so the service stops too.
+/// A complete quit stops the service and removes its login start, so no part of Assieme runs until the app opens again.
+fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
+    let layout = layout(app)?;
+    let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    assieme_service::remove(&layout, "launchctl")
+}
+
+/// Quit Assieme… in the menu bar panel. `stop`: no agents run, or the person chose to stop them: the service stops too.
 #[tauri::command]
 async fn quit(app: tauri::AppHandle, stop: bool) -> Result<(), String> {
     if stop {
-        tauri::async_runtime::spawn_blocking(|| {
-            bridge::call_at(
-                &bridge::core_socket("assieme"),
-                "server.stop",
-                serde_json::json!({}),
-            )
-        })
-        .await
-        .map_err(|e| e.to_string())??;
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || stop_service(&handle))
+            .await
+            .map_err(|e| e.to_string())??;
     }
     app.exit(0);
     Ok(())
@@ -479,7 +481,13 @@ pub fn run() {
             if event.id().as_ref() == "quit" {
                 // ⌘Q while agents run, or when it can't tell: Assieme stays in the menu bar, so it never runs out of sight
                 if live_agents().is_some_and(|a| a.is_empty()) {
-                    app.exit(0);
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = stop_service(&app) {
+                            eprintln!("assieme: stopping the service at quit failed: {e}");
+                        }
+                        app.exit(0);
+                    });
                 } else {
                     menubar::to_background(app);
                 }
