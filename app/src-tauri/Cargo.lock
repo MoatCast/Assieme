@@ -52,6 +52,7 @@ name = "app"
 version = "0.3.0"
 dependencies = [
  "mac-usernotifications",
+ "objc2",
  "serde",
  "serde_json",
  "tauri",

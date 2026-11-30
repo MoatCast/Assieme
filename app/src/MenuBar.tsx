@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState,
+  activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
   menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
@@ -173,6 +173,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       setNote(e instanceof Error ? e.message : String(e));
     }
   };
+  // A quit from the Dock or the app switcher arrives here, so it asks first too.
+  const quitRef = useRef(quit);
+  quitRef.current = quit;
+  useEffect(() => {
+    const off = onQuitAsk(() => void quitRef.current());
+    return () => { void off.then((f) => f()); };
+  }, []);
   const keepRunning = () => { setQuitting(null); void quitSheet(false); };
   const stopAndQuit = async () => {
     if (stopping) return;

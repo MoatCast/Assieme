@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const pushed = vi.hoisted(() => ({ run: (_: unknown) => {} }));
+const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {} }));
 const b = vi.hoisted(() => ({
   menuState: vi.fn(), menuHide: vi.fn(() => Promise.resolve()), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
   notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
@@ -10,6 +10,7 @@ const b = vi.hoisted(() => ({
   activityList: vi.fn((..._: unknown[]) => Promise.resolve({ rows: [] as unknown[] })),
   teamsByMachine: vi.fn(() => Promise.resolve({ machines: [] as unknown[] })),
   onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
+  onQuitAsk: vi.fn((run: () => void) => { pushed.quit = run; return Promise.resolve(() => {}); }),
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
 vi.mock("./bridge", () => b);
@@ -172,6 +173,17 @@ test("quitting with no agents running quits at once and stops the service", asyn
   await flush();
   expect(b.quitApp.mock.calls).toEqual([[true]]);
   expect(b.quitSheet).not.toHaveBeenCalled();
+});
+
+test("a quit from the Dock while agents run asks the same question, and stops nothing until the person chooses", async () => {
+  b.quitCheck.mockResolvedValue(["trilion", "trilion", "trilion"]);
+  render(<MenuBar />);
+  await flush();
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(b.quitSheet).toHaveBeenCalledWith(true);
+  expect(screen.getByText("Stop agents and quit?")).toBeTruthy();
+  expect(b.quitApp).not.toHaveBeenCalled();
 });
 
 test("quitting while agents run asks on a drawn sheet; Don't quit leaves them running, and only the other key stops them", async () => {

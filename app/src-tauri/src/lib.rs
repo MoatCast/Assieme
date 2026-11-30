@@ -321,6 +321,58 @@ fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
     assieme_service::remove(&layout, "launchctl")
 }
 
+/// A quit macOS asks for (the Dock, the app switcher, AppleScript, logout). tao answers none of these itself, so the
+/// app quits at once and leaves the service and its agents running; this answers `applicationShouldTerminate:` instead.
+/// With no agents running the service stops and the app quits, as ⌘Q does; otherwise, or when it can't tell, the quit
+/// is cancelled and the panel asks first, as Quit Assieme… does. The app's own exits stop tao's loop and never come here.
+#[cfg(target_os = "macos")]
+mod quit_hook {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use std::sync::OnceLock;
+    use tauri::{Emitter, Manager};
+
+    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+    const CANCEL: usize = 0; // NSTerminateCancel
+    const NOW: usize = 1; // NSTerminateNow
+
+    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        let Some(app) = APP.get() else { return NOW };
+        if super::live_agents().is_some_and(|a| a.is_empty()) {
+            if let Err(e) = super::stop_service(app) {
+                eprintln!("assieme: stopping the service at quit failed: {e}");
+            }
+            return NOW;
+        }
+        if let Some(w) = app.get_webview_window("menu") {
+            let _ = w.show();
+            let _ = w.emit("quit-ask", ());
+        }
+        CANCEL
+    }
+
+    pub fn install(app: &tauri::AppHandle) {
+        let _ = APP.set(app.clone());
+        let Some(class) = AnyClass::get(c"TaoAppDelegateParent") else {
+            eprintln!("assieme: no app delegate to answer quit requests");
+            return;
+        };
+        let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+        // SAFETY: the types string matches the function: NSUInteger return, self, _cmd, sender
+        let added = unsafe {
+            let imp: Imp = std::mem::transmute(f);
+            objc2::ffi::class_addMethod(
+                class as *const AnyClass as *mut AnyClass,
+                objc2::sel!(applicationShouldTerminate:),
+                imp,
+                c"Q@:@".as_ptr(),
+            )
+        };
+        if !added.as_bool() {
+            eprintln!("assieme: the app delegate already answers quit requests");
+        }
+    }
+}
+
 /// Quit Assieme… in the menu bar panel. `stop`: no agents run, or the person chose to stop them: the service stops too.
 #[tauri::command]
 async fn quit(app: tauri::AppHandle, stop: bool) -> Result<(), String> {
@@ -475,6 +527,8 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(60));
                 }
             });
+            #[cfg(target_os = "macos")]
+            quit_hook::install(app.handle());
             Ok(menubar::setup(app.handle())?)
         })
         .on_menu_event(|app, event| {
