@@ -5,7 +5,15 @@
 <h1 align="center">Assieme</h1>
 
 <p align="center">
-  <em>Your coding agents, playing together. You conduct.</em>
+  <strong>A Mac app that runs a team of Claude Code and Codex agents, each on its own branch, and fixes them when they get stuck.</strong><br>
+  <em>Your agents play. Assieme conducts. You watch the work get done.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/MoatCast/assieme/releases/latest"><strong>Download for Mac</strong></a>
+  &nbsp;·&nbsp; <a href="#how-it-works">How it works</a>
+  &nbsp;·&nbsp; <a href="#questions">Questions</a>
+  &nbsp;·&nbsp; <a href="https://github.com/MoatCast/assieme/releases">Release notes</a>
 </p>
 
 <p align="center">
@@ -21,7 +29,7 @@
 </p>
 
 Assieme ("together", in Italian) runs a team of coding agents on your Mac: Claude Code, Codex, Antigravity, Gemini
-CLI, OpenCode and Cursor. Each agent works on its own branch, in its own live terminal. One window shows who is
+CLI, OpenCode and Cursor. Each agent works on its own branch and git worktree, in its own live terminal. One window shows who is
 working, who has stopped and who needs you. When an agent gets stuck, loops or runs low on memory, Assieme fixes it on
 its own and lists what it did. Questions, merges and money stay yours.
 
@@ -37,6 +45,14 @@ one coding agent, such as Claude Code or Codex. See [Install](#install) for deta
 
 ---
 
+## How it works
+
+1. **Install and open Assieme.** First run finds the coding agents you already use, with their own logins and plans.
+2. **Start a team.** Choose a project folder, describe the task and pick a team: one agent for a small fix, a builder
+   and a reviewer for most changes. Each agent gets its own branch and worktree.
+3. **Answer when asked.** Agents with a question go to the top of the window. Stuck agents get fixed on their own.
+4. **Review, then merge.** Read the diff and the test results, ask for changes, or merge into main, with Undo.
+
 ## Why Assieme
 
 - **One window for the whole team.** The agents on the left, grouped by what they need from you. An agent with a
@@ -44,7 +60,7 @@ one coding agent, such as Claude Code or Codex. See [Install](#install) for deta
 - **It fixes problems on its own.** A stuck agent, a repeated refused command, memory filling up: Assieme acts, checks
   that the fix worked, and pauses the agent and asks you if it did not.
 - **You decide what matters.** Agents never push. You review each branch, then merge, with Undo.
-- **Fast and light, because it is built in Rust.** One Rust program runs the terminals, watches the agents and answers
+- **Fast and light.** One Rust program runs the terminals, watches the agents and answers
   the app. It idles at about 35 MB of memory, its agent hooks start in under 5 ms, and the app is a 30 MB download.
 
 ## Assieme fixes it, then tells you
@@ -101,6 +117,13 @@ pushes.
 - **Your assistant helps, you stay in charge.** Connect Assieme to Claude Code, Codex or the Claude app, then ask
   "What needs me?" from your phone. Every change asks you first.
 
+## Supported agents
+
+[Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex),
+[Antigravity](https://antigravity.google), [Gemini CLI](https://github.com/google-gemini/gemini-cli),
+[OpenCode](https://opencode.ai) and [Cursor CLI](https://cursor.com/cli). Mix them in one team: a reviewer from a
+different agent catches different mistakes.
+
 ## Install
 
 **Download** the latest `.dmg` from [Releases](https://github.com/MoatCast/assieme/releases/latest), open it and drag
@@ -148,6 +171,28 @@ Assieme never kills an agent without asking, never widens an agent's permissions
 prompt for you. Pushing is blocked by default; an agent's work stays on its own branch until you merge it.
 Assieme runs on your Mac with no telemetry, and talks only to your agents, your git remote and any assistant you
 connect.
+
+## Questions
+
+**Is it free?** Yes. Assieme is open source under Apache-2.0, with no account and no subscription. Your agents run on
+your own plans or API keys, so a team of four uses four agents' worth of your limits. Daily limits in the app keep
+that in check.
+
+**Which Macs?** macOS on Apple silicon. Intel Macs, Windows and Linux desktops are not supported; Linux machines can
+run agents for Assieme over SSH.
+
+**Do agents edit the same files?** No. Each agent works in its own git worktree on its own branch. Changes can still
+conflict at merge time; the review screen checks for conflicts before you merge.
+
+**Can agents push or open pull requests?** Not by default. Pushing is blocked, and a pull request is
+opened only when you choose it in the review screen.
+
+**Does my code leave my Mac?** Only through the agents you run and the git remote you push to. Assieme has no server of its own
+and no telemetry.
+
+**How is it different from tmux and worktrees by hand?** Assieme also watches the agents. It notices a stuck or
+looping agent, a repeated refused command or memory running low, fixes it, checks the fix, and asks you when the fix
+does not work.
 
 ## Help and contributing
 
