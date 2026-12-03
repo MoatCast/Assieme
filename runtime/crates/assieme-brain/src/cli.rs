@@ -6,6 +6,8 @@
 //! assieme quiet      quiet send: the asm stand-in on or off
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
+use crate::ladder::counting::Thresholds;
+use crate::ladder::shadow;
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -426,6 +428,7 @@ pub fn brain() -> (Arc<Methods>, Loop) {
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
     let mut steps = Loop::default();
+    let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
     let (c, x, w) = (claude, codex, watching.clone());
     steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
     let (b, w) = (brain, watching.clone());
@@ -434,6 +437,14 @@ pub fn brain() -> (Arc<Methods>, Loop) {
         "machine",
         Box::new(|| {
             let _ = machine::tick(status::now_utc(), None);
+        }),
+    );
+    let shadow = shadow::Runner::new(Thresholds::default()); // the intelligence ladder, which acts on no agent
+    steps.step(
+        "shadow",
+        Box::new(move || {
+            let now = status::now_utc();
+            drop(shadow.tick(&shadow::agents_now(&shadow_claude, &shadow_codex, now), now, None));
         }),
     );
     let s = sched;

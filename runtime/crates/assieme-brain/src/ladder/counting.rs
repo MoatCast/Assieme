@@ -96,7 +96,7 @@ impl<K: PartialEq> Streak<K> {
         self.count += usize::from(key.is_some());
         self.key = key;
         let (value, threshold) = (self.count as f64, fire as f64);
-        self.edge.update(value, threshold, 1.0).then(|| Alarm { detector, at, since: self.since, value, threshold })
+        self.edge.update(value, threshold, 1.0).then_some(Alarm { detector, at, since: self.since, value, threshold })
     }
 }
 
