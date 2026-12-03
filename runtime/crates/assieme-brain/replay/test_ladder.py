@@ -325,3 +325,13 @@ def test_a_session_keeps_its_pool_when_the_set_is_rebuilt(tmp_path):
         # the first build's pools are kept; only the new sessions are split, among themselves
         assert sorted(r['text'] for r in b[name] if r['text'].startswith('old')) == sorted(r['text'] for r in a[name])
     assert [r['text'] for r in b['test']] == ['old 4', 'new 4']
+
+
+def test_the_commands_write_files_only_the_owner_can_read(tmp_path):
+    before = os.umask(0o022)
+    try:
+        ladder.main(['testset', write(tmp_path / 'w.jsonl', []), str(tmp_path / 'none'), str(tmp_path / 'none'),
+                     str(tmp_path / 'set'), '--moments', write(tmp_path / 'm.jsonl', [moment('a', 1, 'working')])])
+    finally:
+        os.umask(before)
+    assert oct(os.stat(tmp_path / 'set' / 'train.jsonl').st_mode & 0o777) == oct(0o600)

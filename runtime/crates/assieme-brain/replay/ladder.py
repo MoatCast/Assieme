@@ -344,6 +344,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
 
 def main(argv):
     import labelling  # it imports this module
+    os.umask(0o077)  # every file written holds agents' log text: the owner's only
     command, args, named = argv[0], list(argv[1:]), {}
     if '--moments' in args:
         i = args.index('--moments')

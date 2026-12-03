@@ -187,4 +187,5 @@ def watch(seconds, out):
 
 
 if __name__ == '__main__':
+    os.umask(0o077)  # recordings hold terminal screens: the owner's only
     {'snapshot': lambda a: snapshot(a[0]), 'watch': lambda a: watch(*a)}[sys.argv[1]](sys.argv[2:])
