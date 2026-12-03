@@ -1,23 +1,27 @@
 # Ladder groundwork
 
-Recordings stay on this Mac in `~/.local/share/assieme-dev/replay/`, never in the repository. BatchWise logs are never recorded.
-Use `python3` for every command.
+Recordings and labels stay on this Mac in `~/.local/share/assieme-dev/replay/`, never in the repository. BatchWise logs are never recorded.
+Run every command from this folder with `uv run` (it installs scikit-learn and statsmodels on first use).
 
 | Step | Command |
 |---|---|
-| Record the inputs once | `python record.py snapshot ~/.local/share/assieme-dev/replay/first.tar` |
-| Record hook labels and screens (leave it running while agents work) | `python record.py watch 7200 ~/.local/share/assieme-dev/replay/watch.jsonl` |
-| Hook coverage | `python ladder.py coverage …/watch.jsonl` |
-| Freeze the labelled test set | `python ladder.py testset …/watch.jsonl …/testset.jsonl` |
-| The owner's labelling hour | `python ladder.py label …/watch.jsonl …/hand-labels.jsonl` |
+| Record the inputs once | `uv run record.py snapshot ~/.local/share/assieme-dev/replay/first.tar` |
+| Record hook labels and screens (leave it running while agents work) | `uv run record.py watch 7200 ~/.local/share/assieme-dev/replay/watch.jsonl` |
+| Hook coverage, per agent | `uv run ladder.py coverage …/watch.jsonl` |
+| Claude labels the screens hooks cannot label | `uv run ladder.py claude-label …/watch.jsonl …/claude-labels.jsonl [300]` |
+| The owner's blind check | `uv run ladder.py check …/claude-labels.jsonl …/check.jsonl` |
+| Only if the check does not pass | `uv run ladder.py hand-label …/claude-labels.jsonl …/check.jsonl` |
+| Freeze the test set | `uv run ladder.py testset …/watch.jsonl …/claude-labels.jsonl …/check.jsonl` |
+| Tests | `uv run --python 3.12 --with pytest --with scikit-learn --with statsmodels pytest -q` |
 | Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
 
 Each watch row also holds the hook signals the brain received since the row before (`signals`).
 
-## The labelling hour (about 60 minutes, any time, in pieces)
+## The owner's check (20 to 30 minutes, any time, in pieces)
 
-1. Run the `label` command above. It shows one terminal screen at a time.
-2. Press one key and Enter: `w` working, `a` asking you something, `l` at a limit, `e` failed, `i` idle or finished, `s` stuck or looping, `u` unsure. `q` quits; answers are saved after every screen and the next run continues where you stopped.
-3. Screens come from Codex agents and from any agent no hook labelled, with repeats removed, in a fixed shuffled order. Stop when the hour is up.
+1. Run `claude-label` first. It asks your own `claude` 3 times per screen, on a varied selection of the screens no hook labelled in the 10 s after its event (every screen of a Gemini, OpenCode, Cursor or Antigravity agent, whose hooks are not timed), and uses your plan. It can be stopped and run again; it continues.
+2. Run `check`. It shows one screen at a time without Claude's answer. Press one key and Enter: `w` working, `a` asking, `l` at a limit, `e` failed, `i` idle, `s` stuck or looping, `u` you cannot tell. `q` stops; your answers are kept and the next run continues.
+3. At the end it reports Claude's error per agent kind with its 95% upper bound. If a bound is above 15%, run `hand-label` to label Claude's unsure screens yourself; otherwise no more labelling is needed. A kind with too few screens to train on (for example a Gemini agent run briefly) is shown but left out of the pass, because its screens always go to you.
+4. Run `testset` once. It writes the frozen set to `~/.local/state/assieme/ladder/testset/` (the brain's data folder) and lists the cells below the minimums; those always go to you. To rebuild after part 1 lands, delete that folder by hand.
 
 Agents started outside Assieme are not in the core, so their screens cannot be recorded. To label some, start those agents from Assieme for a while, or paste a screen into a file and ask for it to be added.

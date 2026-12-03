@@ -8,9 +8,11 @@ Recordings stay on this Mac (default folder ~/.local/share/assieme-dev/replay), 
 BatchWise logs are never recorded: a folder or file path that names BatchWise is skipped, and a Codex log is skipped
 when its first line does (that line is tested and discarded, never kept or printed).
 """
+import collections
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -23,7 +25,11 @@ HOME = os.path.expanduser('~')
 STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(HOME, '.local/state'), 'assieme')
 HOURS = 48      # logs newer than this
 KEEP = 512_000  # a log over 4 MB keeps its first 64 KB and its last 512 KB (the readers only tail)
-AGENTS = r'(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)'
+# Agent kind -> its program, as in launch.rs.
+CLIS = (('claude', 'claude'), ('codex', 'codex'), ('gemini', 'gemini'), ('opencode', 'opencode'),
+        ('cursor', 'cursor-agent'), ('antigravity', 'agy'))
+AGENTS = rf'(^|/)({"|".join(p for _, p in CLIS)})(\s|$)'
+BRAIN = r'\sbrain\s+--socket\s'  # the core starts the brain as `<core> brain --socket <dir>/brain.sock`
 
 
 def core(method, sock='asm.sock', **params):
@@ -68,11 +74,53 @@ def copy_logs(src, dst, ok):
     return n
 
 
+def split_agents(ps):
+    """From `ps -axo pid=,ppid=,command=`: (agent pid -> kind, the brain's own children among the agents)."""
+    procs = {}
+    for line in ps.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            procs[parts[0]] = (parts[1], parts[2])
+
+    def of_the_brain(pid):
+        seen = set()
+        while pid in procs and pid not in seen:
+            seen.add(pid)
+            pid = procs[pid][0]
+            if pid in procs and re.search(BRAIN, procs[pid][1]):
+                return True
+        return False
+
+    kinds = {program: kind for kind, program in CLIS}
+    agents, brain = {}, []
+    for pid, (_, command) in procs.items():
+        found = re.search(AGENTS, command)
+        if not found:
+            continue
+        if of_the_brain(pid):  # its own one-off questions, not an agent
+            brain.append(pid)
+        else:
+            agents[pid] = kinds[found.group(2)]
+    return agents, brain
+
+
 def agent_pids():
-    ps = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
-    import re
-    pids = [l.split(None, 1)[0] for l in ps.splitlines() if re.search(AGENTS, (l.strip().split(None, 1) + [''])[1])]
-    return ps, pids
+    ps = subprocess.run(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True).stdout
+    agents, brain = split_agents(ps)
+    return ps, agents, len(brain)
+
+
+def versions():
+    """Kind -> the first line of `<program> --version`, None when missing, failing or too slow."""
+    found = {}
+    for kind, program in CLIS:
+        try:
+            r = subprocess.run([program, '--version'], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+            lines = r.stdout.strip().splitlines()
+            found[kind] = lines[0] if r.returncode == 0 and lines else None
+        except (OSError, subprocess.TimeoutExpired):
+            found[kind] = None
+    return found
 
 
 def snapshot(out):
@@ -86,7 +134,7 @@ def snapshot(out):
                 shutil.copy2(p, f'{d}/state/{name}')
             elif os.path.isdir(p) and name in ('teams', 'presets', 'briefs', 'drafts'):
                 shutil.copytree(p, f'{d}/state/{name}')
-        ps, pids = agent_pids()
+        ps, pids, _ = agent_pids()
         open(f'{d}/ps.txt', 'w').write(ps)
         lsof = subprocess.run(['lsof', '-a', '-d', 'cwd', '-p', ','.join(pids), '-Fn'], capture_output=True, text=True).stdout if pids else ''
         open(f'{d}/lsof.txt', 'w').write(lsof)
@@ -111,10 +159,13 @@ def snapshot(out):
 
 def watch(seconds, out):
     end, since = time.time() + float(seconds), 0
+    installed = versions()
     with open(out, 'a') as f:
         while time.time() < end:
-            ps, pids = agent_pids()
-            row = {'t': time.time(), 'agent_processes': len(pids), 'terminals': []}
+            _, agents, brain_children = agent_pids()
+            row = {'t': time.time(), 'agent_processes': len(agents),
+                   'agent_kinds': dict(collections.Counter(agents.values())), 'brain_children': brain_children,
+                   'versions': installed, 'terminals': []}
             try:
                 for t in core('terminal.list', labels={}, all=False)['terminals']:
                     if t['state'] != 'finished':

@@ -1,92 +1,306 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["scikit-learn>=1.5", "statsmodels>=0.14"]
+# ///
 """The intelligence ladder's groundwork, from a `record.py watch` recording (WATCH.jsonl).
 
-    ladder.py coverage WATCH.jsonl        how much running time the hooks label exactly, per agent kind
-    ladder.py testset WATCH.jsonl OUT     freeze the hook-labelled test set (refuses to overwrite)
-    ladder.py label WATCH.jsonl OUT       the owner's hand-labelling: one key per screen, resumable
-
-Today's hooks report three states (working, idle, blocked); the others arrive with ladder step 1.
+    ladder.py coverage WATCH                       how much running time the hooks label exactly, per agent
+    ladder.py claude-label WATCH OUT [LIMIT]       Claude's candidate states for the screens hooks cannot label
+    ladder.py check CLAUDE_LABELS OUT              the owner's blind check of those labels
+    ladder.py hand-label CLAUDE_LABELS OUT         the owner labels Claude's unsure screens, if the check fails
+    ladder.py testset WATCH CLAUDE_LABELS CHECK [OUT_DIR]
+                                                   freeze the test set, split by whole session in time order
 """
+import bisect
 import collections
+import datetime as dt
 import hashlib
 import json
+import math
 import os
-import random
 import sys
 
-# Seconds between a hook's event and the screen that explains it (research report: a permission prompt is
-# announced about 6 s after it appears; Stop and prompt-submit fire at the moment itself).
-DELAY = {'blocked': 6, 'idle': 0, 'working': 0}
-KEYS = {'w': 'working', 'a': 'asking', 'l': 'at a limit', 'e': 'failed', 'i': 'idle', 's': 'stuck or looping', 'u': 'unsure'}
+import record
+
+STATES = ('working', 'asking', 'at a limit', 'failed', 'idle', 'stuck or looping')
+FRESH_WINDOW = 10   # seconds after a hook's event in which its screen counts as labelled exactly
+SAMPLE_EVERY = 5    # record.py's interval, seconds
+SESSION_GAP = 300   # seconds an address may be missing before its next sample starts a new session
+SIGNAL_MATCH_MS = 2000
+MIN_TRAIN, MIN_CALIB, MIN_TEST = 100, 100, 30  # per cell (state x agent kind)
+KEYS = {**dict(zip('waleis', STATES)), 'u': 'unsure'}
+STATE_OF = {'working': 'working', 'blocked': 'asking', 'idle': 'idle'}  # today's hook words
+SPLIT = (0.6, 0.2, 0.2)  # oldest sessions train, next calibrate, newest test
+SPLITS = ('train', 'calibrate', 'test')
+TESTSET_DIR = os.path.join(record.STATE, 'ladder', 'testset')  # the brain's data folder
+# The hook event behind each word, as launch.rs installs them. Other kinds' events are prefixed, so no DELAY matches.
+_OURS = {'working': 'UserPromptSubmit', 'blocked': 'PermissionRequest', 'idle': 'Stop'}
+EVENT_OF = {
+    'claude': _OURS,
+    'codex': _OURS,
+    'gemini': {'working': 'gemini:BeforeAgent', 'blocked': 'gemini:Notification/ToolPermission', 'idle': 'gemini:AfterAgent'},
+    'opencode': {'working': 'opencode:session.status', 'blocked': 'opencode:permission.asked', 'idle': 'opencode:session.idle'},
+    'cursor': {'working': 'cursor:beforeSubmitPrompt', 'idle': 'cursor:stop'},
+    'antigravity': {'working': 'antigravity:PreInvocation', 'idle': 'antigravity:Stop'},
+}
+# Seconds between a hook's event and the screen that explains it. A kind's event with no entry has no measured delay.
+DELAY = {'UserPromptSubmit': 0, 'PermissionRequest': 0, 'Stop': 0, 'permission_prompt': 6, 'idle_prompt': 60}
+# The part 1 signal types that confirm each of today's words.
+WORD_SIGNALS = {'working': {'prompt'}, 'blocked': {'permission', 'notification'},
+                'idle': {'stop', 'session_start', 'notification'}}
 
 
-def rows(path):
-    return [json.loads(l) for l in open(path)]
+def jsonl(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [json.loads(l) for l in f]
 
 
-def coverage(path):
-    seen = collections.Counter()
-    labelled = collections.Counter()
-    outside = total = 0
-    for r in rows(path):
-        outside += max(r['agent_processes'] - len(r['terminals']), 0)
-        total += r['agent_processes']
-        for t in r['terminals']:
-            seen[t['kind']] += 1
-            labelled[t['kind']] += bool(t['status'])
-    for k in seen:
-        print(f'{k}: {labelled[k]}/{seen[k]} samples labelled by a hook = {labelled[k] / seen[k]:.0%}')
-    print(f'agent processes started outside Assieme: {outside}/{total} samples = {outside / max(total, 1):.0%} (no hook reaches the brain)')
+def screen_id(screen):
+    return hashlib.sha1(screen.encode()).hexdigest()[:10]
 
 
-def events(path):
-    """One entry per hook event: the terminal, its state and the screen sampled at the event time minus its delay."""
-    rs, out, done = rows(path), [], set()
+def word_of(status):
+    return status.get('state') if isinstance(status, dict) else status
+
+
+def signals_by_terminal(rs):
+    found = collections.defaultdict(list)
+    for r in rs:
+        for s in r.get('signals') or []:
+            found[s['terminal']].append(s)
+    for ss in found.values():
+        ss.sort(key=lambda s: s['at_ms'])
+    return found
+
+
+def confirm(rs):
+    """Copies of the rows in which a Claude Code or Codex state word no socket signal confirms is dropped.
+
+    The word comes from text in the terminal's output, which an agent can print; a signal cannot be printed. A word
+    that a Notification set also gets that notification's type as its event. Rows recorded before part 1 (no
+    `signals` key) keep their words.
+    """
+    signals = signals_by_terminal(rs)
+    times = {a: [s['at_ms'] for s in ss] for a, ss in signals.items()}
+
+    def checked(t):
+        word, at = word_of(t['status']), t['status_ms']
+        if t['kind'] not in ('claude', 'codex') or word is None:
+            return t
+        if at is None:
+            return {**t, 'status': None}
+        ss, ts = signals.get(t['address'], []), times.get(t['address'], [])
+        near = [s for s in ss[bisect.bisect_left(ts, at - SIGNAL_MATCH_MS):bisect.bisect_right(ts, at + SIGNAL_MATCH_MS)]
+                if s['event']['type'] in WORD_SIGNALS.get(word, ())]
+        if not near:
+            return {**t, 'status': None}
+        before = [s for s in near if s['at_ms'] <= at]  # the latest of these is the hook that set the word
+        if t['kind'] == 'claude' and before and before[-1]['event']['type'] == 'notification':
+            return {**t, 'status': {'state': word, 'event': before[-1]['event']['kind']}}
+        return t
+
+    return [{**r, 'terminals': [checked(t) for t in r['terminals']]} if 'signals' in r else r for r in rs]
+
+
+def hook_label(status, kind):
+    """(state, delay in seconds) when a timed hook event set this status, else None."""
+    word = word_of(status)
+    state = STATE_OF.get(word, word)
+    event = (status.get('event') if isinstance(status, dict) else None) or EVENT_OF.get(kind, {}).get(word)
+    if kind not in EVENT_OF or state not in STATES or event not in DELAY:
+        return None
+    return state, DELAY[event]
+
+
+def session_ids(rs):
+    """(address, sample t) -> "address@start". The agent's own session id from the signals splits and joins sessions;
+    without one, a gap longer than SESSION_GAP starts a new one."""
+    samples = collections.defaultdict(list)
     for r in rs:
         for t in r['terminals']:
-            state = (t['status'] or {}).get('state') if isinstance(t['status'], dict) else t['status']
-            key = (t['address'], t['status_ms'])
-            if state in DELAY and t['status_ms'] and key not in done:
-                done.add(key)
-                at = t['status_ms'] / 1000 - DELAY[state]
-                best = min(((abs(s['t'] - at), x) for s in rs for x in s['terminals'] if x['address'] == t['address']),
-                           key=lambda p: p[0], default=None)
-                if best and best[0] <= 5:  # the watcher samples every 5 s
-                    out.append({'kind': t['kind'], 'label': state, 'at_ms': t['status_ms'], 'screen': best[1]['screen']})
+            samples[t['address']].append(r['t'])
+    signals = signals_by_terminal(rs)
+    out, named = {}, {}
+    for address, ts in samples.items():
+        ts.sort()
+        runs = [[ts[0]]]
+        for t in ts[1:]:
+            if t - runs[-1][-1] > SESSION_GAP:
+                runs.append([])
+            runs[-1].append(t)
+        for run in runs:
+            near = [s for s in signals.get(address, [])
+                    if s.get('session') and (run[0] - SESSION_GAP) * 1000 <= s['at_ms'] <= run[-1] * 1000]
+            at = [s['at_ms'] for s in near]
+            for t in run:
+                if near:
+                    key = near[max(bisect.bisect_right(at, t * 1000) - 1, 0)]['session']
+                    out[(address, t)] = named.setdefault(key, f'{address}@{int(t)}')
+                else:
+                    out[(address, t)] = f'{address}@{int(run[0])}'
     return out
 
 
-def testset(path, out):
-    if os.path.exists(out):
-        sys.exit(f'{out} is frozen; delete it by hand to rebuild')
-    ev = events(path)
-    with open(out, 'w') as f:
-        for e in ev:
-            f.write(json.dumps(e) + '\n')
-    open(out + '.sha256', 'w').write(hashlib.sha256(open(out, 'rb').read()).hexdigest() + '\n')
-    print(len(ev), 'events frozen,', dict(collections.Counter((e['kind'], e['label']) for e in ev)))
+def versions_of(row, kind):
+    return (row.get('versions') or {}).get(kind)
 
 
-def label(path, out):
-    """Codex screens, and any screen a hook did not label: the owner presses one key for each."""
-    done = {json.loads(l)['id'] for l in open(out)} if os.path.exists(out) else set()
-    screens = {}
-    for r in rows(path):
+def events(rs):
+    """One example row per hook event, with the screen sampled nearest the event time minus its delay."""
+    rs = confirm(rs)
+    sessions = session_ids(rs)
+    samples = collections.defaultdict(list)
+    for r in sorted(rs, key=lambda r: r['t']):
         for t in r['terminals']:
-            if t['kind'] == 'codex' or not t['status']:
-                screens.setdefault(hashlib.sha1(t['screen'].encode()).hexdigest()[:10], t)  # a repeated screen once
-    todo = [i for i in sorted(screens) if i not in done]
-    random.Random(1).shuffle(todo)
-    print('keys:', ', '.join(f'{k} {v}' for k, v in KEYS.items()), ', q quit (your answers are kept)\n')
-    with open(out, 'a') as f:
-        for n, i in enumerate(todo, 1):
-            print(f'--- {n}/{len(todo)} {screens[i]["kind"]} ---\n' + '\n'.join(screens[i]['screen'].splitlines()[-25:]))
-            k = input('state> ').strip().lower()
-            if k == 'q':
-                break
-            if k in KEYS:
-                f.write(json.dumps({'id': i, 'kind': screens[i]['kind'], 'label': KEYS[k], 'screen': screens[i]['screen']}) + '\n')
-                f.flush()
+            samples[t['address']].append((r['t'], r, t))
+    times = {a: [s[0] for s in ss] for a, ss in samples.items()}
+    out, done = [], set()
+    for r in rs:
+        for t in r['terminals']:
+            key = (t['address'], t['status_ms'])
+            found = hook_label(t['status'], t['kind'])
+            if not found or not t['status_ms'] or key in done:
+                continue
+            done.add(key)
+            state, delay = found
+            at = t['status_ms'] / 1000 - delay
+            i = bisect.bisect_left(times[t['address']], at)
+            when, sample, shown = min(samples[t['address']][max(i - 1, 0):i + 1], key=lambda s: abs(s[0] - at))
+            if abs(when - at) <= SAMPLE_EVERY:
+                out.append({'id': screen_id(shown['screen']), 'kind': t['kind'], 'session': sessions[(t['address'], when)],
+                            't': when, 'screen': shown['screen'], 'label': state, 'candidates': [state],
+                            'source': 'hook', 'version': versions_of(sample, t['kind'])})
+    return out
+
+
+def fresh(term, t):
+    """The sample at t is within FRESH_WINDOW of the timed hook event that set the status."""
+    return (hook_label(term['status'], term['kind']) is not None and term['status_ms'] is not None
+            and 0 <= t - term['status_ms'] / 1000 <= FRESH_WINDOW)
+
+
+def coverage_table(rs):
+    agents, kinds = {}, {}
+    outside = {'samples': 0, 'total': 0, 'kinds': collections.Counter()}
+    for r in confirm(rs):
+        for t in r['terminals']:
+            agent = agents.setdefault(t['address'], {'kind': t['kind'], 'fresh': 0, 'samples': 0})
+            kind = kinds.setdefault(t['kind'], {'fresh': 0, 'samples': 0})
+            for count in (agent, kind):
+                count['samples'] += 1
+                count['fresh'] += fresh(t, r['t'])
+        outside['samples'] += max(r['agent_processes'] - len(r['terminals']), 0)
+        outside['total'] += r['agent_processes']
+        ours = collections.Counter(t['kind'] for t in r['terminals'])
+        for k, n in r.get('agent_kinds', {}).items():
+            if n > ours[k]:
+                outside['kinds'][k] += n - ours[k]
+    outside['kinds'] = dict(outside['kinds'])
+    return {'agents': agents, 'kinds': kinds, 'outside': outside}
+
+
+def coverage(path):
+    c = coverage_table(jsonl(path))
+
+    def said(kind, n):
+        if kind not in ('claude', 'codex'):
+            return f"{n['fresh']}/{n['samples']} samples: its hooks are not timed, so Claude labels its screens"
+        return f"{n['fresh']}/{n['samples']} samples within {FRESH_WINDOW} s of a hook = {n['fresh'] / n['samples']:.0%}"
+
+    for address, n in c['agents'].items():
+        print(f"{address} ({n['kind']}) {said(n['kind'], n)}")
+    for kind, n in c['kinds'].items():
+        print(f'{kind}: {said(kind, n)}')
+    o = c['outside']
+    print(f"agent processes started outside Assieme: {o['samples']}/{o['total']} samples = "
+          f"{o['samples'] / max(o['total'], 1):.0%} (no hook reaches the brain)")
+    for kind, n in o['kinds'].items():
+        print(f'  {kind} outside Assieme: {n} samples')
+
+
+def split_sessions(starts):
+    """Session -> split, whole sessions in time order."""
+    ordered = sorted(starts, key=lambda s: (starts[s], s))
+    train, calibrate = (math.floor(round(sum(SPLIT[:i]) * len(ordered), 9)) for i in (1, 2))
+    return {s: SPLITS[(i >= train) + (i >= calibrate)] for i, s in enumerate(ordered)}
+
+
+def cell_counts(splits):
+    kinds = sorted({r['kind'] for rs in splits.values() for r in rs})
+    counts = {name: {f'{s}|{k}': 0 for s in STATES for k in kinds} for name in splits}
+    for name, rs in splits.items():
+        for r in rs:
+            if r['label']:
+                counts[name][f"{r['label']}|{r['kind']}"] += 1
+    return counts
+
+
+def short_cells(counts):
+    """Cells below a minimum: they always go to the person and are left out of pass targets."""
+    needed = dict(zip(SPLITS, (MIN_TRAIN, MIN_CALIB, MIN_TEST)))
+    return sorted({cell for name in SPLITS for cell in counts[name]
+                   if any(counts[n].get(cell, 0) < needed[n] for n in SPLITS)})
+
+
+def sha256(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def testset(watch, claude_labels, checks, out=TESTSET_DIR):
+    if os.path.isdir(out) and os.listdir(out):
+        sys.exit(f'{out} is frozen; delete it by hand to rebuild')
+    if not os.path.isfile(watch):
+        sys.exit(f'no recording at {watch}')
+    answers = {a['id']: a['owner'] for a in jsonl(checks) if a['owner'] in STATES}
+    labelled = jsonl(claude_labels)
+    for r in labelled:
+        if r['id'] in answers:
+            r.update(source='owner', label=answers[r['id']], candidates=[answers[r['id']]])
+    rank = {'owner': 0, 'hook': 1, 'claude': 2}
+    best = {}  # one row per screen across the whole set, so no screen sits in two splits
+    keys = ('id', 'kind', 'session', 't', 'screen', 'label', 'candidates', 'source', 'version')
+    for r in sorted(events(jsonl(watch)) + labelled, key=lambda r: (rank[r['source']], r['t'])):
+        best.setdefault(r['id'], {k: r[k] for k in keys})
+    split = split_sessions({r['session']: float(r['session'].rsplit('@', 1)[1]) for r in best.values()})
+    files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
+    for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
+        name = split[r['session']]
+        if name == 'calibrate' and r['source'] == 'claude':  # calibration rests on hook and owner labels only
+            continue
+        if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
+            if name == 'calibrate':
+                continue
+            name = 'unsure'
+        files[name].append(r)
+    os.makedirs(out, exist_ok=True)
+    hashes = {}
+    for name, rs in files.items():
+        path = os.path.join(out, f'{name}.jsonl')
+        with open(path, 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in rs)
+        hashes[f'{name}.jsonl'] = sha256(path)
+    counts = cell_counts({name: files[name] for name in SPLITS})
+    manifest = {
+        'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
+        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks) if os.path.isfile(p)},
+        'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
+                      'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
+        'files': hashes, 'counts': counts, 'short_cells': short_cells(counts),
+        'finished_work': 'not built yet: needs review and test-run outcomes, added by a later ladder part'}
+    with open(os.path.join(out, 'manifest.json'), 'w') as f:
+        json.dump(manifest, f, indent=2)
+    print(f"{'cell':32}" + ''.join(f'{name:>10}' for name in SPLITS))
+    for cell in counts['train']:
+        print(f'{cell:32}' + ''.join(f'{counts[name][cell]:>10}' for name in SPLITS))
+    print(f"unsure test screens: {len(files['unsure'])}")
+    print('below the minimums, so they always go to you:', ', '.join(manifest['short_cells']) or 'none')
+    return manifest
 
 
 if __name__ == '__main__':
-    {'coverage': coverage, 'testset': testset, 'label': label}[sys.argv[1]](*sys.argv[2:])
+    import labelling  # it imports this module
+    {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label, 'check': labelling.check,
+     'hand-label': lambda labels, out: labelling.check(labels, out, only_unsure=True)}[sys.argv[1]](*sys.argv[2:])
