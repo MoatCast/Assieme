@@ -94,6 +94,19 @@ enum Cmd {
         #[arg(value_name = "OUT.jsonl")]
         out: Option<PathBuf>,
     },
+    /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
+    /// staged run (`replay/staged.py`).
+    #[command(hide = true)]
+    LadderArgv {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        cwd: PathBuf,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -169,6 +182,24 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
                 Err(e) => {
                     eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderArgv { agent, cwd, model, effort } => {
+            let role = crate::preset::Role {
+                model,
+                effort,
+                level: Some("safe".into()),
+                ..crate::preset::Role::new("staged", &agent)
+            };
+            match crate::launch::argv(&role, true, Some(&cwd.to_string_lossy()), None, None, true) {
+                Ok(argv) => {
+                    println!("{}", Value::from(argv));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {}", e.message);
                     1
                 }
             }

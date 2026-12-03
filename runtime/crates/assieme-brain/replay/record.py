@@ -33,8 +33,11 @@ BRAIN = r'\sbrain\s+--socket\s'  # the core starts the brain as `<core> brain --
 
 
 def core(method, sock='asm.sock', **params):
+    path = os.path.join(STATE, sock)
+    if sock == 'asm.sock' and os.environ.get('ASM_SOCKET'):
+        path = os.environ['ASM_SOCKET']  # the core's socket as asm finds it: staged.py's own core
     s = socket.socket(socket.AF_UNIX)
-    s.connect(os.path.join(STATE, sock))
+    s.connect(path)
     with s, s.makefile('rwb') as f:
         f.write((json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + '\n').encode())
         f.flush()

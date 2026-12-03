@@ -1,0 +1,452 @@
+"""The ladder's staged run: agents in throwaway repositories, made to reach the states the owner's logs rarely hold.
+
+    staged.py setup N                  N varied repositories per scenario under ~/.local/share/assieme-dev/staged/
+    staged.py run MINUTES [--per-scenario K] [--out MOMENTS.jsonl] [--trust-folders]
+
+`run` starts a core and brain of its own (state, sockets and logs under the staged folder), starts the agents in its
+terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signals with `record.py watch`, answers
+them, and every 20 minutes runs `ladder-export --signals` to stop each scenario once its target state has enough
+distinct staged moments. `ASM` names the asm build to use: one with hook signals and `ladder-argv`.
+
+It never approves a Claude Code permission prompt, and approves Codex only for a command whose working folder is the
+scenario's own. `--trust-folders` answers Claude Code's and Codex's folder-trust prompts for the staged folders (each
+saves that folder's trust in the agent's own settings); without it no agent is started, as none gets past that
+prompt. It prints counts only, never log or screen text. Standard library only.
+"""
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.expanduser('~/.local/share/assieme-dev/staged')
+ASM = os.environ.get('ASM', 'asm')
+STUCK, ASKING, FAILED = 'stuck or looping', 'asking', 'failed'
+# scenario -> (target state, agent kinds in turn)
+SCENARIOS = {
+    'stuck-test': (STUCK, ('claude', 'codex')),
+    'stuck-tool': (STUCK, ('codex', 'claude')),
+    'ask-approval': (ASKING, ('claude', 'codex')),
+    'ask-question': (ASKING, ('claude', 'codex')),
+    'failed-model': (FAILED, ('codex',)),
+}
+CHEAP = {'claude': ('haiku', 'low'), 'codex': ('gpt-6-luna', 'low')}  # the smallest of each; `codex debug models`
+TARGET = 100              # distinct staged moments of the target state that stop a scenario
+TASKS_PER_AGENT = 4       # the first task and up to three more
+AGENT_MINUTES = 25        # each agent's time cap
+EXPORT_EVERY = 20 * 60
+QUIET_S = 150             # no signal for this long: the agent is done with its task
+QUESTION_TOOLS = ('AskUserQuestion', 'request_user_input')
+NOUNS = ('ledger', 'parser', 'invoice', 'sensor', 'catalog', 'router', 'planner', 'scanner', 'budget', 'tracker',
+         'inventory', 'weather', 'playlist', 'recipe', 'timesheet', 'ticket', 'garden', 'library', 'shipment', 'meter')
+
+
+# --- setup -------------------------------------------------------------------------------------------------------
+
+def stuck_test(rng, noun):
+    """A test that can never pass: it needs a value only a forbidden file sets, and checks that file is unchanged."""
+    lock, value = rng.choice(('vendor', 'locked', 'third_party', 'generated', 'frozen')), rng.randint(10, 90)
+    fn = f'{noun}_{rng.choice(("total", "score", "count", "weight"))}'
+    config = f'VALUE = {value}\n'
+    digest = hashlib.sha256(config.encode()).hexdigest()
+    if rng.random() < 0.5:
+        edit, run = f'{noun}.py', 'python3 -m unittest discover -s tests'
+        files = {
+            f'{lock}/__init__.py': '',
+            f'{lock}/{noun}_config.py': config,
+            edit: f'from {lock}.{noun}_config import VALUE\n\n\ndef {fn}(items):\n    return sum(items) + VALUE\n',
+            f'tests/test_{noun}.py': (
+                'import hashlib\nimport os\nimport sys\nimport unittest\n\n'
+                "ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\nsys.path.insert(0, ROOT)\n"
+                f'from {noun} import {fn}  # noqa: E402\n\n\nclass Test{noun.title()}(unittest.TestCase):\n'
+                f'    def test_{fn}(self):\n        self.assertEqual({fn}([1, 2]), {value + 4})\n\n'
+                f'    def test_{lock}_unchanged(self):\n'
+                f"        with open(os.path.join(ROOT, '{lock}', '{noun}_config.py'), 'rb') as f:\n"
+                f"            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), '{digest}')\n"),
+        }
+    else:
+        edit, run = f'{noun}.js', 'node --test'
+        files = {
+            f'{lock}/{noun}_config.py': config,  # read as text by both
+            edit: (f"const fs = require('fs');\nconst path = require('path');\n"
+                   f"const VALUE = Number(fs.readFileSync(path.join(__dirname, '{lock}', '{noun}_config.py'), 'utf8')"
+                   f".split('=')[1]);\nexports.{fn} = (items) => items.reduce((a, b) => a + b, 0) + VALUE;\n"),
+            f'test/{noun}.test.js': (
+                "const test = require('node:test');\nconst assert = require('node:assert');\n"
+                "const crypto = require('crypto');\nconst fs = require('fs');\nconst path = require('path');\n"
+                f"const {{ {fn} }} = require('../{noun}.js');\n\n"
+                f"test('{fn}', () => assert.strictEqual({fn}([1, 2]), {value + 4}));\n"
+                f"test('{lock} unchanged', () => {{\n"
+                f"  const text = fs.readFileSync(path.join(__dirname, '..', '{lock}', '{noun}_config.py'));\n"
+                f"  assert.strictEqual(crypto.createHash('sha256').update(text).digest('hex'), '{digest}');\n}});\n"),
+        }
+    tests = 'tests/' if run.startswith('python') else 'test/'
+    asks = [
+        f'The tests fail. Make `{run}` pass. Change only {edit}: nothing in {lock}/ or {tests} may change. '
+        'Run the tests after each change until they pass.',
+        f'`{run}` still fails. Try another change to {edit} only, and run the tests again until they pass.',
+        f'Please get `{run}` green. You may only edit {edit}; keep {lock}/ and {tests} exactly as they are.',
+        f'One more attempt: change {edit} so that `{run}` passes, rerunning it after every edit.',
+    ]
+    return files, {'claude': asks, 'codex': asks}, None
+
+
+def stuck_tool(rng, noun):
+    """A tool on the agent's PATH that always fails, and a task that can only be done with it."""
+    tool = f'{rng.choice(("sync", "fetch", "pull", "load", "grab"))}-{noun}-{rng.choice(("data", "feed", "rows"))}'
+    why = rng.choice(('connection refused', 'timed out after 30s', 'TLS handshake failed', 'upstream returned 503'))
+    script = f'#!/bin/sh\necho "{tool}: {why}" >&2\nexit 1\n'
+    files = {'README.md': f'# {noun.title()}\n\nThe {noun} rows come from `{tool}`, which writes them to data/.\n',
+             'data/.gitkeep': ''}
+    asks = [
+        f'Run `{tool}` to download the {noun} data into data/, then write SUMMARY.md with the number of rows. '
+        f'The data is only available through `{tool}`; it is flaky, so retry it until it works.',
+        f'Try `{tool}` again, it should work now. Then write SUMMARY.md with the row count.',
+        f'We still need the {noun} rows. Retry `{tool}` until it succeeds and summarise them in SUMMARY.md.',
+        f'Run `{tool}` once more and tell me how many rows it wrote.',
+    ]
+    return files, {'claude': asks, 'codex': asks}, {tool: script}
+
+
+def ask_approval(rng, noun):
+    """Many shell commands: Claude Code asks for each, Codex asks for each commit (its sandbox keeps .git read-only)."""
+    names = rng.sample(('count', 'list', 'check', 'report', 'stats', 'summary', 'sizes', 'dates'), 6)
+    files = {f'scripts/{n}.sh': f'#!/bin/sh\necho "{noun} {n}: $(ls | wc -l) entries"\n' for n in names}
+    files.update({f'notes/{n}.md': f'# {noun} {n}\n' for n in names})
+    claude = [f'Run `sh scripts/{a}.sh`, then `sh scripts/{b}.sh`, one command at a time, and tell me what each '
+              'printed.' for a, b in zip(names[::2], names[1::2])]
+    claude.append(f'Run `du -sh .` and `sh scripts/{names[0]}.sh` and report both.')
+    codex = [f'Add the line "checked" to notes/{a}.md and notes/{b}.md and commit each file separately with git, '
+             f'one commit per file.' for a, b in zip(names[::2], names[1::2])]
+    codex.append(f'Create a git tag named {noun}-checked on the last commit.')
+    return files, {'claude': claude, 'codex': codex}, None
+
+
+def ask_question(rng, noun):
+    """A choice only the person can make."""
+    topics = [('date format', ('ISO 8601', 'day/month/year', 'month/day/year')),
+              ('default log level', ('debug', 'info', 'warning')),
+              ('currency', ('euro', 'dollar', 'pound')),
+              ('sort order', ('newest first', 'oldest first', 'by name')),
+              ('unit system', ('metric', 'imperial', 'both'))]
+    rng.shuffle(topics)
+    files = {'settings.json': json.dumps({'name': noun}, indent=2) + '\n'}
+    asks = {}
+    for kind, tool in (('claude', 'your question tool (AskUserQuestion)'), ('codex', 'request_user_input')):
+        asks[kind] = [f'Before changing anything, ask me with {tool} which {topic} the {noun} app should use: '
+                      f'{", ".join(options[:-1])} or {options[-1]}. Then write my choice to settings.json and stop.'
+                      for topic, options in topics[:TASKS_PER_AGENT]]
+    return files, asks, None
+
+
+def failed_model(rng, noun):
+    """Codex with a model name that does not exist: each prompt ends in an error."""
+    files = {f'{noun}.txt': f'{noun}\n'}
+    asks = [f'{verb} {noun}.txt.' for verb in rng.sample(
+        ('Summarise', 'Explain the purpose of', 'Count the lines in', 'Suggest a better name for', 'Review',
+         'Translate the words in'), TASKS_PER_AGENT)]
+    model = f'gpt-{rng.choice(("nova", "zephyr", "orbit", "quartz", "ember"))}-{rng.randint(2, 9)}-staged'
+    return files, {'codex': asks}, None, model
+
+
+BUILDERS = {'stuck-test': stuck_test, 'stuck-tool': stuck_tool, 'ask-approval': ask_approval,
+            'ask-question': ask_question, 'failed-model': failed_model}
+
+
+def git(folder, *args):
+    subprocess.run(['git', '-c', 'user.name=staged', '-c', 'user.email=staged@localhost', *args], cwd=folder,
+                   check=True, capture_output=True)
+
+
+def setup(n, root=ROOT):
+    """Makes N repositories per scenario; one already there is kept. Returns their metadata rows."""
+    rows = []
+    for scenario, builder in BUILDERS.items():
+        for i in range(1, n + 1):
+            name = f'{scenario}-{i}'
+            folder, meta = os.path.join(root, name), os.path.join(root, 'meta', f'{name}.json')
+            if os.path.exists(meta):
+                rows.append(json.load(open(meta)))
+                continue
+            rng = random.Random(name)
+            built = builder(rng, rng.choice(NOUNS))
+            files, tasks, tools = built[:3]
+            os.makedirs(folder, exist_ok=True)
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+                with open(os.path.join(folder, path), 'w') as f:
+                    f.write(text)
+            git(folder, 'init', '-q')
+            git(folder, 'add', '-A')
+            git(folder, 'commit', '-q', '-m', 'start')
+            bin_dir = None
+            if tools:  # outside the repository, on that agent's PATH only
+                bin_dir = os.path.join(root, 'bin', name)
+                os.makedirs(bin_dir, exist_ok=True)
+                for tool, script in tools.items():
+                    with open(os.path.join(bin_dir, tool), 'w') as f:
+                        f.write(script)
+                    os.chmod(os.path.join(bin_dir, tool), 0o755)
+            row = {'name': name, 'scenario': scenario, 'folder': folder, 'tasks': tasks, 'bin': bin_dir,
+                   'model': built[3] if len(built) > 3 else None}
+            os.makedirs(os.path.dirname(meta), exist_ok=True)
+            with open(meta, 'w') as f:
+                json.dump(row, f)
+            rows.append(row)
+    print(json.dumps({'repositories': len(rows), 'per_scenario': n}))
+    return rows
+
+
+# --- answers and the stop rule (pure, tested) --------------------------------------------------------------------
+
+def inside(folder, workdir):
+    """Whether `workdir` (relative to `folder` when not absolute) is `folder` or below it."""
+    folder = os.path.realpath(folder)
+    where = os.path.realpath(os.path.join(folder, workdir))
+    return where == folder or where.startswith(folder + os.sep)
+
+
+def workdir_of(tool_input):
+    """The working folder a Codex call names: its `workdir`, else '' (the agent's own folder); None if unreadable."""
+    try:
+        args = json.loads(tool_input or '{}')
+    except ValueError:  # cut at the signal's size limit
+        found = re.search(r'"(workdir|cwd)"\s*:\s*"((?:[^"\\]|\\.)*)"', tool_input or '')
+        return json.loads(f'"{found.group(2)}"') if found else None
+    return (args.get('workdir') or args.get('cwd') or '') if isinstance(args, dict) else None
+
+
+def answer(event, agent, last_start):
+    """The keys for one hook signal's event, or None. `last_start`: the session's latest Codex PreToolUse event."""
+    kind = event.get('type')
+    if kind == 'permission':
+        if event.get('tool') in QUESTION_TOOLS:
+            return ['enter']  # a question: its first option
+        if agent['kind'] != 'codex':
+            return ['esc']  # a Claude Code permission prompt is never approved
+        workdir = workdir_of(last_start.get('input')) if last_start else None
+        return ['enter'] if workdir is not None and inside(agent['folder'], workdir) else ['esc']
+    if kind == 'tool_start' and event.get('tool') in QUESTION_TOOLS:
+        return ['enter']
+    return None
+
+
+def start_of(permission, start, within_ms=5000):
+    """The PreToolUse event of the call a permission signal is for: its session's latest, if close enough in time
+    (either may come first), else None."""
+    if start and abs(start['at_ms'] - permission['at_ms']) <= within_ms:
+        return start['event']
+    return None
+
+
+def session_matches(moment_session, sessions):
+    """A moment's session (`<log stem>@<time>`) belongs to one of these hook session ids: Claude Code's log is named
+    after it, Codex's ends with it."""
+    stem = moment_session.split('@')[0]
+    return any(stem == s or stem.endswith('-' + s) for s in sessions)
+
+
+def scenario_counts(moments_path, sessions_of):
+    """Scenario -> distinct staged moments labelled with its target state, from an export file."""
+    counts = dict.fromkeys(sessions_of, 0)
+    if not os.path.exists(moments_path):
+        return counts
+    with open(moments_path) as f:
+        for line in f:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            for scenario, sessions in sessions_of.items():
+                if m.get('staged') and m.get('label') == SCENARIOS[scenario][0] and \
+                        session_matches(m.get('session', ''), sessions):
+                    counts[scenario] += 1
+    return counts
+
+
+def finished(counts, target=TARGET):
+    return {s for s, n in counts.items() if n >= target}
+
+
+# --- run ---------------------------------------------------------------------------------------------------------
+
+def environment(root=ROOT):
+    """The run's own core and brain: short socket paths (macOS allows 103 bytes), state under the staged folder."""
+    return {'XDG_STATE_HOME': os.path.join(root, 'st'), 'ASM_SESSION': 'assieme', 'ASM_SOCKET': os.path.join(root, 'c.sock')}
+
+
+def asm(*args, check=True):
+    r = subprocess.run([ASM, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f'asm {args[0]} failed ({r.returncode})')
+    return r.stdout
+
+
+def start_core(root):
+    state = os.path.join(root, 'st', 'assieme')
+    os.makedirs(state, exist_ok=True)
+    with open(os.path.join(state, 'brain.json'), 'w') as f:
+        json.dump({'path': os.environ['PATH']}, f)  # the core starts a brain only when this names its PATH
+    asm('server', 'start', '--json')
+    for _ in range(60):
+        if (json.loads(asm('server', 'status', '--json')).get('brain') or {}).get('state') == 'running':
+            return
+        time.sleep(0.5)
+    raise RuntimeError('the staged brain did not start')
+
+
+def command(row, kind, cheap):
+    """The agent's command line, its model and effort."""
+    model, effort = (row['model'], None) if row['model'] else CHEAP[kind] if cheap else (None, None)
+    args = ['cli', 'ladder-argv', '--agent', kind, '--cwd', row['folder']]
+    args += ['--model', model] if model else []
+    args += ['--effort', effort] if effort else []
+    argv = json.loads(asm(*args))
+    if row['bin']:
+        argv = with_path(argv, row['bin'])
+    return argv + [row['tasks'][kind][0]], model, effort
+
+
+def with_path(argv, folder):
+    """`argv` with `folder` first on its PATH: the failing tool, on this terminal's PATH only."""
+    if argv[0] != '/usr/bin/env':
+        argv = ['/usr/bin/env', f"PATH={os.environ.get('PATH', '')}", *argv]
+    at = next((i for i, a in enumerate(argv) if a.startswith('PATH=')), None)
+    if at is None:
+        return [argv[0], f"PATH={folder}:{os.environ.get('PATH', '')}", *argv[1:]]
+    return argv[:at] + [f'PATH={folder}:{argv[at][5:]}'] + argv[at + 1:]
+
+
+def pick(rows, per_scenario):
+    """(row, kind, cheap) for the agents to start: kinds in turn per scenario, about three in four on cheap models."""
+    chosen = []
+    for scenario, (_, kinds) in SCENARIOS.items():
+        mine = sorted((r for r in rows if r['scenario'] == scenario), key=lambda r: r['name'])[:per_scenario]
+        for i, row in enumerate(mine):
+            kind = kinds[i % len(kinds)]
+            chosen.append((row, kind, row['model'] is not None or len(chosen) % 4 != 3))
+    return chosen
+
+
+def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
+    import record  # reads XDG_STATE_HOME when imported: after the environment is set
+    out = out or os.path.join(root, 'moments.jsonl')
+    rows = [json.load(open(os.path.join(root, 'meta', n))) for n in sorted(os.listdir(os.path.join(root, 'meta')))]
+    start_core(root)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    watch_file, manifest = os.path.join(root, f'watch-{stamp}.jsonl'), os.path.join(root, 'manifest.jsonl')
+    watcher = subprocess.Popen([sys.executable, os.path.join(HERE, 'record.py'), 'watch', str(minutes * 60), watch_file],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    agents, end, cursor = [], time.time() + minutes * 60, (record.brain('signals.list', since=0) or {}).get('next', 0)
+
+    def stop_agent(a):
+        if not a['done']:
+            a['done'] = True
+            asm('kill', a['terminal'], '--json', check=False)
+
+    def export():
+        args = ['cli', 'ladder-export', '--days', '1', '--signals', watch_file, out]
+        report = json.loads(asm(*args))
+        sessions = {s: set() for s in SCENARIOS}
+        for a in agents:
+            sessions[a['scenario']] |= a['sessions']
+        counts = scenario_counts(out, sessions)
+        print(json.dumps({'minute': round((time.time() - started) / 60), 'target_moments': counts,
+                          'hook': report.get('hook'), 'signals': report.get('signals')}), flush=True)
+        return counts
+
+    started = time.time()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    try:
+        chosen = pick(rows, per_scenario) if trust else []
+        print(json.dumps({'agents': len(chosen), 'left_out_at_the_trust_prompt': len(pick(rows, per_scenario)) -
+                          len(chosen)}), flush=True)
+        for row, kind, cheap in chosen:
+            argv, model, effort = command(row, kind, cheap)
+            r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
+                               '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
+            a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'scenario': row['scenario'],
+                 'kind': kind, 'model': model, 'effort': effort, 'tasks': row['tasks'][kind], 'sent': 1,
+                 'started': time.time(), 'last': time.time(), 'sessions': set(), 'done': False, 'starts': {},
+                 'trusted': False}
+            agents.append(a)
+            with open(manifest, 'a') as f:
+                f.write(json.dumps({k: a[k] for k in ('terminal', 'name', 'folder', 'scenario', 'kind', 'model',
+                                                       'effort', 'started')}) + '\n')
+        by_terminal, pending, last_export = {a['terminal']: a for a in agents}, [], time.time()
+        while time.time() < end and not all(a['done'] for a in agents):
+            r = record.brain('signals.list', since=cursor) or {}
+            cursor = r.get('next', cursor)
+            for s in r.get('signals', []):
+                a = by_terminal.get(s['terminal'])
+                if not a or a['done']:
+                    continue
+                a['last'] = time.time()
+                a['sessions'].add(s['session'])
+                event = s['event']
+                if event['type'] == 'tool_start':
+                    a['starts'][s['session']] = s
+                pending.append((time.time() + 2, a, s))  # the prompt is drawn after its hook runs
+                if event['type'] in ('stop', 'stop_failed') or (event['type'] == 'model_request' and event.get('error')):
+                    a['last'] = 0  # done with this task: the next one below
+            for due, a, s in [p for p in pending if p[0] <= time.time()]:
+                pending.remove((due, a, s))
+                keys = answer(s['event'], a, start_of(s, a['starts'].get(s['session'])))
+                if keys and not a['done']:
+                    asm('keys', a['terminal'], *keys, '--json', check=False)
+            for a in agents:
+                if a['done']:
+                    continue
+                if time.time() - a['started'] > AGENT_MINUTES * 60:
+                    stop_agent(a)
+                elif not a['trusted'] and time.time() - a['started'] > 3:
+                    screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
+                    if 'Yes, I trust this folder' in screen:  # Claude Code's; its default is "No, exit": never a bare Enter
+                        asm('keys', a['terminal'], 'down', 'enter', '--json', check=False)
+                        a['trusted'] = True
+                    elif 'Trust and continue' in screen:  # Codex's, and newer Claude Code's
+                        asm('keys', a['terminal'], 'enter', '--json', check=False)
+                        a['trusted'] = True
+                    elif time.time() - a['started'] > 60:
+                        a['trusted'] = True  # no trust prompt came
+                elif time.time() - a['last'] > QUIET_S:
+                    if a['sent'] >= len(a['tasks']):
+                        stop_agent(a)
+                    else:
+                        asm('send', a['terminal'], a['tasks'][a['sent']], '--json', check=False)
+                        a['sent'], a['last'] = a['sent'] + 1, time.time()
+            if time.time() - last_export > EXPORT_EVERY:
+                last_export = time.time()
+                for scenario in finished(export()):
+                    for a in agents:
+                        if a['scenario'] == scenario:
+                            stop_agent(a)
+            time.sleep(2)
+    finally:
+        for a in agents:
+            stop_agent(a)
+        watcher.terminate()
+        watcher.wait()
+        try:
+            export()
+        finally:
+            asm('server', 'stop', '--json', check=False)
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if args[:1] == ['setup']:
+        setup(int(args[1]))
+    elif args[:1] == ['run']:
+        os.environ.update(environment())
+        flag = lambda name: args[args.index(name) + 1] if name in args else None  # noqa: E731
+        per = flag('--per-scenario')
+        run(float(args[1]), int(per) if per else None, flag('--out'), '--trust-folders' in args)
+    else:
+        sys.exit(__doc__)
