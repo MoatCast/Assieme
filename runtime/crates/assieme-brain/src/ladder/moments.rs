@@ -4,7 +4,6 @@ use crate::adapters::{self, get, get_str};
 use crate::ladder::window::{self, Step, What};
 use crate::prelude::*;
 use crate::{status, util};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha1::{Digest, Sha1};
@@ -43,14 +42,6 @@ pub fn moments(path: &Path, source: &str) -> Vec<Moment> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let nested = path.components().any(|c| c.as_os_str() == "subagents");
     from_rows(&adapters::rows(path), &stem, source, nested, status::now_utc())
-}
-
-/// A folder made for one question: `answers.rs`'s, or a temporary folder of Python's (`labelling.py`).
-fn own_folder(cwd: &str) -> bool {
-    static OWN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(/private)?(/tmp|/var/folders)(/[^/]+)*/(assieme-answers|tmp[a-z0-9_]{8})$").unwrap()
-    });
-    OWN.is_match(cwd)
 }
 
 /// What a log says about its whole session.
@@ -156,8 +147,8 @@ fn from_rows(rows: &[Map<String, Value>], stem: &str, source: &str, nested: bool
     let first = rows.iter().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
     let (Some(first), true) = (first, rows.len() >= 2) else { return vec![] };
     let about = about(rows, source);
-    if about.one_off && !about.cwds.is_empty() && about.cwds.iter().all(|c| own_folder(c)) {
-        return vec![]; // the brain's own question
+    if about.one_off {
+        return vec![]; // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
     }
     let staged_root = format!("{}/.local/share/assieme-dev/staged/", crate::rules::home());
     let staged = about.cwds.iter().any(|c| c.starts_with(&staged_root));
@@ -619,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn the_brains_own_calls_and_tiny_logs_are_skipped() {
+    fn one_off_calls_and_tiny_logs_are_skipped() {
         let own = |cwd: &str, entry: &str| {
             let mut rows = vec![user(0, json!("Suggest two answers")), done(1, "{}")];
             for r in &mut rows {
@@ -630,11 +621,11 @@ mod tests {
         };
         assert!(own("/private/var/folders/ab/cd/T/assieme-answers", "sdk-cli").is_empty());
         assert!(own("/var/folders/ab/cd/T/tmpa1_b2c3d", "sdk-cli").is_empty());
-        assert!(!own("/private/tmp/work/project", "sdk-cli").is_empty());
+        assert!(own("/private/tmp/work/project", "sdk-cli").is_empty());
+        assert!(own("/Users/me/project", "sdk-cli").is_empty());
         assert!(!own("/var/folders/ab/cd/T/tmpa1_b2c3d", "cli").is_empty());
-        assert!(!own("/Users/me/tmpa1_b2c3d", "sdk-cli").is_empty());
         let exec = |originator: &str| {
-            read("codex", &[meta(json!("exec"), originator, "/tmp/assieme-answers"), codex_says(1, "user", "q")])
+            read("codex", &[meta(json!("exec"), originator, "/Users/me/project"), codex_says(1, "user", "q")])
         };
         assert!(exec("codex_exec").is_empty() && !exec("codex_cli").is_empty());
         assert!(read("claude-code", &[done(0, "alone")]).is_empty());
