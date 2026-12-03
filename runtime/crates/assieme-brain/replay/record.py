@@ -1,7 +1,8 @@
 """Record real inputs from this Mac for the replay harness.
 
     record.py snapshot OUT.tar          agent logs, state folder, ps, lsof and the core's answers, once
-    record.py watch SECONDS OUT.jsonl   every 5 s: each terminal's status, its time and its screen, plus the agent processes
+    record.py watch SECONDS OUT.jsonl   every 5 s: each terminal's status, its time and its screen, the agent processes,
+                                        and the hook signals the brain received since the row before
 
 Recordings stay on this Mac (default folder ~/.local/share/assieme-dev/replay), never in the repository.
 BatchWise logs are never recorded: a folder or file path that names BatchWise is skipped, and a Codex log is skipped
@@ -25,13 +26,17 @@ KEEP = 512_000  # a log over 4 MB keeps its first 64 KB and its last 512 KB (the
 AGENTS = r'(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)'
 
 
-def core(method, **params):
+def core(method, sock='asm.sock', **params):
     s = socket.socket(socket.AF_UNIX)
-    s.connect(os.path.join(STATE, 'asm.sock'))
+    s.connect(os.path.join(STATE, sock))
     with s, s.makefile('rwb') as f:
         f.write((json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + '\n').encode())
         f.flush()
         return json.loads(f.readline()).get('result')
+
+
+def brain(method, **params):
+    return core(method, **params, sock='brain.sock')
 
 
 def codex_ok(path):
@@ -105,7 +110,7 @@ def snapshot(out):
 
 
 def watch(seconds, out):
-    end = time.time() + float(seconds)
+    end, since = time.time() + float(seconds), 0
     with open(out, 'a') as f:
         while time.time() < end:
             ps, pids = agent_pids()
@@ -119,6 +124,12 @@ def watch(seconds, out):
                             'screen': core('terminal.read', terminal=t['address'], lines=60)['text']})
             except OSError:
                 pass
+            row['signals'] = []  # the hook signals that arrived since the row before
+            try:
+                r = brain('signals.list', since=since) or {}
+                row['signals'], since = r.get('signals', []), r.get('next', since)
+            except OSError:
+                pass  # no brain running: the watch goes on
             f.write(json.dumps(row) + '\n')
             f.flush()
             time.sleep(5)

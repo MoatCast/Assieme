@@ -11,6 +11,8 @@ Use `python3` for every command.
 | Freeze the labelled test set | `python ladder.py testset …/watch.jsonl …/testset.jsonl` |
 | The owner's labelling hour | `python ladder.py label …/watch.jsonl …/hand-labels.jsonl` |
 
+Each watch row also holds the hook signals the brain received since the row before (`signals`).
+
 ## The labelling hour (about 60 minutes, any time, in pieces)
 
 1. Run the `label` command above. It shows one terminal screen at a time.
