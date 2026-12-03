@@ -4,14 +4,23 @@
 # ///
 """The intelligence ladder's groundwork, from a `record.py watch` recording (WATCH.jsonl).
 
-    ladder.py coverage WATCH.jsonl        how much running time the hooks label exactly, per agent kind
+    ladder.py coverage WATCH                       how much running time the hooks label exactly, per agent
+    ladder.py claude-label WATCH OUT [LIMIT]       Claude's candidate states for the screens hooks cannot label
+    ladder.py check CLAUDE_LABELS OUT              the owner's blind check of those labels
+    ladder.py hand-label CLAUDE_LABELS OUT         the owner labels Claude's unsure screens, if the check fails
+    ladder.py testset WATCH CLAUDE_LABELS CHECK [OUT_DIR]
+                                                   freeze the test set, split by whole session in time order
 """
 import bisect
 import collections
+import datetime as dt
 import hashlib
 import json
+import math
 import os
 import sys
+
+import record
 
 STATES = ('working', 'asking', 'at a limit', 'failed', 'idle', 'stuck or looping')
 FRESH_WINDOW = 10   # seconds after a hook's event in which its screen counts as labelled exactly
@@ -21,6 +30,9 @@ SIGNAL_MATCH_MS = 2000
 MIN_TRAIN, MIN_CALIB, MIN_TEST = 100, 100, 30  # per cell (state x agent kind)
 KEYS = {**dict(zip('waleis', STATES)), 'u': 'unsure'}
 STATE_OF = {'working': 'working', 'blocked': 'asking', 'idle': 'idle'}  # today's hook words
+SPLIT = (0.6, 0.2, 0.2)  # oldest sessions train, next calibrate, newest test
+SPLITS = ('train', 'calibrate', 'test')
+TESTSET_DIR = os.path.join(record.STATE, 'ladder', 'testset')  # the brain's data folder
 # The hook event behind each word, as launch.rs installs them. Other kinds' events are prefixed, so no DELAY matches.
 _OURS = {'working': 'UserPromptSubmit', 'blocked': 'PermissionRequest', 'idle': 'Stop'}
 EVENT_OF = {
@@ -208,7 +220,85 @@ def coverage(path):
         print(f'  {kind} outside Assieme: {n} samples')
 
 
+def split_sessions(starts):
+    """Session -> split, whole sessions in time order."""
+    ordered = sorted(starts, key=lambda s: (starts[s], s))
+    train, calibrate = (math.floor(round(sum(SPLIT[:i]) * len(ordered), 9)) for i in (1, 2))
+    return {s: SPLITS[(i >= train) + (i >= calibrate)] for i, s in enumerate(ordered)}
+
+
+def cell_counts(splits):
+    kinds = sorted({r['kind'] for rs in splits.values() for r in rs})
+    counts = {name: {f'{s}|{k}': 0 for s in STATES for k in kinds} for name in splits}
+    for name, rs in splits.items():
+        for r in rs:
+            if r['label']:
+                counts[name][f"{r['label']}|{r['kind']}"] += 1
+    return counts
+
+
+def short_cells(counts):
+    """Cells below a minimum: they always go to the person and are left out of pass targets."""
+    needed = dict(zip(SPLITS, (MIN_TRAIN, MIN_CALIB, MIN_TEST)))
+    return sorted({cell for name in SPLITS for cell in counts[name]
+                   if any(counts[n].get(cell, 0) < needed[n] for n in SPLITS)})
+
+
+def sha256(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def testset(watch, claude_labels, checks, out=TESTSET_DIR):
+    if os.path.isdir(out) and os.listdir(out):
+        sys.exit(f'{out} is frozen; delete it by hand to rebuild')
+    if not os.path.isfile(watch):
+        sys.exit(f'no recording at {watch}')
+    answers = {a['id']: a['owner'] for a in jsonl(checks) if a['owner'] in STATES}
+    labelled = jsonl(claude_labels)
+    for r in labelled:
+        if r['id'] in answers:
+            r.update(source='owner', label=answers[r['id']], candidates=[answers[r['id']]])
+    rank = {'owner': 0, 'hook': 1, 'claude': 2}
+    best = {}  # one row per screen across the whole set, so no screen sits in two splits
+    keys = ('id', 'kind', 'session', 't', 'screen', 'label', 'candidates', 'source', 'version')
+    for r in sorted(events(jsonl(watch)) + labelled, key=lambda r: (rank[r['source']], r['t'])):
+        best.setdefault(r['id'], {k: r[k] for k in keys})
+    split = split_sessions({r['session']: float(r['session'].rsplit('@', 1)[1]) for r in best.values()})
+    files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
+    for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
+        name = split[r['session']]
+        if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
+            if name == 'calibrate':
+                continue
+            name = 'unsure'
+        files[name].append(r)
+    os.makedirs(out, exist_ok=True)
+    hashes = {}
+    for name, rs in files.items():
+        path = os.path.join(out, f'{name}.jsonl')
+        with open(path, 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in rs)
+        hashes[f'{name}.jsonl'] = sha256(path)
+    counts = cell_counts({name: files[name] for name in SPLITS})
+    manifest = {
+        'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
+        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks) if os.path.isfile(p)},
+        'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
+                      'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
+        'files': hashes, 'counts': counts, 'short_cells': short_cells(counts),
+        'finished_work': 'not built yet: needs review and test-run outcomes, added by a later ladder part'}
+    with open(os.path.join(out, 'manifest.json'), 'w') as f:
+        json.dump(manifest, f, indent=2)
+    print(f"{'cell':32}" + ''.join(f'{name:>10}' for name in SPLITS))
+    for cell in counts['train']:
+        print(f'{cell:32}' + ''.join(f'{counts[name][cell]:>10}' for name in SPLITS))
+    print(f"unsure test screens: {len(files['unsure'])}")
+    print('below the minimums, so they always go to you:', ', '.join(manifest['short_cells']) or 'none')
+    return manifest
+
+
 if __name__ == '__main__':
     import labelling  # it imports this module
-    {'coverage': coverage, 'claude-label': labelling.claude_label, 'check': labelling.check,
+    {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label, 'check': labelling.check,
      'hand-label': lambda labels, out: labelling.check(labels, out, only_unsure=True)}[sys.argv[1]](*sys.argv[2:])

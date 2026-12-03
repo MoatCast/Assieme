@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 import ladder
 import record
 
@@ -122,3 +124,82 @@ def test_coverage_prints_each_agent_each_kind_and_the_outside_ones(tmp_path, cap
 def test_versions_are_none_when_a_program_is_missing_or_fails(monkeypatch):
     monkeypatch.setattr(record, 'CLIS', (('ok', 'echo'), ('failing', 'false'), ('missing', 'no-such-program-x')))
     assert record.versions() == {'ok': '--version', 'failing': None, 'missing': None}
+
+
+def test_split_is_by_whole_session_in_time_order():
+    starts = {f's{i}': float(i) for i in range(10)}
+    sp = ladder.split_sessions(dict(reversed(list(starts.items()))))
+    assert [sp[f's{i}'] for i in range(10)] == ['train'] * 6 + ['calibrate'] * 2 + ['test'] * 2
+    assert ladder.split_sessions({'only': 1.0}) == {'only': 'test'}
+
+
+def test_short_cells_go_to_the_person():
+    counts = {'train': {'idle|codex': 100, 'failed|codex': 99, 'idle|gemini': 3},
+              'calibrate': {'idle|codex': 100, 'failed|codex': 50, 'idle|gemini': 1},
+              'test': {'idle|codex': 30, 'failed|codex': 50, 'idle|gemini': 2}}
+    assert ladder.short_cells(counts) == ['failed|codex', 'idle|gemini']
+
+
+def write(path, rows):
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    return str(path)
+
+
+def claude_row(screen, start, label):
+    return {'id': ladder.screen_id(screen), 'kind': 'codex', 'session': f'a@{start}', 't': start, 'screen': screen,
+            'label': label, 'candidates': [label] if label else ['asking', 'idle'], 'source': 'claude', 'version': None,
+            'unsure': label is None, 'runs': []}
+
+
+def read_set(folder):
+    return {f: ladder.jsonl(str(folder / f'{f}.jsonl')) for f in ('train', 'calibrate', 'test', 'unsure')}
+
+
+def test_same_screen_lands_in_one_split_only(tmp_path):
+    # two sessions of address 'a' (gap > SESSION_GAP), both showing the screen 'same', hook-labelled idle
+    watch = write(tmp_path / 'w.jsonl', [row(t, term('a', 'claude', 'idle', t * 1000, 'same')) for t in (100, 1000)])
+    m = ladder.testset(watch, str(tmp_path / 'none1'), str(tmp_path / 'none2'), str(tmp_path / 'set'))
+    rows = [r for rs in read_set(tmp_path / 'set').values() for r in rs]
+    assert [r['screen'] for r in rows].count('same') == 1
+    assert m['counts']['test']['idle|claude'] + m['counts']['train']['idle|claude'] == 1
+    assert m['counts']['calibrate']['failed|claude'] == 0 and 'idle|claude' in m['short_cells']
+    assert set(m['inputs']) == {watch}   # missing label files count as empty
+
+
+def test_owner_answer_wins_and_unsure_rows_go_by_split(tmp_path):
+    # one session only (all test): a Claude-unsure row the owner did not check goes to unsure.jsonl;
+    # a confident Claude row the owner corrected lands in test.jsonl with source 'owner' and the owner's label
+    watch = write(tmp_path / 'w.jsonl', [])
+    claude = write(tmp_path / 'c.jsonl', [claude_row('unclear', 1, None), claude_row('wrong', 1, 'idle'),
+                                          claude_row('kept', 1, 'working')])
+    answer = lambda screen, state: {'id': ladder.screen_id(screen), 'kind': 'codex', 'owner': state, 'hand': False}
+    check = write(tmp_path / 'k.jsonl', [answer('wrong', 'failed'), answer('kept', 'unsure')])
+    ladder.testset(watch, claude, check, str(tmp_path / 'set'))
+    got = read_set(tmp_path / 'set')
+    assert [r['screen'] for r in got['unsure']] == ['unclear'] and not got['train'] and not got['calibrate']
+    test = {r['screen']: (r['label'], r['candidates'], r['source']) for r in got['test']}
+    assert test == {'wrong': ('failed', ['failed'], 'owner'), 'kept': ('working', ['working'], 'claude')}
+
+
+def test_train_keeps_unsure_rows_and_calibrate_drops_them(tmp_path):
+    claude = write(tmp_path / 'c.jsonl', [claude_row(f'unclear {i}', i, None) for i in range(5)])  # 3 / 1 / 1
+    ladder.testset(write(tmp_path / 'w.jsonl', []), claude, str(tmp_path / 'none'), str(tmp_path / 'set'))
+    got = {name: [r['screen'] for r in rs] for name, rs in read_set(tmp_path / 'set').items()}
+    assert got == {'train': ['unclear 0', 'unclear 1', 'unclear 2'], 'calibrate': [], 'test': [], 'unsure': ['unclear 4']}
+
+
+def test_testset_is_frozen(tmp_path):
+    watch = write(tmp_path / 'w.jsonl', [row(100, term('a', 'claude', 'idle', 100_000, 'done'))])
+    args = (watch, str(tmp_path / 'none1'), str(tmp_path / 'none2'), str(tmp_path / 'set'))
+    m = ladder.testset(*args)
+    before = {p.name: p.read_bytes() for p in (tmp_path / 'set').iterdir()}
+    assert set(before) == {*m['files'], 'manifest.json'} and before['finished-work.jsonl'] == b''
+    with pytest.raises(SystemExit, match='frozen'):
+        ladder.testset(*args)
+    assert {p.name: p.read_bytes() for p in (tmp_path / 'set').iterdir()} == before
+
+
+def test_a_mistyped_recording_path_freezes_nothing(tmp_path):
+    with pytest.raises(SystemExit, match='no recording'):
+        ladder.testset(str(tmp_path / 'typo'), 'none1', 'none2', str(tmp_path / 'set'))
+    assert not (tmp_path / 'set').exists()
