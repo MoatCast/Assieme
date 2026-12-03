@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{score, shadow};
+use crate::ladder::{moments, score, shadow};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -76,6 +76,20 @@ enum Cmd {
         /// The person's own labels, one JSON object per line.
         #[arg(long, value_name = "FILE")]
         labels: Option<PathBuf>,
+    },
+    /// Add the ladder's moments from past agent logs to a file. Prints counts only.
+    #[command(hide = true)]
+    LadderExport {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// Only logs written in the last N days.
+        #[arg(long, value_name = "N")]
+        days: Option<f64>,
+        #[arg(value_name = "OUT.jsonl")]
+        out: Option<PathBuf>,
     },
 }
 
@@ -146,6 +160,24 @@ pub fn main(args: Vec<String>) -> i32 {
                 codex_dir.unwrap_or(home.join(".codex/sessions")),
             );
             match score::run(&claude, &codex, shadow.as_deref(), labels.as_deref()) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderExport { claude_dir, codex_dir, days, out } => {
+            let codex = codex_dir
+                .map(|d| vec![d])
+                .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+            let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code")];
+            logs.extend(codex.into_iter().map(|d| (d, "codex")));
+            let out = out.unwrap_or_else(|| home.join(".local/share/assieme-dev/ladder/moments.jsonl"));
+            match moments::export(&logs, days, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

@@ -6,7 +6,10 @@ use crate::prelude::*;
 use crate::{status, util};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha1::{Digest, Sha1};
+use std::io::{BufRead, Write};
+use std::os::unix::fs::OpenOptionsExt;
 
 /// One row of the ladder's example files (`ladder.py`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -194,6 +197,98 @@ fn from_rows(rows: &[Map<String, Value>], stem: &str, source: &str, nested: bool
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
     out
+}
+
+/// What the export file holds under one id.
+#[derive(Deserialize)]
+struct Held {
+    id: String,
+    kind: String,
+    label: Option<String>,
+    staged: bool,
+}
+
+/// Adds the moments of every log under `logs` (folder, `status::Agent::source`) to `out`, and returns counts, never
+/// text. A moment already there is kept, even when its log is gone; only a missing label is filled in. `days` skips
+/// logs last written before then.
+pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::io::Result<Value> {
+    std::fs::create_dir_all(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+    // the owner's code is in it: readable by the owner alone
+    let mut file = std::fs::OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(out)?;
+    let mut held = BTreeMap::new();
+    let mut reader = std::io::BufReader::new(&file);
+    let (mut line, mut cut) = (String::new(), false);
+    while reader.read_line(&mut line)? > 0 {
+        cut = !line.ends_with('\n');
+        if let Ok(m) = serde_json::from_str::<Held>(&line) {
+            held.insert(m.id, (m.kind, m.label, m.staged));
+        }
+        line.clear();
+    }
+    if cut {
+        file.write_all(b"\n")?; // a run that was stopped left half a line
+    }
+    let cutoff = days.map(|d| adapters::seconds(status::now_utc()) - d * 86400.0);
+    let (mut read, mut added, mut filled) = (0, 0, BTreeMap::new());
+    let mut writer = std::io::BufWriter::new(&file);
+    for (root, source) in logs {
+        for path in adapters::glob_deep(root) {
+            if cutoff.is_some_and(|c| adapters::mtime_or_zero(&path) < c) {
+                continue;
+            }
+            read += 1;
+            for m in moments(&path, source) {
+                let now = (m.kind.clone(), m.label.clone(), m.staged);
+                match held.get_mut(&m.id) {
+                    None => {
+                        writeln!(writer, "{}", serde_json::to_string(&m)?)?;
+                        added += 1;
+                        held.insert(m.id, now);
+                    }
+                    Some(was) if was.1.is_none() && m.label.is_some() => {
+                        *was = now;
+                        filled.insert(m.id.clone(), m);
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    writer.flush()?;
+    drop(writer);
+    if !filled.is_empty() {
+        relabel(out, &filled)?;
+    }
+    let mut counts: BTreeMap<String, [u64; 2]> = BTreeMap::new();
+    for (kind, label, staged) in held.values() {
+        let state = label.as_deref().unwrap_or("unlabelled");
+        counts.entry(format!("{state}|{kind}")).or_default()[usize::from(*staged)] += 1;
+    }
+    let counts: Map<String, Value> =
+        counts.into_iter().map(|(cell, [real, staged])| (cell, json!({"real": real, "staged": staged}))).collect();
+    Ok(json!({"logs": read, "added": added, "labelled_now": filled.len(), "total": held.len(), "moments": counts,
+              "file": out}))
+}
+
+/// Rewrites `out` with these moments in place of the unlabelled lines of the same ids, through a second file, so a
+/// stopped run loses no moment.
+fn relabel(out: &Path, filled: &BTreeMap<String, Moment>) -> std::io::Result<()> {
+    let tmp = out.with_extension("jsonl.tmp");
+    let mut writer = std::io::BufWriter::new(
+        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?,
+    );
+    for line in std::io::BufReader::new(std::fs::File::open(out)?).split(b'\n') {
+        let line = line?;
+        match serde_json::from_slice::<Held>(&line).ok().and_then(|h| filled.get(&h.id)) {
+            Some(m) => writeln!(writer, "{}", serde_json::to_string(m)?)?,
+            None => {
+                writer.write_all(&line)?;
+                writer.write_all(b"\n")?;
+            }
+        }
+    }
+    writer.flush()?;
+    std::fs::rename(tmp, out)
 }
 
 #[cfg(test)]
@@ -529,5 +624,74 @@ mod tests {
             &[meta(json!({"subagent": {"other": "memory"}}), "codex_cli", "/w"), codex_says(1, "user", "go")],
         );
         assert!(!found.is_empty() && found.iter().all(|m| m.subagent && !m.staged));
+    }
+
+    fn write(path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+    fn exported(path: &Path) -> Vec<Moment> {
+        std::fs::read_to_string(path).unwrap().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+
+    #[test]
+    fn export_reads_every_log_and_adds_only_new_moments() {
+        let dir = tempfile::tempdir().unwrap();
+        let (claude, codex_dir) = (dir.path().join("claude"), dir.path().join("codex"));
+        let main = claude.join("p/s1.jsonl");
+        let mut rows = vec![user(0, json!("go")), say(100, "half way")];
+        write(&main, &rows);
+        write(&claude.join("p/s1/subagents/agent-a.jsonl"), &[user(0, json!("a part")), done(1, "part done")]);
+        write(
+            &codex_dir.join("2026/11/25/rollout-1.jsonl"),
+            &[meta(json!("cli"), "codex_cli", "/w"), codex_says(1, "user", "and codex")],
+        );
+        let logs = [(claude.clone(), "claude-code"), (codex_dir, "codex")];
+        let out = dir.path().join("data/ladder/moments.jsonl");
+        let report = export(&logs, None, &out).unwrap();
+        let first = exported(&out);
+        assert_eq!(report["logs"], 3);
+        assert_eq!(report["added"], first.len());
+        assert_eq!(report["moments"]["idle|claude"], json!({"real": 1, "staged": 0}));
+        assert_eq!(report["moments"]["unlabelled|codex"], json!({"real": 1, "staged": 0}));
+        assert!(first.iter().any(|m| m.subagent && m.label.as_deref() == Some("idle")));
+        assert!(!report.to_string().contains("half way"), "counts only");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&out).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
+
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(export(&logs, None, &out).unwrap()["added"], 0);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+
+        // the turn ends: the moment sampled without a label gets one, in place
+        let mut end = done(101, "half way");
+        end["message"]["content"] = json!([]);
+        rows.push(end);
+        write(&main, &rows);
+        std::fs::remove_file(claude.join("p/s1/subagents/agent-a.jsonl")).unwrap();
+        let report = export(&logs, None, &out).unwrap();
+        let after = exported(&out);
+        assert_eq!((report["added"].as_u64(), report["labelled_now"].as_u64()), (Some(0), Some(1)));
+        assert_eq!(after.len(), first.len()); // a deleted log's moments are kept
+        let half = after.iter().find(|m| m.text.ends_with("agent: half way")).unwrap();
+        assert_eq!(half.label.as_deref(), Some("idle"));
+        assert_eq!(report["moments"]["idle|claude"], json!({"real": 2, "staged": 0}));
+    }
+
+    #[test]
+    fn export_keeps_lines_it_cannot_read_and_can_skip_old_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        write(&claude.join("p/old.jsonl"), &[user(0, json!("old")), done(1, "old done")]);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86400);
+        std::fs::File::options().write(true).open(claude.join("p/old.jsonl")).unwrap().set_modified(old).unwrap();
+        write(&claude.join("p/new.jsonl"), &[user(0, json!("new")), done(1, "new done")]);
+        let out = dir.path().join("moments.jsonl");
+        std::fs::write(&out, "half a li").unwrap();
+        let report = export(&[(claude, "claude-code")], Some(5.0), &out).unwrap();
+        assert_eq!(report["logs"], 1);
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.starts_with("half a li\n"));
+        assert!(exported(&out).iter().all(|m| m.session.starts_with("new@")));
     }
 }
