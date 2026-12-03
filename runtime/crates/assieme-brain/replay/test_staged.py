@@ -15,8 +15,9 @@ def test_setup_makes_varied_repositories_per_scenario(tmp_path):
         assert all(r['folder'].startswith(str(tmp_path) + os.sep) for r in mine)
         firsts = {json.dumps(r['tasks']) for r in mine}
         assert len(firsts) == 3, scenario  # each repository its own task
-        kinds = staged.SCENARIOS[scenario][1]
-        assert all(len(r['tasks'][k]) == staged.TASKS_PER_AGENT for r in mine for k in kinds)
+        assert all(len(r['tasks']['codex']) == staged.TASKS_PER_AGENT for r in mine)
+        if scenario in staged.CLAUDE_FOLDERS.values():
+            assert all(len(r['tasks']['claude']) == staged.TASKS_PER_AGENT for r in mine)
     assert staged.setup(3, root=str(tmp_path)) == rows  # kept as they are
 
 
@@ -83,11 +84,57 @@ def test_trust_is_never_answered_on_screen_and_codex_trusts_its_folder_for_the_r
     assert staged.codex_trust('/s/a b') == 'projects={"/s/a b"={trust_level="trusted"}}'
 
 
-def test_setup_lists_the_folders_whose_claude_trust_the_owner_accepts(tmp_path, capsys):
-    rows = staged.setup(2, root=str(tmp_path))
-    listed = (tmp_path / 'claude-folders.txt').read_text().split()
-    assert listed == [r['folder'] for r, k, _ in staged.pick(rows, None) if k == 'claude'] and listed
-    assert str(tmp_path / 'claude-folders.txt') in capsys.readouterr().out
+def test_setup_makes_claude_codes_five_folders_and_prints_one_command_each(tmp_path, capsys):
+    staged.setup(1, root=str(tmp_path))
+    folders = [str(tmp_path / name) for name in staged.CLAUDE_FOLDERS]
+    assert (tmp_path / 'claude-folders.txt').read_text().split() == folders and len(folders) == 5
+    assert all(os.path.isdir(os.path.join(f, '.git')) for f in folders)  # trusted as the repository it stays
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.endswith('&& claude')] == [f'cd {f} && claude' for f in folders]
+    staged.setup(1, root=str(tmp_path))  # again: nothing breaks
+
+
+def test_a_stuck_scenarios_claude_folder_is_named_as_the_stuck_rule_reads_it():
+    for name, scenario in staged.CLAUDE_FOLDERS.items():
+        assert name.startswith('stuck-') == scenario.startswith('stuck-'), name
+
+
+def test_each_claude_run_empties_its_folder_and_writes_a_fresh_project(tmp_path):
+    staged.setup(1, root=str(tmp_path))
+    folder = str(tmp_path / 'stuck-test-claude-1')
+    first = staged.project(folder, 'stuck-test', 'stuck-test-claude-1-r1', str(tmp_path))
+    open(os.path.join(folder, 'left-by-the-agent.txt'), 'w').write('x')
+    staged.empty(folder, str(tmp_path))
+    assert os.listdir(folder) == []  # the folder stays, so its trust does
+    second = staged.project(folder, 'stuck-test', 'stuck-test-claude-1-r2', str(tmp_path))
+    assert first['tasks'] != second['tasks'] and second['folder'] == folder
+    log = subprocess.run(['git', 'log', '--oneline'], cwd=folder, capture_output=True, text=True).stdout
+    assert len(log.splitlines()) == 1  # a new history
+    for outside in (str(tmp_path), str(tmp_path / '..' / 'elsewhere'), '/tmp'):
+        try:
+            staged.empty(outside, str(tmp_path))
+            raise AssertionError(outside)
+        except ValueError:
+            pass
+
+
+def test_a_claude_folder_counts_as_trusted_only_when_the_owner_trusted_it(tmp_path):
+    config = tmp_path / 'claude.json'
+    config.write_text(json.dumps({'projects': {'/s/a': {'hasTrustDialogAccepted': True},
+                                               '/s/b': {'hasTrustDialogAccepted': False}}}))
+    before = config.read_text()
+    assert staged.trusted('/s/a', str(config))
+    assert not staged.trusted('/s/b', str(config)) and not staged.trusted('/s/c', str(config))
+    assert not staged.trusted('/s/a', str(tmp_path / 'missing.json'))
+    assert config.read_text() == before
+
+
+def test_a_claude_folders_runs_are_numbered_from_the_manifest(tmp_path):
+    manifest = tmp_path / 'manifest.jsonl'
+    assert staged.run_name('ask-question-claude', str(manifest)) == 'ask-question-claude-r1'
+    manifest.write_text(''.join(json.dumps({'folder_name': n}) + '\n'
+                                for n in ('ask-question-claude', None, 'ask-question-claude', 'stuck-tool-claude')))
+    assert staged.run_name('ask-question-claude', str(manifest)) == 'ask-question-claude-r3'
 
 
 def test_questions_get_their_first_option_and_other_signals_nothing():
@@ -118,8 +165,12 @@ def test_a_scenario_stops_at_its_target_of_distinct_staged_moments(tmp_path):
 def test_about_three_in_four_agents_run_on_the_cheap_models(tmp_path):
     rows = staged.setup(4, root=str(tmp_path))
     chosen = staged.pick(rows, None)
-    assert len(chosen) == len(rows)
-    others = [c for c in chosen if c[0]['model'] is None]
+    others = [c for c in chosen if c[1] == 'claude' or c[0]['model'] is None]
     assert 0.6 <= sum(c[2] for c in others) / len(others) <= 0.85
+    assert sum(k == 'claude' for _, k, _ in chosen) == len(staged.CLAUDE_FOLDERS)
     one = staged.pick(rows, 1)
-    assert [(r['scenario'], k) for r, k, _ in one] == [(s, kinds[0]) for s, (_, kinds) in staged.SCENARIOS.items()]
+    scenario = lambda slot, kind: slot['scenario'] if kind == 'codex' else staged.CLAUDE_FOLDERS[slot]  # noqa: E731
+    assert [(scenario(s, k), k) for s, k, _ in one] == [
+        ('stuck-test', 'codex'), ('stuck-test', 'claude'), ('stuck-tool', 'codex'), ('stuck-tool', 'claude'),
+        ('ask-approval', 'codex'), ('ask-approval', 'claude'), ('ask-question', 'codex'), ('ask-question', 'claude'),
+        ('failed-model', 'codex')]

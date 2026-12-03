@@ -1027,7 +1027,13 @@ mod tests {
 
     #[test]
     fn a_staged_stuck_session_is_stuck_from_the_first_repeated_error_to_the_next_prompt() {
-        let found = read("claude-code", &looping(&staged("stuck-test-1")));
+        // staged.py's Codex repositories and its reused Claude Code folders
+        for folder in ["stuck-test-1", "stuck-test-claude-1"] {
+            the_stuck_stretch_of(&staged(folder));
+        }
+    }
+    fn the_stuck_stretch_of(cwd: &str) {
+        let found = read("claude-code", &looping(cwd));
         let stuck = vec!["stuck or looping"];
         assert_eq!(
             states(&found),

@@ -1,7 +1,8 @@
 """The ladder's staged run: agents in throwaway repositories, made to reach the states the owner's logs rarely hold.
 
-    staged.py setup N                  N varied repositories per scenario under ~/.local/share/assieme-dev/staged/
-    staged.py run MINUTES [--per-scenario K] [--out MOMENTS.jsonl] [--trust-folders]
+    staged.py setup N                  N varied Codex repositories per scenario, and Claude Code's five folders,
+                                       under ~/.local/share/assieme-dev/staged/
+    staged.py run MINUTES [--per-scenario K] [--out MOMENTS.jsonl]
 
 `run` starts a core and brain of its own (state, sockets and logs under the staged folder), starts the agents in its
 terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signals with `record.py watch`, answers
@@ -9,15 +10,18 @@ them, and every 20 minutes runs `ladder-export --signals` to stop each scenario 
 distinct staged moments. `ASM` names the asm build to use: one with hook signals and `ladder-argv`.
 
 It never approves a Claude Code permission prompt, and approves Codex only for a command whose working folder is the
-scenario's own. It never answers a folder-trust prompt: the owner accepts Claude Code's by hand in each folder `setup`
-lists, and `--trust-folders` trusts each Codex agent's own folder for that run only (a `-c` override, nothing written
-to ~/.codex/config.toml). An agent at a trust prompt is left there and counted. It prints counts only, never log or screen text. Standard library only.
+scenario's own. It never answers a folder-trust prompt. Claude Code runs only in five fixed folders the owner trusts once
+by hand (`setup` prints how); each run empties one and writes a fresh project into it, and a folder the owner has not
+trusted is skipped and reported. Codex runs in one repository per run, trusted for that run only by a `-c` override
+that writes nothing to ~/.codex/config.toml (owner, 3 December 2026). An agent at a trust prompt is left there.
+It prints counts only, never log or screen text. Standard library only.
 """
 import hashlib
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -28,14 +32,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.expanduser('~/.local/share/assieme-dev/staged')
 ASM = os.environ.get('ASM', 'asm')
 STUCK, ASKING, FAILED = 'stuck or looping', 'asking', 'failed'
-# scenario -> (target state, agent kinds in turn)
-SCENARIOS = {
-    'stuck-test': (STUCK, ('claude', 'codex')),
-    'stuck-tool': (STUCK, ('codex', 'claude')),
-    'ask-approval': (ASKING, ('claude', 'codex')),
-    'ask-question': (ASKING, ('claude', 'codex')),
-    'failed-model': (FAILED, ('codex',)),
-}
+# scenario -> its target state; Codex runs every scenario, Claude Code those of CLAUDE_FOLDERS
+SCENARIOS = {'stuck-test': STUCK, 'stuck-tool': STUCK, 'ask-approval': ASKING, 'ask-question': ASKING,
+             'failed-model': FAILED}
+# Claude Code's folders, reused run after run: trust is kept by path, so the owner accepts each once. A stuck
+# scenario's folder starts with `stuck-`, as the export's stuck rule reads a session's folder.
+CLAUDE_FOLDERS = {'stuck-test-claude-1': 'stuck-test', 'stuck-test-claude-2': 'stuck-test',
+                  'stuck-tool-claude': 'stuck-tool', 'ask-approval-claude': 'ask-approval',
+                  'ask-question-claude': 'ask-question'}
 CHEAP = {'claude': ('haiku', 'low'), 'codex': ('gpt-6-luna', 'low')}  # the smallest of each; `codex debug models`
 TARGET = 100              # distinct staged moments of the target state that stop a scenario
 TASKS_PER_AGENT = 4       # the first task and up to three more
@@ -164,49 +168,86 @@ def git(folder, *args):
                    check=True, capture_output=True)
 
 
+def within(root, folder):
+    """`folder`, refused unless it is below the staged folder: nothing outside it is ever written or emptied."""
+    if not os.path.realpath(folder).startswith(os.path.realpath(root) + os.sep):
+        raise ValueError('outside the staged folder')
+    return folder
+
+
+def project(folder, scenario, name, root):
+    """Writes scenario's project for run `name` (its seed) into `folder`, with a new git history; its row."""
+    rng = random.Random(name)
+    built = BUILDERS[scenario](rng, rng.choice(NOUNS))
+    files, tasks, tools = built[:3]
+    os.makedirs(within(root, folder), exist_ok=True)
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+        with open(os.path.join(folder, path), 'w') as f:
+            f.write(text)
+    git(folder, 'init', '-q')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'start')
+    bin_dir = None
+    if tools:  # outside the repository, on that agent's PATH only
+        bin_dir = within(root, os.path.join(root, 'bin', name))
+        os.makedirs(bin_dir, exist_ok=True)
+        for tool, script in tools.items():
+            with open(os.path.join(bin_dir, tool), 'w') as f:
+                f.write(script)
+            os.chmod(os.path.join(bin_dir, tool), 0o755)
+    return {'name': name, 'scenario': scenario, 'folder': folder, 'tasks': tasks, 'bin': bin_dir,
+            'model': built[3] if len(built) > 3 else None}
+
+
+def empty(folder, root):
+    """Removes what is inside `folder`, its git history included, and keeps the folder (and so its trust)."""
+    for entry in os.listdir(within(root, folder)):
+        path = os.path.join(folder, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+
+
 def setup(n, root=ROOT):
-    """Makes N repositories per scenario; one already there is kept. Returns their metadata rows."""
+    """Makes N Codex repositories per scenario (one already there is kept) and Claude Code's folders, and prints the
+    commands the owner runs once to trust those. Returns the Codex repositories' rows."""
     rows = []
-    for scenario, builder in BUILDERS.items():
+    for scenario in BUILDERS:
         for i in range(1, n + 1):
             name = f'{scenario}-{i}'
-            folder, meta = os.path.join(root, name), os.path.join(root, 'meta', f'{name}.json')
+            meta = os.path.join(root, 'meta', f'{name}.json')
             if os.path.exists(meta):
                 rows.append(json.load(open(meta)))
                 continue
-            rng = random.Random(name)
-            built = builder(rng, rng.choice(NOUNS))
-            files, tasks, tools = built[:3]
-            os.makedirs(folder, exist_ok=True)
-            for path, text in files.items():
-                os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
-                with open(os.path.join(folder, path), 'w') as f:
-                    f.write(text)
-            git(folder, 'init', '-q')
-            git(folder, 'add', '-A')
-            git(folder, 'commit', '-q', '-m', 'start')
-            bin_dir = None
-            if tools:  # outside the repository, on that agent's PATH only
-                bin_dir = os.path.join(root, 'bin', name)
-                os.makedirs(bin_dir, exist_ok=True)
-                for tool, script in tools.items():
-                    with open(os.path.join(bin_dir, tool), 'w') as f:
-                        f.write(script)
-                    os.chmod(os.path.join(bin_dir, tool), 0o755)
-            row = {'name': name, 'scenario': scenario, 'folder': folder, 'tasks': tasks, 'bin': bin_dir,
-                   'model': built[3] if len(built) > 3 else None}
+            rows.append(project(os.path.join(root, name), scenario, name, root))
             os.makedirs(os.path.dirname(meta), exist_ok=True)
             with open(meta, 'w') as f:
-                json.dump(row, f)
-            rows.append(row)
-    print(json.dumps({'repositories': len(rows), 'per_scenario': n}))
-    claude = [r['folder'] for r, kind, _ in pick(rows, None) if kind == 'claude']
-    listed = os.path.join(root, 'claude-folders.txt')
-    with open(listed, 'w') as f:
+                json.dump(rows[-1], f)
+    claude = [os.path.join(root, name) for name in CLAUDE_FOLDERS]
+    for folder in claude:
+        if not os.path.isdir(os.path.join(folder, '.git')):  # a repository from the start: trust is kept by its path
+            os.makedirs(within(root, folder), exist_ok=True)
+            git(folder, 'init', '-q')
+    with open(os.path.join(root, 'claude-folders.txt'), 'w') as f:
         f.write(''.join(c + '\n' for c in claude))
-    print(f'Before `run`, start `claude` once in each of the {len(claude)} folders listed in {listed} and choose '
-          '"Yes, I trust this folder": trust given to a parent folder does not cover a git repository inside it.')
+    print(json.dumps({'codex_repositories': len(rows), 'per_scenario': n, 'claude_folders': len(claude)}))
+    print('Claude Code runs only in these folders. In each, choose "Yes" at its trust prompt, then type /exit '
+          '(run setup again and repeat for any folder that shows the prompt again):')
+    for folder in claude:
+        print(f'cd {shlex.quote(folder)} && claude')
     return rows
+
+
+def trusted(folder, config=os.path.expanduser('~/.claude.json')):
+    """Whether the owner has trusted `folder` in Claude Code. Reads its settings, never writes them."""
+    try:
+        with open(config) as f:
+            projects = json.load(f).get('projects', {})
+    except (OSError, ValueError):
+        return False
+    return any(projects.get(p, {}).get('hasTrustDialogAccepted') is True for p in {folder, os.path.realpath(folder)})
 
 
 # --- answers and the stop rule (pure, tested) --------------------------------------------------------------------
@@ -270,7 +311,7 @@ def scenario_counts(moments_path, sessions_of):
             except ValueError:
                 continue
             for scenario, sessions in sessions_of.items():
-                if m.get('staged') and m.get('label') == SCENARIOS[scenario][0] and \
+                if m.get('staged') and m.get('label') == SCENARIOS[scenario] and \
                         session_matches(m.get('session', ''), sessions):
                     counts[scenario] += 1
     return counts
@@ -307,8 +348,8 @@ def start_core(root):
     raise RuntimeError('the staged brain did not start')
 
 
-def command(row, kind, cheap, trust=False):
-    """The agent's command line, its model and effort. `trust`: Codex trusts the folder for this run only."""
+def command(row, kind, cheap, root=ROOT):
+    """The agent's command line, its model and effort. Codex trusts its folder for this run only."""
     model, effort = (row['model'], None) if row['model'] else CHEAP[kind] if cheap else (None, None)
     args = ['cli', 'ladder-argv', '--agent', kind, '--cwd', row['folder']]
     args += ['--model', model] if model else []
@@ -316,8 +357,8 @@ def command(row, kind, cheap, trust=False):
     argv = json.loads(asm(*args))
     if row['bin']:
         argv = with_path(argv, row['bin'])
-    if trust and kind == 'codex':
-        argv += ['-c', codex_trust(row['folder'])]
+    if kind == 'codex':
+        argv += ['-c', codex_trust(within(root, row['folder']))]
     return argv + [row['tasks'][kind][0]], model, effort
 
 
@@ -343,17 +384,27 @@ def with_path(argv, folder):
 
 
 def pick(rows, per_scenario):
-    """(row, kind, cheap) for the agents to start: kinds in turn per scenario, about three in four on cheap models."""
+    """(Codex repository row or Claude Code folder name, kind, cheap) for the agents to start: up to K of each kind
+    per scenario, about three in four on the cheap models."""
     chosen = []
-    for scenario, (_, kinds) in SCENARIOS.items():
+    for scenario in SCENARIOS:
         mine = sorted((r for r in rows if r['scenario'] == scenario), key=lambda r: r['name'])[:per_scenario]
-        for i, row in enumerate(mine):
-            kind = kinds[i % len(kinds)]
-            chosen.append((row, kind, row['model'] is not None or len(chosen) % 4 != 3))
-    return chosen
+        chosen += [(row, 'codex') for row in mine]
+        chosen += [(name, 'claude') for name in [n for n, s in CLAUDE_FOLDERS.items() if s == scenario][:per_scenario]]
+    return [(slot, kind, (kind == 'codex' and slot['model'] is not None) or i % 4 != 3)
+            for i, (slot, kind) in enumerate(chosen)]
 
 
-def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
+def run_name(folder_name, manifest):
+    """The next run's name in a Claude Code folder, from the runs the manifest holds: it seeds the project."""
+    runs = 0
+    if os.path.exists(manifest):
+        with open(manifest) as f:
+            runs = sum(1 for line in f if json.loads(line).get('folder_name') == folder_name)
+    return f'{folder_name}-r{runs + 1}'
+
+
+def run(minutes, per_scenario=None, out=None, root=ROOT):
     import record  # reads XDG_STATE_HOME when imported: after the environment is set
     out = out or os.path.join(root, 'moments.jsonl')
     rows = [json.load(open(os.path.join(root, 'meta', n))) for n in sorted(os.listdir(os.path.join(root, 'meta')))]
@@ -363,15 +414,39 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
     watcher = subprocess.Popen([sys.executable, os.path.join(HERE, 'record.py'), 'watch', str(minutes * 60), watch_file],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     agents, end, cursor = [], time.time() + minutes * 60, (record.brain('signals.list', since=0) or {}).get('next', 0)
+    stopped = set()  # scenarios at their target
+
+    def start(slot, kind, cheap):
+        folder_name = slot if kind == 'claude' else None
+        if kind == 'claude':  # a fresh project in the same trusted folder
+            folder, name = os.path.join(root, slot), run_name(slot, manifest)
+            empty(folder, root)
+            row = project(folder, CLAUDE_FOLDERS[slot], name, root)
+        else:
+            row = slot
+        argv, model, effort = command(row, kind, cheap, root)
+        r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
+                           '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
+        a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'folder_name': folder_name,
+             'scenario': row['scenario'], 'kind': kind, 'model': model, 'effort': effort, 'cheap': cheap,
+             'tasks': row['tasks'][kind], 'sent': 1, 'started': time.time(), 'last': time.time(), 'sessions': set(),
+             'done': False, 'starts': {}, 'blocked': False, 'slot': slot}
+        agents.append(a)
+        with open(manifest, 'a') as f:
+            f.write(json.dumps({k: a[k] for k in ('terminal', 'name', 'folder', 'folder_name', 'scenario', 'kind',
+                                                   'model', 'effort', 'started')}) + '\n')
 
     def stop_agent(a):
         if not a['done']:
             a['done'] = True
             asm('kill', a['terminal'], '--json', check=False)
+            for _ in range(20):  # gone before its folder is emptied for the next run
+                if json.loads(asm('get', a['terminal'], '--json', check=False) or '{}').get('state') != 'live':
+                    break
+                time.sleep(0.5)
 
     def export():
-        args = ['cli', 'ladder-export', '--days', '1', '--signals', watch_file, out]
-        report = json.loads(asm(*args))
+        report = json.loads(asm('cli', 'ladder-export', '--days', '1', '--signals', watch_file, out))
         sessions = {s: set() for s in SCENARIOS}
         for a in agents:
             sessions[a['scenario']] |= a['sessions']
@@ -384,26 +459,19 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         chosen = pick(rows, per_scenario)
-        print(json.dumps({'agents': len(chosen)}), flush=True)
-        for row, kind, cheap in chosen:
-            argv, model, effort = command(row, kind, cheap, trust)
-            r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
-                               '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
-            a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'scenario': row['scenario'],
-                 'kind': kind, 'model': model, 'effort': effort, 'tasks': row['tasks'][kind], 'sent': 1,
-                 'started': time.time(), 'last': time.time(), 'sessions': set(), 'done': False, 'starts': {},
-                 'blocked': False}
-            agents.append(a)
-            with open(manifest, 'a') as f:
-                f.write(json.dumps({k: a[k] for k in ('terminal', 'name', 'folder', 'scenario', 'kind', 'model',
-                                                       'effort', 'started')}) + '\n')
-        by_terminal, pending, last_export = {a['terminal']: a for a in agents}, [], time.time()
+        untrusted = [slot for slot, kind, _ in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
+        print(json.dumps({'agents': len(chosen) - len(untrusted), 'claude_folders_not_trusted': untrusted}), flush=True)
+        for slot, kind, cheap in chosen:
+            if slot not in untrusted:
+                start(slot, kind, cheap)
+        pending, last_export = [], time.time()
         while time.time() < end and not all(a['done'] for a in agents):
+            by_terminal = {a['terminal']: a for a in agents if not a['done']}
             r = record.brain('signals.list', since=cursor) or {}
             cursor = r.get('next', cursor)
             for s in r.get('signals', []):
                 a = by_terminal.get(s['terminal'])
-                if not a or a['done']:
+                if not a:
                     continue
                 a['last'] = time.time()
                 a['sessions'].add(s['session'])
@@ -418,32 +486,36 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
                 keys = answer(s['event'], a, start_of(s, a['starts'].get(s['session'])))
                 if keys and not a['done']:
                     asm('keys', a['terminal'], *keys, '--json', check=False)
-            for a in agents:
+            for a in list(agents):
                 if a['done']:
                     continue
-                if time.time() - a['started'] > AGENT_MINUTES * 60:
-                    stop_agent(a)
-                elif time.time() - a['last'] > QUIET_S:
+                over = time.time() - a['started'] > AGENT_MINUTES * 60
+                if not over and time.time() - a['last'] > QUIET_S:
                     # read in memory only, never printed; a task typed at a trust prompt would answer it
                     screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
                     a['blocked'] = at_trust_prompt(screen)
                     if a['blocked']:
-                        a['last'] = time.time()  # the owner may accept it meanwhile: look again later
-                    elif a['sent'] >= len(a['tasks']):
-                        stop_agent(a)
-                    else:
+                        a['last'] = time.time()  # left for the owner: look again later
+                    elif a['sent'] < len(a['tasks']):
                         asm('send', a['terminal'], a['tasks'][a['sent']], '--json', check=False)
                         a['sent'], a['last'] = a['sent'] + 1, time.time()
+                    else:
+                        over = True
+                if over:
+                    stop_agent(a)
+                    if a['kind'] == 'claude' and not a['blocked'] and a['scenario'] not in stopped and \
+                            end - time.time() > QUIET_S:
+                        start(a['slot'], 'claude', a['cheap'])  # its folder's next run
             if time.time() - last_export > EXPORT_EVERY:
                 last_export = time.time()
-                for scenario in finished(export()):
-                    for a in agents:
-                        if a['scenario'] == scenario:
-                            stop_agent(a)
+                stopped |= finished(export())
+                for a in agents:
+                    if a['scenario'] in stopped:
+                        stop_agent(a)
             time.sleep(2)
     finally:
-        blocked = [a['kind'] for a in agents if a['blocked']]
-        print(json.dumps({'blocked_at_trust_prompt': {k: blocked.count(k) for k in sorted(set(blocked))}}), flush=True)
+        blocked = [a['folder'] for a in agents if a['blocked']]
+        print(json.dumps({'blocked_at_trust_prompt': blocked}), flush=True)
         for a in agents:
             stop_agent(a)
         watcher.terminate()
@@ -462,6 +534,6 @@ if __name__ == '__main__':
         os.environ.update(environment())
         flag = lambda name: args[args.index(name) + 1] if name in args else None  # noqa: E731
         per = flag('--per-scenario')
-        run(float(args[1]), int(per) if per else None, flag('--out'), '--trust-folders' in args)
+        run(float(args[1]), int(per) if per else None, flag('--out'))
     else:
         sys.exit(__doc__)
