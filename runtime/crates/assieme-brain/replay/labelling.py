@@ -121,7 +121,7 @@ def unlabelled_screens(rs):
                 found[t['screen']] = {'id': ladder.text_id(t['screen']), 'kind': t['kind'],
                                       'session': sessions[(t['address'], r['t'])], 't': r['t'], 'text': t['screen'],
                                       'label': None, 'candidates': [], 'source': 'claude',
-                                      'version': ladder.versions_of(r, t['kind'])}
+                                      'version': ladder.versions_of(r, t['kind']), 'staged': ladder.staged(t)}
     return list(found.values())
 
 

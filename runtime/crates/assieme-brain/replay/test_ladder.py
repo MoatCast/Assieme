@@ -1,7 +1,9 @@
 import json
+import os
 
 import pytest
 
+import labelling
 import ladder
 import record
 
@@ -260,6 +262,36 @@ def test_a_staged_moment_trains_only_and_moves_no_boundary(tmp_path):
     assert [t for t, _ in got['train']] == ['seen 0', 'seen 1', 'seen 2', *[f'staged {i}' for i in range(5)],
                                             'staged unsure']
     assert not got['unsure']
+
+
+def test_a_screen_from_a_staged_folder_trains_only(tmp_path):
+    staged = {**term('b', 'claude', 'idle', 900_000, 'staged screen'),
+              'cwd': os.path.join(record.HOME, '.local/share/assieme-dev/staged/limit/repo')}
+    real = {**term('a', 'claude', 'idle', 100_000, 'real screen'), 'cwd': '/work/repo'}
+    watch = write(tmp_path / 'w.jsonl', [row(100, real), row(900, staged)])
+    ladder.testset(watch, str(tmp_path / 'none1'), str(tmp_path / 'none2'), str(tmp_path / 'set'))
+    got = read_set(tmp_path / 'set')
+    assert [(r['text'], r['staged']) for r in got['train'] if r['staged']] == [('staged screen', True)]
+    assert not any(r['staged'] for name in ('calibrate', 'test', 'unsure') for r in got[name])
+    [first, second] = labelling.unlabelled_screens([row(500, real), row(1500, staged)])
+    assert (first['staged'], second['staged']) == (False, True)
+
+
+def test_a_recording_keeps_each_terminals_folder(tmp_path, monkeypatch):
+    terminal = {'address': 't1', 'labels': {'assieme.kind': 'codex'}, 'state': 'live', 'cwd': '/work/repo'}
+    monkeypatch.setattr(record, 'versions', dict)
+    monkeypatch.setattr(record, 'agent_pids', lambda: (None, {}, 0))
+    monkeypatch.setattr(record, 'core', lambda method, **kw: {'terminals': [terminal], 'text': 'screen'})
+    monkeypatch.setattr(record, 'brain', lambda method, **kw: None)
+
+    def stop(seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(record.time, 'sleep', stop)
+    with pytest.raises(KeyboardInterrupt):
+        record.watch(60, str(tmp_path / 'w.jsonl'))
+    [written] = ladder.jsonl(str(tmp_path / 'w.jsonl'))
+    assert written['terminals'][0]['cwd'] == '/work/repo'
 
 
 def test_a_mistyped_moments_path_freezes_nothing(tmp_path):

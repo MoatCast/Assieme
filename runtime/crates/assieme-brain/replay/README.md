@@ -16,7 +16,7 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | Tests | `uv run --python 3.12 --with pytest --with scikit-learn --with statsmodels pytest -q` |
 | Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
 
-Each watch row also holds the hook signals the brain received since the row before (`signals`).
+Each watch row also holds the hook signals the brain received since the row before (`signals`). Each terminal in a row also keeps its working folder; screens from `~/.local/share/assieme-dev/staged/` go to training only.
 
 ## The owner's check (20 to 30 minutes, any time, in pieces)
 

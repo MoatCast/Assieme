@@ -38,6 +38,7 @@ STATE_OF = {'working': 'working', 'blocked': 'asking', 'idle': 'idle'}  # today'
 SPLIT = (0.6, 0.2, 0.2)  # oldest sessions train, next calibrate, newest test
 SPLITS = ('train', 'calibrate', 'test')
 TESTSET_DIR = os.path.join(record.STATE, 'ladder', 'testset')  # the brain's data folder
+STAGED_DIR = os.path.join(record.HOME, '.local/share/assieme-dev/staged', '')  # as in moments.rs
 # The hook event behind each word, as launch.rs installs them. Other kinds' events are prefixed, so no DELAY matches.
 _OURS = {'working': 'UserPromptSubmit', 'blocked': 'PermissionRequest', 'idle': 'Stop'}
 EVENT_OF = {
@@ -166,6 +167,11 @@ def versions_of(row, kind):
     return (row.get('versions') or {}).get(kind)
 
 
+def staged(term):
+    """A watched terminal of the staged run: its screens train only."""
+    return (term.get('cwd') or '').startswith(STAGED_DIR)
+
+
 def events(rs):
     """One example row per hook event, with the screen sampled nearest the event time minus its delay."""
     rs = confirm(rs)
@@ -190,7 +196,7 @@ def events(rs):
             if abs(when - at) <= SAMPLE_EVERY:
                 out.append({'id': text_id(shown['screen']), 'kind': t['kind'], 'session': sessions[(t['address'], when)],
                             't': when, 'text': shown['screen'], 'label': state, 'candidates': [state],
-                            'source': 'hook', 'version': versions_of(sample, t['kind'])})
+                            'source': 'hook', 'version': versions_of(sample, t['kind']), 'staged': staged(shown)})
     return out
 
 
