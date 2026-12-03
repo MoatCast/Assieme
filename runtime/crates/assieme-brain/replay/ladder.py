@@ -162,19 +162,49 @@ def events(rs):
     return out
 
 
-def coverage(path):
-    seen = collections.Counter()
-    labelled = collections.Counter()
-    outside = total = 0
-    for r in jsonl(path):
-        outside += max(r['agent_processes'] - len(r['terminals']), 0)
-        total += r['agent_processes']
+def fresh(term, t):
+    """The sample at t is within FRESH_WINDOW of the timed hook event that set the status."""
+    return (hook_label(term['status'], term['kind']) is not None and term['status_ms'] is not None
+            and 0 <= t - term['status_ms'] / 1000 <= FRESH_WINDOW)
+
+
+def coverage_table(rs):
+    agents, kinds = {}, {}
+    outside = {'samples': 0, 'total': 0, 'kinds': collections.Counter()}
+    for r in confirm(rs):
         for t in r['terminals']:
-            seen[t['kind']] += 1
-            labelled[t['kind']] += bool(t['status'])
-    for k in seen:
-        print(f'{k}: {labelled[k]}/{seen[k]} samples labelled by a hook = {labelled[k] / seen[k]:.0%}')
-    print(f'agent processes started outside Assieme: {outside}/{total} samples = {outside / max(total, 1):.0%} (no hook reaches the brain)')
+            agent = agents.setdefault(t['address'], {'kind': t['kind'], 'fresh': 0, 'samples': 0})
+            kind = kinds.setdefault(t['kind'], {'fresh': 0, 'samples': 0})
+            for count in (agent, kind):
+                count['samples'] += 1
+                count['fresh'] += fresh(t, r['t'])
+        outside['samples'] += max(r['agent_processes'] - len(r['terminals']), 0)
+        outside['total'] += r['agent_processes']
+        ours = collections.Counter(t['kind'] for t in r['terminals'])
+        for k, n in r.get('agent_kinds', {}).items():
+            if n > ours[k]:
+                outside['kinds'][k] += n - ours[k]
+    outside['kinds'] = dict(outside['kinds'])
+    return {'agents': agents, 'kinds': kinds, 'outside': outside}
+
+
+def coverage(path):
+    c = coverage_table(jsonl(path))
+
+    def said(kind, n):
+        if kind not in ('claude', 'codex'):
+            return f"{n['fresh']}/{n['samples']} samples: its hooks are not timed, so Claude labels its screens"
+        return f"{n['fresh']}/{n['samples']} samples within {FRESH_WINDOW} s of a hook = {n['fresh'] / n['samples']:.0%}"
+
+    for address, n in c['agents'].items():
+        print(f"{address} ({n['kind']}) {said(n['kind'], n)}")
+    for kind, n in c['kinds'].items():
+        print(f'{kind}: {said(kind, n)}')
+    o = c['outside']
+    print(f"agent processes started outside Assieme: {o['samples']}/{o['total']} samples = "
+          f"{o['samples'] / max(o['total'], 1):.0%} (no hook reaches the brain)")
+    for kind, n in o['kinds'].items():
+        print(f'  {kind} outside Assieme: {n} samples')
 
 
 if __name__ == '__main__':

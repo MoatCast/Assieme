@@ -1,4 +1,7 @@
+import json
+
 import ladder
+import record
 
 
 def term(address, kind, status, status_ms, screen):
@@ -82,3 +85,40 @@ def test_only_the_notification_that_set_the_word_names_its_event():
     # an old notification must not delay a word a later hook set
     [t] = ladder.confirm(rec(190_000, prompt, signal(189_900, 'permission', tool='Bash')))[0]['terminals']
     assert ladder.hook_label(t['status'], 'claude') == ('asking', 0)
+
+
+def test_sticky_status_counts_only_inside_the_fresh_window():
+    rs = [row(t, term('a', 'claude', 'idle', 100_000, 's')) for t in (100, 110, 115, 160)]
+    c = ladder.coverage_table(rs)
+    assert c['agents']['a'] == {'kind': 'claude', 'fresh': 2, 'samples': 4}
+    assert c['kinds']['claude'] == {'fresh': 2, 'samples': 4}
+
+
+def test_brain_children_are_not_agents_outside_assieme():
+    core = '/Applications/Assieme.app/Contents/Resources/asm/Assieme Core.app/Contents/MacOS/assieme-core'
+    ps = (f'  10     1 {core} brain --socket /s/brain.sock\n'
+          '  11    10 /usr/local/bin/claude -p --output-format json --strict-mcp-config\n'
+          '  14    10 /opt/homebrew/bin/codex exec --sandbox read-only --skip-git-repo-check -\n'
+          '  12     1 /usr/local/bin/claude\n'
+          '  13     1 /usr/local/bin/agy --settings {}\n')
+    assert record.split_agents(ps) == ({'12': 'claude', '13': 'antigravity'}, ['11', '14'])
+
+
+def test_outside_agents_are_counted_per_kind():
+    r = row(0, term('a', 'claude', None, None, 's'), agent_processes=3)
+    r['agent_kinds'] = {'claude': 2, 'gemini': 1}
+    assert ladder.coverage_table([r])['outside'] == {'samples': 2, 'total': 3, 'kinds': {'claude': 1, 'gemini': 1}}
+
+
+def test_coverage_prints_each_agent_each_kind_and_the_outside_ones(tmp_path, capsys):
+    watch = tmp_path / 'w.jsonl'
+    watch.write_text(json.dumps(row(100, term('a', 'gemini', 'idle', 100_000, 's'), agent_processes=1)) + '\n')
+    ladder.coverage(str(watch))
+    out = capsys.readouterr().out
+    assert 'gemini: 0/1 samples: its hooks are not timed, so Claude labels its screens' in out
+    assert 'a (gemini)' in out and 'outside Assieme: 0/1' in out
+
+
+def test_versions_are_none_when_a_program_is_missing_or_fails(monkeypatch):
+    monkeypatch.setattr(record, 'CLIS', (('ok', 'echo'), ('failing', 'false'), ('missing', 'no-such-program-x')))
+    assert record.versions() == {'ok': '--version', 'failing': None, 'missing': None}
