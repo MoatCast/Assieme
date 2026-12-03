@@ -408,6 +408,9 @@ pub fn brain() -> (Arc<Methods>, Loop) {
     table.extend(remote::Remotes::handlers(remotes.clone()));
     let mut table = remote::Remotes::wrap(remotes.clone(), table);
     table.extend(remote::remote_handlers()); // what a Mac's brain asks of this one
+    // hook signals, never routed to another machine: `wrap` would look up the machines on every hook
+    let signals = Arc::new(crate::signals::Signals::default()); // part 3 clones it for its loop step
+    table.extend(crate::signals::Signals::handlers(signals));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
     let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();

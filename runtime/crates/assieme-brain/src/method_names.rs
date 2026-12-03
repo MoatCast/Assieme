@@ -122,6 +122,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "setup.signin_outcome",
     "setup.status",
     "setup.terminal_state",
+    "signals.add",
+    "signals.list",
     "team.add_agent",
     "team.allow_script",
     "team.band",

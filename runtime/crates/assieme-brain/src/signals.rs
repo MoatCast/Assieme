@@ -171,6 +171,50 @@ pub fn cut(s: &str, max: usize) -> String {
     s.to_string()
 }
 
+/// The newest `SIGNALS_KEEP` signals, numbered on arrival. Kept in memory only.
+#[derive(Default)]
+pub struct Signals(Mutex<(u64, std::collections::VecDeque<Signal>)>);
+
+impl Signals {
+    /// Stores one signal with the next seq; the oldest goes past SIGNALS_KEEP. Returns its seq.
+    pub fn add(&self, mut s: Signal) -> u64 {
+        let mut guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (next, kept) = &mut *guard;
+        *next += 1;
+        s.seq = *next;
+        if kept.len() == SIGNALS_KEEP {
+            kept.pop_front();
+        }
+        kept.push_back(s);
+        *next
+    }
+
+    /// Signals with seq > after, oldest first, for one terminal or all.
+    pub fn since(&self, after: u64, terminal: Option<&str>) -> Vec<Signal> {
+        let guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.1.iter().filter(|s| s.seq > after && terminal.is_none_or(|t| s.terminal == t)).cloned().collect()
+    }
+
+    /// `signals.add` (from `asm hook`) and `signals.list`.
+    pub fn handlers(this: Arc<Signals>) -> Handlers {
+        let add = this.clone();
+        let add: crate::server::Handler = Box::new(move |p, _| {
+            if p.to_string().len() > HOOK_PAYLOAD_MAX {
+                return Err(BrainError::new("The signal is too large."));
+            }
+            let s = serde_json::from_value::<Signal>(p).map_err(|e| BrainError::new(format!("Not a signal: {e}")))?;
+            Ok(serde_json::json!({"seq": add.add(s)}))
+        });
+        let list: crate::server::Handler = Box::new(move |p, _| {
+            let since = p["since"].as_u64().unwrap_or(0);
+            let signals = this.since(since, p["terminal"].as_str());
+            let next = signals.last().map_or(since, |s| s.seq);
+            Ok(serde_json::json!({"signals": signals, "next": next}))
+        });
+        vec![("signals.add", add), ("signals.list", list)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +226,37 @@ mod tests {
 
     fn event(stdin: Value) -> Event {
         Signal::from_hook(stdin.to_string().as_bytes(), "t1", 0).expect("a signal").event
+    }
+
+    fn sig(terminal: &str) -> Signal {
+        Signal { seq: 0, at_ms: 1, terminal: terminal.into(), session: "s".into(), event: Event::SessionStart {} }
+    }
+
+    #[test]
+    fn the_store_keeps_the_newest_and_numbers_them() {
+        let store = Signals::default();
+        for _ in 0..SIGNALS_KEEP + 5 {
+            store.add(sig("t1"));
+        }
+        let last = store.add(sig("t2"));
+        assert_eq!(last, SIGNALS_KEEP as u64 + 6);
+        let all = store.since(0, None);
+        assert_eq!(all.len(), SIGNALS_KEEP);
+        assert_eq!(all[0].seq, 7); // 1..=6 dropped
+        assert_eq!(store.since(0, Some("t2")).len(), 1);
+        assert!(store.since(last, None).is_empty());
+    }
+
+    #[test]
+    fn add_refuses_an_oversized_or_broken_signal() {
+        let handlers = Signals::handlers(Arc::new(Signals::default()));
+        let add = &handlers.iter().find(|(n, _)| *n == "signals.add").unwrap().1;
+        let call = crate::server::Call { by: By::You };
+        let mut big = sig("t1");
+        big.event = Event::Stop { last_message: Some("x".repeat(HOOK_PAYLOAD_MAX)) };
+        assert!(add(serde_json::to_value(&big).unwrap(), &call).is_err());
+        assert!(add(json!({"x": 1}), &call).is_err());
+        assert_eq!(add(serde_json::to_value(sig("t1")).unwrap(), &call).unwrap(), json!({"seq": 1}));
     }
 
     #[test]

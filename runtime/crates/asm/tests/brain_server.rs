@@ -109,3 +109,30 @@ fn the_socket_defaults_to_the_state_folder() {
     drop(child.stdin.take());
     assert_eq!(exit_within(&mut child, Duration::from_secs(5)), Some(0));
 }
+
+#[test]
+fn signals_sent_to_the_brain_can_be_listed() {
+    let env = isolated();
+    let sock = env.root.join("run/brain.sock");
+    let mut child = brain(&env, &sock);
+    wait_answers(&sock);
+    let mut r = BufReader::new(UnixStream::connect(&sock).unwrap());
+    let mut ask = |line: String| -> serde_json::Value {
+        r.get_mut().write_all(format!("{line}\n").as_bytes()).unwrap();
+        let mut reply = String::new();
+        r.read_line(&mut reply).unwrap();
+        serde_json::from_str(&reply).unwrap()
+    };
+    let signal = r#"{"at_ms":1,"terminal":"t1","session":"s1","event":{"type":"tool_failed","tool":"Bash",
+        "input":"{}","exit_code":1,"error":"Exit code 1","interrupt":false}}"#
+        .replace('\n', "");
+    let added = ask(format!(r#"{{"jsonrpc":"2.0","id":1,"method":"signals.add","params":{signal}}}"#));
+    assert_eq!(added["result"]["seq"], 1, "{added}");
+    let listed = ask(r#"{"jsonrpc":"2.0","id":2,"method":"signals.list","params":{"since":0}}"#.into());
+    assert_eq!(listed["result"]["signals"][0]["event"]["type"], "tool_failed", "{listed}");
+    assert_eq!(listed["result"]["next"], 1);
+    let later = ask(r#"{"jsonrpc":"2.0","id":3,"method":"signals.list","params":{"since":1}}"#.into());
+    assert_eq!(later["result"], serde_json::json!({"signals": [], "next": 1}), "{later}");
+    drop(child.stdin.take());
+    assert_eq!(exit_within(&mut child, Duration::from_secs(5)), Some(0));
+}
