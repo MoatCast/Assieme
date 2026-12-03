@@ -88,6 +88,9 @@ enum Cmd {
         /// Only logs written in the last N days.
         #[arg(long, value_name = "N")]
         days: Option<f64>,
+        /// A `record.py watch` file whose hook signals label the windows of their sessions (repeatable).
+        #[arg(long, value_name = "WATCH.jsonl")]
+        signals: Vec<PathBuf>,
         #[arg(value_name = "OUT.jsonl")]
         out: Option<PathBuf>,
     },
@@ -170,14 +173,14 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Cmd::LadderExport { claude_dir, codex_dir, days, out } => {
+        Cmd::LadderExport { claude_dir, codex_dir, days, signals, out } => {
             let codex = codex_dir
                 .map(|d| vec![d])
                 .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
             let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code")];
             logs.extend(codex.into_iter().map(|d| (d, "codex")));
             let out = out.unwrap_or_else(|| home.join(".local/share/assieme-dev/ladder/moments.jsonl"));
-            match moments::export(&logs, days, &out) {
+            match moments::export(&logs, days, &signals, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

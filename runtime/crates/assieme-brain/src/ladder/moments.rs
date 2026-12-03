@@ -3,6 +3,7 @@
 use crate::adapters::{self, get, get_str};
 use crate::ladder::window::{self, Step, What};
 use crate::prelude::*;
+use crate::signals::{Event as Hook, Signal};
 use crate::{status, util};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -39,9 +40,39 @@ pub fn text_id(text: &str) -> String {
 
 /// One log's moments. `source` is `status::Agent::source`.
 pub fn moments(path: &Path, source: &str) -> Vec<Moment> {
+    read_log(path, source, &mut BTreeMap::new()).0
+}
+
+/// [`moments`], also labelled by the hook signals of the log's session, which it takes out of `signals` (session id
+/// -> its signals); and how many of those gave no label.
+fn read_log(path: &Path, source: &str, signals: &mut BTreeMap<String, Vec<Signal>>) -> (Vec<Moment>, u64) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let nested = path.components().any(|c| c.as_os_str() == "subagents");
-    from_rows(&adapters::rows(path), &stem, source, nested, status::now_utc())
+    let rows = adapters::rows(path);
+    // the hooks' `session_id`: Claude Code names its log after it, Codex writes it in its first row
+    let id = if source == "codex" {
+        let meta = rows.iter().find(|o| o.get("type").and_then(Value::as_str) == Some("session_meta"));
+        get_str(meta.and_then(|o| o.get("payload")).and_then(Value::as_object), "id").unwrap_or_default().to_string()
+    } else {
+        stem.clone()
+    };
+    let own = signals.remove(&id).unwrap_or_default();
+    from_rows(&rows, &stem, source, nested, status::now_utc(), &own)
+}
+
+/// The state a hook signal gives the window at its time, for the events that settle one.
+fn hook_label(event: &Hook) -> Option<&'static str> {
+    match event {
+        Hook::Permission { .. } => Some("asking"),
+        Hook::StopFailed { error, .. } => {
+            Some(if matches!(error.as_str(), "rate_limit" | "billing_error" | "authentication_failed") {
+                "at a limit"
+            } else {
+                "failed"
+            })
+        }
+        _ => None, // the log already gives idle and working
+    }
 }
 
 /// What a log says about its whole session.
@@ -138,25 +169,36 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
     found
 }
 
-fn from_rows(rows: &[Map<String, Value>], stem: &str, source: &str, nested: bool, now: Timestamp) -> Vec<Moment> {
+/// A log's moments, and how many of `signals` that settle a state gave no label.
+fn from_rows(
+    rows: &[Map<String, Value>],
+    stem: &str,
+    source: &str,
+    nested: bool,
+    now: Timestamp,
+    signals: &[Signal],
+) -> (Vec<Moment>, u64) {
+    let all_skipped = signals.iter().filter(|s| hook_label(&s.event).is_some()).count() as u64;
     let kind = match source {
         "claude-code" => "claude",
         "codex" => "codex",
-        _ => return vec![],
+        _ => return (vec![], all_skipped),
     };
-    let first = rows.iter().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
-    let (Some(first), true) = (first, rows.len() >= 2) else { return vec![] };
+    let time = |o: &Map<String, Value>| o.get("timestamp").and_then(crate::model::parse_ts);
+    let first = rows.iter().find_map(time);
+    let (Some(first), true) = (first, rows.len() >= 2) else { return (vec![], all_skipped) };
     let about = about(rows, source);
     if about.one_off {
-        return vec![]; // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
+        return (vec![], all_skipped); // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
     }
     let staged_root = format!("{}/.local/share/assieme-dev/staged/", crate::rules::home());
     let staged = about.cwds.iter().any(|c| c.starts_with(&staged_root));
     let session = format!("{stem}@{}", first.as_second());
     let steps = window::steps(rows);
     let (mut out, mut ids) = (Vec::<Moment>::new(), BTreeSet::new());
-    let mut add = |step: &Step, label: Option<&str>| -> bool {
-        let (Some(at), text) = (step.at, window::text(&steps, step.row)) else { return false };
+    // the window up to `row`, at time `t`
+    let mut add = |row: usize, t: f64, label: Option<&str>, source: &str| -> bool {
+        let text = window::text(&steps, row);
         let id = text_id(&text);
         if text.is_empty() || !ids.insert(id.clone()) {
             return false;
@@ -165,31 +207,51 @@ fn from_rows(rows: &[Map<String, Value>], stem: &str, source: &str, nested: bool
             id,
             kind: kind.into(),
             session: session.clone(),
-            t: adapters::seconds(at),
+            t,
             text,
             label: label.map(String::from),
             candidates: label.map(String::from).into_iter().collect(),
-            source: "log".into(),
-            version: about.versions[step.row].clone(),
+            source: source.into(),
+            version: about.versions[row].clone(),
             subagent: nested || about.subagent,
             staged,
         });
         true
     };
+    // hook signals first: a fact at the moment itself wins over a label read from what came after
+    let mut skipped = 0;
+    for s in signals {
+        let Some(label) = hook_label(&s.event) else { continue };
+        let at = s.at_ms as f64 / 1000.0;
+        let upto = rows.iter().rposition(|o| time(o).is_some_and(|t| adapters::seconds(t) <= at));
+        let Some(upto) = upto else {
+            skipped += 1;
+            continue;
+        };
+        // a permission prompt is shown for a call that has no result yet
+        let waits = || window::text(&steps, upto).lines().last().is_some_and(|l| l.starts_with("pending call "));
+        if label == "asking" && !waits() {
+            skipped += 1;
+            continue;
+        }
+        add(upto, at, Some(label), "hook");
+    }
     let mut taken = BTreeSet::new();
     for (_, i, label) in labels(&steps, adapters::seconds(now)) {
-        add(&steps[i], Some(label));
+        if let Some(at) = steps[i].at {
+            add(steps[i].row, adapters::seconds(at), Some(label), "log");
+        }
         taken.insert(steps[i].row);
     }
     let mut sampled = None::<f64>;
     for step in steps.iter().filter(|s| !s.line.is_empty() && !taken.contains(&s.row)) {
         let Some(at) = step.at.map(adapters::seconds) else { continue };
-        if sampled.is_none_or(|last| at - last >= OTHER_EVERY_S) && add(step, None) {
+        if sampled.is_none_or(|last| at - last >= OTHER_EVERY_S) && add(step.row, at, None, "log") {
             sampled = Some(at);
         }
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
-    out
+    (out, skipped)
 }
 
 /// What the export file holds under one id.
@@ -199,12 +261,51 @@ struct Held {
     kind: String,
     label: Option<String>,
     staged: bool,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    candidates: Vec<String>,
 }
 
-/// Adds the moments of every log under `logs` (folder, `status::Agent::source`) to `out`, and returns counts, never
-/// text. A moment already there is kept, even when its log is gone; only a missing label is filled in. `days` skips
-/// logs last written before then.
-pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::io::Result<Value> {
+impl Held {
+    fn of(m: &Moment) -> Held {
+        let (id, kind, label, staged) = (m.id.clone(), m.kind.clone(), m.label.clone(), m.staged);
+        Held { id, kind, label, staged, source: m.source.clone(), candidates: m.candidates.clone() }
+    }
+
+    /// Whether `m`, read now, says more than what is held: a label where there was none, or a hook's fact where the
+    /// log guessed working.
+    fn gives_way_to(&self, m: &Moment) -> bool {
+        let unsure = self.label.is_none() && self.candidates.is_empty();
+        let guessed = self.label.as_deref() == Some("working") && self.source == "log";
+        (unsure && (m.label.is_some() || !m.candidates.is_empty())) || (guessed && m.source == "hook")
+    }
+}
+
+/// The hook signals in `record.py watch` files (their rows' `signals`), by session id, and how many were read. A
+/// signal of a kind this build does not know is left out.
+fn read_signals(watch: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
+    let (mut found, mut read) = (BTreeMap::<String, Vec<Signal>>::new(), 0);
+    for path in watch {
+        for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
+            let row = serde_json::from_str::<Value>(&line?).unwrap_or_default();
+            for s in row.get("signals").and_then(Value::as_array).into_iter().flatten() {
+                if let Ok(s) = serde_json::from_value::<Signal>(s.clone()) {
+                    read += 1;
+                    found.entry(s.session.clone()).or_default().push(s);
+                }
+            }
+        }
+    }
+    Ok((found, read))
+}
+
+/// Adds the moments of every log under `logs` (folder, `status::Agent::source`) to `out`, labelled also by the hook
+/// signals in the `watch` files, and returns counts, never text. A moment already there is kept, even when its log is
+/// gone; only a missing label is filled in, or a log's working label a hook signal corrects. `days` skips logs last
+/// written before then.
+pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, watch: &[PathBuf], out: &Path) -> std::io::Result<Value> {
+    let (mut signals, signals_read) = read_signals(watch)?;
     std::fs::create_dir_all(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
     // the owner's code is in it: readable by the owner alone
     let mut file = std::fs::OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(out)?;
@@ -214,7 +315,7 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::i
     while reader.read_line(&mut line)? > 0 {
         cut = !line.ends_with('\n');
         if let Ok(m) = serde_json::from_str::<Held>(&line) {
-            held.insert(m.id, (m.kind, m.label, m.staged));
+            held.insert(m.id.clone(), m);
         }
         line.clear();
     }
@@ -222,7 +323,7 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::i
         file.write_all(b"\n")?; // a run that was stopped left half a line
     }
     let cutoff = days.map(|d| adapters::seconds(status::now_utc()) - d * 86400.0);
-    let (mut read, mut added, mut filled) = (0, 0, BTreeMap::new());
+    let (mut read, mut added, mut filled, mut no_pending) = (0, 0, BTreeMap::new(), 0);
     let mut writer = std::io::BufWriter::new(&file);
     for (root, source) in logs {
         for path in adapters::glob_deep(root) {
@@ -230,16 +331,17 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::i
                 continue;
             }
             read += 1;
-            for m in moments(&path, source) {
-                let now = (m.kind.clone(), m.label.clone(), m.staged);
+            let (found, skipped) = read_log(&path, source, &mut signals);
+            no_pending += skipped;
+            for m in found {
                 match held.get_mut(&m.id) {
                     None => {
                         writeln!(writer, "{}", serde_json::to_string(&m)?)?;
                         added += 1;
-                        held.insert(m.id, now);
+                        held.insert(m.id.clone(), Held::of(&m));
                     }
-                    Some(was) if was.1.is_none() && m.label.is_some() => {
-                        *was = now;
+                    Some(was) if was.gives_way_to(&m) => {
+                        *was = Held::of(&m);
                         filled.insert(m.id.clone(), m);
                     }
                     Some(_) => {}
@@ -247,19 +349,24 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, out: &Path) -> std::i
             }
         }
     }
+    let no_log = signals.values().flatten().filter(|s| hook_label(&s.event).is_some()).count();
     writer.flush()?;
     drop(writer);
     if !filled.is_empty() {
         relabel(out, &filled)?;
     }
-    let mut counts: BTreeMap<String, [u64; 2]> = BTreeMap::new();
-    for (kind, label, staged) in held.values() {
-        let state = label.as_deref().unwrap_or("unlabelled");
-        counts.entry(format!("{state}|{kind}")).or_default()[usize::from(*staged)] += 1;
-    }
-    let counts: Map<String, Value> =
-        counts.into_iter().map(|(cell, [real, staged])| (cell, json!({"real": real, "staged": staged}))).collect();
-    Ok(json!({"logs": read, "added": added, "labelled_now": filled.len(), "total": held.len(), "moments": counts,
+    // (state|kind) -> [real, staged]
+    let count = |which: &dyn Fn(&Held) -> bool| {
+        let mut counts: BTreeMap<String, [u64; 2]> = BTreeMap::new();
+        for h in held.values().filter(|h| which(h)) {
+            let state = h.label.as_deref().unwrap_or("unlabelled");
+            counts.entry(format!("{state}|{}", h.kind)).or_default()[usize::from(h.staged)] += 1;
+        }
+        counts.into_iter().map(|(cell, [real, staged])| (cell, json!({"real": real, "staged": staged}))).collect()
+    };
+    let (moments, hook): (Map<String, Value>, Map<String, Value>) = (count(&|_| true), count(&|h| h.source == "hook"));
+    Ok(json!({"logs": read, "added": added, "labelled_now": filled.len(), "total": held.len(), "moments": moments,
+              "hook": hook, "signals": {"read": signals_read, "no_pending_call": no_pending, "no_log": no_log},
               "file": out}))
 }
 
@@ -529,7 +636,7 @@ mod tests {
             [user(0, json!("a")), done(1, "one")].iter().map(|v| v.as_object().unwrap().clone()).collect();
         let now = |s: i64| Timestamp::from_second(1_795_600_800 + s).unwrap();
         let count =
-            |s| from_rows(&rows, "s", "claude-code", false, now(s)).iter().filter(|m| m.label.is_some()).count();
+            |s| from_rows(&rows, "s", "claude-code", false, now(s), &[]).0.iter().filter(|m| m.label.is_some()).count();
         assert_eq!((count(5), count(11)), (0, 1)); // a log being written now may still get its prompt
     }
 
@@ -670,7 +777,7 @@ mod tests {
         );
         let logs = [(claude.clone(), "claude-code"), (codex_dir, "codex")];
         let out = dir.path().join("data/ladder/moments.jsonl");
-        let report = export(&logs, None, &out).unwrap();
+        let report = export(&logs, None, &[], &out).unwrap();
         let first = exported(&out);
         assert_eq!(report["logs"], 3);
         assert_eq!(report["added"], first.len());
@@ -682,7 +789,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
 
         let text = std::fs::read_to_string(&out).unwrap();
-        assert_eq!(export(&logs, None, &out).unwrap()["added"], 0);
+        assert_eq!(export(&logs, None, &[], &out).unwrap()["added"], 0);
         assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
 
         // the turn ends: the moment sampled without a label gets one, in place
@@ -691,13 +798,144 @@ mod tests {
         rows.push(end);
         write(&main, &rows);
         std::fs::remove_file(claude.join("p/s1/subagents/agent-a.jsonl")).unwrap();
-        let report = export(&logs, None, &out).unwrap();
+        let report = export(&logs, None, &[], &out).unwrap();
         let after = exported(&out);
         assert_eq!((report["added"].as_u64(), report["labelled_now"].as_u64()), (Some(0), Some(1)));
         assert_eq!(after.len(), first.len()); // a deleted log's moments are kept
         let half = after.iter().find(|m| m.text.ends_with("agent: half way")).unwrap();
         assert_eq!(half.label.as_deref(), Some("idle"));
         assert_eq!(report["moments"]["idle|claude"], json!({"real": 2, "staged": 0}));
+    }
+
+    fn signal(session: &str, s: i64, event: Hook) -> Signal {
+        Signal {
+            seq: 0,
+            at_ms: (1_795_600_800 + s) as u64 * 1000,
+            terminal: "t1".into(),
+            session: session.into(),
+            event,
+        }
+    }
+    fn permission(session: &str, s: i64) -> Signal {
+        signal(session, s, Hook::Permission { tool: "Bash".into() })
+    }
+    fn stop_failed(session: &str, s: i64, error: &str) -> Signal {
+        signal(session, s, Hook::StopFailed { error: error.into(), details: None, last_message: None })
+    }
+    /// A watch file of `record.py watch` rows, two signals a row.
+    fn watch(path: &Path, signals: &[Signal]) {
+        let rows: Vec<Value> = signals.chunks(2).map(|c| json!({"t": 0, "terminals": [], "signals": c})).collect();
+        write(path, &rows);
+    }
+    /// (seconds after the start, label, the text's last line) of the hook-labelled moments.
+    fn hooked(found: &[Moment]) -> Vec<(i64, &str, &str)> {
+        labelled(found)
+            .into_iter()
+            .zip(found.iter().filter(|m| m.label.is_some()))
+            .filter(|(_, m)| m.source == "hook")
+            .map(|(l, _)| l)
+            .collect()
+    }
+    fn waiting() -> Vec<Value> {
+        vec![user(0, json!("go")), bash(10, "a"), result(40, "a", false, "ok"), done(41, "ok")]
+    }
+
+    #[test]
+    fn a_permission_signal_labels_the_window_that_ends_on_the_pending_call() {
+        let rows: Vec<Map<String, Value>> = waiting().iter().map(|v| v.as_object().unwrap().clone()).collect();
+        let now = Timestamp::from_second(1_795_700_000).unwrap();
+        let (found, skipped) = from_rows(&rows, "s1", "claude-code", false, now, &[permission("s1", 12)]);
+        let asking: Vec<&Moment> = found.iter().filter(|m| m.label.as_deref() == Some("asking")).collect();
+        assert_eq!(asking.len(), 1);
+        let m = asking[0];
+        assert_eq!((m.source.as_str(), m.t as i64 - 1_795_600_800), ("hook", 12));
+        assert_eq!(m.text.lines().last(), Some("pending call Bash: make a"));
+        assert_eq!(m.text, window::window(&rows, 1)); // before the result: the answer is not in it
+        assert_eq!(m.candidates, vec!["asking".to_string()]);
+        // the log's working label for the same text gives way to the hook's fact
+        assert!(found.iter().all(|m| m.label.as_deref() != Some("working")));
+        assert_eq!(skipped, 0);
+
+        // after the call's result the window no longer waits: skipped
+        let (found, skipped) = from_rows(&rows, "s1", "claude-code", false, now, &[permission("s1", 45)]);
+        assert!(found.iter().all(|m| m.source == "log"));
+        assert_eq!(skipped, 1);
+        // before any row: no window
+        assert_eq!(from_rows(&rows, "s1", "claude-code", false, now, &[permission("s1", -5)]).1, 1);
+    }
+
+    #[test]
+    fn a_stop_failed_signal_is_at_a_limit_or_failed_by_its_type() {
+        let rows: Vec<Map<String, Value>> =
+            [user(0, json!("go")), say(5, "trying")].iter().map(|v| v.as_object().unwrap().clone()).collect();
+        let now = Timestamp::from_second(1_795_700_000).unwrap();
+        for (error, state) in [
+            ("rate_limit", "at a limit"),
+            ("billing_error", "at a limit"),
+            ("authentication_failed", "at a limit"),
+            ("server_error", "failed"),
+            ("unknown", "failed"),
+        ] {
+            let (found, _) = from_rows(&rows, "s1", "claude-code", false, now, &[stop_failed("s1", 6, error)]);
+            assert_eq!(hooked(&found), vec![(6, state, "agent: trying")], "{error}");
+        }
+        // other events give no label here, and are not counted as skipped
+        let other = [signal("s1", 6, Hook::Stop { last_message: None }), signal("s1", 6, Hook::Prompt {})];
+        let (found, skipped) = from_rows(&rows, "s1", "claude-code", false, now, &other);
+        assert!(hooked(&found).is_empty() && skipped == 0);
+    }
+
+    #[test]
+    fn export_matches_signals_to_logs_by_session_and_counts_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (claude, codex_dir) = (dir.path().join("claude"), dir.path().join("codex"));
+        write(&claude.join("p/c-1.jsonl"), &waiting());
+        let mut rows = vec![meta(json!("cli"), "codex_cli", "/w")];
+        rows[0]["payload"]["id"] = json!("x-9");
+        rows.extend([codex_says(0, "user", "go"), exec(10, "b"), output(40, "b", "ok")]);
+        write(&codex_dir.join("2026/11/25/rollout-2026-x-9.jsonl"), &rows);
+        let w = dir.path().join("watch.jsonl");
+        watch(
+            &w,
+            &[
+                permission("c-1", 12),
+                permission("x-9", 11),
+                permission("c-1", 45),
+                permission("gone", 12),
+                stop_failed("gone", 13, "rate_limit"),
+                signal("gone", 14, Hook::Prompt {}),
+            ],
+        );
+        let out = dir.path().join("moments.jsonl");
+        let logs = [(claude, "claude-code"), (codex_dir, "codex")];
+        let report = export(&logs, None, &[w.clone()], &out).unwrap();
+        assert_eq!(report["hook"]["asking|claude"], json!({"real": 1, "staged": 0}));
+        assert_eq!(report["hook"]["asking|codex"], json!({"real": 1, "staged": 0}));
+        assert_eq!(report["signals"], json!({"read": 6, "no_pending_call": 1, "no_log": 2}));
+        let codex_asking = exported(&out).into_iter().find(|m| m.kind == "codex" && m.source == "hook").unwrap();
+        assert_eq!(codex_asking.text.lines().last(), Some("pending call exec_command: make b"));
+        assert!(!report.to_string().contains("make"), "counts only");
+
+        // a second run adds nothing
+        assert_eq!(export(&logs, None, &[w], &out).unwrap()["added"], 0);
+    }
+
+    #[test]
+    fn a_signal_corrects_a_working_label_written_before_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        write(&claude.join("p/c-1.jsonl"), &waiting());
+        let out = dir.path().join("moments.jsonl");
+        let logs = [(claude, "claude-code")];
+        export(&logs, None, &[], &out).unwrap();
+        assert!(exported(&out).iter().any(|m| m.label.as_deref() == Some("working")));
+        let w = dir.path().join("watch.jsonl");
+        watch(&w, &[permission("c-1", 12)]);
+        let report = export(&logs, None, &[w], &out).unwrap();
+        assert_eq!((report["added"].as_u64(), report["labelled_now"].as_u64()), (Some(0), Some(1)));
+        let after = exported(&out);
+        assert!(after.iter().all(|m| m.label.as_deref() != Some("working")));
+        assert_eq!(after.iter().filter(|m| m.source == "hook").count(), 1);
     }
 
     #[test]
@@ -710,7 +948,7 @@ mod tests {
         write(&claude.join("p/new.jsonl"), &[user(0, json!("new")), done(1, "new done")]);
         let out = dir.path().join("moments.jsonl");
         std::fs::write(&out, "half a li").unwrap();
-        let report = export(&[(claude, "claude-code")], Some(5.0), &out).unwrap();
+        let report = export(&[(claude, "claude-code")], Some(5.0), &[], &out).unwrap();
         assert_eq!(report["logs"], 1);
         let text = std::fs::read_to_string(&out).unwrap();
         assert!(text.starts_with("half a li\n"));
