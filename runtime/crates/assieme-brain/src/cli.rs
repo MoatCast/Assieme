@@ -270,7 +270,7 @@ struct StartTeam {
 }
 
 /// The brain's methods and its 15-second loop, as `serve` ran them. `asm brain` takes these at the cutover.
-pub fn brain() -> (Arc<Methods>, Loop) {
+pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let home = PathBuf::from(crate::rules::home());
     let (claude, codex) = (home.join(".claude/projects"), home.join(".codex/sessions"));
     let (rt, teams) = (Runtime::new("assieme", None), newteam::teams_dir());
@@ -469,8 +469,11 @@ pub fn brain() -> (Arc<Methods>, Loop) {
             let _ = machine::tick(status::now_utc(), None);
         }),
     );
-    let shadow = shadow::Runner::new(Thresholds::default()); // the intelligence ladder, which acts on no agent
-    steps.step(
+    // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
+    // notifications or the steps below.
+    let shadow = shadow::Runner::new(Thresholds::default());
+    let mut ladder = Loop::default();
+    ladder.step(
         "shadow",
         Box::new(move || {
             let now = status::now_utc();
@@ -499,7 +502,7 @@ pub fn brain() -> (Arc<Methods>, Loop) {
             }
         }),
     );
-    (methods, steps)
+    (methods, steps, ladder)
 }
 
 /// Keep Mac awake (Settings › General): `caffeinate -i` while a team runs. `-w` ties it to the brain, so it never

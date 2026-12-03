@@ -33,13 +33,16 @@ pub fn verdict(events: &[Event]) -> Option<Verdict> {
 }
 
 /// The working tree's content hash, from a copy of the real index, `git add -A` into it and `git write-tree`. The real
-/// index is not touched.
+/// index is not touched, and the objects this writes go to a temporary folder that reads the repository's own, so none
+/// land in the agent's `.git`.
 pub fn tree_hash(cwd: &str) -> Option<String> {
     let line = |args: &[&str], env: &[(&str, &OsStr)]| {
         let out = git_env(cwd, args, env).ok().filter(|o| o.status.success())?;
         Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
     let index = Path::new(cwd).join(line(&["rev-parse", "--git-path", "index"], &[])?);
+    let objects = Path::new(cwd).join(line(&["rev-parse", "--git-path", "objects"], &[])?);
+    let written_objects = tempfile::tempdir().ok()?;
     let copy = tempfile::NamedTempFile::new().ok()?;
     if index.exists() {
         std::fs::copy(&index, copy.path()).ok()?;
@@ -47,7 +50,11 @@ pub fn tree_hash(cwd: &str) -> Option<String> {
         let written = std::fs::metadata(&index).and_then(|m| m.modified()).ok()?;
         std::fs::File::options().write(true).open(copy.path()).ok()?.set_modified(written).ok()?;
     }
-    let env = [("GIT_INDEX_FILE", copy.path().as_os_str())];
+    let env = [
+        ("GIT_INDEX_FILE", copy.path().as_os_str()),
+        ("GIT_OBJECT_DIRECTORY", written_objects.path().as_os_str()),
+        ("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects.as_os_str()),
+    ];
     line(&["add", "-A"], &env)?;
     line(&["write-tree"], &env)
 }
@@ -131,6 +138,31 @@ mod tests {
         assert_ne!(h1, h2);
         assert_ne!(h2, h3);
         assert_eq!(index, std::fs::read(tmp.path().join(".git/index")).unwrap());
+    }
+
+    #[test]
+    fn tree_hash_writes_no_object_into_the_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap();
+        git(dir, &["init", "-q"]);
+        git(dir, &["config", "user.name", "Test"]);
+        git(dir, &["config", "user.email", "test@example.test"]);
+        std::fs::write(tmp.path().join("a.txt"), "one").unwrap();
+        git(dir, &["add", "a.txt"]);
+        git(dir, &["commit", "-qm", "a"]);
+        let objects = || {
+            let out = git_env(dir, &["count-objects", "-v"], &[]).unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().to_string()
+        };
+        let before = objects();
+        std::fs::write(tmp.path().join("a.txt"), "changed").unwrap();
+        std::fs::write(tmp.path().join("untracked.txt"), "new").unwrap();
+        let hash = tree_hash(dir).unwrap();
+        assert_eq!(before, objects());
+        // the same tree a real `git add -A` gives
+        git(dir, &["add", "-A"]);
+        let out = git_env(dir, &["write-tree"], &[]).unwrap();
+        assert_eq!(hash, String::from_utf8_lossy(&out.stdout).trim());
     }
 
     #[test]

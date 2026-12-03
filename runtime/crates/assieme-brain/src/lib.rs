@@ -137,8 +137,9 @@ pub fn run(args: Vec<OsString>) -> i32 {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         std::process::exit(0);
     });
-    let (methods, steps) = cli::brain();
+    let (methods, steps, ladder) = cli::brain();
     steps.start(Duration::from_secs(15));
+    ladder.start(Duration::from_secs(15));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     runtime.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener).expect("socket");
