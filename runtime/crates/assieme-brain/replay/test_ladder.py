@@ -194,6 +194,17 @@ def test_owner_answer_wins_and_unsure_rows_go_by_split(tmp_path):
     assert test == {'wrong': ('failed', ['failed'], 'owner'), 'kept': ('working', ['working'], 'claude')}
 
 
+def test_each_agent_kind_splits_on_its_own(tmp_path):
+    # five old Claude Code sessions, then five newer Codex ones: Codex still gets training sessions
+    rows = [{**claude_row(f'{kind} {i}', start + i, 'working'), 'kind': kind, 'session': f'{kind}@{start + i}'}
+            for kind, start in (('claude', 0), ('codex', 100)) for i in range(5)]
+    ladder.testset(write(tmp_path / 'w.jsonl', []), write(tmp_path / 'c.jsonl', rows), str(tmp_path / 'none'),
+                   str(tmp_path / 'set'))
+    got = read_set(tmp_path / 'set')
+    for kind in ('claude', 'codex'):
+        assert [r['text'] for r in got['train'] if r['kind'] == kind] == [f'{kind} {i}' for i in range(3)]
+
+
 def test_train_keeps_unsure_rows_and_calibrate_drops_them(tmp_path):
     claude = write(tmp_path / 'c.jsonl', [claude_row(f'unclear {i}', i, None) for i in range(5)])  # 3 / 1 / 1
     ladder.testset(write(tmp_path / 'w.jsonl', []), claude, str(tmp_path / 'none'), str(tmp_path / 'set'))

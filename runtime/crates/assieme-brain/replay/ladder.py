@@ -293,9 +293,13 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None):
     for r in sorted(events(jsonl(watch)) + logged + labelled, key=lambda r: (rank[r['source']], r['t'])):
         best.setdefault(r['id'], {**{k: r[k] for k in keys}, 'subagent': r.get('subagent', False),
                                   'staged': r.get('staged', False)})
-    # staged moments train only, and are left out of the split so they never move a real session's pool
-    split = split_sessions({r['session']: float(r['session'].rsplit('@', 1)[1])
-                            for r in best.values() if not r['staged']})
+    # staged moments train only, and are left out of the split so they never move a real session's pool. Each agent
+    # kind splits on its own, so a kind whose sessions are all recent still gets training examples.
+    starts = collections.defaultdict(dict)
+    for r in best.values():
+        if not r['staged']:
+            starts[r['kind']][r['session']] = float(r['session'].rsplit('@', 1)[1])
+    split = {s: pool for kind in starts.values() for s, pool in split_sessions(kind).items()}
     files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
         name = 'train' if r['staged'] else split[r['session']]
