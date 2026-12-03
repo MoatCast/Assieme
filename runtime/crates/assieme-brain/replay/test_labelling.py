@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 import ladder
 import labelling
 from test_ladder import row, term
@@ -69,3 +71,91 @@ def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, mon
     assert labelling.ask_claude('codex', 's') is None
     monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
     assert labelling.ask_claude('codex', 's') is None
+
+
+def labels(n_per_cell, kinds=('claude', 'codex'), unsure=0):
+    """Confident rows for each state and kind, plus unsure rows; ids are unique."""
+    def one(i, kind, label, candidates):
+        return {'id': i, 'kind': kind, 'session': 'a@0', 't': 0, 'screen': f'screen {i}', 'label': label,
+                'candidates': candidates, 'source': 'claude', 'version': None, 'unsure': label is None}
+    rows = [one(f'{k}-{st}-{n}', k, st, [st]) for k in kinds for st in ladder.STATES for n in range(n_per_cell)]
+    return rows + [one(f'unsure-{n}', kinds[0], None, ['asking', 'idle']) for n in range(unsure)]
+
+
+def test_sample_is_stratified_and_deterministic():
+    ls = labels(30, unsure=20)
+    s = labelling.check_sample(ls)
+    by_id = {r['id']: r for r in ls}
+    assert all(sum(1 for i in s if by_id[i]['label'] == st and by_id[i]['kind'] == k) >= 10
+               for st in ladder.STATES for k in ('claude', 'codex'))
+    assert sum(by_id[i]['unsure'] for i in s) == 10
+    assert len(s) == 2 * 6 * 10 + 10 + 36 and s == labelling.check_sample(ls)  # 10% of 360 confident
+
+
+def test_pass_bar_is_on_the_upper_bound():
+    assert labelling.error_bound(0, 60) < 0.15   # about 0.060
+    assert labelling.error_bound(3, 20) > 0.15   # observed 15%, bound about 0.38
+    assert labelling.error_bound(0, 0) is None
+
+
+def test_kind_without_checks_does_not_pass():
+    ls = labels(1)
+    answers = [{'id': r['id'], 'kind': 'claude', 'owner': r['label'], 'hand': False} for r in ls if r['kind'] == 'claude']
+    r = labelling.report(ls, answers)
+    assert r['codex']['checked'] == 0 and not r['codex']['passed'] and not r['passed']
+    assert 'codex: not checked: does not pass' in labelling.format_report(r)
+
+
+def test_nothing_confident_never_passes():
+    r = labelling.report(labels(0, unsure=3), [])
+    assert not r['passed'] and not r['claude']['passed']
+    assert 'claude: not checked: does not pass' in labelling.format_report(r)
+    assert not labelling.report([], [])['passed']
+
+
+def test_short_kinds_are_left_out_of_the_pass():
+    ls = labels(30) + labels(2, kinds=('gemini',))
+    answers = [{'id': r['id'], 'kind': r['kind'], 'owner': r['label'], 'hand': False} for r in ls]
+    answers[-1]['owner'] = next(x for x in ladder.STATES if x != ls[-1]['label'])  # one gemini error
+    r = labelling.report(ls, answers)
+    assert r['short'] == ['gemini'] and not r['gemini']['passed'] and r['passed']
+    assert 'left out of the pass' in labelling.format_report(r)
+
+
+def test_check_resumes_and_stays_blind(tmp_path):
+    ls = labels(1, kinds=('claude',))
+    src = tmp_path / 'c.jsonl'
+    src.write_text(''.join(json.dumps(r) + '\n' for r in ls))
+    out, shown = tmp_path / 'k.jsonl', []
+    keys = iter(['x', 'w', 'q'])  # an unknown key is asked again
+    labelling.check(str(src), str(out), ask=lambda p: next(keys), show=shown.append)
+    assert len(ladder.jsonl(str(out))) == 1
+    keys = iter(['i'] * 20)
+    labelling.check(str(src), str(out), ask=lambda p: next(keys), show=shown.append)
+    ids = [a['id'] for a in ladder.jsonl(str(out))]
+    assert len(ids) == len(set(ids)) == len(labelling.check_sample(ls))
+    assert not any('candidates' in str(s) or "'label'" in str(s) for s in shown[:-1])
+
+
+def test_hand_labelling_asks_only_the_unsure_screens(tmp_path):
+    src = tmp_path / 'c.jsonl'
+    src.write_text(''.join(json.dumps(r) + '\n' for r in labels(1, kinds=('claude',), unsure=12)))
+    out, shown = tmp_path / 'k.jsonl', []
+    labelling.check(str(src), str(out), only_unsure=True, ask=lambda p: 'a', show=shown.append)
+    answers = ladder.jsonl(str(out))
+    assert [a['id'] for a in answers] == sorted(f'unsure-{n}' for n in range(12))
+    assert all(a['hand'] and a['owner'] == 'asking' for a in answers)
+    assert "among Claude's choices on 12 of 12" in shown[-1]
+
+
+def test_corrected_accuracy():
+    assert labelling.corrected_accuracy(90, 100, 0, 100)[0] == pytest.approx(0.9)
+    assert labelling.corrected_accuracy(90, 100, 10, 100)[0] == pytest.approx(1.0)   # agreement 1 - e means perfect
+    p, lo, hi = labelling.corrected_accuracy(80, 100, 5, 100)
+    assert 0 <= lo <= p <= hi <= 1
+    assert labelling.corrected_accuracy(3, 4, 3, 4)[1:] == (0.0, 1.0)   # so few checks that Claude may be chance
+
+
+def test_corrected_accuracy_refuses_when_claude_is_no_better_than_chance():
+    with pytest.raises(ValueError, match='chance'):
+        labelling.corrected_accuracy(3, 6, 5, 6)   # 5 wrong in 6, with 6 states

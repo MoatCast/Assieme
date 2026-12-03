@@ -18,6 +18,7 @@ FRESH_WINDOW = 10   # seconds after a hook's event in which its screen counts as
 SAMPLE_EVERY = 5    # record.py's interval, seconds
 SESSION_GAP = 300   # seconds an address may be missing before its next sample starts a new session
 SIGNAL_MATCH_MS = 2000
+MIN_TRAIN, MIN_CALIB, MIN_TEST = 100, 100, 30  # per cell (state x agent kind)
 KEYS = {**dict(zip('waleis', STATES)), 'u': 'unsure'}
 STATE_OF = {'working': 'working', 'blocked': 'asking', 'idle': 'idle'}  # today's hook words
 # The hook event behind each word, as launch.rs installs them. Other kinds' events are prefixed, so no DELAY matches.
@@ -209,4 +210,5 @@ def coverage(path):
 
 if __name__ == '__main__':
     import labelling  # it imports this module
-    {'coverage': coverage, 'claude-label': labelling.claude_label}[sys.argv[1]](*sys.argv[2:])
+    {'coverage': coverage, 'claude-label': labelling.claude_label, 'check': labelling.check,
+     'hand-label': lambda labels, out: labelling.check(labels, out, only_unsure=True)}[sys.argv[1]](*sys.argv[2:])
