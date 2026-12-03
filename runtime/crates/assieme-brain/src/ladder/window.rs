@@ -389,6 +389,11 @@ pub fn scrub_secrets(text: &str) -> String {
                 format!(r#"(?i)(\\?["']{NAME}\\?["']\s*:\s*)(?:\\"(?:[^\\]|\\[^"])*\\"|{QUOTED}|\[[^\]]*\])"#),
                 r#"${1}"<secret>""#,
             ),
+            // `name: 'value'` as in an object or YAML: a quoted text with no space
+            (
+                format!(r#"(?i)({NAME}:[ \t]*)(?:\\"[^"\s\\]{{6,}}\\"|"[^"\s\\]{{6,}}"|'[^'\s\\]{{6,}}')"#),
+                r#"${1}"<secret>""#,
+            ),
             // `name: value` as in YAML or a header, only where the value ends the line or the quote: `key: String,` is code
             (format!(r#"(?im)({NAME}:[ \t]+)[^\s"',;(){{}}<>\[\]]{{6,}}([ \t\r]*(?:$|["']))"#), "${1}<secret>${2}"),
             // `NAME=value`, or `NAME = "value"`: unquoted after spaces is code, not a value
@@ -653,6 +658,8 @@ mod tests {
             ("abcdef", r#"{"tokens": ["abcdef", "abcdef"]}"#.to_string()),
             ("abcdef", "db:\n  password: abcdef99\n  port: 5".to_string()),
             ("abcdef", r#"curl -H "X-Api-Key: abcdef99" host"#.to_string()),
+            ("abcdef", "const c = { authToken: 'abcdefabcdef' };".to_string()),
+            ("abcdef", r#"password: "abcdef99" # db"#.to_string()),
             ("abcdef", "postgres://admin:abcdef@db.local/app".to_string()),
             ("abcdef", concat!("sk_", "live_abcdefabcdef").to_string()),
             ("abcdef", concat!("AI", "zaabcdefabcdefabcdefabcdef").to_string()),
