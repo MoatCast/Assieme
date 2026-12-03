@@ -268,6 +268,8 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR):
     files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
         name = split[r['session']]
+        if name == 'calibrate' and r['source'] == 'claude':  # calibration rests on hook and owner labels only
+            continue
         if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
             if name == 'calibrate':
                 continue
