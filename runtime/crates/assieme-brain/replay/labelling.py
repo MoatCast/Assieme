@@ -11,7 +11,8 @@ import subprocess
 import sys
 import tempfile
 
-from sklearn.cluster import KMeans
+from sklearn.cluster import MiniBatchKMeans
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import pairwise_distances_argmin_min
 from statsmodels.stats.proportion import proportion_confint
@@ -104,8 +105,12 @@ def pick_varied(texts, n, seed=0):
     if len(texts) <= n:
         return list(range(len(texts)))
     # character n-grams fit terminal text (paths, box drawing, prompts) without an embedding model
-    X = TfidfVectorizer(analyzer='char_wb', ngram_range=(3, 5), sublinear_tf=True, max_features=20000).fit_transform(texts)
-    km = KMeans(n_clusters=n, random_state=seed, n_init=10).fit(X)
+    # The newest 2 KB of each text, where its state shows, cut to 100 dimensions before clustering: full k-means over
+    # ~17,500 windows of 8 KB ran past 13 minutes.
+    X = TfidfVectorizer(analyzer='char_wb', ngram_range=(3, 5), sublinear_tf=True, max_features=20000).fit_transform(
+        [t[-2000:] for t in texts])
+    X = TruncatedSVD(n_components=min(100, X.shape[1] - 1), random_state=seed).fit_transform(X)
+    km = MiniBatchKMeans(n_clusters=n, random_state=seed, n_init=3, batch_size=4096).fit(X)
     nearest, _ = pairwise_distances_argmin_min(km.cluster_centers_, X)
     return sorted({int(i) for i in nearest})
 
