@@ -87,9 +87,18 @@ pub fn missing_clis(roles: &[Role]) -> Vec<String> {
     set.into_iter().map(String::from).collect()
 }
 
-/// Agent event -> status. Not Claude Code's Notification: it also fires after a minute of plain idling.
-const HOOKS: [(&str, &str); 4] =
-    [("SessionStart", "idle"), ("UserPromptSubmit", "working"), ("Stop", "idle"), ("PermissionRequest", "blocked")];
+/// Claude Code event -> what `asm hook` is told: a state it reports, or "event" (sent to the brain only). Notification
+/// never sets a state: it also fires after a minute of plain idling.
+const HOOKS: [(&str, &str); 8] = [
+    ("SessionStart", "idle"),
+    ("UserPromptSubmit", "working"),
+    ("Stop", "idle"),
+    ("PermissionRequest", "blocked"),
+    ("PostToolUseFailure", "event"),
+    ("Notification", "event"),
+    ("StopFailure", "event"),
+    ("PreCompact", "event"),
+];
 
 /// The program that runs hooks and the team tools: this one, unless a container's own is named.
 fn asm_exe(exe: Option<&str>) -> String {
@@ -103,7 +112,8 @@ pub fn hook_command(state: &str, exe: Option<&str>) -> String {
 }
 
 /// What marks an entry in an agent's settings as Assieme's own.
-static OURS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"hook (idle|working|blocked)\b").expect("a fixed pattern"));
+static OURS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"hook (idle|working|blocked|event)\b").expect("a fixed pattern"));
 
 fn is_ours(entry: &Value) -> bool {
     OURS.is_match(&entry.to_string())
@@ -207,11 +217,17 @@ fn resume(role: &Role) -> Option<String> {
     }
 }
 
-const CODEX_EVENTS: [(&str, &str); 4] = [
-    ("SessionStart", "session_start"),
-    ("UserPromptSubmit", "user_prompt_submit"),
-    ("Stop", "stop"),
-    ("PermissionRequest", "permission_request"),
+/// Codex event, what `asm hook` is told, and Codex's trust-key label for it.
+const CODEX_EVENTS: [(&str, &str, &str); 9] = [
+    ("SessionStart", "idle", "session_start"),
+    ("UserPromptSubmit", "working", "user_prompt_submit"),
+    ("Stop", "idle", "stop"),
+    ("PermissionRequest", "blocked", "permission_request"),
+    ("PreToolUse", "event", "pre_tool_use"),
+    ("PostToolUse", "event", "post_tool_use"),
+    ("PreCompact", "event", "pre_compact"),
+    ("PostCompact", "event", "post_compact"),
+    ("PostModelRequest", "event", "post_model_request"),
 ];
 
 /// Codex's trust fingerprint for one command hook: sha256 of its normalized identity as sorted, compact JSON.
@@ -244,14 +260,14 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     c("approval_policy=\"on-request\"".into());
     c("approvals_reviewer=\"user\"".into());
     let mut trust = vec![];
-    for ((e, s), (_, label)) in HOOKS.iter().zip(CODEX_EVENTS) {
+    for (e, s, label) in CODEX_EVENTS {
         // A JSON string is a valid TOML basic string.
         c(format!("hooks.{e}=[{{hooks=[{{type=\"command\",command={}}}]}}]", json!(hook_command(s, exe))));
         let key = json!(format!("/<session-flags>/config.toml:{label}:0:0"));
         let hash = json!(codex_hook_hash(label, &hook_command(s, exe)));
         trust.push(format!("{key}={{trusted_hash={hash}}}"));
     }
-    // Trust these four hooks for this run only, so a first Codex team doesn't stop at "Hooks need review". Any
+    // Trust these hooks for this run only, so a first Codex team doesn't stop at "Hooks need review". Any
     // other hook (the person's, a project's, a plugin's) still goes through Codex's own review.
     c(format!("hooks.state={{{}}}", trust.join(",")));
     // Codex hands MCP servers a short list of variables: these say which agent this is.
@@ -834,6 +850,42 @@ mod tests {
         assert_eq!(codex_hook_hash("session_start", "true"), want);
         let a = codex(&Role::default(), None, None).join(" ");
         assert!(a.contains("\"/<session-flags>/config.toml:session_start:0:0\"={trusted_hash="), "{a}");
+    }
+
+    #[test]
+    fn claude_gets_every_ladder_hook() {
+        let a = claude(&Role::new("b", "claude"), None, Some("asm"));
+        let at = a.iter().position(|x| x == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&a[at + 1]).unwrap();
+        let events: Vec<&str> = settings["hooks"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(events, HOOKS.map(|(e, _)| e));
+        assert_eq!(events.len(), 8);
+        assert_eq!(settings["hooks"]["StopFailure"][0]["hooks"][0]["command"], "asm hook event");
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "asm hook idle");
+    }
+
+    #[test]
+    fn codex_gets_and_trusts_every_ladder_hook() {
+        let a = codex(&Role::new("b", "codex"), Some("asm"), None);
+        assert!(
+            a.contains(&r#"hooks.PostModelRequest=[{hooks=[{type="command",command="asm hook event"}]}]"#.into()),
+            "{a:?}"
+        );
+        let state = a.iter().find(|x| x.starts_with("hooks.state=")).unwrap();
+        assert_eq!(state.matches("trusted_hash=").count(), 9, "{state}");
+        for (label, command) in [("post_model_request", "asm hook event"), ("session_start", "asm hook idle")] {
+            let entry = format!(
+                r#""/<session-flags>/config.toml:{label}:0:0"={{trusted_hash="{}"}}"#,
+                codex_hook_hash(label, command)
+            );
+            assert!(state.contains(&entry), "{entry} in {state}");
+        }
+    }
+
+    #[test]
+    fn an_event_hook_is_ours() {
+        assert!(is_ours(&json!({"command": "/A/asm hook event"})));
+        assert!(!is_ours(&json!({"command": "/A/asm hook eventually"})));
     }
 
     fn repo() -> (tempfile::TempDir, String) {
