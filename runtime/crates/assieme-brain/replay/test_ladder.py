@@ -51,6 +51,17 @@ def test_sessions_split_on_a_long_gap():
     assert ids[('a', 0)] == ids[('a', 5)] == 'a@0' and ids[('a', 1000)] == 'a@1000'
 
 
+def test_a_side_agent_in_the_same_terminal_does_not_split_the_session():
+    # s1 is the agent; m is Codex's memory agent, prompted at 20 s while s1 goes on; s2 is a real /new at 60 s
+    signals = [signal(0, 'prompt'), signal(20_000, 'prompt', session='m'), signal(25_000, 'tool_done', session='m'),
+               signal(30_000, 'tool_done'), signal(60_000, 'prompt', session='s2')]
+    arrived = lambda t: [s for s in signals if t <= s['at_ms'] / 1000 < t + 10]
+    rs = [{**row(t, term('a', 'codex', None, None, str(t))), 'signals': arrived(t)} for t in range(0, 80, 10)]
+    ids = ladder.session_ids(rs)
+    assert {ids[('a', t)] for t in range(0, 60, 10)} == {'a@0'}
+    assert ids[('a', 60)] == ids[('a', 70)] != 'a@0'
+
+
 def test_old_recording_still_builds():
     rs = [row(100, term('a', 'codex', 'idle', 100_000, 'done'))]  # no event, no versions, no brain_children
     [e] = ladder.events(rs)

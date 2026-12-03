@@ -114,9 +114,22 @@ def hook_label(status, kind):
     return state, DELAY[event]
 
 
+def takeovers(ss):
+    """[(at_ms, session)]: when each session became the terminal's own, from its signals in time order. A new session
+    takes over only with a prompt after which the old one is never heard from again: Codex's background memory agent
+    signals from the same terminal under its own id while the agent it serves goes on."""
+    last = {s['session']: s['at_ms'] for s in ss}
+    prompts = [s for s in ss if s['event']['type'] == 'prompt']
+    out = [(ss[0]['at_ms'], (prompts or ss)[0]['session'])]
+    for s in prompts:
+        if s['session'] != out[-1][1] and last[out[-1][1]] < s['at_ms']:
+            out.append((s['at_ms'], s['session']))
+    return out
+
+
 def session_ids(rs):
-    """(address, sample t) -> "address@start". The agent's own session id from the signals splits and joins sessions;
-    without one, a gap longer than SESSION_GAP starts a new one."""
+    """(address, sample t) -> "address@start". The agent's own session id from the signals (see `takeovers`) splits
+    and joins sessions; without one, a gap longer than SESSION_GAP starts a new one."""
     samples = collections.defaultdict(list)
     for r in rs:
         for t in r['terminals']:
@@ -133,10 +146,11 @@ def session_ids(rs):
         for run in runs:
             near = [s for s in signals.get(address, [])
                     if s.get('session') and (run[0] - SESSION_GAP) * 1000 <= s['at_ms'] <= run[-1] * 1000]
-            at = [s['at_ms'] for s in near]
+            owners = takeovers(near) if near else []
+            at = [a for a, _ in owners]
             for t in run:
-                if near:
-                    key = near[max(bisect.bisect_right(at, t * 1000) - 1, 0)]['session']
+                if owners:
+                    key = owners[max(bisect.bisect_right(at, t * 1000) - 1, 0)][1]
                     out[(address, t)] = named.setdefault(key, f'{address}@{int(t)}')
                 else:
                     out[(address, t)] = f'{address}@{int(run[0])}'
