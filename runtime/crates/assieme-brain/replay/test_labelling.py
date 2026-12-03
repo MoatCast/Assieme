@@ -46,7 +46,7 @@ def test_only_screens_no_confirmed_hook_labels_go_to_claude():
           row(102, term('c', 'gemini', 'idle', 102_000, 'untimed')),
           row(103, term('d', 'codex', None, None, '  \n ')),
           row(104, term('e', 'codex', None, None, 'untimed'))]  # the same text again
-    assert [r['screen'] for r in labelling.unlabelled_screens(rs)] == ['a word an agent printed', 'untimed']
+    assert [r['text'] for r in labelling.unlabelled_screens(rs)] == ['a word an agent printed', 'untimed']
 
 
 def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, monkeypatch):
@@ -61,6 +61,7 @@ def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, mon
     monkeypatch.setenv('CLAUDECODE', '1')
     assert labelling.ask_claude('codex', 'Proceed {y/n}?') == ['asking']
     sent = (tmp_path / 'stdin').read_text()
+    assert 'a terminal screen' in sent and '<screen>' in sent
     assert '(Codex)' in sent and 'Proceed {y/n}?' in sent and '{"states": ["idle"]}' in sent
     assert '--disallowedTools Edit Write NotebookEdit Bash Read' in (tmp_path / 'args').read_text()
     assert (tmp_path / 'cwd').read_text() == '' and (tmp_path / 'marker').read_text() == 'unset\n'
@@ -76,7 +77,7 @@ def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, mon
 def labels(n_per_cell, kinds=('claude', 'codex'), unsure=0):
     """Confident rows for each state and kind, plus unsure rows; ids are unique."""
     def one(i, kind, label, candidates):
-        return {'id': i, 'kind': kind, 'session': 'a@0', 't': 0, 'screen': f'screen {i}', 'label': label,
+        return {'id': i, 'kind': kind, 'session': 'a@0', 't': 0, 'text': f'screen {i}', 'label': label,
                 'candidates': candidates, 'source': 'claude', 'version': None, 'unsure': label is None}
     rows = [one(f'{k}-{st}-{n}', k, st, [st]) for k in kinds for st in ladder.STATES for n in range(n_per_cell)]
     return rows + [one(f'unsure-{n}', kinds[0], None, ['asking', 'idle']) for n in range(unsure)]
@@ -159,3 +160,42 @@ def test_corrected_accuracy():
 def test_corrected_accuracy_refuses_when_claude_is_no_better_than_chance():
     with pytest.raises(ValueError, match='chance'):
         labelling.corrected_accuracy(3, 6, 5, 6)   # 5 wrong in 6, with 6 states
+
+
+def exported(i, label, staged=False):
+    """A row as `assieme ladder-export` writes it."""
+    return {'id': i, 'kind': 'codex', 'session': 'r@0', 't': 0, 'text': f'pending call exec: make {i}', 'label': label,
+            'candidates': [label] if label else [], 'source': 'log', 'version': None, 'subagent': False,
+            'staged': staged}
+
+
+def test_claude_label_reads_a_window(tmp_path, monkeypatch):
+    stub = tmp_path / 'bin' / 'claude'
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/sh\n'
+                    f'cat >> {tmp_path}/stdin\n'
+                    '''echo '{"states": ["working"]}'\n''')
+    stub.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{stub.parent}{os.pathsep}{os.environ["PATH"]}')
+    watch, moments, out = tmp_path / 'w.jsonl', tmp_path / 'm.jsonl', tmp_path / 'c.jsonl'
+    watch.write_text('')
+    moments.write_text(''.join(json.dumps(r) + '\n' for r in (exported('open', None, True), exported('known', 'idle'))))
+    ladder.main(['claude-label', str(watch), str(out), '--moments', str(moments)])
+    sent = (tmp_path / 'stdin').read_text()
+    assert "a window of an AI coding agent's recent steps (Codex)" in sent and '<window>\npending call exec: make open' in sent
+    assert 'terminal screen' not in sent and 'make known' not in sent  # a logged label is not asked again
+    [r] = ladder.jsonl(str(out))
+    assert (r['id'], r['label'], r['source'], r['staged']) == ('open', 'working', 'claude', True)
+
+
+def test_check_with_moments_asks_only_about_them(tmp_path):
+    rows = labels(1, kinds=('codex',))
+    rows.append({**exported('open', None), 'label': 'working', 'candidates': ['working'], 'source': 'claude',
+                 'unsure': False})
+    src, moments, out = tmp_path / 'c.jsonl', tmp_path / 'm.jsonl', tmp_path / 'k.jsonl'
+    src.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    moments.write_text(json.dumps(exported('open', None)) + '\n')
+    shown = []
+    labelling.check(str(src), str(out), ask=lambda p: 'w', show=shown.append, moments=str(moments))
+    assert [a['id'] for a in ladder.jsonl(str(out))] == ['open']
+    assert any('pending call exec: make open' in str(s) for s in shown)

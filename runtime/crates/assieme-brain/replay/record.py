@@ -170,7 +170,7 @@ def watch(seconds, out):
                 for t in core('terminal.list', labels={}, all=False)['terminals']:
                     if t['state'] != 'finished':
                         row['terminals'].append({
-                            'address': t['address'], 'kind': t['labels'].get('assieme.kind'), 'state': t['state'],
+                            'address': t['address'], 'kind': t['labels'].get('assieme.kind'), 'state': t['state'], 'cwd': t.get('cwd'),
                             'status': t.get('status'), 'status_ms': t.get('status_ms'),
                             'screen': core('terminal.read', terminal=t['address'], lines=60)['text']})
             except OSError:

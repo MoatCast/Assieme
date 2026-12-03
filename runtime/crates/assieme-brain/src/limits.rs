@@ -34,20 +34,11 @@ fn timed_rows(paths: &[PathBuf]) -> Vec<(f64, Map<String, Value>)> {
     out
 }
 
-fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
-    let mut latest = None;
-    for (t, o) in timed_rows(paths) {
-        if let Some(Value::Object(p)) = o.get("payload")
-            && p.get("type").and_then(Value::as_str) == Some("token_count")
-            && let Some(Value::Object(rl)) = p.get("rate_limits")
-        {
-            latest = Some((t, rl.clone()));
-        }
-    }
-    let (t, rl) = latest?;
-    let mut windows: Vec<(f64, Option<Value>)> = vec![];
-    for w in [rl.get("primary"), rl.get("secondary")] {
-        let Some(Value::Object(w)) = w else { continue };
+/// The windows of a Codex `rate_limits` object, written at `t`, still running at `now`: (name, used, resets_at).
+pub(crate) fn codex_windows(rl: &Map<String, Value>, t: f64, now: f64) -> Vec<(&'static str, f64, Option<Value>)> {
+    let mut windows = vec![];
+    for name in ["primary", "secondary"] {
+        let Some(Value::Object(w)) = rl.get(name) else { continue };
         let Some(used) = w.get("used_percent").and_then(Value::as_f64) else { continue };
         // missing or malformed: an unknown reset time, not a crash; older Codex gives resets_in_seconds
         let mut resets = w.get("resets_at").filter(|v| v.is_number()).cloned();
@@ -59,11 +50,26 @@ fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
         if resets.as_ref().and_then(Value::as_f64).is_some_and(|r| r <= now) {
             continue; // that window has started over: its old use no longer counts
         }
-        windows.push((used, resets));
+        windows.push((name, used, resets));
     }
+    windows
+}
+
+fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
+    let mut latest = None;
+    for (t, o) in timed_rows(paths) {
+        if let Some(Value::Object(p)) = o.get("payload")
+            && p.get("type").and_then(Value::as_str) == Some("token_count")
+            && let Some(Value::Object(rl)) = p.get("rate_limits")
+        {
+            latest = Some((t, rl.clone()));
+        }
+    }
+    let (t, rl) = latest?;
+    let windows = codex_windows(&rl, t, now);
     // max(..., key=used): the first of equal ones, and NaN never replaces what came before
-    let (mut used, mut resets) = windows.first().cloned()?;
-    for (u, r) in windows.into_iter().skip(1) {
+    let (_, mut used, mut resets) = windows.first().cloned()?;
+    for (_, u, r) in windows.into_iter().skip(1) {
         if u > used {
             (used, resets) = (u, r);
         }
