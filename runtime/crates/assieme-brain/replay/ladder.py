@@ -2,14 +2,19 @@
 # requires-python = ">=3.11"
 # dependencies = ["scikit-learn>=1.5", "statsmodels>=0.14"]
 # ///
-"""The intelligence ladder's groundwork, from a `record.py watch` recording (WATCH.jsonl).
+"""The intelligence ladder's groundwork, from a `record.py watch` recording (WATCH.jsonl) and the moments
+`asm cli ladder-export` reads from past agent logs (MOMENTS.jsonl). A row's `text` is a terminal screen from a
+recording, or a transcript window from the export.
 
     ladder.py coverage WATCH                       how much running time the hooks label exactly, per agent
     ladder.py claude-label WATCH OUT [LIMIT]       Claude's candidate states for the screens hooks cannot label
+        [--moments MOMENTS]                        and for the exported moments no logged fact labels
     ladder.py check CLAUDE_LABELS OUT              the owner's blind check of those labels
+        [--moments MOMENTS]                        of the labels for these moments only
     ladder.py hand-label CLAUDE_LABELS OUT         the owner labels Claude's unsure screens, if the check fails
     ladder.py testset WATCH CLAUDE_LABELS CHECK [OUT_DIR]
                                                    freeze the test set, split by whole session in time order
+        [--moments MOMENTS]                        with the labelled exported moments; staged ones train only
 """
 import bisect
 import collections
@@ -57,8 +62,8 @@ def jsonl(path):
         return [json.loads(l) for l in f]
 
 
-def screen_id(screen):
-    return hashlib.sha1(screen.encode()).hexdigest()[:10]
+def text_id(text):
+    return hashlib.sha1(text.encode()).hexdigest()[:10]
 
 
 def word_of(status):
@@ -183,8 +188,8 @@ def events(rs):
             i = bisect.bisect_left(times[t['address']], at)
             when, sample, shown = min(samples[t['address']][max(i - 1, 0):i + 1], key=lambda s: abs(s[0] - at))
             if abs(when - at) <= SAMPLE_EVERY:
-                out.append({'id': screen_id(shown['screen']), 'kind': t['kind'], 'session': sessions[(t['address'], when)],
-                            't': when, 'screen': shown['screen'], 'label': state, 'candidates': [state],
+                out.append({'id': text_id(shown['screen']), 'kind': t['kind'], 'session': sessions[(t['address'], when)],
+                            't': when, 'text': shown['screen'], 'label': state, 'candidates': [state],
                             'source': 'hook', 'version': versions_of(sample, t['kind'])})
     return out
 
@@ -263,25 +268,31 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def testset(watch, claude_labels, checks, out=TESTSET_DIR):
+def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None):
     if os.path.isdir(out) and os.listdir(out):
         sys.exit(f'{out} is frozen; delete it by hand to rebuild')
     if not os.path.isfile(watch):
         sys.exit(f'no recording at {watch}')
+    if moments and not os.path.isfile(moments):
+        sys.exit(f'no moments at {moments}')
+    logged = [r for r in jsonl(moments) if r['label']] if moments else []  # the rest wait for claude-label
     answers = {a['id']: a['owner'] for a in jsonl(checks) if a['owner'] in STATES}
     labelled = jsonl(claude_labels)
     for r in labelled:
         if r['id'] in answers:
             r.update(source='owner', label=answers[r['id']], candidates=[answers[r['id']]])
-    rank = {'owner': 0, 'hook': 1, 'claude': 2}
-    best = {}  # one row per screen across the whole set, so no screen sits in two splits
-    keys = ('id', 'kind', 'session', 't', 'screen', 'label', 'candidates', 'source', 'version')
-    for r in sorted(events(jsonl(watch)) + labelled, key=lambda r: (rank[r['source']], r['t'])):
-        best.setdefault(r['id'], {k: r[k] for k in keys})
-    split = split_sessions({r['session']: float(r['session'].rsplit('@', 1)[1]) for r in best.values()})
+    rank = {'owner': 0, 'hook': 1, 'log': 1, 'claude': 2}
+    best = {}  # one row per text across the whole set, so no text sits in two splits
+    keys = ('id', 'kind', 'session', 't', 'text', 'label', 'candidates', 'source', 'version')
+    for r in sorted(events(jsonl(watch)) + logged + labelled, key=lambda r: (rank[r['source']], r['t'])):
+        best.setdefault(r['id'], {**{k: r[k] for k in keys}, 'subagent': r.get('subagent', False),
+                                  'staged': r.get('staged', False)})
+    # staged moments train only, and are left out of the split so they never move a real session's pool
+    split = split_sessions({r['session']: float(r['session'].rsplit('@', 1)[1])
+                            for r in best.values() if not r['staged']})
     files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
-        name = split[r['session']]
+        name = 'train' if r['staged'] else split[r['session']]
         if name == 'calibrate' and r['source'] == 'claude':  # calibration rests on hook and owner labels only
             continue
         if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
@@ -299,7 +310,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR):
     counts = cell_counts({name: files[name] for name in SPLITS})
     manifest = {
         'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks) if os.path.isfile(p)},
+        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks, moments) if p and os.path.isfile(p)},
         'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
                       'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
         'files': hashes, 'counts': counts, 'short_cells': short_cells(counts),
@@ -309,12 +320,21 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR):
     print(f"{'cell':32}" + ''.join(f'{name:>10}' for name in SPLITS))
     for cell in counts['train']:
         print(f'{cell:32}' + ''.join(f'{counts[name][cell]:>10}' for name in SPLITS))
-    print(f"unsure test screens: {len(files['unsure'])}")
+    print(f"unsure test moments: {len(files['unsure'])}")
     print('below the minimums, so they always go to you:', ', '.join(manifest['short_cells']) or 'none')
     return manifest
 
 
-if __name__ == '__main__':
+def main(argv):
     import labelling  # it imports this module
+    command, args, named = argv[0], list(argv[1:]), {}
+    if '--moments' in args:
+        i = args.index('--moments')
+        named['moments'] = args[i + 1]
+        del args[i:i + 2]
     {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label, 'check': labelling.check,
-     'hand-label': lambda labels, out: labelling.check(labels, out, only_unsure=True)}[sys.argv[1]](*sys.argv[2:])
+     'hand-label': lambda labels, out, **kw: labelling.check(labels, out, only_unsure=True, **kw)}[command](*args, **named)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
