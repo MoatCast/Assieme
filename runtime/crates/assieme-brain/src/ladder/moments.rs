@@ -102,9 +102,11 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
             What::Say => stalled = false,
             What::Call { done, asks, refused } => {
                 stalled = false;
-                if asks || refused {
+                if asks {
                     found.push((1, i, "asking"));
-                } else if in_turn && done.is_some() && worked.is_none_or(|w| at - w >= WORKING_EVERY_S) {
+                // a refused call gets no label: the log writes the same result for a no at a permission prompt and
+                // for Esc on a running command
+                } else if !refused && in_turn && done.is_some() && worked.is_none_or(|w| at - w >= WORKING_EVERY_S) {
                     // a call with no result yet may be waiting for a yes
                     worked = Some(at);
                     found.push((4, i, "working"));
@@ -439,8 +441,12 @@ mod tests {
                 codex(4, json!({"type": "task_complete"})),
                 codex(100, json!({"type": "task_started"})),
                 codex_says(100, "user", "and this"),
-                exec(101, "b"),
-                output(130, "b", "exec command rejected by user"),
+                codex(
+                    101,
+                    json!({"type": "function_call", "name": "request_user_input", "call_id": "b",
+                           "arguments": "{\"questions\": [{\"question\": \"Proceed?\"}]}"}),
+                ),
+                output(130, "b", "yes"),
                 used(200, 100.0),
                 codex(201, json!({"type": "task_complete"})),
                 codex(300, json!({"type": "task_started"})),
@@ -455,7 +461,7 @@ mod tests {
                 (1, "working", "pending call exec_command: make a"),
                 // task complete adds no line: the window is the last message's
                 (4, "idle", "agent: fixed"),
-                (101, "asking", "pending call exec_command: make b"),
+                (101, "asking", "pending call request_user_input: Proceed?"),
                 (200, "at a limit", "limit: primary, resets in 1650 min"),
                 (301, "failed", "api error: stream broke"),
             ]
@@ -464,18 +470,43 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_call_is_asking_from_the_window_before_the_refusal() {
+    fn a_refused_call_gets_no_label() {
+        // the log writes the same result for a no at a permission prompt and for Esc on a running command
         let found = read(
             "claude-code",
             &[
                 user(0, json!("go")),
-                bash(1, "a"),
-                result(20, "a", true, REFUSAL),
-                user(21, json!("[Request interrupted by user for tool use]")),
+                bash(100, "a"),
+                result(200, "a", true, REFUSAL),
+                user(201, json!("[Request interrupted by user for tool use]")),
             ],
         );
-        assert_eq!(labelled(&found), vec![(1, "asking", "pending call Bash: make a")]);
-        assert!(!found.iter().find(|m| m.label.is_some()).unwrap().text.contains("want to proceed"));
+        assert!(labelled(&found).is_empty(), "{:?}", labelled(&found));
+        let open = found.iter().find(|m| m.text.ends_with("pending call Bash: make a")).unwrap();
+        assert!(open.label.is_none() && !open.text.contains("want to proceed")); // left for claude-label
+        let found = read(
+            "codex",
+            &[
+                meta(json!("cli"), "codex_cli", "/w"),
+                codex_says(0, "user", "go"),
+                exec(100, "b"),
+                output(200, "b", "exec command rejected by user"),
+            ],
+        );
+        assert!(labelled(&found).is_empty(), "{:?}", labelled(&found));
+    }
+
+    #[test]
+    fn a_question_the_person_refused_is_still_asking() {
+        let found = read(
+            "claude-code",
+            &[
+                user(0, json!("go")),
+                call(1, "p", "ExitPlanMode", json!({"plan": "do it"})),
+                result(50, "p", true, REFUSAL),
+            ],
+        );
+        assert_eq!(labelled(&found).iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), vec![(1, "asking")]);
     }
 
     #[test]
