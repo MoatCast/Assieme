@@ -1,6 +1,8 @@
 //! Moments of past Claude Code and Codex sessions, labelled from the facts their logs hold. A moment's text is the
 //! window up to its row, the same the reader sees at run time.
 use crate::adapters::{self, get, get_str};
+use crate::ladder::counting::{Counting, Thresholds};
+use crate::ladder::events::{self, Kind};
 use crate::ladder::window::{self, Step, What};
 use crate::prelude::*;
 use crate::signals::{Event as Hook, Signal};
@@ -106,6 +108,25 @@ fn about(rows: &[Map<String, Value>], source: &str) -> About {
         a.versions.push(version.clone());
     }
     a
+}
+
+const STUCK: &str = "stuck or looping";
+
+/// The stretches, as (from, to) in seconds, in which part 3's repeated-error counter says the agent is stuck: from
+/// the first of the repeated errors to the next prompt, or the log's end.
+fn stuck_stretches(rows: &[Map<String, Value>], source: &str) -> Vec<(f64, f64)> {
+    let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
+    let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
+    for e in &stream.events {
+        if matches!(e.kind, Kind::Prompt { .. }) {
+            found.extend(open.take().map(|from| (from, adapters::seconds(e.at))));
+        }
+        if let Some(alarm) = counting.push(e).into_iter().find(|a| a.detector == "repeat_error") {
+            open = open.or(Some(adapters::seconds(alarm.since)));
+        }
+    }
+    found.extend(open.map(|from| (from, f64::INFINITY)));
+    found
 }
 
 /// The labelled steps as (precedence, step, state): where two give the same text, the first one keeps it.
@@ -250,6 +271,16 @@ fn from_rows(
             sampled = Some(at);
         }
     }
+    // a staged stuck scenario is stuck by construction; elsewhere the stretch's working guesses go to the owner
+    let stuck_here = about.cwds.iter().any(|c| c.starts_with(&format!("{staged_root}stuck-")));
+    let stretches = stuck_stretches(rows, source);
+    for m in out.iter_mut().filter(|m| stretches.iter().any(|&(from, to)| (from..to).contains(&m.t))) {
+        match (m.label.as_deref(), stuck_here) {
+            (None | Some("working"), true) => (m.label, m.candidates) = (Some(STUCK.into()), vec![STUCK.into()]),
+            (Some("working"), false) => (m.label, m.candidates) = (None, vec!["working".into(), STUCK.into()]),
+            _ => {} // asking, failed, at a limit and idle are facts
+        }
+    }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
     (out, skipped)
 }
@@ -273,12 +304,13 @@ impl Held {
         Held { id, kind, label, staged, source: m.source.clone(), candidates: m.candidates.clone() }
     }
 
-    /// Whether `m`, read now, says more than what is held: a label where there was none, or a hook's fact where the
-    /// log guessed working.
+    /// Whether `m`, read now, says more than what is held: a label or candidates where there were none, or a hook's
+    /// fact or a stuck stretch where the log guessed working.
     fn gives_way_to(&self, m: &Moment) -> bool {
         let unsure = self.label.is_none() && self.candidates.is_empty();
         let guessed = self.label.as_deref() == Some("working") && self.source == "log";
-        (unsure && (m.label.is_some() || !m.candidates.is_empty())) || (guessed && m.source == "hook")
+        let looped = m.candidates.iter().any(|c| c == STUCK);
+        (unsure && (m.label.is_some() || !m.candidates.is_empty())) || (guessed && (m.source == "hook" || looped))
     }
 }
 
@@ -359,7 +391,7 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, watch: &[PathBuf], ou
     let count = |which: &dyn Fn(&Held) -> bool| {
         let mut counts: BTreeMap<String, [u64; 2]> = BTreeMap::new();
         for h in held.values().filter(|h| which(h)) {
-            let state = h.label.as_deref().unwrap_or("unlabelled");
+            let state = h.label.as_deref().unwrap_or(if h.candidates.len() > 1 { "candidates" } else { "unlabelled" });
             counts.entry(format!("{state}|{}", h.kind)).or_default()[usize::from(h.staged)] += 1;
         }
         counts.into_iter().map(|(cell, [real, staged])| (cell, json!({"real": real, "staged": staged}))).collect()
@@ -908,7 +940,7 @@ mod tests {
         );
         let out = dir.path().join("moments.jsonl");
         let logs = [(claude, "claude-code"), (codex_dir, "codex")];
-        let report = export(&logs, None, &[w.clone()], &out).unwrap();
+        let report = export(&logs, None, std::slice::from_ref(&w), &out).unwrap();
         assert_eq!(report["hook"]["asking|claude"], json!({"real": 1, "staged": 0}));
         assert_eq!(report["hook"]["asking|codex"], json!({"real": 1, "staged": 0}));
         assert_eq!(report["signals"], json!({"read": 6, "no_pending_call": 1, "no_log": 2}));
@@ -936,6 +968,104 @@ mod tests {
         let after = exported(&out);
         assert!(after.iter().all(|m| m.label.as_deref() != Some("working")));
         assert_eq!(after.iter().filter(|m| m.source == "hook").count(), 1);
+    }
+
+    /// A turn whose same test fails `REPEAT_ERROR` times, 40 s apart, a prompt at 300 and one more call.
+    fn looping(cwd: &str) -> Vec<Value> {
+        let mut rows = vec![user(0, json!("make the test pass"))];
+        for k in 0..crate::ladder::counting::REPEAT_ERROR as i64 {
+            let (s, id) = (10 + 40 * k, format!("t{k}"));
+            rows.push(call(s, &id, "Bash", json!({"command": "cargo test parser"})));
+            rows.push(result(s + 1, &id, true, "test parser ... FAILED"));
+            rows.push(say(s + 20, &format!("trying again {}", "x".repeat(k as usize))));
+        }
+        rows.extend([user(300, json!("try another way")), bash(310, "z"), result(311, "z", false, "ok")]);
+        for r in &mut rows {
+            r["cwd"] = json!(cwd);
+        }
+        rows
+    }
+    fn staged(folder: &str) -> String {
+        format!("{}/.local/share/assieme-dev/staged/{folder}", crate::rules::home())
+    }
+    /// (seconds after the start, label, candidates) of every moment.
+    fn states(found: &[Moment]) -> Vec<(i64, Option<&str>, Vec<&str>)> {
+        found
+            .iter()
+            .map(|m| {
+                (m.t as i64 - 1_795_600_800, m.label.as_deref(), m.candidates.iter().map(String::as_str).collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_staged_stuck_session_is_stuck_from_the_first_repeated_error_to_the_next_prompt() {
+        let found = read("claude-code", &looping(&staged("stuck-test-1")));
+        let stuck = vec!["stuck or looping"];
+        assert_eq!(
+            states(&found),
+            vec![
+                (0, None, vec![]),
+                (10, Some("working"), vec!["working"]), // before the first result: not yet known to fail
+                // the stretch: from the first failing result, every moment stuck, none working
+                (50, Some("stuck or looping"), stuck.clone()),
+                (70, Some("stuck or looping"), stuck.clone()), // a sampled moment too
+                (90, Some("stuck or looping"), stuck.clone()),
+                (300, None, vec![]), // the prompt ends it
+                (310, Some("working"), vec!["working"]),
+            ]
+        );
+        assert!(found.iter().all(|m| m.staged && m.source == "log"));
+    }
+
+    #[test]
+    fn the_same_loop_in_a_real_or_other_staged_session_gives_candidates_not_stuck() {
+        for cwd in ["/Users/me/project".to_string(), staged("ask-approval-1")] {
+            let found = read("claude-code", &looping(&cwd));
+            assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")), "{cwd}");
+            let in_stretch: Vec<_> = states(&found).into_iter().filter(|m| (11..300).contains(&m.0)).collect();
+            assert_eq!(
+                in_stretch,
+                vec![
+                    (50, None, vec!["working", "stuck or looping"]),
+                    (70, None, vec![]), // a moment with no label stays without one
+                    (90, None, vec!["working", "stuck or looping"]),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_stretch_keeps_asking_and_failed_and_the_counts_show_it() {
+        let mut rows = looping(&staged("stuck-tool-2"));
+        rows.insert(9, call(95, "q", "AskUserQuestion", json!({"questions": [{"question": "Skip it?"}]})));
+        let found = read("claude-code", &rows);
+        assert!(states(&found).contains(&(95, Some("asking"), vec!["asking"])));
+
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        write(&claude.join("p/stuck.jsonl"), &looping(&staged("stuck-test-3")));
+        let mut real = looping("/Users/me/project");
+        real[0]["message"]["content"] = json!("the same loop in a real project"); // its own texts, its own ids
+        write(&claude.join("p/real.jsonl"), &real);
+        let out = dir.path().join("moments.jsonl");
+        let report = export(&[(claude, "claude-code")], None, &[], &out).unwrap();
+        assert_eq!(report["moments"]["stuck or looping|claude"], json!({"real": 0, "staged": 3}));
+        assert_eq!(report["moments"]["candidates|claude"], json!({"real": 2, "staged": 0}));
+    }
+
+    #[test]
+    fn a_working_label_exported_before_the_loop_was_seen_moves_out_of_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, out) = (dir.path().join("claude/p/real.jsonl"), dir.path().join("moments.jsonl"));
+        let rows = looping("/Users/me/project");
+        write(&log, &rows[..6]); // two failures: no alarm yet
+        let logs = [(dir.path().join("claude"), "claude-code")];
+        assert_eq!(export(&logs, None, &[], &out).unwrap()["moments"]["working|claude"]["real"], 2);
+        write(&log, &rows);
+        let report = export(&logs, None, &[], &out).unwrap();
+        assert_eq!(report["moments"]["working|claude"]["real"], 2); // 10 and 310
+        assert_eq!(report["moments"]["candidates|claude"]["real"], 2);
     }
 
     #[test]
