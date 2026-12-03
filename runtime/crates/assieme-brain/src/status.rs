@@ -115,7 +115,7 @@ pub(crate) fn tail_rows(path: &Path, size: u64) -> std::io::Result<Vec<Map<Strin
 }
 
 /// The log's first line as JSON; `{}` when it isn't JSON.
-fn first_row(path: &Path) -> std::io::Result<Value> {
+pub(crate) fn first_row(path: &Path) -> std::io::Result<Value> {
     let text = decode_ignore(&std::fs::read(path)?);
     let line = crate::adapters::text_lines(&text).into_iter().next().unwrap_or("");
     Ok(loads(line).unwrap_or_else(|| json!({})))

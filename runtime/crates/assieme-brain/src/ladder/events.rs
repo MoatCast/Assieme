@@ -1,0 +1,526 @@
+//! Transcript rows as events: one per tool call, message, prompt, usage figure, stop and compaction. No command,
+//! output or message text is kept.
+use crate::adapters::{self, Bad, Read, get, get_str, get_true, id_of, int, or_obj};
+use crate::prelude::*;
+use crate::{detect, status, util};
+use sha1::{Digest, Sha1};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Call,
+    Message,
+    Prompt { person: bool },
+    Usage,
+    Stop,
+    Compact,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    Ok,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestRun {
+    pub passed: bool,
+    pub touches_edited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub at: Timestamp,
+    pub kind: Kind,
+    /// "" unless a call.
+    pub tool: String,
+    /// Hash of the normalised input; 0 unless a call.
+    pub input: u64,
+    /// `Ok` unless a call failed.
+    pub outcome: Outcome,
+    /// Hash of the normalised output; 0 unless a call.
+    pub result: u64,
+    /// `detect::failure_sig` of a failed shell command, as today's rule reads it.
+    pub sig: Option<String>,
+    /// Output tokens; usage only.
+    pub tokens: i64,
+    /// Files a successful edit call wrote.
+    pub edits: Vec<String>,
+    /// A call that ran tests.
+    pub test: Option<TestRun>,
+    /// Working-tree hash, filled only by the live runner.
+    pub tree: Option<String>,
+}
+
+impl Event {
+    pub(crate) fn new(at: Timestamp, kind: Kind) -> Event {
+        Event {
+            at,
+            kind,
+            tool: String::new(),
+            input: 0,
+            outcome: Outcome::Ok,
+            result: 0,
+            sig: None,
+            tokens: 0,
+            edits: vec![],
+            test: None,
+            tree: None,
+        }
+    }
+
+    /// The call as one token: the tool, its input and how it ended.
+    pub fn token(&self) -> Token {
+        (self.tool.clone(), self.input, self.outcome.clone())
+    }
+}
+
+pub type Token = (String, u64, Outcome);
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Stream {
+    pub cwd: Option<String>,
+    pub events: Vec<Event>,
+}
+
+/// First 8 bytes of sha1, big-endian: stable across builds.
+pub(crate) fn hash64(text: &str) -> u64 {
+    let digest = Sha1::digest(text.as_bytes());
+    u64::from_be_bytes(std::array::from_fn(|i| digest[i]))
+}
+
+fn collapse(text: &str) -> String {
+    util::words(text).join(" ")
+}
+
+/// A call waiting for its result.
+struct Open {
+    tool: String,
+    input: u64,
+    command: String,
+    edits: Vec<String>,
+}
+
+#[derive(Default)]
+struct Builder {
+    out: Stream,
+    open: BTreeMap<String, Open>,
+    /// Call ids already closed: a resumed session's log repeats the earlier rows.
+    closed: BTreeSet<String>,
+    edited: Vec<String>,
+    /// The project's own heavy commands, for the folder they were read in.
+    heavy: Option<(Option<String>, Vec<String>)>,
+}
+
+impl Builder {
+    fn push(&mut self, at: Timestamp, kind: Kind) {
+        self.out.events.push(Event::new(at, kind));
+    }
+
+    fn usage(&mut self, at: Timestamp, tokens: i64) {
+        if tokens > 0 {
+            self.out.events.push(Event { tokens, ..Event::new(at, Kind::Usage) });
+        }
+    }
+
+    fn open(&mut self, id: String, call: Open) {
+        if !self.closed.contains(&id) {
+            self.open.insert(id, call);
+        }
+    }
+
+    fn runs_tests(&mut self, command: &str) -> bool {
+        let cwd = self.out.cwd.clone();
+        if self.heavy.as_ref().is_none_or(|(at, _)| *at != cwd) {
+            let extra = detect::project_heavy(cwd.as_deref());
+            self.heavy = Some((cwd, extra));
+        }
+        let extra = &self.heavy.as_ref().unwrap().1;
+        detect::commands_of(Some(command))
+            .iter()
+            .any(|c| detect::heavy_runs(c, extra).iter().any(|run| run.0 == "test"))
+    }
+
+    fn close(&mut self, id: &str, at: Timestamp, failed: bool, output: &str, sig: Option<String>) {
+        let Some(call) = self.open.remove(id) else { return };
+        self.closed.insert(id.into());
+        let test = self.runs_tests(&call.command).then(|| TestRun {
+            passed: !failed,
+            touches_edited: self.edited.iter().any(|f| names(f, &call.command) || names(f, output)),
+        });
+        let edits = if failed { vec![] } else { call.edits };
+        self.edited.extend(edits.iter().cloned());
+        self.out.events.push(Event {
+            tool: call.tool,
+            input: call.input,
+            outcome: if failed { Outcome::Error } else { Outcome::Ok },
+            result: hash64(&collapse(&detect::scrub(output))),
+            sig,
+            edits,
+            test,
+            ..Event::new(at, Kind::Call)
+        });
+    }
+}
+
+/// Whether a text names an edited file: its file name, or its parent folder's name followed by `/`.
+fn names(file: &str, text: &str) -> bool {
+    let path = Path::new(file);
+    let part = |p: Option<&std::ffi::OsStr>| p.and_then(|p| p.to_str()).map(String::from);
+    part(path.file_name()).is_some_and(|name| text.contains(&name))
+        || part(path.parent().and_then(Path::file_name)).is_some_and(|dir| text.contains(&format!("{dir}/")))
+}
+
+pub fn claude(rows: &[Map<String, Value>]) -> Stream {
+    claude_rows(rows).unwrap_or_default()
+}
+
+fn claude_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
+    let mut b = Builder::default();
+    // Rows repeat by uuid in a resumed session; a message split over rows repeats its usage and stop reason.
+    let (mut rows_seen, mut counted, mut stopped) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for o in rows {
+        if let Some(uuid) = o.get("uuid").and_then(Value::as_str)
+            && !rows_seen.insert(uuid)
+        {
+            continue;
+        }
+        if let Some(cwd) = o.get("cwd").filter(|v| util::is_set(v)) {
+            b.out.cwd = Some(adapters::as_text(cwd));
+        }
+        let kind = o.get("type").and_then(Value::as_str);
+        let Some(at) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
+        if kind == Some("system") && o.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
+            b.push(at, Kind::Compact);
+            continue;
+        }
+        let msg = or_obj(o.get("message"))?;
+        let content = get(msg, "content");
+        let blocks: Vec<&Map<String, Value>> = match content {
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_object).collect(),
+            _ => vec![],
+        };
+        let is = |block: &Map<String, Value>, t: &str| block.get("type").and_then(Value::as_str) == Some(t);
+        if kind == Some("assistant") {
+            let id = id_of(get(msg, "id"));
+            let tokens = int(get(or_obj(get(msg, "usage"))?, "output_tokens"))?;
+            if tokens > 0 && (id.is_empty() || counted.insert(id.clone())) {
+                b.usage(at, tokens);
+            }
+            let mut said = false;
+            for block in blocks.iter().filter(|x| is(x, "text")) {
+                said |= match block.get("text") {
+                    None => false,
+                    Some(Value::String(t)) => !t.trim().is_empty(),
+                    Some(_) => return Err(Bad),
+                };
+            }
+            let mut called = false;
+            for block in blocks.iter().filter(|x| is(x, "tool_use")) {
+                called = true;
+                let tool = get_str(Some(block), "name").unwrap_or("").to_string();
+                let input = or_obj(block.get("input"))?;
+                let command = if tool == "Bash" { get_str(input, "command").unwrap_or("") } else { "" };
+                let normal = if tool == "Bash" {
+                    collapse(command)
+                } else {
+                    let mut canonical = block.get("input").cloned().unwrap_or_default();
+                    canonical.sort_all_objects();
+                    canonical.to_string()
+                };
+                let field = match tool.as_str() {
+                    "Edit" | "Write" | "MultiEdit" => "file_path",
+                    "NotebookEdit" => "notebook_path",
+                    _ => "",
+                };
+                let edits = get_str(input, field).map(String::from).into_iter().collect();
+                let call = Open { input: hash64(&normal), command: command.into(), edits, tool };
+                b.open(id_of(block.get("id")), call);
+            }
+            if said && !called {
+                b.push(at, Kind::Message);
+            }
+            if get_str(msg, "stop_reason") == Some("end_turn") && (id.is_empty() || stopped.insert(id)) {
+                b.push(at, Kind::Stop);
+            }
+        } else if kind == Some("user") && !get_true(Some(o), "isMeta") {
+            if let Some(text) = adapters::try_text_of(content.unwrap_or(&Value::Null))?.filter(|t| !t.is_empty()) {
+                b.push(at, Kind::Prompt { person: adapters::wake_sender(&text).0 == crate::model::HUMAN });
+            }
+            for block in blocks.iter().filter(|x| is(x, "tool_result")) {
+                let id = id_of(block.get("tool_use_id"));
+                let out = match block.get("content") {
+                    Some(Value::String(t)) => t.clone(),
+                    other => other.unwrap_or(&Value::Null).to_string(),
+                };
+                let failed = get_true(Some(block), "is_error");
+                let shell = b.open.get(&id).is_some_and(|c| c.tool == "Bash");
+                let sig = (failed && shell && !crate::rules::REFUSED.is_match(&out))
+                    .then(|| detect::failure_sig(&out))
+                    .flatten();
+                b.close(&id, at, failed, &out, sig);
+            }
+        }
+    }
+    Ok(b.out)
+}
+
+pub fn codex(rows: &[Map<String, Value>]) -> Stream {
+    codex_rows(rows).unwrap_or_default()
+}
+
+fn codex_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
+    let mut b = Builder::default();
+    let mut last_total = None; // the same count is re-emitted between calls
+    for o in rows {
+        let row_type = o.get("type").and_then(Value::as_str);
+        let at = o.get("timestamp").and_then(crate::model::parse_ts);
+        if row_type == Some("compacted") {
+            if let Some(at) = at {
+                b.push(at, Kind::Compact);
+            }
+            continue;
+        }
+        let p = or_obj(o.get("payload"))?;
+        if matches!(row_type, Some("session_meta" | "turn_context")) {
+            if let Some(cwd) = get(p, "cwd").filter(|v| util::is_set(v)) {
+                b.out.cwd = Some(adapters::as_text(cwd));
+            }
+            continue;
+        }
+        let Some(at) = at else { continue };
+        let role = get_str(p, "role");
+        match get_str(p, "type") {
+            Some("message") if role == Some("user") => {
+                let text = adapters::joined(get(p, "content"), " ")?;
+                if !adapters::injected(&text) {
+                    b.push(at, Kind::Prompt { person: adapters::wake_sender(&text).0 == crate::model::HUMAN });
+                }
+            }
+            Some("message") if role == Some("assistant") => {
+                if !adapters::joined(get(p, "content"), " ")?.trim().is_empty() {
+                    b.push(at, Kind::Message);
+                }
+            }
+            Some("function_call" | "custom_tool_call") => {
+                let p = p.ok_or(Bad)?;
+                let command = adapters::codex_command(p)?;
+                let tool = get_str(Some(p), "name").unwrap_or("").to_string();
+                let edits = if tool == "apply_patch" || command.contains("apply_patch") {
+                    patched(&detect::commands_of(Some(&command)).join("\n"))
+                } else {
+                    vec![]
+                };
+                let call = Open { input: hash64(&collapse(&command)), command, edits, tool };
+                b.open(id_of(p.get("call_id")), call);
+            }
+            Some("function_call_output" | "custom_tool_call_output") => {
+                let out = adapters::output_text(get(p, "output"))?;
+                let failed = detect::codex_failed(&out);
+                let sig =
+                    (failed && !adapters::CODEX_REFUSED.is_match(&out)).then(|| detect::failure_sig(&out)).flatten();
+                b.close(&id_of(get(p, "call_id")), at, failed, &out, sig);
+            }
+            Some("token_count") => {
+                let info = get(p, "info").and_then(Value::as_object);
+                let total = get(info, "total_token_usage");
+                if info.is_some() && (total.is_none() || total != last_total) {
+                    last_total = total;
+                    b.usage(at, int(get(or_obj(get(info, "last_token_usage"))?, "output_tokens"))?);
+                }
+            }
+            Some("task_complete") => b.push(at, Kind::Stop),
+            _ => {}
+        }
+    }
+    Ok(b.out)
+}
+
+/// The files an `apply_patch` call writes.
+fn patched(patch: &str) -> Vec<String> {
+    const MARKS: [&str; 3] = ["*** Add File: ", "*** Update File: ", "*** Delete File: "];
+    util::lines(patch)
+        .into_iter()
+        .filter_map(|line| MARKS.iter().find_map(|mark| line.trim_start().strip_prefix(mark)))
+        .map(|file| file.trim().to_string())
+        .collect()
+}
+
+/// One transcript's events. `source` is `status::Agent::source`; `tail` reads only the log's last bytes. A log that
+/// can't be read, a damaged one and any other kind of agent give an empty stream.
+pub fn read(path: &Path, source: &str, tail: Option<u64>) -> Stream {
+    if !matches!(source, "claude-code" | "codex") {
+        return Stream::default();
+    }
+    let rows = match tail {
+        None => Ok(adapters::rows(path)),
+        Some(size) => status::tail_rows(path, size).and_then(|mut rows| {
+            if source == "codex"
+                && let Some(first) = adapters::into_object(status::first_row(path)?)
+            {
+                rows.insert(0, first); // `session_meta`, which the tail may have cut off
+            }
+            Ok(rows)
+        }),
+    };
+    let rows = rows.unwrap_or_default();
+    if source == "codex" { codex(&rows) } else { claude(&rows) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const OUTPUT: &str = "running tests\nerror: assertion failed in the parser\ntest result: FAILED. 1 failed";
+
+    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
+        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
+    }
+    fn tool_use(id: &str, name: &str, input: Value) -> Value {
+        json!({"type": "assistant", "timestamp": "2026-11-25T10:00:00Z", "cwd": "/w",
+               "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+    }
+    fn tool_result(id: &str, error: bool, out: &str) -> Value {
+        json!({"type": "user", "timestamp": "2026-11-25T10:00:05Z",
+               "message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": out}]}})
+    }
+    fn bash(id: &str, command: &str, error: bool, out: &str) -> [Value; 2] {
+        [tool_use(id, "Bash", json!({"command": command})), tool_result(id, error, out)]
+    }
+    fn calls(s: &Stream) -> Vec<&Event> {
+        s.events.iter().filter(|e| e.kind == Kind::Call).collect()
+    }
+    fn kinds(s: &Stream) -> Vec<Kind> {
+        s.events.iter().map(|e| e.kind.clone()).collect()
+    }
+
+    #[test]
+    fn claude_bash_failure_is_one_error_call() {
+        let s = claude(&rows(&bash("t1", "cargo  test", true, OUTPUT)));
+        let calls = calls(&s);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].tool, "Bash");
+        assert_eq!(calls[0].outcome, Outcome::Error);
+        assert_eq!(calls[0].input, hash64("cargo test"));
+        assert_eq!(calls[0].sig, crate::detect::failure_sig(OUTPUT));
+        assert!(calls[0].sig.is_some());
+        assert!(calls[0].test.as_ref().is_some_and(|t| !t.passed));
+        assert_eq!(s.cwd.as_deref(), Some("/w"));
+    }
+
+    #[test]
+    fn same_output_with_other_numbers_hashes_the_same() {
+        let a = claude(&rows(&bash("t1", "make", true, "failed at line 12 of the parser")));
+        let b = claude(&rows(&bash("t2", "make", true, "failed at line  40 of the parser")));
+        assert_eq!(a.events[0].result, b.events[0].result);
+    }
+
+    #[test]
+    fn edit_then_test_naming_the_file_touches_it() {
+        let mut all = vec![tool_use("e1", "Edit", json!({"file_path": "src/foo.rs"})), tool_result("e1", false, "ok")];
+        all.extend(bash("t1", "cargo test foo.rs", false, "ok"));
+        let s = claude(&rows(&all));
+        assert_eq!(s.events[0].edits, vec!["src/foo.rs".to_string()]);
+        assert!(s.events[1].test.as_ref().is_some_and(|t| t.passed && t.touches_edited));
+    }
+
+    #[test]
+    fn test_naming_no_edited_file_does_not_touch() {
+        let mut all = vec![tool_use("e1", "Edit", json!({"file_path": "src/foo.rs"})), tool_result("e1", false, "ok")];
+        all.extend(bash("t1", "cargo test", false, "running lib/bar.rs"));
+        let s = claude(&rows(&all));
+        assert!(s.events[1].test.as_ref().is_some_and(|t| !t.touches_edited));
+    }
+
+    #[test]
+    fn failed_edit_edits_no_file() {
+        let s = claude(&rows(&[
+            tool_use("e1", "Write", json!({"file_path": "src/foo.rs"})),
+            tool_result("e1", true, "no"),
+        ]));
+        assert!(s.events[0].edits.is_empty());
+    }
+
+    #[test]
+    fn resumed_rows_give_one_event() {
+        let once = bash("t1", "make", false, "ok");
+        let s = claude(&rows(&[once.clone(), once].concat()));
+        assert_eq!(calls(&s).len(), 1);
+    }
+
+    #[test]
+    fn a_message_split_over_rows_counts_once() {
+        // Claude Code writes one row per content block, each repeating the message's usage and stop reason
+        let row = |block: Value| {
+            json!({"type": "assistant", "timestamp": "2026-11-25T10:00:00Z", "message":
+                   {"id": "m1", "stop_reason": "end_turn", "usage": {"output_tokens": 50}, "content": [block]}})
+        };
+        let s = claude(&rows(&[row(json!({"type": "thinking"})), row(json!({"type": "text", "text": "done"}))]));
+        assert_eq!(kinds(&s), vec![Kind::Usage, Kind::Stop, Kind::Message]);
+        assert_eq!(s.events[0].tokens, 50);
+    }
+
+    #[test]
+    fn cut_tail_is_skipped() {
+        let s = claude(&rows(&[tool_result("gone", false, "ok"), tool_use("t2", "Bash", json!({"command": "ls"}))]));
+        assert!(calls(&s).is_empty());
+    }
+
+    #[test]
+    fn bad_row_gives_an_empty_stream() {
+        let s = codex(&rows(&[json!({"type": "response_item", "timestamp": "2026-11-25T10:00:00Z", "payload": "x"})]));
+        assert!(s.events.is_empty());
+    }
+
+    #[test]
+    fn other_sources_give_no_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl");
+        let text: String = bash("t1", "make", false, "ok").iter().map(|v| format!("{v}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        assert!(read(&path, "gemini", None).events.is_empty());
+        assert_eq!(read(&path, "claude-code", None).events.len(), 1);
+        assert_eq!(read(&path, "claude-code", Some(1 << 20)).events.len(), 1);
+        assert!(read(&dir.path().join("missing"), "claude-code", None).events.is_empty());
+    }
+
+    #[test]
+    fn prompt_from_person_and_from_agent() {
+        let user =
+            |text: &str| json!({"type": "user", "timestamp": "2026-11-25T10:00:00Z", "message": {"content": text}});
+        let s = claude(&rows(&[user("fix the bug"), user(r#"<asm from="builder">done</asm>"#)]));
+        assert_eq!(kinds(&s), vec![Kind::Prompt { person: true }, Kind::Prompt { person: false }]);
+    }
+
+    #[test]
+    fn codex_stream_reads_calls_usage_stop_and_patch_edits() {
+        let row =
+            |payload: Value| json!({"type": "response_item", "timestamp": "2026-11-25T10:00:00Z", "payload": payload});
+        let count = row(json!({"type": "token_count",
+            "info": {"total_token_usage": {"total_tokens": 500}, "last_token_usage": {"output_tokens": 120}}}));
+        let s = codex(&rows(&[
+            json!({"type": "session_meta", "payload": {"cwd": "/w"}}),
+            row(json!({"type": "function_call", "name": "exec_command", "call_id": "c1",
+                       "arguments": "{\"cmd\": \"cargo test\"}"})),
+            row(json!({"type": "function_call_output", "call_id": "c1", "output": "Process exited with code 1"})),
+            count.clone(),
+            count, // Codex writes the same count again between calls
+            row(json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "c2",
+                       "input": "*** Begin Patch\n*** Update File: a/b.rs\n*** End Patch"})),
+            row(json!({"type": "custom_tool_call_output", "call_id": "c2", "output": "Success"})),
+            row(json!({"type": "task_complete"})),
+        ]));
+        assert_eq!(kinds(&s), vec![Kind::Call, Kind::Usage, Kind::Call, Kind::Stop]);
+        assert_eq!(s.events[0].outcome, Outcome::Error);
+        assert_eq!(s.events[1].tokens, 120);
+        assert_eq!(s.events[2].edits, vec!["a/b.rs".to_string()]);
+        assert_eq!(s.cwd.as_deref(), Some("/w"));
+    }
+
+    #[test]
+    fn event_keeps_no_text() {
+        let s = claude(&rows(&bash("t1", "cargo test secretword", true, OUTPUT)));
+        let shown = format!("{:?}", s.events);
+        assert!(!shown.contains("secretword") && !shown.contains("assertion"));
+    }
+}

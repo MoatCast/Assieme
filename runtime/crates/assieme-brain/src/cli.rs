@@ -6,6 +6,8 @@
 //! assieme quiet      quiet send: the asm stand-in on or off
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
+use crate::ladder::counting::Thresholds;
+use crate::ladder::{score, shadow};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -61,6 +63,20 @@ enum Cmd {
     Serve,
     /// One request to this machine's brain: parameters as JSON on stdin, the reply on stdout.
     Call { method: String },
+    /// Score the counting step against today's loop rule on recorded agent logs.
+    #[command(hide = true)]
+    LadderScore {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// Score this shadow log instead of replaying the recorded logs.
+        #[arg(long, value_name = "FILE")]
+        shadow: Option<PathBuf>,
+        /// The person's own labels, one JSON object per line.
+        #[arg(long, value_name = "FILE")]
+        labels: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -124,6 +140,22 @@ pub fn main(args: Vec<String>) -> i32 {
         Cmd::Mcp => crate::mcpserver::main(),
         Cmd::Serve => crate::run(vec![]),
         Cmd::Call { method } => remote::call_main(&method, None),
+        Cmd::LadderScore { claude_dir, codex_dir, shadow, labels } => {
+            let (claude, codex) = (
+                claude_dir.unwrap_or(home.join(".claude/projects")),
+                codex_dir.unwrap_or(home.join(".codex/sessions")),
+            );
+            match score::run(&claude, &codex, shadow.as_deref(), labels.as_deref()) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
     }
 }
 
@@ -238,7 +270,7 @@ struct StartTeam {
 }
 
 /// The brain's methods and its 15-second loop, as `serve` ran them. `asm brain` takes these at the cutover.
-pub fn brain() -> (Arc<Methods>, Loop) {
+pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let home = PathBuf::from(crate::rules::home());
     let (claude, codex) = (home.join(".claude/projects"), home.join(".codex/sessions"));
     let (rt, teams) = (Runtime::new("assieme", None), newteam::teams_dir());
@@ -429,6 +461,7 @@ pub fn brain() -> (Arc<Methods>, Loop) {
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
     let mut steps = Loop::default();
+    let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
     let (c, x, w) = (claude, codex, watching.clone());
     steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
     let (b, w) = (brain, watching.clone());
@@ -437,6 +470,17 @@ pub fn brain() -> (Arc<Methods>, Loop) {
         "machine",
         Box::new(|| {
             let _ = machine::tick(status::now_utc(), None);
+        }),
+    );
+    // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
+    // notifications or the steps below.
+    let shadow = shadow::Runner::new(Thresholds::default());
+    let mut ladder = Loop::default();
+    ladder.step(
+        "shadow",
+        Box::new(move || {
+            let now = status::now_utc();
+            drop(shadow.tick(&shadow::agents_now(&shadow_claude, &shadow_codex, now), now, None));
         }),
     );
     let s = sched;
@@ -461,7 +505,7 @@ pub fn brain() -> (Arc<Methods>, Loop) {
             }
         }),
     );
-    (methods, steps)
+    (methods, steps, ladder)
 }
 
 /// Keep Mac awake (Settings › General): `caffeinate -i` while a team runs. `-w` ties it to the brain, so it never

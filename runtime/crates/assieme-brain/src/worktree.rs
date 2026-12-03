@@ -3,6 +3,7 @@
 //! A role that runs in a container gets a clone at that path instead: a worktree's `.git` points into the project's
 //! own, and the container could write hooks there that later run on the Mac. Its commits come back with `sync`.
 use crate::prelude::*;
+use std::ffi::OsStr;
 use std::process::Output;
 
 /// Git options that run no hook or watcher a container agent could have planted.
@@ -48,11 +49,16 @@ pub fn is_clone(path: &str) -> bool {
 
 /// `git -C cwd args`, with SAFE in a container agent's clone.
 pub fn git(cwd: &str, args: &[&str]) -> std::io::Result<Output> {
+    git_env(cwd, args, &[])
+}
+
+/// [`git`] with these variables set.
+pub fn git_env(cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
     let mut cmd = std::process::Command::new("git");
     if is_clone(cwd) {
         cmd.args(SAFE);
     }
-    cmd.arg("-C").arg(cwd).args(args).stdin(std::process::Stdio::null()).output()
+    cmd.arg("-C").arg(cwd).args(args).envs(env.iter().copied()).stdin(std::process::Stdio::null()).output()
 }
 
 /// A git call's outcome: did it succeed, what it printed (trimmed) and what it said on stderr (trimmed).
