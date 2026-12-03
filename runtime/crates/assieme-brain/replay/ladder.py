@@ -274,7 +274,7 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None):
+def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=None):
     if os.path.isdir(out) and os.listdir(out):
         sys.exit(f'{out} is frozen; delete it by hand to rebuild')
     if not os.path.isfile(watch):
@@ -299,7 +299,12 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None):
     for r in best.values():
         if not r['staged']:
             starts[r['kind']][r['session']] = float(r['session'].rsplit('@', 1)[1])
-    split = {s: pool for kind in starts.values() for s, pool in split_sessions(kind).items()}
+    # a session keeps the pool it was first given, in a file beside the set so deleting the set to rebuild keeps it;
+    # sessions new to this build split among themselves
+    pools = pools or os.path.join(os.path.dirname(os.path.abspath(out)), 'pools.json')
+    split = json.load(open(pools)) if os.path.isfile(pools) else {}
+    split.update({s: pool for kind in starts.values()
+                  for s, pool in split_sessions({s: t for s, t in kind.items() if s not in split}).items()})
     files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
         name = 'train' if r['staged'] else split[r['session']]
@@ -311,6 +316,8 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None):
             name = 'unsure'
         files[name].append(r)
     os.makedirs(out, exist_ok=True)
+    with open(pools, 'w') as f:
+        json.dump(split, f)
     hashes = {}
     for name, rs in files.items():
         path = os.path.join(out, f'{name}.jsonl')

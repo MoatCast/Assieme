@@ -310,3 +310,18 @@ def test_a_mistyped_moments_path_freezes_nothing(tmp_path):
         ladder.testset(write(tmp_path / 'w.jsonl', []), 'none1', 'none2', str(tmp_path / 'set'),
                        moments=str(tmp_path / 'typo'))
     assert not (tmp_path / 'set').exists()
+
+
+def test_a_session_keeps_its_pool_when_the_set_is_rebuilt(tmp_path):
+    old = [moment(f'old {i}', i, 'working') for i in range(5)]
+    new = [moment(f'new {i}', 100 + i, 'working') for i in range(5)]
+    pools, none = str(tmp_path / 'pools.json'), str(tmp_path / 'none')
+    ladder.testset(write(tmp_path / 'w.jsonl', []), none, none, str(tmp_path / 'a'),
+                   moments=write(tmp_path / 'm1.jsonl', old), pools=pools)
+    ladder.testset(write(tmp_path / 'w.jsonl', []), none, none, str(tmp_path / 'b'),
+                   moments=write(tmp_path / 'm2.jsonl', old + new), pools=pools)
+    a, b = read_set(tmp_path / 'a'), read_set(tmp_path / 'b')
+    for name in ladder.SPLITS:
+        # the first build's pools are kept; only the new sessions are split, among themselves
+        assert sorted(r['text'] for r in b[name] if r['text'].startswith('old')) == sorted(r['text'] for r in a[name])
+    assert [r['text'] for r in b['test']] == ['old 4', 'new 4']
