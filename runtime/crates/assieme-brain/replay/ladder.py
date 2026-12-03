@@ -208,4 +208,5 @@ def coverage(path):
 
 
 if __name__ == '__main__':
-    {'coverage': coverage}[sys.argv[1]](*sys.argv[2:])
+    import labelling  # it imports this module
+    {'coverage': coverage, 'claude-label': labelling.claude_label}[sys.argv[1]](*sys.argv[2:])
