@@ -54,6 +54,7 @@ pub mod scripts;
 pub mod serve;
 pub mod settings;
 pub mod setup;
+pub mod signals;
 pub mod status;
 pub mod tasks;
 pub mod team;
