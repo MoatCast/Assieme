@@ -88,7 +88,8 @@ enum Cmd {
         /// Only logs written in the last N days.
         #[arg(long, value_name = "N")]
         days: Option<f64>,
-        /// A `record.py watch` file whose hook signals label the windows of their sessions (repeatable).
+        /// A `record.py watch` file whose hook signals label the windows of their sessions, besides the brain's own
+        /// `signals.jsonl` (repeatable).
         #[arg(long, value_name = "WATCH.jsonl")]
         signals: Vec<PathBuf>,
         #[arg(value_name = "OUT.jsonl")]
@@ -211,6 +212,8 @@ pub fn main(args: Vec<String>) -> i32 {
             let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code")];
             logs.extend(codex.into_iter().map(|d| (d, "codex")));
             let out = out.unwrap_or_else(|| home.join(".local/share/assieme-dev/ladder/moments.jsonl"));
+            let dir = crate::signals::file_path().parent().map(Path::to_path_buf).unwrap_or_default();
+            let signals: Vec<PathBuf> = crate::signals::files(&dir).into_iter().chain(signals).collect();
             match moments::export(&logs, days, &signals, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
@@ -507,7 +510,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let mut table = remote::Remotes::wrap(remotes.clone(), table);
     table.extend(remote::remote_handlers()); // what a Mac's brain asks of this one
     // hook signals, never routed to another machine: `wrap` would look up the machines on every hook
-    let signals = Arc::new(crate::signals::Signals::default());
+    let signals =
+        Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
     table.extend(crate::signals::Signals::handlers(signals));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.

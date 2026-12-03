@@ -314,22 +314,25 @@ impl Held {
     }
 }
 
-/// The hook signals in `record.py watch` files (their rows' `signals`), by session id, and how many were read. A
-/// signal of a kind this build does not know is left out.
-fn read_signals(watch: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
-    let (mut found, mut read) = (BTreeMap::<String, Vec<Signal>>::new(), 0);
-    for path in watch {
+/// The hook signals in the brain's signal files (a signal a line) and in `record.py watch` files (their rows'
+/// `signals`), by session id, and how many were read. A signal in more than one file counts once; one of a kind this
+/// build does not know is left out.
+fn read_signals(files: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
+    let (mut found, mut seen) = (BTreeMap::<String, Vec<Signal>>::new(), BTreeSet::new());
+    for path in files {
         for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
             let row = serde_json::from_str::<Value>(&line?).unwrap_or_default();
-            for s in row.get("signals").and_then(Value::as_array).into_iter().flatten() {
-                if let Ok(s) = serde_json::from_value::<Signal>(s.clone()) {
-                    read += 1;
+            let listed = row.get("signals").and_then(Value::as_array).cloned();
+            for s in listed.unwrap_or_else(|| vec![row]) {
+                let Ok(s) = serde_json::from_value::<Signal>(s) else { continue };
+                // the same signal from the brain's file and from a watch of it
+                if seen.insert((s.session.clone(), s.at_ms, serde_json::to_string(&s.event)?)) {
                     found.entry(s.session.clone()).or_default().push(s);
                 }
             }
         }
     }
-    Ok((found, read))
+    Ok((found, seen.len() as u64))
 }
 
 /// Adds the moments of every log under `logs` (folder, `status::Agent::source`) to `out`, labelled also by the hook
@@ -950,6 +953,30 @@ mod tests {
 
         // a second run adds nothing
         assert_eq!(export(&logs, None, &[w], &out).unwrap()["added"], 0);
+    }
+
+    #[test]
+    fn export_reads_the_brains_own_signal_files_and_counts_a_signal_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        write(&claude.join("p/c-1.jsonl"), &waiting());
+        // the brain's files: one signal per line, as `Signals::add` keeps them
+        let state = dir.path().join("state");
+        let kept = |name: &str, signals: &[Signal]| {
+            let rows: Vec<Value> = signals.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+            write(&state.join(name), &rows);
+        };
+        kept("signals.1.jsonl", &[permission("c-1", 12)]);
+        kept("signals.jsonl", &[stop_failed("c-1", 50, "rate_limit")]);
+        let w = dir.path().join("watch.jsonl");
+        watch(&w, &[permission("c-1", 12)]); // the same signal, also recorded by a watch
+        let mut files = crate::signals::files(&state);
+        files.push(w);
+        let out = dir.path().join("moments.jsonl");
+        let report = export(&[(claude, "claude-code")], None, &files, &out).unwrap();
+        assert_eq!(report["signals"]["read"], 2);
+        assert_eq!(report["hook"]["asking|claude"], json!({"real": 1, "staged": 0}));
+        assert_eq!(report["hook"]["at a limit|claude"], json!({"real": 1, "staged": 0}));
     }
 
     #[test]

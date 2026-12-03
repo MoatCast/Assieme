@@ -1,7 +1,7 @@
 //! Hook signals: the fields of a Claude Code or Codex hook that ladder step 1 needs, as one small typed event.
 //!
 //! Shared by `asm hook`, which builds a `Signal` from the hook's stdin and sends it to the brain over `brain.sock`,
-//! and the brain, which keeps the newest ones in memory. Every free-text field is cut to a fixed size, so one signal
+//! and the brain, which keeps the newest ones in memory and every one in `signals.jsonl`. Every free-text field is cut to a fixed size, so one signal
 //! always fits in `HOOK_PAYLOAD_MAX` however large the hook's payload was.
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,8 @@ pub const HOOK_DETAIL_MAX: usize = 1024;
 pub const HOOK_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5);
 /// How many signals the brain keeps in memory.
 pub const SIGNALS_KEEP: usize = 1000;
+/// Past this size the brain's signal file starts again, the full one kept as `signals.1.jsonl`.
+pub const SIGNALS_FILE_MAX: u64 = 50 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Signal {
@@ -171,17 +173,50 @@ pub fn cut(s: &str, max: usize) -> String {
     s.to_string()
 }
 
-/// The newest `SIGNALS_KEEP` signals, numbered on arrival. Kept in memory only.
+/// The newest `SIGNALS_KEEP` signals, numbered on arrival, in memory; and every signal in a file when it has one
+/// (file, size cap).
 #[derive(Default)]
-pub struct Signals(Mutex<(u64, std::collections::VecDeque<Signal>)>);
+pub struct Signals(Mutex<(u64, std::collections::VecDeque<Signal>)>, Option<(PathBuf, u64)>);
+
+/// The brain's signal file, `signals.jsonl` in its state folder, beside `shadow.jsonl`.
+pub fn file_path() -> PathBuf {
+    crate::quiet::state_dir().join("signals.jsonl")
+}
+
+/// The signal files in `dir` that exist, oldest first: the ladder export reads them.
+pub fn files(dir: &Path) -> Vec<PathBuf> {
+    ["signals.1.jsonl", "signals.jsonl"].iter().map(|n| dir.join(n)).filter(|p| p.is_file()).collect()
+}
+
+/// Appends one signal as a JSON line, starting a new file past `max` bytes. Never fatal: a hook's signal is worth
+/// less than its reply.
+fn keep(s: &Signal, file: &Path, max: u64) -> Option<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let line = format!("{}\n", serde_json::to_string(s).ok()?);
+    std::fs::create_dir_all(file.parent()?).ok()?;
+    if std::fs::metadata(file).is_ok_and(|m| m.len() + line.len() as u64 > max) {
+        std::fs::rename(file, file.with_extension("1.jsonl")).ok()?;
+    }
+    // the owner's commands and messages are in it: readable by the owner alone
+    let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file).ok()?;
+    std::io::Write::write_all(&mut f, line.as_bytes()).ok()
+}
 
 impl Signals {
+    /// A store that also keeps every signal in `file`.
+    pub fn on_disk(file: PathBuf, max: u64) -> Signals {
+        Signals(Mutex::default(), Some((file, max)))
+    }
+
     /// Stores one signal with the next seq; the oldest goes past SIGNALS_KEEP. Returns its seq.
     pub fn add(&self, mut s: Signal) -> u64 {
         let mut guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (next, kept) = &mut *guard;
         *next += 1;
         s.seq = *next;
+        if let Some((file, max)) = &self.1 {
+            let _ = keep(&s, file, *max); // under the lock: lines in seq order, one rotation at a time
+        }
         if kept.len() == SIGNALS_KEEP {
             kept.pop_front();
         }
@@ -245,6 +280,50 @@ mod tests {
         assert_eq!(all[0].seq, 7); // 1..=6 dropped
         assert_eq!(store.since(0, Some("t2")).len(), 1);
         assert!(store.since(last, None).is_empty());
+    }
+
+    fn kept(file: &Path) -> Vec<Signal> {
+        std::fs::read_to_string(file).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn every_signal_added_is_also_kept_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state/signals.jsonl");
+        let store = Signals::on_disk(file.clone(), SIGNALS_FILE_MAX);
+        store.add(sig("t1"));
+        store.add(sig("t2"));
+        let lines = kept(&file);
+        assert_eq!(lines.iter().map(|s| (s.seq, s.terminal.as_str())).collect::<Vec<_>>(), [(1, "t1"), (2, "t2")]);
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(files(dir.path().join("state").as_path()), vec![file]);
+    }
+
+    #[test]
+    fn past_the_cap_the_file_rotates_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("signals.jsonl");
+        let one = serde_json::to_string(&sig("t1")).unwrap().len() as u64 + 1;
+        let store = Signals::on_disk(file.clone(), 2 * one + 2); // two lines fit, a third does not
+        for t in ["t1", "t2", "t3", "t4", "t5"] {
+            store.add(sig(t));
+        }
+        let older = dir.path().join("signals.1.jsonl");
+        let terminals = |f: &Path| kept(f).into_iter().map(|s| s.terminal).collect::<Vec<_>>();
+        assert_eq!(terminals(&older), ["t3", "t4"]); // the first rotation's file was replaced
+        assert_eq!(terminals(&file), ["t5"]);
+        assert_eq!(files(dir.path()), vec![older, file]); // oldest first
+    }
+
+    #[test]
+    fn a_file_it_cannot_write_never_stops_add() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("not-a-folder"), "").unwrap();
+        let store = Signals::on_disk(dir.path().join("not-a-folder/signals.jsonl"), SIGNALS_FILE_MAX);
+        assert_eq!((store.add(sig("t1")), store.add(sig("t2"))), (1, 2));
+        assert_eq!(store.since(0, None).len(), 2);
+        assert!(files(dir.path()).is_empty());
     }
 
     #[test]
