@@ -3,7 +3,8 @@
 //! Only the limit fields are read, never message text.
 //! - Codex writes `rate_limits` (primary and secondary windows, `used_percent`, `resets_at`) on `token_count` events.
 //! - Claude Code writes no running percentage to its transcript, so a Claude entry exists only while a limit is
-//!   reached, from `rate_limit_info` (`status`, `resetsAt`, `rateLimitType`).
+//!   reached: `quotaLimits` on the API error row (Claude Code 2.1), or the older `rate_limit_info`, with the same
+//!   fields (`status`, `resetsAt`, `rateLimitType`).
 use crate::adapters::{mtime_or_zero, seconds};
 use crate::prelude::*;
 use crate::status::tail_rows;
@@ -82,8 +83,10 @@ fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
 fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
     let mut latest = None;
     for (_, o) in timed_rows(paths) {
-        if let Some(Value::Object(info)) = o.get("rate_limit_info") {
-            latest = Some(info.clone());
+        for key in ["rate_limit_info", "quotaLimits"] {
+            if let Some(Value::Object(info)) = o.get(key) {
+                latest = Some(info.clone());
+            }
         }
     }
     let latest = latest?;

@@ -213,7 +213,7 @@ impl Builder {
         {
             return Ok(());
         }
-        // `rate_limit_info` is the field limits.rs reads; Claude Code 2.1 writes `quotaLimits` on its error row
+        // as limits.rs: Claude Code 2.1 writes `quotaLimits` on its error row, older versions `rate_limit_info`
         for key in ["rate_limit_info", "quotaLimits"] {
             if let Some(Value::Object(info)) = o.get(key)
                 && info.get("status").and_then(Value::as_str) == Some("rejected")
