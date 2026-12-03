@@ -26,6 +26,7 @@ pub mod fixes;
 pub mod herdr;
 pub mod hook;
 pub mod improve;
+pub mod ladder;
 pub mod launch;
 pub mod limits;
 pub mod live;

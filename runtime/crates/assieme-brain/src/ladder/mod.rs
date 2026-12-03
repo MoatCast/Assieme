@@ -1,0 +1,4 @@
+//! The intelligence ladder, in shadow mode: it logs what it would have flagged and acts on no agent.
+//! Step 2, counting, reads the transcripts the brain already reads.
+
+pub mod events;

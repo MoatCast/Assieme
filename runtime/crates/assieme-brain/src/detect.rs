@@ -550,18 +550,23 @@ pub fn changes_something(tool: Option<&str>, command: Option<&str>) -> bool {
     false
 }
 
+/// A text with its paths and numbers blanked out.
+pub(crate) fn scrub(text: &str) -> String {
+    static PATH: LazyLock<Regex> = LazyLock::new(|| re(r"[\w.~-]*/[^\s:]*"));
+    static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"\d+"));
+    DIGITS.replace_all(&PATH.replace_all(text, "/"), "n").into_owned()
+}
+
 /// Failed output -> a fingerprint that ignores numbers and paths, or None if it says nothing. The text isn't kept.
 pub fn failure_sig(text: &str) -> Option<String> {
     use sha1::{Digest, Sha1};
-    static PATH: LazyLock<Regex> = LazyLock::new(|| re(r"[\w.~-]*/[^\s:]*"));
-    static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"\d+"));
     let lines: Vec<&str> = util::lines(text)
         .into_iter()
         .map(|x| x.trim_matches(char::is_whitespace))
         .filter(|x| !x.is_empty() && !LOG_NOISE.is_match(x))
         .collect();
     let tail = lines[lines.len().saturating_sub(2)..].join(" ").to_lowercase();
-    let tail = DIGITS.replace_all(&PATH.replace_all(&tail, "/"), "n").into_owned();
+    let tail = scrub(&tail);
     if tail.chars().count() < 20 {
         return None;
     }
