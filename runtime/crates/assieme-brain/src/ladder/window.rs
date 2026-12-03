@@ -376,8 +376,21 @@ pub fn scrub_secrets(text: &str) -> String {
             // `sk-` only where a word starts (or after a printed `\n`): "task-list" holds no key
             (r"(^|[^A-Za-z0-9]|\\[nrt])sk-[A-Za-z0-9_-]{8,}".into(), "${1}<secret>"),
             (r"(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]+|xox[abpr]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}".into(), "<secret>"),
+            (
+                r"(?:sk|rk)_live_[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{20,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{20,}"
+                    .into(),
+                "<secret>",
+            ),
             (r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}".into(), "${1}<secret>"),
-            (format!(r#"(?i)("{NAME}"\s*:\s*)(?:"(?:\\.|[^"\\])*")"#), r#"${1}"<secret>""#),
+            // a password inside a URL
+            (r#"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"']*:)[^/\s@"']+@"#.into(), "${1}<secret>@"),
+            // a quoted name in JSON, also JSON written inside a string, or in a Python dict; the value a text or a list
+            (
+                format!(r#"(?i)(\\?["']{NAME}\\?["']\s*:\s*)(?:\\"(?:[^\\]|\\[^"])*\\"|{QUOTED}|\[[^\]]*\])"#),
+                r#"${1}"<secret>""#,
+            ),
+            // `name: value` as in YAML or a header, only where the value ends the line or the quote: `key: String,` is code
+            (format!(r#"(?im)({NAME}:[ \t]+)[^\s"',;(){{}}<>\[\]]{{6,}}([ \t\r]*(?:$|["']))"#), "${1}<secret>${2}"),
             // `NAME=value`, or `NAME = "value"`: unquoted after spaces is code, not a value
             (format!(r#"(?i)({NAME})(?:(=)(?:{QUOTED}|[^\s"']+)|(\s*=\s*)(?:{QUOTED}))"#), "${1}${2}${3}<secret>"),
         ]
@@ -635,12 +648,31 @@ mod tests {
             ("abcdef", "PGPASSWD=abcdef psql".to_string()),
             ("abcdef", r#"client_secret = "abcdef""#.to_string()),
             ("abcdef", r#"{"access_token": "abcdef\"abcdef", "n": 1}"#.to_string()),
+            ("abcdef", r#"curl -d "{\"password\": \"abcdef\", \"n\": 1}""#.to_string()),
+            ("abcdef", "{'api_key': 'abcdef'}".to_string()),
+            ("abcdef", r#"{"tokens": ["abcdef", "abcdef"]}"#.to_string()),
+            ("abcdef", "db:\n  password: abcdef99\n  port: 5".to_string()),
+            ("abcdef", r#"curl -H "X-Api-Key: abcdef99" host"#.to_string()),
+            ("abcdef", "postgres://admin:abcdef@db.local/app".to_string()),
+            ("abcdef", concat!("sk_", "live_abcdefabcdef").to_string()),
+            ("abcdef", concat!("AI", "zaabcdefabcdefabcdefabcdef").to_string()),
+            ("abcdef", concat!("gl", "pat-abcdefabcdef").to_string()),
+            ("abcdef", concat!("np", "m_abcdefabcdefabcdefabcdef").to_string()),
         ] {
             let out = scrub_secrets(&input);
             assert!(out.contains("<secret>"), "{input} -> {out}");
             assert!(!out.contains(secret), "{input} -> {out}");
         }
-        for plain in ["a task-list and risk-free work", "the key is in the drawer", r#"{"tokens": 5}"#, "token count"] {
+        for plain in [
+            "a task-list and risk-free work",
+            "the key is in the drawer",
+            r#"{"tokens": 5}"#,
+            "token count",
+            "    token: String,",
+            "the primary key: the user id",
+            "open http://localhost:3000/a@b",
+            "npm_config_registry",
+        ] {
             assert_eq!(scrub_secrets(plain), plain);
         }
     }
