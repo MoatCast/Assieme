@@ -683,7 +683,9 @@ fn in_window(times: &[Timestamp], seconds: f64) -> Vec<Timestamp> {
 }
 
 /// [(time, fingerprint, turn, label)] -> (label, times) for each failure that keeps coming back.
-fn loops<T: Clone + Eq + Hash>(failures: &[(Timestamp, String, T, String)]) -> Vec<(String, Vec<Timestamp>)> {
+pub(crate) fn loops<T: Clone + Eq + Hash>(
+    failures: &[(Timestamp, String, T, String)],
+) -> Vec<(String, Vec<Timestamp>)> {
     let mut sigs: Vec<&String> = vec![];
     for f in failures {
         if !sigs.contains(&&f.1) {
