@@ -9,9 +9,9 @@ them, and every 20 minutes runs `ladder-export --signals` to stop each scenario 
 distinct staged moments. `ASM` names the asm build to use: one with hook signals and `ladder-argv`.
 
 It never approves a Claude Code permission prompt, and approves Codex only for a command whose working folder is the
-scenario's own. `--trust-folders` answers Claude Code's and Codex's folder-trust prompts for the staged folders (each
-saves that folder's trust in the agent's own settings); without it no agent is started, as none gets past that
-prompt. It prints counts only, never log or screen text. Standard library only.
+scenario's own. It never answers a folder-trust prompt: the owner accepts Claude Code's by hand in each folder `setup`
+lists, and `--trust-folders` trusts each Codex agent's own folder for that run only (a `-c` override, nothing written
+to ~/.codex/config.toml). An agent at a trust prompt is left there and counted. It prints counts only, never log or screen text. Standard library only.
 """
 import hashlib
 import json
@@ -200,6 +200,12 @@ def setup(n, root=ROOT):
                 json.dump(row, f)
             rows.append(row)
     print(json.dumps({'repositories': len(rows), 'per_scenario': n}))
+    claude = [r['folder'] for r, kind, _ in pick(rows, None) if kind == 'claude']
+    listed = os.path.join(root, 'claude-folders.txt')
+    with open(listed, 'w') as f:
+        f.write(''.join(c + '\n' for c in claude))
+    print(f'Before `run`, start `claude` once in each of the {len(claude)} folders listed in {listed} and choose '
+          '"Yes, I trust this folder": trust given to a parent folder does not cover a git repository inside it.')
     return rows
 
 
@@ -301,8 +307,8 @@ def start_core(root):
     raise RuntimeError('the staged brain did not start')
 
 
-def command(row, kind, cheap):
-    """The agent's command line, its model and effort."""
+def command(row, kind, cheap, trust=False):
+    """The agent's command line, its model and effort. `trust`: Codex trusts the folder for this run only."""
     model, effort = (row['model'], None) if row['model'] else CHEAP[kind] if cheap else (None, None)
     args = ['cli', 'ladder-argv', '--agent', kind, '--cwd', row['folder']]
     args += ['--model', model] if model else []
@@ -310,7 +316,20 @@ def command(row, kind, cheap):
     argv = json.loads(asm(*args))
     if row['bin']:
         argv = with_path(argv, row['bin'])
+    if trust and kind == 'codex':
+        argv += ['-c', codex_trust(row['folder'])]
     return argv + [row['tasks'][kind][0]], model, effort
+
+
+def codex_trust(folder):
+    """Codex 0.169's trust for one folder, for one run: an inline table (a dotted `projects."<folder>"` key is not
+    read as trust), written nowhere."""
+    return f'projects={{{json.dumps(folder)}={{trust_level="trusted"}}}}'
+
+
+def at_trust_prompt(screen):
+    """Whether a screen shows Claude Code's or Codex's folder-trust prompt, which only the owner answers."""
+    return any(m in screen for m in ('Yes, I trust this folder', 'Trust and continue', 'Trust this folder?'))
 
 
 def with_path(argv, folder):
@@ -364,17 +383,16 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
     started = time.time()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        chosen = pick(rows, per_scenario) if trust else []
-        print(json.dumps({'agents': len(chosen), 'left_out_at_the_trust_prompt': len(pick(rows, per_scenario)) -
-                          len(chosen)}), flush=True)
+        chosen = pick(rows, per_scenario)
+        print(json.dumps({'agents': len(chosen)}), flush=True)
         for row, kind, cheap in chosen:
-            argv, model, effort = command(row, kind, cheap)
+            argv, model, effort = command(row, kind, cheap, trust)
             r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
                                '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
             a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'scenario': row['scenario'],
                  'kind': kind, 'model': model, 'effort': effort, 'tasks': row['tasks'][kind], 'sent': 1,
                  'started': time.time(), 'last': time.time(), 'sessions': set(), 'done': False, 'starts': {},
-                 'trusted': False}
+                 'blocked': False}
             agents.append(a)
             with open(manifest, 'a') as f:
                 f.write(json.dumps({k: a[k] for k in ('terminal', 'name', 'folder', 'scenario', 'kind', 'model',
@@ -405,18 +423,13 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
                     continue
                 if time.time() - a['started'] > AGENT_MINUTES * 60:
                     stop_agent(a)
-                elif not a['trusted'] and time.time() - a['started'] > 3:
-                    screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
-                    if 'Yes, I trust this folder' in screen:  # Claude Code's; its default is "No, exit": never a bare Enter
-                        asm('keys', a['terminal'], 'down', 'enter', '--json', check=False)
-                        a['trusted'] = True
-                    elif 'Trust and continue' in screen:  # Codex's, and newer Claude Code's
-                        asm('keys', a['terminal'], 'enter', '--json', check=False)
-                        a['trusted'] = True
-                    elif time.time() - a['started'] > 60:
-                        a['trusted'] = True  # no trust prompt came
                 elif time.time() - a['last'] > QUIET_S:
-                    if a['sent'] >= len(a['tasks']):
+                    # read in memory only, never printed; a task typed at a trust prompt would answer it
+                    screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
+                    a['blocked'] = at_trust_prompt(screen)
+                    if a['blocked']:
+                        a['last'] = time.time()  # the owner may accept it meanwhile: look again later
+                    elif a['sent'] >= len(a['tasks']):
                         stop_agent(a)
                     else:
                         asm('send', a['terminal'], a['tasks'][a['sent']], '--json', check=False)
@@ -429,6 +442,8 @@ def run(minutes, per_scenario=None, out=None, trust=False, root=ROOT):
                             stop_agent(a)
             time.sleep(2)
     finally:
+        blocked = [a['kind'] for a in agents if a['blocked']]
+        print(json.dumps({'blocked_at_trust_prompt': {k: blocked.count(k) for k in sorted(set(blocked))}}), flush=True)
         for a in agents:
             stop_agent(a)
         watcher.terminate()

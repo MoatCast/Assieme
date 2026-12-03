@@ -76,6 +76,20 @@ def test_an_approval_is_judged_on_the_call_next_to_it_in_time():
     assert staged.start_of(ask, None) is None
 
 
+def test_trust_is_never_answered_on_screen_and_codex_trusts_its_folder_for_the_run_only(tmp_path):
+    assert staged.at_trust_prompt('Do you trust the files in this folder?\n> 1. Yes, I trust this folder')
+    assert staged.at_trust_prompt('Trust this folder? ...\n> 1. Trust and continue')
+    assert not staged.at_trust_prompt('> Ask Codex to do anything')
+    assert staged.codex_trust('/s/a b') == 'projects={"/s/a b"={trust_level="trusted"}}'
+
+
+def test_setup_lists_the_folders_whose_claude_trust_the_owner_accepts(tmp_path, capsys):
+    rows = staged.setup(2, root=str(tmp_path))
+    listed = (tmp_path / 'claude-folders.txt').read_text().split()
+    assert listed == [r['folder'] for r, k, _ in staged.pick(rows, None) if k == 'claude'] and listed
+    assert str(tmp_path / 'claude-folders.txt') in capsys.readouterr().out
+
+
 def test_questions_get_their_first_option_and_other_signals_nothing():
     claude, codex = {'kind': 'claude', 'folder': '/s'}, {'kind': 'codex', 'folder': '/s'}
     assert staged.answer({'type': 'permission', 'tool': 'AskUserQuestion'}, claude, None) == ['enter']
