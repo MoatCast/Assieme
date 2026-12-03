@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::shadow;
+use crate::ladder::{score, shadow};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -63,6 +63,20 @@ enum Cmd {
     Serve,
     /// One request to this machine's brain: parameters as JSON on stdin, the reply on stdout.
     Call { method: String },
+    /// Score the counting step against today's loop rule on recorded agent logs.
+    #[command(hide = true)]
+    LadderScore {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// Score this shadow log instead of replaying the recorded logs.
+        #[arg(long, value_name = "FILE")]
+        shadow: Option<PathBuf>,
+        /// The person's own labels, one JSON object per line.
+        #[arg(long, value_name = "FILE")]
+        labels: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -126,6 +140,22 @@ pub fn main(args: Vec<String>) -> i32 {
         Cmd::Mcp => crate::mcpserver::main(),
         Cmd::Serve => crate::run(vec![]),
         Cmd::Call { method } => remote::call_main(&method, None),
+        Cmd::LadderScore { claude_dir, codex_dir, shadow, labels } => {
+            let (claude, codex) = (
+                claude_dir.unwrap_or(home.join(".claude/projects")),
+                codex_dir.unwrap_or(home.join(".codex/sessions")),
+            );
+            match score::run(&claude, &codex, shadow.as_deref(), labels.as_deref()) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
     }
 }
 

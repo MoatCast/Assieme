@@ -10,6 +10,7 @@ Use `python3` for every command.
 | Hook coverage | `python ladder.py coverage …/watch.jsonl` |
 | Freeze the labelled test set | `python ladder.py testset …/watch.jsonl …/testset.jsonl` |
 | The owner's labelling hour | `python ladder.py label …/watch.jsonl …/hand-labels.jsonl` |
+| Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
 
 ## The labelling hour (about 60 minutes, any time, in pieces)
 

@@ -181,6 +181,8 @@ impl Runner {
                 watched.insert(path.clone(), w);
                 continue;
             };
+            // shortcut: a row written with a time before the cursor is not counted (18 of 7,008 recorded rows run
+            // backwards); keep a file offset if that matters
             let new: Vec<bool> = cursors(&stream.events).map(|c| c > w.cursor).collect();
             w.cursor = w.cursor.max(last);
             let agent = path.to_string_lossy();

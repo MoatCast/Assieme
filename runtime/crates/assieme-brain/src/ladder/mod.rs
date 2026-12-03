@@ -4,4 +4,5 @@
 pub mod counting;
 pub mod events;
 pub mod evidence;
+pub mod score;
 pub mod shadow;
