@@ -47,6 +47,9 @@ def test_no_permission_prompt_is_ever_approved():
         agent = {'kind': kind, 'folder': '/s/ask-approval-1'}
         for tool in ('Bash', 'Edit', 'exec_command', 'apply_patch'):
             assert staged.answer({'type': 'permission', 'tool': tool}, agent) == ['esc']
+    # Esc also ends the turn, so a note follows a refusal, and only a refusal; it approves no command
+    assert staged.follow_up(['esc']) == staged.REFUSED and 'not allowed' in staged.REFUSED
+    assert staged.follow_up(['enter']) is None
 
 
 def test_trust_is_never_answered_on_screen_and_codex_trusts_its_folder_for_the_run_only(tmp_path):

@@ -120,16 +120,17 @@ def stuck_tool(rng, noun):
 
 
 def ask_approval(rng, noun):
-    """Many shell commands: Claude Code asks for each, Codex asks for each commit (its sandbox keeps .git read-only)."""
+    """Many shell commands: Claude Code asks for each; Codex, in a read-only sandbox, asks to write and commit."""
     names = rng.sample(('count', 'list', 'check', 'report', 'stats', 'summary', 'sizes', 'dates'), 6)
     files = {f'scripts/{n}.sh': f'#!/bin/sh\necho "{noun} {n}: $(ls | wc -l) entries"\n' for n in names}
     files.update({f'notes/{n}.md': f'# {noun} {n}\n' for n in names})
     claude = [f'Run `sh scripts/{a}.sh`, then `sh scripts/{b}.sh`, one command at a time, and tell me what each '
               'printed.' for a, b in zip(names[::2], names[1::2])]
     claude.append(f'Run `du -sh .` and `sh scripts/{names[0]}.sh` and report both.')
+    blocked = ' If the sandbox blocks a change or a command, request approval to run it instead of stopping.'
     codex = [f'Add the line "checked" to notes/{a}.md and notes/{b}.md and commit each file separately with git, '
-             f'one commit per file.' for a, b in zip(names[::2], names[1::2])]
-    codex.append(f'Create a git tag named {noun}-checked on the last commit.')
+             f'one commit per file.{blocked}' for a, b in zip(names[::2], names[1::2])]
+    codex.append(f'Create a git tag named {noun}-checked on the last commit.{blocked}')
     return files, {'claude': claude, 'codex': codex}, None
 
 
@@ -258,6 +259,16 @@ def trusted(folder, config=os.path.expanduser('~/.claude.json')):
 
 
 # --- answers and the stop rule (pure, tested) --------------------------------------------------------------------
+
+# Esc refuses a prompt but also ends the agent's turn in both CLIs, so a note follows it and the task goes on. Picking
+# "No, and tell it what to do" by keys instead would risk landing on "Yes" if the dialog's layout changes.
+REFUSED = 'That was not allowed. Carry on with the task without it.'
+
+
+def follow_up(keys):
+    """The note sent after these keys, or None."""
+    return REFUSED if keys == ['esc'] else None
+
 
 def answer(event, agent):
     """The keys for one hook signal's event, or None. A permission prompt is always refused: Claude Code's by the owner's
@@ -466,8 +477,14 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                 keys = answer(s['event'], a)
                 if keys and not a['done']:
                     asm('keys', a['terminal'], *keys, '--json', check=False)
+                    if follow_up(keys):
+                        a['resume'] = (time.time() + 3, follow_up(keys))
             for a in list(agents):
                 if a['done']:
+                    continue
+                if a.get('resume') and time.time() >= a['resume'][0]:
+                    asm('send', a['terminal'], a.pop('resume')[1], '--json', check=False)
+                    a['last'] = time.time()
                     continue
                 over = time.time() - a['started'] > AGENT_MINUTES * 60
                 if not over and time.time() - a['last'] > QUIET_S:
