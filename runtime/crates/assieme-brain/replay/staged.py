@@ -318,9 +318,9 @@ def start_core(root):
     raise RuntimeError('the staged brain did not start')
 
 
-def command(row, kind, cheap, root=ROOT):
+def command(row, kind, root=ROOT):
     """The agent's command line, its model and effort. Codex trusts its folder for this run only."""
-    model, effort = (row['model'], None) if row['model'] else CHEAP[kind] if cheap else (None, None)
+    model, effort = (row['model'], None) if row['model'] else CHEAP[kind]  # never the owner's default model
     args = ['cli', 'ladder-argv', '--agent', kind, '--cwd', row['folder']]
     args += ['--model', model] if model else []
     args += ['--effort', effort] if effort else []
@@ -354,15 +354,14 @@ def with_path(argv, folder):
 
 
 def pick(rows, per_scenario):
-    """(Codex repository row or Claude Code folder name, kind, cheap) for the agents to start: up to K of each kind
-    per scenario, about three in four on the cheap models."""
+    """(Codex repository row or Claude Code folder name, kind) for the agents to start: up to K of each kind per
+    scenario."""
     chosen = []
     for scenario in SCENARIOS:
         mine = sorted((r for r in rows if r['scenario'] == scenario), key=lambda r: r['name'])[:per_scenario]
         chosen += [(row, 'codex') for row in mine]
         chosen += [(name, 'claude') for name in [n for n, s in CLAUDE_FOLDERS.items() if s == scenario][:per_scenario]]
-    return [(slot, kind, (kind == 'codex' and slot['model'] is not None) or i % 4 != 3)
-            for i, (slot, kind) in enumerate(chosen)]
+    return chosen
 
 
 def run_name(folder_name, manifest):
@@ -386,7 +385,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
     agents, end, cursor = [], time.time() + minutes * 60, (record.brain('signals.list', since=0) or {}).get('next', 0)
     stopped = set()  # scenarios at their target
 
-    def start(slot, kind, cheap):
+    def start(slot, kind):
         folder_name = slot if kind == 'claude' else None
         if kind == 'claude':  # a fresh project in the same trusted folder
             folder, name = os.path.join(root, slot), run_name(slot, manifest)
@@ -394,11 +393,11 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
             row = project(folder, CLAUDE_FOLDERS[slot], name, root)
         else:
             row = slot
-        argv, model, effort = command(row, kind, cheap, root)
+        argv, model, effort = command(row, kind, root)
         r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
                            '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
         a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'folder_name': folder_name,
-             'scenario': row['scenario'], 'kind': kind, 'model': model, 'effort': effort, 'cheap': cheap,
+             'scenario': row['scenario'], 'kind': kind, 'model': model, 'effort': effort,
              'tasks': row['tasks'][kind], 'sent': 1, 'started': time.time(), 'last': time.time(), 'sessions': set(),
              'done': False, 'blocked': False, 'slot': slot}
         agents.append(a)
@@ -431,9 +430,9 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
         chosen = pick(rows, per_scenario)
         untrusted = [slot for slot, kind, _ in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
         print(json.dumps({'agents': len(chosen) - len(untrusted), 'claude_folders_not_trusted': untrusted}), flush=True)
-        for slot, kind, cheap in chosen:
+        for slot, kind in chosen:
             if slot not in untrusted:
-                start(slot, kind, cheap)
+                start(slot, kind)
         pending, last_export = [], time.time()
         while time.time() < end and not all(a['done'] for a in agents):
             by_terminal = {a['terminal']: a for a in agents if not a['done']}
@@ -473,7 +472,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                     stop_agent(a)
                     if a['kind'] == 'claude' and not a['blocked'] and a['scenario'] not in stopped and \
                             end - time.time() > QUIET_S:
-                        start(a['slot'], 'claude', a['cheap'])  # its folder's next run
+                        start(a['slot'], 'claude')  # its folder's next run
             if time.time() - last_export > EXPORT_EVERY:
                 last_export = time.time()
                 stopped |= finished(export())

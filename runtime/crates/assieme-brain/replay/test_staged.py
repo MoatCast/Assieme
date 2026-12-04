@@ -132,15 +132,24 @@ def test_a_scenario_stops_at_its_target_of_distinct_staged_moments(tmp_path):
     assert staged.finished(counts) == set()
 
 
-def test_about_three_in_four_agents_run_on_the_cheap_models(tmp_path):
+def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
     rows = staged.setup(4, root=str(tmp_path))
     chosen = staged.pick(rows, None)
-    others = [c for c in chosen if c[1] == 'claude' or c[0]['model'] is None]
-    assert 0.6 <= sum(c[2] for c in others) / len(others) <= 0.85
-    assert sum(k == 'claude' for _, k, _ in chosen) == len(staged.CLAUDE_FOLDERS)
+    assert sum(k == 'claude' for _, k in chosen) == len(staged.CLAUDE_FOLDERS)
+    asked = []
+    monkeypatch.setattr(staged, 'asm', lambda *a: asked.append(a) or '["agent"]')
+    for slot, kind in chosen:
+        row = slot if kind == 'codex' else staged.project(str(tmp_path / slot), staged.CLAUDE_FOLDERS[slot], slot,
+                                                         str(tmp_path))
+        _, model, effort = staged.command(row, kind, str(tmp_path))
+        if row['model']:  # failed-model's model that does not exist
+            assert model == row['model'] and row['scenario'] == 'failed-model'
+        else:
+            assert (model, effort) == staged.CHEAP[kind], (kind, model)
+    assert all('--model' in a for a in asked)  # never the owner's default model
     one = staged.pick(rows, 1)
     scenario = lambda slot, kind: slot['scenario'] if kind == 'codex' else staged.CLAUDE_FOLDERS[slot]  # noqa: E731
-    assert [(scenario(s, k), k) for s, k, _ in one] == [
+    assert [(scenario(s, k), k) for s, k in one] == [
         ('stuck-test', 'codex'), ('stuck-test', 'claude'), ('stuck-tool', 'codex'), ('stuck-tool', 'claude'),
         ('ask-approval', 'codex'), ('ask-approval', 'claude'), ('ask-question', 'codex'), ('ask-question', 'claude'),
         ('failed-model', 'codex')]
