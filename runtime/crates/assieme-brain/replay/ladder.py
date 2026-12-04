@@ -315,7 +315,8 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         name = 'train' if r['staged'] else split[r['session']]
         if r['public']:
             name = 'test-public' if name == 'test' else 'train'
-        if name == 'calibrate' and r['source'] == 'claude':  # calibration rests on hook and owner labels only
+        # calibration and test rest on log, hook and owner labels only: Claude would be grading its own labels
+        if name in ('calibrate', 'test', 'test-public') and r['source'] == 'claude' and r['label'] is not None:
             continue
         if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
             if name == 'calibrate':

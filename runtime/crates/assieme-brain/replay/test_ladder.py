@@ -181,7 +181,8 @@ def test_same_screen_lands_in_one_split_only(tmp_path):
 
 def test_owner_answer_wins_and_unsure_rows_go_by_split(tmp_path):
     # one session only (all test): a Claude-unsure row the owner did not check goes to unsure.jsonl;
-    # a confident Claude row the owner corrected lands in test.jsonl with source 'owner' and the owner's label
+    # a confident Claude row the owner corrected lands in test.jsonl with source 'owner' and the owner's label;
+    # a confident Claude row the owner left alone stays out of test
     watch = write(tmp_path / 'w.jsonl', [])
     claude = write(tmp_path / 'c.jsonl', [claude_row('unclear', 1, None), claude_row('wrong', 1, 'idle'),
                                           claude_row('kept', 1, 'working')])
@@ -191,7 +192,7 @@ def test_owner_answer_wins_and_unsure_rows_go_by_split(tmp_path):
     got = read_set(tmp_path / 'set')
     assert [r['text'] for r in got['unsure']] == ['unclear'] and not got['train'] and not got['calibrate']
     test = {r['text']: (r['label'], r['candidates'], r['source']) for r in got['test']}
-    assert test == {'wrong': ('failed', ['failed'], 'owner'), 'kept': ('working', ['working'], 'claude')}
+    assert test == {'wrong': ('failed', ['failed'], 'owner')}
 
 
 def test_each_agent_kind_splits_on_its_own(tmp_path):
@@ -212,7 +213,7 @@ def test_train_keeps_unsure_rows_and_calibrate_drops_them(tmp_path):
     assert got == {'train': ['unclear 0', 'unclear 1', 'unclear 2'], 'calibrate': [], 'test': [], 'unsure': ['unclear 4']}
 
 
-def test_calibrate_holds_no_claude_labels(tmp_path):
+def test_calibrate_and_test_hold_no_claude_labels(tmp_path):
     claude = write(tmp_path / 'c.jsonl', [claude_row(f'seen {i}', i, 'working') for i in range(5)])  # 3 / 1 / 1
     answer = {'id': ladder.text_id('seen 3'), 'kind': 'codex', 'owner': 'idle', 'hand': False}
     ladder.testset(write(tmp_path / 'w.jsonl', []), claude, write(tmp_path / 'k.jsonl', [answer]), str(tmp_path / 's'))
@@ -221,7 +222,7 @@ def test_calibrate_holds_no_claude_labels(tmp_path):
     claude = write(tmp_path / 'c2.jsonl', [claude_row(f'seen {i}', i, 'working') for i in range(5)])
     ladder.testset(write(tmp_path / 'w2.jsonl', []), claude, str(tmp_path / 'none'), str(tmp_path / 's2'))
     got = read_set(tmp_path / 's2')
-    assert not got['calibrate'] and len(got['train']) == 3 and len(got['test']) == 1
+    assert not got['calibrate'] and not got['test'] and len(got['train']) == 3
 
 
 def test_testset_is_frozen(tmp_path):
