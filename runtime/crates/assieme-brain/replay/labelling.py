@@ -21,7 +21,7 @@ import ladder
 
 CLAUDE_RUNS = 3
 CLAUDE_TIMEOUT = 120       # seconds per run
-CLAUDE_MODEL = None        # when set, passed as --model
+CLAUDE_MODEL = 'haiku'     # the owner's rule: scripted Claude calls run on Haiku at low effort
 CLAUDE_LABEL_LIMIT = 300   # screens per run of the command
 CHECK_MIN_PER_CELL = 10    # screens per (state, agent kind) in the owner's check
 CHECK_UNSURE = 10
@@ -30,7 +30,7 @@ CHECK_PASS_BAR = 0.15      # on the upper bound of Claude's error rate
 CHECK_ALPHA = 0.05
 CHECK_SEED = 1
 # The brain's own no-tools call (ask.rs, `tools: false`): nothing is left to act with on what a screen says.
-CLAUDE_ARGS = ['-p', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit', 'Write',
+CLAUDE_ARGS = ['-p', '--effort', 'low', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit', 'Write',
                'NotebookEdit', 'Bash', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Task']
 # runtime.rs MARKERS: variables of a surrounding agent session, which change how `claude` runs.
 MARKERS = ('CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
