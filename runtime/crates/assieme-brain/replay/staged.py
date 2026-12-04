@@ -194,7 +194,7 @@ def project(folder, scenario, name, root):
     if extra.get('allow'):  # a stuck scenario's own commands run without a prompt, so Claude Code can loop on them
         os.makedirs(os.path.join(folder, '.claude'), exist_ok=True)  # (owner, 4 December 2026); kept out of git
         with open(os.path.join(folder, '.claude', 'settings.local.json'), 'w') as f:
-            json.dump({'permissions': {'allow': [*extra['allow'], 'Bash(ls:*)', 'Bash(cat:*)']}}, f, indent=2)
+            json.dump({'permissions': {'allow': extra['allow']}}, f, indent=2)  # ls, cat, git status: read-only already
     bin_dir = None
     if tools:  # outside the repository, on that agent's PATH only
         bin_dir = within(root, os.path.join(root, 'bin', name))

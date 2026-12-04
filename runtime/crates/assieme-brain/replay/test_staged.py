@@ -190,7 +190,6 @@ def test_only_stuck_scenarios_allow_their_own_commands_in_advance_outside_git(tm
         if settings.exists():
             allow = json.loads(settings.read_text())['permissions']['allow']
             task = row['tasks']['claude'][0]
-            assert allow[0][len('Bash('):-len(':*)')] in task  # the test command or the failing tool
-            assert set(allow[1:]) == {'Bash(ls:*)', 'Bash(cat:*)'}
+            assert len(allow) == 1 and allow[0][len('Bash('):-len(':*)')] in task  # the test command or the tool
             tracked = subprocess.run(['git', 'ls-files'], cwd=folder, capture_output=True, text=True).stdout
             assert '.claude' not in tracked
