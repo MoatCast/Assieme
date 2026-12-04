@@ -63,7 +63,9 @@ def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, mon
     sent = (tmp_path / 'stdin').read_text()
     assert 'a terminal screen' in sent and '<screen>' in sent
     assert '(Codex)' in sent and 'Proceed {y/n}?' in sent and '{"states": ["idle"]}' in sent
-    assert '--disallowedTools Edit Write NotebookEdit Bash Read' in (tmp_path / 'args').read_text()
+    args = (tmp_path / 'args').read_text()  # echo prints the empty --tools value as a second space
+    assert '--tools  --strict-mcp-config --no-session-persistence' in args and '--model haiku' in args
+    assert '--effort low' in args
     assert (tmp_path / 'cwd').read_text() == '' and (tmp_path / 'marker').read_text() == 'unset\n'
     stub.write_text('#!/bin/sh\necho \'{"states": ["idle"]}\'; exit 1\n')
     assert labelling.ask_claude('codex', 's') is None

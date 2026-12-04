@@ -30,8 +30,9 @@ CHECK_PASS_BAR = 0.15      # on the upper bound of Claude's error rate
 CHECK_ALPHA = 0.05
 CHECK_SEED = 1
 # The brain's own no-tools call (ask.rs, `tools: false`): nothing is left to act with on what a screen says.
-CLAUDE_ARGS = ['-p', '--effort', 'low', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit', 'Write',
-               'NotebookEdit', 'Bash', 'Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Task']
+# no tools at all (an allow list, not a deny list), no MCP servers, and no saved session holding the window
+CLAUDE_ARGS = ['-p', '--effort', 'low', '--output-format', 'json', '--tools', '', '--strict-mcp-config',
+               '--no-session-persistence']
 # runtime.rs MARKERS: variables of a surrounding agent session, which change how `claude` runs.
 MARKERS = ('CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
            'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_MESSAGING_SOCKET',
