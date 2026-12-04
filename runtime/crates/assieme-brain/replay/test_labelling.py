@@ -1,3 +1,4 @@
+import collections
 import json
 import os
 
@@ -76,23 +77,71 @@ def test_claude_is_asked_on_stdin_with_no_tools_in_an_empty_folder(tmp_path, mon
     assert labelling.ask_claude('codex', 's') is None
 
 
-def labels(n_per_cell, kinds=('claude', 'codex'), unsure=0):
-    """Confident rows for each state and kind, plus unsure rows; ids are unique."""
-    def one(i, kind, label, candidates):
-        return {'id': i, 'kind': kind, 'session': 'a@0', 't': 0, 'text': f'screen {i}', 'label': label,
-                'candidates': candidates, 'source': 'claude', 'version': None, 'unsure': label is None}
-    rows = [one(f'{k}-{st}-{n}', k, st, [st]) for k in kinds for st in ladder.STATES for n in range(n_per_cell)]
-    return rows + [one(f'unsure-{n}', kinds[0], None, ['asking', 'idle']) for n in range(unsure)]
+def fact(i, kind, label, source='log', staged=False, **more):
+    """A row of the frozen set."""
+    return {'id': i, 'kind': kind, 'session': 'a@0', 't': 0, 'text': f'window {i}', 'label': label,
+            'candidates': [label] if label else [], 'source': source, 'version': None, 'subagent': False,
+            'staged': staged, 'public': False, **more}
 
 
-def test_sample_is_stratified_and_deterministic():
-    ls = labels(30, unsure=20)
-    s = labelling.check_sample(ls)
-    by_id = {r['id']: r for r in ls}
-    assert all(sum(1 for i in s if by_id[i]['label'] == st and by_id[i]['kind'] == k) >= 10
-               for st in ladder.STATES for k in ('claude', 'codex'))
-    assert sum(by_id[i]['unsure'] for i in s) == 10
-    assert len(s) == 2 * 6 * 10 + 10 + 36 and s == labelling.check_sample(ls)  # 10% of 360 confident
+def frozen(folder, rows):
+    """A frozen set holding rows, spread over its files."""
+    folder.mkdir()
+    names = ('train', 'calibrate', 'test', 'test-public')
+    for n, name in enumerate(names):
+        (folder / f'{name}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows[n::len(names)]))
+    return str(folder)
+
+
+class Claude:
+    """A stand-in for `ask_claude`: answers `says(id)`, or None, and keeps what it was asked."""
+    def __init__(self, says=lambda i: ['working']):
+        self.says, self.asked = says, []
+
+    def __call__(self, kind, text, **kw):
+        self.asked.append((kind, text, kw))
+        return self.says(text.removeprefix('window ').removeprefix('screen '))
+
+
+def test_check_asks_claude_a_stratified_sample_of_fact_labels_without_them(tmp_path):
+    rows = [fact(f'cw{n}', 'claude', 'working') for n in range(70)]
+    rows += [fact(f'ci{n}', 'claude', 'idle', source='hook') for n in range(10)]
+    rows += [fact(f'xw{n}', 'codex', 'working') for n in range(65)]
+    rows += [fact(f'cl{n}', 'claude', 'working', source='claude') for n in range(5)]  # Claude's own: never
+    rows += [fact(f'st{n}', 'codex', 'stuck or looping', staged=True) for n in range(5)]  # staged: never
+    rows += [fact(f'un{n}', 'claude', None) for n in range(5)]  # no label: never
+    folder, claude = frozen(tmp_path / 'set', rows), Claude()
+    out = tmp_path / 'check.jsonl'
+    labelling.check(str(out), folder, run=claude, show=lambda line: None)
+    answers = ladder.jsonl(str(out))
+    cells = collections.Counter(f"{a['fact']}|{a['kind']}" for a in answers)
+    assert cells == {'working|claude': 60, 'idle|claude': 10, 'working|codex': 60}
+    assert len(claude.asked) == 130 * labelling.CLAUDE_RUNS
+    asked = {text for _, text, _ in claude.asked}
+    assert not any(t.split()[-1][:2] in ('cl', 'st', 'un') for t in asked)
+    # blind: Claude gets the kind and the window only, worded as a window
+    assert all(kw == {'window': True} for _, _, kw in claude.asked)
+    assert not any('text' in a for a in answers)  # no window text is kept
+    again = tmp_path / 'again.jsonl'
+    labelling.check(str(again), folder, run=Claude(), show=lambda line: None)
+    assert sorted(a['id'] for a in ladder.jsonl(str(again))) == sorted(a['id'] for a in answers)
+
+
+def test_a_recorded_screen_is_asked_as_a_screen(tmp_path):
+    folder, claude = frozen(tmp_path / 'set', [fact('s', 'claude', 'idle', screen=True)]), Claude()
+    labelling.check(str(tmp_path / 'c.jsonl'), folder, run=claude, show=lambda line: None)
+    assert {kw.get('window', False) for _, _, kw in claude.asked} == {False}
+
+
+def test_check_resumes_and_retries_what_claude_did_not_answer(tmp_path):
+    folder = frozen(tmp_path / 'set', [fact(f'cw{n}', 'claude', 'working') for n in range(5)])
+    out = tmp_path / 'check.jsonl'
+    labelling.check(str(out), folder, run=Claude(lambda i: None if i == 'cw3' else ['working']), show=lambda line: None)
+    assert sorted(a['id'] for a in ladder.jsonl(str(out))) == ['cw0', 'cw1', 'cw2', 'cw4']
+    claude = Claude()
+    labelling.check(str(out), folder, run=claude, show=lambda line: None)
+    assert {text for _, text, _ in claude.asked} == {'window cw3'}
+    assert len(ladder.jsonl(str(out))) == 5
 
 
 def test_pass_bar_is_on_the_upper_bound():
@@ -101,54 +150,41 @@ def test_pass_bar_is_on_the_upper_bound():
     assert labelling.error_bound(0, 0) is None
 
 
-def test_kind_without_checks_does_not_pass():
-    ls = labels(1)
-    answers = [{'id': r['id'], 'kind': 'claude', 'owner': r['label'], 'hand': False} for r in ls if r['kind'] == 'claude']
-    r = labelling.report(ls, answers)
-    assert r['codex']['checked'] == 0 and not r['codex']['passed'] and not r['passed']
-    assert 'codex: not checked: does not pass' in labelling.format_report(r)
+def answers(cell, wrong, checked=60, available=None, says='idle'):
+    state, kind = cell.split('|')
+    return [{'id': f'{cell}{n}', 'kind': kind, 'fact': state, 'available': available or checked,
+             'candidates': [says] if n < wrong else [state], 'label': says if n < wrong else state, 'unsure': False}
+            for n in range(checked)]
 
 
-def test_nothing_confident_never_passes():
-    r = labelling.report(labels(0, unsure=3), [])
-    assert not r['passed'] and not r['claude']['passed']
-    assert 'claude: not checked: does not pass' in labelling.format_report(r)
-    assert not labelling.report([], [])['passed']
+def test_a_cell_passes_on_the_upper_bound_of_claudes_error():
+    r = labelling.report(answers('working|claude', 3) + answers('idle|claude', 4, says='working'))
+    assert r['cells']['working|claude']['verdict'] == 'passes'   # bound 13.9%
+    assert r['cells']['idle|claude']['verdict'] == 'fails'       # bound 16.2%
+    assert r['failing'] == ['idle|claude'] and not r['passed']
+    assert labelling.report(answers('working|claude', 3))['passed']
 
 
-def test_short_kinds_are_left_out_of_the_pass():
-    ls = labels(30) + labels(2, kinds=('gemini',))
-    answers = [{'id': r['id'], 'kind': r['kind'], 'owner': r['label'], 'hand': False} for r in ls]
-    answers[-1]['owner'] = next(x for x in ladder.STATES if x != ls[-1]['label'])  # one gemini error
-    r = labelling.report(ls, answers)
-    assert r['short'] == ['gemini'] and not r['gemini']['passed'] and r['passed']
-    assert 'left out of the pass' in labelling.format_report(r)
+def test_an_unsure_answer_is_wrong_only_when_it_leaves_the_fact_out():
+    rows = answers('working|codex', 0)
+    rows[0].update(candidates=['working', 'stuck or looping'], label=None, unsure=True)
+    rows[1].update(candidates=['idle', 'asking'], label=None, unsure=True)
+    c = labelling.report(rows)['cells']['working|codex']
+    assert (c['wrong'], c['unsure'], c['checked']) == (1, 2, 60)
 
 
-def test_check_resumes_and_stays_blind(tmp_path):
-    ls = labels(1, kinds=('claude',))
-    src = tmp_path / 'c.jsonl'
-    src.write_text(''.join(json.dumps(r) + '\n' for r in ls))
-    out, shown = tmp_path / 'k.jsonl', []
-    keys = iter(['x', 'w', 'q'])  # an unknown key is asked again
-    labelling.check(str(src), str(out), ask=lambda p: next(keys), show=shown.append)
-    assert len(ladder.jsonl(str(out))) == 1
-    keys = iter(['i'] * 20)
-    labelling.check(str(src), str(out), ask=lambda p: next(keys), show=shown.append)
-    ids = [a['id'] for a in ladder.jsonl(str(out))]
-    assert len(ids) == len(set(ids)) == len(labelling.check_sample(ls))
-    assert not any('candidates' in str(s) or "'label'" in str(s) for s in shown[:-1])
-
-
-def test_hand_labelling_asks_only_the_unsure_screens(tmp_path):
-    src = tmp_path / 'c.jsonl'
-    src.write_text(''.join(json.dumps(r) + '\n' for r in labels(1, kinds=('claude',), unsure=12)))
-    out, shown = tmp_path / 'k.jsonl', []
-    labelling.check(str(src), str(out), only_unsure=True, ask=lambda p: 'a', show=shown.append)
-    answers = ladder.jsonl(str(out))
-    assert [a['id'] for a in answers] == sorted(f'unsure-{n}' for n in range(12))
-    assert all(a['hand'] and a['owner'] == 'asking' for a in answers)
-    assert "among Claude's choices on 12 of 12" in shown[-1]
+def test_short_cells_and_kinds_are_shown_but_left_out_of_the_pass():
+    rows = answers('working|claude', 0) + answers('failed|claude', 5, checked=7) + answers('idle|gemini', 1, checked=3)
+    rows += answers('idle|claude', 0, checked=20, available=200)  # a run that stopped part way
+    r = labelling.report(rows)
+    verdicts = {cell: c['verdict'] for cell, c in r['cells'].items()}
+    assert verdicts == {'working|claude': 'passes', 'failed|claude': 'short', 'idle|gemini': 'short',
+                        'idle|claude': 'unfinished'}
+    assert r['failing'] == [] and r['left_out'] == ['gemini'] and r['passed']
+    text = labelling.format_report(r)
+    assert 'failed|claude: 5 wrong of 7' in text and 'left out of the pass' in text
+    assert 'gemini' in text and 'lower bound' in text
+    assert not labelling.report([])['passed']
 
 
 def test_corrected_accuracy():
@@ -188,16 +224,3 @@ def test_claude_label_reads_a_window(tmp_path, monkeypatch):
     assert 'terminal screen' not in sent and 'make known' not in sent  # a logged label is not asked again
     [r] = ladder.jsonl(str(out))
     assert (r['id'], r['label'], r['source'], r['staged']) == ('open', 'working', 'claude', True)
-
-
-def test_check_with_moments_asks_only_about_them(tmp_path):
-    rows = labels(1, kinds=('codex',))
-    rows.append({**exported('open', None), 'label': 'working', 'candidates': ['working'], 'source': 'claude',
-                 'unsure': False})
-    src, moments, out = tmp_path / 'c.jsonl', tmp_path / 'm.jsonl', tmp_path / 'k.jsonl'
-    src.write_text(''.join(json.dumps(r) + '\n' for r in rows))
-    moments.write_text(json.dumps(exported('open', None)) + '\n')
-    shown = []
-    labelling.check(str(src), str(out), ask=lambda p: 'w', show=shown.append, moments=str(moments))
-    assert [a['id'] for a in ladder.jsonl(str(out))] == ['open']
-    assert any('pending call exec: make open' in str(s) for s in shown)

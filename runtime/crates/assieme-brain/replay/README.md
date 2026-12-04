@@ -11,19 +11,19 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | The staged run: varied throwaway Codex repositories and five reused Claude Code folders the owner trusts once (setup prints how), then agents driven in a core and brain of their own | `uv run staged.py setup 20`, then `ASM=<an asm build with hook signals> uv run staged.py run 240` |
 | Hook coverage, per agent | `uv run ladder.py coverage …/watch.jsonl` |
 | Claude labels the screens hooks cannot label, and the moments no logged fact labels | `uv run ladder.py claude-label …/watch.jsonl …/claude-labels.jsonl [300] --moments …/moments.jsonl` |
-| The owner's blind check (`--moments` checks the moments' labels only) | `uv run ladder.py check …/claude-labels.jsonl …/check.jsonl` |
-| Only if the check does not pass | `uv run ladder.py hand-label …/claude-labels.jsonl …/check.jsonl` |
-| Freeze the test set (staged moments go to training only) | `uv run ladder.py testset …/watch.jsonl …/claude-labels.jsonl …/check.jsonl --moments …/moments.jsonl` |
+| Check Claude against facts: Haiku labels a sample of the frozen set's fact-labelled moments, blind | `uv run ladder.py check …/fact-check.jsonl [~/.local/state/assieme/ladder/testset]` |
+| Freeze the test set (staged moments go to training only; Claude's labels of a cell the check fails leave training) | `uv run ladder.py testset …/watch.jsonl …/claude-labels.jsonl …/fact-check.jsonl --moments …/moments.jsonl` |
 | Tests | `uv run --python 3.12 --with pytest --with scikit-learn --with statsmodels pytest -q` |
 | Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
 
 Each watch row also holds the hook signals the brain received since the row before (`signals`). Each terminal in a row also keeps its working folder; screens from `~/.local/share/assieme-dev/staged/` go to training only.
 
-## The owner's check (20 to 30 minutes, any time, in pieces)
+## Labels without the owner (4 December 2026)
 
-1. Run `claude-label` first. It asks your own `claude` 3 times per screen or window, on a varied selection of the screens no hook labelled in the 10 s after its event (every screen of a Gemini, OpenCode, Cursor or Antigravity agent, whose hooks are not timed), and uses your plan. It can be stopped and run again; it continues.
-2. Run `check`. It shows one screen or window at a time without Claude's answer. Press one key and Enter: `w` working, `a` asking, `l` at a limit, `e` failed, `i` idle, `s` stuck or looping, `u` you cannot tell. `q` stops; your answers are kept and the next run continues.
-3. At the end it reports Claude's error per agent kind with its 95% upper bound. If a bound is above 15%, run `hand-label` to label Claude's unsure screens yourself; otherwise no more labelling is needed. A kind with too few screens to train on (for example a Gemini agent run briefly) is shown but left out of the pass, because its screens always go to you.
-4. Run `testset` once. It writes the frozen set to `~/.local/state/assieme/ladder/testset/` (the brain's data folder) and lists the cells below the minimums; those always go to you. To rebuild after part 1 lands, delete that folder by hand.
+Nobody reads or labels a window by hand.
+1. `ladder-export` labels what the logs settle. A loop stretch in a real session is settled by what follows its alarm: an edit of a new file or a passing test within 10 minutes is a false alarm (its working labels stay); an interruption, or 10 minutes with no progress, is stuck. The rest stay unscored: they train through both candidates and never calibrate or test.
+2. `claude-label` asks your own `claude` (Haiku, low effort) 3 times per screen or window, on a varied selection of what no fact labels. It can be stopped and run again; it continues.
+3. `check` gives Claude, the same way, 60 fact-labelled moments per (state, agent kind) cell of the frozen set, without their labels, 6 at a time, and compares. A cell passes when the upper end of the 95% Clopper-Pearson interval on Claude's error is at most 15%. A cell with fewer than 60 fact labels is shown but left out of the pass. Its answers hold no window text; a stopped run continues. The rates are lower bounds on Claude's error where its labels are used, since facts cover the easiest moments.
+4. Run `testset` once. It writes the frozen set to `~/.local/state/assieme/ladder/testset/` (the brain's data folder), leaves out Claude's labels of any cell the check fails, and lists the cells below the minimums; those always go to you. To rebuild, delete that folder by hand; `pools.json` beside it keeps every session's pool.
 
 Agents started outside Assieme are not in the core, so their screens cannot be recorded. To label some, start those agents from Assieme for a while, or paste a screen into a file and ask for it to be added.

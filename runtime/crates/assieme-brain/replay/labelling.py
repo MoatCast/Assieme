@@ -1,10 +1,10 @@
-"""Claude's candidate-state labels for the screens and exported windows no fact labels, and the owner's check of them.
+"""Claude's candidate-state labels for the screens and exported windows no fact labels, and their check against facts.
 
 Their text is untrusted: it goes to `claude` on stdin, with no tools, in an empty temporary folder.
 """
 import collections
+import concurrent.futures
 import json
-import math
 import os
 import random
 import subprocess
@@ -24,12 +24,15 @@ CLAUDE_RUNS = 3
 CLAUDE_TIMEOUT = 120       # seconds per run
 CLAUDE_MODEL = 'haiku'     # the owner's rule: scripted Claude calls run on Haiku at low effort
 CLAUDE_LABEL_LIMIT = 300   # screens per run of the command
-CHECK_MIN_PER_CELL = 10    # screens per (state, agent kind) in the owner's check
-CHECK_UNSURE = 10
-CHECK_RANDOM_SHARE = 0.10  # of the confident labels, drawn on top
-CHECK_PASS_BAR = 0.15      # on the upper bound of Claude's error rate
+# The fact check (owner, 4 December 2026), fixed before it runs: Claude labels moments whose label comes from a fact,
+# without that label, (fact state, agent kind) cell by cell.
+CHECK_MIN_PER_CELL = 60    # moments per cell; a cell with fewer fact labels is shown but left out of the pass
+CHECK_PASS_BAR = 0.15      # on the upper end of the Clopper-Pearson interval on Claude's error rate
 CHECK_ALPHA = 0.05
 CHECK_SEED = 1
+CHECK_WORKERS = 6          # claude runs at a time
+CHECK_FILES = ('train', 'calibrate', 'test', 'test-public')
+FACTS = ('log', 'hook')
 # The brain's own no-tools call (ask.rs, `tools: false`): nothing is left to act with on what a screen says.
 # no tools at all (an allow list, not a deny list), no MCP servers, and no saved session holding the window
 CLAUDE_ARGS = ['-p', '--effort', 'low', '--output-format', 'json', '--tools', '', '--strict-mcp-config',
@@ -159,49 +162,66 @@ def claude_label(watch, out, limit=CLAUDE_LABEL_LIMIT, run=ask_claude, moments=N
     return written
 
 
-def check_sample(labels, seed=CHECK_SEED):
-    """The ids the owner checks: stratified by state and kind, plus unsure and random confident ones, shuffled."""
-    rows = sorted(labels, key=lambda r: r['id'])
-    confident = [r for r in rows if not r['unsure']]
-    unsure = [r for r in rows if r['unsure']]
+def facts(folder):
+    """The frozen set's real moments whose label comes from a fact, without their text."""
+    found = {}
+    for r in frozen_rows(folder):
+        if r['source'] in FACTS and r['label'] and not r.get('staged'):
+            found[r['id']] = {'id': r['id'], 'kind': r['kind'], 'fact': r['label'], 'screen': r.get('screen', False)}
+    return list(found.values())
+
+
+def frozen_rows(folder):
+    for name in CHECK_FILES:
+        path = os.path.join(folder, f'{name}.jsonl')
+        if os.path.isfile(path):
+            with open(path) as f:
+                yield from (json.loads(line) for line in f)
+
+
+def check_sample(rows, seed=CHECK_SEED):
+    """CHECK_MIN_PER_CELL rows of each (fact, kind) cell, or all of a smaller one; the same every run."""
     cells = collections.defaultdict(list)
-    for r in confident:
-        cells[(r['label'], r['kind'])].append(r)
+    for r in sorted(rows, key=lambda r: r['id']):
+        cells[(r['fact'], r['kind'])].append(r)
     rng = random.Random(seed)
-    chosen = [r['id'] for key in sorted(cells) for r in rng.sample(cells[key], min(CHECK_MIN_PER_CELL, len(cells[key])))]
-    chosen += [r['id'] for r in rng.sample(unsure, min(CHECK_UNSURE, len(unsure)))]
-    taken = set(chosen)
-    rest = [r['id'] for r in confident if r['id'] not in taken]
-    more = math.ceil(round(CHECK_RANDOM_SHARE * len(confident), 9))
-    chosen += rng.sample(rest, min(more, len(rest)))
-    rng.shuffle(chosen)
-    return chosen
+    return [r for key in sorted(cells) for r in rng.sample(cells[key], min(CHECK_MIN_PER_CELL, len(cells[key])))]
 
 
-def check(claude_labels, out, only_unsure=False, ask=input, show=print, moments=None):
-    """The owner picks each text's state without seeing Claude's; answers are kept, so a later run continues. With
-    `moments`, only the labels of those exported moments are checked."""
-    labels = ladder.jsonl(claude_labels)
-    if moments:
-        wanted = {r['id'] for r in unlabelled_moments(moments)}
-        labels = [r for r in labels if r['id'] in wanted]
-    by_id = {r['id']: r for r in labels}
-    ids = sorted(i for i, r in by_id.items() if r['unsure']) if only_unsure else check_sample(labels)
+def judge(kind, text, screen, run):
+    """Claude's verdict as `claude_label` gives it, or None when a run gave no answer."""
+    runs = []
+    while len(runs) < CLAUDE_RUNS:
+        answer = run(kind, text, **({} if screen else {'window': True}))
+        if answer is None:
+            return None
+        runs.append(answer)
+    return {**verdict(runs), 'runs': runs}
+
+
+def check(out, folder=ladder.TESTSET_DIR, run=ask_claude, show=print):
+    """Claude labels a stratified sample of the frozen set's fact-labelled moments, blind to the fact, and the answers
+    are compared with it. Answers hold no window text and are kept, so a later run continues."""
+    rows = facts(folder)
+    available = collections.Counter((r['fact'], r['kind']) for r in rows)
     done = {a['id'] for a in ladder.jsonl(out)}
-    show('keys: ' + ', '.join(f'{k} {v}' for k, v in ladder.KEYS.items()) + ', q quit (your answers are kept)')
-    with open(out, 'a') as f:
-        for n, i in enumerate(ids, 1):
-            if i in done:
+    todo = [r for r in check_sample(rows) if r['id'] not in done]
+    wanted = {r['id'] for r in todo}
+    texts = {r['id']: r['text'] for r in frozen_rows(folder) if r['id'] in wanted}
+    with open(out, 'a') as f, concurrent.futures.ThreadPoolExecutor(CHECK_WORKERS) as pool:
+        asked = {pool.submit(judge, r['kind'], texts[r['id']], r['screen'], run): r for r in todo}
+        for n, done_ in enumerate(concurrent.futures.as_completed(asked), 1):
+            r, v = asked[done_], done_.result()
+            if v is None:
+                show(f'{n}/{len(todo)} claude gave no answer; the next run tries this one again')
                 continue
-            show(f"--- {n}/{len(ids)} {by_id[i]['kind']} ---\n{by_id[i]['text']}")
-            key = ask('state> ').strip().lower()
-            while key not in ladder.KEYS and key != 'q':
-                key = ask('state> ').strip().lower()
-            if key == 'q':
-                break
-            f.write(json.dumps({'id': i, 'kind': by_id[i]['kind'], 'owner': ladder.KEYS[key], 'hand': only_unsure}) + '\n')
+            f.write(json.dumps({'id': r['id'], 'kind': r['kind'], 'fact': r['fact'],
+                                'available': available[(r['fact'], r['kind'])], **v}) + '\n')
             f.flush()
-    show(format_report(report(labels, ladder.jsonl(out))))
+            show(f'{n}/{len(todo)}')
+    result = report(ladder.jsonl(out))
+    show(format_report(result))
+    return result
 
 
 def error_bound(wrong, checked):
@@ -211,58 +231,48 @@ def error_bound(wrong, checked):
     return float(proportion_confint(wrong, checked, alpha=CHECK_ALPHA, method='beta')[1])
 
 
-def report(labels, answers):
-    by_id = {r['id']: r for r in labels}
-    kinds = sorted({r['kind'] for r in labels})
-    count = {k: {'checked': 0, 'wrong': 0} for k in kinds}
+def report(answers):
+    """Claude's error per (fact, kind) cell: wrong when its answer leaves the fact out (a sure label other than the
+    fact, or an unsure set without it; training uses an unsure row through its candidates)."""
     cells = {}
-    unsure = {'checked': 0, 'owner_in_candidates': 0}
     for a in answers:
-        r = by_id.get(a['id'])
-        if r is None or a['owner'] not in ladder.STATES:
-            continue
-        if r['unsure']:
-            unsure['checked'] += 1
-            unsure['owner_in_candidates'] += a['owner'] in r['candidates']
-            continue
-        wrong = a['owner'] != r['label']
-        for c in (count[r['kind']], cells.setdefault(f"{r['label']}|{r['kind']}", {'checked': 0, 'wrong': 0})):
-            c['checked'] += 1
-            c['wrong'] += wrong
-    confident = collections.Counter((r['kind'], r['label']) for r in labels if not r['unsure'])
-    needed = ladder.MIN_TRAIN + ladder.MIN_CALIB + ladder.MIN_TEST
-    # Claude's labels are these kinds' only labels: with no cell that can fill the test set, all go to the owner anyway.
-    short = [k for k in kinds if k not in ('claude', 'codex') and all(confident[(k, s)] < needed for s in ladder.STATES)]
-    out = {}
-    for k, c in count.items():
-        upper = error_bound(c['wrong'], c['checked'])
-        out[k] = {**c, 'rate': c['wrong'] / c['checked'] if c['checked'] else None, 'upper': upper,
-                  'passed': upper is not None and upper <= CHECK_PASS_BAR}
-    counted = [k for k in kinds if k not in short and any(confident[(k, s)] for s in ladder.STATES)]
-    return {**out, 'cells': cells, 'unsure': unsure, 'short': short,
-            'passed': bool(counted) and all(out[k]['passed'] for k in counted)}
+        c = cells.setdefault(f"{a['fact']}|{a['kind']}", {'available': a['available'], 'checked': 0, 'wrong': 0,
+                                                          'unsure': 0})
+        c['checked'] += 1
+        c['wrong'] += a['fact'] not in a['candidates']
+        c['unsure'] += a['unsure']
+    for c in cells.values():
+        c['rate'], c['upper'] = c['wrong'] / c['checked'], error_bound(c['wrong'], c['checked'])
+        if c['available'] < CHECK_MIN_PER_CELL:
+            c['verdict'] = 'short'
+        elif c['checked'] < CHECK_MIN_PER_CELL:
+            c['verdict'] = 'unfinished'
+        else:
+            c['verdict'] = 'passes' if c['upper'] <= CHECK_PASS_BAR else 'fails'
+    kinds = sorted({cell.split('|')[1] for cell in cells})
+    left_out = [k for k in kinds if all(c['verdict'] == 'short' for cell, c in cells.items() if cell.endswith(f'|{k}'))]
+    verdicts = [c['verdict'] for c in cells.values()]
+    return {'cells': cells, 'failing': sorted(cell for cell, c in cells.items() if c['verdict'] == 'fails'),
+            'left_out': left_out, 'passed': 'passes' in verdicts and 'fails' not in verdicts}
 
 
 def format_report(r):
     lines = []
-    for kind in sorted(set(r) - {'cells', 'unsure', 'short', 'passed'}):
-        k = r[kind]
-        if kind in r['short']:
-            verdict_ = 'too few screens, left out of the pass (its screens go to you)'
-        elif not k['checked']:
-            verdict_ = 'does not pass'
-        else:
-            verdict_ = f"{'passes' if k['passed'] else 'does not pass'} the {CHECK_PASS_BAR:.0%} bar"
-        if not k['checked']:
-            lines.append(f'{kind}: not checked: {verdict_}')
-            continue
-        rate = '' if kind in r['short'] else f" ({k['rate']:.1%})"
-        lines.append(f"{kind}: {k['wrong']} wrong of {k['checked']} checked{rate}, upper bound {k['upper']:.1%}: {verdict_}")
-    lines += [f"  {cell}: {c['wrong']} wrong of {c['checked']}" for cell, c in sorted(r['cells'].items())]
-    u = r['unsure']
-    lines.append(f"unsure screens: your answer was among Claude's choices on {u['owner_in_candidates']} of {u['checked']}")
-    lines.append("Claude's labels pass. No more hand-labelling is needed." if r['passed'] else
-                 "Claude's labels do not pass. Label Claude's unsure screens by hand: ladder.py hand-label CLAUDE_LABELS CHECK_FILE")
+    for cell, c in sorted(r['cells'].items()):
+        line = f"{cell}: {c['wrong']} wrong of {c['checked']} checked ({c['rate']:.1%}), upper bound {c['upper']:.1%}"
+        line += f", {c['unsure']} unsure: " + {
+            'passes': f'passes the {CHECK_PASS_BAR:.0%} bar',
+            'fails': f"fails the {CHECK_PASS_BAR:.0%} bar: Claude's labels of this cell leave training",
+            'short': f"only {c['available']} fact labels: shown but left out of the pass",
+            'unfinished': f"{c['checked']} of {CHECK_MIN_PER_CELL} checked: run check again to finish"}[c['verdict']]
+        lines.append(line)
+    if r['left_out']:
+        lines.append('too few fact labels to fill any cell, left out of the pass: ' + ', '.join(r['left_out']))
+    lines.append("These rates are lower bounds on Claude's error where its labels are used: facts cover the moments "
+                 'that are easiest to label.')
+    lines.append('Every measured cell passes.' if r['passed'] else
+                 "Not every cell passes or is measured: a failing cell loses Claude's labels at the next testset "
+                 'build.')
     return '\n'.join(lines)
 
 

@@ -9,11 +9,11 @@ recording, or a transcript window from the export.
     ladder.py coverage WATCH                       how much running time the hooks label exactly, per agent
     ladder.py claude-label WATCH OUT [LIMIT]       Claude's candidate states for the screens hooks cannot label
         [--moments MOMENTS]                        and for the exported moments no logged fact labels
-    ladder.py check CLAUDE_LABELS OUT              the owner's blind check of those labels
-        [--moments MOMENTS]                        of the labels for these moments only
-    ladder.py hand-label CLAUDE_LABELS OUT         the owner labels Claude's unsure screens, if the check fails
+    ladder.py check OUT [TESTSET_DIR]              Claude labels a sample of the frozen set's fact-labelled moments,
+                                                   blind, and is compared with the facts, cell by cell
     ladder.py testset WATCH CLAUDE_LABELS CHECK [OUT_DIR]
-                                                   freeze the test set, split by whole session in time order
+                                                   freeze the test set, split by whole session in time order;
+                                                   Claude's labels of a cell CHECK fails leave training
         [--moments MOMENTS]                        with the labelled exported moments; staged ones train only
         [--public PUBLIC]                          other people's exported moments: train, or a test slice of
                                                    their own (test-public.jsonl), never calibrate
@@ -198,7 +198,8 @@ def events(rs):
             if abs(when - at) <= SAMPLE_EVERY:
                 out.append({'id': text_id(shown['screen']), 'kind': t['kind'], 'session': sessions[(t['address'], when)],
                             't': when, 'text': shown['screen'], 'label': state, 'candidates': [state],
-                            'source': 'hook', 'version': versions_of(sample, t['kind']), 'staged': staged(shown)})
+                            'source': 'hook', 'version': versions_of(sample, t['kind']), 'staged': staged(shown),
+                            'screen': True})
     return out
 
 
@@ -288,17 +289,19 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     # other people's logs, labelled from facts: they train or test in a slice of their own, never calibrate, since
     # calibration's thresholds hold only for moments like the owner's (owner, 4 December 2026)
     logged += [{**r, 'public': True} for r in jsonl(public) if r['label']] if public else []
-    answers = {a['id']: a['owner'] for a in jsonl(checks) if a['owner'] in STATES}
-    labelled = jsonl(claude_labels)
-    for r in labelled:
-        if r['id'] in answers:
-            r.update(source='owner', label=answers[r['id']], candidates=[answers[r['id']]])
-    rank = {'owner': 0, 'hook': 1, 'log': 1, 'claude': 2}
+    import labelling  # it imports this module
+    # a cell that fails the fact check loses Claude's labels: a sure one in it, or an unsure one that could be in it
+    check = labelling.report(jsonl(checks))
+    failing = set(check['failing'])
+    labelled = [r for r in jsonl(claude_labels) if not any(f"{c}|{r['kind']}" in failing for c in r['candidates'])]
+    claude_left_out = len(jsonl(claude_labels)) - len(labelled)
+    rank = {'hook': 0, 'log': 0, 'claude': 1}
     best = {}  # one row per text across the whole set, so no text sits in two splits
     keys = ('id', 'kind', 'session', 't', 'text', 'label', 'candidates', 'source', 'version')
     for r in sorted(events(jsonl(watch)) + logged + labelled, key=lambda r: (rank[r['source']], r['t'])):
         best.setdefault(r['id'], {**{k: r[k] for k in keys}, 'subagent': r.get('subagent', False),
-                                  'staged': r.get('staged', False), 'public': r.get('public', False)})
+                                  'staged': r.get('staged', False), 'public': r.get('public', False),
+                                  'screen': r.get('screen', False)})
     # staged moments train only, and are left out of the split so they never move a real session's pool. Each agent
     # kind splits on its own, so a kind whose sessions are all recent still gets training examples.
     starts = collections.defaultdict(dict)
@@ -322,7 +325,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
             unscored['train' if name == 'train' else 'left_out'] += 1
             if name != 'train':
                 continue
-        # calibration and test rest on log, hook and owner labels only: Claude would be grading its own labels
+        # calibration and test rest on log and hook labels only: Claude would be grading its own labels
         if name in ('calibrate', 'test', 'test-public') and r['source'] == 'claude' and r['label'] is not None:
             continue
         if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
@@ -346,6 +349,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
                       'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
         'files': hashes, 'counts': counts, 'short_cells': short_cells(counts), 'unscored': unscored,
+        'fact_check': {cell: c['verdict'] for cell, c in check['cells'].items()}, 'claude_left_out': claude_left_out,
         'finished_work': 'not built yet: needs review and test-run outcomes, added by a later ladder part'}
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
@@ -354,6 +358,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         print(f'{cell:32}' + ''.join(f'{counts[name][cell]:>10}' for name in SPLITS))
     print(f"unsure test moments: {len(files['unsure'])}")
     print(f"unscored loop moments: {unscored['train']} train, {unscored['left_out']} left out of calibrate and test")
+    print(f"Claude's labels left out by the fact check: {claude_left_out} ({', '.join(failing) or 'no cell fails'})")
     print('below the minimums, so they always go to you:', ', '.join(manifest['short_cells']) or 'none')
     return manifest
 
@@ -367,8 +372,8 @@ def main(argv):
             i = args.index(flag)
             named[flag[2:]] = args[i + 1]
             del args[i:i + 2]
-    {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label, 'check': labelling.check,
-     'hand-label': lambda labels, out, **kw: labelling.check(labels, out, only_unsure=True, **kw)}[command](*args, **named)
+    {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label,
+     'check': labelling.check}[command](*args, **named)
 
 
 if __name__ == '__main__':
