@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 
+import pytest
+
 import staged
 
 
@@ -153,3 +155,25 @@ def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
         ('stuck-test', 'codex'), ('stuck-test', 'claude'), ('stuck-tool', 'codex'), ('stuck-tool', 'claude'),
         ('ask-approval', 'codex'), ('ask-approval', 'claude'), ('ask-question', 'codex'), ('ask-question', 'claude'),
         ('failed-model', 'codex')]
+
+
+def test_codex_gets_its_scenarios_switches_and_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setattr(staged, 'asm', lambda *a: '["codex"]')
+    for row in staged.setup(1, root=str(tmp_path)):
+        argv, _, _ = staged.command(row, 'codex', str(tmp_path))
+        assert ('approval_policy="untrusted"' in argv) == (row['scenario'] == 'ask-approval')
+        assert ('default_mode_request_user_input' in argv) == (row['scenario'] == 'ask-question')
+        assert argv[-1] == row['tasks']['codex'][0]  # the task stays last
+
+
+def test_a_run_started_inside_a_claude_session_hands_its_agents_no_session_markers(tmp_path, monkeypatch):
+    (tmp_path / 'meta').mkdir()
+    monkeypatch.setenv('CLAUDE_CODE_CHILD_SESSION', '1')
+    monkeypatch.setenv('CLAUDECODE', '1')
+
+    def start_core(root):
+        assert not {'CLAUDE_CODE_CHILD_SESSION', 'CLAUDECODE'} & set(os.environ)  # else no transcript is saved
+        raise SystemExit('stop here')
+    monkeypatch.setattr(staged, 'start_core', start_core)
+    with pytest.raises(SystemExit, match='stop here'):
+        staged.run(1, root=str(tmp_path))

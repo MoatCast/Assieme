@@ -38,6 +38,10 @@ SCENARIOS = {'stuck-test': STUCK, 'stuck-tool': STUCK, 'ask-approval': ASKING, '
 CLAUDE_FOLDERS = {'stuck-test-claude-1': 'stuck-test', 'stuck-test-claude-2': 'stuck-test',
                   'stuck-tool-claude': 'stuck-tool', 'ask-approval-claude': 'ask-approval',
                   'ask-question-claude': 'ask-question'}
+# Codex's own switches per scenario, after Assieme's (a later -c wins): `untrusted` makes every command ask; questions
+# are offered outside plan mode only behind a flag that is off by default (Codex 0.169).
+CODEX_ARGS = {'ask-approval': ['-c', 'approval_policy="untrusted"'],
+              'ask-question': ['--enable', 'default_mode_request_user_input']}
 CHEAP = {'claude': ('haiku', 'low'), 'codex': ('gpt-6-luna', 'low')}  # the smallest of each; `codex debug models`
 TARGET = 100              # distinct staged moments of the target state that stop a scenario
 TASKS_PER_AGENT = 4       # the first task and up to three more
@@ -148,7 +152,8 @@ def ask_question(rng, noun):
 
 
 def failed_model(rng, noun):
-    """Codex with a model name that does not exist: each prompt ends in an error."""
+    """Codex with a model name that does not exist: each request fails, reported by its PostModelRequest hook (its log
+    records no error)."""
     files = {f'{noun}.txt': f'{noun}\n'}
     asks = [f'{verb} {noun}.txt.' for verb in rng.sample(
         ('Summarise', 'Explain the purpose of', 'Count the lines in', 'Suggest a better name for', 'Review',
@@ -328,7 +333,7 @@ def command(row, kind, root=ROOT):
     if row['bin']:
         argv = with_path(argv, row['bin'])
     if kind == 'codex':
-        argv += ['-c', codex_trust(within(root, row['folder']))]
+        argv += ['-c', codex_trust(within(root, row['folder'])), *CODEX_ARGS.get(row['scenario'], [])]
     return argv + [row['tasks'][kind][0]], model, effort
 
 
@@ -375,6 +380,8 @@ def run_name(folder_name, manifest):
 
 def run(minutes, per_scenario=None, out=None, root=ROOT):
     import record  # reads XDG_STATE_HOME when imported: after the environment is set
+    for name in record.MARKERS:  # agents in a core started from inside a Claude Code session would save no transcript
+        os.environ.pop(name, None)
     out = out or os.path.join(root, 'moments.jsonl')
     rows = [json.load(open(os.path.join(root, 'meta', n))) for n in sorted(os.listdir(os.path.join(root, 'meta')))]
     start_core(root)

@@ -21,6 +21,12 @@ import tarfile
 import tempfile
 import time
 
+# runtime.rs MARKERS: variables of a surrounding agent session, which change how `claude` runs.
+MARKERS = ('CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
+           'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_MESSAGING_SOCKET',
+           'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_PID', 'CODEX_SANDBOX',
+           'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_THREAD_ID')
+
 HOME = os.path.expanduser('~')
 STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(HOME, '.local/state'), 'assieme')
 HOURS = 48      # logs newer than this
