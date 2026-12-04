@@ -19,3 +19,13 @@ or endorsed by them, and no rights to those names are claimed.
 Third-party licences, including Ghostty's (MIT) for the terminal library at
 vendor/ghostty, are in distribution/notices/ and THIRD-PARTY-NOTICES, and are printed by
 `asm --licenses`.
+
+The brain's ladder (crates/assieme-brain/replay) may train on public agent session logs
+from these datasets. No log text is included in this repository.
+- Trace Commons — Agent Traces (huggingface.co/datasets/trace-commons/agent-traces),
+  CC BY 4.0.
+- HuggingFace AI Coding Tools — Agent Traces, by cfahlgren1
+  (huggingface.co/datasets/cfahlgren1/hf-coding-tools-traces), CC BY 4.0.
+- hackathon-advisor-codex-traces, by build-small-hackathon
+  (huggingface.co/datasets/build-small-hackathon/hackathon-advisor-codex-traces),
+  Apache License 2.0.
