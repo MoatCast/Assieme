@@ -428,7 +428,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         chosen = pick(rows, per_scenario)
-        untrusted = [slot for slot, kind, _ in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
+        untrusted = [slot for slot, kind in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
         print(json.dumps({'agents': len(chosen) - len(untrusted), 'claude_folders_not_trusted': untrusted}), flush=True)
         for slot, kind in chosen:
             if slot not in untrusted:
