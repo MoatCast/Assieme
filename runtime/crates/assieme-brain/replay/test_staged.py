@@ -179,3 +179,18 @@ def test_a_run_started_inside_a_claude_session_hands_its_agents_no_session_marke
     monkeypatch.setattr(staged, 'start_core', start_core)
     with pytest.raises(SystemExit, match='stop here'):
         staged.run(1, root=str(tmp_path))
+
+
+def test_only_stuck_scenarios_allow_their_own_commands_in_advance_outside_git(tmp_path):
+    for scenario in staged.SCENARIOS:
+        folder = tmp_path / scenario
+        row = staged.project(str(folder), scenario, f'{scenario}-x', str(tmp_path))
+        settings = folder / '.claude' / 'settings.local.json'
+        assert settings.exists() == scenario.startswith('stuck-')
+        if settings.exists():
+            allow = json.loads(settings.read_text())['permissions']['allow']
+            task = row['tasks']['claude'][0]
+            assert allow[0][len('Bash('):-len(':*)')] in task  # the test command or the failing tool
+            assert set(allow[1:]) == {'Bash(ls:*)', 'Bash(cat:*)'}
+            tracked = subprocess.run(['git', 'ls-files'], cwd=folder, capture_output=True, text=True).stdout
+            assert '.claude' not in tracked
