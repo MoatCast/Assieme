@@ -112,8 +112,11 @@ fn about(rows: &[Map<String, Value>], source: &str) -> About {
 
 const STUCK: &str = "stuck or looping";
 
-/// The stretches, as (from, to) in seconds, in which part 3's repeated-error counter says the agent is stuck: from
-/// the first of the repeated errors to the next prompt, or the log's end.
+/// The stretches, as (from, to) in seconds, in which one of part 3's loop detectors says the agent is stuck: from
+/// the start of what fired it to the next prompt, or the log's end.
+/// Part 3's detectors that mean a loop; the token and long-message ones signal other states.
+const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
+
 fn stuck_stretches(rows: &[Map<String, Value>], source: &str) -> Vec<(f64, f64)> {
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
     let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
@@ -121,7 +124,7 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str) -> Vec<(f64, f64)>
         if matches!(e.kind, Kind::Prompt { .. }) {
             found.extend(open.take().map(|from| (from, adapters::seconds(e.at))));
         }
-        if let Some(alarm) = counting.push(e).into_iter().find(|a| a.detector == "repeat_error") {
+        if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
             open = open.or(Some(adapters::seconds(alarm.since)));
         }
     }
@@ -1049,6 +1052,27 @@ mod tests {
             ]
         );
         assert!(found.iter().all(|m| m.staged && m.source == "log"));
+    }
+
+    #[test]
+    fn a_loop_that_changes_its_command_each_try_is_a_stuck_stretch_too() {
+        // real loops vary the input, which `repeat_error` never counts; the failure rate climbing does
+        let mut rows = vec![user(0, json!("make the test pass"))];
+        for k in 0..10i64 {
+            let (s, id) = (10 + 40 * k, format!("t{k}"));
+            rows.push(call(
+                s,
+                &id,
+                "Bash",
+                json!({"command": format!("cargo test parser -- --nocapture{}", " -q".repeat(k as usize))}),
+            ));
+            rows.push(result(s + 1, &id, true, "test parser ... FAILED"));
+        }
+        for r in &mut rows {
+            r["cwd"] = json!(staged("stuck-test-claude-1"));
+        }
+        let found = read("claude-code", &rows);
+        assert!(found.iter().any(|m| m.label.as_deref() == Some("stuck or looping")));
     }
 
     #[test]
