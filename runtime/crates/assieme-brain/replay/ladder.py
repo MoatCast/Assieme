@@ -283,7 +283,8 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         sys.exit(f'no recording at {watch}')
     if moments and not os.path.isfile(moments):
         sys.exit(f'no moments at {moments}')
-    logged = [r for r in jsonl(moments) if r['label']] if moments else []  # the rest wait for claude-label
+    # labelled moments, and a real loop's unscored ones (no label, both candidates); the rest wait for claude-label
+    logged = [r for r in jsonl(moments) if r['label'] or len(r['candidates']) > 1] if moments else []
     # other people's logs, labelled from facts: they train or test in a slice of their own, never calibrate, since
     # calibration's thresholds hold only for moments like the owner's (owner, 4 December 2026)
     logged += [{**r, 'public': True} for r in jsonl(public) if r['label']] if public else []
@@ -311,10 +312,16 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     split.update({s: pool for kind in starts.values()
                   for s, pool in split_sessions({s: t for s, t in kind.items() if s not in split}).items()})
     files = {name: [] for name in (*SPLITS, 'test-public', 'unsure', 'finished-work')}
+    unscored = {'train': 0, 'left_out': 0}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
         name = 'train' if r['staged'] else split[r['session']]
         if r['public']:
             name = 'test-public' if name == 'test' else 'train'
+        # a loop the log could not settle trains through its candidates only, never calibrates or tests
+        if r['source'] != 'claude' and r['label'] is None:
+            unscored['train' if name == 'train' else 'left_out'] += 1
+            if name != 'train':
+                continue
         # calibration and test rest on log, hook and owner labels only: Claude would be grading its own labels
         if name in ('calibrate', 'test', 'test-public') and r['source'] == 'claude' and r['label'] is not None:
             continue
@@ -338,7 +345,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         'inputs': {p: sha256(p) for p in (watch, claude_labels, checks, moments) if p and os.path.isfile(p)},
         'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
                       'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
-        'files': hashes, 'counts': counts, 'short_cells': short_cells(counts),
+        'files': hashes, 'counts': counts, 'short_cells': short_cells(counts), 'unscored': unscored,
         'finished_work': 'not built yet: needs review and test-run outcomes, added by a later ladder part'}
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
@@ -346,6 +353,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     for cell in counts['train']:
         print(f'{cell:32}' + ''.join(f'{counts[name][cell]:>10}' for name in SPLITS))
     print(f"unsure test moments: {len(files['unsure'])}")
+    print(f"unscored loop moments: {unscored['train']} train, {unscored['left_out']} left out of calibrate and test")
     print('below the minimums, so they always go to you:', ', '.join(manifest['short_cells']) or 'none')
     return manifest
 

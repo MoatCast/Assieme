@@ -349,3 +349,15 @@ def test_public_moments_train_or_get_their_own_test_slice_never_calibrate(tmp_pa
     assert texts('test-public') == ['public 4']  # the newest public sessions, apart from the owner's test
     assert texts('train') == ['own 0', 'own 1', 'own 2', 'public 0', 'public 1', 'public 2', 'public 3']
     assert texts('calibrate') == ['own 3'] and texts('test') == ['own 4']  # the owner's split does not move
+
+
+def test_an_unscored_loop_trains_through_its_candidates_and_never_calibrates_or_tests(tmp_path):
+    both = ['working', 'stuck or looping']
+    moments = [moment(f'seen {i}', i, 'working') for i in range(5)]
+    moments += [{**moment(f'loop {i}', i, None), 'candidates': both} for i in range(5)]  # the same five sessions
+    got = build(tmp_path, moments)
+    assert [t for t, _ in got['train']] == ['seen 0', 'loop 0', 'seen 1', 'loop 1', 'seen 2', 'loop 2']
+    assert got['calibrate'] == [('seen 3', 'log')] and got['test'] == [('seen 4', 'log')] and not got['unsure']
+    assert all(r['candidates'] == both for r in ladder.jsonl(str(tmp_path / 'set' / 'train.jsonl')) if not r['label'])
+    manifest = json.loads((tmp_path / 'set' / 'manifest.json').read_text())
+    assert manifest['unscored'] == {'train': 3, 'left_out': 2}

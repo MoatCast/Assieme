@@ -3,6 +3,7 @@
 use crate::adapters::{self, get, get_str};
 use crate::ladder::counting::{Counting, Thresholds};
 use crate::ladder::events::{self, Kind};
+use crate::ladder::evidence;
 use crate::ladder::window::{self, Step, What};
 use crate::prelude::*;
 use crate::signals::{Event as Hook, Signal};
@@ -138,19 +139,70 @@ const STUCK: &str = "stuck or looping";
 /// Part 3's detectors that mean a loop; the token and long-message ones signal other states.
 const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
 
-fn stuck_stretches(rows: &[Map<String, Value>], source: &str) -> Vec<(f64, f64)> {
+/// What follows a stretch in a real session says how it turned out (spec, "What counts as a false alarm").
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Settled {
+    /// Progress soon after the alarm: the agent was working.
+    FalseAlarm,
+    Stuck,
+    /// Neither: training only, through both candidates.
+    Unscored,
+}
+
+const SETTLE_WITHIN_S: f64 = 600.0;
+
+/// The stretches as (from, to, how it turned out).
+fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) -> Vec<(f64, f64, Settled)> {
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
     let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
-    for e in &stream.events {
+    for (i, e) in stream.events.iter().enumerate() {
         if matches!(e.kind, Kind::Prompt { .. }) {
-            found.extend(open.take().map(|from| (from, adapters::seconds(e.at))));
+            found.extend(open.take().map(|(from, alarm)| (from, alarm, adapters::seconds(e.at))));
         }
         if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
-            open = open.or(Some(adapters::seconds(alarm.since)));
+            open = open.or(Some((adapters::seconds(alarm.since), (i, adapters::seconds(alarm.at)))));
         }
     }
-    found.extend(open.map(|from| (from, f64::INFINITY)));
-    found
+    found.extend(open.map(|(from, alarm)| (from, alarm, f64::INFINITY)));
+    let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
+    let last = last.map_or(0.0, adapters::seconds);
+    found.into_iter().map(|(from, alarm, to)| settle(&stream.events, steps, from, alarm, to, last)).collect()
+}
+
+/// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
+fn settle(
+    events: &[events::Event],
+    steps: &[Step],
+    from: f64,
+    (fired, flagged): (usize, f64),
+    to: f64,
+    last: f64,
+) -> (f64, f64, Settled) {
+    let at = |e: &events::Event| adapters::seconds(e.at);
+    let mut edited: BTreeSet<&str> =
+        events[..=fired].iter().filter(|e| at(e) >= from).flat_map(|e| e.edits.iter().map(String::as_str)).collect();
+    let mut progress = None;
+    for e in events[fired + 1..].iter().take_while(|e| at(e) < to && at(e) - flagged <= SETTLE_WITHIN_S) {
+        let tested =
+            e.test.as_ref().is_some_and(|t| t.passed && (t.touches_edited || !evidence::TEST_MUST_TOUCH_EDITED));
+        if tested || e.edits.iter().any(|f| !edited.contains(f.as_str())) {
+            progress = Some(at(e));
+            break;
+        }
+        edited.extend(e.edits.iter().map(String::as_str));
+    }
+    let interrupted = steps
+        .iter()
+        .filter(|s| s.what == What::Aborted)
+        .filter_map(|s| s.at.map(adapters::seconds))
+        .find(|a| (from..=to).contains(a));
+    match (progress, interrupted) {
+        (Some(p), a) if a.is_none_or(|a| a > p) => (from, to, Settled::FalseAlarm),
+        // the interrupted window shows the interruption, not the loop
+        (_, Some(a)) => (from, a, Settled::Stuck),
+        _ if to.min(last) - flagged >= SETTLE_WITHIN_S => (from, to, Settled::Stuck),
+        _ => (from, to, Settled::Unscored),
+    }
 }
 
 /// The labelled steps as (precedence, step, state): where two give the same text, the first one keeps it.
@@ -295,14 +347,25 @@ fn from_rows(
             sampled = Some(at);
         }
     }
-    // a staged stuck scenario is stuck by construction; elsewhere the stretch's working guesses go to the owner
+    // a staged stuck scenario is stuck by construction, other staged folders stay unscored; a real session's stretch
+    // is settled by what follows it
     let stuck_here = about.cwds.iter().any(|c| c.starts_with(&format!("{staged_root}stuck-")));
-    let stretches = stuck_stretches(rows, source);
-    for m in out.iter_mut().filter(|m| stretches.iter().any(|&(from, to)| (from..to).contains(&m.t))) {
-        match (m.label.as_deref(), stuck_here) {
-            (None | Some("working"), true) => (m.label, m.candidates) = (Some(STUCK.into()), vec![STUCK.into()]),
-            (Some("working"), false) => (m.label, m.candidates) = (None, vec!["working".into(), STUCK.into()]),
-            _ => {} // asking, failed, at a limit and idle are facts
+    for (from, to, settled) in stuck_stretches(rows, source, &steps) {
+        let settled = match (stuck_here, staged) {
+            (true, _) => Settled::Stuck,
+            (false, true) => Settled::Unscored,
+            (false, false) => settled,
+        };
+        for m in out.iter_mut().filter(|m| (from..to).contains(&m.t)) {
+            match (m.label.as_deref(), settled) {
+                (None | Some("working"), Settled::Stuck) => {
+                    (m.label, m.candidates) = (Some(STUCK.into()), vec![STUCK.into()])
+                }
+                (Some("working"), Settled::Unscored) => {
+                    (m.label, m.candidates) = (None, vec!["working".into(), STUCK.into()])
+                }
+                _ => {} // asking, failed, at a limit and idle are facts; a false alarm keeps its working labels
+            }
         }
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -328,13 +391,14 @@ impl Held {
         Held { id, kind, label, staged, source: m.source.clone(), candidates: m.candidates.clone() }
     }
 
-    /// Whether `m`, read now, says more than what is held: a label or candidates where there were none, or a hook's
-    /// fact or a stuck stretch where the log guessed working.
+    /// Whether `m`, read now, says more than what is held: a label where there was none (a stretch settled since),
+    /// candidates where there were none, or a hook's fact or a stuck stretch where the log guessed working.
     fn gives_way_to(&self, m: &Moment) -> bool {
-        let unsure = self.label.is_none() && self.candidates.is_empty();
+        let unsure =
+            self.label.is_none() && (m.label.is_some() || self.candidates.is_empty() && !m.candidates.is_empty());
         let guessed = self.label.as_deref() == Some("working") && self.source == "log";
         let looped = m.candidates.iter().any(|c| c == STUCK);
-        (unsure && (m.label.is_some() || !m.candidates.is_empty())) || (guessed && (m.source == "hook" || looped))
+        unsure || (guessed && (m.source == "hook" || looped))
     }
 }
 
@@ -1176,6 +1240,128 @@ mod tests {
         let report = export(&logs, None, &[], &out).unwrap();
         assert_eq!(report["moments"]["working|claude"]["real"], 2); // 10 and 310
         assert_eq!(report["moments"]["candidates|claude"]["real"], 2);
+    }
+
+    /// `looping`'s three failures in a real project (the alarm fires on the third, at 91), with `more` rows in time
+    /// order.
+    fn real_loop(more: Vec<Value>) -> Vec<Moment> {
+        let mut rows = looping("/Users/me/project")[..10].to_vec();
+        rows.extend(more);
+        rows.sort_by_key(|r| r["timestamp"].as_str().unwrap_or_default().to_string());
+        for r in &mut rows {
+            r["cwd"] = json!("/Users/me/project");
+        }
+        read("claude-code", &rows)
+    }
+    fn edit(s: i64, id: &str, file: &str) -> Vec<Value> {
+        vec![
+            call(s, id, "Edit", json!({"file_path": file, "old_string": "a", "new_string": "b"})),
+            result(s + 1, id, false, "ok"),
+        ]
+    }
+    /// The states of the moments in the stretch, from the first failure (11) to `to`.
+    fn stretch(found: &[Moment], to: i64) -> Vec<(i64, Option<&str>, Vec<&str>)> {
+        states(found).into_iter().filter(|m| (11..to).contains(&m.0)).collect()
+    }
+    const BOTH: [&str; 2] = ["working", "stuck or looping"];
+
+    #[test]
+    fn a_real_loop_followed_by_an_edit_of_a_new_file_is_a_false_alarm() {
+        let found =
+            real_loop([edit(150, "e", "/Users/me/project/src/other.rs"), vec![user(400, json!("thanks"))]].concat());
+        assert_eq!(
+            stretch(&found, 400),
+            vec![
+                (50, Some("working"), vec!["working"]),
+                (70, None, vec![]),
+                (90, Some("working"), vec!["working"]),
+                (150, Some("working"), vec!["working"]),
+                (151, None, vec![])
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_the_same_file_again_is_no_progress() {
+        // edit, fail, edit, fail: the failure rate climbs, and each edit is of the file the loop keeps editing
+        let looped = |last: &str| {
+            let file = "/Users/me/project/src/parser.rs";
+            let mut rows = vec![user(0, json!("make the test pass"))];
+            for k in 0..20i64 {
+                let s = 10 + 20 * k;
+                rows.extend(edit(s, &format!("e{k}"), file));
+                rows.push(call(s + 5, &format!("t{k}"), "Bash", json!({"command": format!("cargo test p{k}")})));
+                rows.push(result(s + 6, &format!("t{k}"), true, "test parser ... FAILED"));
+            }
+            rows.extend(edit(420, "last", last));
+            rows.push(say(1500, "still trying"));
+            for r in &mut rows {
+                r["cwd"] = json!("/Users/me/project");
+            }
+            read("claude-code", &rows)
+        };
+        let stuck = |found: &[Moment]| found.iter().any(|m| m.label.as_deref() == Some("stuck or looping"));
+        assert!(stuck(&looped("/Users/me/project/src/parser.rs")));
+        assert!(!stuck(&looped("/Users/me/project/src/lexer.rs")));
+    }
+
+    #[test]
+    fn a_passing_test_of_an_edited_file_is_a_false_alarm() {
+        let mut more = edit(5, "e", "/Users/me/project/src/parser.rs"); // before the stretch
+        more.extend([
+            call(150, "p", "Bash", json!({"command": "cargo test parser"})),
+            result(151, "p", false, "test src/parser.rs ... ok"),
+            user(300, json!("good")),
+        ]);
+        let found = real_loop(more);
+        assert!(stretch(&found, 300).iter().all(|m| m.1 != Some("stuck or looping") && m.2 != BOTH));
+        assert_eq!(stretch(&found, 300)[0], (50, Some("working"), vec!["working"]));
+    }
+
+    #[test]
+    fn an_interruption_in_a_real_loop_makes_it_stuck_up_to_the_interruption() {
+        let found = real_loop(vec![user(120, json!("[Request interrupted by user]")), user(130, json!("stop"))]);
+        let stuck = vec!["stuck or looping"];
+        assert_eq!(
+            stretch(&found, 1000),
+            vec![
+                (50, Some("stuck or looping"), stuck.clone()),
+                (70, Some("stuck or looping"), stuck.clone()),
+                (90, Some("stuck or looping"), stuck),
+                (130, None, vec![])
+            ] // after it: the next turn
+        );
+        assert!(found.iter().all(|m| m.source == "log" && !m.staged));
+    }
+
+    #[test]
+    fn ten_quiet_minutes_after_the_alarm_make_a_real_loop_stuck() {
+        // ended by a new prompt, or by the log's end
+        for end in [user(700, json!("try another way")), say(700, "still trying")] {
+            let found = real_loop(vec![end]);
+            assert!(stretch(&found, 700).iter().all(|m| m.1 == Some("stuck or looping")), "{:?}", states(&found));
+        }
+        // under 10 minutes: unscored, the working moments keep both candidates
+        for end in [user(600, json!("try another way")), say(600, "still trying")] {
+            let found = real_loop(vec![end]);
+            assert_eq!(stretch(&found, 600)[0], (50, None, BOTH.to_vec()));
+            assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")));
+        }
+    }
+
+    #[test]
+    fn an_unscored_moment_exported_earlier_is_settled_when_the_log_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, out) = (dir.path().join("claude/p/real.jsonl"), dir.path().join("moments.jsonl"));
+        let mut rows = looping("/Users/me/project")[..10].to_vec();
+        write(&log, &rows);
+        let logs = [(dir.path().join("claude"), "claude-code")];
+        assert_eq!(export(&logs, None, &[], &out).unwrap()["moments"]["candidates|claude"]["real"], 2);
+        rows.push(say(700, "still trying"));
+        write(&log, &rows);
+        let report = export(&logs, None, &[], &out).unwrap();
+        assert_eq!(report["moments"].get("candidates|claude"), None);
+        assert_eq!(report["moments"]["stuck or looping|claude"]["real"], 4);
     }
 
     #[test]
