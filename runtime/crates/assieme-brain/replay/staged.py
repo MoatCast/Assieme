@@ -6,8 +6,11 @@
 
 `run` starts a core and brain of its own (state, sockets and logs under the staged folder), starts the agents in its
 terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signals with `record.py watch`, answers
-them, and every 20 minutes runs `ladder-export --signals` to stop each scenario once its target state has enough
-distinct staged moments. `ASM` names the asm build to use: one with hook signals and `ladder-argv`.
+them, and every 20 minutes runs `ladder-export --signals` to stop the agents of each (target state, agent kind) cell
+once it holds TARGET staged moments, counting at most SESSION_CAP from any one session. An agent that ends is
+restarted while its cell is open: Claude Code in its same folder, Codex in its scenario's next repository; each is
+rebuilt fresh, so no session repeats an earlier one. `ASM` names the asm build to use: one with hook signals and
+`ladder-argv`.
 
 It never approves a permission prompt, Claude Code's or Codex's, and answers a question with its first option. It never answers a folder-trust prompt. Claude Code runs only in five fixed folders the owner trusts once
 by hand (`setup` prints how); each run empties one and writes a fresh project into it, and a folder the owner has not
@@ -42,7 +45,11 @@ CLAUDE_FOLDERS = {'stuck-test-claude-1': 'stuck-test', 'stuck-test-claude-2': 's
 # is off by default (Codex 0.169). ask-approval instead runs Codex's sandbox read-only (see `command`).
 CODEX_ARGS = {'ask-question': ['--enable', 'default_mode_request_user_input']}
 CHEAP = {'claude': ('haiku', 'low'), 'codex': ('gpt-6-luna', 'low')}  # the smallest of each; `codex debug models`
-TARGET = 100              # distinct staged moments of the target state that stop a scenario
+# the cells a run fills: each target state per agent kind that stages it
+CELLS = sorted({(state, 'codex') for state in SCENARIOS.values()} |
+               {(SCENARIOS[s], 'claude') for s in CLAUDE_FOLDERS.values()})
+TARGET = 100              # staged moments that fill a cell: its agents stop and are not restarted
+SESSION_CAP = 10          # at most this many of a cell's moments count from one session
 TASKS_PER_AGENT = 4       # the first task and up to three more
 AGENT_MINUTES = 25        # each agent's time cap
 EXPORT_EVERY = 20 * 60
@@ -304,26 +311,34 @@ def session_matches(moment_session, sessions):
     return any(stem == s or stem.endswith('-' + s) for s in sessions)
 
 
-def scenario_counts(moments_path, sessions_of):
-    """Scenario -> distinct staged moments labelled with its target state, from an export file."""
-    counts = dict.fromkeys(sessions_of, 0)
-    if not os.path.exists(moments_path):
-        return counts
-    with open(moments_path) as f:
-        for line in f:
-            try:
-                m = json.loads(line)
-            except ValueError:
-                continue
-            for scenario, sessions in sessions_of.items():
-                if m.get('staged') and m.get('label') == SCENARIOS[scenario] and \
-                        session_matches(m.get('session', ''), sessions):
-                    counts[scenario] += 1
+def cell(scenario, kind):
+    """The (target state, agent kind) cell an agent's moments count toward."""
+    return SCENARIOS[scenario], kind
+
+
+def cell_counts(moments_path, sessions):
+    """(state, kind) -> staged moments of this run's sessions labelled with that state, from an export file, at most
+    SESSION_CAP from any one session, so no session supplies a large share of a cell."""
+    per_session = {}
+    if os.path.exists(moments_path):
+        with open(moments_path) as f:
+            for line in f:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                if m.get('staged') and m.get('label') and session_matches(m.get('session', ''), sessions):
+                    key = (m['label'], m.get('kind'), m['session'].split('@')[0])
+                    per_session[key] = per_session.get(key, 0) + 1
+    counts = dict.fromkeys(CELLS, 0)
+    for (label, kind, _), n in per_session.items():
+        if (label, kind) in counts:
+            counts[(label, kind)] += min(n, SESSION_CAP)
     return counts
 
 
 def finished(counts, target=TARGET):
-    return {s for s, n in counts.items() if n >= target}
+    return {c for c, n in counts.items() if n >= target}
 
 
 # --- run ---------------------------------------------------------------------------------------------------------
@@ -422,7 +437,9 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
     watcher = subprocess.Popen([sys.executable, os.path.join(HERE, 'record.py'), 'watch', str(minutes * 60), watch_file],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     agents, end, cursor = [], time.time() + minutes * 60, (record.brain('signals.list', since=0) or {}).get('next', 0)
-    stopped = set()  # scenarios at their target
+    full = set()  # cells at their target
+    codex_rows = {sc: sorted((r for r in rows if r['scenario'] == sc), key=lambda r: r['name']) for sc in SCENARIOS}
+    turns = dict.fromkeys(SCENARIOS, 0)  # Codex runs started per scenario: each restart takes the next repository
 
     def start(slot, kind):
         # a fresh project every run, so no task is found done already and no window repeats an earlier run's: Claude
@@ -455,11 +472,9 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
 
     def export():
         report = json.loads(asm('cli', 'ladder-export', '--days', '1', '--signals', watch_file, out))
-        sessions = {s: set() for s in SCENARIOS}
-        for a in agents:
-            sessions[a['scenario']] |= a['sessions']
-        counts = scenario_counts(out, sessions)
-        print(json.dumps({'minute': round((time.time() - started) / 60), 'target_moments': counts,
+        counts = cell_counts(out, set().union(*(a['sessions'] for a in agents)))
+        print(json.dumps({'minute': round((time.time() - started) / 60),
+                          'target_moments': {f'{state}|{kind}': n for (state, kind), n in counts.items()},
                           'hook': report.get('hook'), 'signals': report.get('signals')}), flush=True)
         return counts
 
@@ -470,6 +485,8 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
         untrusted = [slot for slot, kind in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
         print(json.dumps({'agents': len(chosen) - len(untrusted), 'claude_folders_not_trusted': untrusted}), flush=True)
         for slot, kind in chosen:
+            if kind == 'codex':
+                turns[slot['scenario']] += 1
             if slot not in untrusted:
                 start(slot, kind)
         pending, last_export = [], time.time()
@@ -521,14 +538,19 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                         over = True
                 if over:
                     stop_agent(a)
-                    if a['kind'] == 'claude' and not a['blocked'] and a['scenario'] not in stopped and \
+                    if not a['blocked'] and cell(a['scenario'], a['kind']) not in full and \
                             end - time.time() > QUIET_S:
-                        start(a['slot'], 'claude')  # its folder's next run
+                        if a['kind'] == 'claude':
+                            start(a['slot'], 'claude')  # its folder's next run
+                        else:  # the scenario's next repository, rebuilt fresh
+                            mine = codex_rows[a['scenario']]
+                            start(mine[turns[a['scenario']] % len(mine)], 'codex')
+                            turns[a['scenario']] += 1
             if time.time() - last_export > EXPORT_EVERY:
                 last_export = time.time()
-                stopped |= finished(export())
+                full |= finished(export())
                 for a in agents:
-                    if a['scenario'] in stopped:
+                    if cell(a['scenario'], a['kind']) in full:
                         stop_agent(a)
             time.sleep(2)
     finally:

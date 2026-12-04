@@ -124,21 +124,25 @@ def test_questions_get_their_first_option_and_other_signals_nothing():
         assert staged.answer(event, codex) is None
 
 
-def test_a_scenario_stops_at_its_target_of_distinct_staged_moments(tmp_path):
+def test_a_cell_fills_from_this_runs_staged_moments_with_at_most_ten_from_one_session(tmp_path):
     out = tmp_path / 'moments.jsonl'
 
-    def moment(i, session, label, staged_=True):
-        return json.dumps({'id': f'm{i}', 'session': f'{session}@1795600800', 'label': label, 'staged': staged_})
+    def moment(i, session, label, kind='claude', staged_=True):
+        return json.dumps({'id': f'm{i}', 'session': f'{session}@{1795600800 + i}', 'label': label, 'kind': kind,
+                           'staged': staged_})
 
-    lines = [moment(i, 'c-1', 'stuck or looping') for i in range(3)]
-    lines += [moment(10, 'rollout-2026-12-03T10-00-00-x-9', 'asking'), moment(11, 'c-1', 'working'),
-              moment(12, 'other', 'stuck or looping'), moment(13, 'c-1', 'stuck or looping', staged_=False)]
+    lines = [moment(i, 'c-1', 'stuck or looping') for i in range(14)]  # 14 from one session count as 10
+    lines += [moment(20 + i, 'c-2', 'stuck or looping') for i in range(3)]
+    lines += [moment(30, 'rollout-2026-12-03T10-00-00-x-9', 'asking', 'codex'), moment(31, 'c-1', 'working'),
+              moment(32, 'other', 'stuck or looping'), moment(33, 'c-2', 'stuck or looping', staged_=False),
+              moment(34, 'c-1', 'stuck or looping', 'codex')]
     out.write_text('\n'.join(lines) + '\nhalf a li')
-    sessions = {'stuck-test': {'c-1'}, 'ask-approval': {'x-9'}, 'failed-model': set()}
-    counts = staged.scenario_counts(str(out), sessions)
-    assert counts == {'stuck-test': 3, 'ask-approval': 1, 'failed-model': 0}
-    assert staged.finished(counts, target=3) == {'stuck-test'}
+    counts = staged.cell_counts(str(out), {'c-1', 'c-2', 'x-9'})
+    assert counts == {('asking', 'claude'): 0, ('asking', 'codex'): 1, ('failed', 'codex'): 0,
+                      ('stuck or looping', 'claude'): 13, ('stuck or looping', 'codex'): 1}
+    assert staged.finished(counts, target=13) == {('stuck or looping', 'claude')}
     assert staged.finished(counts) == set()
+    assert staged.cell('ask-question', 'codex') == ('asking', 'codex')
 
 
 def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
