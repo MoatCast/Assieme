@@ -166,6 +166,10 @@ def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
         ('stuck-test', 'codex'), ('stuck-test', 'claude'), ('stuck-tool', 'codex'), ('stuck-tool', 'claude'),
         ('ask-approval', 'codex'), ('ask-approval', 'claude'), ('ask-question', 'codex'), ('ask-question', 'claude'),
         ('failed-model', 'codex')]
+    stuck = staged.pick(rows, 3, ('stuck-tool', 'stuck-test'))
+    assert sorted((scenario(s, k), k) for s, k in stuck) == sorted(
+        [('stuck-tool', 'codex')] * 3 + [('stuck-tool', 'claude')] + [('stuck-test', 'codex')] * 3 +
+        [('stuck-test', 'claude')] * 2)
 
 
 def test_codex_gets_its_scenarios_switches_and_nothing_else(tmp_path, monkeypatch):

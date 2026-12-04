@@ -2,7 +2,7 @@
 
     staged.py setup N                  N varied Codex repositories per scenario, and Claude Code's five folders,
                                        under ~/.local/share/assieme-dev/staged/
-    staged.py run MINUTES [--per-scenario K] [--out MOMENTS.jsonl]
+    staged.py run MINUTES [--per-scenario K] [--scenarios A,B] [--out MOMENTS.jsonl]
 
 `run` starts a core and brain of its own (state, sockets and logs under the staged folder), starts the agents in its
 terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signals with `record.py watch`, answers
@@ -52,6 +52,7 @@ TARGET = 100              # staged moments that fill a cell: its agents stop and
 SESSION_CAP = 10          # at most this many of a cell's moments count from one session
 TASKS_PER_AGENT = 4       # the first task and up to three more
 AGENT_MINUTES = 25        # each agent's time cap
+STUCK_MINUTES = 5         # a stuck agent's: a loop gives SESSION_CAP stuck moments in about 3.5 minutes
 EXPORT_EVERY = 20 * 60
 QUIET_S = 150             # no signal for this long: the agent is done with its task
 QUESTION_TOOLS = ('AskUserQuestion', 'request_user_input')
@@ -405,11 +406,11 @@ def with_path(argv, folder):
     return argv[:at] + [f'PATH={folder}:{argv[at][5:]}'] + argv[at + 1:]
 
 
-def pick(rows, per_scenario):
+def pick(rows, per_scenario, scenarios=tuple(SCENARIOS)):
     """(Codex repository row or Claude Code folder name, kind) for the agents to start: up to K of each kind per
-    scenario."""
+    scenario, for these scenarios only."""
     chosen = []
-    for scenario in SCENARIOS:
+    for scenario in scenarios:
         mine = sorted((r for r in rows if r['scenario'] == scenario), key=lambda r: r['name'])[:per_scenario]
         chosen += [(row, 'codex') for row in mine]
         chosen += [(name, 'claude') for name in [n for n, s in CLAUDE_FOLDERS.items() if s == scenario][:per_scenario]]
@@ -425,7 +426,7 @@ def run_name(folder_name, manifest):
     return f'{folder_name}-r{runs + 1}'
 
 
-def run(minutes, per_scenario=None, out=None, root=ROOT):
+def run(minutes, per_scenario=None, out=None, root=ROOT, scenarios=tuple(SCENARIOS)):
     import record  # reads XDG_STATE_HOME when imported: after the environment is set
     for name in record.MARKERS:  # agents in a core started from inside a Claude Code session would save no transcript
         os.environ.pop(name, None)
@@ -481,7 +482,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
     started = time.time()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        chosen = pick(rows, per_scenario)
+        chosen = pick(rows, per_scenario, scenarios)
         untrusted = [slot for slot, kind in chosen if kind == 'claude' and not trusted(os.path.join(root, slot))]
         print(json.dumps({'agents': len(chosen) - len(untrusted), 'claude_folders_not_trusted': untrusted}), flush=True)
         for slot, kind in chosen:
@@ -524,7 +525,8 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                         asm('send', a['terminal'], a.pop('resume')[1], '--force', '--json', check=False)
                         a['last'] = time.time()
                     continue
-                over = time.time() - a['started'] > AGENT_MINUTES * 60
+                cap = STUCK_MINUTES if SCENARIOS[a['scenario']] == STUCK else AGENT_MINUTES
+                over = time.time() - a['started'] > cap * 60
                 if not over and time.time() - a['last'] > QUIET_S:
                     # read in memory only, never printed; a task typed at a trust prompt would answer it
                     screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
@@ -544,8 +546,13 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                             start(a['slot'], 'claude')  # its folder's next run
                         else:  # the scenario's next repository, rebuilt fresh
                             mine = codex_rows[a['scenario']]
-                            start(mine[turns[a['scenario']] % len(mine)], 'codex')
-                            turns[a['scenario']] += 1
+                            busy = {b['folder'] for b in agents if not b['done']}
+                            for _ in mine:  # the next repository no running agent is in
+                                row = mine[turns[a['scenario']] % len(mine)]
+                                turns[a['scenario']] += 1
+                                if row['folder'] not in busy:
+                                    start(row, 'codex')
+                                    break
             if time.time() - last_export > EXPORT_EVERY:
                 last_export = time.time()
                 full |= finished(export())
@@ -573,7 +580,8 @@ if __name__ == '__main__':
     elif args[:1] == ['run']:
         os.environ.update(environment())
         flag = lambda name: args[args.index(name) + 1] if name in args else None  # noqa: E731
-        per = flag('--per-scenario')
-        run(float(args[1]), int(per) if per else None, flag('--out'))
+        per, only = flag('--per-scenario'), flag('--scenarios')
+        run(float(args[1]), int(per) if per else None, flag('--out'),
+            scenarios=tuple(only.split(',')) if only else tuple(SCENARIOS))
     else:
         sys.exit(__doc__)
