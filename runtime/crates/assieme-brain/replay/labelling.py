@@ -144,18 +144,14 @@ def claude_label(watch, out, limit=CLAUDE_LABEL_LIMIT, run=ask_claude, moments=N
     todo = [found[i] for i in pick_varied([s['text'] for s in found], int(limit))]
     todo = [s for s in todo if s['id'] not in done]
     written = 0
-    with open(out, 'a') as f:
-        for n, s in enumerate(todo, 1):
-            runs = []
-            while len(runs) < CLAUDE_RUNS:
-                answer = run(s['kind'], s['text'], **({'window': True} if s.get('window') else {}))
-                if answer is None:
-                    break
-                runs.append(answer)
-            if len(runs) < CLAUDE_RUNS:
+    with open(out, 'a') as f, concurrent.futures.ThreadPoolExecutor(CHECK_WORKERS) as pool:
+        asked = {pool.submit(judge, s['kind'], s['text'], not s.get('window'), run): s for s in todo}
+        for n, done_ in enumerate(concurrent.futures.as_completed(asked), 1):
+            s, v = asked[done_], done_.result()
+            if v is None:
                 print(f'{n}/{len(todo)} claude gave no answer; the next run tries this one again', flush=True)
                 continue
-            f.write(json.dumps({**s, **verdict(runs), 'runs': runs}) + '\n')
+            f.write(json.dumps({**s, **v}) + '\n')
             f.flush()
             written += 1
             print(f'{n}/{len(todo)}', flush=True)
