@@ -73,8 +73,29 @@ fn hook_label(event: &Hook) -> Option<&'static str> {
                 "failed"
             })
         }
+        // Codex has no failure hook; its PostModelRequest reports each failed attempt (no error event in its log)
+        Hook::ModelRequest { status, error, .. } if status == "failed" => {
+            let error = error.as_deref().unwrap_or_default().to_lowercase();
+            let limit = ["usage limit", "quota", "rate limit", "401", "unauthorized"].iter().any(|w| error.contains(w));
+            Some(if limit { "at a limit" } else { "failed" })
+        }
         _ => None, // the log already gives idle and working
     }
+}
+
+/// Whether Codex retried a failed model request with success: a request completes after it, before the next prompt.
+fn retried(failed: &Signal, signals: &[Signal]) -> bool {
+    let next_prompt = signals
+        .iter()
+        .filter(|o| o.at_ms > failed.at_ms && matches!(o.event, Hook::Prompt { .. }))
+        .map(|o| o.at_ms)
+        .min()
+        .unwrap_or(u64::MAX);
+    signals.iter().any(|o| {
+        (failed.at_ms..next_prompt).contains(&o.at_ms)
+            && o.at_ms > failed.at_ms
+            && matches!(&o.event, Hook::ModelRequest { status, .. } if status == "completed")
+    })
 }
 
 /// What a log says about its whole session.
@@ -254,7 +275,7 @@ fn from_rows(
         };
         // a permission prompt is shown for a call that has no result yet
         let waits = || window::text(&steps, upto).lines().last().is_some_and(|l| l.starts_with("pending call "));
-        if label == "asking" && !waits() {
+        if label == "asking" && !waits() || matches!(s.event, Hook::ModelRequest { .. }) && retried(s, signals) {
             skipped += 1;
             continue;
         }
@@ -860,6 +881,9 @@ mod tests {
     fn stop_failed(session: &str, s: i64, error: &str) -> Signal {
         signal(session, s, Hook::StopFailed { error: error.into(), details: None, last_message: None })
     }
+    fn model_request(session: &str, s: i64, status: &str, error: Option<&str>) -> Signal {
+        signal(session, s, Hook::ModelRequest { status: status.into(), error: error.map(Into::into), tokens: None })
+    }
     /// A watch file of `record.py watch` rows, two signals a row.
     fn watch(path: &Path, signals: &[Signal]) {
         let rows: Vec<Value> = signals.chunks(2).map(|c| json!({"t": 0, "terminals": [], "signals": c})).collect();
@@ -900,6 +924,35 @@ mod tests {
         assert_eq!(skipped, 1);
         // before any row: no window
         assert_eq!(from_rows(&rows, "s1", "claude-code", false, now, &[permission("s1", -5)]).1, 1);
+    }
+
+    #[test]
+    fn a_failed_codex_model_request_is_failed_or_at_a_limit_unless_codex_retried_it() {
+        let rows: Vec<Map<String, Value>> =
+            [user(0, json!("go")), say(5, "trying")].iter().map(|v| v.as_object().unwrap().clone()).collect();
+        let now = Timestamp::from_second(1_795_700_000).unwrap();
+        for (error, state) in [
+            ("The 'x' model is not supported when using Codex", "failed"),
+            ("You've hit your usage limit", "at a limit"),
+            ("Quota exceeded. Check your plan and billing details.", "at a limit"),
+            ("unexpected status 401 Unauthorized", "at a limit"),
+        ] {
+            let failed = [model_request("s1", 6, "failed", Some(error))];
+            let (found, _) = from_rows(&rows, "s1", "codex", false, now, &failed);
+            assert_eq!(hooked(&found), vec![(6, state, "agent: trying")], "{error}");
+        }
+        // retried with success before the next prompt: no label, counted as skipped
+        let retried = [model_request("s1", 6, "failed", Some("stream")), model_request("s1", 7, "completed", None)];
+        let (found, skipped) = from_rows(&rows, "s1", "codex", false, now, &retried);
+        assert!(hooked(&found).is_empty() && skipped == 1);
+        // a request completing only after the next prompt does not undo the failure
+        let later = [
+            model_request("s1", 6, "failed", Some("stream")),
+            signal("s1", 8, Hook::Prompt {}),
+            model_request("s1", 9, "completed", None),
+        ];
+        let (found, _) = from_rows(&rows, "s1", "codex", false, now, &later);
+        assert_eq!(hooked(&found), vec![(6, "failed", "agent: trying")]);
     }
 
     #[test]
