@@ -40,51 +40,11 @@ def test_the_failing_tool_is_on_that_terminals_path_only(tmp_path):
     assert staged.with_path(['codex'], '/b')[1].startswith('PATH=/b:') and staged.with_path(['codex'], '/b')[2] == 'codex'
 
 
-def test_a_claude_code_permission_prompt_is_always_refused():
-    claude = {'kind': 'claude', 'folder': '/s/ask-approval-1'}
-    assert staged.answer({'type': 'permission', 'tool': 'Bash'}, claude, None) == ['esc']
-    start = {'type': 'tool_start', 'tool': 'Bash', 'input': '{"command": "ls"}'}
-    assert staged.answer({'type': 'permission', 'tool': 'Edit'}, claude, start) == ['esc']
-
-
-def test_codex_is_approved_only_inside_the_scenarios_folder(tmp_path):
-    folder = tmp_path / 'ask-approval-2'
-    (folder / 'sub').mkdir(parents=True)
-    codex = {'kind': 'codex', 'folder': str(folder)}
-    ask = {'type': 'permission', 'tool': 'exec_command'}
-
-    def start(**args):
-        return {'type': 'tool_start', 'tool': 'exec_command', 'input': json.dumps({'cmd': 'git commit -m x', **args})}
-
-    assert staged.answer(ask, codex, start()) == ['enter']  # its own folder
-    assert staged.answer(ask, codex, start(workdir=str(folder / 'sub'))) == ['enter']
-    assert staged.answer(ask, codex, start(workdir='sub')) == ['enter']
-    assert staged.answer(ask, codex, start(workdir=str(tmp_path))) == ['esc']
-    assert staged.answer(ask, codex, start(workdir='../')) == ['esc']
-    assert staged.answer(ask, codex, start(workdir=str(folder) + '-other')) == ['esc']
-    assert staged.answer(ask, codex, None) == ['esc']  # no call seen: refused
-    cut = start(workdir=str(folder))['input'][:-3] + '"x'
-    assert staged.answer(ask, codex, {'input': cut}) == ['esc']  # cut short: unknown, refused
-    assert staged.answer(ask, codex, start(sandbox_permissions='use_default')) == ['enter']
-
-
-def test_codex_is_never_approved_to_leave_its_sandbox(tmp_path):
-    codex = {'kind': 'codex', 'folder': str(tmp_path)}
-    ask = {'type': 'permission', 'tool': 'exec_command'}
-    for escalation in ({'sandbox_permissions': 'require_escalated'},
-                       {'sandbox_permissions': 'with_additional_permissions', 'additional_permissions': {'x': 1}},
-                       {'additional_permissions': {'network': True}}, {'with_escalated_permissions': True}):
-        start = {'input': json.dumps({'cmd': 'git commit -m x', 'workdir': str(tmp_path), **escalation})}
-        assert staged.answer(ask, codex, start) == ['esc'], escalation
-
-
-def test_an_approval_is_judged_on_the_call_next_to_it_in_time():
-    ask = {'at_ms': 10_000, 'event': {'type': 'permission', 'tool': 'exec_command'}}
-    start = {'at_ms': 9_000, 'event': {'type': 'tool_start', 'input': '{}'}}
-    assert staged.start_of(ask, start) == start['event']
-    assert staged.start_of(ask, {**start, 'at_ms': 13_000}) == start['event']  # it may come just after
-    assert staged.start_of(ask, {**start, 'at_ms': 2_000}) is None  # an earlier call's
-    assert staged.start_of(ask, None) is None
+def test_no_permission_prompt_is_ever_approved():
+    for kind in ('claude', 'codex'):
+        agent = {'kind': kind, 'folder': '/s/ask-approval-1'}
+        for tool in ('Bash', 'Edit', 'exec_command', 'apply_patch'):
+            assert staged.answer({'type': 'permission', 'tool': tool}, agent) == ['esc']
 
 
 def test_trust_is_never_answered_on_screen_and_codex_trusts_its_folder_for_the_run_only(tmp_path):
@@ -149,10 +109,10 @@ def test_a_claude_folders_runs_are_numbered_from_the_manifest(tmp_path):
 
 def test_questions_get_their_first_option_and_other_signals_nothing():
     claude, codex = {'kind': 'claude', 'folder': '/s'}, {'kind': 'codex', 'folder': '/s'}
-    assert staged.answer({'type': 'permission', 'tool': 'AskUserQuestion'}, claude, None) == ['enter']
-    assert staged.answer({'type': 'tool_start', 'tool': 'request_user_input'}, codex, None) == ['enter']
+    assert staged.answer({'type': 'permission', 'tool': 'AskUserQuestion'}, claude) == ['enter']
+    assert staged.answer({'type': 'tool_start', 'tool': 'request_user_input'}, codex) == ['enter']
     for event in ({'type': 'stop'}, {'type': 'tool_start', 'tool': 'exec_command'}, {'type': 'prompt'}):
-        assert staged.answer(event, codex, None) is None
+        assert staged.answer(event, codex) is None
 
 
 def test_a_scenario_stops_at_its_target_of_distinct_staged_moments(tmp_path):

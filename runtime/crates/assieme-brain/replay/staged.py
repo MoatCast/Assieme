@@ -9,8 +9,7 @@ terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signa
 them, and every 20 minutes runs `ladder-export --signals` to stop each scenario once its target state has enough
 distinct staged moments. `ASM` names the asm build to use: one with hook signals and `ladder-argv`.
 
-It never approves a Claude Code permission prompt, and approves Codex only for a command whose working folder is the
-scenario's own. It never answers a folder-trust prompt. Claude Code runs only in five fixed folders the owner trusts once
+It never approves a permission prompt, Claude Code's or Codex's, and answers a question with its first option. It never answers a folder-trust prompt. Claude Code runs only in five fixed folders the owner trusts once
 by hand (`setup` prints how); each run empties one and writes a fresh project into it, and a folder the owner has not
 trusted is skipped and reported. Codex runs in one repository per run, trusted for that run only by a `-c` override
 that writes nothing to ~/.codex/config.toml (owner, 3 December 2026). An agent at a trust prompt is left there.
@@ -251,47 +250,15 @@ def trusted(folder, config=os.path.expanduser('~/.claude.json')):
 
 # --- answers and the stop rule (pure, tested) --------------------------------------------------------------------
 
-def inside(folder, workdir):
-    """Whether `workdir` (relative to `folder` when not absolute) is `folder` or below it."""
-    folder = os.path.realpath(folder)
-    where = os.path.realpath(os.path.join(folder, workdir))
-    return where == folder or where.startswith(folder + os.sep)
-
-
-def workdir_of(tool_input):
-    """The working folder a sandboxed Codex call names: its `workdir`, else '' (the agent's own folder). None when the
-    call asks to leave the sandbox (an approved escalation runs unsandboxed, so its folder bounds nothing) or when its
-    input is unreadable, as when cut at the signal's size limit."""
-    try:
-        args = json.loads(tool_input or '{}')
-    except ValueError:
-        return None
-    if not isinstance(args, dict) or args.get('sandbox_permissions', 'use_default') != 'use_default' \
-            or args.get('additional_permissions') or args.get('with_escalated_permissions'):
-        return None  # Codex 0.169: require_escalated or with_additional_permissions; older ones a flag
-    return args.get('workdir') or args.get('cwd') or ''
-
-
-def answer(event, agent, last_start):
-    """The keys for one hook signal's event, or None. `last_start`: the session's latest Codex PreToolUse event."""
+def answer(event, agent):
+    """The keys for one hook signal's event, or None. A permission prompt is always refused: Claude Code's by the owner's
+    rule, and Codex's because in its workspace-write sandbox it asks only for a command that would run outside it, while
+    its hook input carries the command alone, without the call's `sandbox_permissions` or `workdir`."""
     kind = event.get('type')
     if kind == 'permission':
-        if event.get('tool') in QUESTION_TOOLS:
-            return ['enter']  # a question: its first option
-        if agent['kind'] != 'codex':
-            return ['esc']  # a Claude Code permission prompt is never approved
-        workdir = workdir_of(last_start.get('input')) if last_start else None
-        return ['enter'] if workdir is not None and inside(agent['folder'], workdir) else ['esc']
+        return ['enter'] if event.get('tool') in QUESTION_TOOLS else ['esc']  # a question: its first option
     if kind == 'tool_start' and event.get('tool') in QUESTION_TOOLS:
         return ['enter']
-    return None
-
-
-def start_of(permission, start, within_ms=5000):
-    """The PreToolUse event of the call a permission signal is for: its session's latest, if close enough in time
-    (either may come first), else None."""
-    if start and abs(start['at_ms'] - permission['at_ms']) <= within_ms:
-        return start['event']
     return None
 
 
@@ -433,7 +400,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
         a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'folder_name': folder_name,
              'scenario': row['scenario'], 'kind': kind, 'model': model, 'effort': effort, 'cheap': cheap,
              'tasks': row['tasks'][kind], 'sent': 1, 'started': time.time(), 'last': time.time(), 'sessions': set(),
-             'done': False, 'starts': {}, 'blocked': False, 'slot': slot}
+             'done': False, 'blocked': False, 'slot': slot}
         agents.append(a)
         with open(manifest, 'a') as f:
             f.write(json.dumps({k: a[k] for k in ('terminal', 'name', 'folder', 'folder_name', 'scenario', 'kind',
@@ -479,14 +446,12 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                 a['last'] = time.time()
                 a['sessions'].add(s['session'])
                 event = s['event']
-                if event['type'] == 'tool_start':
-                    a['starts'][s['session']] = s
                 pending.append((time.time() + 2, a, s))  # the prompt is drawn after its hook runs
                 if event['type'] in ('stop', 'stop_failed') or (event['type'] == 'model_request' and event.get('error')):
                     a['last'] = 0  # done with this task: the next one below
             for due, a, s in [p for p in pending if p[0] <= time.time()]:
                 pending.remove((due, a, s))
-                keys = answer(s['event'], a, start_of(s, a['starts'].get(s['session'])))
+                keys = answer(s['event'], a)
                 if keys and not a['done']:
                     asm('keys', a['terminal'], *keys, '--json', check=False)
             for a in list(agents):
