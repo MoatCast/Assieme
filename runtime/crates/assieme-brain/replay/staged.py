@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import random
-import re
 import shlex
 import shutil
 import signal
@@ -260,13 +259,17 @@ def inside(folder, workdir):
 
 
 def workdir_of(tool_input):
-    """The working folder a Codex call names: its `workdir`, else '' (the agent's own folder); None if unreadable."""
+    """The working folder a sandboxed Codex call names: its `workdir`, else '' (the agent's own folder). None when the
+    call asks to leave the sandbox (an approved escalation runs unsandboxed, so its folder bounds nothing) or when its
+    input is unreadable, as when cut at the signal's size limit."""
     try:
         args = json.loads(tool_input or '{}')
-    except ValueError:  # cut at the signal's size limit
-        found = re.search(r'"(workdir|cwd)"\s*:\s*"((?:[^"\\]|\\.)*)"', tool_input or '')
-        return json.loads(f'"{found.group(2)}"') if found else None
-    return (args.get('workdir') or args.get('cwd') or '') if isinstance(args, dict) else None
+    except ValueError:
+        return None
+    if not isinstance(args, dict) or args.get('sandbox_permissions', 'use_default') != 'use_default' \
+            or args.get('additional_permissions') or args.get('with_escalated_permissions'):
+        return None  # Codex 0.169: require_escalated or with_additional_permissions; older ones a flag
+    return args.get('workdir') or args.get('cwd') or ''
 
 
 def answer(event, agent, last_start):

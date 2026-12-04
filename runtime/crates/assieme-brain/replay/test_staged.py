@@ -63,9 +63,19 @@ def test_codex_is_approved_only_inside_the_scenarios_folder(tmp_path):
     assert staged.answer(ask, codex, start(workdir='../')) == ['esc']
     assert staged.answer(ask, codex, start(workdir=str(folder) + '-other')) == ['esc']
     assert staged.answer(ask, codex, None) == ['esc']  # no call seen: refused
-    cut = start(workdir=str(tmp_path))['input'][:-3] + '"x'
-    assert staged.answer(ask, codex, {'input': cut}) == ['esc']  # cut short, still read
-    assert staged.answer(ask, codex, {'input': '{"cmd": "git co'}) == ['esc']  # cut before any folder: unknown
+    cut = start(workdir=str(folder))['input'][:-3] + '"x'
+    assert staged.answer(ask, codex, {'input': cut}) == ['esc']  # cut short: unknown, refused
+    assert staged.answer(ask, codex, start(sandbox_permissions='use_default')) == ['enter']
+
+
+def test_codex_is_never_approved_to_leave_its_sandbox(tmp_path):
+    codex = {'kind': 'codex', 'folder': str(tmp_path)}
+    ask = {'type': 'permission', 'tool': 'exec_command'}
+    for escalation in ({'sandbox_permissions': 'require_escalated'},
+                       {'sandbox_permissions': 'with_additional_permissions', 'additional_permissions': {'x': 1}},
+                       {'additional_permissions': {'network': True}}, {'with_escalated_permissions': True}):
+        start = {'input': json.dumps({'cmd': 'git commit -m x', 'workdir': str(tmp_path), **escalation})}
+        assert staged.answer(ask, codex, start) == ['esc'], escalation
 
 
 def test_an_approval_is_judged_on_the_call_next_to_it_in_time():
