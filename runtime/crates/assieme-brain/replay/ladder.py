@@ -15,6 +15,8 @@ recording, or a transcript window from the export.
     ladder.py testset WATCH CLAUDE_LABELS CHECK [OUT_DIR]
                                                    freeze the test set, split by whole session in time order
         [--moments MOMENTS]                        with the labelled exported moments; staged ones train only
+        [--public PUBLIC]                          other people's exported moments: train, or a test slice of
+                                                   their own (test-public.jsonl), never calibrate
 """
 import bisect
 import collections
@@ -274,7 +276,7 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=None):
+def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=None, public=None):
     if os.path.isdir(out) and os.listdir(out):
         sys.exit(f'{out} is frozen; delete it by hand to rebuild')
     if not os.path.isfile(watch):
@@ -282,6 +284,9 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     if moments and not os.path.isfile(moments):
         sys.exit(f'no moments at {moments}')
     logged = [r for r in jsonl(moments) if r['label']] if moments else []  # the rest wait for claude-label
+    # other people's logs, labelled from facts: they train or test in a slice of their own, never calibrate, since
+    # calibration's thresholds hold only for moments like the owner's (owner, 4 December 2026)
+    logged += [{**r, 'public': True} for r in jsonl(public) if r['label']] if public else []
     answers = {a['id']: a['owner'] for a in jsonl(checks) if a['owner'] in STATES}
     labelled = jsonl(claude_labels)
     for r in labelled:
@@ -292,22 +297,24 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     keys = ('id', 'kind', 'session', 't', 'text', 'label', 'candidates', 'source', 'version')
     for r in sorted(events(jsonl(watch)) + logged + labelled, key=lambda r: (rank[r['source']], r['t'])):
         best.setdefault(r['id'], {**{k: r[k] for k in keys}, 'subagent': r.get('subagent', False),
-                                  'staged': r.get('staged', False)})
+                                  'staged': r.get('staged', False), 'public': r.get('public', False)})
     # staged moments train only, and are left out of the split so they never move a real session's pool. Each agent
     # kind splits on its own, so a kind whose sessions are all recent still gets training examples.
     starts = collections.defaultdict(dict)
     for r in best.values():
         if not r['staged']:
-            starts[r['kind']][r['session']] = float(r['session'].rsplit('@', 1)[1])
+            starts[(r['kind'], r['public'])][r['session']] = float(r['session'].rsplit('@', 1)[1])
     # a session keeps the pool it was first given, in a file beside the set so deleting the set to rebuild keeps it;
     # sessions new to this build split among themselves
     pools = pools or os.path.join(os.path.dirname(os.path.abspath(out)), 'pools.json')
     split = json.load(open(pools)) if os.path.isfile(pools) else {}
     split.update({s: pool for kind in starts.values()
                   for s, pool in split_sessions({s: t for s, t in kind.items() if s not in split}).items()})
-    files = {name: [] for name in (*SPLITS, 'unsure', 'finished-work')}
+    files = {name: [] for name in (*SPLITS, 'test-public', 'unsure', 'finished-work')}
     for r in sorted(best.values(), key=lambda r: (r['t'], r['id'])):
         name = 'train' if r['staged'] else split[r['session']]
+        if r['public']:
+            name = 'test-public' if name == 'test' else 'train'
         if name == 'calibrate' and r['source'] == 'claude':  # calibration rests on hook and owner labels only
             continue
         if r['label'] is None and name != 'train':  # training uses the candidates of an unsure row
@@ -324,7 +331,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
         with open(path, 'w') as f:
             f.writelines(json.dumps(r) + '\n' for r in rs)
         hashes[f'{name}.jsonl'] = sha256(path)
-    counts = cell_counts({name: files[name] for name in SPLITS})
+    counts = cell_counts({name: files[name] for name in (*SPLITS, 'test-public')})
     manifest = {
         'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
         'inputs': {p: sha256(p) for p in (watch, claude_labels, checks, moments) if p and os.path.isfile(p)},
@@ -346,10 +353,11 @@ def main(argv):
     import labelling  # it imports this module
     os.umask(0o077)  # every file written holds agents' log text: the owner's only
     command, args, named = argv[0], list(argv[1:]), {}
-    if '--moments' in args:
-        i = args.index('--moments')
-        named['moments'] = args[i + 1]
-        del args[i:i + 2]
+    for flag in ('--moments', '--public'):
+        if flag in args:
+            i = args.index(flag)
+            named[flag[2:]] = args[i + 1]
+            del args[i:i + 2]
     {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label, 'check': labelling.check,
      'hand-label': lambda labels, out, **kw: labelling.check(labels, out, only_unsure=True, **kw)}[command](*args, **named)
 

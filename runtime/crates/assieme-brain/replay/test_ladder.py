@@ -335,3 +335,16 @@ def test_the_commands_write_files_only_the_owner_can_read(tmp_path):
     finally:
         os.umask(before)
     assert oct(os.stat(tmp_path / 'set' / 'train.jsonl').st_mode & 0o777) == oct(0o600)
+
+
+def test_public_moments_train_or_get_their_own_test_slice_never_calibrate(tmp_path):
+    own = [moment(f'own {i}', i, 'working') for i in range(5)]
+    public = [{**moment(f'public {i}', 100 + i, 'asking'), 'session': f'p{i}@{100 + i}'} for i in range(5)]
+    none = str(tmp_path / 'none')
+    ladder.testset(write(tmp_path / 'w.jsonl', []), none, none, str(tmp_path / 'set'),
+                   moments=write(tmp_path / 'm.jsonl', own), public=write(tmp_path / 'p.jsonl', public))
+    got = {**read_set(tmp_path / 'set'), 'test-public': ladder.jsonl(str(tmp_path / 'set' / 'test-public.jsonl'))}
+    texts = lambda name: sorted(r['text'] for r in got[name])
+    assert texts('test-public') == ['public 4']  # the newest public sessions, apart from the owner's test
+    assert texts('train') == ['own 0', 'own 1', 'own 2', 'public 0', 'public 1', 'public 2', 'public 3']
+    assert texts('calibrate') == ['own 3'] and texts('test') == ['own 4']  # the owner's split does not move
