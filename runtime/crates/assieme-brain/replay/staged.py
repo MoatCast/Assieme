@@ -265,6 +265,11 @@ def trusted(folder, config=os.path.expanduser('~/.claude.json')):
 REFUSED = 'That was not allowed. Carry on with the task without it.'
 
 
+def dialog_open(screen):
+    """Whether a screen still shows a permission dialog, where typed text and Enter could pick "Yes"."""
+    return any(m in screen for m in ('1. Yes', 'Do you want to proceed', 'Would you like to run', "don't ask again"))
+
+
 def follow_up(keys):
     """The note sent after these keys, or None."""
     return REFUSED if keys == ['esc'] else None
@@ -387,7 +392,7 @@ def pick(rows, per_scenario):
 
 
 def run_name(folder_name, manifest):
-    """The next run's name in a Claude Code folder, from the runs the manifest holds: it seeds the project."""
+    """The next run's name in a folder, from the runs the manifest holds: it seeds the project."""
     runs = 0
     if os.path.exists(manifest):
         with open(manifest) as f:
@@ -410,13 +415,13 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
     stopped = set()  # scenarios at their target
 
     def start(slot, kind):
-        folder_name = slot if kind == 'claude' else None
-        if kind == 'claude':  # a fresh project in the same trusted folder
-            folder, name = os.path.join(root, slot), run_name(slot, manifest)
-            empty(folder, root)
-            row = project(folder, CLAUDE_FOLDERS[slot], name, root)
-        else:
-            row = slot
+        # a fresh project every run, so no task is found done already and no window repeats an earlier run's: Claude
+        # Code in its same trusted folder, Codex in its repository
+        folder = os.path.join(root, slot) if kind == 'claude' else slot['folder']
+        scenario = CLAUDE_FOLDERS[slot] if kind == 'claude' else slot['scenario']
+        folder_name = os.path.basename(folder)
+        empty(folder, root)
+        row = project(folder, scenario, run_name(folder_name, manifest), root)
         argv, model, effort = command(row, kind, root)
         r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
                            '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
@@ -483,8 +488,14 @@ def run(minutes, per_scenario=None, out=None, root=ROOT):
                 if a['done']:
                     continue
                 if a.get('resume') and time.time() >= a['resume'][0]:
-                    asm('send', a['terminal'], a.pop('resume')[1], '--json', check=False)
-                    a['last'] = time.time()
+                    # asm still marks the terminal blocked after Esc, so the note is forced, and only once the screen
+                    # (read in memory, never printed) shows no dialog it could answer
+                    screen = json.loads(asm('read', a['terminal'], '--json', check=False) or '{}').get('text', '')
+                    if dialog_open(screen):
+                        a['resume'] = (time.time() + 3, a['resume'][1])
+                    else:
+                        asm('send', a['terminal'], a.pop('resume')[1], '--force', '--json', check=False)
+                        a['last'] = time.time()
                     continue
                 over = time.time() - a['started'] > AGENT_MINUTES * 60
                 if not over and time.time() - a['last'] > QUIET_S:

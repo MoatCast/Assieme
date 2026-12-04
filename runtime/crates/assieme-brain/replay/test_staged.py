@@ -50,6 +50,10 @@ def test_no_permission_prompt_is_ever_approved():
     # Esc also ends the turn, so a note follows a refusal, and only a refusal; it approves no command
     assert staged.follow_up(['esc']) == staged.REFUSED and 'not allowed' in staged.REFUSED
     assert staged.follow_up(['enter']) is None
+    # the note is typed only once no dialog is left that its Enter could answer
+    assert staged.dialog_open('Bash command\n  sh scripts/count.sh\nDo you want to proceed?\n❯ 1. Yes\n  2. No')
+    assert staged.dialog_open('Would you like to run the following command?\n› 1. Yes, proceed (y)')
+    assert not staged.dialog_open('⎿  Interrupted · What should Claude do instead?\n❯ ')
 
 
 def test_trust_is_never_answered_on_screen_and_codex_trusts_its_folder_for_the_run_only(tmp_path):
