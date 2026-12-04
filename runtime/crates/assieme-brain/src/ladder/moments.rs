@@ -633,7 +633,7 @@ mod tests {
             labelled(&found),
             vec![
                 (1, "working", "pending call Bash: make a"),
-                (3, "idle", "agent: fixed"),
+                (3, "idle", "turn ends"),
                 (101, "asking", "pending call AskUserQuestion: Which?"),
                 (161, "at a limit", "api error: API Error at rate_limit"),
                 (301, "failed", "api error: API Error at server_error"),
@@ -681,7 +681,7 @@ mod tests {
             vec![
                 (1, "working", "pending call exec_command: make a"),
                 // task complete adds no line: the window is the last message's
-                (4, "idle", "agent: fixed"),
+                (4, "idle", "turn ends"),
                 (101, "asking", "pending call request_user_input: Proceed?"),
                 (200, "at a limit", "limit: primary, resets in 1650 min"),
                 (301, "failed", "api error: stream broke"),
@@ -748,13 +748,13 @@ mod tests {
     fn a_call_outside_a_turn_is_not_working() {
         let found =
             read("claude-code", &[user(0, json!("go")), done(1, "ok"), bash(30, "a"), result(31, "a", false, "ok")]);
-        assert_eq!(labelled(&found), vec![(1, "idle", "agent: ok")]);
+        assert_eq!(labelled(&found), vec![(1, "idle", "turn ends")]);
     }
 
     #[test]
     fn idle_needs_10_seconds_without_a_new_prompt() {
         let rows = [user(0, json!("a")), done(1, "one"), user(8, json!("b")), done(9, "two"), user(19, json!("c"))];
-        assert_eq!(labelled(&read("claude-code", &rows)), vec![(9, "idle", "agent: two")]);
+        assert_eq!(labelled(&read("claude-code", &rows)), vec![(9, "idle", "turn ends")]);
         let rows: Vec<Map<String, Value>> =
             [user(0, json!("a")), done(1, "one")].iter().map(|v| v.as_object().unwrap().clone()).collect();
         let now = |s: i64| Timestamp::from_second(1_795_600_800 + s).unwrap();
@@ -777,7 +777,7 @@ mod tests {
                 part(2, json!({"type": "text", "text": "all done"})),
             ],
         );
-        assert_eq!(labelled(&found), vec![(2, "idle", "agent: all done")]);
+        assert_eq!(labelled(&found), vec![(2, "idle", "turn ends")]);
     }
 
     #[test]
@@ -836,7 +836,10 @@ mod tests {
         );
         let ids: BTreeSet<&str> = found.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids.len(), found.len());
-        assert_eq!(found.iter().find(|m| m.text.ends_with("agent: done")).unwrap().label.as_deref(), Some("idle"));
+        assert_eq!(
+            found.iter().find(|m| m.text.ends_with("agent: done\nturn ends")).unwrap().label.as_deref(),
+            Some("idle")
+        );
     }
 
     #[test]
@@ -915,7 +918,8 @@ mod tests {
         assert_eq!(export(&logs, None, &[], &out).unwrap()["added"], 0);
         assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
 
-        // the turn ends: the moment sampled without a label gets one, in place
+        // the turn ends: its own moment, idle; the one sampled at the last message stays unlabelled, since a turn in
+        // progress can end on a message too
         let mut end = done(101, "half way");
         end["message"]["content"] = json!([]);
         rows.push(end);
@@ -923,10 +927,10 @@ mod tests {
         std::fs::remove_file(claude.join("p/s1/subagents/agent-a.jsonl")).unwrap();
         let report = export(&logs, None, &[], &out).unwrap();
         let after = exported(&out);
-        assert_eq!((report["added"].as_u64(), report["labelled_now"].as_u64()), (Some(0), Some(1)));
-        assert_eq!(after.len(), first.len()); // a deleted log's moments are kept
-        let half = after.iter().find(|m| m.text.ends_with("agent: half way")).unwrap();
-        assert_eq!(half.label.as_deref(), Some("idle"));
+        assert_eq!((report["added"].as_u64(), report["labelled_now"].as_u64()), (Some(1), Some(0)));
+        assert_eq!(after.len(), first.len() + 1); // a deleted log's moments are kept
+        let half = |end: &str| after.iter().find(|m| m.text.ends_with(end)).unwrap().label.clone();
+        assert_eq!((half("agent: half way"), half("agent: half way\nturn ends").as_deref()), (None, Some("idle")));
         assert_eq!(report["moments"]["idle|claude"], json!({"real": 2, "staged": 0}));
     }
 

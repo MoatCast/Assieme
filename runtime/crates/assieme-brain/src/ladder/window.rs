@@ -10,6 +10,8 @@ use std::borrow::Cow;
 pub const WINDOW_BYTES: usize = 8000;
 const SAID: usize = 300; // characters of a prompt or message
 const SHOWN: usize = 200; // characters of a call's input, an output's tail or an error
+/// Without it a finished turn ends on the agent's last message, as a turn in progress does.
+const TURN_ENDS: &str = "turn ends";
 
 /// Claude Code's results for a call the person refused, and Codex's: at the start of the output only, so a file that
 /// quotes the words is not read as a refusal.
@@ -270,12 +272,14 @@ impl Builder {
             if get_str(msg, "stop_reason") == Some("end_turn") {
                 let id = id_of(get(msg, "id"));
                 if let Some(&earlier) = self.ends.get(&id) {
-                    self.steps[earlier].what = What::Note;
+                    // shortcut: a window cut between two rows of one message still shows this line; a reader at run
+                    // time sees that only until the message's next row, milliseconds later
+                    (self.steps[earlier].what, self.steps[earlier].line) = (What::Note, String::new());
                 }
                 if !id.is_empty() {
                     self.ends.insert(id, self.steps.len());
                 }
-                self.push(What::End, String::new());
+                self.push(What::End, TURN_ENDS.into());
             }
         } else if kind == Some("user") && !get_true(Some(o), "isMeta") && !get_true(Some(o), "isCompactSummary") {
             if let Some(said) = adapters::try_text_of(content.unwrap_or(&Value::Null))? {
@@ -319,7 +323,7 @@ impl Builder {
                 self.said(What::Note, "team", &adapters::joined(get(p, "content"), " ")?);
             }
             Some("task_started") => self.push(What::Prompt, String::new()),
-            Some("task_complete") => self.push(What::End, String::new()),
+            Some("task_complete") => self.push(What::End, TURN_ENDS.into()),
             Some("turn_aborted") => self.push(What::Aborted, String::new()),
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(adapters::Bad)?;
@@ -580,6 +584,21 @@ mod tests {
                 "pending call request_user_input: Proceed?",
             ]
         );
+    }
+
+    #[test]
+    fn a_turns_end_has_a_line_once_per_message() {
+        // without it, a finished turn ends on the agent's last message, as a turn in progress does
+        let mut end = say("done");
+        end["message"]["stop_reason"] = json!("end_turn");
+        end["message"]["id"] = json!("m1");
+        assert_eq!(all(&[user(json!("go")), end.clone(), end]), "person: go\nagent: done\nagent: done\nturn ends");
+        let codex_end = [
+            codex(json!({"type": "task_started"})),
+            codex_says("assistant", "done"),
+            codex(json!({"type": "task_complete"})),
+        ];
+        assert_eq!(all(&codex_end), "agent: done\nturn ends");
     }
 
     #[test]
