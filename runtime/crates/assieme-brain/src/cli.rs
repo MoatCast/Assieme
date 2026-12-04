@@ -139,6 +139,18 @@ enum TeamCmd {
     Stop { name: String },
 }
 
+/// The command line Assieme starts `agent` with at the safe level in `cwd`, its hooks included.
+fn ladder_argv(
+    agent: &str,
+    cwd: &Path,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<Vec<String>, crate::server::BrainError> {
+    let role =
+        crate::preset::Role { model, effort, level: Some("safe".into()), ..crate::preset::Role::new("staged", agent) };
+    crate::launch::argv(&role, true, Some(&cwd.to_string_lossy()), None, None, true)
+}
+
 pub fn main(args: Vec<String>) -> i32 {
     let cli = match Cli::try_parse_from(std::iter::once("assieme".to_string()).chain(args)) {
         Ok(cli) => cli,
@@ -187,24 +199,16 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Cmd::LadderArgv { agent, cwd, model, effort } => {
-            let role = crate::preset::Role {
-                model,
-                effort,
-                level: Some("safe".into()),
-                ..crate::preset::Role::new("staged", &agent)
-            };
-            match crate::launch::argv(&role, true, Some(&cwd.to_string_lossy()), None, None, true) {
-                Ok(argv) => {
-                    println!("{}", Value::from(argv));
-                    0
-                }
-                Err(e) => {
-                    eprintln!("assieme: {}", e.message);
-                    1
-                }
+        Cmd::LadderArgv { agent, cwd, model, effort } => match ladder_argv(&agent, &cwd, model, effort) {
+            Ok(argv) => {
+                println!("{}", Value::from(argv));
+                0
             }
-        }
+            Err(e) => {
+                eprintln!("assieme: {}", e.message);
+                1
+            }
+        },
         Cmd::LadderExport { claude_dir, codex_dir, days, signals, out } => {
             let codex = codex_dir
                 .map(|d| vec![d])
@@ -623,4 +627,22 @@ fn notify_and_deliver(claude: &Path, codex: &Path, announcing: bool) {
         Some(&move |notes: &[Value], why: &str| drop(live::record_delivery(notes, why, Some(now)))),
         Some(&move |notes: &[Value]| drop(live::record_given_up(notes, Some(now)))),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ladder_argv_starts_each_agent_with_its_hooks_model_and_effort() {
+        let cwd = Path::new("/tmp/staged-x");
+        let claude = ladder_argv("claude", cwd, Some("haiku".into()), Some("low".into())).unwrap().join(" ");
+        assert!(claude.contains("--settings {\"hooks\""), "{claude}");
+        assert!(claude.contains("--model haiku") && claude.contains("--effort low"));
+        assert!(claude.contains("--permission-mode default")); // the safe level: every tool asks
+        let codex = ladder_argv("codex", cwd, Some("m".into()), None).unwrap().join(" ");
+        assert!(codex.contains("hooks.PreToolUse=") && codex.contains("hooks.PermissionRequest="));
+        assert!(codex.contains("-m m") && codex.contains("--sandbox workspace-write"));
+        assert!(codex.contains("approval_policy=\"on-request\""));
+    }
 }
