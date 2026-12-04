@@ -310,7 +310,14 @@ fn codex_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
                 } else {
                     vec![]
                 };
-                let call = Open { input: hash64(&collapse(&command)), command, edits, tool };
+                // a tool with no command (Codex's `js` takes `code`) differs by its whole input
+                let input = match command.as_str() {
+                    "" => {
+                        hash64(&p.get("arguments").or_else(|| p.get("input")).map(Value::to_string).unwrap_or_default())
+                    }
+                    command => hash64(&collapse(command)),
+                };
+                let call = Open { input, command, edits, tool };
                 b.open(id_of(p.get("call_id")), call);
             }
             Some("function_call_output" | "custom_tool_call_output") => {

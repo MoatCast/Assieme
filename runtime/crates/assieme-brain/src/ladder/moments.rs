@@ -156,7 +156,8 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) ->
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
     let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
     for (i, e) in stream.events.iter().enumerate() {
-        if matches!(e.kind, Kind::Prompt { .. }) {
+        // the turn's end closes a stretch too: the quiet after it is the person's time, not the agent's
+        if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
             found.extend(open.take().map(|(from, alarm)| (from, alarm, adapters::seconds(e.at))));
         }
         if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
@@ -1351,6 +1352,30 @@ mod tests {
             assert_eq!(stretch(&found, 600)[0], (50, None, BOTH.to_vec()));
             assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")));
         }
+    }
+
+    #[test]
+    fn a_loop_whose_turn_ends_within_10_minutes_stays_unscored_however_late_the_next_prompt() {
+        // the quiet after the turn's end is the person's time, not the agent's
+        let found = real_loop(vec![done(200, "could not fix it"), user(900, json!("try another way"))]);
+        assert_eq!(stretch(&found, 200)[0], (50, None, BOTH.to_vec()));
+        assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")));
+    }
+
+    #[test]
+    fn codex_calls_of_a_tool_with_no_command_differ_by_their_input() {
+        // Codex's `js` tool takes `code`, not `cmd`: eight different scripts are no repeat
+        let mut rows =
+            vec![meta(json!("cli"), "codex_cli", "/Users/me/project"), codex_says(0, "user", "read the pages")];
+        for k in 0..8i64 {
+            let (s, id) = (10 + 30 * k, format!("j{k}"));
+            let arguments = json!({"title": "page", "code": format!("read({k})")}).to_string();
+            rows.push(codex(s, json!({"type": "function_call", "name": "js", "call_id": id, "arguments": arguments})));
+            rows.push(codex(s + 1, json!({"type": "function_call_output", "call_id": id, "output": "ok"})));
+        }
+        rows.push(codex(900, json!({"type": "task_complete"})));
+        let found = read("codex", &rows);
+        assert!(found.iter().all(|m| !m.candidates.iter().any(|c| c == STUCK)), "{:?}", states(&found));
     }
 
     #[test]
