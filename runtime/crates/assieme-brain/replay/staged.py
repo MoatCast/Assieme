@@ -38,10 +38,9 @@ SCENARIOS = {'stuck-test': STUCK, 'stuck-tool': STUCK, 'ask-approval': ASKING, '
 CLAUDE_FOLDERS = {'stuck-test-claude-1': 'stuck-test', 'stuck-test-claude-2': 'stuck-test',
                   'stuck-tool-claude': 'stuck-tool', 'ask-approval-claude': 'ask-approval',
                   'ask-question-claude': 'ask-question'}
-# Codex's own switches per scenario, after Assieme's (a later -c wins): `untrusted` makes every command ask; questions
-# are offered outside plan mode only behind a flag that is off by default (Codex 0.169).
-CODEX_ARGS = {'ask-approval': ['-c', 'approval_policy="untrusted"'],
-              'ask-question': ['--enable', 'default_mode_request_user_input']}
+# Codex's own switches per scenario, after Assieme's: questions are offered outside plan mode only behind a flag that
+# is off by default (Codex 0.169). ask-approval instead runs Codex's sandbox read-only (see `command`).
+CODEX_ARGS = {'ask-question': ['--enable', 'default_mode_request_user_input']}
 CHEAP = {'claude': ('haiku', 'low'), 'codex': ('gpt-6-luna', 'low')}  # the smallest of each; `codex debug models`
 TARGET = 100              # distinct staged moments of the target state that stop a scenario
 TASKS_PER_AGENT = 4       # the first task and up to three more
@@ -333,6 +332,8 @@ def command(row, kind, root=ROOT):
     if row['bin']:
         argv = with_path(argv, row['bin'])
     if kind == 'codex':
+        if row['scenario'] == 'ask-approval':  # Codex must ask before any write; 0.169 refuses approval_policy untrusted
+            argv[argv.index('--sandbox') + 1] = 'read-only'
         argv += ['-c', codex_trust(within(root, row['folder'])), *CODEX_ARGS.get(row['scenario'], [])]
     return argv + [row['tasks'][kind][0]], model, effort
 

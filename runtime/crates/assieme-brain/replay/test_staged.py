@@ -139,7 +139,7 @@ def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
     chosen = staged.pick(rows, None)
     assert sum(k == 'claude' for _, k in chosen) == len(staged.CLAUDE_FOLDERS)
     asked = []
-    monkeypatch.setattr(staged, 'asm', lambda *a: asked.append(a) or '["agent"]')
+    monkeypatch.setattr(staged, 'asm', lambda *a: asked.append(a) or '["agent", "--sandbox", "workspace-write"]')
     for slot, kind in chosen:
         row = slot if kind == 'codex' else staged.project(str(tmp_path / slot), staged.CLAUDE_FOLDERS[slot], slot,
                                                          str(tmp_path))
@@ -158,10 +158,12 @@ def test_every_agent_runs_on_the_cheap_models(tmp_path, monkeypatch):
 
 
 def test_codex_gets_its_scenarios_switches_and_nothing_else(tmp_path, monkeypatch):
-    monkeypatch.setattr(staged, 'asm', lambda *a: '["codex"]')
+    monkeypatch.setattr(staged, 'asm', lambda *a: '["codex", "--sandbox", "workspace-write"]')
     for row in staged.setup(1, root=str(tmp_path)):
         argv, _, _ = staged.command(row, 'codex', str(tmp_path))
-        assert ('approval_policy="untrusted"' in argv) == (row['scenario'] == 'ask-approval')
+        sandbox = argv[argv.index('--sandbox') + 1]
+        assert sandbox == ('read-only' if row['scenario'] == 'ask-approval' else 'workspace-write')
+        assert argv.count('--sandbox') == 1
         assert ('default_mode_request_user_input' in argv) == (row['scenario'] == 'ask-question')
         assert argv[-1] == row['tasks']['codex'][0]  # the task stays last
 
