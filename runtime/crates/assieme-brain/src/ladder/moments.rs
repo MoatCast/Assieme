@@ -161,7 +161,9 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) ->
             found.extend(open.take().map(|(from, alarm)| (from, alarm, adapters::seconds(e.at))));
         }
         if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
-            open = open.or(Some((adapters::seconds(alarm.since), (i, adapters::seconds(alarm.at)))));
+            // the same call with the same successful result is polling: the agent waits
+            let polling = alarm.detector == "repeat_same" && e.outcome == events::Outcome::Ok;
+            open = open.or(Some((adapters::seconds(alarm.since), (i, adapters::seconds(alarm.at), polling))));
         }
     }
     found.extend(open.map(|(from, alarm)| (from, alarm, f64::INFINITY)));
@@ -171,11 +173,12 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) ->
 }
 
 /// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
+/// Polling (`alarm.2`) is stuck only when interrupted: waiting shows no progress (owner, 5 December 2026).
 fn settle(
     events: &[events::Event],
     steps: &[Step],
     from: f64,
-    (fired, flagged): (usize, f64),
+    (fired, flagged, polling): (usize, f64, bool),
     to: f64,
     last: f64,
 ) -> (f64, f64, Settled) {
@@ -201,7 +204,7 @@ fn settle(
         (Some(p), a) if a.is_none_or(|a| a > p) => (from, to, Settled::FalseAlarm),
         // the interrupted window shows the interruption, not the loop
         (_, Some(a)) => (from, a, Settled::Stuck),
-        _ if to.min(last) - flagged >= SETTLE_WITHIN_S => (from, to, Settled::Stuck),
+        _ if !polling && to.min(last) - flagged >= SETTLE_WITHIN_S => (from, to, Settled::Stuck),
         _ => (from, to, Settled::Unscored),
     }
 }
@@ -1360,6 +1363,29 @@ mod tests {
         let found = real_loop(vec![done(200, "could not fix it"), user(900, json!("try another way"))]);
         assert_eq!(stretch(&found, 200)[0], (50, None, BOTH.to_vec()));
         assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")));
+    }
+
+    #[test]
+    fn polling_is_never_stuck_by_the_10_minute_rule_only_by_an_interruption() {
+        // the same command with the same successful result, minutes apart: the agent waits (owner, 5 December 2026)
+        let polled = |end: Value| {
+            let mut rows = vec![user(0, json!("wait for the build"))];
+            for k in 0..5i64 {
+                let (s, id) = (10 + 160 * k, format!("p{k}"));
+                rows.push(call(s, &id, "Bash", json!({"command": "gh run view"})));
+                rows.push(result(s + 1, &id, false, "in progress"));
+            }
+            rows.push(end);
+            for r in &mut rows {
+                r["cwd"] = json!("/Users/me/project");
+            }
+            read("claude-code", &rows)
+        };
+        let found = polled(user(2000, json!("anything new?")));
+        assert!(found.iter().any(|m| m.candidates == BOTH), "{:?}", states(&found));
+        assert!(found.iter().all(|m| m.label.as_deref() != Some("stuck or looping")));
+        let found = polled(user(900, json!("[Request interrupted by user]")));
+        assert!(found.iter().any(|m| m.label.as_deref() == Some("stuck or looping")), "{:?}", states(&found));
     }
 
     #[test]
