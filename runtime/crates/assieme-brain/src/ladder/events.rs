@@ -390,6 +390,13 @@ pub fn read(path: &Path, source: &str, tail: Option<u64>) -> Stream {
     if !matches!(source, "claude-code" | "codex") {
         return Stream::default();
     }
+    let rows = tail_rows(path, source, tail);
+    if source == "codex" { codex(&rows) } else { claude(&rows) }
+}
+
+/// A transcript's rows, or only its last `tail` bytes; a Codex tail starts with the log's first row, its
+/// `session_meta`, whose folder decides which commands are tests. None when it can't be read.
+pub fn tail_rows(path: &Path, source: &str, tail: Option<u64>) -> Vec<Map<String, Value>> {
     let rows = match tail {
         None => Ok(adapters::rows(path)),
         Some(size) => status::tail_rows(path, size).and_then(|mut rows| {
@@ -401,8 +408,7 @@ pub fn read(path: &Path, source: &str, tail: Option<u64>) -> Stream {
             Ok(rows)
         }),
     };
-    let rows = rows.unwrap_or_default();
-    if source == "codex" { codex(&rows) } else { claude(&rows) }
+    rows.unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -583,6 +589,20 @@ mod tests {
         assert_eq!(seen, vec![(Blocker::MissingTool, "pnpm i"), (Blocker::Network, "curl x")]);
         assert!(calls[0].output.contains("pnpm"));
         assert!(blocked_calls(&rows(&all), "gemini").is_empty());
+    }
+
+    #[test]
+    fn a_codex_tail_keeps_its_session_meta_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("rollout.jsonl");
+        let meta = json!({"type": "session_meta", "timestamp": "2026-11-25T10:00:00Z", "payload": {"cwd": "/w"}});
+        let pad = json!({"type": "response_item", "timestamp": "2026-11-25T10:00:01Z",
+                         "payload": {"type": "reasoning", "summary": "x".repeat(400)}});
+        std::fs::write(&path, format!("{meta}\n{}", format!("{pad}\n").repeat(10))).unwrap();
+        let tail = tail_rows(&path, "codex", Some(1000));
+        assert_eq!(tail[0]["type"], "session_meta");
+        assert_eq!(codex(&tail).cwd.as_deref(), Some("/w"));
+        assert_ne!(tail_rows(&path, "claude-code", Some(1000))[0]["type"], "session_meta");
     }
 
     #[test]

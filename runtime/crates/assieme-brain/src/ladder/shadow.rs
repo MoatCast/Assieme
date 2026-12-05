@@ -278,7 +278,7 @@ impl Runner {
             };
             let Some((path, source)) = agents.iter().find(|(p, _)| p.to_string_lossy() == d.agent) else { continue };
             let rows =
-                read.entry(&d.agent).or_insert_with(|| status::tail_rows(path, status::TAIL_BYTES).unwrap_or_default());
+                read.entry(&d.agent).or_insert_with(|| events::tail_rows(path, source, Some(status::TAIL_BYTES)));
             let t = ticket::build(rows, source, blocker, d.at, &d.agent, w.repo.as_deref().unwrap_or(""));
             append_capped(&tickets, &t.to_string(), SHADOW_MAX_BYTES, true);
         }
