@@ -560,6 +560,7 @@ mod tests {
     fn a_failed_call_carries_its_blocker_and_no_text() {
         let s = claude(&rows(&bash("t1", "pnpm i", true, "zsh: command not found: pnpm")));
         assert_eq!(s.events[0].blocker, Some(Blocker::MissingTool));
+        assert!(!format!("{:?}", s.events).contains("pnpm"));
         let row =
             |payload: Value| json!({"type": "response_item", "timestamp": "2026-11-25T10:00:00Z", "payload": payload});
         let s = codex(&rows(&[
@@ -569,7 +570,7 @@ mod tests {
                        "output": "touch: Permission denied\nProcess exited with code 1"})),
         ]));
         assert_eq!(s.events[0].blocker, Some(Blocker::Permission));
-        assert!(!format!("{:?}", s.events).contains("pnpm"));
+        assert!(!format!("{:?}", s.events).contains("/etc/x"));
     }
 
     #[test]
