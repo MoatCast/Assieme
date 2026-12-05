@@ -157,9 +157,13 @@ fn time_left(deadline: Instant) -> Result<Duration, NetError> {
     Some(deadline.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero()).ok_or(NetError::Timeout)
 }
 
-/// One request: resolved and checked again, no redirects, no proxy, done by `deadline`.
+/// One request: resolved and checked again, then sent to that address.
 fn call(e: &Endpoint, path: &str, body: Option<&Value>, deadline: Instant) -> Result<Value, NetError> {
-    let ip = resolve_within(e, time_left(deadline)?)?;
+    send(resolve_within(e, time_left(deadline)?)?, e, path, body, deadline)
+}
+
+/// Sends to `ip`, already checked, whatever the URL's host resolves to; no redirects, no proxy, done by `deadline`.
+fn send(ip: IpAddr, e: &Endpoint, path: &str, body: Option<&Value>, deadline: Instant) -> Result<Value, NetError> {
     let config = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
@@ -458,6 +462,16 @@ mod tests {
     fn a_reply_over_a_megabyte_is_refused() {
         let (port, _) = serve(vec![ok(&json!({"data": "x".repeat(2 << 20)}))]);
         assert!(matches!(models(&local(port), 5_000), Err(NetError::Bad(_))));
+    }
+
+    #[test]
+    fn a_named_host_is_sent_to_the_checked_address() {
+        let (port, _) = serve(vec![ok(&json!({"data": [{"id": "a"}]}))]);
+        // `.invalid` never resolves, so the reply can only come through the checked address.
+        let e = Endpoint { base: format!("http://pinned.invalid:{port}"), pin: None, key: Some("k".into()) };
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let sent = send("127.0.0.1".parse().unwrap(), &e, "/v1/models", None, deadline);
+        assert_eq!(sent, Ok(json!({"data": [{"id": "a"}]})));
     }
 
     #[test]
