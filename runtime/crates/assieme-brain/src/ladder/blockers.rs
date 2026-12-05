@@ -38,6 +38,8 @@ static REFUSAL_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Blocker {
+    pub const ALL: [Blocker; 4] = [Blocker::Permission, Blocker::Credential, Blocker::Network, Blocker::MissingTool];
+
     pub fn name(self) -> &'static str {
         match self {
             Blocker::Permission => "permission",
@@ -147,7 +149,7 @@ mod tests {
 
     #[test]
     fn the_needs_sentences_avoid_vague_words() {
-        for b in [Blocker::Permission, Blocker::Credential, Blocker::Network, Blocker::MissingTool] {
+        for b in Blocker::ALL {
             assert!(!b.needs().to_lowercase().contains("thing"));
         }
     }

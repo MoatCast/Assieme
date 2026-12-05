@@ -12,11 +12,9 @@ pub const TICKET_EVIDENCE: usize = 3; // most recent blocked calls of the class
 pub const TICKET_TEXT_MAX: usize = 300; // characters per command, error and task line
 pub const TICKET_EDITED_MAX: usize = 10; // file names
 
-pub const BLOCKERS: [Blocker; 4] = [Blocker::Permission, Blocker::Credential, Blocker::Network, Blocker::MissingTool];
-
 /// "blocked_<class>" names a class.
 pub fn blocker_of(detector: &str) -> Option<Blocker> {
-    BLOCKERS.into_iter().find(|b| b.detector() == detector)
+    Blocker::ALL.into_iter().find(|b| b.detector() == detector)
 }
 
 /// "blocked-tickets.jsonl" beside the shadow log `beside`.
@@ -79,11 +77,6 @@ pub fn build(
     json!({"at": at.to_string(), "agent": agent, "repo": repo, "blocker": blocker.name(), "needs": blocker.needs(),
            "task": text(task), "edited": edited.iter().map(|f| text(f)).collect::<Vec<_>>(), "tests": tests,
            "evidence": evidence})
-}
-
-/// Append a ticket to its private file, capped like the shadow log.
-pub fn write(file: &Path, ticket: &Value) -> bool {
-    super::shadow::append_capped(file, &ticket.to_string(), super::shadow::SHADOW_MAX_BYTES, true)
 }
 
 #[cfg(test)]

@@ -94,6 +94,14 @@ pub fn record(d: &Decision, file: Option<&Path>) -> bool {
 /// reads the file. Returns whether it did. Never fatal.
 pub fn append_capped(file: &Path, line: &str, max: u64, private: bool) -> bool {
     let mode = if private { 0o600 } else { 0o644 };
+    // `mode` applies only on create: a file left from before keeps its own unless it is set
+    let open = |path: &Path, options: &mut std::fs::OpenOptions| -> Option<std::fs::File> {
+        let f = options.create(true).mode(mode).open(path).ok()?;
+        if private {
+            f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok()?;
+        }
+        Some(f)
+    };
     let write = || -> Option<()> {
         let line = format!("{line}\n");
         std::fs::create_dir_all(file.parent()?).ok()?;
@@ -103,13 +111,12 @@ pub fn append_capped(file: &Path, line: &str, max: u64, private: bool) -> bool {
             let half = &bytes[bytes.len().saturating_sub((max / 2) as usize)..];
             let keep = half.iter().position(|&b| b == b'\n').map_or(&half[half.len()..], |i| &half[i + 1..]);
             let tmp = file.with_extension("tmp");
-            let mut t =
-                std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp).ok()?;
+            let mut t = open(&tmp, std::fs::OpenOptions::new().write(true).truncate(true))?;
             t.write_all(keep).ok()?;
             t.sync_all().ok()?;
             std::fs::rename(tmp, file).ok()?;
         }
-        let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(mode).open(file).ok()?;
+        let mut f = open(file, std::fs::OpenOptions::new().append(true))?;
         f.write_all(line.as_bytes()).ok()
     };
     write().is_some()
@@ -273,7 +280,7 @@ impl Runner {
             let rows =
                 read.entry(&d.agent).or_insert_with(|| status::tail_rows(path, status::TAIL_BYTES).unwrap_or_default());
             let t = ticket::build(rows, source, blocker, d.at, &d.agent, w.repo.as_deref().unwrap_or(""));
-            ticket::write(&tickets, &t);
+            append_capped(&tickets, &t.to_string(), SHADOW_MAX_BYTES, true);
         }
         out
     }
@@ -483,12 +490,21 @@ mod tests {
         let file = tmp.path().join("blocked-tickets.jsonl");
         let line = format!("{{\"n\":\"{}\"}}", "x".repeat(99));
         let full = format!("{line}\n").repeat(100);
+        let mode = |f: &Path| std::fs::metadata(f).unwrap().permissions().mode() & 0o777;
+        let open_to_all = |f: &Path| std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).unwrap();
         std::fs::write(&file, &full).unwrap();
+        let stale = file.with_extension("tmp"); // left by a crash, readable by all
+        std::fs::write(&stale, "old").unwrap();
+        open_to_all(&stale);
         assert!(append_capped(&file, "{\"n\":\"last\"}", full.len() as u64, true));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.len() < full.len());
         assert!(text.lines().next().unwrap().ends_with("xx\"}") && text.ends_with("{\"n\":\"last\"}\n"));
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777 & !0o600, 0);
+        assert_eq!(mode(&file), 0o600);
+        // a ticket file readable by all is made private on the next append
+        open_to_all(&file);
+        assert!(append_capped(&file, "{}", full.len() as u64 * 2, true));
+        assert_eq!(mode(&file), 0o600);
     }
 
     #[test]
