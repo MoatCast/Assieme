@@ -3,11 +3,13 @@ use super::counting::{Alarm, Counting, Thresholds};
 use super::events::{self, Event, Kind};
 use super::evidence::{self, Verdict};
 use super::repos::{Normals, repo_id, root, salt};
+use super::ticket;
 use crate::model::parse_ts;
 use crate::prelude::*;
 use crate::{quiet, status, teammap};
 use serde_json::json;
 use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt;
 
 pub const SHADOW_MAX_BYTES: u64 = 8 * 1024 * 1024; // over this, keep the newest half from a whole line
 pub const SHADOW_MIN_DECISIONS: usize = 30; // per detector, before shadow mode can end
@@ -85,18 +87,29 @@ pub fn log_path() -> PathBuf {
 
 /// Append one decision. Returns whether it did. Never fatal.
 pub fn record(d: &Decision, file: Option<&Path>) -> bool {
-    let file = file.map_or_else(log_path, Path::to_path_buf);
+    append_capped(&file.map_or_else(log_path, Path::to_path_buf), &d.to_json().to_string(), SHADOW_MAX_BYTES, false)
+}
+
+/// Append `line` to `file`; over `max` bytes, the newest half from a whole line stays first. `private`: only the owner
+/// reads the file. Returns whether it did. Never fatal.
+pub fn append_capped(file: &Path, line: &str, max: u64, private: bool) -> bool {
+    let mode = if private { 0o600 } else { 0o644 };
     let write = || -> Option<()> {
-        let line = format!("{}\n", d.to_json());
+        let line = format!("{line}\n");
         std::fs::create_dir_all(file.parent()?).ok()?;
-        if std::fs::metadata(&file).is_ok_and(|m| m.len() + line.len() as u64 > SHADOW_MAX_BYTES) {
+        if std::fs::metadata(file).is_ok_and(|m| m.len() + line.len() as u64 > max) {
             // Keep the newest half, from the next whole line.
-            let bytes = std::fs::read(&file).ok()?;
-            let half = &bytes[bytes.len().saturating_sub((SHADOW_MAX_BYTES / 2) as usize)..];
+            let bytes = std::fs::read(file).ok()?;
+            let half = &bytes[bytes.len().saturating_sub((max / 2) as usize)..];
             let keep = half.iter().position(|&b| b == b'\n').map_or(&half[half.len()..], |i| &half[i + 1..]);
-            assieme_core::paths::write_atomic(&file, keep).ok()?;
+            let tmp = file.with_extension("tmp");
+            let mut t =
+                std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp).ok()?;
+            t.write_all(keep).ok()?;
+            t.sync_all().ok()?;
+            std::fs::rename(tmp, file).ok()?;
         }
-        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&file).ok()?;
+        let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(mode).open(file).ok()?;
         f.write_all(line.as_bytes()).ok()
     };
     write().is_some()
@@ -230,6 +243,19 @@ impl Runner {
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
         out.retain(|d| record(d, file));
+        // a blocked alarm's text goes to its ticket, never to the shadow log
+        let tickets = ticket::tickets_path(file);
+        let mut read: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+        for d in &out {
+            let (Some(blocker), Some(w)) = (ticket::blocker_of(&d.detector), watched.get(Path::new(&d.agent))) else {
+                continue;
+            };
+            let Some((path, source)) = agents.iter().find(|(p, _)| p.to_string_lossy() == d.agent) else { continue };
+            let rows =
+                read.entry(&d.agent).or_insert_with(|| status::tail_rows(path, status::TAIL_BYTES).unwrap_or_default());
+            let t = ticket::build(rows, source, blocker, d.at, &d.agent, w.repo.as_deref().unwrap_or(""));
+            ticket::write(&tickets, &t);
+        }
         out
     }
 }
@@ -305,6 +331,13 @@ mod tests {
             self.add(json!({"type": "user", "message":
                 {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}));
         }
+        fn denied(&mut self, command: &str) {
+            let id = format!("t{}", self.rows);
+            self.add(json!({"type": "assistant", "message":
+                {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}}));
+            self.add(json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "Permission denied"}]}}));
+        }
         fn stop(&mut self) {
             self.add(json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}}));
         }
@@ -375,6 +408,43 @@ mod tests {
         let id = repo_id(&root(&t.cwd), &salt(&dir));
         assert_eq!(normals.0.keys().collect::<Vec<_>>(), [&id]);
         assert_eq!(normals.0[&id].steps, 3);
+    }
+
+    #[test]
+    fn a_blocked_alarm_writes_one_private_ticket() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        t.denied("./deploy.sh");
+        t.denied("sh deploy.sh");
+        let written = r.tick(&agents, at(100), Some(&log));
+        assert_eq!(written.iter().map(|d| d.detector.as_str()).collect::<Vec<_>>(), ["blocked_permission"]);
+        let tickets = tmp.path().join("blocked-tickets.jsonl");
+        let text = std::fs::read_to_string(&tickets).unwrap();
+        let ticket: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!((text.lines().count(), ticket["blocker"].as_str()), (1, Some("permission")));
+        assert_eq!(ticket["evidence"][0]["command"], "./deploy.sh");
+        assert_eq!(std::fs::metadata(&tickets).unwrap().permissions().mode() & 0o777, 0o600);
+        let shadow = std::fs::read_to_string(&log).unwrap();
+        assert!(!shadow.contains("deploy.sh") && !shadow.contains("Permission denied"));
+    }
+
+    #[test]
+    fn the_ticket_file_is_capped() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("blocked-tickets.jsonl");
+        let line = format!("{{\"n\":\"{}\"}}", "x".repeat(99));
+        let full = format!("{line}\n").repeat(100);
+        std::fs::write(&file, &full).unwrap();
+        assert!(append_capped(&file, "{\"n\":\"last\"}", full.len() as u64, true));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.len() < full.len());
+        assert!(text.lines().next().unwrap().ends_with("xx\"}") && text.ends_with("{\"n\":\"last\"}\n"));
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777 & !0o600, 0);
     }
 
     #[test]

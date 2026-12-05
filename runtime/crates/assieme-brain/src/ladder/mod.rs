@@ -9,4 +9,5 @@ pub mod moments;
 pub mod repos;
 pub mod score;
 pub mod shadow;
+pub mod ticket;
 pub mod window;
