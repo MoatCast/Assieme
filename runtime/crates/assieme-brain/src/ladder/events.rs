@@ -1,5 +1,6 @@
 //! Transcript rows as events: one per tool call, message, prompt, usage figure, stop and compaction. No command,
 //! output or message text is kept.
+use super::blockers::{self, Blocker};
 use crate::adapters::{self, Bad, Read, get, get_str, get_true, id_of, int, or_obj};
 use crate::prelude::*;
 use crate::{detect, status, util};
@@ -49,6 +50,17 @@ pub struct Event {
     pub test: Option<TestRun>,
     /// Working-tree hash, filled only by the live runner.
     pub tree: Option<String>,
+    /// What stopped a call that needs the person; no text is kept.
+    pub blocker: Option<Blocker>,
+}
+
+/// A blocked call with its text, for a ticket. Kept apart from `Event`, which holds none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockedCall {
+    pub at: Timestamp,
+    pub blocker: Blocker,
+    pub command: String,
+    pub output: String,
 }
 
 impl Event {
@@ -65,6 +77,7 @@ impl Event {
             edits: vec![],
             test: None,
             tree: None,
+            blocker: None,
         }
     }
 
@@ -109,6 +122,9 @@ struct Builder {
     edited: Vec<String>,
     /// The project's own heavy commands, for the folder they were read in.
     heavy: Option<(Option<String>, Vec<String>)>,
+    /// Set by `blocked_calls`: keep the text of blocked calls.
+    keep: bool,
+    blocked: Vec<BlockedCall>,
 }
 
 impl Builder {
@@ -147,6 +163,11 @@ impl Builder {
             passed: !failed,
             touches_edited: self.edited.iter().any(|f| names(f, &call.command) || names(f, output)),
         });
+        let blocker = blockers::classify(failed, output);
+        if let (true, Some(blocker)) = (self.keep, blocker) {
+            let (command, output) = (call.command.clone(), output.to_string());
+            self.blocked.push(BlockedCall { at, blocker, command, output });
+        }
         let edits = if failed { vec![] } else { call.edits };
         self.edited.extend(edits.iter().cloned());
         self.out.events.push(Event {
@@ -157,6 +178,7 @@ impl Builder {
             sig,
             edits,
             test,
+            blocker,
             ..Event::new(at, Kind::Call)
         });
     }
@@ -171,11 +193,11 @@ fn names(file: &str, text: &str) -> bool {
 }
 
 pub fn claude(rows: &[Map<String, Value>]) -> Stream {
-    claude_rows(rows).unwrap_or_default()
+    claude_rows(rows, false).map(|b| b.out).unwrap_or_default()
 }
 
-fn claude_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
-    let mut b = Builder::default();
+fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
+    let mut b = Builder { keep, ..Builder::default() };
     // Rows repeat by uuid in a resumed session; a message split over rows repeats its usage and stop reason.
     let (mut rows_seen, mut counted, mut stopped) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for o in rows {
@@ -261,15 +283,15 @@ fn claude_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
             }
         }
     }
-    Ok(b.out)
+    Ok(b)
 }
 
 pub fn codex(rows: &[Map<String, Value>]) -> Stream {
-    codex_rows(rows).unwrap_or_default()
+    codex_rows(rows, false).map(|b| b.out).unwrap_or_default()
 }
 
-fn codex_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
-    let mut b = Builder::default();
+fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
+    let mut b = Builder { keep, ..Builder::default() };
     let mut last_total = None; // the same count is re-emitted between calls
     for o in rows {
         let row_type = o.get("type").and_then(Value::as_str);
@@ -339,7 +361,17 @@ fn codex_rows(rows: &[Map<String, Value>]) -> Read<Stream> {
             _ => {}
         }
     }
-    Ok(b.out)
+    Ok(b)
+}
+
+/// The calls a blocker ended, with their text, for a ticket. Text is kept here only.
+pub fn blocked_calls(rows: &[Map<String, Value>], source: &str) -> Vec<BlockedCall> {
+    let built = match source {
+        "claude-code" => claude_rows(rows, true),
+        "codex" => codex_rows(rows, true),
+        _ => return vec![],
+    };
+    built.map(|b| b.blocked).unwrap_or_default()
 }
 
 /// The files an `apply_patch` call writes.
@@ -522,6 +554,34 @@ mod tests {
         assert_eq!(s.events[1].tokens, 120);
         assert_eq!(s.events[2].edits, vec!["a/b.rs".to_string()]);
         assert_eq!(s.cwd.as_deref(), Some("/w"));
+    }
+
+    #[test]
+    fn a_failed_call_carries_its_blocker_and_no_text() {
+        let s = claude(&rows(&bash("t1", "pnpm i", true, "zsh: command not found: pnpm")));
+        assert_eq!(s.events[0].blocker, Some(Blocker::MissingTool));
+        let row =
+            |payload: Value| json!({"type": "response_item", "timestamp": "2026-11-25T10:00:00Z", "payload": payload});
+        let s = codex(&rows(&[
+            row(json!({"type": "function_call", "name": "exec_command", "call_id": "c1",
+                       "arguments": "{\"cmd\": \"touch /etc/x\"}"})),
+            row(json!({"type": "function_call_output", "call_id": "c1",
+                       "output": "touch: Permission denied\nProcess exited with code 1"})),
+        ]));
+        assert_eq!(s.events[0].blocker, Some(Blocker::Permission));
+        assert!(!format!("{:?}", s.events).contains("pnpm"));
+    }
+
+    #[test]
+    fn blocked_calls_keep_the_command_and_output_of_blocked_calls_only() {
+        let mut all = bash("t1", "make", false, "ok").to_vec();
+        all.extend(bash("t2", "pnpm i", true, "zsh: command not found: pnpm"));
+        all.extend(bash("t3", "curl x", true, "curl: (7) Connection refused"));
+        let calls = blocked_calls(&rows(&all), "claude-code");
+        let seen: Vec<_> = calls.iter().map(|c| (c.blocker, c.command.as_str())).collect();
+        assert_eq!(seen, vec![(Blocker::MissingTool, "pnpm i"), (Blocker::Network, "curl x")]);
+        assert!(calls[0].output.contains("pnpm"));
+        assert!(blocked_calls(&rows(&all), "gemini").is_empty());
     }
 
     #[test]

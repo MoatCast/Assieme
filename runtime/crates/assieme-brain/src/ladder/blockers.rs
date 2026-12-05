@@ -1,0 +1,128 @@
+//! What stopped a failed call, read from the end of its output: the classes that need the person, not another try.
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Blocker {
+    Permission,
+    Credential,
+    Network,
+    MissingTool,
+}
+
+/// Characters of output read, from the end: a failure is reported last.
+pub const BLOCKER_TAIL: usize = 2000;
+
+const PERMISSION: &str =
+    r"permission denied|operation not permitted|EACCES|sudo: a (terminal|password) is required|must be run as root";
+const CREDENTIAL: &str = r"authentication (failed|required)|unauthori[sz]ed|forbidden|invalid (api[ _-]?key|token|credentials)|(api[ _-]?key|token|credentials?) (is )?(missing|not (set|found))|not logged in|please (log|sign) in|run .?gh auth login|could not read username";
+const NETWORK: &str = r"connection refused|could not resolve host|name or service not known|temporary failure in name resolution|network is unreachable|connection timed out|operation timed out|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|service unavailable|bad gateway|gateway time-?out";
+const MISSING_TOOL: &str = r"command not found|not recognized as an internal or external command|executable file not found|no such file or directory \(os error 2\)";
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(&format!("(?i){pattern}")).expect("a valid pattern")
+}
+
+static PERMISSION_RE: LazyLock<Regex> = LazyLock::new(|| re(PERMISSION));
+static CREDENTIAL_RE: LazyLock<Regex> = LazyLock::new(|| re(CREDENTIAL));
+static NETWORK_RE: LazyLock<Regex> = LazyLock::new(|| re(NETWORK));
+static MISSING_TOOL_RE: LazyLock<Regex> = LazyLock::new(|| re(MISSING_TOOL));
+
+impl Blocker {
+    pub fn name(self) -> &'static str {
+        match self {
+            Blocker::Permission => "permission",
+            Blocker::Credential => "credential",
+            Blocker::Network => "network",
+            Blocker::MissingTool => "missing_tool",
+        }
+    }
+
+    /// The `counting::DETECTORS` name.
+    pub fn detector(self) -> &'static str {
+        match self {
+            Blocker::Permission => "blocked_permission",
+            Blocker::Credential => "blocked_credential",
+            Blocker::Network => "blocked_network",
+            Blocker::MissingTool => "blocked_missing_tool",
+        }
+    }
+
+    pub fn needs(self) -> &'static str {
+        match self {
+            Blocker::Permission => "Allow this command, or run it yourself and tell the agent the result.",
+            Blocker::Credential => "Sign in or provide the credential the command needs.",
+            Blocker::Network => "Check that the service is running and reachable from this Mac.",
+            Blocker::MissingTool => "Install the missing tool, or tell the agent which one to use instead.",
+        }
+    }
+}
+
+/// The class of a call's output, checked in the order of the enum. A refusal (`rules::REFUSED`,
+/// `adapters::CODEX_REFUSED`) is Permission whether or not the log marks the call failed; every other class needs
+/// `failed`.
+pub fn classify(failed: bool, output: &str) -> Option<Blocker> {
+    let start = output.char_indices().rev().nth(BLOCKER_TAIL - 1).map_or(0, |(i, _)| i);
+    let tail = &output[start..];
+    if crate::rules::REFUSED.is_match(tail) || crate::adapters::CODEX_REFUSED.is_match(tail) {
+        return Some(Blocker::Permission);
+    }
+    if !failed {
+        return None;
+    }
+    [
+        (Blocker::Permission, &PERMISSION_RE),
+        (Blocker::Credential, &CREDENTIAL_RE),
+        (Blocker::Network, &NETWORK_RE),
+        (Blocker::MissingTool, &MISSING_TOOL_RE),
+    ]
+    .into_iter()
+    .find_map(|(blocker, re)| re.is_match(tail).then_some(blocker))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_class_is_read_from_a_failed_call() {
+        let class = |out| classify(true, out);
+        assert_eq!(class("zsh: command not found: pnpm"), Some(Blocker::MissingTool));
+        assert_eq!(class("fatal: could not read Username for 'https://github.com'"), Some(Blocker::Credential));
+        assert_eq!(class("curl: (7) Failed to connect: Connection refused"), Some(Blocker::Network));
+        assert_eq!(class("mkdir: /etc/x: Permission denied"), Some(Blocker::Permission));
+        assert_eq!(class("error: assertion failed"), None);
+    }
+
+    #[test]
+    fn a_passing_call_is_never_a_blocker() {
+        assert_eq!(classify(false, "test permission_denied ... ok"), None);
+    }
+
+    #[test]
+    fn a_refusal_is_a_blocker_even_unmarked() {
+        let out = "Permission to use Bash with command rm -rf x has been denied.";
+        assert!(crate::rules::REFUSED.is_match(out));
+        assert_eq!(classify(false, out), Some(Blocker::Permission));
+    }
+
+    #[test]
+    fn only_the_tail_is_read() {
+        let out = format!("Connection refused{}", "é".repeat(5000));
+        assert_eq!(classify(true, &out), None);
+        let out = format!("{}Connection refused", "é".repeat(5000));
+        assert_eq!(classify(true, &out), Some(Blocker::Network));
+    }
+
+    #[test]
+    fn permission_wins_over_credential() {
+        assert_eq!(classify(true, "403 Forbidden: permission denied"), Some(Blocker::Permission));
+    }
+
+    #[test]
+    fn the_needs_sentences_avoid_vague_words() {
+        for b in [Blocker::Permission, Blocker::Credential, Blocker::Network, Blocker::MissingTool] {
+            assert!(!b.needs().to_lowercase().contains("thing"));
+        }
+    }
+}
