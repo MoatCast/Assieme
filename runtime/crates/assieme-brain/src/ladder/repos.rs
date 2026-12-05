@@ -20,9 +20,10 @@ pub const REPO_EWMA: f64 = 1.0 / 1000.0;
 
 /// The main working tree of `cwd` (every worktree of a project gives the same one), else `cwd` itself.
 pub fn root(cwd: &str) -> String {
-    // A Claude Code worktree sits in its project and is often deleted before its log is replayed: start from the
-    // project, so live and offline agree.
-    let cwd = cwd.find("/.claude/worktrees/").map_or(cwd, |i| &cwd[..i]);
+    // A Claude Code or Assieme worktree sits in its project and is often deleted before its log is replayed (and a
+    // container role's is a clone of its own): start from the project, so live and offline agree.
+    let cut = ["/.claude/worktrees/", "/.assieme/worktrees/"].iter().filter_map(|m| cwd.find(m)).min();
+    let cwd = cut.map_or(cwd, |i| &cwd[..i]);
     let common = git_env(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"], &[])
         .ok()
         .filter(|o| o.status.success())
@@ -148,9 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_claude_worktree_is_its_project() {
+    fn a_deleted_worktree_is_its_project() {
         assert_eq!(root("/no/such/proj/.claude/worktrees/x/sub"), "/no/such/proj");
         assert_eq!(root("/no/such/proj/.claude/worktrees/x"), "/no/such/proj");
+        assert_eq!(root("/no/such/proj/.assieme/worktrees/builder/src"), "/no/such/proj");
     }
 
     #[test]
