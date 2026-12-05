@@ -69,7 +69,9 @@ pub fn build(
     let evidence: Vec<Value> = calls
         .iter()
         .map(|c| {
-            let lines: Vec<&str> = c.output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            // secrets go before the cut: a key block needs its BEGIN line to be read
+            let output = window::scrub_secrets(&c.output);
+            let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
             let error = lines[lines.len().saturating_sub(2)..].join("\n");
             json!({"command": text(&c.command), "error": text(&error)})
         })
@@ -140,6 +142,14 @@ mod tests {
         let t = build(&r, "claude-code", Blocker::Permission, at(8), "/a.jsonl", "");
         let shown = t.to_string();
         assert!(!shown.contains(&secret) && shown.contains("<secret>"));
+    }
+
+    #[test]
+    fn a_key_block_cut_to_the_last_two_lines_is_still_scrubbed() {
+        let out = "Permission denied\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretmaterial\n-----END RSA PRIVATE KEY-----";
+        let r = transcript(&["ssh host"], out);
+        let t = build(&r, "claude-code", Blocker::Permission, at(8), "/a.jsonl", "");
+        assert!(!t.to_string().contains("secretmaterial"));
     }
 
     #[test]
