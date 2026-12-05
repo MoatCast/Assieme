@@ -35,6 +35,12 @@ fn timed_rows(paths: &[PathBuf]) -> Vec<(f64, Map<String, Value>)> {
     out
 }
 
+/// Whether the account keeps working past a used-up plan window: Codex then spends its credits.
+pub(crate) fn codex_credits(rl: &Map<String, Value>) -> bool {
+    let credits = rl.get("credits").and_then(Value::as_object);
+    ["has_credits", "unlimited"].iter().any(|k| credits.and_then(|c| c.get(*k)) == Some(&Value::Bool(true)))
+}
+
 /// The windows of a Codex `rate_limits` object, written at `t`, still running at `now`: (name, used, resets_at).
 pub(crate) fn codex_windows(rl: &Map<String, Value>, t: f64, now: f64) -> Vec<(&'static str, f64, Option<Value>)> {
     let mut windows = vec![];
@@ -76,8 +82,10 @@ fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
         }
     }
     let shown = if 100.0 < used { 100.0 } else { used }; // min(used, 100.0): NaN stays
-    Some(json!({"used": if shown.is_nan() { Value::Null } else { json!(shown) }, "reached": used >= 100.0,
-                "resets_at": resets}))
+    Some(
+        json!({"used": if shown.is_nan() { Value::Null } else { json!(shown) }, "reached": used >= 100.0 && !codex_credits(&rl),
+                "resets_at": resets}),
+    )
 }
 
 fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
@@ -112,4 +120,27 @@ pub fn read(claude_dir: &Path, codex_dir: &Path, now: Timestamp) -> Result<Value
         out.insert("codex".into(), c);
     }
     Ok(Value::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_codex_window_with_credits_left_is_not_reached() {
+        // past a plan window Codex spends the account's credits and keeps working
+        let dir = tempfile::tempdir().unwrap();
+        let reached = |credits: Value| {
+            let row = json!({"timestamp": "2027-01-15T07:59:00.000Z", "type": "event_msg",
+                             "payload": {"type": "token_count", "rate_limits": {
+                                 "primary": {"used_percent": 100.0, "resets_at": 1_800_003_600.0}, "credits": credits}}});
+            std::fs::write(dir.path().join("a.jsonl"), format!("{row}\n")).unwrap();
+            let now = Timestamp::from_second(1_800_000_000).unwrap();
+            read(&dir.path().join("none"), dir.path(), now).unwrap()["codex"]["reached"].clone()
+        };
+        assert_eq!(reached(json!({"has_credits": true, "unlimited": false})), json!(false));
+        assert_eq!(reached(json!({"has_credits": false, "unlimited": true})), json!(false));
+        assert_eq!(reached(json!({"has_credits": false, "unlimited": false})), json!(true));
+        assert_eq!(reached(Value::Null), json!(true));
+    }
 }

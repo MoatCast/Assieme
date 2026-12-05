@@ -343,7 +343,9 @@ impl Builder {
                 self.result(&id_of(get(p, "call_id")), failed, &output, refused);
             }
             Some("token_count") => {
-                if let (Some(Value::Object(rl)), Some(at)) = (get(p, "rate_limits"), self.at) {
+                if let (Some(Value::Object(rl)), Some(at)) = (get(p, "rate_limits"), self.at)
+                    && !limits::codex_credits(rl)
+                {
                     let now = adapters::seconds(at);
                     let reached = limits::codex_windows(rl, now, now).into_iter().find(|w| w.1 >= 100.0);
                     if let Some((name, _, resets)) = reached {
@@ -584,6 +586,16 @@ mod tests {
                 "pending call request_user_input: Proceed?",
             ]
         );
+    }
+
+    #[test]
+    fn a_full_codex_window_with_credits_left_shows_no_limit() {
+        let count = |credits: Value| {
+            codex(json!({"type": "token_count", "rate_limits": {
+                "primary": {"used_percent": 100.0, "resets_at": at_secs() + 600}, "credits": credits}}))
+        };
+        assert_eq!(all(&[count(json!({"has_credits": true}))]), "");
+        assert_eq!(all(&[count(json!({"has_credits": false}))]), "limit: primary, resets in 10 min");
     }
 
     #[test]
