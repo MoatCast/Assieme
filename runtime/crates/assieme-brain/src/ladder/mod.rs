@@ -3,6 +3,7 @@
 
 pub mod blockers;
 pub mod counting;
+pub mod difficulty;
 pub mod events;
 pub mod evidence;
 pub mod moments;

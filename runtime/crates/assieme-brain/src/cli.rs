@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{moments, score, shadow};
+use crate::ladder::{difficulty, moments, score, shadow};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -76,6 +76,18 @@ enum Cmd {
         /// The person's own labels, one JSON object per line.
         #[arg(long, value_name = "FILE")]
         labels: Option<PathBuf>,
+    },
+    /// Rate each repository's difficulty from its earlier turns and measure how well that predicts an interruption.
+    /// Prints counts and AUROCs only.
+    #[command(hide = true)]
+    LadderDifficulty {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// The brain's actions log (default: its own `actions.jsonl`).
+        #[arg(long, value_name = "FILE")]
+        actions: Option<PathBuf>,
     },
     /// Add the ladder's moments from past agent logs to a file. Prints counts only.
     #[command(hide = true)]
@@ -189,6 +201,22 @@ pub fn main(args: Vec<String>) -> i32 {
                 codex_dir.unwrap_or(home.join(".codex/sessions")),
             );
             match score::run(&claude, &codex, shadow.as_deref(), labels.as_deref()) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderDifficulty { claude_dir, codex_dir, actions } => {
+            let (claude, codex) = (
+                claude_dir.unwrap_or(home.join(".claude/projects")),
+                codex_dir.unwrap_or(home.join(".codex/sessions")),
+            );
+            match difficulty::run(&claude, &codex, &actions.unwrap_or_else(crate::live::log_path)) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0
