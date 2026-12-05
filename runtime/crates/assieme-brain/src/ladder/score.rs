@@ -63,18 +63,50 @@ pub fn agent_hours(events: &[Event]) -> f64 {
     events.windows(2).map(|w| secs(w[1].at, w[0].at).clamp(0.0, detect::ACTIVE_GAP)).sum::<f64>() / 3600.0
 }
 
-/// Every decision step 2 would have made on these logs. Offline there is no working tree to hash. Sessions go by
-/// their first event, and each is folded into its repository's normal once replayed, so only earlier ones judge it.
+/// Each session's repository normal at its first event, from the steps every session of that repository closed
+/// before it. Thresholds do not change it, so it is worked out once per log set. Offline ids use no salt, and each
+/// folder is resolved by git once.
+pub fn repo_means(streams: &[(String, Stream)]) -> HashMap<&str, f64> {
+    let mut ids: HashMap<&str, String> = HashMap::new();
+    let mut steps = vec![]; // (closed at, repository, tokens)
+    let mut starts = vec![]; // (first event, agent, repository)
+    for (agent, stream) in streams.iter().filter(|s| !s.1.events.is_empty()) {
+        let Some(cwd) = stream.cwd.as_deref() else { continue };
+        let id = ids.entry(cwd).or_insert_with(|| repo_id(&root(cwd), &[])).clone();
+        let mut counting = Counting::default();
+        for e in &stream.events {
+            counting.push(e);
+            steps.extend(counting.take_steps().into_iter().map(|t| (e.at, id.clone(), t)));
+        }
+        starts.push((stream.events[0].at, agent.as_str(), id));
+    }
+    steps.sort_by_key(|s| s.0);
+    starts.sort_by_key(|s| s.0);
+    let (mut normals, mut next, mut out) = (Normals::default(), 0, HashMap::new());
+    for (start, agent, id) in starts {
+        while let Some((_, repo, tokens)) = steps.get(next).filter(|s| s.0 < start) {
+            normals.0.entry(repo.clone()).or_default().fold(*tokens);
+            next += 1;
+        }
+        if let Some(mean) = normals.0.get(&id).and_then(|n| n.usable()) {
+            out.insert(agent, mean);
+        }
+    }
+    out
+}
+
+/// Every decision step 2 would have made on these logs, each session judged against the steps of its repository
+/// closed before it started. Offline there is no working tree to hash.
 pub fn replay(streams: &[(String, Stream)], th: &Thresholds) -> Vec<Decision> {
-    let mut sorted: Vec<_> = streams.iter().filter(|s| !s.1.events.is_empty()).collect();
-    sorted.sort_by_key(|s| s.1.events[0].at);
-    let (mut normals, mut ids) = (Normals::default(), HashMap::new());
+    replay_with(streams, th, &repo_means(streams))
+}
+
+/// `replay` with each session's repository normal given, from `repo_means` over these sessions or a larger set.
+pub fn replay_with(streams: &[(String, Stream)], th: &Thresholds, means: &HashMap<&str, f64>) -> Vec<Decision> {
     let mut out = vec![];
-    for (agent, stream) in sorted {
+    for (agent, stream) in streams {
         let mut counting = Counting::new(*th);
-        // offline ids use no salt; one git call per folder
-        let repo = stream.cwd.as_ref().map(|c| ids.entry(c).or_insert_with(|| repo_id(&root(c), &[])).clone());
-        counting.set_repo_mean(repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
+        counting.set_repo_mean(means.get(agent.as_str()).copied());
         let mut turn = 0; // where the current turn starts
         for (i, e) in stream.events.iter().enumerate() {
             if matches!(e.kind, Kind::Prompt { .. }) {
@@ -86,10 +118,6 @@ pub fn replay(streams: &[(String, Stream)], th: &Thresholds) -> Vec<Decision> {
             {
                 out.push(Decision::from_verdict(agent, e.at, stream.events[turn].at, &verdict, e.at));
             }
-        }
-        if let Some(r) = repo {
-            let normal = normals.0.entry(r).or_default();
-            counting.take_steps().into_iter().for_each(|t| normal.fold(t));
         }
     }
     out
@@ -115,8 +143,9 @@ pub fn calibrate(streams: &[(String, Stream)]) -> Thresholds {
         return th;
     }
     let events: BTreeMap<&str, &[Event]> = old.iter().map(|s| (s.0.as_str(), s.1.events.as_slice())).collect();
+    let means = repo_means(&old); // the older sessions only, once for every height tried
     let within = |th: &Thresholds, detector: &str| {
-        let false_alarms = replay(&old, th)
+        let false_alarms = replay_with(&old, th, &means)
             .iter()
             .filter(|d| d.detector == detector && judge(d, events[d.agent.as_str()]) == Score::False)
             .count();
@@ -283,7 +312,9 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
         None => {
             let th = calibrate(&streams);
             let test: Vec<(String, Stream)> = split(&streams).1.into_iter().cloned().collect();
-            (th, replay(&test, &th), test)
+            // older sessions started first, so their steps count toward the scored sessions' normals
+            let decisions = replay_with(&test, &th, &repo_means(&streams));
+            (th, decisions, test)
         }
         Some(file) => {
             std::fs::metadata(file)?;
@@ -435,6 +466,33 @@ mod tests {
         assert!(!found.is_empty() && found.iter().filter(repo).all(|d| d.agent == "c"), "{found:?}");
         assert!(found.iter().any(|d| repo(&d)));
         assert!(!replay(&[third], &Thresholds::default()).iter().any(|d| repo(&d)));
+    }
+
+    #[test]
+    fn an_overlapping_session_is_judged_only_by_steps_closed_before_it_starts() {
+        // a's 60 steps run to 120 s; b starts at 60 s, when a has closed 30 steps, too few for a normal
+        let a = ("a".to_string(), session(0, 100, 60));
+        let b = ("b".to_string(), session(60, 600, 20));
+        let c = ("c".to_string(), session(1_000, 600, 20));
+        let streams = [a.clone(), b.clone(), c];
+        let means = repo_means(&streams);
+        // c follows both: 60 steps at 100 and 20 at 600
+        assert_eq!((means.get("b"), means.get("c")), (None, Some(&225.0)));
+        let found = replay(&streams, &Thresholds::default());
+        let repo: Vec<_> = found.iter().filter(|d| d.detector == "cusum_tokens_repo").map(|d| &d.agent).collect();
+        assert!(!repo.is_empty() && repo.iter().all(|a| *a == "c"), "{repo:?}");
+        // the same holds with b given first and a alone after b's start
+        assert!(replay_with(&[b, a], &Thresholds::default(), &means).iter().all(|d| d.detector != "cusum_tokens_repo"));
+    }
+
+    #[test]
+    fn the_scored_sessions_take_their_normal_from_older_ones() {
+        let mut all: Vec<_> = (0..4).map(|i| (format!("s{i}"), session(i * 1_000, 100, 60))).collect();
+        all.push(("new".into(), session(10_000, 600, 20)));
+        let (_, test) = split(&all);
+        let means = repo_means(&all);
+        let scored: Vec<_> = test.into_iter().cloned().collect();
+        assert!(replay_with(&scored, &Thresholds::default(), &means).iter().any(|d| d.detector == "cusum_tokens_repo"));
     }
 
     /// Two alarms of step 2 and two of today's rule, an hour apart, with no events that would score them.
