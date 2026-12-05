@@ -308,13 +308,15 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
             streams.push((path.to_string_lossy().into_owned(), stream));
         }
     }
-    let (th, decisions, scored) = match log {
+    let (th, decisions, scored, without_normal) = match log {
         None => {
             let th = calibrate(&streams);
             let test: Vec<(String, Stream)> = split(&streams).1.into_iter().cloned().collect();
             // older sessions started first, so their steps count toward the scored sessions' normals
-            let decisions = replay_with(&test, &th, &repo_means(&streams));
-            (th, decisions, test)
+            let means = repo_means(&streams);
+            let decisions = replay_with(&test, &th, &means);
+            let without = test.iter().filter(|s| !s.1.events.is_empty() && !means.contains_key(s.0.as_str())).count();
+            (th, decisions, test, Some(without))
         }
         Some(file) => {
             std::fs::metadata(file)?;
@@ -326,12 +328,13 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
             for (_, stream) in &mut streams {
                 stream.events.retain(|e| start.is_some_and(|t| e.at >= t));
             }
-            (Thresholds::default(), decisions, streams) // what the brain runs with
+            (Thresholds::default(), decisions, streams, None) // what the brain runs with
         }
     };
     let mut out = report(&decisions, &scored, &labels);
     out["thresholds"] = thresholds_json(&th);
     out["sessions"] = json!(scored.iter().filter(|s| !s.1.events.is_empty()).count());
+    out["sessions_without_repo_normal"] = json!(without_normal);
     Ok(out)
 }
 
@@ -568,13 +571,15 @@ mod tests {
         let transcript = claude.join("p/a.jsonl");
         let row = json!({"type": "user", "timestamp": at(100).to_string(), "message": {"content": "go"}});
         std::fs::write(&transcript, format!("{row}\n")).unwrap();
-        assert_eq!(run(&claude, &none, None, None).unwrap()["sessions"], 1);
+        let replayed = run(&claude, &none, None, None).unwrap();
+        assert_eq!((&replayed["sessions"], &replayed["sessions_without_repo_normal"]), (&json!(1), &json!(1)));
         let log = tmp.path().join("shadow.jsonl");
         let mut d = decision("monologue", 100);
         d.agent = transcript.to_string_lossy().into_owned();
         assert!(shadow::record(&d, Some(&log)));
         let scored = run(&claude, &none, Some(&log), None).unwrap();
         assert_eq!(scored["detectors"]["monologue"]["alarms"], 1);
+        assert!(scored["sessions_without_repo_normal"].is_null()); // the brain's own normals are not replayed
         assert!(run(&claude, &none, Some(&tmp.path().join("missing")), None).is_err());
         assert!(run(&claude, &none, None, Some(&tmp.path().join("missing"))).is_err());
     }

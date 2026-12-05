@@ -4,10 +4,12 @@
 use crate::worktree::git_env;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::Permissions;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 /// Steps before a repository's normal is used.
 pub const REPO_WARMUP: u64 = 50;
@@ -16,6 +18,9 @@ pub const REPO_EWMA: f64 = 1.0 / 1000.0;
 
 /// The main working tree of `cwd` (every worktree of a project gives the same one), else `cwd` itself.
 pub fn root(cwd: &str) -> String {
+    // A Claude Code worktree sits in its project and is often deleted before its log is replayed: start from the
+    // project, so live and offline agree.
+    let cwd = cwd.find("/.claude/worktrees/").map_or(cwd, |i| &cwd[..i]);
     let common = git_env(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"], &[])
         .ok()
         .filter(|o| o.status.success())
@@ -30,8 +35,11 @@ pub fn repo_id(root: &str, salt: &[u8]) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Salts that could not be written, by folder: one per process, so agents do not split a repository's normal.
+static UNWRITTEN: LazyLock<Mutex<HashMap<PathBuf, Vec<u8>>>> = LazyLock::new(Mutex::default);
+
 /// The salt in `dir/repo-salt`, created once as a v4 UUID's 16 bytes, file mode 0600. A file of any other length is
-/// damaged and is replaced. If it cannot be written the salt still serves this run.
+/// damaged and is replaced. If it cannot be written the salt still serves this process.
 pub fn salt(dir: &Path) -> Vec<u8> {
     let file = dir.join("repo-salt");
     if let Ok(bytes) = std::fs::read(&file)
@@ -39,15 +47,22 @@ pub fn salt(dir: &Path) -> Vec<u8> {
     {
         return bytes;
     }
+    let mut unwritten = UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(kept) = unwritten.get(dir) {
+        return kept.clone();
+    }
     let fresh = uuid::Uuid::new_v4().as_bytes().to_vec();
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&file)
-        .and_then(|mut f| f.write_all(&fresh));
+    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file).and_then(
+        |mut f| {
+            f.write_all(&fresh)?;
+            // `mode` applies only on create: a damaged file keeps its old mode otherwise
+            f.set_permissions(Permissions::from_mode(0o600))
+        },
+    );
+    if written.is_err() {
+        unwritten.insert(dir.to_path_buf(), fresh.clone());
+    }
     fresh
 }
 
@@ -96,7 +111,6 @@ impl Normals {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
-    use std::os::unix::fs::PermissionsExt;
 
     fn git(dir: &str, args: &[&str]) {
         let out = git_env(dir, args, &[("GIT_CONFIG_GLOBAL", OsStr::new("/dev/null"))]).unwrap();
@@ -125,6 +139,12 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_claude_worktree_is_its_project() {
+        assert_eq!(root("/no/such/proj/.claude/worktrees/x/sub"), "/no/such/proj");
+        assert_eq!(root("/no/such/proj/.claude/worktrees/x"), "/no/such/proj");
+    }
+
+    #[test]
     fn the_salt_is_made_once_and_kept_private() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = (salt(tmp.path()), salt(tmp.path()));
@@ -136,10 +156,21 @@ mod tests {
     #[test]
     fn a_damaged_salt_is_replaced() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("repo-salt"), b"short").unwrap();
+        let file = tmp.path().join("repo-salt");
+        std::fs::write(&file, b"short").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let fresh = salt(tmp.path());
         assert_eq!(fresh.len(), 16);
-        assert_eq!(fresh, std::fs::read(tmp.path().join("repo-salt")).unwrap());
+        assert_eq!(fresh, std::fs::read(&file).unwrap());
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_salt_that_cannot_be_written_holds_for_the_process() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("file"), b"").unwrap();
+        let dir = tmp.path().join("file/state"); // under a file: never created
+        assert_eq!(salt(&dir), salt(&dir));
     }
 
     #[test]
