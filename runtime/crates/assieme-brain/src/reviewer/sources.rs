@@ -65,12 +65,37 @@ fn pair_at(file: &Path, address: &str, key: &str) -> Result<Vec<String>, NetErro
     let address = address.trim().trim_end_matches('/');
     let base = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
     let key = Some(key.trim().to_string()).filter(|k| !k.is_empty());
-    let mut e = Endpoint { base, pin: None, key };
-    // `resolve_checked` applies the address rules first.
-    e.pin = Some(net::resolve_checked(&e)?);
+    let e = pinned(Endpoint { base, pin: None, key })?;
     let served = net::models(&e, NETWORK_MS)?;
-    save(file, &e).map_err(|err| NetError::Bad(format!("the pairing could not be saved: {err}")))?;
+    save(file, &e).map_err(|_| NetError::Bad(SAVE_FAILED.into()))?;
     Ok(served)
+}
+
+const SAVE_FAILED: &str = "the pairing could not be saved";
+
+fn https(base: &str) -> bool {
+    base.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+}
+
+/// Plain HTTP is pinned to the address checked now; HTTPS keeps no pin, the certificate check covers it.
+fn pinned(mut e: Endpoint) -> Result<Endpoint, NetError> {
+    if https(&e.base) {
+        net::allowed(&e.base, e.key.is_some())?;
+    } else {
+        // `resolve_checked` applies the address rules first.
+        e.pin = Some(net::resolve_checked(&e)?);
+    }
+    Ok(e)
+}
+
+/// A model server on this Mac, written the way `discover` finds it: plain HTTP to a loopback host, with a port.
+pub(crate) fn on_this_mac(base: &str) -> bool {
+    let Ok(uri) = base.parse::<ureq::http::Uri>() else { return false };
+    let host = uri.host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
+    uri.scheme_str() == Some("http")
+        && uri.port_u16().is_some()
+        && matches!(uri.path(), "" | "/")
+        && ["127.0.0.1", "::1", "localhost"].contains(&host.to_ascii_lowercase().as_str())
 }
 
 fn save(file: &Path, e: &Endpoint) -> std::io::Result<()> {
@@ -91,7 +116,12 @@ pub fn paired() -> Option<Endpoint> {
 fn paired_at(file: &Path) -> Option<Endpoint> {
     let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     let base = v["base"].as_str()?.to_string();
-    let pin = Some(v["pin"].as_str()?.parse().ok()?);
+    // Only an HTTPS pairing may lack a pin.
+    let pin = match v["pin"].as_str() {
+        Some(p) => Some(p.parse().ok()?),
+        None if https(&base) => None,
+        None => return None,
+    };
     Some(Endpoint { base, pin, key: v["key"].as_str().map(str::to_string) })
 }
 
@@ -107,7 +137,7 @@ fn words(e: NetError) -> String {
     };
     match e {
         NetError::NotAllowed(s) => sentence(s),
-        NetError::Bad(s) if !s.is_empty() => sentence(&s),
+        NetError::Bad(s) if s == SAVE_FAILED => sentence(&s),
         NetError::Bad(_) => "The computer could not be reached.".into(),
         NetError::PinMismatch => "The computer's address changed while pairing. Try again.".into(),
         NetError::Timeout => "The computer did not answer in time.".into(),
@@ -157,9 +187,13 @@ mod tests {
     fn discovery_lists_a_running_server_first() {
         let (port, _) = serve(vec![models_reply(&["qwen3"])]);
         // Port 9 (discard) has no listener on a test machine: it answers with a refusal and is skipped.
-        let found = discover_on(&[9, port], None, true);
+        let (other, _) = serve(vec![models_reply(&["gemma"])]);
+        let ip = "127.0.0.1".parse().ok();
+        let paired = Endpoint { base: format!("http://127.0.0.1:{other}"), pin: ip, key: Some("k".into()) };
+        let found = discover_on(&[9, port], Some(paired), true);
         let base = format!("http://127.0.0.1:{port}");
-        assert_eq!(found, vec![Source::Server { base, model: "qwen3".into() }, Source::Claude]);
+        let want = [Source::Server { base, model: "qwen3".into() }, Source::Paired { model: "gemma".into() }];
+        assert_eq!(found, [&want[..], &[Source::Claude]].concat());
         assert_eq!(discover_on(&[9], None, false), vec![]);
     }
 
@@ -176,6 +210,30 @@ mod tests {
         assert!(e.pin.is_some_and(|ip| ip.is_loopback()), "{e:?}");
         assert_eq!(e.key.as_deref(), Some("secret-key"));
         assert!(!format!("{e:?}").contains("secret-key"));
+    }
+
+    #[test]
+    fn a_computer_paired_over_https_keeps_no_pin() {
+        let e = pinned(Endpoint { base: "https://studio.example:8443".into(), pin: None, key: Some("k".into()) });
+        assert_eq!(e.unwrap().pin, None);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reviewer-pair.json");
+        save(&file, &Endpoint { base: "https://studio.example:8443".into(), pin: None, key: Some("k".into()) })
+            .unwrap();
+        let back = paired_at(&file).unwrap();
+        assert_eq!((back.base.as_str(), back.pin), ("https://studio.example:8443", None));
+        // Plain HTTP without a pin is not a pairing.
+        std::fs::write(&file, r#"{"base": "http://192.168.1.20:1234", "pin": null, "key": "k"}"#).unwrap();
+        assert_eq!(paired_at(&file), None);
+    }
+
+    #[test]
+    fn pairing_failures_read_plainly() {
+        assert_eq!(
+            words(NetError::Bad("io: Connection refused (os error 61)".into())),
+            "The computer could not be reached."
+        );
+        assert_eq!(words(NetError::Bad(SAVE_FAILED.into())), "The pairing could not be saved.");
     }
 
     #[test]
@@ -210,6 +268,9 @@ mod tests {
         for bad in [
             json!({"source": {"kind": "codex"}}),
             json!({"source": {"kind": "server", "base": "http://8.8.8.8", "model": "m"}}),
+            json!({"source": {"kind": "server", "base": "https://any.host", "model": "m"}}),
+            json!({"source": {"kind": "server", "base": "http://127.0.0.1", "model": "m"}}),
+            json!({"source": {"kind": "server", "base": "http://192.168.1.20:1234", "model": "m"}}),
             json!({"plan_cap": 500}),
             json!({"colour": "red"}),
         ] {

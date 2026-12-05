@@ -1,7 +1,6 @@
 //! The app's settings: a small JSON file in the state folder. A damaged file gives the defaults, which are Automatic:
 //! only the exact words 'ask' and 'off' keep a fix on asking or off.
-use crate::reviewer::net;
-use crate::reviewer::sources::Source;
+use crate::reviewer::sources::{self, Source};
 use crate::server::BrainError;
 use crate::util;
 use serde_json::{Map, Value, json};
@@ -23,11 +22,11 @@ const BOUNDS: [(&str, f64, f64, &str); 2] = [
 /// Reviews a day on the person's Claude plan, at most.
 const PLAN_CAP: u64 = 50;
 
-/// A review source, written the one way it is kept; a model server must be one the reviewer may reach without a key.
+/// A review source, written the one way it is kept; a model server must be on this Mac (a computer is paired instead).
 fn review_source(v: &Value) -> Option<Value> {
     let source: Source = serde_json::from_value(v.clone()).ok()?;
     if let Source::Server { base, .. } = &source
-        && net::allowed(base, false).is_err()
+        && !sources::on_this_mac(base)
     {
         return None;
     }
