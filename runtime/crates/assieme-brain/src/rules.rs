@@ -11,10 +11,10 @@ pub type RulesFor = dyn Fn(&str) -> Vec<(String, String)> + Send + Sync;
 
 // Claude Code refusal wordings, each mapped to where the refusal came from.
 const DENY_RULE: &str = r"^Permission to use (\w+) with command .* has been denied";
-const CLASSIFIER: &str = r"denied by the Claude Code auto mode classifier(?:\. Reason: \[([^\]]+)\])?";
-const SAFETY: &str = r"denied by a built-in Claude Code safety check";
+pub(crate) const CLASSIFIER: &str = r"denied by the Claude Code auto mode classifier(?:\. Reason: \[([^\]]+)\])?";
+pub(crate) const SAFETY: &str = r"denied by a built-in Claude Code safety check";
 const SLEEP: &str = r"^<tool_use_error>Blocked: sleep";
-const PATH_RULE: &str = r"blocked by a deny rule|denied by your permission settings";
+pub(crate) const PATH_RULE: &str = r"blocked by a deny rule|denied by your permission settings";
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")

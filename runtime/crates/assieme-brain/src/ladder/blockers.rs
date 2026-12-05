@@ -27,6 +27,15 @@ static PERMISSION_RE: LazyLock<Regex> = LazyLock::new(|| re(PERMISSION));
 static CREDENTIAL_RE: LazyLock<Regex> = LazyLock::new(|| re(CREDENTIAL));
 static NETWORK_RE: LazyLock<Regex> = LazyLock::new(|| re(NETWORK));
 static MISSING_TOOL_RE: LazyLock<Regex> = LazyLock::new(|| re(MISSING_TOOL));
+/// Claude Code's refusals that need the person: `rules`' wordings less `Blocked: sleep` (an agent routes around it),
+/// on the output's first line before any colon but "Error: ", so a search printing transcripts that quote them is not
+/// one.
+static REFUSAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    use crate::rules::{CLASSIFIER, PATH_RULE, SAFETY};
+    let wordings = format!(r"{CLASSIFIER}|{SAFETY}|{PATH_RULE}");
+    Regex::new(&format!(r"\A\s*(?:Error: )?(?:Permission (?:for this|to use) |[^\n:]*(?:{wordings}))"))
+        .expect("a valid pattern")
+});
 
 impl Blocker {
     pub fn name(self) -> &'static str {
@@ -58,13 +67,13 @@ impl Blocker {
     }
 }
 
-/// The class of a call's output, checked in the order of the enum. A refusal (`rules::REFUSED`,
+/// The class of a call's output, checked in the order of the enum. A refusal (`REFUSAL_RE`,
 /// `adapters::CODEX_REFUSED`) is Permission whether or not the log marks the call failed; every other class needs
 /// `failed`.
 pub fn classify(failed: bool, output: &str) -> Option<Blocker> {
     let start = output.char_indices().rev().nth(BLOCKER_TAIL - 1).map_or(0, |(i, _)| i);
     let tail = &output[start..];
-    if crate::rules::REFUSED.is_match(tail) || crate::adapters::CODEX_REFUSED.is_match(tail) {
+    if REFUSAL_RE.is_match(output) || crate::adapters::CODEX_REFUSED.is_match(tail) {
         return Some(Blocker::Permission);
     }
     if !failed {
@@ -104,6 +113,23 @@ mod tests {
         let out = "Permission to use Bash with command rm -rf x has been denied.";
         assert!(crate::rules::REFUSED.is_match(out));
         assert_eq!(classify(false, out), Some(Blocker::Permission));
+    }
+
+    #[test]
+    fn a_sleep_block_or_a_quoted_refusal_is_not_a_blocker() {
+        assert_eq!(classify(false, "<tool_use_error>Blocked: sleep 30 followed by: ls"), None);
+        let found = "/Users/a/.claude/projects/p/s.jsonl:{\"content\":\"Error: denied by the Claude Code auto mode \
+                     classifier. Reason: [x]\"}\n/Users/a/.claude/projects/p/t.jsonl:blocked by a deny rule";
+        assert_eq!(classify(false, found), None);
+        for real in [
+            "Error: denied by the Claude Code auto mode classifier. Reason: [risky deletion]",
+            "x was denied by a built-in Claude Code safety check",
+            "Edit to 'secret/key.txt' blocked by a deny rule",
+            "File is in a directory that is denied by your permission settings.",
+            "Permission for this tool use was denied.",
+        ] {
+            assert_eq!(classify(false, real), Some(Blocker::Permission), "{real}");
+        }
     }
 
     #[test]
