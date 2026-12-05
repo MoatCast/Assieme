@@ -173,6 +173,29 @@ fn compare(scored: &[(&Decision, Score)], new: &[&str], baseline: &str) -> &'sta
     }
 }
 
+/// The blocked alarms of all four classes, with the median of the calls the agent made after each, until the
+/// person's next prompt or the end of its log (the mean of the two middle counts when there is an even number).
+fn blocked(scored: &[(&Decision, Score)], events: &BTreeMap<&str, &[Event]>) -> Value {
+    let of: Vec<_> = scored.iter().filter(|s| s.0.detector.starts_with("blocked_")).collect();
+    let mut after: Vec<usize> = of
+        .iter()
+        .map(|s| {
+            let log = events.get(s.0.agent.as_str()).copied().unwrap_or_default();
+            let later = log.iter().filter(|e| e.at > s.0.at).take_while(|e| e.kind != Kind::Prompt { person: true });
+            later.filter(|e| e.kind == Kind::Call).count()
+        })
+        .collect();
+    after.sort_unstable();
+    let median = match after.len() {
+        0 => None,
+        n if n % 2 == 1 => Some(after[n / 2] as f64),
+        n => Some((after[n / 2 - 1] + after[n / 2]) as f64 / 2.0),
+    };
+    let count = |want: &[Score]| of.iter().filter(|s| want.contains(&s.1)).count();
+    json!({"alarms": of.len(), "false": count(&[Score::False, Score::LabelledFalse]),
+           "unscored": count(&[Score::Unscored]), "calls_after_alarm_median": median})
+}
+
 pub fn report(decisions: &[Decision], streams: &[(String, Stream)], labels: &[Value]) -> Value {
     let events: BTreeMap<&str, &[Event]> = streams.iter().map(|s| (s.0.as_str(), s.1.events.as_slice())).collect();
     let hours: f64 = streams.iter().map(|s| agent_hours(&s.1.events)).sum();
@@ -215,6 +238,7 @@ pub fn report(decisions: &[Decision], streams: &[(String, Stream)], labels: &[Va
     json!({
         "agent_hours": hours,
         "detectors": detectors,
+        "blocked": blocked(&scored, &events),
         "test_evidence": evidence,
         "shadow_ready": ready,
         "unscored_sample": sample,
@@ -418,6 +442,27 @@ mod tests {
         assert_eq!(r["detectors"]["today_loop"]["false"], 1);
         let worse = [label(100, "repeat_same", "false"), label(300, "today_loop", "true")];
         assert_eq!(report(&decisions, &streams, &worse)["pass"]["step2_vs_today"], "fail");
+    }
+
+    #[test]
+    fn the_report_counts_blocked_alarms_and_the_calls_after_them() {
+        let mut events = vec![call(100, false)];
+        events.extend((101..106).map(|t| call(t, true)));
+        events.extend([prompt(106), call(107, true)]);
+        let streams = [("a".to_string(), stream(events))];
+        let r = report(&[decision("blocked_permission", 100)], &streams, &[]);
+        assert_eq!(r["blocked"]["alarms"], 1);
+        assert_eq!(r["blocked"]["unscored"], 1);
+        assert_eq!(r["blocked"]["calls_after_alarm_median"], 5.0);
+        assert_eq!(r["detectors"]["blocked_permission"]["alarms"], 1);
+        // progress within the window, with no prompt, makes it false
+        let progressed = [("a".to_string(), stream(vec![call(100, false), edit(200, "b.rs")]))];
+        let r = report(&[decision("blocked_network", 100)], &progressed, &[]);
+        assert_eq!(
+            (r["blocked"]["false"].as_u64(), r["blocked"]["calls_after_alarm_median"].as_f64()),
+            (Some(1), Some(1.0))
+        );
+        assert!(report(&[], &streams, &[])["blocked"]["calls_after_alarm_median"].is_null());
     }
 
     #[test]

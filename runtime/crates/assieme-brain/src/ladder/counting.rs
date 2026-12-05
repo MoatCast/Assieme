@@ -1,10 +1,11 @@
 //! The counting detectors, fed one event at a time. Every statistic advances per event, never per second, and every
 //! alarm fires on a rising edge with hysteresis.
+use super::blockers::Blocker;
 use super::events::{Event, Kind, Outcome, Token};
 use crate::adapters::secs;
 use crate::detect;
 use crate::prelude::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 pub const REPEAT_SAME: usize = 4; // same action, same result
 pub const REPEAT_ERROR: usize = 3; // same action ending in an error
@@ -20,7 +21,8 @@ pub const CUSUM_H_MIN: f64 = 2.0; // bounds for a calibrated threshold
 pub const CUSUM_H_MAX: f64 = 20.0;
 pub const CUMULATIVE_MIN: i64 = 20_000; // bounds for the cumulative-token baseline, output tokens since the prompt
 pub const CUMULATIVE_MAX: i64 = 400_000;
-pub const DETECTORS: [&str; 9] = [
+pub const BLOCKED_REPEAT: usize = 2; // calls ending in the same blocker class within a turn
+pub const DETECTORS: [&str; 13] = [
     "repeat_same",
     "repeat_error",
     "monologue",
@@ -30,6 +32,10 @@ pub const DETECTORS: [&str; 9] = [
     "cusum_tokens",
     "cumulative_tokens",
     "today_loop",
+    "blocked_permission",
+    "blocked_credential",
+    "blocked_network",
+    "blocked_missing_tool",
 ];
 
 /// A rising edge with hysteresis.
@@ -143,6 +149,13 @@ pub struct Counting {
     /// Failed shell commands in the last `LOOP_WINDOW`, as `detect::loops` reads them.
     sigs: Vec<(Timestamp, String, Option<Timestamp>, String)>,
     looping: BTreeMap<String, Edge>,
+    /// This turn's calls per blocker class: (count, the first one).
+    blocked: BTreeMap<Blocker, (usize, Timestamp)>,
+    /// Classes that fired this turn, and those among them that fired on a repeat.
+    blocked_fired: BTreeSet<Blocker>,
+    blocked_repeated: BTreeSet<Blocker>,
+    /// Classes that fired on a repeat in the previous turn; they fire on their first call here.
+    blocked_before: BTreeSet<Blocker>,
 }
 
 impl Counting {
@@ -164,6 +177,9 @@ impl Counting {
                 self.cumulative_since = Some(e.at);
                 self.cumulative_edge = Edge::default();
                 self.turn = Some(e.at);
+                self.blocked.clear();
+                self.blocked_fired.clear();
+                self.blocked_before = std::mem::take(&mut self.blocked_repeated);
             }
             Kind::Usage => {
                 self.step += e.tokens;
@@ -227,8 +243,32 @@ impl Counting {
         self.step_sum += self.step;
         self.step = 0;
 
+        if let Some(b) = e.blocker {
+            self.blocked(b, at, out);
+        }
         if let Some(sig) = &e.sig {
             self.today(at, sig, out);
+        }
+    }
+
+    /// The second call of a class in a turn fires, or the first when the class fired on a repeat in the turn before;
+    /// once per class per turn.
+    fn blocked(&mut self, b: Blocker, at: Timestamp, out: &mut Vec<Alarm>) {
+        let entry = self.blocked.entry(b).or_insert((0, at));
+        entry.0 += 1;
+        let (count, since) = *entry;
+        let again = count == 1 && self.blocked_before.contains(&b);
+        if (count >= BLOCKED_REPEAT || again) && self.blocked_fired.insert(b) {
+            if !again {
+                self.blocked_repeated.insert(b);
+            }
+            out.push(Alarm {
+                detector: b.detector(),
+                at,
+                since,
+                value: count as f64,
+                threshold: BLOCKED_REPEAT as f64,
+            });
         }
     }
 
@@ -273,6 +313,9 @@ mod tests {
     }
     fn failed(t: i64, input: u64, sig: &str) -> Event {
         Event { sig: Some(sig.into()), ..call(t, "Bash", input, false, input) }
+    }
+    fn blocked_call(t: i64, b: Blocker) -> Event {
+        Event { blocker: Some(b), ..call(t, "Bash", t as u64, false, 0) }
     }
     /// Every alarm of one detector, as (the event's index, since).
     fn fired(events: &[Event], detector: &str) -> Vec<(usize, Timestamp)> {
@@ -386,6 +429,31 @@ mod tests {
         // once the window empties, the same failure can fire again
         let again: Vec<_> = [0, 1, 2, 36_000, 36_001, 36_002].map(|t| failed(t, t as u64, "a")).into();
         assert_eq!(fired(&again, "today_loop"), vec![(2, at(0)), (5, at(36_000))]);
+    }
+
+    #[test]
+    fn one_blocker_does_not_fire_and_a_second_of_its_class_does() {
+        let events = [Blocker::Permission, Blocker::Network, Blocker::Permission]
+            .iter()
+            .enumerate()
+            .map(|(t, b)| blocked_call(t as i64, *b))
+            .collect::<Vec<_>>();
+        assert_eq!(fired(&events, "blocked_permission"), vec![(2, at(0))]);
+        assert!(fired(&events, "blocked_network").is_empty());
+    }
+
+    #[test]
+    fn a_class_fires_once_per_turn() {
+        let events: Vec<_> = (0..4).map(|t| blocked_call(t, Blocker::Credential)).collect();
+        assert_eq!(fired(&events, "blocked_credential").len(), 1);
+    }
+
+    #[test]
+    fn the_same_blocker_met_again_in_the_next_turn_fires_at_once() {
+        let n = Blocker::Network;
+        let events =
+            [blocked_call(0, n), blocked_call(1, n), prompt(2), blocked_call(3, n), prompt(4), blocked_call(5, n)];
+        assert_eq!(fired(&events, "blocked_network"), vec![(1, at(0)), (3, at(3))]);
     }
 
     #[test]
