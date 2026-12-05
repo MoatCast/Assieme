@@ -1,6 +1,8 @@
 //! Repositories as the ladder names them: a salted id of the main working tree, so no path is kept, and each one's
 //! normal tokens per step, for the repository token CUSUM and the difficulty rating.
 
+use crate::model::parse_ts;
+use crate::prelude::Timestamp;
 use crate::worktree::git_env;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -71,6 +73,9 @@ pub fn salt(dir: &Path) -> Vec<u8> {
 pub struct Normal {
     pub mean: f64,
     pub steps: u64,
+    /// When the newest folded step closed: a step closed by then was folded already (a brain restart, or an agent
+    /// seen again, reads its history again).
+    pub last: Option<Timestamp>,
 }
 
 impl Normal {
@@ -96,13 +101,17 @@ impl Normals {
     pub fn load(file: &Path) -> Normals {
         let data = crate::quiet::read_json(file, json!({}));
         let Some(map) = data.as_object() else { return Normals::default() };
-        let entry = |v: &Value| Some(Normal { mean: v.get("mean")?.as_f64()?, steps: v.get("steps")?.as_u64()? });
+        let entry = |v: &Value| {
+            let last = v.get("last").and_then(parse_ts);
+            Some(Normal { mean: v.get("mean")?.as_f64()?, steps: v.get("steps")?.as_u64()?, last })
+        };
         Normals(map.iter().filter_map(|(id, v)| Some((id.clone(), entry(v)?))).collect())
     }
 
     /// False when it could not be written; never fatal.
     pub fn save(&self, file: &Path) -> bool {
-        let map = self.0.iter().map(|(id, n)| (id.clone(), json!({"mean": n.mean, "steps": n.steps}))).collect();
+        let entry = |n: &Normal| json!({"mean": n.mean, "steps": n.steps, "last": n.last.map(|t| t.to_string())});
+        let map = self.0.iter().map(|(id, n)| (id.clone(), entry(n))).collect();
         crate::quiet::write_json(file, &Value::Object(map)).is_ok()
     }
 }
@@ -201,9 +210,15 @@ mod tests {
     fn normals_survive_a_save_and_load() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("sub/normals.json");
-        let normals = Normals(BTreeMap::from([("abc".to_string(), Normal { mean: 12.5, steps: 7 })]));
+        let last = Some(Timestamp::from_second(1_000).unwrap());
+        let normals = Normals(BTreeMap::from([
+            ("abc".to_string(), Normal { mean: 12.5, steps: 7, last }),
+            ("def".to_string(), Normal { mean: 3.0, steps: 1, last: None }),
+        ]));
         assert!(normals.save(&file));
         assert_eq!(Normals::load(&file), normals);
+        std::fs::write(&file, r#"{"abc": {"mean": 12.5, "steps": 7}}"#).unwrap(); // written before `last`
+        assert_eq!(Normals::load(&file).0["abc"], Normal { mean: 12.5, steps: 7, last: None });
         std::fs::write(&file, "{ not json").unwrap();
         assert_eq!(Normals::load(&file), Normals::default());
         assert_eq!(Normals::load(&tmp.path().join("missing")), Normals::default());

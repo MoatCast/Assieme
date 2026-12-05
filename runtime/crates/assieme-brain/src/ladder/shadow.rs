@@ -153,11 +153,14 @@ struct Watched {
     seen: Timestamp,
     /// The repository id, from the folder the agent was first seen in; none without one.
     repo: Option<String>,
+    /// Steps closed since the last fold, with when each closed.
+    closed: Vec<(Timestamp, i64)>,
 }
 
 impl Watched {
     fn push(&mut self, e: Event) -> Vec<Alarm> {
         let alarms = self.counting.push(&e);
+        self.closed.extend(self.counting.take_steps().into_iter().map(|t| (e.at, t)));
         if matches!(e.kind, Kind::Prompt { .. }) {
             self.turn.clear();
         }
@@ -170,11 +173,13 @@ impl Watched {
 pub struct Runner {
     th: Thresholds,
     agents: Mutex<BTreeMap<PathBuf, Watched>>,
+    /// The repository normals, read from beside the log on the first tick.
+    normals: Mutex<Option<Normals>>,
 }
 
 impl Runner {
     pub fn new(th: Thresholds) -> Runner {
-        Runner { th, agents: Mutex::default() }
+        Runner { th, agents: Mutex::default(), normals: Mutex::default() }
     }
 
     /// Feed each agent's new events; log alarms and turn-end verdicts. Returns the decisions written. An agent's
@@ -185,16 +190,13 @@ impl Runner {
         // the repository normals and their salt sit beside the shadow log
         let dir = file.and_then(Path::parent).map_or_else(quiet::state_dir, Path::to_path_buf);
         let normals_file = dir.join("ladder-repos.json");
-        let mut normals = Normals::load(&normals_file);
+        let mut loaded = self.normals.lock().unwrap_or_else(|e| e.into_inner());
+        let normals = loaded.get_or_insert_with(|| Normals::load(&normals_file));
         let mut salted = None;
-        let mut changed = false;
-        let mut fold = |normals: &mut Normals, w: &mut Watched| {
-            let steps = w.counting.take_steps();
-            if let Some(r) = w.repo.as_ref().filter(|_| !steps.is_empty()) {
-                let normal = normals.0.entry(r.clone()).or_default();
-                steps.into_iter().for_each(|t| normal.fold(t));
-                changed = true;
-            }
+        let mut closed = vec![]; // (closed at, repository, tokens), from every agent this tick
+        let mut take = |w: &mut Watched| match &w.repo {
+            Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t))),
+            None => w.closed.clear(),
         };
         for (path, source) in agents {
             // shortcut: every tick reads each log's whole tail again; keep a file offset if the step shows up in profiles
@@ -206,14 +208,19 @@ impl Runner {
             let Some(w) = watched.get_mut(path) else {
                 let salt = salted.get_or_insert_with(|| salt(&dir));
                 let repo = stream.cwd.as_deref().map(|c| repo_id(&root(c), salt));
-                let mut w = Watched { cursor: last, counting: Counting::new(self.th), turn: vec![], seen: now, repo };
+                let mut w = Watched {
+                    cursor: last,
+                    counting: Counting::new(self.th),
+                    turn: vec![],
+                    seen: now,
+                    repo,
+                    closed: vec![],
+                };
                 w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
                 for e in stream.events {
                     w.push(e);
                 }
-                // shortcut: history seen again after a brain restart is folded again; keep a per-agent cursor in
-                // the normals file if that skews them
-                fold(&mut normals, &mut w);
+                take(&mut w);
                 watched.insert(path.clone(), w);
                 continue;
             };
@@ -236,7 +243,19 @@ impl Runner {
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
                 }
             }
-            fold(&mut normals, w);
+            take(w);
+        }
+        // in time order over all agents, each step closed after the repository's newest folded one as the tick began
+        closed.sort_by_key(|s| s.0);
+        let mut cut: BTreeMap<String, Option<Timestamp>> = BTreeMap::new();
+        let mut changed = false;
+        for (at, repo, tokens) in closed {
+            let normal = normals.0.entry(repo.clone()).or_default();
+            if cut.entry(repo).or_insert(normal.last).is_none_or(|c| at > c) {
+                normal.fold(tokens);
+                normal.last = Some(at);
+                changed = true;
+            }
         }
         if changed {
             normals.save(&normals_file);
@@ -404,10 +423,35 @@ mod tests {
         let log = tmp.path().join("state/shadow.jsonl");
         Runner::new(Thresholds::default()).tick(&agents, at(100), Some(&log));
         let dir = tmp.path().join("state");
-        let normals = Normals::load(&dir.join("ladder-repos.json"));
+        let file = dir.join("ladder-repos.json");
+        let normals = Normals::load(&file);
         let id = repo_id(&root(&t.cwd), &salt(&dir));
         assert_eq!(normals.0.keys().collect::<Vec<_>>(), [&id]);
         assert_eq!(normals.0[&id].steps, 3);
+        // a restarted brain sees the same history again and does not fold it twice
+        Runner::new(Thresholds::default()).tick(&agents, at(100), Some(&log));
+        assert_eq!(Normals::load(&file).0[&id].steps, 3);
+    }
+
+    #[test]
+    fn the_runner_reads_the_normals_once_and_folds_new_steps() {
+        use crate::ladder::repos::Normals;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        t.cwd = repo.to_string_lossy().into_owned();
+        assert!(crate::worktree::git_env(&t.cwd, &["init", "-q"], &[]).unwrap().status.success());
+        (0..3).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        let file = tmp.path().join("ladder-repos.json");
+        std::fs::write(&file, "{ damaged").unwrap(); // not read again: the runner keeps its own
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ damaged"); // nothing new, nothing written
+        (0..2).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(Normals::load(&file).0.values().map(|n| n.steps).collect::<Vec<_>>(), [5]);
     }
 
     #[test]
