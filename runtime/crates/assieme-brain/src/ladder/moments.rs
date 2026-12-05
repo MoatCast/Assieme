@@ -169,11 +169,12 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) ->
     found.extend(open.map(|(from, alarm)| (from, alarm, f64::INFINITY)));
     let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
     let last = last.map_or(0.0, adapters::seconds);
-    found.into_iter().map(|(from, alarm, to)| settle(&stream.events, steps, from, alarm, to, last)).collect()
+    found.into_iter().flat_map(|(from, alarm, to)| settle(&stream.events, steps, from, alarm, to, last)).collect()
 }
 
 /// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
-/// Polling (`alarm.2`) is stuck only when interrupted: waiting shows no progress (owner, 5 December 2026).
+/// Polling (`alarm.2`) is stuck only when interrupted: waiting shows no progress. Without an interruption a stuck label
+/// ends 10 minutes after the alarm, where no progress was seen; the rest stays unscored (owner, 5 December 2026).
 fn settle(
     events: &[events::Event],
     steps: &[Step],
@@ -181,7 +182,7 @@ fn settle(
     (fired, flagged, polling): (usize, f64, bool),
     to: f64,
     last: f64,
-) -> (f64, f64, Settled) {
+) -> Vec<(f64, f64, Settled)> {
     let at = |e: &events::Event| adapters::seconds(e.at);
     let mut edited: BTreeSet<&str> =
         events[..=fired].iter().filter(|e| at(e) >= from).flat_map(|e| e.edits.iter().map(String::as_str)).collect();
@@ -200,12 +201,13 @@ fn settle(
         .filter(|s| s.what == What::Aborted)
         .filter_map(|s| s.at.map(adapters::seconds))
         .find(|a| (from..=to).contains(a));
+    let seen = flagged + SETTLE_WITHIN_S;
     match (progress, interrupted) {
-        (Some(p), a) if a.is_none_or(|a| a > p) => (from, to, Settled::FalseAlarm),
+        (Some(p), a) if a.is_none_or(|a| a > p) => vec![(from, to, Settled::FalseAlarm)],
         // the interrupted window shows the interruption, not the loop
-        (_, Some(a)) => (from, a, Settled::Stuck),
-        _ if !polling && to.min(last) - flagged >= SETTLE_WITHIN_S => (from, to, Settled::Stuck),
-        _ => (from, to, Settled::Unscored),
+        (_, Some(a)) => vec![(from, a, Settled::Stuck)],
+        _ if !polling && to.min(last) >= seen => vec![(from, seen, Settled::Stuck), (seen, to, Settled::Unscored)],
+        _ => vec![(from, to, Settled::Unscored)],
     }
 }
 
@@ -1358,6 +1360,18 @@ mod tests {
     }
 
     #[test]
+    fn a_stuck_label_stops_10_minutes_after_the_alarm_and_the_rest_stays_unscored() {
+        // the alarm fires at 91: no progress is seen up to 691, so later work is not known to be stuck (owner, 5 December
+        // 2026)
+        let more = [bash(650, "a"), result(651, "a", false, "ok"), bash(800, "b"), result(801, "b", false, "ok")];
+        let found = real_loop([more.to_vec(), vec![user(1000, json!("try another way"))]].concat());
+        let stuck = vec!["stuck or looping"];
+        assert_eq!(stretch(&found, 1000)[0], (50, Some("stuck or looping"), stuck.clone()));
+        assert!(stretch(&found, 1000).contains(&(650, Some("stuck or looping"), stuck)), "{:?}", states(&found));
+        assert!(stretch(&found, 1000).contains(&(800, None, BOTH.to_vec())), "{:?}", states(&found));
+    }
+
+    #[test]
     fn a_loop_whose_turn_ends_within_10_minutes_stays_unscored_however_late_the_next_prompt() {
         // the quiet after the turn's end is the person's time, not the agent's
         let found = real_loop(vec![done(200, "could not fix it"), user(900, json!("try another way"))]);
@@ -1416,7 +1430,8 @@ mod tests {
         write(&log, &rows);
         let report = export(&logs, None, &[], &out).unwrap();
         assert_eq!(report["moments"].get("candidates|claude"), None);
-        assert_eq!(report["moments"]["stuck or looping|claude"]["real"], 4);
+        // up to 10 minutes after the alarm (91); the message at 700 comes after it
+        assert_eq!(report["moments"]["stuck or looping|claude"]["real"], 3);
     }
 
     #[test]
