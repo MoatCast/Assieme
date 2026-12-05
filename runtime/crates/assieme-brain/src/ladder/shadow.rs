@@ -2,6 +2,7 @@
 use super::counting::{Alarm, Counting, Thresholds};
 use super::events::{self, Event, Kind};
 use super::evidence::{self, Verdict};
+use super::repos::{Normals, repo_id, root, salt};
 use crate::model::parse_ts;
 use crate::prelude::*;
 use crate::{quiet, status, teammap};
@@ -137,6 +138,8 @@ struct Watched {
     /// The events since the last prompt, for the turn-end check.
     turn: Vec<Event>,
     seen: Timestamp,
+    /// The repository id, from the folder the agent was first seen in; none without one.
+    repo: Option<String>,
 }
 
 impl Watched {
@@ -166,6 +169,20 @@ impl Runner {
     pub fn tick(&self, agents: &[(PathBuf, String)], now: Timestamp, file: Option<&Path>) -> Vec<Decision> {
         let mut watched = self.agents.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = vec![];
+        // the repository normals and their salt sit beside the shadow log
+        let dir = file.and_then(Path::parent).map_or_else(quiet::state_dir, Path::to_path_buf);
+        let normals_file = dir.join("ladder-repos.json");
+        let mut normals = Normals::load(&normals_file);
+        let mut salted = None;
+        let mut changed = false;
+        let mut fold = |normals: &mut Normals, w: &mut Watched| {
+            let steps = w.counting.take_steps();
+            if let Some(r) = w.repo.as_ref().filter(|_| !steps.is_empty()) {
+                let normal = normals.0.entry(r.clone()).or_default();
+                steps.into_iter().for_each(|t| normal.fold(t));
+                changed = true;
+            }
+        };
         for (path, source) in agents {
             // shortcut: every tick reads each log's whole tail again; keep a file offset if the step shows up in profiles
             let stream = events::read(path, source, Some(status::TAIL_BYTES));
@@ -174,13 +191,20 @@ impl Runner {
             }
             let Some(last) = cursors(&stream.events).max() else { continue }; // unreadable or damaged: try again later
             let Some(w) = watched.get_mut(path) else {
-                let mut w = Watched { cursor: last, counting: Counting::new(self.th), turn: vec![], seen: now };
+                let salt = salted.get_or_insert_with(|| salt(&dir));
+                let repo = stream.cwd.as_deref().map(|c| repo_id(&root(c), salt));
+                let mut w = Watched { cursor: last, counting: Counting::new(self.th), turn: vec![], seen: now, repo };
+                w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
                 for e in stream.events {
                     w.push(e);
                 }
+                // shortcut: history seen again after a brain restart is folded again; keep a per-agent cursor in
+                // the normals file if that skews them
+                fold(&mut normals, &mut w);
                 watched.insert(path.clone(), w);
                 continue;
             };
+            w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
             // shortcut: a row written with a time before the cursor is not counted (18 of 7,008 recorded rows run
             // backwards); keep a file offset if that matters
             let new: Vec<bool> = cursors(&stream.events).map(|c| c > w.cursor).collect();
@@ -199,6 +223,10 @@ impl Runner {
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
                 }
             }
+            fold(&mut normals, w);
+        }
+        if changed {
+            normals.save(&normals_file);
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
         out.retain(|d| record(d, file));
@@ -257,12 +285,13 @@ mod tests {
     struct Log {
         path: PathBuf,
         rows: usize,
+        cwd: String,
     }
     impl Log {
         fn add(&mut self, mut row: Value) {
             self.rows += 1;
             row["timestamp"] = json!(at(self.rows as i64).to_string());
-            row["cwd"] = json!("/no/such/folder");
+            row["cwd"] = json!(self.cwd);
             let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&self.path).unwrap();
             writeln!(f, "{row}").unwrap();
         }
@@ -283,7 +312,7 @@ mod tests {
     fn setup(tmp: &tempfile::TempDir) -> (Log, Vec<(PathBuf, String)>, PathBuf) {
         let path = tmp.path().join("agent.jsonl");
         let agents = vec![(path.clone(), "claude-code".to_string())];
-        (Log { path, rows: 0 }, agents, tmp.path().join("shadow.jsonl"))
+        (Log { path, rows: 0, cwd: "/no/such/folder".into() }, agents, tmp.path().join("shadow.jsonl"))
     }
 
     #[test]
@@ -326,6 +355,26 @@ mod tests {
         assert_eq!(written[0].detector, "test_evidence");
         assert_eq!(written[0].evidence["verdict"], "not run");
         assert_eq!(written[0].since, at(1));
+    }
+
+    #[test]
+    fn the_runner_keeps_repository_normals_beside_its_log() {
+        use crate::ladder::repos::{Normals, repo_id, root, salt};
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, _) = setup(&tmp);
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        t.cwd = repo.to_string_lossy().into_owned();
+        let init = crate::worktree::git_env(&t.cwd, &["init", "-q"], &[]).unwrap();
+        assert!(init.status.success());
+        (0..3).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        let log = tmp.path().join("state/shadow.jsonl");
+        Runner::new(Thresholds::default()).tick(&agents, at(100), Some(&log));
+        let dir = tmp.path().join("state");
+        let normals = Normals::load(&dir.join("ladder-repos.json"));
+        let id = repo_id(&root(&t.cwd), &salt(&dir));
+        assert_eq!(normals.0.keys().collect::<Vec<_>>(), [&id]);
+        assert_eq!(normals.0[&id].steps, 3);
     }
 
     #[test]

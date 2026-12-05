@@ -3,13 +3,14 @@
 use super::counting::{CUMULATIVE_MAX, CUMULATIVE_MIN, CUSUM_H_MAX, CUSUM_H_MIN, Counting, DETECTORS, Thresholds};
 use super::events::{self, Event, Kind, Outcome, Stream};
 use super::evidence;
+use super::repos::{Normals, repo_id, root};
 use super::shadow::{self, Decision, SHADOW_MIN_DECISIONS};
 use crate::adapters::{self, secs};
 use crate::detect;
 use crate::model::parse_ts;
 use crate::prelude::*;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const FALSE_ALARM_WINDOW: f64 = 600.0; // seconds: progress within this, with no prompt, makes an alarm false
 pub const CUSUM_NEXT_EVENTS: usize = 10; // a failure-CUSUM alarm is false if the next 10 calls hold no failure
@@ -62,11 +63,18 @@ pub fn agent_hours(events: &[Event]) -> f64 {
     events.windows(2).map(|w| secs(w[1].at, w[0].at).clamp(0.0, detect::ACTIVE_GAP)).sum::<f64>() / 3600.0
 }
 
-/// Every decision step 2 would have made on these logs. Offline there is no working tree to hash.
+/// Every decision step 2 would have made on these logs. Offline there is no working tree to hash. Sessions go by
+/// their first event, and each is folded into its repository's normal once replayed, so only earlier ones judge it.
 pub fn replay(streams: &[(String, Stream)], th: &Thresholds) -> Vec<Decision> {
+    let mut sorted: Vec<_> = streams.iter().filter(|s| !s.1.events.is_empty()).collect();
+    sorted.sort_by_key(|s| s.1.events[0].at);
+    let (mut normals, mut ids) = (Normals::default(), HashMap::new());
     let mut out = vec![];
-    for (agent, stream) in streams {
+    for (agent, stream) in sorted {
         let mut counting = Counting::new(*th);
+        // offline ids use no salt; one git call per folder
+        let repo = stream.cwd.as_ref().map(|c| ids.entry(c).or_insert_with(|| repo_id(&root(c), &[])).clone());
+        counting.set_repo_mean(repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
         let mut turn = 0; // where the current turn starts
         for (i, e) in stream.events.iter().enumerate() {
             if matches!(e.kind, Kind::Prompt { .. }) {
@@ -78,6 +86,10 @@ pub fn replay(streams: &[(String, Stream)], th: &Thresholds) -> Vec<Decision> {
             {
                 out.push(Decision::from_verdict(agent, e.at, stream.events[turn].at, &verdict, e.at));
             }
+        }
+        if let Some(r) = repo {
+            let normal = normals.0.entry(r).or_default();
+            counting.take_steps().into_iter().for_each(|t| normal.fold(t));
         }
     }
     out
@@ -117,7 +129,10 @@ pub fn calibrate(streams: &[(String, Stream)]) -> Thresholds {
         .find(|&h| within(&Thresholds { cusum_failures: h, ..th }, "cusum_failures"))
         .unwrap_or(CUSUM_H_MAX);
     th.cusum_tokens =
-        heights.find(|&h| within(&Thresholds { cusum_tokens: h, ..th }, "cusum_tokens")).unwrap_or(CUSUM_H_MAX);
+        heights.clone().find(|&h| within(&Thresholds { cusum_tokens: h, ..th }, "cusum_tokens")).unwrap_or(CUSUM_H_MAX);
+    th.cusum_tokens_repo = heights
+        .find(|&h| within(&Thresholds { cusum_tokens_repo: h, ..th }, "cusum_tokens_repo"))
+        .unwrap_or(CUSUM_H_MAX);
     th.cumulative = (CUMULATIVE_MIN..=CUMULATIVE_MAX)
         .step_by(10_000)
         .find(|&c| within(&Thresholds { cumulative: c, ..th }, "cumulative_tokens"))
@@ -126,7 +141,8 @@ pub fn calibrate(streams: &[(String, Stream)]) -> Thresholds {
 }
 
 fn thresholds_json(th: &Thresholds) -> Value {
-    json!({"cusum_failures": th.cusum_failures, "cusum_tokens": th.cusum_tokens, "cumulative": th.cumulative})
+    json!({"cusum_failures": th.cusum_failures, "cusum_tokens": th.cusum_tokens,
+           "cusum_tokens_repo": th.cusum_tokens_repo, "cumulative": th.cumulative})
 }
 
 /// The owner's label for a decision, if one matches it.
@@ -245,6 +261,7 @@ pub fn report(decisions: &[Decision], streams: &[(String, Stream)], labels: &[Va
         "pass": {
             "step2_vs_today": compare(&scored, &STEP2, "today_loop"),
             "cusum_tokens_vs_cumulative": compare(&scored, &["cusum_tokens"], "cumulative_tokens"),
+            "cusum_tokens_repo_vs_cumulative": compare(&scored, &["cusum_tokens_repo"], "cumulative_tokens"),
         },
     })
 }
@@ -401,6 +418,25 @@ mod tests {
         assert!(found.iter().all(|d| d.agent == "a" && d.step == 2));
     }
 
+    /// One session in one folder: a usage and a call per step, from `start` seconds.
+    fn session(start: i64, tokens: i64, steps: i64) -> Stream {
+        let usage = |t| Event { tokens, ..Event::new(at(t), Kind::Usage) };
+        let events = (0..steps).flat_map(|i| [usage(start + 2 * i), call(start + 2 * i + 1, true)]).collect();
+        Stream { cwd: Some("/no/such/folder".into()), events }
+    }
+
+    #[test]
+    fn replay_uses_only_earlier_sessions_for_the_repository_normal() {
+        let third = ("c".to_string(), session(20_000, 600, 20));
+        // given out of order: replay goes by first event
+        let streams = [third.clone(), ("b".into(), session(10_000, 100, 60)), ("a".into(), session(0, 100, 60))];
+        let repo = |d: &&Decision| d.detector == "cusum_tokens_repo";
+        let found = replay(&streams, &Thresholds::default());
+        assert!(!found.is_empty() && found.iter().filter(repo).all(|d| d.agent == "c"), "{found:?}");
+        assert!(found.iter().any(|d| repo(&d)));
+        assert!(!replay(&[third], &Thresholds::default()).iter().any(|d| repo(&d)));
+    }
+
     /// Two alarms of step 2 and two of today's rule, an hour apart, with no events that would score them.
     fn compared() -> (Vec<Decision>, Vec<(String, Stream)>) {
         let decisions = vec![
@@ -421,6 +457,7 @@ mod tests {
         let r = report(&decisions, &streams, &[]);
         assert_eq!(r["pass"]["step2_vs_today"], "cannot tell");
         assert_eq!(r["pass"]["cusum_tokens_vs_cumulative"], "cannot tell");
+        assert_eq!(r["pass"]["cusum_tokens_repo_vs_cumulative"], "cannot tell");
         assert_eq!(r["detectors"]["repeat_same"]["unscored"], 1);
         assert_eq!(r["shadow_ready"]["repeat_same"], false);
         assert_eq!(r["test_evidence"]["not run"], 0);

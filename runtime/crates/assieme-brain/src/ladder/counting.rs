@@ -22,7 +22,7 @@ pub const CUSUM_H_MAX: f64 = 20.0;
 pub const CUMULATIVE_MIN: i64 = 20_000; // bounds for the cumulative-token baseline, output tokens since the prompt
 pub const CUMULATIVE_MAX: i64 = 400_000;
 pub const BLOCKED_REPEAT: usize = 2; // calls ending in the same blocker class within a turn
-pub const DETECTORS: [&str; 13] = [
+pub const DETECTORS: [&str; 14] = [
     "repeat_same",
     "repeat_error",
     "monologue",
@@ -30,6 +30,7 @@ pub const DETECTORS: [&str; 13] = [
     "novelty",
     "cusum_failures",
     "cusum_tokens",
+    "cusum_tokens_repo",
     "cumulative_tokens",
     "today_loop",
     "blocked_permission",
@@ -70,12 +71,13 @@ pub struct Alarm {
 pub struct Thresholds {
     pub cusum_failures: f64,
     pub cusum_tokens: f64,
+    pub cusum_tokens_repo: f64,
     pub cumulative: i64,
 }
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Thresholds { cusum_failures: 5.0, cusum_tokens: 5.0, cumulative: 100_000 }
+        Thresholds { cusum_failures: 5.0, cusum_tokens: 5.0, cusum_tokens_repo: 5.0, cumulative: 100_000 }
     }
 }
 
@@ -142,6 +144,11 @@ pub struct Counting {
     steps: usize,
     step_sum: i64,
     tokens: Cusum,
+    /// The repository's normal tokens per step, when it has one.
+    repo_mean: Option<f64>,
+    repo_tokens: Cusum,
+    /// Steps closed since `take_steps`.
+    closed: Vec<i64>,
     cumulative: i64,
     cumulative_since: Option<Timestamp>,
     cumulative_edge: Edge,
@@ -161,6 +168,15 @@ pub struct Counting {
 impl Counting {
     pub fn new(th: Thresholds) -> Counting {
         Counting { th, ..Counting::default() }
+    }
+
+    pub fn set_repo_mean(&mut self, mean: Option<f64>) {
+        self.repo_mean = mean;
+    }
+
+    /// The tokens of each step closed since the last call.
+    pub fn take_steps(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.closed)
     }
 
     pub fn push(&mut self, e: &Event) -> Vec<Alarm> {
@@ -239,8 +255,14 @@ impl Counting {
             let x = self.step as f64 / mean - 1.0;
             out.extend(self.tokens.push("cusum_tokens", x - CUSUM_TOKENS_K, at, self.th.cusum_tokens));
         }
+        // no warm-up: a known repository judges a new session from its first step
+        if let Some(mean) = self.repo_mean.filter(|m| *m > 0.0) {
+            let x = self.step as f64 / mean - 1.0;
+            out.extend(self.repo_tokens.push("cusum_tokens_repo", x - CUSUM_TOKENS_K, at, self.th.cusum_tokens_repo));
+        }
         self.steps += 1;
         self.step_sum += self.step;
+        self.closed.push(self.step);
         self.step = 0;
 
         if let Some(b) = e.blocker {
@@ -414,6 +436,51 @@ mod tests {
         assert_eq!(steps(&late), vec![(2 * TOKENS_WARMUP + 1, at(TOKENS_WARMUP as i64))]);
     }
 
+    /// Usage then a call, one step each.
+    fn steps_of(tokens: &[i64]) -> Vec<Event> {
+        tokens
+            .iter()
+            .enumerate()
+            .flat_map(|(t, &n)| [usage(t as i64, n), call(t as i64, "Bash", t as u64, true, 0)])
+            .collect()
+    }
+    fn fired_with(c: &mut Counting, events: &[Event], detector: &str) -> Vec<usize> {
+        let fires = |(i, e): (usize, &Event)| c.push(e).into_iter().any(|a| a.detector == detector).then_some(i);
+        events.iter().enumerate().filter_map(fires).collect()
+    }
+
+    #[test]
+    fn the_repository_cusum_runs_from_the_first_step_when_the_normal_is_known() {
+        let events = steps_of(&[600; 4]);
+        let mut c = Counting::new(Thresholds::default());
+        c.set_repo_mean(Some(100.0));
+        // 4.5 a step: the second passes 5.0
+        assert_eq!(fired_with(&mut c, &events, "cusum_tokens_repo"), vec![3]);
+        assert!(fired(&events, "cusum_tokens").is_empty());
+    }
+
+    #[test]
+    fn no_repository_normal_no_repository_alarm() {
+        let mut tokens = vec![100; TOKENS_WARMUP];
+        tokens.extend([10_000; 5]);
+        let events = steps_of(&tokens);
+        assert!(fired(&events, "cusum_tokens_repo").is_empty());
+        assert!(!fired(&events, "cusum_tokens").is_empty());
+    }
+
+    #[test]
+    fn take_steps_returns_each_closed_step_once() {
+        let mut c = Counting::new(Thresholds::default());
+        for e in steps_of(&[5, 7]) {
+            c.push(&e);
+        }
+        c.push(&usage(9, 11)); // still open
+        assert_eq!(c.take_steps(), vec![5, 7]);
+        assert!(c.take_steps().is_empty());
+        c.push(&call(10, "Bash", 1, true, 0));
+        assert_eq!(c.take_steps(), vec![11]);
+    }
+
     #[test]
     fn cumulative_fires_and_resets_on_prompt() {
         let events = [prompt(0), usage(1, 60_000), usage(2, 60_000), usage(3, 1), prompt(4), usage(5, 120_000)];
@@ -458,7 +525,12 @@ mod tests {
 
     #[test]
     fn every_alarm_names_a_known_detector() {
-        let mut c = Counting::new(Thresholds { cusum_failures: 2.0, cusum_tokens: 2.0, cumulative: 10 });
+        let mut c = Counting::new(Thresholds {
+            cusum_failures: 2.0,
+            cusum_tokens: 2.0,
+            cusum_tokens_repo: 2.0,
+            cumulative: 10,
+        });
         let mut names = BTreeSet::new();
         let mut events: Vec<Event> = (0..30).map(|t| failed(t, t as u64 % 2, "a")).collect();
         events.extend((30..40).map(|t| failed(t, 9, "b")));
