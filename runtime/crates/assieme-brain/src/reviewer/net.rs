@@ -4,19 +4,36 @@
 
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::time::Duration;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 pub const CALL_TIMEOUT_S: u64 = 180;
 pub const REASONING_BUDGET: u32 = 4096;
+/// The answer is one small JSON object.
+const ANSWER_TOKENS: u32 = 256;
+/// Bounds `resolve_checked` when no call deadline is given.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+const BODY_LIMIT: u64 = 1 << 20;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Endpoint {
     pub base: String,
     pub pin: Option<IpAddr>,
     pub key: Option<String>,
+}
+
+/// Written by hand so the key never reaches a log.
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("base", &self.base)
+            .field("pin", &self.pin)
+            .field("key", &self.key.as_ref().map(|_| "…"))
+            .finish()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -47,7 +64,8 @@ fn private(ip: IpAddr) -> bool {
                 || (a == 192 && b == 168)
                 || (a == 100 && (64..128).contains(&b))
         }
-        IpAddr::V6(_) => false,
+        // fc00::/7, unique local addresses.
+        IpAddr::V6(v6) => v6.segments()[0] & 0xfe00 == 0xfc00,
     }
 }
 
@@ -70,29 +88,56 @@ pub fn allowed(base: &str, has_key: bool) -> Result<(), NetError> {
     }
 }
 
-/// Resolve the host; a numeric pin must equal it; every address must be private (or loopback). Returns the IP to use.
-/// HTTPS without a pin may reach any address: the certificate check covers it.
-pub fn resolve_checked(e: &Endpoint) -> Result<IpAddr, NetError> {
-    allowed(&e.base, e.key.is_some())?;
-    let (scheme, host, port) = parts(&e.base)?;
-    let ips: Vec<IpAddr> = match host.parse::<IpAddr>() {
-        Ok(ip) => {
-            if e.pin.is_some_and(|pin| pin != ip) {
-                return Err(NetError::PinMismatch);
-            }
-            vec![ip]
-        }
-        Err(_) => (host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|_| NetError::Bad("the server's name could not be resolved".into()))?
-            .map(|a| a.ip())
-            .collect(),
-    };
-    let first = *ips.first().ok_or(NetError::Bad("the server's name could not be resolved".into()))?;
-    if (scheme == "http" || e.pin.is_some()) && !ips.into_iter().all(private_or_loopback) {
+/// The address to connect to among a host's addresses. Link-local IPv6 is dropped (a socket address loses its
+/// scope); with `need_private` every other address must be private or loopback; a pin must be among them and is the
+/// one used; otherwise IPv4 comes first.
+fn pick(ips: Vec<IpAddr>, need_private: bool, pin: Option<IpAddr>) -> Result<IpAddr, NetError> {
+    let ips: Vec<IpAddr> = ips
+        .into_iter()
+        .map(|ip| ip.to_canonical())
+        .filter(|ip| !matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local()))
+        .collect();
+    let first = *ips.iter().find(|ip| ip.is_ipv4()).or(ips.first()).ok_or(NetError::Bad(UNRESOLVED.into()))?;
+    if need_private && !ips.iter().all(|ip| private_or_loopback(*ip)) {
         return Err(NetError::NotAllowed("the server's name resolves to an address that is not private"));
     }
-    Ok(first)
+    match pin {
+        Some(pin) if ips.contains(&pin.to_canonical()) => Ok(pin.to_canonical()),
+        Some(_) => Err(NetError::PinMismatch),
+        None => Ok(first),
+    }
+}
+
+const UNRESOLVED: &str = "the server's name could not be resolved";
+
+/// A name lookup on its own thread, so a slow resolver cannot outlast the call's deadline.
+fn lookup(host: &str, port: u16, timeout: Duration) -> Result<Vec<IpAddr>, NetError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let host = host.to_string();
+    std::thread::spawn(move || {
+        let _ = tx.send((host.as_str(), port).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect::<Vec<_>>()));
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(ips)) => Ok(ips),
+        Err(RecvTimeoutError::Timeout) => Err(NetError::Timeout),
+        _ => Err(NetError::Bad(UNRESOLVED.into())),
+    }
+}
+
+/// Resolve the host; a pin must be among its addresses and is the one used; every address must be private (or
+/// loopback). Returns the IP to use. HTTPS without a pin may reach any address: the certificate check covers it.
+pub fn resolve_checked(e: &Endpoint) -> Result<IpAddr, NetError> {
+    resolve_within(e, LOOKUP_TIMEOUT)
+}
+
+fn resolve_within(e: &Endpoint, timeout: Duration) -> Result<IpAddr, NetError> {
+    allowed(&e.base, e.key.is_some())?;
+    let (scheme, host, port) = parts(&e.base)?;
+    let ips = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) => lookup(&host, port, timeout)?,
+    };
+    pick(ips, scheme == "http" || e.pin.is_some(), e.pin)
 }
 
 /// Hands ureq the one address that was checked, whatever the URL's host says.
@@ -108,14 +153,18 @@ impl Resolver for Fixed {
     }
 }
 
-/// One request: resolved and checked again, no redirects, no proxy, one deadline for the whole call.
-fn call(e: &Endpoint, path: &str, body: Option<&Value>, timeout: Duration) -> Result<Value, NetError> {
-    let ip = resolve_checked(e)?;
+fn time_left(deadline: Instant) -> Result<Duration, NetError> {
+    Some(deadline.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero()).ok_or(NetError::Timeout)
+}
+
+/// One request: resolved and checked again, no redirects, no proxy, done by `deadline`.
+fn call(e: &Endpoint, path: &str, body: Option<&Value>, deadline: Instant) -> Result<Value, NetError> {
+    let ip = resolve_within(e, time_left(deadline)?)?;
     let config = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .proxy(None)
-        .timeout_global(Some(timeout))
+        .timeout_global(Some(time_left(deadline)?))
         .build();
     let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Fixed(ip));
     // A base copied as ".../v1" still works.
@@ -142,7 +191,7 @@ fn call(e: &Endpoint, path: &str, body: Option<&Value>, timeout: Duration) -> Re
     if !(200..300).contains(&status) {
         return Err(NetError::Http(status));
     }
-    let text = res.body_mut().read_to_string().map_err(net_error)?;
+    let text = res.body_mut().with_config().limit(BODY_LIMIT).read_to_string().map_err(net_error)?;
     serde_json::from_str(&text).map_err(|_| NetError::Bad("the server's reply is not JSON".into()))
 }
 
@@ -157,7 +206,7 @@ fn net_error(e: ureq::Error) -> NetError {
 }
 
 pub fn models(e: &Endpoint, timeout_ms: u64) -> Result<Vec<String>, NetError> {
-    let list = call(e, "/v1/models", None, Duration::from_millis(timeout_ms))?;
+    let list = call(e, "/v1/models", None, Instant::now() + Duration::from_millis(timeout_ms))?;
     let data = list["data"].as_array().ok_or(NetError::Bad("the model list has no data".into()))?;
     Ok(data.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
 }
@@ -180,14 +229,18 @@ fn ask_within(
     schema: &Value,
     timeout: Duration,
 ) -> Result<Value, NetError> {
+    // One deadline for both calls.
+    let deadline = Instant::now() + timeout;
     let mut messages = vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": user})];
     let draft = call(
         e,
         "/v1/chat/completions",
         Some(&json!({"model": model, "messages": messages, "temperature": 0, "max_tokens": REASONING_BUDGET})),
-        timeout,
+        deadline,
     )?;
-    messages.push(json!({"role": "assistant", "content": content(&draft)?}));
+    // A thinking model may leave `content` null or empty (reasoning elsewhere, or the budget ran out): an empty draft.
+    let draft = draft["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    messages.push(json!({"role": "assistant", "content": draft}));
     // A trailing assistant turn reads as a prefix to continue on some servers; ask for the answer in its own turn.
     messages.push(json!({"role": "user", "content": "Now give only your final answer, as JSON matching the schema."}));
     let answer = call(
@@ -197,9 +250,10 @@ fn ask_within(
             "model": model,
             "messages": messages,
             "temperature": 0,
+            "max_tokens": ANSWER_TOKENS,
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": true, "schema": schema}},
         })),
-        timeout,
+        deadline,
     )?;
     serde_json::from_str(content(&answer)?).map_err(|_| NetError::Bad("the answer is not JSON".into()))
 }
@@ -322,6 +376,7 @@ mod tests {
         }
         assert!(bodies[0].get("response_format").is_none());
         assert_eq!(bodies[0]["max_tokens"], json!(REASONING_BUDGET));
+        assert_eq!(bodies[1]["max_tokens"], json!(ANSWER_TOKENS));
         assert_eq!(bodies[1]["response_format"]["type"], "json_schema");
         assert_eq!(bodies[1]["response_format"]["json_schema"]["schema"], schema);
         assert!(
@@ -349,6 +404,60 @@ mod tests {
         assert_eq!(models(&local(port), 300), Err(NetError::Timeout));
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_key_never_shows_in_debug_output() {
+        let e = Endpoint { base: "http://10.0.0.2".into(), pin: None, key: Some("sk-secret-123".into()) };
+        assert!(!format!("{e:?}").contains("sk-secret-123"));
+    }
+
+    #[test]
+    fn a_draft_with_no_content_still_gets_an_answer() {
+        for content in [json!(null), json!("")] {
+            let draft = ok(
+                &json!({"choices": [{"message": {"role": "assistant", "content": content, "reasoning_content": "hmm"}, "finish_reason": "length"}]}),
+            );
+            let (port, bodies) = serve(vec![draft, chat(r#"{"verdict":"fine"}"#)]);
+            let answer = ask_within(&local(port), "m", "sys", "usr", &json!({}), std::time::Duration::from_secs(5));
+            assert_eq!(answer, Ok(json!({"verdict": "fine"})), "{content}");
+            assert_eq!(bodies.lock().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_named_host_with_a_pin_connects_to_the_pin() {
+        let (port, bodies) = serve(vec![ok(&json!({"data": [{"id": "a"}]}))]);
+        let pinned = |pin: &str| Endpoint {
+            base: format!("http://localhost:{port}"),
+            pin: Some(pin.parse().unwrap()),
+            key: Some("k".into()),
+        };
+        // 127.0.0.2 is loopback but not an address of `localhost`.
+        assert_eq!(models(&pinned("127.0.0.2"), 5_000), Err(NetError::PinMismatch));
+        // The server listens on 127.0.0.1 only; `localhost` may resolve to ::1 first, so this goes through Fixed.
+        assert_eq!(models(&pinned("127.0.0.1"), 5_000), Ok(vec!["a".to_string()]));
+        assert_eq!(bodies.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn link_local_addresses_are_dropped_and_the_rest_checked() {
+        let ips = |v: &[&str]| v.iter().map(|s| s.parse::<IpAddr>().unwrap()).collect::<Vec<_>>();
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // What macOS gives for a `.local` name: a link-local IPv6 beside the IPv4 address.
+        let local = ips(&["fe80::1", "192.168.1.5", "fd12::5"]);
+        assert_eq!(pick(local.clone(), true, None), Ok(ip("192.168.1.5")));
+        assert_eq!(pick(local.clone(), true, Some(ip("fd12::5"))), Ok(ip("fd12::5")));
+        assert_eq!(pick(local, true, Some(ip("192.168.1.6"))), Err(NetError::PinMismatch));
+        assert!(matches!(pick(ips(&["192.168.1.5", "8.8.8.8"]), true, None), Err(NetError::NotAllowed(_))));
+        assert_eq!(pick(ips(&["8.8.8.8"]), false, None), Ok(ip("8.8.8.8")));
+        assert!(matches!(pick(ips(&["fe80::1"]), true, None), Err(NetError::Bad(_))));
+    }
+
+    #[test]
+    fn a_reply_over_a_megabyte_is_refused() {
+        let (port, _) = serve(vec![ok(&json!({"data": "x".repeat(2 << 20)}))]);
+        assert!(matches!(models(&local(port), 5_000), Err(NetError::Bad(_))));
     }
 
     #[test]
