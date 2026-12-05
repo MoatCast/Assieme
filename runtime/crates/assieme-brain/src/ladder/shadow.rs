@@ -200,9 +200,9 @@ impl Runner {
         let mut loaded = self.normals.lock().unwrap_or_else(|e| e.into_inner());
         let normals = loaded.get_or_insert_with(|| Normals::load(&normals_file));
         let mut salted = None;
-        let mut closed = vec![]; // (closed at, repository, tokens), from every agent this tick
-        let mut take = |w: &mut Watched| match &w.repo {
-            Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t))),
+        let mut closed = vec![]; // (closed at, repository, tokens, first sight), from every agent this tick
+        let mut take = |w: &mut Watched, first: bool| match &w.repo {
+            Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t, first))),
             None => w.closed.clear(),
         };
         for (path, source) in agents {
@@ -227,7 +227,7 @@ impl Runner {
                 for e in stream.events {
                     w.push(e);
                 }
-                take(&mut w);
+                take(&mut w, true);
                 watched.insert(path.clone(), w);
                 continue;
             };
@@ -250,17 +250,19 @@ impl Runner {
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
                 }
             }
-            take(w);
+            take(w, false);
         }
-        // in time order over all agents, each step closed after the repository's newest folded one as the tick began
+        // In time order over all agents. A watched agent's steps are new by its cursor; history read at first sight
+        // counts only after the repository's newest folded step as the tick began, as it may have been folded before.
         closed.sort_by_key(|s| s.0);
         let mut cut: BTreeMap<String, Option<Timestamp>> = BTreeMap::new();
         let mut changed = false;
-        for (at, repo, tokens) in closed {
+        for (at, repo, tokens, first) in closed {
             let normal = normals.0.entry(repo.clone()).or_default();
-            if cut.entry(repo).or_insert(normal.last).is_none_or(|c| at > c) {
+            let cut = *cut.entry(repo).or_insert(normal.last); // before this tick's first fold of the repository
+            if !first || cut.is_none_or(|c| at > c) {
                 normal.fold(tokens);
-                normal.last = Some(at);
+                normal.last = normal.last.max(Some(at));
                 changed = true;
             }
         }
@@ -438,6 +440,31 @@ mod tests {
         // a restarted brain sees the same history again and does not fold it twice
         Runner::new(Thresholds::default()).tick(&agents, at(100), Some(&log));
         assert_eq!(Normals::load(&file).0[&id].steps, 3);
+    }
+
+    #[test]
+    fn a_watched_agents_older_step_seen_late_is_folded() {
+        use crate::ladder::repos::Normals;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut agents, log) = setup(&tmp);
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        a.cwd = repo.to_string_lossy().into_owned();
+        assert!(crate::worktree::git_env(&a.cwd, &["init", "-q"], &[]).unwrap().status.success());
+        let mut b = Log { path: tmp.path().join("b.jsonl"), rows: 0, cwd: a.cwd.clone() };
+        agents.push((b.path.clone(), "claude-code".into()));
+        (0..3).for_each(|_| a.call("Bash", json!({"command": "ls"}))); // steps closed up to 6 s
+        b.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        let file = tmp.path().join("ladder-repos.json");
+        assert_eq!(Normals::load(&file).0.values().map(|n| n.steps).collect::<Vec<_>>(), [3]);
+        // b's rows, written at 2-5 s, show up a tick later: older than a's newest step, still new
+        (0..2).for_each(|_| b.call("Bash", json!({"command": "ls"})));
+        r.tick(&agents, at(100), Some(&log));
+        let n = Normals::load(&file).0.into_values().next().unwrap();
+        assert!(n.steps > 3, "{n:?}");
+        assert_eq!(n.last, Some(at(6))); // an older step does not move it back
     }
 
     #[test]
