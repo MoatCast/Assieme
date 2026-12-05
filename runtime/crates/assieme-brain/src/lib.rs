@@ -48,6 +48,7 @@ pub mod remote;
 pub mod report;
 pub mod reports;
 pub mod review;
+pub mod reviewer;
 pub mod rules;
 pub mod runtime;
 pub mod schedule;
