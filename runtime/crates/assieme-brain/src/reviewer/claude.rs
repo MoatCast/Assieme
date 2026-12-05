@@ -10,7 +10,7 @@ pub const CLAUDE_MODEL: &str = "haiku";
 pub const CLAUDE_EFFORT: &str = "low";
 
 /// `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence --setting-sources ""
-/// --model haiku --effort low --json-schema <schema> --append-system-prompt <system>`, the bundle on stdin, run from a
+/// --safe-mode --model haiku --effort low --json-schema <schema> --append-system-prompt <system>`, the bundle on stdin, run from a
 /// fresh empty temporary folder that is removed after; no Codex fallback.
 pub fn ask(system: &str, user: &str, schema: &Value) -> Result<Value, AskError> {
     ask_with(crate::setup::agent_path("claude"), system, user, schema)
@@ -23,12 +23,22 @@ fn ask_with(program: Option<PathBuf>, system: &str, user: &str, schema: &Value) 
     };
     let dir = tempfile::tempdir().map_err(|e| err(e.to_string()))?;
     let mut cmd = Command::new(program);
-    cmd.args(["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"])
-        .args(["--setting-sources", "", "--model", CLAUDE_MODEL, "--effort", CLAUDE_EFFORT])
-        .args(["--json-schema", &schema.to_string(), "--append-system-prompt", system])
-        .current_dir(dir.path())
-        .env_clear()
-        .envs(crate::runtime::clean_env(&std::env::vars().collect()));
+    cmd.args([
+        "-p",
+        "--output-format",
+        "json",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--safe-mode",
+    ])
+    .args(["--setting-sources", "", "--model", CLAUDE_MODEL, "--effort", CLAUDE_EFFORT])
+    .args(["--json-schema", &schema.to_string(), "--append-system-prompt", system])
+    .current_dir(dir.path())
+    // the person's own environment stays (their auth is their plan), minus agent-session markers
+    .env_clear()
+    .envs(crate::runtime::clean_env(&std::env::vars().collect()));
     let timeout = Duration::from_secs(super::net::CALL_TIMEOUT_S);
     let out = crate::setup::run(cmd, Some(user.as_bytes().to_vec()), timeout)
         .map_err(|e| err(e.to_string()))?
@@ -73,6 +83,7 @@ mod tests {
             "[--strict-mcp-config]",
             "[--no-session-persistence]",
             "[--setting-sources]",
+            "[--safe-mode]",
             "[haiku]",
             "[low]",
             "[SYS]",
@@ -88,11 +99,16 @@ mod tests {
     #[test]
     fn no_codex_fallback() {
         let d = tempfile::tempdir().unwrap();
+        let claude = d.path().join("claude");
         let codex = d.path().join("codex");
-        std::fs::write(&codex, "#!/bin/sh\ntouch ran\n").unwrap();
-        let e = ask_with(None, "s", "u", &json!({})).unwrap_err();
-        assert!(e.missing);
+        std::fs::write(&claude, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::write(&codex, format!("#!/bin/sh\ntouch '{}/ran'\n", d.path().display())).unwrap();
+        for p in [&claude, &codex] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(ask_with(Some(claude), "s", "u", &json!({})).is_err());
         assert!(!d.path().join("ran").exists());
+        assert!(ask_with(None, "s", "u", &json!({})).unwrap_err().missing);
     }
 
     #[test]
