@@ -1,5 +1,7 @@
 //! The app's settings: a small JSON file in the state folder. A damaged file gives the defaults, which are Automatic:
 //! only the exact words 'ask' and 'off' keep a fix on asking or off.
+use crate::reviewer::net;
+use crate::reviewer::sources::Source;
 use crate::server::BrainError;
 use crate::util;
 use serde_json::{Map, Value, json};
@@ -18,6 +20,31 @@ const BOUNDS: [(&str, f64, f64, &str); 2] = [
     ("memory_full", 0.5, 0.95, "Enter a share from 50% to 95%."),
 ];
 
+/// Reviews a day on the person's Claude plan, at most.
+const PLAN_CAP: u64 = 50;
+
+/// A review source, written the one way it is kept; a model server must be one the reviewer may reach without a key.
+fn review_source(v: &Value) -> Option<Value> {
+    let source: Source = serde_json::from_value(v.clone()).ok()?;
+    if let Source::Server { base, .. } = &source
+        && net::allowed(base, false).is_err()
+    {
+        return None;
+    }
+    serde_json::to_value(source).ok()
+}
+
+fn plan_cap_ok(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n <= PLAN_CAP)
+}
+
+/// {source, plan_cap}, each optional.
+fn reviewer_ok(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| o.keys().all(|k| k == "source" || k == "plan_cap"))
+        && v.get("source").is_none_or(|s| review_source(s).is_some())
+        && v.get("plan_cap").is_none_or(plan_cap_ok)
+}
+
 pub fn defaults() -> Value {
     json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
            "fixes_notice": false, "fixes_version": 2, "run_found": {},
@@ -28,6 +55,7 @@ pub fn defaults() -> Value {
            "show_found_teams": false,
            "groups": {},
            "first_run_done": false,
+           "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
            "thresholds": {"quiet_minutes": 15, "memory_full": 0.75}})
 }
 
@@ -85,6 +113,13 @@ fn clean(raw: &Map<String, Value>) -> Value {
     if let Some(d) = raw.get("defaults").filter(|d| team_defaults_ok(d)) {
         s["defaults"] = d.clone();
     }
+    let reviewer = dict(raw, "reviewer");
+    if let Some(source) = reviewer.get("source").and_then(review_source) {
+        s["reviewer"]["source"] = source;
+    }
+    if let Some(cap) = reviewer.get("plan_cap").filter(|v| plan_cap_ok(v)) {
+        s["reviewer"]["plan_cap"] = cap.clone();
+    }
     for (name, ..) in BOUNDS {
         if let Some(v) = thresholds.get(name).filter(|v| in_bounds(name, v)) {
             s["thresholds"][name] = v.clone();
@@ -129,6 +164,12 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),
         "groups" => sub.is_empty() && value.is_object(),
+        "reviewer" => match sub {
+            "" => reviewer_ok(value),
+            "source" => review_source(value).is_some(),
+            "plan_cap" => plan_cap_ok(value),
+            _ => false,
+        },
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),
         _ => false,
     };

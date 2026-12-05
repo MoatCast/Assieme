@@ -25,7 +25,8 @@ const GIT_PATHS: [&str; 5] = [
     "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
 ];
 const GIT_PUSH: [&[&str]; 3] = [&["git", "push"], &["git", "tag"], &["git", "merge"]];
-const SECRET_PATHS: [&str; 7] = [
+// The state folder is ~/.local/state/assieme on macOS and Linux alike (`quiet::state_dir`), unless XDG_STATE_HOME moves it.
+pub(crate) const SECRET_PATHS: [&str; 8] = [
     "~/.ssh/**",
     "~/.aws/**",
     "~/.config/gcloud/**",
@@ -33,6 +34,7 @@ const SECRET_PATHS: [&str; 7] = [
     "~/.gnupg/**",
     "~/.netrc",
     "~/Library/Keychains/**",
+    "~/.local/state/assieme/reviewer-pair.json",
 ];
 // Allowing one of these would allow everything run through it.
 const LAUNCHERS: [&str; 12] =

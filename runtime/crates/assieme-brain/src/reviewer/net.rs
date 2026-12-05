@@ -263,7 +263,7 @@ fn ask_within(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -295,7 +295,7 @@ mod tests {
     }
 
     /// A server answering each connection with the next canned reply; returns its port and the request bodies.
-    fn serve(replies: Vec<String>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    pub(crate) fn serve(replies: Vec<String>) -> (u16, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let bodies = Arc::new(Mutex::new(vec![]));
@@ -310,7 +310,7 @@ mod tests {
         (port, bodies)
     }
 
-    fn ok(body: &Value) -> String {
+    pub(crate) fn ok(body: &Value) -> String {
         let b = body.to_string();
         format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",

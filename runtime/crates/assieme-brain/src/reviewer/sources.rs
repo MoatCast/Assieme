@@ -1,0 +1,232 @@
+//! Where the reviewer's answers come from: a model server already running on this Mac, a computer on the network
+//! the person paired, or the person's Claude plan. The person's choice lives in the settings; the pairing (address,
+//! pinned IP and key) in a 0600 file in the state folder, listed in `SECRET_PATHS`. No RPC ever returns the key.
+
+use super::net::{self, Endpoint, NetError};
+use crate::server::{BrainError, Handler, Handlers};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub const LOCAL_PORTS: [u16; 4] = [1234, 11434, 8080, 1337];
+pub const PROBE_MS: u64 = 300;
+const PAIR_FILE: &str = "reviewer-pair.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    Claude,
+    Server { base: String, model: String },
+    Paired { model: String },
+    None,
+}
+
+/// The reviewer's RPC methods; later steps add what the reviews themselves need.
+#[derive(Debug, Default)]
+pub struct Reviewer;
+
+/// A computer on the network: longer than a port on this Mac, short enough for a settings screen.
+const NETWORK_MS: u64 = 2000;
+
+/// What answers now, in the default order: a server already running, then a paired computer, then the plan.
+pub fn discover() -> Vec<Source> {
+    let claude = crate::ask::installed().iter().any(|a| a == "claude");
+    discover_on(&LOCAL_PORTS, paired(), claude)
+}
+
+fn discover_on(ports: &[u16], paired: Option<Endpoint>, claude: bool) -> Vec<Source> {
+    let mut found = vec![];
+    for port in ports {
+        let base = format!("http://127.0.0.1:{port}");
+        let e = Endpoint { base: base.clone(), pin: None, key: None };
+        let served = net::models(&e, PROBE_MS).unwrap_or_default();
+        found.extend(served.into_iter().map(|model| Source::Server { base: base.clone(), model }));
+    }
+    if let Some(e) = paired {
+        found.extend(net::models(&e, NETWORK_MS).unwrap_or_default().into_iter().map(|model| Source::Paired { model }));
+    }
+    if claude {
+        found.push(Source::Claude);
+    }
+    found
+}
+
+fn pair_path() -> PathBuf {
+    crate::quiet::state_dir().join(PAIR_FILE)
+}
+
+/// Check the address rules, resolve and pin, check `/v1/models` with the key, then save `reviewer-pair.json` (0600).
+pub fn pair(address: &str, key: &str) -> Result<Vec<String>, NetError> {
+    pair_at(&pair_path(), address, key)
+}
+
+fn pair_at(file: &Path, address: &str, key: &str) -> Result<Vec<String>, NetError> {
+    let address = address.trim().trim_end_matches('/');
+    let base = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
+    let key = Some(key.trim().to_string()).filter(|k| !k.is_empty());
+    let mut e = Endpoint { base, pin: None, key };
+    // `resolve_checked` applies the address rules first.
+    e.pin = Some(net::resolve_checked(&e)?);
+    let served = net::models(&e, NETWORK_MS)?;
+    save(file, &e).map_err(|err| NetError::Bad(format!("the pairing could not be saved: {err}")))?;
+    Ok(served)
+}
+
+fn save(file: &Path, e: &Endpoint) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
+    let tmp = file.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp); // `mode` applies only to a new file
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    f.write_all(json!({"base": e.base, "pin": e.pin, "key": e.key}).to_string().as_bytes())?;
+    std::fs::rename(tmp, file)
+}
+
+pub fn paired() -> Option<Endpoint> {
+    paired_at(&pair_path())
+}
+
+fn paired_at(file: &Path) -> Option<Endpoint> {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let base = v["base"].as_str()?.to_string();
+    let pin = Some(v["pin"].as_str()?.parse().ok()?);
+    Some(Endpoint { base, pin, key: v["key"].as_str().map(str::to_string) })
+}
+
+pub fn chosen(settings: &Value) -> Source {
+    serde_json::from_value(settings["reviewer"]["source"].clone()).unwrap_or(Source::None)
+}
+
+/// A pairing failure in words the person reads.
+fn words(e: NetError) -> String {
+    let sentence = |s: &str| {
+        let mut c = s.chars();
+        c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect::<String>() + ".")
+    };
+    match e {
+        NetError::NotAllowed(s) => sentence(s),
+        NetError::Bad(s) if !s.is_empty() => sentence(&s),
+        NetError::Bad(_) => "The computer could not be reached.".into(),
+        NetError::PinMismatch => "The computer's address changed while pairing. Try again.".into(),
+        NetError::Timeout => "The computer did not answer in time.".into(),
+        NetError::Http(401 | 403) => "The computer refused the key.".into(),
+        NetError::Http(code) => format!("The computer answered with HTTP {code}."),
+    }
+}
+
+/// `reviewer.sources`, `reviewer.pair`, `reviewer.choose` and `reviewer.status`. None of them returns the key.
+pub fn handlers(_this: Arc<Reviewer>) -> Handlers {
+    let sources: Handler = Box::new(|_, _| Ok(json!({"sources": discover()})));
+    let pair: Handler = Box::new(|p, _| {
+        let served = self::pair(p["address"].as_str().unwrap_or(""), p["key"].as_str().unwrap_or(""));
+        Ok(json!({"models": served.map_err(|e| BrainError::new(words(e)))?}))
+    });
+    let choose: Handler = Box::new(|p, _| {
+        let source: Source = serde_json::from_value(p["source"].clone())
+            .map_err(|_| BrainError::new("That review source is not recognised."))?;
+        if matches!(source, Source::Paired { .. }) && paired().is_none() {
+            return Err(BrainError::new("Pair a computer on the network first."));
+        }
+        let settings = crate::settings::set_value("reviewer.source", &p["source"], None)?;
+        Ok(json!({"source": chosen(&settings)}))
+    });
+    // Task 5 adds the admission result and, when it failed or is stale, the reason.
+    let status: Handler =
+        Box::new(|_, _| Ok(json!({"source": chosen(&crate::settings::load(None)), "admission": null})));
+    vec![
+        ("reviewer.sources", sources),
+        ("reviewer.pair", pair),
+        ("reviewer.choose", choose),
+        ("reviewer.status", status),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reviewer::net::tests::{ok, serve};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn models_reply(ids: &[&str]) -> String {
+        ok(&json!({"data": ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()}))
+    }
+
+    #[test]
+    fn discovery_lists_a_running_server_first() {
+        let (port, _) = serve(vec![models_reply(&["qwen3"])]);
+        // Port 9 (discard) has no listener on a test machine: it answers with a refusal and is skipped.
+        let found = discover_on(&[9, port], None, true);
+        let base = format!("http://127.0.0.1:{port}");
+        assert_eq!(found, vec![Source::Server { base, model: "qwen3".into() }, Source::Claude]);
+        assert_eq!(discover_on(&[9], None, false), vec![]);
+    }
+
+    #[test]
+    fn pairing_keeps_the_key_private_and_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state/reviewer-pair.json");
+        let (port, _) = serve(vec![models_reply(&["gemma", "qwen3"])]);
+        let served = pair_at(&file, &format!("localhost:{port}"), "secret-key").unwrap();
+        assert_eq!(served, vec!["gemma", "qwen3"]);
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        let e = paired_at(&file).unwrap();
+        assert_eq!(e.base, format!("http://localhost:{port}"));
+        assert!(e.pin.is_some_and(|ip| ip.is_loopback()), "{e:?}");
+        assert_eq!(e.key.as_deref(), Some("secret-key"));
+        assert!(!format!("{e:?}").contains("secret-key"));
+    }
+
+    #[test]
+    fn pairing_refuses_a_public_plain_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reviewer-pair.json");
+        for address in ["http://8.8.8.8:1234", "8.8.8.8:1234", "example.com:1234"] {
+            assert!(matches!(pair_at(&file, address, "k"), Err(NetError::NotAllowed(_))), "{address}");
+        }
+        assert!(matches!(pair_at(&file, "192.168.1.20:1234", ""), Err(NetError::NotAllowed(_))), "no key");
+        assert!(!file.exists());
+        assert_eq!(paired_at(&file), None);
+    }
+
+    #[test]
+    fn the_settings_keep_a_reviewer_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let fresh = crate::settings::load(Some(&file));
+        assert_eq!(fresh["reviewer"], json!({"source": {"kind": "none"}, "plan_cap": 50}));
+        assert_eq!(chosen(&fresh), Source::None);
+        let server = json!({"kind": "server", "base": "http://127.0.0.1:1234", "model": "qwen3"});
+        let set = crate::settings::set_value("reviewer", &json!({"source": server, "plan_cap": 20}), Some(&file));
+        let got = set.unwrap();
+        assert_eq!(got["reviewer"], json!({"source": server, "plan_cap": 20}));
+        let want = Source::Server { base: "http://127.0.0.1:1234".into(), model: "qwen3".into() };
+        assert_eq!(chosen(&crate::settings::load(Some(&file))), want);
+        let paired = json!({"kind": "paired", "model": "gemma"});
+        let got = crate::settings::set_value("reviewer.source", &paired, Some(&file)).unwrap();
+        assert_eq!(chosen(&got), Source::Paired { model: "gemma".into() });
+        assert_eq!(got["reviewer"]["plan_cap"], 20);
+        for bad in [
+            json!({"source": {"kind": "codex"}}),
+            json!({"source": {"kind": "server", "base": "http://8.8.8.8", "model": "m"}}),
+            json!({"plan_cap": 500}),
+            json!({"colour": "red"}),
+        ] {
+            assert!(crate::settings::set_value("reviewer", &bad, Some(&file)).is_err(), "{bad}");
+        }
+        assert!(crate::settings::set_value("reviewer.source", &json!({"kind": "codex"}), Some(&file)).is_err());
+        assert_eq!(chosen(&crate::settings::load(Some(&file))), Source::Paired { model: "gemma".into() });
+    }
+
+    #[test]
+    fn the_pairing_file_is_a_secret_path() {
+        let listed = format!("~/.local/state/assieme/{PAIR_FILE}");
+        assert!(crate::permissions::SECRET_PATHS.contains(&listed.as_str()));
+        // The default state folder, which is the same on macOS and Linux.
+        if std::env::var_os("XDG_STATE_HOME").is_none_or(|x| x.is_empty()) {
+            let home = std::env::home_dir().unwrap();
+            assert_eq!(pair_path(), home.join(&listed[2..]));
+        }
+    }
+}

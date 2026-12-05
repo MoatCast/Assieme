@@ -545,6 +545,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let signals =
         Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
     table.extend(crate::signals::Signals::handlers(signals));
+    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer)));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
     let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();
