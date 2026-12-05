@@ -15,6 +15,11 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | Freeze the test set (staged moments go to training only; Claude's labels of a cell the check fails leave training) | `uv run ladder.py testset …/watch.jsonl …/claude-labels.jsonl …/fact-check.jsonl --moments …/moments.jsonl` |
 | Tests | `uv run --python 3.12 --with pytest --with scikit-learn --with statsmodels pytest -q` |
 | Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
+| Rate each repository's difficulty from its earlier turns (Rust; prints counts and AUROCs only) | `asm cli ladder-difficulty [--claude-dir …/claude --codex-dir …/codex] [--actions …/actions.jsonl]` |
+
+`ladder-score` calibrates thresholds on the older 80% of sessions and scores the newest 20%. Besides each detector's alarms, false alarms per agent-hour and unscored alarms, it prints `blocked` (the four `blocked_*` detectors together: alarms, false, unscored, and the median of the calls the agent made after an alarm, until the person's next prompt), `pass.cusum_tokens_repo_vs_cumulative` (tokens per step against the repository's normal, compared with the cumulative-token baseline) and `sessions_without_repo_normal` (scored sessions whose repository had fewer than 50 earlier steps). Replay freezes a repository's normal at the session's start; live, a session's own steps fold into it.
+
+`ladder-difficulty` rates each turn by its repository's earlier turns only (at least 5) and prints the counts of repositories, turns, interrupted turns and rated turns, two AUROCs for predicting that the person interrupts the turn (the repository's interrupted rate, and its median tokens per turn; null under 30 rated turns), and the merge, discard and undo-merge counts from the brain's actions log, which are reported but not scored.
 
 Each watch row also holds the hook signals the brain received since the row before (`signals`). Each terminal in a row also keeps its working folder; screens from `~/.local/share/assieme-dev/staged/` go to training only.
 
