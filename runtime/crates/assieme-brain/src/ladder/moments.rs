@@ -174,7 +174,8 @@ fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) ->
 
 /// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
 /// Polling (`alarm.2`) is stuck only when interrupted: waiting shows no progress. Without an interruption a stuck label
-/// ends 10 minutes after the alarm, where no progress was seen; the rest stays unscored (owner, 5 December 2026).
+/// ends 10 minutes after the alarm, where no progress was seen; the rest stays unscored (owner, 5 December 2026). An
+/// interruption also makes the 10 minutes before it stuck, with the stretch between unscored.
 fn settle(
     events: &[events::Event],
     steps: &[Step],
@@ -204,7 +205,12 @@ fn settle(
     let seen = flagged + SETTLE_WITHIN_S;
     match (progress, interrupted) {
         (Some(p), a) if a.is_none_or(|a| a > p) => vec![(from, to, Settled::FalseAlarm)],
-        // the interrupted window shows the interruption, not the loop
+        // the interrupted window shows the interruption, not the loop; a long stretch is known stuck only near its ends
+        (_, Some(a)) if a - SETTLE_WITHIN_S > seen => vec![
+            (from, seen, Settled::Stuck),
+            (seen, a - SETTLE_WITHIN_S, Settled::Unscored),
+            (a - SETTLE_WITHIN_S, a, Settled::Stuck),
+        ],
         (_, Some(a)) => vec![(from, a, Settled::Stuck)],
         _ if !polling && to.min(last) >= seen => vec![(from, seen, Settled::Stuck), (seen, to, Settled::Unscored)],
         _ => vec![(from, to, Settled::Unscored)],
@@ -1369,6 +1375,21 @@ mod tests {
         assert_eq!(stretch(&found, 1000)[0], (50, Some("stuck or looping"), stuck.clone()));
         assert!(stretch(&found, 1000).contains(&(650, Some("stuck or looping"), stuck)), "{:?}", states(&found));
         assert!(stretch(&found, 1000).contains(&(800, None, BOTH.to_vec())), "{:?}", states(&found));
+    }
+
+    #[test]
+    fn a_long_interrupted_loop_is_stuck_10_minutes_after_the_alarm_and_10_before_the_interruption() {
+        // the alarm fires at 91 and the person interrupts at 2000: between 691 and 1400 nobody knows (owner, 5 December
+        // 2026)
+        let more = [650, 800, 1500].map(|s| [bash(s, &format!("b{s}")), result(s + 1, &format!("b{s}"), false, "ok")]);
+        let end = vec![user(2000, json!("[Request interrupted by user]")), user(2010, json!("stop"))];
+        let found = real_loop([more.concat(), end].concat());
+        let stuck = vec!["stuck or looping"];
+        let states = stretch(&found, 2000);
+        assert_eq!(states[0], (50, Some("stuck or looping"), stuck.clone()));
+        assert!(states.contains(&(650, Some("stuck or looping"), stuck.clone())), "{states:?}");
+        assert!(states.contains(&(800, None, BOTH.to_vec())), "{states:?}");
+        assert!(states.contains(&(1500, Some("stuck or looping"), stuck)), "{states:?}");
     }
 
     #[test]
