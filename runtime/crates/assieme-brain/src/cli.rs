@@ -274,6 +274,12 @@ enum ReaderCmd {
         /// The scored probes (`probes.jsonl` through `score`).
         #[arg(long, value_name = "FILE")]
         probes: Option<PathBuf>,
+        /// The baseline's out-of-fold scores (default: `oof.jsonl` in the stuck state folder).
+        #[arg(long, value_name = "FILE")]
+        oof: Option<PathBuf>,
+        /// The baseline's `groups.json` with the volume gate (default: the stuck state folder's).
+        #[arg(long, value_name = "FILE")]
+        groups: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
     },
@@ -701,8 +707,10 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Cmd::LadderReader { cmd: ReaderCmd::Certify { scores, probes, out } } => {
-            match reader::certify(&scores, probes.as_deref(), &out) {
+        Cmd::LadderReader { cmd: ReaderCmd::Certify { scores, probes, oof, groups, out } } => {
+            let dir = certify::default_dir();
+            let (oof, groups) = (oof.unwrap_or(dir.join("oof.jsonl")), groups.unwrap_or(dir.join("groups.json")));
+            match reader::certify(&scores, probes.as_deref(), &oof, &groups, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

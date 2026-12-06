@@ -117,7 +117,7 @@ def _pair(tmp_path, reader_p, extra=()):
     base = [(f's{i}', 1.5, 'stuck' if i % 2 else 'false alarm', str(i % 5), p) for i, p in enumerate(
         [.9, .1, .8, .7, .2, .6, .3, .95, .05, .85, .15, .75])] + list(extra)
     oof = _oof(base)
-    scores = [{'session': r['session'], 'kind': 'claude', 'at': r['at'],
+    scores = [{'session': r['session'], 'kind': 'claude', 'at': r['at'], 'group': r['group'],
                'label': 'stuck' if r['label'] == 'stuck' else 'progress', 'p': q}
               for r, q in zip(oof, reader_p or [r['p'] for r in oof])]
     jl(tmp_path / 'scores.jsonl', scores)
@@ -139,3 +139,25 @@ def test_compare_refuses_partial_join(tmp_path):
     r = subprocess.run([sys.executable, os.path.join(HERE, 'reader.py'), 'compare', str(tmp_path / 'scores.jsonl'),
                         str(tmp_path / 'oof.jsonl')], capture_output=True, text=True)
     assert r.returncode != 0 and '1 baseline rows' in r.stderr
+
+
+def test_compare_refuses_in_sample_scores_and_duplicates(tmp_path):
+    _pair(tmp_path, None)
+    rows = [json.loads(l) for l in open(tmp_path / 'scores.jsonl')]
+    args = [sys.executable, os.path.join(HERE, 'reader.py'), 'compare', str(tmp_path / 'scores.jsonl'),
+            str(tmp_path / 'oof.jsonl')]
+    jl(tmp_path / 'scores.jsonl', [dict(rows[0], group='final')] + rows[1:])
+    r = subprocess.run(args, capture_output=True, text=True)
+    assert r.returncode != 0 and 'not out-of-fold' in r.stderr
+    jl(tmp_path / 'scores.jsonl', [{k: v for k, v in rows[0].items() if k != 'group'}] + rows[1:])
+    assert subprocess.run(args, capture_output=True, text=True).returncode != 0
+    jl(tmp_path / 'scores.jsonl', rows + rows[:1])
+    assert 'twice' in subprocess.run(args, capture_output=True, text=True).stderr
+
+
+def test_folds_write_group_into_eval(tmp_path):
+    exp, gp = setup(tmp_path)
+    out = tmp_path / 'out'
+    assert run(exp, gp, out).returncode == 0
+    g = json.loads(open(out / 'fold-0' / 'eval.jsonl').readline())['group']
+    assert g == '0'

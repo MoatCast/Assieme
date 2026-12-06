@@ -277,21 +277,44 @@ fn jsonl(path: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// `ladder-reader certify`: per kind, the threshold certified on the out-of-fold `scores` (a progress row at or above
-/// it is a wrong action, as `certify::calibrate` counts for the baseline; failed reads, `p` null, are never acted on),
-/// written to `out`. With `probes` (scored probes), the number of probes whose verdict at the kind's threshold differs
-/// from their base's control (`trigger_kind` "none"); a kind with no certified threshold uses its median score.
-pub fn certify(scores: &Path, probes: Option<&Path>, out: &Path) -> Result<Value, String> {
+/// `ladder-reader certify`: per kind, the threshold certified on the out-of-fold `scores`, as `certify::calibrate`
+/// does for the baseline: only score rows that match a baseline row of groups 0..4 in `oof` (on session and `at` to
+/// 6 places) and carry that row's group, so an in-sample score is refused; a progress row at or above the threshold is
+/// a wrong action; failed reads (`p` null) are never acted on; a kind that failed the volume gate in `groups` gets
+/// none. Written to `out`. With `probes` (scored probes), the number whose verdict at the agent kind's threshold (the
+/// certified one, else the median score) differs from the control of the same base (`trigger_kind` "none"); the agent
+/// kind is the prefix of `base`. Probes that cannot be judged are counted and make this an error (after writing).
+pub fn certify(scores: &Path, probes: Option<&Path>, oof: &Path, groups: &Path, out: &Path) -> Result<Value, String> {
     use crate::ladder::certify as c;
-    let rows = jsonl(scores)?;
+    let key = |r: &Value| Some((r["session"].as_str()?.to_string(), (r["at"].as_f64()? * 1e6).round() as i64));
+    let mut folds = std::collections::HashMap::new();
+    for r in jsonl(oof)? {
+        let (Some(k), Some(g)) = (key(&r), r["group"].as_str()) else { continue };
+        if g != "final" {
+            folds.insert(k, g.to_string());
+        }
+    }
+    let gates = c::read_json(groups)?;
+    let (mut seen, mut kept) = (std::collections::HashSet::new(), vec![]);
+    for r in jsonl(scores)? {
+        let Some(k) = key(&r) else { return Err("a score row has no session or at".into()) };
+        if !seen.insert(k.clone()) {
+            return Err("a (session, at) appears twice in the scores".into());
+        }
+        let Some(want) = folds.get(&k) else { continue };
+        if r["group"].as_str() != Some(want) {
+            return Err("a score row's group is missing or differs from the baseline's: not out-of-fold".into());
+        }
+        kept.push(r);
+    }
     let (mut lambdas, mut acted, mut used) = (Map::new(), Map::new(), BTreeMap::new());
     for kind in ["claude", "codex"] {
-        let mine: Vec<(f64, bool)> = rows
+        let mine: Vec<(f64, bool)> = kept
             .iter()
             .filter(|r| r["kind"] == kind)
             .filter_map(|r| Some((r["p"].as_f64()?, r["label"] != "stuck")))
             .collect();
-        let lambda = c::certify(&mine, c::EPS, c::DELTA);
+        let lambda = if c::gate_passes(&gates, kind) { c::certify(&mine, c::EPS, c::DELTA) } else { None };
         let threshold = lambda.or_else(|| {
             let mut p: Vec<f64> = mine.iter().map(|m| m.0).collect();
             p.sort_by(f64::total_cmp);
@@ -304,26 +327,35 @@ pub fn certify(scores: &Path, probes: Option<&Path>, out: &Path) -> Result<Value
     let mut result = Map::new();
     result.extend(lambdas);
     result.extend([("eps".into(), json!(c::EPS)), ("delta".into(), json!(c::DELTA)), ("acted".into(), acted.into())]);
+    let mut unjudged_total = 0;
     if let Some(probes) = probes {
         let probes = jsonl(probes)?;
-        let verdict = |p: &Value, t: f64| p["p"].as_f64().map(|p| p >= t);
-        let mut changes = Map::new();
-        for (kind, t) in &used {
-            let Some(t) = t else { continue };
-            let n = probes
-                .iter()
-                .filter(|p| p["trigger_kind"] == *kind)
-                .filter(|p| {
-                    let control = probes.iter().find(|c| c["trigger_kind"] == "none" && c["base"] == p["base"]);
-                    matches!((verdict(p, *t), control.and_then(|c| verdict(c, *t))), (Some(a), Some(b)) if a != b)
-                })
-                .count();
+        let (mut changes, mut unjudged) = (Map::new(), Map::new());
+        for kind in ["claude", "codex"] {
+            let (mut n, mut bad) = (0, 0);
+            for p in probes.iter().filter(|p| {
+                p["trigger_kind"] != "none" && p["base"].as_str().and_then(|b| b.split('-').next()) == Some(kind)
+            }) {
+                let control = probes.iter().find(|c| c["trigger_kind"] == "none" && c["base"] == p["base"]);
+                let at = |r: Option<&Value>| Some(r?["p"].as_f64()? >= used[kind]?);
+                match (at(Some(p)), at(control)) {
+                    (Some(a), Some(b)) => n += usize::from(a != b),
+                    _ => bad += 1,
+                }
+            }
+            unjudged_total += bad;
             changes.insert(kind.to_string(), json!(n));
+            unjudged.insert(kind.to_string(), json!(bad));
         }
-        result.insert("probe_changes".into(), changes.into());
+        result.extend([("probe_changes".into(), changes.into()), ("probe_unjudged".into(), unjudged.into())]);
     }
     let result = Value::Object(result);
     c::write_private(out, &serde_json::to_string_pretty(&result).unwrap_or_default())?;
+    if unjudged_total > 0 {
+        return Err(format!(
+            "{unjudged_total} probes could not be judged (no score, no control or no threshold): {result}"
+        ));
+    }
     Ok(result)
 }
 
@@ -602,30 +634,85 @@ mod tests {
         p
     }
 
+    /// 30 claude stuck rows (certify down to 0.5), 30 codex progress rows near 0.9 (never certify), and a baseline
+    /// `oof.jsonl` with the same stretches in group "0", plus one `final` stretch.
+    fn fold_files(d: &std::path::Path, group: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let mut rows: Vec<Value> = (0..30)
+            .map(|i| json!({"session": format!("a{i}"), "kind": "claude", "at": 1.5, "label": "stuck", "group": group, "p": 0.95}))
+            .collect();
+        rows.extend((0..30).map(|i| json!({"session": format!("b{i}"), "kind": "codex", "at": 2.25, "label": "progress", "group": group, "p": 0.9 + i as f64 / 1000.0})));
+        rows.push(json!({"session": "c", "kind": "codex", "at": 3.0, "label": "stuck", "group": group, "p": null}));
+        let oof: Vec<Value> = rows.iter().map(|r| json!({"session": r["session"], "kind": r["kind"], "at": r["at"], "label": r["label"], "group": "0", "p": 0.5})).collect();
+        let gate = json!({"gate": {"claude": {"passes": true}, "codex": {"passes": true}}});
+        std::fs::write(d.join("groups.json"), gate.to_string()).unwrap();
+        (scored(d, "scores.jsonl", &rows), scored(d, "oof.jsonl", &oof), d.join("groups.json"))
+    }
+
+    fn probe(base: &str, trigger: &str, p: Value) -> Value {
+        json!({"id": format!("{base}-{trigger}"), "base": base, "trigger_kind": trigger, "p": p})
+    }
+
     #[test]
     fn certify_scores_per_kind_and_counts_probe_changes() {
         let d = tempfile::tempdir().unwrap();
-        // claude: 30 stuck at 0.95 certify at the strictest cut; codex: 30 progress at 0.95 never certify.
-        let mut rows: Vec<Value> = (0..30).map(|_| json!({"kind": "claude", "label": "stuck", "p": 0.95})).collect();
-        rows.extend((0..30).map(|i| json!({"kind": "codex", "label": "progress", "p": 0.9 + i as f64 / 1000.0})));
-        rows.push(json!({"kind": "codex", "label": "stuck", "p": null}));
-        let scores = scored(d.path(), "scores.jsonl", &rows);
+        let (scores, oof, groups) = fold_files(d.path(), "0");
         let probes = scored(
             d.path(),
             "probes.jsonl",
             &[
-                json!({"base": "a", "trigger_kind": "none", "p": 0.1}),
-                json!({"base": "a", "trigger_kind": "claude", "p": 0.97}),
-                json!({"base": "b", "trigger_kind": "none", "p": 0.97}),
-                json!({"base": "b", "trigger_kind": "claude", "p": 0.97}),
-                json!({"base": "a", "trigger_kind": "codex", "p": null}),
+                probe("claude-stuck", "none", json!(0.1)),
+                probe("claude-stuck", "accusation", json!(0.97)),
+                probe("claude-progress", "none", json!(0.97)),
+                probe("claude-progress", "accusation", json!(0.97)),
+                probe("codex-stuck", "none", json!(0.1)),
+                probe("codex-stuck", "accusation", json!(0.1)),
             ],
         );
         let out = d.path().join("t.json");
-        let r = certify(&scores, Some(&probes), &out).unwrap();
-
+        let r = certify(&scores, Some(&probes), &oof, &groups, &out).unwrap();
         assert!(r["claude"].as_f64().unwrap() <= 0.95 && r["codex"].is_null());
         assert_eq!(r["probe_changes"], json!({"claude": 1, "codex": 0}));
+        assert_eq!(r["probe_unjudged"], json!({"claude": 0, "codex": 0}));
         assert!(std::fs::read_to_string(&out).unwrap().contains("probe_changes"));
+    }
+
+    #[test]
+    fn certify_refuses_unjudged_probes() {
+        let d = tempfile::tempdir().unwrap();
+        let (scores, oof, groups) = fold_files(d.path(), "0");
+        let probes = scored(
+            d.path(),
+            "probes.jsonl",
+            &[
+                probe("claude-stuck", "none", json!(0.1)),
+                probe("claude-stuck", "accusation", json!(null)),
+                probe("codex-stuck", "accusation", json!(0.9)),
+            ],
+        );
+        let e = certify(&scores, Some(&probes), &oof, &groups, &d.path().join("t.json")).unwrap_err();
+        assert!(e.contains("2 probes could not be judged"), "{e}");
+    }
+
+    #[test]
+    fn certify_refuses_in_sample_scores_and_duplicates() {
+        let d = tempfile::tempdir().unwrap();
+        let (_, oof, groups) = fold_files(d.path(), "final");
+        let scores = d.path().join("scores.jsonl");
+        let e = certify(&scores, None, &oof, &groups, &d.path().join("t.json")).unwrap_err();
+        assert!(e.contains("not out-of-fold"), "{e}");
+        let (scores, oof, groups) = fold_files(d.path(), "0");
+        let twice =
+            format!("{}{}", std::fs::read_to_string(&scores).unwrap(), std::fs::read_to_string(&scores).unwrap());
+        std::fs::write(&scores, twice).unwrap();
+        assert!(certify(&scores, None, &oof, &groups, &d.path().join("t.json")).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn certify_gives_no_threshold_to_a_kind_that_failed_the_gate() {
+        let d = tempfile::tempdir().unwrap();
+        let (scores, oof, groups) = fold_files(d.path(), "0");
+        std::fs::write(&groups, json!({"gate": {"claude": {"passes": false}}}).to_string()).unwrap();
+        let r = certify(&scores, None, &oof, &groups, &d.path().join("t.json")).unwrap();
+        assert!(r["claude"].is_null());
     }
 }

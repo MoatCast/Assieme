@@ -45,7 +45,7 @@ def folds(export, groups_path, out):
         line = f'{name}: train {dict(sorted(counts.items()))}'
         if g != 'final':
             held = [r for r in ev if groups[r['session']] == g]
-            stuck.write_private(os.path.join(out, name), 'eval.jsonl', held, lines=True)
+            stuck.write_private(os.path.join(out, name), 'eval.jsonl', [{**r, 'group': g} for r in held], lines=True)
             line += f' eval {len(held)}'
         print(line)
     print('gate:', {k: v.get('passes') for k, v in meta.get('gate', {}).items()})
@@ -59,8 +59,18 @@ def compare(scores_path, oof_path):
     """Reader against the 5a v2 baseline per kind, paired by stretch. Returns (lines, unmatched): unmatched counts the
     baseline rows of groups 0..4 with no successful reader score. Prints counts, rates and intervals only."""
     import numpy as np
-    got = {_join_key(r): r['p'] for r in stuck.read_rows(scores_path) if r.get('p') is not None}
     oof = stuck.read_rows(oof_path)
+    group_of = {_join_key(r): r['group'] for r in oof}
+    got, seen = {}, set()
+    for r in stuck.read_rows(scores_path):
+        k = _join_key(r)
+        if k in seen:
+            sys.exit('a (session, at) appears twice in the scores')
+        seen.add(k)
+        if k in group_of and r.get('group') != group_of[k]:
+            sys.exit('a score row has no group or a group other than the baseline\'s: not out-of-fold')
+        if r.get('p') is not None:
+            got[k] = r['p']
     fmt = lambda v: 'null' if v is None else f'{v:+.3f}'
     lines, unmatched = [], 0
     for report_only in (False, True):
@@ -77,14 +87,20 @@ def compare(scores_path, oof_path):
             for i, r in enumerate(hit):
                 by.setdefault(r['session'], []).append(i)
             by = {k: (y[v], s[v], b[v]) for k, v in by.items()}
-            diff = lambda y, s, b: None if None in (stuck._auroc(y, s), stuck._auroc(y, b)) else stuck._auroc(y, s) - stuck._auroc(y, b)
+            dropped = [0]
+
+            def diff(y, s, b):
+                d = None if None in (stuck._auroc(y, s), stuck._auroc(y, b)) else stuck._auroc(y, s) - stuck._auroc(y, b)
+                dropped[0] += d is None
+                return d
             ci = stuck._interval(by, diff, level=0.90) if by else None
+            n_dropped = dropped[0]
             ci = 'null' if ci is None else f'[{ci[0]:+.3f}, {ci[1]:+.3f}]'
             a, c = (stuck._auroc(y, s), stuck._auroc(y, b)) if len(y) else (None, None)
             f3 = lambda v: 'null' if v is None else f'{v:.3f}'
             lines.append(f"{'final (report only)' if report_only else 'groups 0-4'} {kind}: n {len(hit)} of {len(mine)}, "
                          f"{len(by)} sessions, AUROC reader {f3(a)}, baseline {f3(c)}, "
-                         f"difference {fmt(diff(y, s, b) if len(y) else None)} 90% {ci}")
+                         f"difference {fmt(diff(y, s, b) if len(y) else None)} 90% {ci}, {n_dropped} of 1000 draws dropped (one class)")
     return lines, unmatched
 
 

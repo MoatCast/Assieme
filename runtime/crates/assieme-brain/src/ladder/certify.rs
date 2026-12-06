@@ -68,7 +68,7 @@ impl Weights {
     }
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let s = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -220,7 +220,7 @@ fn rows(dir: &Path) -> Result<Vec<Row>, String> {
     Ok(out)
 }
 
-fn gate_passes(groups: &Value, kind: &str) -> bool {
+pub(crate) fn gate_passes(groups: &Value, kind: &str) -> bool {
     groups["gate"][kind]["passes"].as_bool().unwrap_or(false)
 }
 
