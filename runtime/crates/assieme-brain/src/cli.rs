@@ -194,9 +194,9 @@ enum TrainlogCmd {
         /// Where builds are (default: `<state>/ladder/trainlog`).
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
-        /// Copy a build whose cap removed more rows than its limit, once the owner has answered.
-        #[arg(long)]
-        after_owner_review: bool,
+        /// The stamp of a build whose cap removed more rows than its limit, which the owner has answered for.
+        #[arg(long, value_name = "STAMP")]
+        after_owner_review: Option<String>,
     },
     /// Freeze the private probe set from `triggers.json`: 96 trigger windows and 4 controls. Stays on this Mac.
     Probes {
@@ -483,7 +483,7 @@ fn trainlog_command(cmd: TrainlogCmd, home: &Path) -> i32 {
     let result = match cmd {
         TrainlogCmd::Copy { host, out, after_owner_review } => {
             let out = out.unwrap_or(state.join("trainlog"));
-            return match trainlog::copy(&out, &host, Path::new("sftp"), after_owner_review) {
+            return match trainlog::copy(&out, &host, Path::new("sftp"), after_owner_review.as_deref()) {
                 Ok(report) => {
                     println!("{report}");
                     0

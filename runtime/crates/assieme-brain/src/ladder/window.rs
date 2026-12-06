@@ -398,12 +398,14 @@ pub fn scrub_secrets(text: &str) -> String {
                     .into(),
                 "<secret>",
             ),
-            // Hugging Face, JWT, Tailscale and xAI tokens, also only where a word starts
+            // Hugging Face, Tailscale and xAI tokens, where a word starts or after URL-encoded or escaped text
             (
-                r"(^|[^A-Za-z0-9]|\\[nrt])(?:hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9-]{10,}|xai-[A-Za-z0-9]{20,})"
+                r"(^|[^A-Za-z0-9]|\\[nrt]|%[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2})(?:hf_[A-Za-z0-9]{30,}|tskey-[A-Za-z0-9-]{10,}|xai-[A-Za-z0-9]{20,})"
                     .into(),
                 "${1}<secret>",
             ),
+            // a JWT's three long parts are no word
+            (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}".into(), "<secret>"),
             (r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}".into(), "${1}<secret>"),
             // a password inside a URL
             (r#"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"']*:)[^/\s@"']+@"#.into(), "${1}<secret>@"),
@@ -745,6 +747,24 @@ mod tests {
                 let out = scrub_secrets(&text);
                 assert!(out.contains("<secret>") && !out.contains("abcdefghij"), "{text} -> {out}");
             }
+        }
+    }
+
+    #[test]
+    fn a_token_after_encoded_text_is_replaced() {
+        let hf = format!("{}{}", "hf", "_abcdefghijabcdefghijabcdefghijab");
+        let jwt = concat!("ey", "Jabcdefghij.abcdefghij.abcdefghij");
+        let ts = format!("{}{}", "ts", "key-auth-abcdefghij");
+        let xai = format!("{}{}", "xa", "i-abcdefghijabcdefghijab");
+        for text in [
+            format!("token%3D{hf}"),
+            format!("a%20{ts}"),
+            format!("q\\u003d{xai}"),
+            format!("x{jwt}"),
+            format!("x%3D{jwt}"),
+        ] {
+            let out = scrub_secrets(&text);
+            assert!(out.contains("<secret>") && !out.contains("abcdefghij"), "{text} -> {out}");
         }
     }
 

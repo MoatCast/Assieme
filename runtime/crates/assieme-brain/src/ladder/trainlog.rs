@@ -71,7 +71,6 @@ pub struct Drops {
     pub site_cap: u64,
     pub repo_cap_owner: u64,
     pub repo_cap_public: u64,
-    pub unknown_set: u64,
 }
 
 /// Where a log comes from and what is known about its labels.
@@ -130,10 +129,13 @@ fn public_host(url: &str) -> Option<String> {
         None => auth.split(':').next()?,
     };
     let host = host.trim_end_matches('.').to_lowercase();
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+    // a name with no dot, or one a network keeps to itself, names no public site
+    const PRIVATE: [&str; 9] =
+        [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp", ".localdomain", ".intranet", ".ts.net"];
+    if host.is_empty() || host == "localhost" || !host.contains('.') || PRIVATE.iter().any(|s| host.ends_with(s)) {
         return None;
     }
-    if host.ends_with(".ts.net") || host.contains(':') {
+    if host.contains(':') {
         return None; // an IPv6 literal is loopback, link-local or private far more often than not
     }
     let octets: Vec<u8> = host.split('.').map_while(|p| p.parse().ok()).collect();
@@ -211,6 +213,19 @@ fn generic(cwd: &str) -> bool {
 
 static GIT_ROOTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
 
+/// `cwd` as written, without the folder of a Claude Code or Assieme worktree; and a Codex worktree
+/// (`<home>/.codex/worktrees/<id>/<repo>/…`) is named by its repository folder, whatever its id.
+fn worktree_root(cwd: &str) -> String {
+    let cwd = repos::cut(cwd);
+    if let Some((home, rest)) = cwd.split_once("/.codex/worktrees/") {
+        let mut parts = rest.split('/').filter(|p| !p.is_empty());
+        if let (Some(_id), Some(name)) = (parts.next(), parts.next()) {
+            return format!("{home}/.codex/worktrees/*/{name}");
+        }
+    }
+    cwd.to_string()
+}
+
 /// A salted repository id: the main working tree `git` finds for `cwd`, else the cwd as written with its worktree
 /// suffix cut (a public contributor's paths do not exist on this Mac), so one project's sessions share an id;
 /// `none:<session>` when there is no cwd or it is a generic folder.
@@ -220,7 +235,7 @@ pub fn repo(cwd: Option<&str>, session: &str, salt: &[u8]) -> String {
         let mut cache = GIT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
         cache.entry(cwd.to_string()).or_insert_with(|| repos::git_root(cwd)).clone()
     };
-    repos::repo_id(&found.unwrap_or_else(|| repos::cut(cwd).to_string()), salt)
+    repos::repo_id(&found.unwrap_or_else(|| worktree_root(cwd)), salt)
 }
 
 /// A hook's row whose window cannot show its label is noise: `asking` needs a last line that is a pending call;
@@ -389,6 +404,8 @@ struct Head {
     text: String,
     #[serde(default)]
     source: String,
+    #[serde(default)]
+    kind: String,
 }
 
 /// A frozen file's rows, streamed; a line that is not a row is skipped.
@@ -478,26 +495,40 @@ pub fn frozen(testset: &Path, pools: &Path, logs: &[LogFile]) -> std::io::Result
 }
 
 /// The share of a sample of `source: "log"` rows of the frozen test file whose logs still exist that today's windows
-/// give again.
+/// give again: at most `sample / 2` rows of each agent kind, chosen by hash so they spread over the sessions (the file
+/// is in time order), and the lowest share of any kind present.
 pub fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
+    use sha1::{Digest as _, Sha1};
     let by_stem: HashMap<String, &LogFile> =
         logs.iter().filter_map(|l| Some((l.path.file_stem()?.to_string_lossy().into_owned(), l))).collect();
-    let mut wanted: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut taken = 0;
+    // (hash, kind, stem, id)
+    let mut candidates: Vec<(Vec<u8>, String, String, String)> = vec![];
     stream_heads(frozen_test, |h| {
         let stem = stem_of(&h.session);
-        if taken < sample && h.source == "log" && by_stem.contains_key(stem) {
-            wanted.entry(stem.to_string()).or_default().push(h.id);
-            taken += 1;
+        if h.source == "log" && by_stem.contains_key(stem) {
+            let key = Sha1::new().chain_update(h.session.as_bytes()).chain_update(h.id.as_bytes()).finalize().to_vec();
+            candidates.push((key, h.kind, stem.to_string(), h.id));
         }
     })?;
-    let mut hit = 0;
-    for (stem, ids) in &wanted {
-        let file = by_stem[stem];
-        let now: HashSet<String> = moments::moments(&file.path, file.agent).into_iter().map(|m| m.id).collect();
-        hit += ids.iter().filter(|i| now.contains(*i)).count();
+    candidates.sort();
+    let mut shares = vec![];
+    let mut now: HashMap<String, HashSet<String>> = HashMap::new();
+    for kind in ["claude", "codex"] {
+        let chosen: Vec<_> = candidates.iter().filter(|c| c.1 == kind).take((sample / 2).max(1)).collect();
+        if chosen.is_empty() {
+            continue;
+        }
+        let mut hit = 0;
+        for (_, _, stem, id) in &chosen {
+            let ids = now.entry(stem.clone()).or_insert_with(|| {
+                let file = by_stem[stem];
+                moments::moments(&file.path, file.agent).into_iter().map(|m| m.id).collect()
+            });
+            hit += usize::from(ids.contains(id));
+        }
+        shares.push(hit as f64 / chosen.len() as f64);
     }
-    Ok(if taken == 0 { 0.0 } else { hit as f64 / taken as f64 })
+    Ok(shares.into_iter().reduce(f64::min).unwrap_or(0.0))
 }
 
 /// Which row a cap keeps first: sha1(salt ++ session ++ id), so the choice is fixed per Mac and cannot be predicted
@@ -689,6 +720,18 @@ pub fn stops(drops: &Drops, owner_rows: u64, all_rows: u64) -> (bool, bool) {
     (share(drops.repo_cap_owner, owner_rows) > OWNER_REPO_STOP, share(drops.site_cap, all_rows) > SITE_STOP)
 }
 
+/// A build's folder until the build is done: a refusal or an error anywhere after it was opened removes it, so the
+/// rows no cap has seen never stay behind.
+struct Unfinished(Option<PathBuf>);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// Builds the training log into `<out>/builds/<stamp>/` and returns its manifest. Counts only.
 pub fn build(b: &Build) -> std::io::Result<Value> {
     use std::io::{BufRead, Write};
@@ -739,6 +782,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         return refuse("a build of this second exists");
     }
     private_dir(&dir)?;
+    let mut guard = Unfinished(Some(dir.clone()));
     let tmp = dir.join("rows.tmp");
     let mut writer = std::io::BufWriter::new(private_file(&tmp)?);
     let (mut drops, mut index, mut skipped, mut read) = (Drops::default(), vec![], 0u64, 0u64);
@@ -748,6 +792,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         }
         if std::fs::metadata(&file.path).map_or(0, |m| m.len()) > b.max_log_bytes {
             skipped += 1;
+            drops.too_large += 1;
             continue;
         }
         read += 1;
@@ -846,6 +891,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     });
     let mut manifest_file = private_file(&dir.join("manifest.json"))?;
     manifest_file.write_all(serde_json::to_string_pretty(&report)?.as_bytes())?;
+    guard.0 = None;
     Ok(report)
 }
 
@@ -860,7 +906,12 @@ pub enum CopyError {
 
 /// What `sftp` writes when nothing answered. Anything else (a changed host key, a refused key, a remote write error)
 /// is a refusal that waiting does not mend.
-const NO_ANSWER: [&str; 7] = [
+const NO_ANSWER: [&str; 12] = [
+    "Connection closed",
+    "Connection reset",
+    "Broken pipe",
+    "client_loop",
+    "lost connection",
     "Connection refused",
     "Connection timed out",
     "Operation timed out",
@@ -871,21 +922,22 @@ const NO_ANSWER: [&str; 7] = [
 ];
 
 /// The batch for one build: the data goes up under a `.part` name and is renamed, the manifest last, so a manifest on
-/// the PC means a complete copy. SFTP v3 refuses a rename onto a file, so the old one goes first; a retry writes the
+/// the PC means a complete copy: an old manifest goes before any new data, and the new one arrives by rename. SFTP v3 refuses a rename onto a file, so the old one goes first; a retry writes the
 /// same paths. A leading `-` lets a command fail (the folder may exist, the old file may not).
 fn batch(local: &Path, stamp: &str) -> String {
     let d = format!("assieme-trainlog-{stamp}");
     let l = local.display();
     format!(
-        "-mkdir {d}\nput \"{l}/trainlog.jsonl\" {d}/trainlog.jsonl.part\n-rm {d}/trainlog.jsonl\n\
-         rename {d}/trainlog.jsonl.part {d}/trainlog.jsonl\nput \"{l}/manifest.json\" {d}/manifest.json\n"
+        "-mkdir {d}\n-rm {d}/manifest.json\nput \"{l}/trainlog.jsonl\" {d}/trainlog.jsonl.part\n\
+         -rm {d}/trainlog.jsonl\nrename {d}/trainlog.jsonl.part {d}/trainlog.jsonl\n\
+         put \"{l}/manifest.json\" {d}/manifest.json.part\nrename {d}/manifest.json.part {d}/manifest.json\n"
     )
 }
 
 /// Sends every build without `copied.json` to `host` with `sftp` over SSH, oldest first, then keeps only the newest
 /// copied build locally besides the pending ones. A build whose manifest holds a cap stop waits for the owner's word
-/// (`reviewed`). The first build that gets no answer ends the run.
-pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: bool) -> Result<Value, CopyError> {
+/// (`reviewed` names that build's stamp). The first build that gets no answer ends the run.
+pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Result<Value, CopyError> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let failed = |e: &dyn std::fmt::Display| CopyError::Failed(e.to_string());
@@ -907,9 +959,11 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: bool) -> Result<Value
         let manifest: Value =
             serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).map_err(|e| failed(&e))?)
                 .map_err(|e| failed(&e))?;
-        if !reviewed && (manifest["owner_repo_cap_stop"] == true || manifest["site_cap_stop"] == true) {
+        if reviewed != Some(stamp.as_str())
+            && (manifest["owner_repo_cap_stop"] == true || manifest["site_cap_stop"] == true)
+        {
             return Err(CopyError::Failed(
-                "A cap removed more of the rows than its limit allows; the owner has not answered. Run with --after-owner-review once they have."
+                "A cap removed more of the rows than its limit allows; the owner has not answered for this build. Run with --after-owner-review <STAMP> once they have."
                     .into(),
             ));
         }
@@ -1738,6 +1792,7 @@ mod tests {
         let small = std::fs::metadata(w.path("owner/p/base0.jsonl")).unwrap().len();
         let report = w.build_with(w.inputs(&[]), small + 2000).unwrap();
         assert_eq!(report["counts"]["logs_too_large"], 1);
+        assert_eq!(report["drops"]["too_large"], 1);
         assert!(!w.sessions_kept().contains(&stem_session("huge")));
     }
 
@@ -1871,7 +1926,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         builds(out.path(), &["20261206-100000"], json!({}));
         let fake = Fake::new("", 0);
-        let report = copy(out.path(), "pc", &fake.script, false).unwrap();
+        let report = copy(out.path(), "pc", &fake.script, None).unwrap();
         assert_eq!(report["copied_now"], 1);
         let args = fake.read(0, "args");
         let args: Vec<&str> = args.lines().collect();
@@ -1882,11 +1937,10 @@ mod tests {
         let batch = fake.read(0, "batch");
         let lines: Vec<&str> = batch.lines().collect();
         assert_eq!(lines[0], "-mkdir assieme-trainlog-20261206-100000");
-        assert!(
-            lines[1].starts_with("put ") && lines[1].ends_with("trainlog.jsonl.part") || lines[1].contains(".part")
-        );
-        assert!(lines[2].starts_with("-rm ") && lines[3].starts_with("rename "));
-        assert!(lines.last().unwrap().contains("manifest.json"), "the manifest goes last");
+        assert!(lines.iter().any(|l| l.starts_with("-rm ") && l.ends_with("/manifest.json")), "{lines:?}");
+        assert!(lines.last().unwrap().starts_with("rename ") && lines.last().unwrap().ends_with("/manifest.json"));
+        let at = |p: &str| lines.iter().position(|l| l.contains(p)).unwrap();
+        assert!(at("manifest.json.part") > at("trainlog.jsonl.part"), "the manifest goes last");
         assert!(out.path().join("builds/20261206-100000/copied.json").exists());
     }
 
@@ -1897,7 +1951,7 @@ mod tests {
                 let out = tempfile::tempdir().unwrap();
                 builds(out.path(), &["20261206-100000", "20261206-110000"], json!({}));
                 let fake = Fake::new(&format!("ssh: connect to host pc: {wording}"), exit);
-                assert!(matches!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Waiting(_))), "{wording}");
+                assert!(matches!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Waiting(_))), "{wording}");
                 assert_eq!(fake.calls(), 1, "later builds are not tried");
                 assert!(!out.path().join("builds/20261206-100000/copied.json").exists());
             }
@@ -1910,7 +1964,7 @@ mod tests {
             let out = tempfile::tempdir().unwrap();
             builds(out.path(), &["20261206-100000"], json!({}));
             let fake = Fake::new(text, 255);
-            assert_eq!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Failed(text.into())));
+            assert_eq!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Failed(text.into())));
         }
     }
 
@@ -1919,9 +1973,9 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         builds(out.path(), &["20261206-100000"], json!({}));
         let first = Fake::new("Couldn't write to remote file", 1);
-        assert!(matches!(copy(out.path(), "pc", &first.script, false), Err(CopyError::Failed(_))));
+        assert!(matches!(copy(out.path(), "pc", &first.script, None), Err(CopyError::Failed(_))));
         let second = Fake::new("", 0);
-        copy(out.path(), "pc", &second.script, false).unwrap();
+        copy(out.path(), "pc", &second.script, None).unwrap();
         assert_eq!(first.read(0, "batch"), second.read(0, "batch"));
         assert!(!second.read(0, "batch").contains("assieme-trainlog-20261206-100000/assieme-trainlog"));
     }
@@ -1931,7 +1985,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         builds(out.path(), &["20261206-100000", "20261206-110000", "20261206-120000"], json!({}));
         let fake = Fake::new("", 0);
-        let report = copy(out.path(), "pc", &fake.script, false).unwrap();
+        let report = copy(out.path(), "pc", &fake.script, None).unwrap();
         assert_eq!((report["copied_now"].as_u64(), report["pending"].as_u64()), (Some(3), Some(0)));
         assert_eq!(fake.calls(), 3);
         let left: Vec<String> = std::fs::read_dir(out.path().join("builds"))
@@ -1940,12 +1994,12 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(left, ["20261206-120000"]);
-        copy(out.path(), "pc", &fake.script, false).unwrap();
+        copy(out.path(), "pc", &fake.script, None).unwrap();
         assert_eq!(fake.calls(), 3, "nothing is sent twice");
         // a build not yet copied stays
         builds(out.path(), &["20261206-130000"], json!({}));
         let down = Fake::new("Connection refused", 255);
-        assert!(copy(out.path(), "pc", &down.script, false).is_err());
+        assert!(copy(out.path(), "pc", &down.script, None).is_err());
         assert!(out.path().join("builds/20261206-130000").exists());
     }
 
@@ -1955,10 +2009,124 @@ mod tests {
             let out = tempfile::tempdir().unwrap();
             builds(out.path(), &["20261206-100000"], json!({ key: true }));
             let fake = Fake::new("", 0);
-            assert!(matches!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Failed(_))));
+            assert!(matches!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Failed(_))));
             assert_eq!(fake.calls(), 0);
-            copy(out.path(), "pc", &fake.script, true).unwrap();
+            // another build's stamp is no answer for this one
+            assert!(copy(out.path(), "pc", &fake.script, Some("20261206-090000")).is_err());
+            assert_eq!(fake.calls(), 0);
+            copy(out.path(), "pc", &fake.script, Some("20261206-100000")).unwrap();
             assert_eq!(fake.calls(), 1);
         }
+    }
+
+    #[test]
+    fn a_stale_manifest_is_removed_first_and_the_new_one_arrives_by_rename() {
+        let out = tempfile::tempdir().unwrap();
+        builds(out.path(), &["20261206-100000"], json!({}));
+        let fake = Fake::new("", 0);
+        copy(out.path(), "pc", &fake.script, None).unwrap();
+        let batch = fake.read(0, "batch");
+        let lines: Vec<&str> = batch.lines().collect();
+        let at = |p: &str| lines.iter().position(|l| l.starts_with(p)).unwrap();
+        // a manifest on the PC means a complete copy: the old one goes before any new data
+        assert!(at("-rm assieme-trainlog-20261206-100000/manifest.json") < at("put "));
+        assert!(lines.iter().any(|l| l.starts_with("put ") && l.ends_with("manifest.json.part")));
+    }
+
+    #[test]
+    fn a_pc_that_drops_mid_copy_makes_the_copy_wait() {
+        for wording in ["Connection closed", "Broken pipe", "Connection reset by peer", "client_loop: send disconnect"]
+        {
+            let out = tempfile::tempdir().unwrap();
+            builds(out.path(), &["20261206-100000"], json!({}));
+            let fake = Fake::new(wording, 255);
+            assert!(matches!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Waiting(_))), "{wording}");
+        }
+    }
+
+    #[test]
+    fn hosts_that_are_not_public_give_no_site() {
+        for url in [
+            "http://intranet/x",
+            "https://build.internal/x",
+            "http://printer.lan",
+            "http://nas.home.arpa/x",
+            "https://git.corp/x",
+            "http://mac.local",
+        ] {
+            assert_eq!(public_host(url), None, "{url}");
+        }
+        assert_eq!(public_host("https://Docs.RS:443/x").as_deref(), Some("docs.rs"));
+    }
+
+    #[test]
+    fn codex_worktrees_share_a_repository_when_git_cannot_find_it() {
+        let a = repo(Some("/home/u/.codex/worktrees/a1b2/proj/src"), "s1", SALT);
+        assert_eq!(a, repo(Some("/home/u/.codex/worktrees/c3d4/proj"), "s2", SALT));
+        assert_ne!(a, repo(Some("/home/u/.codex/worktrees/c3d4/other"), "s2", SALT));
+        assert_ne!(a, repo(Some("/home/v/.codex/worktrees/c3d4/proj"), "s2", SALT));
+    }
+
+    #[test]
+    fn a_refused_build_leaves_no_folder_behind() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let any = moments::moments(&w.path("owner/p/base0.jsonl"), "claude-code")
+            .into_iter()
+            .find(|m| m.label.is_some())
+            .unwrap();
+        std::fs::create_dir_all(w.root.path().join("probes")).unwrap();
+        std::fs::write(w.path("probes/probes.jsonl"), format!("{}\n", json!({"id": any.id}))).unwrap();
+        assert!(w.build(&[]).is_err());
+        assert_eq!(std::fs::read_dir(w.root.path().join("out/builds")).map_or(0, |d| d.count()), 0);
+        // and a build stopped by the repository count
+        std::fs::remove_file(w.path("probes/probes.jsonl")).unwrap();
+        for k in 2..7 {
+            std::fs::remove_file(w.path(&format!("owner/p/base{k}.jsonl"))).unwrap();
+        }
+        assert!(w.build(&[]).unwrap_err().to_string().contains("fewer than 5"));
+        assert_eq!(std::fs::read_dir(w.root.path().join("out/builds")).map_or(0, |d| d.count()), 0);
+    }
+
+    /// `test.jsonl` rows of a log, with the id changed by `mutate`.
+    fn frozen_rows(log: &Path, source: &str, mutate: impl Fn(&str) -> String) -> String {
+        moments::moments(log, source)
+            .into_iter()
+            .filter(|m| m.label.is_some())
+            .map(|mut m| {
+                m.id = mutate(&m.id);
+                format!("{}\n", serde_json::to_string(&m).unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reproduces_samples_across_sessions_and_needs_each_kind_to_reproduce() {
+        let w = World::new();
+        let a = w.log("owner", "p/alpha.jsonl", &session("alphaone", "/home/u/ra", 12));
+        let b = w.log("owner", "p/beta.jsonl", &session("betaone", "/home/u/rb", 12));
+        let cx = w.path("owner/cx/rollout-c.jsonl");
+        std::fs::write(&cx, codex_log("thrc", None, "codexone").iter().map(|r| format!("{r}\n")).collect::<String>())
+            .unwrap();
+        let files = vec![
+            LogFile { path: a.clone(), agent: "claude-code", set: "owner".into() },
+            LogFile { path: b.clone(), agent: "claude-code", set: "owner".into() },
+            LogFile { path: cx.clone(), agent: "codex", set: "owner".into() },
+        ];
+        let same = |i: &str| i.to_string();
+        let wrong = |i: &str| format!("{}x", &i[..9]);
+        let file = w.path("testset/test.jsonl");
+        // the first rows of the file are right, the later ones (another session) are not: a sample of the first rows would pass
+        std::fs::write(&file, frozen_rows(&a, "claude-code", same) + &frozen_rows(&b, "claude-code", wrong)).unwrap();
+        assert!(reproduces(&file, &files, 20).unwrap() < REPRODUCE_MIN);
+        // every kind must reproduce: Claude Code rows right, Codex rows not
+        let ok = frozen_rows(&a, "claude-code", same) + &frozen_rows(&b, "claude-code", same);
+        std::fs::write(&file, ok.clone() + &frozen_rows(&cx, "codex", wrong)).unwrap();
+        assert!(reproduces(&file, &files, 20).unwrap() < REPRODUCE_MIN);
+        std::fs::write(&file, ok + &frozen_rows(&cx, "codex", same)).unwrap();
+        assert_eq!(reproduces(&file, &files, 20).unwrap(), 1.0);
     }
 }

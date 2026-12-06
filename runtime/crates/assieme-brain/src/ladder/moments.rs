@@ -346,6 +346,17 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
     found
 }
 
+/// A moment at a call `labels` leaves unlabelled on purpose (no result yet, so it may be waiting for a yes; or refused,
+/// which the log writes the same for a no and for Esc), or at the result of a refused call.
+fn undecided(steps: &[Step], row: usize) -> bool {
+    steps.iter().any(|s| match s.what {
+        What::Call { done, refused, .. } => {
+            (s.row == row && (done.is_none() || refused)) || (refused && done == Some(row))
+        }
+        _ => false,
+    })
+}
+
 /// A log's moments, and how many of `signals` that settle a state gave no label.
 pub(crate) fn from_rows(
     rows: &[Map<String, Value>],
@@ -431,7 +442,7 @@ pub(crate) fn from_rows(
                     (m.label, m.candidates) = (Some(STUCK.into()), vec![STUCK.into()])
                 }
                 // progress settled the stretch: its other moments were the agent at work, not a stuck window
-                (None, Settled::FalseAlarm) => {
+                (None, Settled::FalseAlarm) if !undecided(&steps, m.row) => {
                     (m.label, m.candidates) = (Some("working".into()), vec!["working".into()])
                 }
                 (Some("working"), Settled::Unscored) => {
@@ -1373,6 +1384,30 @@ mod tests {
         let tail: Vec<_> = found.iter().filter(ends).filter(|m| m.t < 1_795_600_800.0 + 150.0).collect();
         assert!(!tail.is_empty());
         assert!(tail.iter().all(|m| m.label.as_deref() == Some("working") && m.candidates == ["working"]), "{tail:?}");
+    }
+
+    #[test]
+    fn a_false_alarm_leaves_refused_and_unanswered_calls_unlabelled() {
+        let mut more = vec![];
+        more.push(call(200, "r1", "Bash", json!({"command": "make refused"})));
+        more.push(result(201, "r1", true, REFUSAL));
+        more.push(call(270, "u1", "Bash", json!({"command": "make unanswered"})));
+        more.extend(edit(400, "e", "/Users/me/project/src/other.rs"));
+        more.push(user(500, json!("thanks")));
+        let found = real_loop(more);
+        let undecided: Vec<_> = found
+            .iter()
+            .filter(|m| {
+                let last = m.text.lines().last().unwrap_or_default();
+                last.contains("make refused") || last.contains("make unanswered") || last.contains("doesn't want")
+            })
+            .collect();
+        assert!(!undecided.is_empty());
+        assert!(
+            undecided.iter().all(|m| m.label.is_none()),
+            "{:?}",
+            undecided.iter().map(|m| (&m.label, m.t)).collect::<Vec<_>>()
+        );
     }
 
     #[test]
