@@ -23,6 +23,7 @@ pub mod connect;
 pub mod container;
 pub mod detect;
 pub mod fixes;
+pub mod gate;
 pub mod herdr;
 pub mod hook;
 pub mod improve;

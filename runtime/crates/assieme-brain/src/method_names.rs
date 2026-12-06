@@ -43,6 +43,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "container.status",
     "draft.take",
     "fix.stop",
+    "gate.ask",
+    "gate.delivered",
     "groups.set",
     "held.send_now",
     "herdr.find",

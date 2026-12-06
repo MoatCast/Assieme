@@ -89,7 +89,7 @@ pub fn missing_clis(roles: &[Role]) -> Vec<String> {
 
 /// Claude Code event -> what `asm hook` is told: a state it reports, or "event" (sent to the brain only). Notification
 /// never sets a state: it also fires after a minute of plain idling.
-const HOOKS: [(&str, &str); 8] = [
+const HOOKS: [(&str, &str); 9] = [
     ("SessionStart", "idle"),
     ("UserPromptSubmit", "working"),
     ("Stop", "idle"),
@@ -98,6 +98,7 @@ const HOOKS: [(&str, &str); 8] = [
     ("Notification", "event"),
     ("StopFailure", "event"),
     ("PreCompact", "event"),
+    ("PreToolUse", "gate claude"), // asks the brain before each tool call; allows it when no answer comes in time
 ];
 
 /// The program that runs hooks and the team tools: this one, unless a container's own is named.
@@ -113,7 +114,7 @@ pub fn hook_command(state: &str, exe: Option<&str>) -> String {
 
 /// What marks an entry in an agent's settings as Assieme's own.
 static OURS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"hook (idle|working|blocked|event)\b").expect("a fixed pattern"));
+    LazyLock::new(|| Regex::new(r"hook (idle|working|blocked|event|gate)\b").expect("a fixed pattern"));
 
 fn is_ours(entry: &Value) -> bool {
     OURS.is_match(&entry.to_string())
@@ -223,7 +224,7 @@ const CODEX_EVENTS: [(&str, &str, &str); 9] = [
     ("UserPromptSubmit", "working", "user_prompt_submit"),
     ("Stop", "idle", "stop"),
     ("PermissionRequest", "blocked", "permission_request"),
-    ("PreToolUse", "event", "pre_tool_use"),
+    ("PreToolUse", "gate codex", "pre_tool_use"),
     ("PostToolUse", "event", "post_tool_use"),
     ("PreCompact", "event", "pre_compact"),
     ("PostCompact", "event", "post_compact"),
@@ -859,7 +860,7 @@ mod tests {
         let settings: Value = serde_json::from_str(&a[at + 1]).unwrap();
         let events: Vec<&str> = settings["hooks"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(events, HOOKS.map(|(e, _)| e));
-        assert_eq!(events.len(), 8);
+        assert_eq!(events.len(), 9);
         assert_eq!(settings["hooks"]["StopFailure"][0]["hooks"][0]["command"], "asm hook event");
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "asm hook idle");
     }
@@ -873,7 +874,11 @@ mod tests {
         );
         let state = a.iter().find(|x| x.starts_with("hooks.state=")).unwrap();
         assert_eq!(state.matches("trusted_hash=").count(), 9, "{state}");
-        for (label, command) in [("post_model_request", "asm hook event"), ("session_start", "asm hook idle")] {
+        for (label, command) in [
+            ("post_model_request", "asm hook event"),
+            ("session_start", "asm hook idle"),
+            ("pre_tool_use", "asm hook gate codex"),
+        ] {
             let entry = format!(
                 r#""/<session-flags>/config.toml:{label}:0:0"={{trusted_hash="{}"}}"#,
                 codex_hook_hash(label, command)
@@ -883,7 +888,25 @@ mod tests {
     }
 
     #[test]
+    fn claude_runs_the_gate_on_every_tool_call() {
+        let a = claude(&Role::new("b", "claude"), None, Some("asm"));
+        let at = a.iter().position(|x| x == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&a[at + 1]).unwrap();
+        let pre = &settings["hooks"]["PreToolUse"];
+        assert_eq!(pre, &json!([{"hooks": [{"type": "command", "command": "asm hook gate claude"}]}]), "no matcher");
+        // no entry of Assieme's sets an option that blocks the call when the hook fails
+        for (_, list) in settings["hooks"].as_object().unwrap() {
+            for h in list[0]["hooks"].as_array().unwrap() {
+                assert_eq!(h.as_object().unwrap().keys().collect::<Vec<_>>(), ["type", "command"], "{h}");
+            }
+        }
+        let c = codex(&Role::new("b", "codex"), Some("asm"), None);
+        assert!(c.contains(&r#"hooks.PreToolUse=[{hooks=[{type="command",command="asm hook gate codex"}]}]"#.into()));
+    }
+
+    #[test]
     fn an_event_hook_is_ours() {
+        assert!(is_ours(&json!({"command": "/A/asm hook gate claude"})));
         assert!(is_ours(&json!({"command": "/A/asm hook event"})));
         assert!(!is_ours(&json!({"command": "/A/asm hook eventually"})));
     }

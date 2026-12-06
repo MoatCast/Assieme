@@ -1,4 +1,5 @@
-//! Status hook for Claude Code and Codex: `asm hook <idle|working|blocked|event>`.
+//! Status hook for Claude Code and Codex: `asm hook <idle|working|blocked|event>`, and the gate, `asm hook gate
+//! <claude|codex>`, which runs before each tool call (see [`gate`]).
 //!
 //! Writes an OSC 7501 status report to the agent's own terminal, which the core reads as the agent's status (`event`
 //! writes none). Hooks run without a terminal of their own, so the agent's is found by walking up the process tree.
@@ -7,8 +8,8 @@
 //! brain only loses that signal.
 //! A hook must never break the agent: every failure is ignored and the exit code is always 0. It must also start fast,
 //! so nothing here is async and no program is run.
-use crate::signals::{HOOK_PAYLOAD_MAX, HOOK_SEND_TIMEOUT, Signal};
-use std::io::{Read, Write};
+use crate::signals::{GATE_TIMEOUT, HOOK_PAYLOAD_MAX, HOOK_SEND_TIMEOUT, Signal};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -69,6 +70,9 @@ pub fn send(line: &[u8], socket: &Path) -> bool {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("gate") {
+        return gate(args.get(1).map_or("claude", String::as_str));
+    }
     // all of it, so the agent never sees a broken pipe
     let mut stdin = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut stdin);
@@ -79,10 +83,16 @@ pub fn main(args: &[String]) -> i32 {
     {
         let _ = f.write_all(&osc(state));
     }
+    signal(&stdin);
+    0
+}
+
+/// Hands the hook's event to the brain as a signal, when it runs in an Assieme terminal.
+fn signal(stdin: &[u8]) {
     let terminal = std::env::var("ASM_TERMINAL_ID").ok().filter(|t| !t.is_empty());
     let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     // shortcut: containers send no signals (no brain.sock inside), upgrade by adding signals.add to bridge.rs METHODS and sending over ASSIEME_BRIDGE when a ladder step needs them
-    if let Some(signal) = terminal.and_then(|t| Signal::from_hook(&stdin, &t, at_ms))
+    if let Some(signal) = terminal.and_then(|t| Signal::from_hook(stdin, &t, at_ms))
         && let Ok(mut line) =
             serde_json::to_vec(&serde_json::json!({"jsonrpc": "2.0", "method": "signals.add", "params": signal}))
         && line.len() <= HOOK_PAYLOAD_MAX
@@ -90,5 +100,78 @@ pub fn main(args: &[String]) -> i32 {
         line.push(b'\n');
         send(&line, &crate::quiet::state_dir().join("brain.sock"));
     }
+}
+
+/// The command of a `PreToolUse` payload's tool call, normalised as an alarm's evidence is
+/// (`ladder::nudge::normalise`); None for a tool with no command. Claude Code sends `{command, description}`, Codex
+/// `{command}` (a string, or argv as a list).
+pub fn gate_command(payload: &serde_json::Value) -> Option<String> {
+    let input = payload.get("tool_input")?;
+    let mut p = serde_json::Map::new();
+    p.insert("input".into(), input.clone());
+    let command = crate::adapters::codex_command(&p).ok().filter(|c| !c.trim().is_empty())?;
+    Some(crate::ladder::nudge::normalise(&command))
+}
+
+/// Set while the gate prints: the watchdog then leaves the exit to it.
+static PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `asm hook gate <kind>`, on `PreToolUse`: asks the brain (`gate.ask`) whether to hand the agent a hint, refuse the
+/// call, or say nothing, and prints that. A watchdog exits 0 with no output at [`GATE_TIMEOUT`], so no socket, a
+/// silent or damaged brain, or a panic always lets the call run. It never prints `allow` or `ask`.
+fn gate(kind: &str) -> i32 {
+    let deadline = std::time::Instant::now() + GATE_TIMEOUT;
+    std::panic::set_hook(Box::new(|_| {})); // a panic is a silent exit 0 below, never text on the agent's screen
+    std::thread::spawn(move || {
+        std::thread::sleep(GATE_TIMEOUT);
+        if !PRINTING.load(std::sync::atomic::Ordering::SeqCst) {
+            std::process::exit(0);
+        }
+    });
+    let _ = std::panic::catch_unwind(|| ask(kind, deadline));
     0
+}
+
+fn ask(kind: &str, deadline: std::time::Instant) -> Option<()> {
+    let mut stdin = Vec::new();
+    let _ = std::io::stdin().lock().read_to_end(&mut stdin);
+    if kind == "codex" {
+        signal(&stdin); // Codex's PreToolUse was `asm hook event`: its ToolStart signal still goes to the brain
+    }
+    let terminal = std::env::var("ASM_TERMINAL_ID").ok().filter(|t| !t.is_empty())?;
+    let payload: serde_json::Value = serde_json::from_slice(&stdin).ok()?;
+    let text = |k: &str| payload.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    let params = serde_json::json!({"kind": kind, "terminal": terminal, "session": text("session_id"),
+                                    "tool": text("tool_name"), "command": gate_command(&payload)});
+    let left = || deadline.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero());
+    let socket = crate::quiet::state_dir().join("brain.sock");
+    let call = |method: &str, params: serde_json::Value, read: bool| -> Option<serde_json::Value> {
+        let mut stream = UnixStream::connect(&socket).ok()?;
+        stream.set_write_timeout(Some(left()?)).ok()?;
+        let mut line =
+            serde_json::to_vec(&serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+                .ok()?;
+        line.push(b'\n');
+        stream.write_all(&line).ok()?;
+        if !read {
+            return Some(serde_json::Value::Null);
+        }
+        stream.set_read_timeout(Some(left()?)).ok()?;
+        let mut reply = Vec::new();
+        std::io::BufReader::new(stream).read_until(b'\n', &mut reply).ok()?;
+        serde_json::from_slice(&reply).ok()
+    };
+    let reply = call("gate.ask", params, true)?;
+    let result = reply.get("result")?;
+    let output = result.get("output").filter(|o| crate::gate::printable(o))?;
+    let mut out = serde_json::to_vec(output).ok()?;
+    out.push(b'\n');
+    left()?; // past the deadline the watchdog may already be exiting: print nothing rather than half
+    PRINTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let printed = std::io::stdout().lock().write_all(&out).and_then(|()| std::io::stdout().flush()).is_ok();
+    PRINTING.store(false, std::sync::atomic::Ordering::SeqCst);
+    if printed && output["hookSpecificOutput"].get("additionalContext").is_some() {
+        call("gate.delivered", serde_json::json!({"id": result["id"]}), false); // fire and forget
+    }
+    Some(())
 }

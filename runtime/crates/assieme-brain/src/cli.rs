@@ -691,6 +691,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let signals =
         Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
     table.extend(crate::signals::Signals::handlers(signals));
+    // the gate hook, before each tool call: in memory only, and never routed either
+    let gate = crate::gate::Gate::default();
+    table.extend(crate::gate::Gate::handlers(gate));
     table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer)));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
