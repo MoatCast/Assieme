@@ -68,7 +68,7 @@ def test_rows_are_prompt_and_code(tmp_path):
     exp, gp = setup(tmp_path)
     run(exp, gp, tmp_path / 'o')
     rows = [json.loads(l) for l in open(tmp_path / 'o' / 'final' / 'train.jsonl')]
-    assert all(set(r) == {'prompt', 'completion'} and r['completion'] in (' A', ' B') for r in rows)
+    assert all(set(r) == {'prompt', 'completion'} and r['completion'] in (' stuck', ' progress') for r in rows)
     assert oct(os.stat(tmp_path / 'o' / 'final' / 'train.jsonl').st_mode & 0o777) == '0o600'
 
 
@@ -94,7 +94,7 @@ def test_never_writes_groups(tmp_path):
 
 def test_manifest_fields(tmp_path):
     secret = 'SECRET-EXAMPLE-TEXT'
-    jl(tmp_path / 'train.jsonl', [{'prompt': secret + str(i), 'completion': ' A' if i % 2 else ' B'} for i in range(3)])
+    jl(tmp_path / 'train.jsonl', [{'prompt': secret + str(i), 'completion': ' stuck' if i % 2 else ' progress'} for i in range(3)])
     out = tmp_path / 'adapter'
     r = subprocess.run([sys.executable, os.path.join(HERE, 'reader_train.py'), str(tmp_path / 'train.jsonl'),
                         '--base', 'unsloth/Qwen3.5-0.8B', '--out', str(out), '--dry-run'], capture_output=True, text=True)

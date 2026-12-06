@@ -10,7 +10,7 @@ import sys
 
 import stuck
 
-CODES = {'stuck': ' A', 'progress': ' B'}  # as LABELS in src/ladder/reader.rs
+CODES = {'stuck': ' stuck', 'progress': ' progress'}  # as LABELS in src/ladder/reader.rs
 PER_STUCK = 4
 
 

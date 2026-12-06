@@ -1,6 +1,6 @@
 """Fine-tune a LoRA adapter on Qwen3.5-0.8B (Unsloth, 16-bit, never QLoRA) from one fold's train.jsonl.
 
-Runs on the PC, not the Mac. Rows are {"prompt": text, "completion": " A" | " B"}; loss is on the completion only
+Runs on the PC, not the Mac. Rows are {"prompt": text, "completion": " stuck" | " progress"}; loss is on the completion only
 (TRL's default for prompt/completion rows). Writes the PEFT adapter, the tokenizer and manifest.json into --out.
 
 PC setup (Windows, RTX 4070 Ti SUPER 16 GB; WSL2 is the likely route because of the Mamba/Triton kernels):
@@ -53,6 +53,12 @@ def main():
         t0 = time.time()
         model, tok = FastLanguageModel.from_pretrained(model_name=a.base, max_seq_length=MAX_LEN, load_in_16bit=True)
         text_tok = getattr(tok, 'tokenizer', tok)  # the VL model may hand back a processor
+        for r in rows[:50]:  # each answer word must add exactly one token to any prompt
+            base = text_tok(r['prompt'])['input_ids']
+            for word in (' stuck', ' progress'):
+                ids = text_tok(r['prompt'] + word)['input_ids']
+                if len(ids) != len(base) + 1 or ids[:len(base)] != base:
+                    sys.exit('label is not one token: fall back to A/B')
         keep = [r for r in rows if len(text_tok(r['prompt'] + r['completion'])['input_ids']) <= MAX_LEN]
         m.update(rows_dropped=len(rows) - len(keep), dropped_share=(len(rows) - len(keep)) / max(len(rows), 1),
                  base_revision=getattr(model.config, '_commit_hash', None), unsloth_version=unsloth.__version__,
