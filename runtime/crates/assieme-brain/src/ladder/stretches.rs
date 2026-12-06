@@ -159,13 +159,15 @@ pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
         return vec![];
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some((session, staged)) = moments::facts(&rows, &stem, source) else { return vec![] };
-    let codex = source == "codex";
+    let Some(moments::Facts { kind, session, staged, .. }) = moments::facts(&rows, &stem, source) else {
+        return vec![];
+    };
+    let codex = kind == "codex";
     let stream = if codex { events::codex(&rows) } else { events::claude(&rows) };
     let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
     let base = Stretch {
         session,
-        kind: if codex { "codex" } else { "claude" }.into(),
+        kind: kind.into(),
         public,
         staged,
         at: 0.0,
@@ -340,5 +342,57 @@ mod tests {
         let rows = rows(&events, 700);
         let json = serde_json::to_string(&rows).unwrap();
         assert!(!json.contains(marker) && json.contains("repeat_error"));
+    }
+
+    #[test]
+    fn an_interrupted_stretch_split_in_three_exports_one_stuck_row() {
+        use crate::ladder::window::What;
+        let events = loop_then(vec![call(40, 9, false)]);
+        let abort = Step { row: 0, at: Some(at(2000)), what: What::Aborted, line: String::new() };
+        let got = rows_of(&events, &[abort], adapters::seconds(at(2000)), false, &base());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].label.as_deref(), Some("stuck"));
+    }
+
+    #[test]
+    fn sessions_exist_and_are_named_as_in_moments() {
+        use serde_json::json;
+        let ts = |s: i64| at(s).to_string();
+        let staged_cwd = format!("{}x", crate::ladder::staged_root());
+        let log = |extra: Value, cwd: &str, n: usize| -> Vec<Value> {
+            let mut rows = vec![json!({"type": "user", "timestamp": ts(0), "cwd": cwd, "message": {"content": "go"}})];
+            for i in 1..n {
+                rows.push(json!({"type": "assistant", "timestamp": ts(i as i64), "cwd": cwd, "message": {
+                    "id": format!("m{i}"), "content": [{"type": "text", "text": "ok"}], "stop_reason": null}}));
+            }
+            rows[0].as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            rows
+        };
+        let cases = [
+            (log(json!({}), "/w", 3), "claude-code"),
+            (log(json!({}), &staged_cwd, 3), "claude-code"),
+            (log(json!({}), "/w", 1), "claude-code"),
+            (log(json!({"entrypoint": "sdk-cli"}), "/w", 3), "claude-code"),
+            (log(json!({}), "/w", 3), "other"),
+        ];
+        let (mut some, mut none) = (0, 0);
+        for (rows, source) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("abc.jsonl");
+            std::fs::write(&path, rows.iter().map(|r| r.to_string() + "\n").collect::<String>()).unwrap();
+            let found = moments::moments(&path, source);
+            match moments::facts(&adapters::rows(&path), "abc", source) {
+                Some(f) => {
+                    some += 1;
+                    assert!(!found.is_empty());
+                    assert!(found.iter().all(|m| m.session == f.session && m.staged == f.staged && m.kind == f.kind));
+                }
+                None => {
+                    none += 1;
+                    assert!(found.is_empty());
+                }
+            }
+        }
+        assert_eq!((some, none), (2, 3));
     }
 }

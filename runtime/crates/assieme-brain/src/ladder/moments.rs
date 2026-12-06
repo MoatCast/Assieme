@@ -68,12 +68,31 @@ pub(crate) fn session_name(stem: &str, first: Timestamp) -> String {
     format!("{stem}@{}", first.as_second())
 }
 
-/// A log's session name, and whether its moments are staged, when it has any: the same checks `from_rows` makes.
-pub(crate) fn facts(rows: &[Map<String, Value>], stem: &str, source: &str) -> Option<(String, bool)> {
+/// What decides whether a log has moments, and their session: shared by `from_rows` and the stretch export, so they
+/// agree on which sessions exist.
+pub(crate) struct Facts {
+    /// "claude" or "codex".
+    pub kind: &'static str,
+    pub session: String,
+    pub staged: bool,
+    about: About,
+}
+
+/// A log's facts, or None when it has no moments: another source, no timestamp, under 2 rows, or a one-off
+/// (`claude -p`, `codex exec`: a scripted question, not an agent someone watches).
+pub(crate) fn facts(rows: &[Map<String, Value>], stem: &str, source: &str) -> Option<Facts> {
+    let kind = match source {
+        "claude-code" => "claude",
+        "codex" => "codex",
+        _ => return None,
+    };
     let first = rows.iter().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts))?;
     let about = about(rows, source);
-    (rows.len() >= 2 && !about.one_off)
-        .then(|| (session_name(stem, first), about.cwds.iter().any(|c| super::staged(c))))
+    if rows.len() < 2 || about.one_off {
+        return None;
+    }
+    let staged = about.cwds.iter().any(|c| super::staged(c));
+    Some(Facts { kind, session: session_name(stem, first), staged, about })
 }
 
 /// The state a hook signal gives the window at its time, for the events that settle one.
@@ -321,21 +340,9 @@ fn from_rows(
     signals: &[Signal],
 ) -> (Vec<Moment>, u64) {
     let all_skipped = signals.iter().filter(|s| hook_label(&s.event).is_some()).count() as u64;
-    let kind = match source {
-        "claude-code" => "claude",
-        "codex" => "codex",
-        _ => return (vec![], all_skipped),
-    };
     let time = |o: &Map<String, Value>| o.get("timestamp").and_then(crate::model::parse_ts);
-    let first = rows.iter().find_map(time);
-    let (Some(first), true) = (first, rows.len() >= 2) else { return (vec![], all_skipped) };
-    let about = about(rows, source);
-    if about.one_off {
-        return (vec![], all_skipped); // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
-    }
+    let Some(Facts { kind, session, staged, about }) = facts(rows, stem, source) else { return (vec![], all_skipped) };
     let staged_root = super::staged_root();
-    let staged = about.cwds.iter().any(|c| super::staged(c));
-    let session = session_name(stem, first);
     let steps = window::steps(rows);
     let (mut out, mut ids) = (Vec::<Moment>::new(), BTreeSet::new());
     // the window up to `row`, at time `t`
