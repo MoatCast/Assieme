@@ -394,7 +394,7 @@ fn run_with(
 
 /// The 95% Clopper-Pearson lower bound of `k` in `n`: the `x` where the regularized incomplete beta I_x(k, n-k+1)
 /// is 0.025, by bisection.
-fn lower_bound(k: usize, n: usize) -> f64 {
+pub(crate) fn lower_bound(k: usize, n: usize) -> f64 {
     if k == 0 {
         return 0.0;
     }

@@ -204,6 +204,64 @@ fn sent_today(file: &Path, day: &str) -> u64 {
     if v["day"] == day { v["plan"].as_u64().unwrap_or(0) } else { 0 }
 }
 
+/// The log's reviews against what the person did with each tip, as counts only. A flag is likely_wrong or
+/// likely_unfinished; it is correct when its tip was discarded or merged and then undone. A flag with no outcome yet
+/// counts as a flag but not in `flag_precision`. Merge rows match on `restore.tip`, undo-merge rows through `of`,
+/// discard rows on `tip`; discard rows written before they carried a tip stay unmatched.
+pub fn score(log: &Path, actions: &Path) -> Value {
+    let key = |row: &Map<String, Value>, tip: &Value| {
+        let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        (s(&row["team"]), s(if row.contains_key("agent") { &row["agent"] } else { &row["role"] }), s(tip))
+    };
+    let (mut merged, mut discarded, mut by_id) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+    let rows = crate::adapters::rows(actions);
+    for row in &rows {
+        match row["action"].as_str() {
+            Some("merge") => {
+                let k = key(row, &row["restore"]["tip"]);
+                by_id.insert(row["id"].as_str().unwrap_or_default().to_string(), k.clone());
+                merged.insert(k);
+            }
+            Some("discard") => {
+                discarded.insert(key(row, &row["tip"]));
+            }
+            _ => {}
+        }
+    }
+    for row in rows.iter().filter(|r| r["action"] == "undo-merge") {
+        discarded.extend(row["of"].as_str().and_then(|id| by_id.get(id)).cloned());
+    }
+    let (mut reviews, mut answers) = (0, BTreeMap::<String, u64>::new());
+    let (mut skipped, mut no_answer, mut stale) = (0, 0, 0);
+    let (mut up, mut down, mut flags, mut with_outcome, mut correct) = (0, 0, 0, 0, 0);
+    for row in crate::adapters::rows(log) {
+        reviews += 1;
+        let outcome = row["outcome"].as_str().unwrap_or_default();
+        match outcome {
+            o if o.starts_with("skipped") => skipped += 1,
+            o if o.starts_with("no answer") => no_answer += 1,
+            "stale" => stale += 1,
+            o => *answers.entry(o.to_string()).or_default() += 1,
+        }
+        let k = key(&row, &row["tip"]);
+        let (was_discarded, was_merged) = (discarded.contains(&k), merged.contains(&k));
+        up += usize::from(was_merged && !was_discarded);
+        down += usize::from(was_discarded);
+        if matches!(outcome, "likely_wrong" | "likely_unfinished") {
+            flags += 1;
+            with_outcome += usize::from(was_discarded || was_merged);
+            correct += usize::from(was_discarded);
+        }
+    }
+    let lower = (with_outcome > 0).then(|| admission::lower_bound(correct, with_outcome));
+    json!({"reviews": reviews, "answers": answers, "skipped": skipped, "no_answer": no_answer, "stale": stale,
+           "outcomes": {"merged": up, "discarded": down}, "flags": flags,
+           "flag_precision": (with_outcome > 0).then(|| correct as f64 / with_outcome as f64),
+           "flag_lower_bound": lower,
+           "floor_met": with_outcome >= admission::FLOOR_MIN_FLAGS
+               && lower.is_some_and(|l| l >= admission::FLOOR_LOWER_BOUND)})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,5 +446,29 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert!(!overlapped.load(Ordering::SeqCst), "two review calls overlapped");
         assert_eq!(lines(dir.path()).len(), 2);
+    }
+
+    #[test]
+    fn flags_are_scored_against_discards_and_undone_merges() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, actions) = (dir.path().join(LOG_FILE), dir.path().join("actions.jsonl"));
+        let review = |role: &str, tip: &str, outcome: &str| {
+            crate::ladder::shadow::append(&log, &json!({"team": "t", "role": role, "tip": tip, "outcome": outcome}));
+        };
+        review("a", "t1", "likely_wrong");
+        review("b", "t2", "likely_unfinished");
+        review("c", "t3", "likely_done");
+        review("d", "t4", "skipped: no key");
+        let act = |row: Value| crate::ladder::shadow::append(&actions, &row);
+        act(json!({"team": "t", "agent": "a", "action": "discard", "tip": "t1"}));
+        act(json!({"id": "m2", "team": "t", "agent": "b", "action": "merge", "restore": {"tip": "t2"}}));
+        act(json!({"id": "m3", "team": "t", "agent": "c", "action": "merge", "restore": {"tip": "t3"}}));
+        let s = score(&log, &actions);
+        assert_eq!((&s["reviews"], &s["skipped"], &s["flags"]), (&json!(4), &json!(1), &json!(2)));
+        assert_eq!((&s["outcomes"]["merged"], &s["outcomes"]["discarded"]), (&json!(2), &json!(1)));
+        assert_eq!((&s["flag_precision"], &s["floor_met"]), (&json!(0.5), &json!(false)));
+        act(json!({"team": "t", "agent": "b", "action": "undo-merge", "of": "m2"}));
+        let s = score(&log, &actions);
+        assert_eq!((&s["flag_precision"], &s["outcomes"]["discarded"]), (&json!(1.0), &json!(2)));
     }
 }

@@ -143,6 +143,9 @@ enum Cmd {
     /// to the state folder's `reviewer-admission.json`. Prints counts only.
     #[command(hide = true)]
     ReviewerTest,
+    /// The shadow review's flags against what the person did with the work; prints counts only.
+    #[command(hide = true)]
+    ReviewerScore,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -304,6 +307,11 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::ReviewerScore => {
+            let s = crate::reviewer::shadow::score(&crate::reviewer::shadow::log_path(), &crate::live::log_path());
+            println!("{s}");
+            0
+        }
     }
 }
 

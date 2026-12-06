@@ -908,7 +908,7 @@ impl Review {
         let problem = self.archive(team, role, [&project, &branch, &path], expected, true);
         self.write_log(
             json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "discard",
-                              "undo": false, "title": format!("Discarded {role}'s work"),
+                              "tip": expected, "undo": false, "title": format!("Discarded {role}'s work"),
                               "reason": problem.as_deref().unwrap_or("Its copy was removed.")}),
         );
         Ok(json!({"role": role, "problem": problem}))
@@ -1528,6 +1528,8 @@ mod tests {
         let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/discard/dev/"]);
         assert_eq!(kept, tip, "the work is still in git");
         assert_eq!(w.core.calls("terminal.kill").len(), 1);
+        let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+        assert!(logged.contains(&format!("\"tip\":\"{tip}\"")), "the discard row names the tip: {logged}");
     }
 
     /// A commit the agent makes after the person looked (between the tip check and the stop) is kept too.
