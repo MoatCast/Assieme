@@ -9,6 +9,7 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | Record hook labels and screens (leave it running while agents work) | `uv run record.py watch 7200 ~/.local/share/assieme-dev/replay/watch.jsonl` |
 | Add the moments of past Claude Code and Codex logs (Rust; prints counts only) | `asm cli ladder-export [--signals …/watch.jsonl]` (writes `~/.local/share/assieme-dev/ladder/moments.jsonl`; a watch file's hook signals label the windows of their sessions) |
 | The staged run: varied throwaway Codex repositories and five reused Claude Code folders the owner trusts once (setup prints how), then agents driven in a core and brain of their own | `uv run staged.py setup 20`, then `ASM=<an asm build with hook signals> uv run staged.py run 240` |
+| The staged nudge pilot: the same run with the ladder's nudge arms in the staged brain only (run only after the owner's yes to its cost) | `ASM=… uv run staged.py run MINUTES --nudges arms --scenarios stuck-test,stuck-tool`, then `asm cli ladder-nudge report --state ~/.local/share/assieme-dev/staged/st/assieme` |
 | Hook coverage, per agent | `uv run ladder.py coverage …/watch.jsonl` |
 | Claude labels the screens hooks cannot label, and the moments no logged fact labels | `uv run ladder.py claude-label …/watch.jsonl …/claude-labels.jsonl [300] --moments …/moments.jsonl` |
 | Check Claude against facts: Haiku labels a sample of the frozen set's fact-labelled moments, blind | `uv run ladder.py check …/fact-check.jsonl [~/.local/state/assieme/ladder/testset]` |

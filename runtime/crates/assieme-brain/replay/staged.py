@@ -2,7 +2,7 @@
 
     staged.py setup N                  N varied Codex repositories per scenario, and Claude Code's five folders,
                                        under ~/.local/share/assieme-dev/staged/
-    staged.py run MINUTES [--per-scenario K] [--scenarios A,B] [--out MOMENTS.jsonl]
+    staged.py run MINUTES [--per-scenario K] [--scenarios A,B] [--out MOMENTS.jsonl] [--nudges arms]
 
 `run` starts a core and brain of its own (state, sockets and logs under the staged folder), starts the agents in its
 terminals with Assieme's hooks (`asm cli ladder-argv`), records their hook signals with `record.py watch`, answers
@@ -16,6 +16,9 @@ It never approves a permission prompt, Claude Code's or Codex's, and answers a q
 by hand (`setup` prints how); each run empties one and writes a fresh project into it, and a folder the owner has not
 trusted is skipped and reported. Codex runs in one repository per run, trusted for that run only by a `-c` override
 that writes nothing to ~/.codex/config.toml (owner, 3 December 2026). An agent at a trust prompt is left there.
+`--nudges arms` runs the ladder's nudge arms in the staged brain alone: before it starts, its own `ladder-stage.json`
+moves both agent kinds' nudges to "arms" with the template wording the owner approved; the owner's state is never
+touched. Read the result with `asm cli ladder-nudge report --state <staged>/st/assieme`.
 It prints counts only, never log or screen text. Standard library only.
 """
 import hashlib
@@ -356,6 +359,24 @@ def asm(*args, check=True):
     return r.stdout
 
 
+def stage_nudges(root, stage):
+    """The staged brain's own stage file: both kinds' nudges at `stage` (arms only), with the approved wording's hash
+    as `ladder-nudge preview` prints it."""
+    if stage != 'arms':
+        raise ValueError('the staged pilot runs the nudge arms only')
+    wording = next((line.split(':', 1)[1].strip() for line in asm('cli', 'ladder-nudge', 'preview').splitlines()
+                    if line.startswith('wording hash:')), None)
+    if not wording:
+        raise RuntimeError('no wording hash from ladder-nudge preview')
+    state = os.path.join(root, 'st', 'assieme')
+    os.makedirs(state, exist_ok=True)
+    path = os.path.join(state, 'ladder-stage.json')
+    current = json.load(open(path)) if os.path.exists(path) else {}
+    current.update({'nudges': {'claude': stage, 'codex': stage}, 'wording': wording})
+    with open(path, 'w') as f:
+        json.dump(current, f)
+
+
 def start_core(root):
     state = os.path.join(root, 'st', 'assieme')
     os.makedirs(state, exist_ok=True)
@@ -426,12 +447,14 @@ def run_name(folder_name, manifest):
     return f'{folder_name}-r{runs + 1}'
 
 
-def run(minutes, per_scenario=None, out=None, root=ROOT, scenarios=tuple(SCENARIOS)):
+def run(minutes, per_scenario=None, out=None, root=ROOT, scenarios=tuple(SCENARIOS), nudges=None):
     import record  # reads XDG_STATE_HOME when imported: after the environment is set
     for name in record.MARKERS:  # agents in a core started from inside a Claude Code session would save no transcript
         os.environ.pop(name, None)
     out = out or os.path.join(root, 'moments.jsonl')
     rows = [json.load(open(os.path.join(root, 'meta', n))) for n in sorted(os.listdir(os.path.join(root, 'meta')))]
+    if nudges:
+        stage_nudges(root, nudges)
     start_core(root)
     stamp = time.strftime('%Y%m%d-%H%M%S')
     watch_file, manifest = os.path.join(root, f'watch-{stamp}.jsonl'), os.path.join(root, 'manifest.jsonl')
@@ -582,6 +605,6 @@ if __name__ == '__main__':
         flag = lambda name: args[args.index(name) + 1] if name in args else None  # noqa: E731
         per, only = flag('--per-scenario'), flag('--scenarios')
         run(float(args[1]), int(per) if per else None, flag('--out'),
-            scenarios=tuple(only.split(',')) if only else tuple(SCENARIOS))
+            scenarios=tuple(only.split(',')) if only else tuple(SCENARIOS), nudges=flag('--nudges'))
     else:
         sys.exit(__doc__)
