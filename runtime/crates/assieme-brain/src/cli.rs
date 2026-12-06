@@ -141,6 +141,15 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
+    /// Ladder notifications: report what the attention rule would do and did, or move its stage. Prints counts only.
+    #[command(hide = true)]
+    LadderAttention {
+        #[command(subcommand)]
+        cmd: AttentionCmd,
+        /// The state folder of `shadow-attention.jsonl` and `ladder-stage.json` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -187,6 +196,17 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum AttentionCmd {
+    /// Move notifications to live (once the pass target is met) or back to shadow.
+    Stage {
+        #[arg(value_parser = ["shadow", "live"])]
+        to: String,
+    },
+    /// Per kind: today's and the ladder's notifications per agent-hour, held, quiet, shown anyway, the harm share.
+    Report,
 }
 
 #[derive(Subcommand)]
@@ -334,6 +354,36 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderAttention { cmd, state } => {
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let actions: Vec<Value> =
+                crate::adapters::rows(&crate::live::log_path()).into_iter().map(Value::Object).collect();
+            let result = match cmd {
+                AttentionCmd::Stage { to } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| crate::attention::set_stage(&dir, to, &actions)),
+                AttentionCmd::Report => {
+                    let first = crate::adapters::rows(&crate::attention::log_path(&dir))
+                        .first()
+                        .and_then(|r| r.get("at")?.as_str()?.parse::<Timestamp>().ok());
+                    let dirs =
+                        [(home.join(".claude/projects"), "claude-code"), (home.join(".codex/sessions"), "codex")];
+                    let hours = first.map(|t| crate::attention::agent_hours_since(&dirs, t));
+                    Ok(serde_json::to_string_pretty(&crate::attention::report(&dir, &actions, hours))
+                        .unwrap_or_default())
+                }
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderNudge { cmd, state } => {
             use crate::ladder::nudge;
             let dir = state.unwrap_or_else(crate::quiet::state_dir);
