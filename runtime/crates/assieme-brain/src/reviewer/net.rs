@@ -74,16 +74,18 @@ fn private_or_loopback(ip: IpAddr) -> bool {
 }
 
 /// Plain HTTP only with a key and a private address (10/8, 172.16/12, 192.168/16, 100.64/10, a `.local` name);
-/// loopback always; anything else needs HTTPS.
+/// loopback always; HTTPS is refused until the reviewer has a TLS stack.
 pub fn allowed(base: &str, has_key: bool) -> Result<(), NetError> {
     let (scheme, host, _) = parts(base)?;
     let ip = host.parse::<IpAddr>().ok();
     match scheme.as_str() {
-        "https" => Ok(()),
+        "https" => Err(NetError::NotAllowed(
+            "HTTPS model servers are not supported yet; use the computer's private address with a key.",
+        )),
         "http" if host == "localhost" || ip.is_some_and(|ip| ip.to_canonical().is_loopback()) => Ok(()),
         "http" if !has_key => Err(NetError::NotAllowed("plain HTTP needs a key")),
         "http" if ip.map_or(host.ends_with(".local"), private) => Ok(()),
-        "http" => Err(NetError::NotAllowed("plain HTTP needs a private address; use HTTPS")),
+        "http" => Err(NetError::NotAllowed("plain HTTP needs a private address")),
         _ => Err(NetError::NotAllowed("the address must start with http or https")),
     }
 }
@@ -125,7 +127,7 @@ fn lookup(host: &str, port: u16, timeout: Duration) -> Result<Vec<IpAddr>, NetEr
 }
 
 /// Resolve the host; a pin must be among its addresses and is the one used; every address must be private (or
-/// loopback). Returns the IP to use. HTTPS without a pin may reach any address: the certificate check covers it.
+/// loopback). Returns the IP to use.
 pub fn resolve_checked(e: &Endpoint) -> Result<IpAddr, NetError> {
     resolve_within(e, LOOKUP_TIMEOUT)
 }
@@ -345,7 +347,7 @@ pub(crate) mod tests {
         assert!(matches!(allowed("http://172.32.0.1", true), Err(NetError::NotAllowed(_))));
         assert!(matches!(allowed("http://example.com", true), Err(NetError::NotAllowed(_))));
         assert!(matches!(allowed("ftp://192.168.1.5", true), Err(NetError::NotAllowed(_))));
-        assert_eq!(allowed("https://example.com", false), Ok(()));
+        assert!(matches!(allowed("https://example.com", false), Err(NetError::NotAllowed(_))));
         assert_eq!(allowed("http://127.0.0.1:1234", false), Ok(()));
         assert_eq!(allowed("http://[::1]:1234", false), Ok(()));
         assert_eq!(allowed("http://localhost:1234", false), Ok(()));

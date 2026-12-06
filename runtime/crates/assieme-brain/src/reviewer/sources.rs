@@ -73,18 +73,9 @@ fn pair_at(file: &Path, address: &str, key: &str) -> Result<Vec<String>, NetErro
 
 const SAVE_FAILED: &str = "the pairing could not be saved";
 
-fn https(base: &str) -> bool {
-    base.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
-}
-
-/// Plain HTTP is pinned to the address checked now; HTTPS keeps no pin, the certificate check covers it.
+/// Plain HTTP is pinned to the address checked now; `resolve_checked` applies the address rules first.
 fn pinned(mut e: Endpoint) -> Result<Endpoint, NetError> {
-    if https(&e.base) {
-        net::allowed(&e.base, e.key.is_some())?;
-    } else {
-        // `resolve_checked` applies the address rules first.
-        e.pin = Some(net::resolve_checked(&e)?);
-    }
+    e.pin = Some(net::resolve_checked(&e)?);
     Ok(e)
 }
 
@@ -116,12 +107,7 @@ pub fn paired() -> Option<Endpoint> {
 fn paired_at(file: &Path) -> Option<Endpoint> {
     let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     let base = v["base"].as_str()?.to_string();
-    // Only an HTTPS pairing may lack a pin.
-    let pin = match v["pin"].as_str() {
-        Some(p) => Some(p.parse().ok()?),
-        None if https(&base) => None,
-        None => return None,
-    };
+    let pin = Some(v["pin"].as_str()?.parse().ok()?);
     Some(Endpoint { base, pin, key: v["key"].as_str().map(str::to_string) })
 }
 
@@ -212,16 +198,12 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_paired_over_https_keeps_no_pin() {
-        let e = pinned(Endpoint { base: "https://studio.example:8443".into(), pin: None, key: Some("k".into()) });
-        assert_eq!(e.unwrap().pin, None);
+    fn pairing_over_https_is_refused_for_now() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reviewer-pair.json");
-        save(&file, &Endpoint { base: "https://studio.example:8443".into(), pin: None, key: Some("k".into()) })
-            .unwrap();
-        let back = paired_at(&file).unwrap();
-        assert_eq!((back.base.as_str(), back.pin), ("https://studio.example:8443", None));
-        // Plain HTTP without a pin is not a pairing.
+        assert!(matches!(pair_at(&file, "https://studio.example:8443", "k"), Err(NetError::NotAllowed(_))));
+        assert!(!file.exists());
+        // A file with no pin is not a pairing.
         std::fs::write(&file, r#"{"base": "http://192.168.1.20:1234", "pin": null, "key": "k"}"#).unwrap();
         assert_eq!(paired_at(&file), None);
     }
