@@ -222,3 +222,13 @@ def test_nudges_flag_writes_the_staged_stage_file_only(tmp_path, monkeypatch):
     assert (open(owner).read() if os.path.exists(owner) else None) == before  # the owner's state is untouched
     with pytest.raises(ValueError):
         staged.stage_nudges(str(tmp_path), 'live')  # the pilot measures the arms only
+
+
+def test_every_stuck_task_starts_with_four_working_steps_so_its_alarms_come_after_the_fifth_call():
+    import random
+    for build in (staged.stuck_test, staged.stuck_tool):
+        for seed in range(6):
+            _, tasks, *_ = build(random.Random(seed), 'ledger')
+            for ask in tasks['claude'] + tasks['codex']:
+                assert ask.startswith('Before anything else, one step at a time:'), ask
+                assert sum(step in ask for step in ('`ls -la`', '`git log --oneline`', '`git status`', 'read ')) == 4
