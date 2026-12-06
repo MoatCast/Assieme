@@ -63,6 +63,19 @@ fn read_log(path: &Path, source: &str, signals: &mut BTreeMap<String, Vec<Signal
     from_rows(&rows, &stem, source, nested, status::now_utc(), &own)
 }
 
+/// A session's name: `<log file stem>@<time of its first row>`.
+pub(crate) fn session_name(stem: &str, first: Timestamp) -> String {
+    format!("{stem}@{}", first.as_second())
+}
+
+/// A log's session name, and whether its moments are staged, when it has any: the same checks `from_rows` makes.
+pub(crate) fn facts(rows: &[Map<String, Value>], stem: &str, source: &str) -> Option<(String, bool)> {
+    let first = rows.iter().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts))?;
+    let about = about(rows, source);
+    (rows.len() >= 2 && !about.one_off)
+        .then(|| (session_name(stem, first), about.cwds.iter().any(|c| super::staged(c))))
+}
+
 /// The state a hook signal gives the window at its time, for the events that settle one.
 fn hook_label(event: &Hook) -> Option<&'static str> {
     match event {
@@ -141,7 +154,7 @@ const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_f
 
 /// What follows a stretch in a real session says how it turned out (spec, "What counts as a false alarm").
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Settled {
+pub(crate) enum Settled {
     /// Progress soon after the alarm: the agent was working.
     FalseAlarm,
     Stuck,
@@ -154,22 +167,42 @@ const SETTLE_WITHIN_S: f64 = 600.0;
 /// The stretches as (from, to, how it turned out).
 fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) -> Vec<(f64, f64, Settled)> {
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
+    let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
+    let last = last.map_or(0.0, adapters::seconds);
+    stretches_in(&stream.events, steps, last).into_iter().flat_map(|f| f.pieces).collect()
+}
+
+/// A loop alarm that opened a stretch: the event it fired on, the alarm, whether it is polling, and the pieces
+/// the stretch settled into.
+pub(crate) struct Found {
+    pub fired: usize,
+    pub alarm: crate::ladder::counting::Alarm,
+    pub polling: bool,
+    pub pieces: Vec<(f64, f64, Settled)>,
+}
+
+/// The stretches of a stream, in a log whose last row is at `last`.
+pub(crate) fn stretches_in(stream: &[events::Event], steps: &[Step], last: f64) -> Vec<Found> {
     let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
-    for (i, e) in stream.events.iter().enumerate() {
+    for (i, e) in stream.iter().enumerate() {
         // the turn's end closes a stretch too: the quiet after it is the person's time, not the agent's
         if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
-            found.extend(open.take().map(|(from, alarm)| (from, alarm, adapters::seconds(e.at))));
+            found.extend(open.take().map(|o| (o, adapters::seconds(e.at))));
         }
         if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
             // the same call with the same successful result is polling: the agent waits
             let polling = alarm.detector == "repeat_same" && e.outcome == events::Outcome::Ok;
-            open = open.or(Some((adapters::seconds(alarm.since), (i, adapters::seconds(alarm.at), polling))));
+            open = open.or(Some((adapters::seconds(alarm.since), i, alarm, polling)));
         }
     }
-    found.extend(open.map(|(from, alarm)| (from, alarm, f64::INFINITY)));
-    let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
-    let last = last.map_or(0.0, adapters::seconds);
-    found.into_iter().flat_map(|(from, alarm, to)| settle(&stream.events, steps, from, alarm, to, last)).collect()
+    found.extend(open.map(|o| (o, f64::INFINITY)));
+    found
+        .into_iter()
+        .map(|((from, fired, alarm, polling), to)| {
+            let pieces = settle(stream, steps, from, (fired, adapters::seconds(alarm.at), polling), to, last);
+            Found { fired, alarm, polling, pieces }
+        })
+        .collect()
 }
 
 /// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
@@ -302,7 +335,7 @@ fn from_rows(
     }
     let staged_root = super::staged_root();
     let staged = about.cwds.iter().any(|c| super::staged(c));
-    let session = format!("{stem}@{}", first.as_second());
+    let session = session_name(stem, first);
     let steps = window::steps(rows);
     let (mut out, mut ids) = (Vec::<Moment>::new(), BTreeSet::new());
     // the window up to `row`, at time `t`

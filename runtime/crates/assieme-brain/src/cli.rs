@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{difficulty, moments, score, shadow};
+use crate::ladder::{difficulty, moments, score, shadow, stretches};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -106,6 +106,20 @@ enum Cmd {
         signals: Vec<PathBuf>,
         #[arg(value_name = "OUT.jsonl")]
         out: Option<PathBuf>,
+    },
+    /// Write the ladder's settled alarm stretches, one row of numbers each, from past agent logs. Prints counts only.
+    #[command(hide = true)]
+    LadderStretches {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// A public set with `claude` and `codex` folders of logs (repeatable).
+        #[arg(long, value_name = "DIR")]
+        public_dir: Vec<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
     },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
@@ -237,6 +251,27 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderStretches { claude_dir, codex_dir, public_dir, out } => {
+            let codex = codex_dir
+                .map(|d| vec![d])
+                .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+            let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+            logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+            for d in public_dir {
+                logs.push((d.join("claude"), "claude-code", true));
+                logs.push((d.join("codex"), "codex", true));
+            }
+            match stretches::export(&logs, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderExport { claude_dir, codex_dir, days, signals, out } => {
             let codex = codex_dir
                 .map(|d| vec![d])

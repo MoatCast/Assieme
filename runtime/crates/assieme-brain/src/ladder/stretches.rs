@@ -1,0 +1,344 @@
+//! Settled alarm stretches as rows of numbers: the counting features at the alarm, and how the stretch settled.
+//! A row holds no text: names of detectors, a session id, times and counts only.
+use crate::adapters;
+use crate::ladder::counting::Alarm;
+use crate::ladder::events::{self, Event, Kind, Outcome};
+use crate::ladder::moments::{self, Settled};
+use crate::ladder::score;
+use crate::ladder::window::{self, Step};
+use crate::prelude::*;
+use serde::Serialize;
+use serde_json::json;
+use std::collections::HashSet;
+
+/// What the model sees of the agent at an alarm.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Features {
+    pub repeat_same: f64,
+    pub repeat_error: f64,
+    pub alternating: f64,
+    pub cusum_failures: f64,
+    /// The alarm's value over its threshold.
+    pub alarm_ratio: f64,
+    /// Calls since the turn began (the last prompt).
+    pub steps_in_turn: f64,
+    pub secs_in_turn: f64,
+    /// Calls since the last successful edit to a file not edited before in the turn (`steps_in_turn` when none).
+    pub steps_since_new_edit: f64,
+    pub secs_since_new_edit: f64,
+    /// Seconds since a test run in the turn passed (`secs_in_turn` when none).
+    pub secs_since_pass: f64,
+    /// Failed calls among the last 10.
+    pub fails_last10: f64,
+    /// Distinct (tool, input) among the last 10 calls.
+    pub distinct_inputs_last10: f64,
+    /// Trailing calls with the same tool and input as the last one.
+    pub same_input_run: f64,
+    /// Output tokens per call, over the last 10 calls.
+    pub tokens_per_step_last10: f64,
+    /// 1.0 for a Codex session.
+    pub codex: f64,
+}
+
+impl Features {
+    pub const NAMES: [&'static str; 15] = [
+        "repeat_same",
+        "repeat_error",
+        "alternating",
+        "cusum_failures",
+        "alarm_ratio",
+        "steps_in_turn",
+        "secs_in_turn",
+        "steps_since_new_edit",
+        "secs_since_new_edit",
+        "secs_since_pass",
+        "fails_last10",
+        "distinct_inputs_last10",
+        "same_input_run",
+        "tokens_per_step_last10",
+        "codex",
+    ];
+}
+
+/// The features at event `upto`, from the events up to and including it: nothing after the alarm is read.
+pub fn features(events: &[Event], upto: usize, alarm: &Alarm, codex: bool) -> Features {
+    let events = &events[..=upto];
+    let secs = |a: &Event, b: &Event| (adapters::seconds(a.at) - adapters::seconds(b.at)).max(0.0);
+    let calls = |r: &[Event]| r.iter().filter(|e| e.kind == Kind::Call).count() as f64;
+    let start = events.iter().rposition(|e| matches!(e.kind, Kind::Prompt { .. })).unwrap_or(0);
+    let (turn, last) = (&events[start..], &events[upto]);
+    let (steps_in_turn, secs_in_turn) = (calls(turn), secs(last, &turn[0]));
+    let (mut seen, mut fresh) = (HashSet::new(), None);
+    for (i, e) in turn.iter().enumerate() {
+        if e.edits.iter().filter(|f| seen.insert(f.as_str())).count() > 0 {
+            fresh = Some(i);
+        }
+    }
+    let (steps_since_new_edit, secs_since_new_edit) =
+        fresh.map_or((steps_in_turn, secs_in_turn), |i| (calls(&turn[i + 1..]), secs(last, &turn[i])));
+    let secs_since_pass =
+        turn.iter().rfind(|e| e.test.as_ref().is_some_and(|t| t.passed)).map_or(secs_in_turn, |e| secs(last, e));
+    let recent: Vec<usize> = (0..=upto).rev().filter(|&i| events[i].kind == Kind::Call).take(10).collect();
+    let window = recent.last().map_or(&events[upto..], |&i| &events[i..]);
+    let key = |e: &Event| (e.tool.clone(), e.input);
+    let distinct = recent.iter().map(|&i| key(&events[i])).collect::<HashSet<_>>().len() as f64;
+    let same_input_run = recent.iter().take_while(|&&i| key(&events[i]) == key(&events[recent[0]])).count() as f64;
+    let fails = recent.iter().filter(|&&i| events[i].outcome == Outcome::Error).count() as f64;
+    let tokens: i64 = window.iter().map(|e| e.tokens).sum();
+    let on = |d: &str| f64::from(alarm.detector == d);
+    Features {
+        repeat_same: on("repeat_same"),
+        repeat_error: on("repeat_error"),
+        alternating: on("alternating"),
+        cusum_failures: on("cusum_failures"),
+        alarm_ratio: if alarm.threshold == 0.0 { 0.0 } else { alarm.value / alarm.threshold },
+        steps_in_turn,
+        secs_in_turn,
+        steps_since_new_edit,
+        secs_since_new_edit,
+        secs_since_pass,
+        fails_last10: fails,
+        distinct_inputs_last10: distinct,
+        same_input_run: if recent.is_empty() { 0.0 } else { same_input_run },
+        tokens_per_step_last10: if recent.is_empty() { 0.0 } else { tokens as f64 / recent.len() as f64 },
+        codex: f64::from(codex),
+    }
+}
+
+/// One alarm that opened a stretch, with how the stretch settled.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stretch {
+    /// As `moments::Moment::session`.
+    pub session: String,
+    /// "claude" or "codex".
+    pub kind: String,
+    pub public: bool,
+    pub staged: bool,
+    /// The alarm's time, unix seconds.
+    pub at: f64,
+    pub detector: String,
+    /// The session's agent hours, the same on each of its rows.
+    pub hours: f64,
+    /// "stuck" when any piece of the stretch settled stuck, else "false alarm" when one did; null otherwise.
+    pub label: Option<String>,
+    pub features: Features,
+}
+
+/// The stretches of a stream. Polling alarms are left out.
+fn rows_of(stream: &[Event], steps: &[Step], last: f64, codex: bool, base: &Stretch) -> Vec<Stretch> {
+    let hours = score::agent_hours(stream);
+    moments::stretches_in(stream, steps, last)
+        .into_iter()
+        .filter(|f| !f.polling)
+        .map(|f| {
+            let pieces = || f.pieces.iter().map(|p| p.2);
+            let label = if pieces().any(|s| s == Settled::Stuck) {
+                Some("stuck")
+            } else if pieces().any(|s| s == Settled::FalseAlarm) {
+                Some("false alarm")
+            } else {
+                None
+            };
+            Stretch {
+                at: adapters::seconds(f.alarm.at),
+                detector: f.alarm.detector.into(),
+                hours,
+                label: label.map(String::from),
+                features: features(stream, f.fired, &f.alarm, codex),
+                ..base.clone()
+            }
+        })
+        .collect()
+}
+
+/// One log's stretches. `source` is `status::Agent::source`. Subagent logs are left out: the live runner never
+/// watches them.
+pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
+    let rows = adapters::rows(path);
+    if crate::ladder::subagent_log(path, &rows) {
+        return vec![];
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some((session, staged)) = moments::facts(&rows, &stem, source) else { return vec![] };
+    let codex = source == "codex";
+    let stream = if codex { events::codex(&rows) } else { events::claude(&rows) };
+    let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
+    let base = Stretch {
+        session,
+        kind: if codex { "codex" } else { "claude" }.into(),
+        public,
+        staged,
+        at: 0.0,
+        detector: String::new(),
+        hours: 0.0,
+        label: None,
+        features: Features::default(),
+    };
+    rows_of(&stream.events, &window::steps(&rows), last.map_or(0.0, adapters::seconds), codex, &base)
+}
+
+/// Writes the stretches of every log under `logs` (folder, `status::Agent::source`, public) to `out`, one JSON line
+/// each, and returns counts, never text: rows and sessions per label, kind and public.
+pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Value> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+    // the owner's sessions are in it: readable by the owner alone
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
+    let mut writer = std::io::BufWriter::new(file);
+    let mut cells: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
+    let mut read = 0;
+    for (root, source, public) in logs {
+        for path in adapters::glob_deep(root) {
+            read += 1;
+            for row in stretches(&path, source, *public) {
+                writeln!(writer, "{}", serde_json::to_string(&row)?)?;
+                let cell = format!(
+                    "{}|{}|{}",
+                    row.label.as_deref().unwrap_or("unsettled"),
+                    row.kind,
+                    if row.public { "public" } else { "owner" }
+                );
+                let (rows, sessions) = cells.entry(cell).or_default();
+                *rows += 1;
+                sessions.insert(row.session);
+            }
+        }
+    }
+    writer.flush()?;
+    let counts: Map<String, Value> =
+        cells.into_iter().map(|(k, (rows, s))| (k, json!({"rows": rows, "sessions": s.len()}))).collect();
+    Ok(json!({"logs": read, "stretches": counts, "file": out}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ladder::counting::{Counting, Thresholds};
+    use crate::ladder::events::TestRun;
+
+    fn at(t: i64) -> Timestamp {
+        Timestamp::from_second(1_795_600_800 + t).unwrap()
+    }
+    fn call(t: i64, input: u64, ok: bool) -> Event {
+        let outcome = if ok { Outcome::Ok } else { Outcome::Error };
+        Event { tool: "Bash".into(), input, outcome, result: input, ..Event::new(at(t), Kind::Call) }
+    }
+    fn prompt(t: i64) -> Event {
+        Event::new(at(t), Kind::Prompt { person: true })
+    }
+    fn edit(t: i64, file: &str) -> Event {
+        Event { tool: "Edit".into(), input: t as u64, edits: vec![file.into()], ..Event::new(at(t), Kind::Call) }
+    }
+    fn alarm(detector: &'static str) -> Alarm {
+        Alarm { detector, at: at(0), since: at(0), value: 3.0, threshold: 2.0 }
+    }
+    fn base() -> Stretch {
+        Stretch {
+            session: "s@1".into(),
+            kind: "claude".into(),
+            public: false,
+            staged: false,
+            at: 0.0,
+            detector: String::new(),
+            hours: 0.0,
+            label: None,
+            features: Features::default(),
+        }
+    }
+    /// A turn, then three failures of one command (the alarm, at second 30), then `after`.
+    fn loop_then(after: Vec<Event>) -> Vec<Event> {
+        let mut v = vec![prompt(0), call(10, 1, false), call(20, 1, false), call(30, 1, false)];
+        v.extend(after);
+        v
+    }
+    fn rows(events: &[Event], last: i64) -> Vec<Stretch> {
+        rows_of(events, &[], adapters::seconds(at(last)), false, &base())
+    }
+
+    #[test]
+    fn features_ignore_events_after_the_alarm() {
+        let head = vec![prompt(0), edit(5, "a"), call(10, 1, false), call(20, 1, false), call(30, 1, false)];
+        let (mut a, mut b) = (head.clone(), head);
+        a.extend([call(40, 2, true), edit(50, "b")]);
+        b.extend([call(35, 1, false), prompt(36), Event { tokens: 900, ..Event::new(at(37), Kind::Usage) }]);
+        let al = alarm("repeat_error");
+        assert_eq!(features(&a, 4, &al, false), features(&b, 4, &al, false));
+    }
+
+    #[test]
+    fn a_settled_stuck_stretch_is_exported_with_its_label() {
+        // nothing new for 10 minutes after the alarm, and the log goes on
+        let events = loop_then(vec![call(700, 9, true)]);
+        let got = rows(&events, 700);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].label.as_deref(), Some("stuck"));
+        assert_eq!(got[0].detector, "repeat_error");
+        assert_eq!(got[0].at, adapters::seconds(at(30)));
+        assert_eq!(got[0].features.repeat_error, 1.0);
+        assert!(got[0].hours > 0.0);
+    }
+
+    #[test]
+    fn a_false_alarm_is_exported_as_false_alarm() {
+        let events = loop_then(vec![edit(60, "new.rs")]);
+        assert_eq!(rows(&events, 60)[0].label.as_deref(), Some("false alarm"));
+    }
+
+    #[test]
+    fn an_unsettled_stretch_has_no_label() {
+        // the log ends 30 seconds after the alarm: neither progress nor 10 minutes without it
+        let events = loop_then(vec![call(60, 9, true)]);
+        let got = rows(&events, 60);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].label, None);
+    }
+
+    #[test]
+    fn polling_alarms_are_not_exported() {
+        let mut events = vec![prompt(0)];
+        events.extend((1..=5).map(|i| call(i * 10, 1, true)));
+        events.push(call(700, 9, true));
+        assert!(rows(&events, 700).is_empty());
+        // and the alarm is the polling one
+        let mut c = Counting::new(Thresholds::default());
+        assert!(events.iter().any(|e| c.push(e).iter().any(|a| a.detector == "repeat_same")));
+    }
+
+    #[test]
+    fn steps_since_new_edit_counts_from_the_last_edit_to_a_file_not_edited_before_in_the_turn() {
+        let events = vec![
+            prompt(0),
+            edit(10, "a"),
+            edit(20, "b"),
+            edit(30, "a"), // a again: not new
+            call(40, 1, true),
+            call(50, 2, true),
+        ];
+        let f = features(&events, 5, &alarm("repeat_same"), false);
+        // after the edit of b: the second edit of a and two calls
+        assert_eq!(f.steps_since_new_edit, 3.0);
+        assert_eq!(f.secs_since_new_edit, 30.0);
+        assert_eq!(f.steps_in_turn, 5.0);
+        assert_eq!(f.secs_in_turn, 50.0);
+        let none = features(&[prompt(0), call(10, 1, true)], 1, &alarm("repeat_same"), false);
+        assert_eq!((none.steps_since_new_edit, none.secs_since_pass), (1.0, 10.0));
+    }
+
+    #[test]
+    fn secs_since_pass_reads_the_last_passing_test() {
+        let pass = Event { test: Some(TestRun { passed: true, touches_edited: true }), ..call(20, 5, true) };
+        let f = features(&[prompt(0), pass, call(50, 1, false)], 2, &alarm("repeat_error"), true);
+        assert_eq!((f.secs_since_pass, f.codex, f.alarm_ratio), (30.0, 1.0, 1.5));
+    }
+
+    #[test]
+    fn rows_hold_no_text() {
+        let marker = "xyzzy-secret-word";
+        let mut events = loop_then(vec![call(700, 9, true)]);
+        events[1].sig = Some(marker.into());
+        let rows = rows(&events, 700);
+        let json = serde_json::to_string(&rows).unwrap();
+        assert!(!json.contains(marker) && json.contains("repeat_error"));
+    }
+}
