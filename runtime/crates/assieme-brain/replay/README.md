@@ -33,3 +33,31 @@ Nobody reads or labels a window by hand.
 4. Run `testset` once. It writes the frozen set to `~/.local/state/assieme/ladder/testset/` (the brain's data folder), leaves out Claude's labels of any cell the check fails, and lists the cells below the minimums; those always go to you. To rebuild, delete that folder by hand; `pools.json` beside it keeps every session's pool.
 
 Agents started outside Assieme are not in the core, so their screens cannot be recorded. To label some, start those agents from Assieme for a while, or paste a screen into a file and ask for it to be added.
+
+## The reviewer's examples, admission test and score (6 December 2026)
+
+The reviewer reads finished work and may add a note to the review panel (never a block). Before notes show, its source (the person's Claude plan, a model server or a paired computer) is tested on public finished work. All of it runs on this Mac; the commands print counts only.
+
+| Step | Command |
+|---|---|
+| Label public SWE-chat sessions by their commit record | `uv run ladder.py swe-chat-outcomes ~/.local/share/assieme-dev/public/swe-chat/sessions.parquet ~/.local/share/assieme-dev/ladder/swe-chat-outcomes.jsonl` |
+| Draw the examples: sessions of the frozen set's test-public pool with test output, 20 per label, from a fixed seed (Rust) | `asm cli reviewer-examples [--claude-dir …/claude] [--codex-dir …/codex] [--labels …/swe-chat-outcomes.jsonl] [--pools …/pools.json] [--seed 1]` (writes `reviewer-examples.jsonl` in the state folder) |
+| Run the admission test: the chosen source answers on every example, one call at a time (Rust) | `asm cli reviewer-test` (writes `reviewer-admission.json`, mode 0600, in the state folder; takes no arguments) |
+| Score the shadow log's flags against what the person did with the work | `asm cli reviewer-score` (takes no arguments) |
+
+`reviewer-test` uses the review source the person chose (`reviewer.choose`). It prints the number of model calls first: one per example for Claude, two for a model server (a draft, then the answer). On the person's plan it spends calls, but admission runs count towards no daily cap.
+
+Labels come from the public commit record, never from a model's rating of the session:
+- `as_is`: the agent's lines were committed and the person modified or removed none of them.
+- `changed`: the person modified or removed agent lines before committing.
+- `not_committed`: the agent edited files and nothing was committed.
+
+A session that fits none of these has no row. A person's edit is not always a correction, so the labels are noisy; this is why the floor below is set on a bound, not on the plain rate.
+
+Admission has two bars:
+1. Validity: at least 95% of the examples drawn (rounded up) get a valid enum answer. A source that fails this stays off.
+2. The precision floor, which decides whether notes show: the "likely unfinished" and "likely wrong" flags are counted as right on `changed` and `not_committed` work. The 95% Clopper-Pearson lower bound of that precision must be at least 0.60, over at least 20 flags. Below it, the result is stored and notes stay off.
+
+Live flags can turn notes off. Once 20 or more flags have a recorded outcome (`reviewer-score` shows them), a lower bound under 0.60 turns notes off until a new admission run meets the floor.
+
+A stored result goes stale, and notes go off with it, when the review source or its model changed, the model's details changed (its `/v1/models` metadata, or Claude's model and effort), the review prompt or answer schema changed, or the Claude Code or Codex version changed. Run `reviewer-test` again.
