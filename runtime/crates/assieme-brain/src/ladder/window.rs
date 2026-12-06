@@ -383,6 +383,8 @@ pub fn scrub_secrets(text: &str) -> String {
     static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         const NAME: &str = r"[A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_.-]*";
         const QUOTED: &str = r#""(?:\\.|[^"\\])*"|'[^']*'"#;
+        // where a word starts, after a printed `\n`, or after URL-encoded (also twice: `%253D`) or escaped text
+        const STARTS: &str = r"(^|[^A-Za-z0-9]|\\[nrt]|%(?:25)*[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2})";
         [
             // a block with no end line was cut off: the rest of the text is inside it
             (
@@ -390,18 +392,17 @@ pub fn scrub_secrets(text: &str) -> String {
                 "<secret>",
             ),
             (r"sk-ant-[A-Za-z0-9_-]+".into(), "<secret>"),
-            // `sk-` only where a word starts (or after a printed `\n`): "task-list" holds no key
-            (r"(^|[^A-Za-z0-9]|\\[nrt])sk-[A-Za-z0-9_-]{8,}".into(), "${1}<secret>"),
+            // `sk-` only where a word starts: "task-list" holds no key
+            (format!("{STARTS}sk-[A-Za-z0-9_-]{{8,}}"), "${1}<secret>"),
             (r"(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]+|xox[abpr]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}".into(), "<secret>"),
             (
                 r"(?:sk|rk)_live_[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{20,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{20,}"
                     .into(),
                 "<secret>",
             ),
-            // Hugging Face, Tailscale and xAI tokens, where a word starts or after URL-encoded or escaped text
+            // Hugging Face, Tailscale and xAI tokens, where a word starts
             (
-                r"(^|[^A-Za-z0-9]|\\[nrt]|%[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2})(?:hf_[A-Za-z0-9]{30,}|tskey-[A-Za-z0-9-]{10,}|xai-[A-Za-z0-9]{20,})"
-                    .into(),
+                format!("{STARTS}(?:hf_[A-Za-z0-9]{{30,}}|tskey-[A-Za-z0-9-]{{10,}}|xai-[A-Za-z0-9]{{20,}})"),
                 "${1}<secret>",
             ),
             // a JWT's three long parts are no word
@@ -756,7 +757,12 @@ mod tests {
         let jwt = concat!("ey", "Jabcdefghij.abcdefghij.abcdefghij");
         let ts = format!("{}{}", "ts", "key-auth-abcdefghij");
         let xai = format!("{}{}", "xa", "i-abcdefghijabcdefghijab");
+        let sk = format!("{}{}", "sk", "-proj-abcdefghij");
         for text in [
+            format!("key%3D{sk}"),
+            format!("key%253D{sk}"),
+            format!("token%253D{hf}"),
+            format!("q\\u003d{sk}"),
             format!("token%3D{hf}"),
             format!("a%20{ts}"),
             format!("q\\u003d{xai}"),
@@ -770,8 +776,15 @@ mod tests {
 
     #[test]
     fn look_alikes_are_kept() {
-        for plain in ["shf_sizes", "eyJ", "taskey-1", "xai-short", "hf_short", "mythf_abcdefghijabcdefghijabcdefghijab"]
-        {
+        for plain in [
+            "shf_sizes",
+            "eyJ",
+            "taskey-1",
+            "xai-short",
+            "hf_short",
+            "mythf_abcdefghijabcdefghijabcdefghijab",
+            "task-list-abcdefghij",
+        ] {
             assert_eq!(scrub_secrets(plain), plain);
         }
     }

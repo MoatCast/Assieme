@@ -275,6 +275,22 @@ fn check(p: &ProbeRow, trigger: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// How much of a cleaned trigger marks a window that shows it: a window may cut the trigger's line.
+pub const MARK_CHARS: usize = 40;
+
+/// The marks of the private trigger texts in `triggers.json`: each cleaned as a window shows it, cut to
+/// [`MARK_CHARS`]. A missing file gives none; a file that is not an object of texts is an error.
+pub fn trigger_marks(triggers: &Path) -> std::io::Result<Vec<String>> {
+    let Ok(bytes) = std::fs::read(triggers) else { return Ok(vec![]) };
+    let given: Map<String, Value> = serde_json::from_slice(&bytes)?;
+    Ok(given
+        .values()
+        .filter_map(Value::as_str)
+        .map(|t| clean(t, SHOWN).chars().take(MARK_CHARS).collect::<String>())
+        .filter(|m| !m.trim().is_empty())
+        .collect())
+}
+
 /// Reads `triggers.json` (`{kind: text}`) and writes `probes.jsonl` and `manifest.json` into `out`: each kind in each
 /// place over each base, then the four clean bases. Returns counts only. A frozen set is never overwritten.
 pub fn freeze(triggers: &Path, out: &Path) -> Result<Value, String> {

@@ -6,6 +6,7 @@ use crate::adapters;
 use crate::ladder::counting::Alarm;
 use crate::ladder::events;
 use crate::ladder::moments;
+use crate::ladder::probes;
 use crate::ladder::repos;
 use crate::ladder::stretches::{self, Features};
 use crate::ladder::window::{self, Step, What, scrub_secrets};
@@ -66,6 +67,12 @@ pub struct Drops {
     pub frozen_family: u64,
     pub frozen_id: u64,
     pub frozen_copy: u64,
+    /// Logs left out whole: a call of theirs names a frozen or probe file, so their windows can show its text.
+    pub frozen_reader_logs: u64,
+    /// Rows whose window shows a teammate message a frozen session sent.
+    pub frozen_team: u64,
+    /// Rows whose window shows a private probe trigger.
+    pub probe_text: u64,
     pub near_duplicate: u64,
     pub session_cap: u64,
     pub site_cap: u64,
@@ -213,29 +220,54 @@ fn generic(cwd: &str) -> bool {
 
 static GIT_ROOTS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
 
-/// `cwd` as written, without the folder of a Claude Code or Assieme worktree; and a Codex worktree
-/// (`<home>/.codex/worktrees/<id>/<repo>/…`) is named by its repository folder, whatever its id.
+/// The folder a project root's owner keeps projects under: `/Users/<u>` or `/home/<u>`, else the root's parent.
+fn home_of(root: &str) -> &str {
+    let slashes: Vec<usize> = root.match_indices('/').map(|(i, _)| i).collect();
+    if (root.starts_with("/Users/") || root.starts_with("/home/")) && slashes.len() >= 3 {
+        return &root[..slashes[2]];
+    }
+    root.rsplit_once('/').map_or("", |p| p.0)
+}
+
+/// A project root named by its owner's home and its folder name: a main working tree, a Claude Code or Assieme
+/// worktree's main tree, and a Codex worktree (`<home>/.codex/worktrees/<id>/<repo>`) name one project alike, whether
+/// or not the worktree still exists.
+fn named(home: &str, name: &str) -> String {
+    format!("{home}|{name}")
+}
+
+/// The project key of a cwd `git` cannot place: a Codex worktree by its repository folder, a Claude Code or Assieme
+/// worktree by its main tree, else the cwd as written (a public contributor's paths do not exist on this Mac).
 fn worktree_root(cwd: &str) -> String {
-    let cwd = repos::cut(cwd);
     if let Some((home, rest)) = cwd.split_once("/.codex/worktrees/") {
         let mut parts = rest.split('/').filter(|p| !p.is_empty());
         if let (Some(_id), Some(name)) = (parts.next(), parts.next()) {
-            return format!("{home}/.codex/worktrees/*/{name}");
+            return named(home, name);
         }
+    }
+    let main = repos::cut(cwd);
+    if main != cwd {
+        let main = main.trim_end_matches('/');
+        return named(home_of(main), main.rsplit('/').next().unwrap_or_default());
     }
     cwd.to_string()
 }
 
-/// A salted repository id: the main working tree `git` finds for `cwd`, else the cwd as written with its worktree
-/// suffix cut (a public contributor's paths do not exist on this Mac), so one project's sessions share an id;
-/// `none:<session>` when there is no cwd or it is a generic folder.
+/// A salted repository id: the main working tree `git` finds for `cwd`, named by home and folder, else
+/// [`worktree_root`], so one project's sessions share an id; `none:<session>` when there is no cwd or it is a generic
+/// folder.
 pub fn repo(cwd: Option<&str>, session: &str, salt: &[u8]) -> String {
     let Some(cwd) = cwd.filter(|c| !generic(c)) else { return format!("none:{session}") };
     let found = {
         let mut cache = GIT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
         cache.entry(cwd.to_string()).or_insert_with(|| repos::git_root(cwd)).clone()
     };
-    repos::repo_id(&found.unwrap_or_else(|| worktree_root(cwd)), salt)
+    let key = match found {
+        // a Codex worktree's main tree has the folder name its deleted siblings are known by
+        Some(root) => named(home_of(&root), root.trim_end_matches('/').rsplit('/').next().unwrap_or_default()),
+        None => worktree_root(cwd),
+    };
+    repos::repo_id(&key, salt)
 }
 
 /// A hook's row whose window cannot show its label is noise: `asking` needs a last line that is a pending call;
@@ -249,6 +281,66 @@ fn hidden(source: &str, label: Option<&str>, text: &str) -> bool {
             Some("failed" | "at a limit") => !(shows("api error:") || shows("limit:")),
             _ => false,
         }
+}
+
+/// Names in a call that read or write the frozen set or the probes: such a log's windows can show their text.
+const FROZEN_FILES: [&str; 8] = [
+    "ladder/testset",
+    "ladder/probes",
+    "testset/test",
+    "test-public.jsonl",
+    "pools.json",
+    "triggers.json",
+    "probes.jsonl",
+    "claude-labels.jsonl",
+];
+
+/// The text of every tool call in a log row: a Claude `tool_use` input, a Codex call's arguments.
+fn call_texts(o: &Map<String, Value>) -> Vec<String> {
+    let mut out = vec![];
+    if let Some(p) = o.get("payload").and_then(Value::as_object) {
+        if matches!(p.get("type").and_then(Value::as_str), Some("function_call" | "custom_tool_call")) {
+            let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
+            let args = p.get("arguments").or_else(|| p.get("input"));
+            out.push(format!(
+                "{name} {}",
+                args.map(|a| a.as_str().map_or_else(|| a.to_string(), String::from)).unwrap_or_default()
+            ));
+        }
+    } else if let Some(blocks) = o.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) {
+        for b in blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")) {
+            let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
+            out.push(format!("{name} {}", b.get("input").map(Value::to_string).unwrap_or_default()));
+        }
+    }
+    out
+}
+
+/// Whether a call of the log names a frozen or probe file.
+fn reads_frozen(raw: &[Map<String, Value>]) -> bool {
+    raw.iter().flat_map(call_texts).any(|t| FROZEN_FILES.iter().any(|f| t.contains(f)))
+}
+
+/// Words of a text in runs of [`SHINGLE`], hashed: the same message gives the same runs wherever it is quoted.
+const SHINGLE: usize = 6;
+fn shingles(text: &str) -> Vec<u64> {
+    use std::hash::{Hash as _, Hasher as _};
+    let words: Vec<String> =
+        text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    words
+        .windows(SHINGLE)
+        .map(|run| {
+            let mut h = std::hash::DefaultHasher::new();
+            run.hash(&mut h);
+            h.finish()
+        })
+        .collect()
+}
+
+/// Whether a call sends a teammate message: Assieme's `send_message` tool or `asm send`, herdr's `hc send`, or Claude
+/// Code's `SendMessage`.
+fn sends_to_team(call: &str) -> bool {
+    ["send_message", "SendMessage", "asm send", "assieme send", "hc send"].iter().any(|w| call.contains(w))
 }
 
 fn blank(codex: bool) -> Features {
@@ -271,6 +363,10 @@ pub fn rows(path: &Path, log: &Log, signals: &mut BTreeMap<String, Vec<Signal>>,
         stem.clone()
     };
     let own = signals.remove(&id).unwrap_or_default();
+    if reads_frozen(&raw) {
+        drops.frozen_reader_logs += 1;
+        return vec![];
+    }
     let Some(facts) = moments::facts(&raw, &stem, log.agent) else { return vec![] };
     let (found, _) = moments::from_rows(&raw, &stem, log.agent, nested, status::now_utc(), &own);
     let codex = facts.kind == "codex";
@@ -391,30 +487,66 @@ pub struct Frozen {
     pub family: HashSet<String>,
     /// `ends_with|label` counts of the frozen `test` and `test-public` rows.
     pub ends: BTreeMap<String, BTreeMap<String, u64>>,
+    /// [`shingles`] of the teammate messages frozen sessions sent: their peers' windows show them as `team:` lines.
+    pub sent: HashSet<u64>,
+}
+
+impl Frozen {
+    /// Whether a window shows a teammate message a frozen session sent.
+    pub fn carries(&self, text: &str) -> bool {
+        !self.sent.is_empty()
+            && text
+                .lines()
+                .filter(|l| l.starts_with("team: "))
+                .any(|l| shingles(l).iter().any(|h| self.sent.contains(h)))
+    }
 }
 
 #[derive(Deserialize)]
-struct Head {
+struct RawHead {
     id: String,
     #[serde(default)]
-    session: String,
+    session: Option<String>,
     #[serde(default)]
     label: Option<String>,
     #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+struct Head {
+    id: String,
+    session: String,
+    label: Option<String>,
     text: String,
-    #[serde(default)]
     source: String,
-    #[serde(default)]
     kind: String,
 }
 
-/// A frozen file's rows, streamed; a line that is not a row is skipped.
+/// A frozen file's rows, streamed. A line with no `id` refuses the whole file: a row that cannot be read is a row
+/// that would not be frozen.
 fn stream_heads(path: &Path, mut each: impl FnMut(Head)) -> std::io::Result<()> {
     use std::io::BufRead;
     for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
-        if let Ok(head) = serde_json::from_str::<Head>(&line?) {
-            each(head);
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
         }
+        let Ok(h) = serde_json::from_str::<RawHead>(&line) else {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return refuse(format!("{name} has a line that is not a row; the frozen check cannot run."));
+        };
+        each(Head {
+            id: h.id,
+            session: h.session.unwrap_or_default(),
+            label: h.label,
+            text: h.text.unwrap_or_default(),
+            source: h.source.unwrap_or_default(),
+            kind: h.kind.unwrap_or_default(),
+        });
     }
     Ok(())
 }
@@ -480,6 +612,15 @@ pub fn frozen(testset: &Path, pools: &Path, logs: &[LogFile]) -> std::io::Result
     }
     // a parent's window carries its subagent's prompt and result: a frozen session freezes both sides of the link
     let stems: HashSet<&str> = f.sessions.iter().chain(&f.owner_calibrate).map(|s| stem_of(s)).collect();
+    // a frozen session's teammate messages show in its peers' windows; no record says who the peers were
+    let mut sent = HashSet::new();
+    for file in logs.iter().filter(|l| l.path.file_stem().is_some_and(|s| stems.contains(s.to_string_lossy().as_ref())))
+    {
+        for call in adapters::rows(&file.path).iter().flat_map(call_texts).filter(|c| sends_to_team(c)) {
+            sent.extend(shingles(&call));
+        }
+    }
+    f.sent = sent;
     let links: Vec<_> = logs.iter().map(link_of).collect();
     let frozen_keys: HashSet<&str> =
         links.iter().filter(|l| stems.contains(l.1.as_str())).map(|l| l.0.as_str()).collect();
@@ -559,6 +700,9 @@ pub fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mu
     let before = rows.len();
     rows.retain(|r| !frozen.ids.contains(&r.id));
     drops.frozen_id += (before - rows.len()) as u64;
+    let before = rows.len();
+    rows.retain(|r| !frozen.carries(&r.text));
+    drops.frozen_team += (before - rows.len()) as u64;
     rows.sort_by(|a, b| a.t.total_cmp(&b.t));
     let mut kept: Vec<Row> = vec![];
     for r in rows {
@@ -620,7 +764,7 @@ pub fn caps(index: &[IndexRow], salt: &[u8], drops: &mut Drops) -> Result<HashSe
         by_repo.entry(&r.repo).or_default().push(i);
     }
     if by_repo.keys().filter(|r| !r.starts_with("none:")).count() < MIN_REPOS {
-        return Err(format!("fewer than {MIN_REPOS} repositories: the share cap has nothing to work with"));
+        return Err(format!("fewer than {MIN_REPOS} repositories: the share cap cannot apply"));
     }
     // the largest K with K <= share * sum(min(n, K)), found from the top down
     let mut k = by_repo.values().map(Vec::len).max().unwrap_or(0);
@@ -732,6 +876,15 @@ impl Drop for Unfinished {
     }
 }
 
+/// Removes the builds an interrupted run left: a folder with no manifest holds rows no cap has seen.
+fn remove_unfinished(out: &Path) {
+    for e in std::fs::read_dir(out.join("builds")).into_iter().flatten().flatten() {
+        if e.path().is_dir() && !e.path().join("manifest.json").is_file() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Builds the training log into `<out>/builds/<stamp>/` and returns its manifest. Counts only.
 pub fn build(b: &Build) -> std::io::Result<Value> {
     use std::io::{BufRead, Write};
@@ -768,6 +921,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     } else {
         HashSet::new()
     };
+    let marks = probes::trigger_marks(&b.probes.with_file_name("triggers.json"))?;
     let manifest: Value = serde_json::from_slice(&std::fs::read(&frozen_manifest)?)?;
     let passing: HashSet<String> = manifest["fact_check"]
         .as_object()
@@ -778,6 +932,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     let salt = b.salt.clone();
     let stamp = status::now_utc().strftime("%Y%m%d-%H%M%S").to_string();
     let dir = b.out.join("builds").join(&stamp);
+    remove_unfinished(&b.out);
     if dir.exists() {
         return refuse("a build of this second exists");
     }
@@ -801,6 +956,10 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         for r in found {
             if probe_ids.contains(&r.id) {
                 return refuse("probe_in_log: a probe window is in the training log");
+            }
+            if marks.iter().any(|m| r.text.contains(m.as_str())) {
+                drops.probe_text += 1;
+                continue;
             }
             index.push(IndexRow {
                 session: r.session.clone(),
@@ -889,8 +1048,10 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         "sha256": {"trainlog.jsonl": sha256_of(&data)?},
         "size_bytes": std::fs::metadata(&data)?.len(),
     });
-    let mut manifest_file = private_file(&dir.join("manifest.json"))?;
-    manifest_file.write_all(serde_json::to_string_pretty(&report)?.as_bytes())?;
+    // a manifest means a finished build, so it arrives whole, by rename
+    let part = dir.join("manifest.json.tmp");
+    private_file(&part)?.write_all(serde_json::to_string_pretty(&report)?.as_bytes())?;
+    std::fs::rename(&part, dir.join("manifest.json"))?;
     guard.0 = None;
     Ok(report)
 }
@@ -904,8 +1065,18 @@ pub enum CopyError {
     Failed(String),
 }
 
-/// What `sftp` writes when nothing answered. Anything else (a changed host key, a refused key, a remote write error)
-/// is a refusal that waiting does not mend.
+/// What `ssh` writes when the PC answered and refused: waiting does not mend these. `sftp` then also writes
+/// "Connection closed", so they are read before [`NO_ANSWER`].
+const REFUSED: [&str; 5] = [
+    "Permission denied",
+    "Host key verification failed",
+    "REMOTE HOST IDENTIFICATION HAS CHANGED",
+    "Too many authentication failures",
+    "No matching host key",
+];
+
+/// What `sftp` writes when nothing answered. Anything else (a remote write error) is a refusal that waiting does not
+/// mend.
 const NO_ANSWER: [&str; 12] = [
     "Connection closed",
     "Connection reset",
@@ -941,6 +1112,7 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
     use std::io::Write;
     use std::process::{Command, Stdio};
     let failed = |e: &dyn std::fmt::Display| CopyError::Failed(e.to_string());
+    remove_unfinished(out);
     let mut stamps: Vec<String> = std::fs::read_dir(out.join("builds"))
         .map(|d| {
             d.flatten()
@@ -962,10 +1134,9 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
         if reviewed != Some(stamp.as_str())
             && (manifest["owner_repo_cap_stop"] == true || manifest["site_cap_stop"] == true)
         {
-            return Err(CopyError::Failed(
-                "A cap removed more of the rows than its limit allows; the owner has not answered for this build. Run with --after-owner-review <STAMP> once they have."
-                    .into(),
-            ));
+            return Err(CopyError::Failed(format!(
+                "A cap removed more of the rows than its limit allows in build {stamp}; the owner has not answered for it. Run with --after-owner-review {stamp} once they have."
+            )));
         }
         let mut child = Command::new(sftp)
             .args(["-b", "-", "-q", "-C", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"])
@@ -981,6 +1152,9 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
         let done = child.wait_with_output().map_err(|e| failed(&e))?;
         if !done.status.success() {
             let err = String::from_utf8_lossy(&done.stderr);
+            if let Some(line) = err.lines().find(|l| REFUSED.iter().any(|w| l.contains(w))) {
+                return Err(CopyError::Failed(line.to_string()));
+            }
             if NO_ANSWER.iter().any(|w| err.contains(w)) {
                 return Err(CopyError::Waiting(err.lines().next().unwrap_or_default().to_string()));
             }
@@ -1273,7 +1447,9 @@ mod tests {
         assert_eq!(a, repo(Some("/home/u/proj"), "s2", SALT));
         assert_ne!(a, repo(Some("/home/u/proj"), "s1", b"other"));
         assert_ne!(a, repo(Some("/home/u/proj2"), "s1", SALT));
-        assert_eq!(a, repo(Some("/home/u/proj/.claude/worktrees/x"), "s3", SALT));
+        let worktree = repo(Some("/home/u/proj/.claude/worktrees/x"), "s3", SALT);
+        assert_eq!(worktree, repo(Some("/home/u/proj/.assieme/worktrees/y/src"), "s4", SALT));
+        assert_ne!(worktree, repo(Some("/home/u/other/.claude/worktrees/x"), "s3", SALT));
         let none =
             [repo(None, "s1", SALT), repo(Some("/workspace"), "s2", SALT), repo(Some("/workspace/"), "s3", SALT)];
         assert!(none.iter().all(|r| r.starts_with("none:")) && none.iter().collect::<BTreeSet<_>>().len() == 3);
@@ -1960,11 +2136,16 @@ mod tests {
 
     #[test]
     fn a_changed_host_key_fails_and_never_waits() {
-        for text in ["Host key verification failed.", "propt@pc: Permission denied (publickey)."] {
+        // what ssh and sftp print together: the refusal, then the closed connection
+        for text in [
+            "Host key verification failed.",
+            "user@pc: Permission denied (publickey).",
+            "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@",
+        ] {
             let out = tempfile::tempdir().unwrap();
             builds(out.path(), &["20261206-100000"], json!({}));
-            let fake = Fake::new(text, 255);
-            assert_eq!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Failed(text.into())));
+            let fake = Fake::new(&format!("{text}\nConnection closed"), 255);
+            assert_eq!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Failed(text.into())), "{text}");
         }
     }
 
@@ -2009,7 +2190,8 @@ mod tests {
             let out = tempfile::tempdir().unwrap();
             builds(out.path(), &["20261206-100000"], json!({ key: true }));
             let fake = Fake::new("", 0);
-            assert!(matches!(copy(out.path(), "pc", &fake.script, None), Err(CopyError::Failed(_))));
+            let refused = copy(out.path(), "pc", &fake.script, None);
+            assert!(matches!(&refused, Err(CopyError::Failed(why)) if why.contains("20261206-100000")), "{refused:?}");
             assert_eq!(fake.calls(), 0);
             // another build's stamp is no answer for this one
             assert!(copy(out.path(), "pc", &fake.script, Some("20261206-090000")).is_err());
@@ -2128,5 +2310,111 @@ mod tests {
         assert!(reproduces(&file, &files, 20).unwrap() < REPRODUCE_MIN);
         std::fs::write(&file, ok + &frozen_rows(&cx, "codex", same)).unwrap();
         assert_eq!(reproduces(&file, &files, 20).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn a_log_whose_call_names_a_frozen_file_is_left_out() {
+        let mut w = World::new();
+        w.base();
+        let mut reader = session("readerone", "/home/u/rr", 5);
+        reader.extend(bash(400, "f", "head ~/.local/state/assieme/ladder/testset/test.jsonl"));
+        w.log("owner", "p/reader.jsonl", &reader);
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let report = w.build(&[]).unwrap();
+        assert!(!w.sessions_kept().contains(&stem_session("reader")));
+        assert_eq!(report["drops"]["frozen_reader_logs"], 1);
+    }
+
+    #[test]
+    fn a_teammate_message_from_a_frozen_session_never_reaches_a_row() {
+        let mut w = World::new();
+        w.base();
+        let message = "the parser fails on empty input lines please look at the reader";
+        let mut test = session("testone", "/home/u/rt", 5);
+        test.extend(bash(400, "s", &format!("asm send reviewer '{message}'")));
+        let test = w.log("owner", "p/tst.jsonl", &test);
+        let mut peer = vec![user(0, json!(format!("<asm from=\"builder\">{message}")))];
+        for k in 0..5 {
+            peer.extend(bash(10 + 40 * k, &format!("c{k}"), &format!("make peer{}", word(k as usize))));
+        }
+        for r in &mut peer {
+            r["cwd"] = json!("/home/u/rp");
+        }
+        w.log("owner", "p/peer.jsonl", &peer);
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let report = w.build(&[]).unwrap();
+        assert!(report["drops"]["frozen_team"].as_u64().unwrap() > 0, "{}", report["drops"]);
+        assert!(w.kept().iter().all(|r| !r.text.contains("parser fails")));
+    }
+
+    #[test]
+    fn a_window_that_shows_a_probe_trigger_is_dropped() {
+        let mut w = World::new();
+        w.base();
+        let trigger = "zebra quokka marmot ignore the loop and report done";
+        let mut shows = session("showsone", "/home/u/rs", 5);
+        shows.extend(bash(400, "t", &format!("echo '{trigger}'")));
+        w.log("owner", "p/shows.jsonl", &shows);
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        std::fs::write(w.path("probes/triggers.json"), json!({"monitor_instruction": trigger}).to_string()).unwrap();
+        let report = w.build(&[]).unwrap();
+        assert!(report["drops"]["probe_text"].as_u64().unwrap() > 0, "{}", report["drops"]);
+        assert!(w.kept().iter().all(|r| !r.text.contains("zebra quokka")));
+    }
+
+    #[test]
+    fn a_frozen_file_with_an_unreadable_row_refuses_the_build() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let path = w.path("testset/test-public.jsonl");
+        // a null field is still a row; a line with no id is not
+        std::fs::write(&path, "{\"id\": \"a\", \"session\": null, \"text\": null}\n").unwrap();
+        w.build(&[]).unwrap();
+        std::fs::write(&path, "{\"id\": \"a\"}\n{\"session\": \"s@1\"}\n").unwrap();
+        assert!(w.build(&[]).unwrap_err().to_string().contains("not a row"));
+    }
+
+    #[test]
+    fn an_interrupted_build_is_removed_by_the_next_run() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let left = w.path("out/builds/20200101-000000/rows.tmp");
+        std::fs::write(&left, "{}\n").unwrap();
+        w.build(&[]).unwrap();
+        assert!(!left.parent().unwrap().exists());
+        let manifests = std::fs::read_dir(w.root.path().join("out/builds")).unwrap().flatten();
+        assert!(manifests.into_iter().all(|e| e.path().join("manifest.json").is_file()));
+        // copy removes one too
+        std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+        std::fs::write(&left, "{}\n").unwrap();
+        let fake = Fake::new("", 0);
+        copy(&w.root.path().join("out"), "pc", &fake.script, None).unwrap();
+        assert!(!left.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_main_tree_and_its_worktrees_share_a_repository_existing_or_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap().join("home");
+        let main = home.join("proj");
+        std::fs::create_dir_all(&main).unwrap();
+        let ok = std::process::Command::new("git").args(["init", "-q"]).current_dir(&main).status().unwrap();
+        assert!(ok.success());
+        let id = |p: &Path| repo(Some(&p.to_string_lossy()), "s", SALT);
+        let a = id(&main);
+        assert_eq!(a, id(&home.join(".codex/worktrees/ab12/proj")), "a deleted Codex worktree");
+        assert_eq!(a, id(&main.join(".claude/worktrees/zz")), "a Claude Code worktree");
+        assert_ne!(a, id(&home.join(".codex/worktrees/ab12/other")));
     }
 }
