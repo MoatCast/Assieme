@@ -534,6 +534,8 @@ fn build(
         "title": title, "subtitle": sub, "budget": bud, "panes": panes_, "strip": strip, "nodes": nodes, "edges": edges,
         "waits": waits, "groups": gs, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
         "spend_ready": today.ready(),
+        // brain-only (Brain::map strips it): the sessions with a tool call still open, for a pause's tool boundary
+        "open_calls": agents.iter().filter(|a| !a.pending.is_empty()).map(status::session_id).collect::<Vec<_>>(),
     });
     if found {
         out["run_by_assieme"] = json!(st["run_found"][team_name] == true);
@@ -980,6 +982,11 @@ impl Brain {
         for p in built["panes"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             p.remove("refused");
             p.remove("turn_at");
+            p.remove("session_id");
+            p.remove("pending_call");
+        }
+        if let Some(b) = built.as_object_mut() {
+            b.remove("open_calls");
         }
         Ok(built)
     }
@@ -1527,6 +1534,7 @@ impl Brain {
         }
         let all: Vec<Value> = views.into_values().collect();
         done.extend(fixes::check_outcomes(&all, &self.rt, None, Some(now)));
+        fixes::press_pending(&all, &self.rt, now, None);
         done
     }
 

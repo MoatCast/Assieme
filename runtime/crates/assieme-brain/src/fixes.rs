@@ -10,6 +10,33 @@ pub const CHECK_S: i64 = 600;
 const RESUME: &str = "assieme: the person has let you carry on. Assieme paused you because the same problem continued after its suggestion; try a different approach.";
 const PAUSED: &str = "No progress for 10 min after Assieme asked it to try another way.";
 const GONE: &str = "This has already carried on.";
+const HIGH_TOKENS: &str = "Paused by the High token use rule.";
+const KEEPS_ACTING: &str = "Paused by the Keeps acting when blocked rule.";
+/// A queued pause is pressed at the agent's next tool boundary, or this long after it was queued.
+pub const BOUNDARY_WAIT_S: i64 = 120;
+
+/// Why an agent is paused. Every pause, from a failed nudge or a rule, goes through [`request_pause`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Nudge,
+    HighTokens,
+    KeepsActing,
+}
+
+impl Reason {
+    fn text(self) -> &'static str {
+        match self {
+            Reason::Nudge => PAUSED,
+            Reason::HighTokens => HIGH_TOKENS,
+            Reason::KeepsActing => KEEPS_ACTING,
+        }
+    }
+
+    fn of(v: &Value) -> Reason {
+        serde_json::from_value(v.clone()).unwrap_or(Reason::Nudge) // an entry from before reasons was a nudge's
+    }
+}
 
 /// One fix decision at a time across the brain.
 pub static LOCK: Mutex<()> = Mutex::new(());
@@ -41,6 +68,14 @@ fn paused(state: &mut Value) -> &mut Map<String, Value> {
     state["paused"].as_object_mut().expect("set above")
 }
 
+/// team/role -> {at, of, address, session, reason, measured}: pauses waiting for the agent's tool boundary.
+fn pending(state: &mut Value) -> &mut Map<String, Value> {
+    if !state["pending_pauses"].is_object() {
+        state["pending_pauses"] = json!({});
+    }
+    state["pending_pauses"].as_object_mut().expect("set above")
+}
+
 fn pane<'a>(views: &'a [Value], team: &str, role: &str) -> Option<&'a Value> {
     let view = views.iter().find(|v| v["team"] == team)?;
     view["panes"].as_array()?.iter().find(|p| p["role"] == role)
@@ -53,6 +88,7 @@ fn pause(
     team: &str,
     role: &str,
     x: (&str, &str, &Value, bool),
+    reason: Reason,
     rt: &Runtime,
     now: Timestamp,
     log: Option<&Path>,
@@ -64,12 +100,13 @@ fn pause(
     let stopped = press && rt.interrupt(address, 3.0).is_ok(); // not retried: Resume, or the person typing in its terminal, ends the pause
     p.insert(
         format!("{team}/{role}"),
-        json!({"at": stamp(now), "of": of, "address": address, "stopped": stopped, "notes": [], "measured": measured}),
+        json!({"at": stamp(now), "of": of, "address": address, "stopped": stopped, "notes": [], "measured": measured,
+               "reason": reason}),
     );
     live::record(Record {
         action: "fix_pause",
         agent: role,
-        reason: PAUSED,
+        reason: reason.text(),
         team: Some(team),
         by: "auto",
         address: Some(address),
@@ -80,8 +117,112 @@ fn pause(
     });
 }
 
+/// Teams with an agent paused or waiting to be paused.
 pub fn paused_teams() -> BTreeSet<String> {
-    paused(&mut state()).keys().map(|k| k.split('/').next().unwrap_or("").to_string()).collect()
+    let mut st = state();
+    let mut keys: Vec<String> = paused(&mut st).keys().cloned().collect();
+    keys.extend(pending(&mut st).keys().cloned());
+    keys.iter().map(|k| k.split('/').next().unwrap_or("").to_string()).collect()
+}
+
+/// Queue a pause for the agent's next tool boundary ([`press_pending`]). False when it is already paused or queued.
+/// `session` names the agent's transcript, whose open calls decide the boundary; None reads the pane's own.
+#[allow(clippy::too_many_arguments)]
+pub fn request_pause(
+    team: &str,
+    role: &str,
+    address: &str,
+    session: Option<&str>,
+    reason: Reason,
+    of: &str,
+    measured: &Value,
+    now: Timestamp,
+    log: Option<&Path>,
+) -> bool {
+    let _one = lock();
+    let mut st = state();
+    let queued = queue(&mut st, team, role, address, session, reason, of, measured, now);
+    if queued {
+        save(&st);
+        live::record(Record {
+            action: "fix_pause_queued",
+            agent: role,
+            reason: reason.text(),
+            team: Some(team),
+            by: "auto",
+            address: Some(address),
+            log,
+            now: Some(now),
+            extra: obj(json!({"of": of, "pause_reason": reason})),
+            ..Default::default()
+        });
+    }
+    queued
+}
+
+#[allow(clippy::too_many_arguments)]
+fn queue(
+    st: &mut Value,
+    team: &str,
+    role: &str,
+    address: &str,
+    session: Option<&str>,
+    reason: Reason,
+    of: &str,
+    measured: &Value,
+    now: Timestamp,
+) -> bool {
+    let k = format!("{team}/{role}");
+    if paused(st).contains_key(&k) || pending(st).contains_key(&k) {
+        return false;
+    }
+    pending(st).insert(
+        k,
+        json!({"at": stamp(now), "of": of, "address": address, "session": session, "reason": reason, "measured": measured}),
+    );
+    true
+}
+
+/// Press each queued pause once its agent is at a tool boundary: idle, asking (recorded, never pressed: Esc would
+/// refuse its question), or with no open call in its transcript; or [`BOUNDARY_WAIT_S`] after it was queued. A queued
+/// pause whose agent exited, or whose terminal now holds another agent, is dropped.
+pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<&Path>) {
+    let _one = lock();
+    let mut st = state();
+    let before = st.clone();
+    for (k, x) in pending(&mut st).clone() {
+        let (team, role) = k.split_once('/').unwrap_or((&k, ""));
+        let Some(view) = views.iter().find(|v| v["team"] == team) else { continue }; // not looked at this tick
+        let Some(q) = pane(views, team, role).filter(|q| q["state"] != "exited" && q["address"] == x["address"]) else {
+            pending(&mut st).remove(&k);
+            continue;
+        };
+        let busy = match x["session"].as_str() {
+            Some(id) => view["open_calls"].as_array().is_some_and(|o| o.iter().any(|s| s == id)),
+            None => q["pending_call"] == true,
+        };
+        let waited = parse_ts(&x["at"]).is_none_or(|at| (now - at).as_secs() >= BOUNDARY_WAIT_S);
+        let asking = q["state"] == "asking";
+        if !(asking || q["state"] == "idle" || !busy || waited) {
+            continue;
+        }
+        pending(&mut st).remove(&k);
+        let address = x["address"].as_str().unwrap_or("");
+        let of = x["of"].as_str().unwrap_or("");
+        pause(
+            paused(&mut st),
+            team,
+            role,
+            (address, of, &x["measured"], !asking),
+            Reason::of(&x["reason"]),
+            rt,
+            now,
+            log,
+        );
+    }
+    if st != before {
+        save(&st);
+    }
 }
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused.
@@ -155,6 +296,7 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
     let x = st["paused"].get(format!("{team}/{role}")).filter(|x| x.is_object())?;
     let at =
         parse_ts(&x["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string());
+    let reason = Reason::of(&x["reason"]);
     let m = &x["measured"];
     let detail = if m.is_object() {
         let what = m["what"]
@@ -170,7 +312,7 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
         String::new()
     };
     Some(
-        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"]}, "text": PAUSED,
+        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"]}, "text": reason.text(), "reason": reason,
         "detail": detail, "question": null,
         "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume as is", "kind": "action"}]}),
     )
@@ -260,7 +402,7 @@ fn carried_on(pane: &Value, x: &Value) -> bool {
 /// A nudge that ends still stuck pauses its agent; a pause ends when the agent exits or the person makes it work.
 pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
     let now = now.unwrap_or_else(crate::status::now_utc);
-    let (mut out, mut carried) = (vec![], vec![]);
+    let (mut out, mut carried, mut failed) = (vec![], vec![], vec![]);
     {
         let _one = lock();
         let mut st = state();
@@ -309,9 +451,15 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 ..Default::default()
             }));
             if action == "nudge" && !fixed {
-                // a real question on screen: Esc would refuse it, so it is not pressed
+                // pressed at its tool boundary by press_pending; a real question on screen is never pressed
                 let address = pane["address"].as_str().unwrap_or("");
-                pause(p, team, agent, (address, id, &e["measured"], pane["state"] != "asking"), rt, now, log);
+                failed.push((
+                    team.to_string(),
+                    agent.to_string(),
+                    address.to_string(),
+                    id.to_string(),
+                    e["measured"].clone(),
+                ));
             }
         }
         for k in p.keys().cloned().collect::<Vec<_>>() {
@@ -346,6 +494,9 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 }
                 Some(_) => {}
             }
+        }
+        for (team, agent, address, id, measured) in &failed {
+            queue(&mut st, team, agent, address, None, Reason::Nudge, id, measured, now);
         }
         if st != before {
             save(&st);

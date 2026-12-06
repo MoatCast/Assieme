@@ -58,6 +58,14 @@ pub struct Agent {
     pub samples: Vec<(Timestamp, i64)>,
 }
 
+/// The hooks' `session_id` of an agent's log: Claude Code names its log after it, Codex writes it as the thread id.
+pub fn session_id(a: &Agent) -> String {
+    match (a.source.as_str(), &a.thread) {
+        ("codex", Some(t)) => t.clone(),
+        _ => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
 pub const REPEATS: usize = 4; // the same command this many times in a row within one turn
 pub const GRACE: f64 = 120.0; // a message this old that started no turn is "work waiting"
 pub const SUBAGENT_WINDOW: f64 = 3600.0; // unfinished subagents older than this are abandoned, not running

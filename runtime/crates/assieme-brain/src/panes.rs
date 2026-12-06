@@ -211,6 +211,8 @@ pub fn view(
             // for fixes::check_outcomes only: Brain::map strips it, as a label can hold command arguments
             "refused": refusals,
             "turn_at": a.and_then(|a| a.turn_start).map(stamp), // brain-only too
+            "session_id": a.map(status::session_id), // brain-only: which transcript the folder guess picked
+            "pending_call": a.is_some_and(|a| !a.pending.is_empty()), // brain-only: a pause waits for the tool boundary
             "busy": r["status"]["state"] == "working", // mid-turn by its own hook, whatever the logs suggest
         });
         if let Some(rep) = &report {
