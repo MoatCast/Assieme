@@ -216,13 +216,27 @@ pub struct Runner {
     /// The repository normals, read from beside the log on the first tick.
     normals: Mutex<Option<Normals>>,
     pub(super) stuck: Stuck,
+    /// Nudge decisions and their outcomes; none when the brain gives the ladder no gate.
+    nudging: Option<Mutex<super::nudge::Tracker>>,
+}
+
+/// The session id a transcript's path names: a Claude Code transcript's file name, a Codex rollout's trailing id.
+// shortcut: Codex's id is read from its file name, which ends in the `session_meta` id; read the row if that changes
+fn session_of(path: &Path, source: &str) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if source == "codex" && stem.len() > 36 { stem[stem.len() - 36..].to_string() } else { stem }
 }
 
 impl Runner {
     pub fn new(th: Thresholds) -> Runner {
         // tests never read the person's own model
         let dir = if cfg!(test) { PathBuf::from("/nonexistent/assieme-stuck") } else { certify::default_dir() };
-        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(dir) }
+        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(dir), nudging: None }
+    }
+
+    /// A Runner that also decides nudges, handing what to do to the brain through `outbox`.
+    pub fn with_nudges(th: Thresholds, gate: crate::gate::Gate, outbox: Arc<super::nudge::Outbox>) -> Runner {
+        Runner { nudging: Some(Mutex::new(super::nudge::Tracker::new(gate, outbox))), ..Runner::new(th) }
     }
 
     /// Feed each agent's new events; log alarms and turn-end verdicts. Returns the decisions written. An agent's
@@ -236,6 +250,8 @@ impl Runner {
         let mut loaded = self.normals.lock().unwrap_or_else(|e| e.into_inner());
         let normals = loaded.get_or_insert_with(|| Normals::load(&normals_file));
         let mut salted = None;
+        let mut tracker = self.nudging.as_ref().map(|t| t.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut stages = None;
         let mut closed = vec![]; // (closed at, repository, tokens, first sight), from every agent this tick
         let mut take = |w: &mut Watched, first: bool| match &w.repo {
             Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t, first))),
@@ -284,6 +300,11 @@ impl Runner {
                     e.tree = tree.get_or_insert_with(|| stream.cwd.as_deref().and_then(evidence::tree_hash)).clone();
                 }
                 let at = e.at;
+                if let Some(t) = tracker.as_mut() {
+                    t.event(path, &e);
+                }
+                let polling: Vec<&str> =
+                    super::moments::LOOPS.iter().copied().filter(|d| super::moments::is_polling(d, &e)).collect();
                 let alarms = w.push(e);
                 out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
                 let opened = w.opened;
@@ -293,6 +314,27 @@ impl Runner {
                         .enumerate()
                         .filter_map(|(i, a)| self.stuck.decide(&agent, source, &w.trail, a, opened == Some(i), now)),
                 );
+                if let Some(t) = tracker.as_mut() {
+                    let calls = w.turn.iter().filter(|e| e.kind == Kind::Call).count();
+                    let session = session_of(path, source);
+                    for (i, a) in alarms.iter().enumerate().filter(|(_, a)| super::nudge::nudges(a.detector)) {
+                        let seen = super::nudge::Seen {
+                            agent: path,
+                            source,
+                            session: &session,
+                            detector: a.detector,
+                            at: a.at,
+                            since: a.since,
+                            opens: opened == Some(i) || ticket::blocker_of(a.detector).is_some(),
+                            polling: polling.contains(&a.detector),
+                            calls,
+                        };
+                        let stages = stages.get_or_insert_with(|| super::nudge::load_stages(&dir));
+                        let salt = salted.get_or_insert_with(|| salt(&dir)).clone();
+                        let mut rows = || events::tail_rows(path, source, Some(status::TAIL_BYTES));
+                        t.alarm(&seen, stages, &salt, &mut rows, now, &dir);
+                    }
+                }
                 if stopped && let Some(verdict) = evidence::verdict(&w.turn) {
                     let since = w.turn.first().map_or(at, |e| e.at);
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
@@ -318,6 +360,10 @@ impl Runner {
             normals.save(&normals_file);
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
+        if let Some(t) = tracker.as_mut() {
+            let mut read = |p: &Path, source: &str| events::tail_rows(p, source, Some(status::TAIL_BYTES));
+            t.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
+        }
         out.retain(|d| record(d, file));
         for d in &stuck {
             stuck::record(d, &stuck::log_beside(file));
@@ -450,6 +496,29 @@ mod tests {
         assert_eq!(written.iter().map(|d| d.detector.as_str()).collect::<Vec<_>>(), ["repeat_same"]);
         assert!(r.tick(&agents, at(100), Some(&log)).is_empty());
         assert_eq!(read(Some(&log)), written);
+    }
+
+    #[test]
+    fn the_runner_logs_each_nudging_alarm_beside_its_log_without_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let gate = crate::gate::Gate::default();
+        let r = Runner::with_nudges(Thresholds::default(), gate, Arc::default());
+        r.tick(&agents, at(100), Some(&log));
+        t.prompt();
+        (0..4).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        r.tick(&agents, at(100), Some(&log));
+        let rows = crate::adapters::rows(&super::super::nudge::log_path(tmp.path()));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let row = &rows[0];
+        // the same call with the same result is the agent waiting: never nudged
+        assert_eq!(
+            (&row["detector"], &row["eligible"], &row["why"]),
+            (&json!("repeat_same"), &json!(false), &json!("polling"))
+        );
+        assert!(!serde_json::to_string(row).unwrap().contains("\"ls\""), "no command text");
+        assert!(Runner::new(Thresholds::default()).nudging.is_none());
     }
 
     #[test]

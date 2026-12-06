@@ -130,6 +130,17 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
+    /// Ladder nudges: move a stage, approve the template wording, preview it, or report. Prints counts, rates and
+    /// intervals only.
+    #[command(hide = true)]
+    LadderNudge {
+        #[command(subcommand)]
+        cmd: NudgeCmd,
+        /// The state folder of `shadow-nudge.jsonl` and `ladder-stage.json` (default: the brain's; the staged pilot's
+        /// to read its run).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -176,6 +187,23 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum NudgeCmd {
+    /// Move the nudges of one agent kind, or both, to a stage; refused while its target is not met.
+    Stage {
+        #[arg(value_parser = ["shadow", "arms", "live", "off"])]
+        to: String,
+        #[arg(long, value_parser = ["claude", "codex"])]
+        kind: Option<String>,
+    },
+    /// Record the templates' wording, as `preview` shows it, as approved.
+    ApproveWording,
+    /// Every template filled from a recorded alarm, or an example where none is recorded.
+    Preview,
+    /// Per agent kind and arm: decisions, outcomes, intervals, the pass target and the harm stop.
+    Report,
 }
 
 #[derive(Subcommand)]
@@ -306,6 +334,28 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderNudge { cmd, state } => {
+            use crate::ladder::nudge;
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let result = match cmd {
+                NudgeCmd::Stage { to, kind } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| nudge::set_stage(&dir, to, kind.as_deref())),
+                NudgeCmd::ApproveWording => nudge::approve_wording(&dir),
+                NudgeCmd::Preview => Ok(nudge::preview(&dir)),
+                NudgeCmd::Report => Ok(serde_json::to_string_pretty(&nudge::report(&dir)).unwrap_or_default()),
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderStuck { cmd, state } => {
             let dir = state.unwrap_or_else(certify::default_dir);
             let result = match cmd {

@@ -36,6 +36,8 @@ struct State {
     denials: Vec<(String, &'static str, Timestamp)>,
     /// `ladder.nudges == "today"`: the gate answers null to every call
     off: bool,
+    /// session id -> the terminal its gate hook last ran in: an agent here has the gate
+    seen: BTreeMap<String, String>,
 }
 
 #[derive(Default, Clone)]
@@ -96,6 +98,11 @@ impl Gate {
         self.lock().pending.values().flatten().any(|p| matches!(p, Pending::Hint { id: i, .. } if i == id))
     }
 
+    /// The terminal of an agent whose gate hook has run, by its session id.
+    pub fn terminal_of(&self, session: &str) -> Option<String> {
+        self.lock().seen.get(session).cloned()
+    }
+
     pub fn set_off(&self, off: bool) {
         self.lock().off = off;
     }
@@ -105,6 +112,9 @@ impl Gate {
     pub fn answer(&self, session: &str, terminal: &str, command: Option<&str>, now: Timestamp) -> Value {
         let none = json!({"output": null, "event": null, "id": null});
         let mut st = self.lock();
+        if !session.is_empty() && !terminal.is_empty() && st.seen.get(session).is_none_or(|t| t != terminal) {
+            st.seen.insert(session.to_string(), terminal.to_string());
+        }
         if st.off {
             return none;
         }

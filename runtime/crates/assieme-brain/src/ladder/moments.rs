@@ -232,7 +232,7 @@ pub(crate) fn stretches_in(stream: &[events::Event], steps: &[Step], last: f64) 
 /// Polling (`alarm.2`) is stuck only when interrupted: waiting shows no progress. Without an interruption a stuck label
 /// ends 10 minutes after the alarm, where no progress was seen; the rest stays unscored (owner, 5 December 2026). An
 /// interruption also makes the 10 minutes before it stuck, with the stretch between unscored.
-fn settle(
+pub(crate) fn settle(
     events: &[events::Event],
     steps: &[Step],
     from: f64,

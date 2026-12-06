@@ -117,6 +117,12 @@ fn pause(
     });
 }
 
+/// Whether a ladder nudge for `detector` already failed on this agent: kept without decay, so it is never nudged for
+/// that pattern again.
+pub fn nudged(team: &str, role: &str, detector: &str) -> bool {
+    state()["failed_nudges"][format!("{team}/{role}")][detector].is_object()
+}
+
 /// Teams with an agent paused or waiting to be paused.
 pub fn paused_teams() -> BTreeSet<String> {
     let mut st = state();
