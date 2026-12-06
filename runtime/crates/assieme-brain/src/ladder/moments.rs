@@ -169,7 +169,7 @@ const STUCK: &str = "stuck or looping";
 /// The stretches, as (from, to) in seconds, in which one of part 3's loop detectors says the agent is stuck: from
 /// the start of what fired it to the next prompt, or the log's end.
 /// Part 3's detectors that mean a loop; the token and long-message ones signal other states.
-const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
+pub(crate) const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
 
 /// What follows a stretch in a real session says how it turned out (spec, "What counts as a false alarm").
 #[derive(Debug, Clone, Copy, PartialEq)]

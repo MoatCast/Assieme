@@ -1,8 +1,10 @@
 //! The shadow log: one line per decision the ladder would have made. It holds names, numbers and times, no text.
+use super::certify;
 use super::counting::{Alarm, Counting, Thresholds};
 use super::events::{self, Event, Kind};
 use super::evidence::{self, Verdict};
 use super::repos::{Normals, repo_id, root, salt};
+use super::stuck::{self, Stuck};
 use super::ticket;
 use crate::model::parse_ts;
 use crate::prelude::*;
@@ -157,6 +159,8 @@ struct Watched {
     counting: Counting,
     /// The events since the last prompt, for the turn-end check.
     turn: Vec<Event>,
+    /// The turn and the 10 calls before it: what `stretches::features` reads, so live features equal replay's.
+    trail: Vec<Event>,
     seen: Timestamp,
     /// The repository id, from the folder the agent was first seen in; none without one.
     repo: Option<String>,
@@ -170,7 +174,10 @@ impl Watched {
         self.closed.extend(self.counting.take_steps().into_iter().map(|t| (e.at, t)));
         if matches!(e.kind, Kind::Prompt { .. }) {
             self.turn.clear();
+            let calls: Vec<usize> = (0..self.trail.len()).filter(|&i| self.trail[i].kind == Kind::Call).collect();
+            self.trail.drain(..calls.len().checked_sub(10).map_or(0, |i| calls[i]));
         }
+        self.trail.push(e.clone());
         self.turn.push(e);
         alarms
     }
@@ -182,18 +189,19 @@ pub struct Runner {
     agents: Mutex<BTreeMap<PathBuf, Watched>>,
     /// The repository normals, read from beside the log on the first tick.
     normals: Mutex<Option<Normals>>,
+    pub(super) stuck: Stuck,
 }
 
 impl Runner {
     pub fn new(th: Thresholds) -> Runner {
-        Runner { th, agents: Mutex::default(), normals: Mutex::default() }
+        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(certify::default_dir()) }
     }
 
     /// Feed each agent's new events; log alarms and turn-end verdicts. Returns the decisions written. An agent's
     /// history, as first seen, only warms the counters up.
     pub fn tick(&self, agents: &[(PathBuf, String)], now: Timestamp, file: Option<&Path>) -> Vec<Decision> {
         let mut watched = self.agents.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = vec![];
+        let (mut out, mut stuck) = (vec![], vec![]);
         // the repository normals and their salt sit beside the shadow log
         let dir = file.and_then(Path::parent).map_or_else(quiet::state_dir, Path::to_path_buf);
         let normals_file = dir.join("ladder-repos.json");
@@ -219,6 +227,7 @@ impl Runner {
                     cursor: last,
                     counting: Counting::new(self.th),
                     turn: vec![],
+                    trail: vec![],
                     seen: now,
                     repo,
                     closed: vec![],
@@ -245,7 +254,9 @@ impl Runner {
                     e.tree = tree.get_or_insert_with(|| stream.cwd.as_deref().and_then(evidence::tree_hash)).clone();
                 }
                 let at = e.at;
-                out.extend(w.push(e).iter().map(|a| Decision::from_alarm(&agent, a, now)));
+                let alarms = w.push(e);
+                out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
+                stuck.extend(alarms.iter().filter_map(|a| self.stuck.decide(&agent, source, &w.trail, a, now)));
                 if stopped && let Some(verdict) = evidence::verdict(&w.turn) {
                     let since = w.turn.first().map_or(at, |e| e.at);
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
@@ -272,6 +283,9 @@ impl Runner {
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
         out.retain(|d| record(d, file));
+        for d in &stuck {
+            stuck::record(d, &stuck::log_beside(file));
+        }
         // a blocked alarm's text goes to its ticket, never to the shadow log
         let tickets = ticket::tickets_path(file);
         let mut read: BTreeMap<&str, Vec<_>> = BTreeMap::new();

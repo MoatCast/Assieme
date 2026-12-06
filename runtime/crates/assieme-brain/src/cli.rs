@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{certify, difficulty, moments, score, shadow, stretches};
+use crate::ladder::{certify, difficulty, moments, score, shadow, stretches, stuck};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -158,6 +158,18 @@ enum StuckCmd {
     Calibrate,
     /// Wrong-action rates and recall at the certified thresholds.
     Report,
+    /// How the shadow log's acted decisions since a date turned out, per kind: counts and rates only.
+    Realised {
+        /// A date, `YYYY-MM-DD` (UTC).
+        #[arg(long)]
+        since: String,
+        /// The stuck decisions log (default: `shadow-stuck.jsonl` in the state folder).
+        #[arg(long, value_name = "FILE")]
+        log: Option<PathBuf>,
+        /// Codex logs, to tell a Codex agent's transcript from a Claude Code one (default: its sessions and archive).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -273,6 +285,16 @@ pub fn main(args: Vec<String>) -> i32 {
             let result = match cmd {
                 StuckCmd::Calibrate => certify::calibrate(&dir),
                 StuckCmd::Report => certify::report(&dir),
+                StuckCmd::Realised { since, log, codex_dir } => {
+                    let codex = codex_dir.map_or_else(
+                        || vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")],
+                        |d| vec![d],
+                    );
+                    format!("{since}T00:00:00Z")
+                        .parse()
+                        .map_err(|e| format!("--since {since}: {e}"))
+                        .map(|since| stuck::realised_from(&log.unwrap_or_else(stuck::log_path), since, &codex))
+                }
             };
             match result {
                 Ok(report) => {

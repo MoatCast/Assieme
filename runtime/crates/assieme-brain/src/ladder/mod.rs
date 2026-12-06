@@ -12,6 +12,7 @@ pub mod repos;
 pub mod score;
 pub mod shadow;
 pub mod stretches;
+pub mod stuck;
 pub mod ticket;
 pub mod window;
 
