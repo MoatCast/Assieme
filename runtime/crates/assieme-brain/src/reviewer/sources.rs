@@ -27,7 +27,15 @@ impl Source {
     pub fn name(&self) -> &'static str {
         match self {
             Source::Claude => "your Claude plan",
-            Source::Server { .. } => "LM Studio on this Mac",
+            Source::Server { base, .. } => {
+                match base.rsplit(':').next().and_then(|p| p.trim_end_matches('/').parse().ok()) {
+                    Some(1234) => "LM Studio on this Mac",
+                    Some(11434) => "Ollama on this Mac",
+                    Some(8080) => "llama.cpp on this Mac",
+                    Some(1337) => "Jan on this Mac",
+                    _ => "the model server on this Mac",
+                }
+            }
             Source::Paired { .. } => "your paired computer",
             Source::None => "no source",
         }
@@ -271,6 +279,21 @@ mod tests {
         }
         assert!(crate::settings::set_value("reviewer.source", &json!({"kind": "codex"}), Some(&file)).is_err());
         assert_eq!(chosen(&crate::settings::load(Some(&file))), Source::Paired { model: "gemma".into() });
+    }
+
+    #[test]
+    fn a_server_is_named_by_its_port() {
+        let name = |port: &str| Source::Server { base: format!("http://127.0.0.1:{port}"), model: "m".into() }.name();
+        assert_eq!(
+            ["1234", "11434", "8080", "1337", "9999"].map(name),
+            [
+                "LM Studio on this Mac",
+                "Ollama on this Mac",
+                "llama.cpp on this Mac",
+                "Jan on this Mac",
+                "the model server on this Mac"
+            ]
+        );
     }
 
     #[test]

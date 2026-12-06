@@ -507,7 +507,11 @@ pub(crate) fn admitted(source: &Source) -> bool {
 
 /// Whether the source's stored result meets the finished-work floor and still holds.
 pub(crate) fn floor_met(source: &Source) -> bool {
-    matches!(current(source), (Some(a), None) if a.floor_met)
+    holds_floor(current(source))
+}
+
+fn holds_floor(current: (Option<Admission>, Option<String>)) -> bool {
+    matches!(current, (Some(a), None) if a.floor_met)
 }
 
 /// The stored admission result and why it does not hold now, if it does not; no reason when none is stored.
@@ -885,6 +889,20 @@ mod tests {
             let r = r.expect("stale");
             assert!(plain(r), "{r}");
         }
+    }
+
+    #[test]
+    fn the_floor_holds_only_for_a_passed_fresh_result_that_met_it() {
+        let a = Admission { passed: true, floor_met: true, ..stored() };
+        let now = |a: &Admission, meta: &str| (Some(a.clone()), reason(&a.source, Some(a), true, meta, &a.versions));
+        assert!(holds_floor(now(&a, "META")));
+        let below = Admission { floor_met: false, ..a.clone() };
+        assert!(!holds_floor(now(&below, "META")));
+        // stale: the model's details changed
+        assert!(!holds_floor(now(&a, "META-2")));
+        let stale_prompt = Admission { prompt: "old".into(), ..a };
+        assert!(!holds_floor(now(&stale_prompt, "META")));
+        assert!(!holds_floor((None, None)));
     }
 
     fn plain(text: &str) -> bool {

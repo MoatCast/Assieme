@@ -242,6 +242,8 @@ pub struct Review {
     on_archive: Mutex<Box<OnArchive>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
+    /// The reviewer's shadow log; None is the brain's own.
+    pub shadow_log: Option<PathBuf>,
 }
 
 impl Review {
@@ -253,6 +255,7 @@ impl Review {
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
             log: None,
+            shadow_log: None,
         }
     }
 
@@ -534,7 +537,7 @@ impl Review {
             json!({"team": team, "role": role, "project": base_name(&project), "base": base, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
-                  "note": crate::reviewer::shadow::note(team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
+                  "note": crate::reviewer::shadow::note(self.shadow_log.as_deref(), self.log.as_deref(), team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
                   "agent": self.agent(team, role)}),
         )
     }
@@ -1315,6 +1318,7 @@ mod tests {
         sh(&project, &["config", "user.email", "t@t"]);
         let mut review = Review::new(Runtime::new("t", Some(sock)), teams);
         review.log = Some(tmp.0.join("actions.jsonl"));
+        review.shadow_log = Some(tmp.0.join("reviewer-shadow.jsonl"));
         World { _tmp: tmp, core, review, project, dev, team: team.into() }
     }
 

@@ -276,28 +276,55 @@ fn notes_at(admitted: bool, log: &Path, actions: &Path) -> bool {
         && (s["flags_with_outcome"].as_u64().unwrap_or(0) < admission::FLOOR_MIN_FLAGS as u64 || s["floor_met"] == true)
 }
 
-/// The answer for this tip, if it is likely_unfinished or likely_wrong and notes are on.
-pub fn note(team: &str, role: &str, tip: &str) -> Option<(Answer, String)> {
-    let source = sources::chosen(&crate::settings::load(None));
-    note_at(&log_path(), &crate::live::log_path(), admission::floor_met(&source), &source, team, role, tip)
+/// The admission decision for a source, kept for a minute: it costs two version calls and maybe a server call.
+static NOTES_OK: Mutex<Option<(std::time::Instant, Source, bool)>> = Mutex::new(None);
+const NOTES_OK_S: u64 = 60;
+
+fn floor_cached(source: &Source) -> bool {
+    let mut cache = NOTES_OK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, s, ok)) = &*cache
+        && s == source
+        && at.elapsed() < Duration::from_secs(NOTES_OK_S)
+    {
+        return *ok;
+    }
+    let ok = admission::floor_met(source);
+    *cache = Some((std::time::Instant::now(), source.clone(), ok));
+    ok
 }
 
-fn note_at(
+/// The answer for this tip, if it is likely_unfinished or likely_wrong and notes are on. The source name is the
+/// one that gave the answer. The log and the Activity log are the brain's own unless given.
+pub fn note(log: Option<&Path>, actions: Option<&Path>, team: &str, role: &str, tip: &str) -> Option<(Answer, String)> {
+    let (log, actions) =
+        (log.map_or_else(log_path, Path::to_path_buf), actions.map_or_else(crate::live::log_path, Path::to_path_buf));
+    note_with(&log, &actions, team, role, tip, &|| sources::chosen(&crate::settings::load(None)), &floor_cached)
+}
+
+fn note_with(
     log: &Path,
     actions: &Path,
-    admitted: bool,
-    source: &Source,
     team: &str,
     role: &str,
     tip: &str,
+    source: &dyn Fn() -> Source,
+    admitted: &dyn Fn(&Source) -> bool,
 ) -> Option<(Answer, String)> {
+    // the cheap lookups first: this runs on every poll of the review panel
     let last = crate::adapters::rows(log)
         .into_iter()
         .rev()
         .find(|l| l["team"] == team && l["role"] == role && l["tip"] == tip)?;
     let answer: Answer = serde_json::from_value(last["outcome"].clone()).ok()?;
-    (matches!(answer, Answer::LikelyUnfinished | Answer::LikelyWrong) && notes_at(admitted, log, actions))
-        .then(|| (answer, source.name().to_string()))
+    if !matches!(answer, Answer::LikelyUnfinished | Answer::LikelyWrong) {
+        return None;
+    }
+    let source = source();
+    // an answer from another source or model was never judged by this source's admission
+    if last["source"] != json!(source)["kind"] || last["model"] != json!(admission::model_of(&source)) {
+        return None;
+    }
+    (admitted(&source) && notes_at(true, log, actions)).then(|| (answer, source.name().to_string()))
 }
 
 #[cfg(test)]
@@ -517,9 +544,45 @@ mod tests {
     fn logged(dir: &Path, rows: &[(&str, &str)]) -> (PathBuf, PathBuf) {
         let (log, actions) = (dir.join(LOG_FILE), dir.join("actions.jsonl"));
         for (tip, outcome) in rows {
-            crate::ladder::shadow::append(&log, &json!({"team": "t", "role": "r", "tip": tip, "outcome": outcome}));
+            crate::ladder::shadow::append(
+                &log,
+                &json!({"team": "t", "role": "r", "tip": tip, "source": "server", "model": "m", "outcome": outcome}),
+            );
         }
         (log, actions)
+    }
+
+    fn note_for(
+        log: &Path,
+        actions: &Path,
+        ok: bool,
+        s: &Source,
+        team: &str,
+        role: &str,
+        tip: &str,
+    ) -> Option<(Answer, String)> {
+        note_with(log, actions, team, role, tip, &|| s.clone(), &|_| ok)
+    }
+
+    #[test]
+    fn a_tip_with_no_flag_never_reaches_the_slow_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, actions) = logged(dir.path(), &[("A", "likely_done"), ("B", "likely_wrong")]);
+        let slow = |_: &Source| -> bool { panic!("the admission check ran") };
+        for tip in ["A", "none"] {
+            assert_eq!(note_with(&log, &actions, "t", "r", tip, &server, &slow), None);
+        }
+    }
+
+    #[test]
+    fn a_note_from_another_source_or_model_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, actions) = logged(dir.path(), &[("A", "likely_wrong")]);
+        assert!(note_for(&log, &actions, true, &server(), "t", "r", "A").is_some());
+        let other_model = Source::Server { base: "http://127.0.0.1:1234".into(), model: "x".into() };
+        for s in [Source::Claude, other_model] {
+            assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A"), None);
+        }
     }
 
     #[test]
@@ -527,16 +590,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (log, actions) = logged(dir.path(), &[("A", "likely_wrong")]);
         let s = server();
-        let got = note_at(&log, &actions, true, &s, "t", "r", "A");
+        let got = note_for(&log, &actions, true, &s, "t", "r", "A");
         assert_eq!(got, Some((Answer::LikelyWrong, "LM Studio on this Mac".to_string())));
-        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "B"), None);
+        assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "B"), None);
         // a failed or stale admission result
-        assert_eq!(note_at(&log, &actions, false, &s, "t", "r", "A"), None);
+        assert_eq!(note_for(&log, &actions, false, &s, "t", "r", "A"), None);
         // the last answer for the tip wins
         let (log, actions) = logged(dir.path(), &[("A", "likely_unfinished")]);
-        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "A").map(|n| n.0), Some(Answer::LikelyUnfinished));
+        assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A").map(|n| n.0), Some(Answer::LikelyUnfinished));
         let (log, actions) = logged(dir.path(), &[("A", "skipped: no key")]);
-        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "A"), None);
+        assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A"), None);
     }
 
     #[test]
@@ -566,7 +629,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (log, actions) = logged(dir.path(), &[("A", "likely_done"), ("B", "cannot_tell"), ("C", "stale")]);
         for tip in ["A", "B", "C"] {
-            assert_eq!(note_at(&log, &actions, true, &server(), "t", "r", tip), None);
+            assert_eq!(note_for(&log, &actions, true, &server(), "t", "r", tip), None);
         }
     }
 }
