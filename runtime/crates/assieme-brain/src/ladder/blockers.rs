@@ -75,7 +75,9 @@ impl Blocker {
 pub fn classify(failed: bool, output: &str) -> Option<Blocker> {
     let start = output.char_indices().rev().nth(BLOCKER_TAIL - 1).map_or(0, |(i, _)| i);
     let tail = &output[start..];
-    if REFUSAL_RE.is_match(output) || crate::adapters::CODEX_REFUSED.is_match(tail) {
+    // a Codex refusal is the output's first line; later lines may be a search printing logs that quote one
+    let first = output.lines().next().unwrap_or("");
+    if REFUSAL_RE.is_match(output) || crate::adapters::CODEX_REFUSED.is_match(first) {
         return Some(Blocker::Permission);
     }
     if !failed {
@@ -123,6 +125,8 @@ mod tests {
         let found = "/Users/a/.claude/projects/p/s.jsonl:{\"content\":\"Error: denied by the Claude Code auto mode \
                      classifier. Reason: [x]\"}\n/Users/a/.claude/projects/p/t.jsonl:blocked by a deny rule";
         assert_eq!(classify(false, found), None);
+        assert_eq!(classify(false, "3 matches\nx.jsonl: exec command rejected by user"), None);
+        assert_eq!(classify(false, "exec command rejected by user"), Some(Blocker::Permission));
         for real in [
             "Error: denied by the Claude Code auto mode classifier. Reason: [risky deletion]",
             "x was denied by a built-in Claude Code safety check",
