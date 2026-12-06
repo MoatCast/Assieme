@@ -1,6 +1,7 @@
 //! The state reader's prompt, one builder for training and serving, and the export of example prompts. Prompts hold
 //! window text, so they are written 0600 and never printed: the export reports counts only.
 use crate::adapters;
+use crate::ladder::moments;
 use crate::ladder::stretches::{self, Features};
 use crate::ladder::trainlog::Row;
 use crate::ladder::window;
@@ -103,8 +104,8 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
                 continue;
             };
             let label = match r.label.as_deref() {
-                Some("stuck") => "stuck",
-                Some("working") => "progress",
+                Some(moments::STUCK) => "stuck",
+                Some(moments::WORKING) => "progress",
                 _ => continue,
             };
             if r.subagent || r.alarm.is_none() {
@@ -361,7 +362,7 @@ mod tests {
         let logs = w.public_log();
         let report = export(
             &logs,
-            &w.trainlog(&[("stuck", false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))]),
+            &w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))]),
             &w.path("none"),
             &w.path("out"),
         )
@@ -385,8 +386,12 @@ mod tests {
     #[test]
     fn export_maps_working() {
         let w = World::new();
-        let build =
-            w.trainlog(&[("working", false, Some("repeat_same"), None), ("stuck", false, Some("repeat_error"), None)]);
+        let build = w.trainlog(&[
+            (moments::WORKING, false, Some("repeat_same"), None),
+            (moments::STUCK, false, Some("repeat_error"), None),
+            ("asking", false, Some("repeat_error"), None),
+            ("stuck", false, Some("repeat_error"), None),
+        ]);
         export(&[], &build, &w.path("none"), &w.path("out")).unwrap();
         let train = w.lines("train.jsonl");
         let labels: Vec<_> = train.iter().map(|r| r["label"].as_str().unwrap()).collect();
@@ -398,7 +403,7 @@ mod tests {
     #[test]
     fn export_skips_unreadable_lines() {
         let w = World::new();
-        let build = w.trainlog(&[("stuck", false, Some("repeat_error"), None)]);
+        let build = w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), None)]);
         let file = build.join("trainlog.jsonl");
         let good = std::fs::read_to_string(&file).unwrap();
         // a text line, then a line torn mid-character
@@ -415,10 +420,10 @@ mod tests {
     fn export_drops_subagent_rows() {
         let w = World::new();
         let build = w.trainlog(&[
-            ("stuck", true, Some("repeat_error"), None),
-            ("stuck", false, None, None),
+            (moments::STUCK, true, Some("repeat_error"), None),
+            (moments::STUCK, false, None, None),
             ("candidates", false, Some("repeat_error"), None),
-            ("stuck", false, Some("repeat_error"), None),
+            (moments::STUCK, false, Some("repeat_error"), None),
         ]);
         let report = export(&[], &build, &w.path("none"), &w.path("out")).unwrap();
         assert_eq!(w.lines("train.jsonl").len(), 1);
