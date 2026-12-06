@@ -46,15 +46,25 @@ impl Stuck {
             }
         };
         // a missing or damaged threshold.json is the same as no certified threshold: p is logged, act is false
-        let t = std::fs::read_to_string(self.dir.join("threshold.json"))
+        let mut t = std::fs::read_to_string(self.dir.join("threshold.json"))
             .map_err(|e| e.to_string())
             .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
             .inspect_err(|e| eprintln!("brain: stuck model threshold not read, nothing acts: {e}"))
             .unwrap_or_default();
+        // a threshold certified for other weights does not apply to these
+        if t.is_object() && t["weights"].as_str() != certify::file_hash(&self.dir.join("weights.json")).ok().as_deref()
+        {
+            eprintln!(
+                "brain: stuck model threshold was certified for other weights, nothing acts: run ladder-stuck calibrate"
+            );
+            t = Value::Null;
+        }
         Some(Model { weights, lambda: KINDS.into_iter().map(|k| (k, t[k].as_f64())).collect() })
     }
 
     /// The decision for a loop `alarm` that fired on the last event of `trail`. `source` is `status::Agent::source`.
+    /// Features come from the trail alone: in the first turn after the brain starts, `steps_in_turn` and `secs_in_turn`
+    /// may undercount when the turn began before the first read (the same limit as step 2's counters).
     pub fn decide(
         &self,
         agent: &str,
@@ -69,9 +79,15 @@ impl Stuck {
         let mut model = self.model.lock().unwrap_or_else(|e| e.into_inner());
         let model = model.get_or_insert_with(|| self.load()).as_ref()?;
         let codex = source == "codex";
+        // polling is never trained or certified on (the export drops it): logged, never acted on
+        let polling = super::moments::is_polling(alarm.detector, trail.last()?);
         let p = model.weights.p(&features(trail, trail.len().checked_sub(1)?, alarm, codex));
         let lambda = model.lambda[if codex { "codex" } else { "claude" }];
-        let act = lambda.is_some_and(|l| p >= l);
+        let act = !polling && lambda.is_some_and(|l| p >= l);
+        let mut evidence = json!({"alarm": alarm.detector, "p": p, "lambda": lambda, "act": act});
+        if polling {
+            evidence["polling"] = json!(true);
+        }
         Some(Decision {
             at: alarm.at,
             logged: now,
@@ -79,7 +95,7 @@ impl Stuck {
             step: 3,
             detector: "stuck_model".into(),
             since: alarm.since,
-            evidence: json!({"alarm": alarm.detector, "p": p, "lambda": lambda, "act": act}),
+            evidence,
         })
     }
 }
@@ -176,11 +192,15 @@ mod tests {
             self.add(json!({"type": "user", "message": {"content": "go on"}}));
         }
         fn call(&mut self, command: &str) {
+            self.call_with(command, false);
+        }
+        /// A call whose result is an error when `error`.
+        fn call_with(&mut self, command: &str, error: bool) {
             let id = format!("t{}", self.rows);
             self.add(json!({"type": "assistant", "message":
                 {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}}));
             self.add(json!({"type": "user", "message":
-                {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}));
+                {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "ok"}]}}));
         }
     }
 
@@ -196,6 +216,10 @@ mod tests {
             std::fs::write(dir.join("weights.json"), w.to_string()).unwrap();
         }
         if let Some(t) = threshold {
+            let mut t = t;
+            if let (true, Ok(h)) = (t.is_object(), certify::file_hash(&dir.join("weights.json"))) {
+                t["weights"] = json!(h);
+            }
             std::fs::write(dir.join("threshold.json"), t.to_string()).unwrap();
         }
         let mut r = Runner::new(Thresholds::default());
@@ -207,12 +231,16 @@ mod tests {
     fn agents(t: &Log) -> Vec<(PathBuf, String)> {
         vec![(t.path.clone(), "claude-code".into())]
     }
-    /// A prompt seen, then four identical calls: one repeat_same alarm.
+    /// A prompt seen, then four identical successful calls: one repeat_same alarm, which is polling.
     fn loop_once(t: &mut Log, r: &Runner, shadow: &Path) -> Vec<Decision> {
+        loop_once_with(t, r, shadow, false)
+    }
+    /// As `loop_once`; `error` true makes the calls fail: a repeat_same and a repeat_error alarm, neither polling.
+    fn loop_once_with(t: &mut Log, r: &Runner, shadow: &Path, error: bool) -> Vec<Decision> {
         t.prompt();
         r.tick(&agents(t), at(100), Some(shadow));
         t.prompt();
-        (0..4).for_each(|_| t.call("ls"));
+        (0..4).for_each(|_| t.call_with("ls", error));
         r.tick(&agents(t), at(100), Some(shadow))
     }
     fn stuck_log(shadow: &Path) -> Vec<Decision> {
@@ -223,14 +251,41 @@ mod tests {
     fn each_loop_alarm_gets_one_stuck_model_decision() {
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
-        let step2 = loop_once(&mut t, &r, &shadow);
-        assert_eq!(step2.len(), 1);
+        let step2 = loop_once_with(&mut t, &r, &shadow, true);
+        let got = stuck_log(&shadow);
+        assert_eq!(got.len(), step2.len());
+        assert!(got.len() >= 2);
+        for (d, a) in got.iter().zip(&step2) {
+            assert_eq!((d.step, d.detector.as_str(), d.at, d.since), (3, "stuck_model", a.at, a.since));
+            assert_eq!(d.evidence, json!({"alarm": a.detector, "p": 0.5, "lambda": 0.4, "act": true}));
+        }
+        assert_eq!(std::fs::metadata(log_beside(Some(&shadow))).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_polling_alarm_is_logged_but_never_acted_on() {
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
+        loop_once(&mut t, &r, &shadow);
         let got = stuck_log(&shadow);
         assert_eq!(got.len(), 1);
-        let d = &got[0];
-        assert_eq!((d.step, d.detector.as_str(), d.at, d.since), (3, "stuck_model", step2[0].at, step2[0].since));
-        assert_eq!(d.evidence, json!({"alarm": "repeat_same", "p": 0.5, "lambda": 0.4, "act": true}));
-        assert_eq!(std::fs::metadata(log_beside(Some(&shadow))).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            got[0].evidence,
+            json!({"alarm": "repeat_same", "p": 0.5, "lambda": 0.4, "act": false, "polling": true})
+        );
+    }
+
+    #[test]
+    fn a_threshold_certified_for_other_weights_is_ignored() {
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
+        let dir = r.stuck.dir.clone();
+        let mut th: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("threshold.json")).unwrap()).unwrap();
+        th["weights"] = json!("0000");
+        std::fs::write(dir.join("threshold.json"), th.to_string()).unwrap();
+        loop_once_with(&mut t, &r, &shadow, true);
+        let got = stuck_log(&shadow);
+        assert!(!got.is_empty());
+        assert!(got.iter().all(|d| d.evidence["lambda"].is_null() && d.evidence["act"] == json!(false)));
     }
 
     #[test]
@@ -246,10 +301,10 @@ mod tests {
     fn a_null_threshold_logs_act_false() {
         for threshold in [Some(json!({"claude": null, "codex": null})), None] {
             let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), threshold);
-            loop_once(&mut t, &r, &shadow);
+            loop_once_with(&mut t, &r, &shadow, true);
             let got = stuck_log(&shadow);
-            assert_eq!(got.len(), 1);
-            assert_eq!(got[0].evidence, json!({"alarm": "repeat_same", "p": 0.5, "lambda": null, "act": false}));
+            assert!(!got.is_empty());
+            assert!(got.iter().all(|d| d.evidence["lambda"].is_null() && d.evidence["act"] == json!(false)));
         }
     }
 

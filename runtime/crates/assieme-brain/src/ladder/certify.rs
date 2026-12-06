@@ -73,6 +73,13 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// sha1 of a file's bytes, hex: names the weights a threshold was certified for.
+pub fn file_hash(path: &Path) -> Result<String, String> {
+    use sha1::{Digest, Sha1};
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Sha1::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -219,7 +226,10 @@ pub fn calibrate(dir: &Path) -> Result<Value, String> {
         );
     }
     let mut out = lambdas;
+    let weights = dir.join("weights.json");
     out.extend([
+        ("weights_trained".into(), read_json(&weights)?["trained"].clone()),
+        ("weights".into(), json!(file_hash(&weights)?)),
         ("eps".into(), json!(EPS)),
         ("delta".into(), json!(DELTA)),
         ("acted".into(), acted.into()),
@@ -293,11 +303,12 @@ fn metrics(rows: &[&Row], lambda: Option<f64>) -> Value {
         "wrong_action_rate": rate(wrong, acted),
         "wrong_action_interval_95_by_session": ci,
         "stuck_recall": rate(count(&|r| is_acted(r) && r.stuck), stuck),
-        "acted_per_agent_hour": per_hour(acted),
+        "acted_per_alarmed_agent_hour": per_hour(acted),
+        "per_hour_note": "agent-hours of the sessions that hold a settled alarm, not of all sessions",
         "step2_alone": {
             "acted": rows.len(),
             "wrong_action_rate": rate(false_alarms, rows.len()),
-            "acted_per_agent_hour": per_hour(rows.len()),
+            "acted_per_alarmed_agent_hour": per_hour(rows.len()),
         },
     })
 }
@@ -483,6 +494,8 @@ mod tests {
         assert_eq!(t["claude"], json!(0.5));
         assert_eq!(t["codex"], Value::Null);
         assert_eq!((t["eps"].as_f64(), t["delta"].as_f64()), (Some(0.1), Some(0.1)));
+        assert_eq!(t["weights"], json!(file_hash(&d.path().join("weights.json")).unwrap()));
+        assert!(t.get("weights_trained").is_some());
         assert_eq!(t["acted"], json!({"claude": 30, "codex": 0}));
         assert_eq!(t["sessions"], json!({"claude": 35, "codex": 35}));
         use std::os::unix::fs::PermissionsExt;
@@ -509,7 +522,7 @@ mod tests {
         assert_eq!((c["stretches"].as_u64(), c["sessions"].as_u64()), (Some(10), Some(3)));
         assert_eq!((c["acted"].as_u64(), c["wrong_action_rate"].as_f64()), (Some(8), Some(0.75)));
         assert_eq!(c["stuck_recall"].as_f64(), Some(2.0 / 3.0));
-        assert!((c["acted_per_agent_hour"].as_f64().unwrap() - 8.0 / 6.0).abs() < 1e-12);
+        assert!((c["acted_per_alarmed_agent_hour"].as_f64().unwrap() - 8.0 / 6.0).abs() < 1e-12);
         assert_eq!(c["step2_alone"]["wrong_action_rate"].as_f64(), Some(0.7));
         let l = &r["claude"]["without_largest_session"];
         assert_eq!((l["stretches"].as_u64(), l["sessions"].as_u64()), (Some(4), Some(2)));

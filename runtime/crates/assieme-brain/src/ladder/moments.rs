@@ -200,6 +200,11 @@ pub(crate) struct Found {
     pub pieces: Vec<(f64, f64, Settled)>,
 }
 
+/// The same call with the same successful result is polling: the agent waits. `e` is the event the alarm fired on.
+pub(crate) fn is_polling(detector: &str, e: &events::Event) -> bool {
+    detector == "repeat_same" && e.outcome == events::Outcome::Ok
+}
+
 /// The stretches of a stream, in a log whose last row is at `last`.
 pub(crate) fn stretches_in(stream: &[events::Event], steps: &[Step], last: f64) -> Vec<Found> {
     let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
@@ -209,8 +214,7 @@ pub(crate) fn stretches_in(stream: &[events::Event], steps: &[Step], last: f64) 
             found.extend(open.take().map(|o| (o, adapters::seconds(e.at))));
         }
         if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
-            // the same call with the same successful result is polling: the agent waits
-            let polling = alarm.detector == "repeat_same" && e.outcome == events::Outcome::Ok;
+            let polling = is_polling(alarm.detector, e);
             open = open.or(Some((adapters::seconds(alarm.since), i, alarm, polling)));
         }
     }

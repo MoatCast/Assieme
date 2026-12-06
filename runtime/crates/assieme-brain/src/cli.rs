@@ -163,7 +163,7 @@ enum StuckCmd {
         /// A date, `YYYY-MM-DD` (UTC); decisions are kept by when they were logged.
         #[arg(long)]
         since: String,
-        /// The stuck decisions log (default: `shadow-stuck.jsonl` in the state folder).
+        /// The stuck decisions log (default: `shadow-stuck.jsonl` in the brain's state folder, not `--state`).
         #[arg(long, value_name = "FILE")]
         log: Option<PathBuf>,
         /// Codex logs, to tell a Codex agent's transcript from a Claude Code one (default: its sessions and archive).
