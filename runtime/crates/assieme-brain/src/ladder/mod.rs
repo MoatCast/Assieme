@@ -10,6 +10,7 @@ pub mod events;
 pub mod evidence;
 pub mod moments;
 pub mod nudge;
+pub mod pauserules;
 pub mod repos;
 pub mod score;
 pub mod shadow;

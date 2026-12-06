@@ -177,12 +177,20 @@ struct Watched {
     repo: Option<String>,
     /// Steps closed since the last fold, with when each closed.
     closed: Vec<(Timestamp, i64)>,
+    /// The pause rules' view of the agent.
+    pause: super::pauserules::Watch,
 }
 
 impl Watched {
     fn push(&mut self, e: Event) -> Vec<Alarm> {
         let alarms = self.counting.push(&e);
-        self.closed.extend(self.counting.take_steps().into_iter().map(|t| (e.at, t)));
+        let steps = self.counting.take_steps();
+        self.pause.event(&e);
+        self.pause.steps(steps.iter().copied());
+        if alarms.iter().any(|a| ticket::blocker_of(a.detector).is_some()) {
+            self.pause.blocked();
+        }
+        self.closed.extend(steps.into_iter().map(|t| (e.at, t)));
         // the turn's end closes a stretch, as replay's does
         if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
             self.open = false;
@@ -218,6 +226,8 @@ pub struct Runner {
     pub(super) stuck: Stuck,
     /// Nudge decisions and their outcomes; none when the brain gives the ladder no gate.
     nudging: Option<Mutex<super::nudge::Tracker>>,
+    /// The pause rules' decisions, in shadow whether or not the brain can act on them.
+    pauses: Mutex<super::pauserules::Pauses>,
 }
 
 /// The session id a transcript's path names: a Claude Code transcript's file name, a Codex rollout's trailing id.
@@ -231,7 +241,14 @@ impl Runner {
     pub fn new(th: Thresholds) -> Runner {
         // tests never read the person's own model
         let dir = if cfg!(test) { PathBuf::from("/nonexistent/assieme-stuck") } else { certify::default_dir() };
-        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(dir), nudging: None }
+        Runner {
+            th,
+            agents: Mutex::default(),
+            normals: Mutex::default(),
+            stuck: Stuck::new(dir),
+            nudging: None,
+            pauses: Mutex::default(),
+        }
     }
 
     /// A Runner that also decides nudges, handing what to do to the brain through `outbox`.
@@ -252,6 +269,8 @@ impl Runner {
         let mut salted = None;
         let mut tracker = self.nudging.as_ref().map(|t| t.lock().unwrap_or_else(|e| e.into_inner()));
         let mut stages = None;
+        let mut pauses = self.pauses.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settings = None;
         let mut closed = vec![]; // (closed at, repository, tokens, first sight), from every agent this tick
         let mut take = |w: &mut Watched, first: bool| match &w.repo {
             Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t, first))),
@@ -277,6 +296,7 @@ impl Runner {
                     seen: now,
                     repo,
                     closed: vec![],
+                    pause: Default::default(),
                 };
                 w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
                 for e in stream.events {
@@ -335,6 +355,33 @@ impl Runner {
                         t.alarm(&seen, stages, &salt, &mut rows, now, &dir);
                     }
                 }
+                // the pause rules, on every new event; a nudging pattern again after its failed nudge is Keeps acting
+                let session = session_of(path, source);
+                let team = tracker.as_ref().and_then(|t| t.team_of(&session));
+                let normal = w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable());
+                let stages = stages.get_or_insert_with(|| super::nudge::load_stages(&dir));
+                let mut fired = w.pause.check(&super::pauserules::Rules::load(stages), normal);
+                let again = team.as_ref().is_some_and(|(t, r)| {
+                    alarms.iter().any(|a| super::nudge::nudges(a.detector) && crate::fixes::nudged(t, r, a.detector))
+                });
+                if again && w.pause.repeat_after_cap() {
+                    fired.push(("keeps_acting", 0.0));
+                }
+                for (rule, value) in fired {
+                    let since = w.turn.first().map_or(at, |e| e.at);
+                    let f = super::pauserules::Fired {
+                        rule,
+                        value,
+                        agent: path,
+                        source,
+                        session: &session,
+                        at,
+                        since,
+                        team: team.clone(),
+                    };
+                    let settings = settings.get_or_insert_with(|| crate::settings::load(None));
+                    pauses.fire(&f, stages, settings, tracker.as_ref().map(|t| t.outbox.as_ref()), now, &dir);
+                }
                 if stopped && let Some(verdict) = evidence::verdict(&w.turn) {
                     let since = w.turn.first().map_or(at, |e| e.at);
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));
@@ -360,10 +407,11 @@ impl Runner {
             normals.save(&normals_file);
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
+        let mut read = |p: &Path, source: &str| events::tail_rows(p, source, Some(status::TAIL_BYTES));
         if let Some(t) = tracker.as_mut() {
-            let mut read = |p: &Path, source: &str| events::tail_rows(p, source, Some(status::TAIL_BYTES));
             t.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
         }
+        pauses.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
         out.retain(|d| record(d, file));
         for d in &stuck {
             stuck::record(d, &stuck::log_beside(file));
@@ -652,6 +700,30 @@ mod tests {
         assert_eq!(std::fs::metadata(&tickets).unwrap().permissions().mode() & 0o777, 0o600);
         let shadow = std::fs::read_to_string(&log).unwrap();
         assert!(!shadow.contains("deploy.sh") && !shadow.contains("Permission denied"));
+    }
+
+    #[test]
+    fn five_calls_after_a_blocked_alarm_log_a_shadow_keeps_acting_pause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        t.denied("./deploy.sh");
+        t.denied("sh deploy.sh");
+        (0..4).for_each(|i| t.call("Read", json!({"file_path": format!("src/{i}.rs")})));
+        r.tick(&agents, at(100), Some(&log));
+        let pauses = tmp.path().join("shadow-pause.jsonl");
+        assert!(!pauses.exists(), "four calls after it");
+        t.call("Read", json!({"file_path": "src/4.rs"}));
+        r.tick(&agents, at(100), Some(&log));
+        let rows = crate::adapters::rows(&pauses);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let row = &rows[0];
+        assert_eq!(
+            (&row["rule"], &row["value"], &row["acted"], &row["ours"]),
+            (&json!("keeps_acting"), &json!(5.0), &json!(false), &json!(false))
+        );
     }
 
     #[test]

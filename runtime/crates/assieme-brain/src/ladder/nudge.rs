@@ -408,7 +408,7 @@ pub enum Outcome {
     Unscored,
 }
 
-type Rows = Vec<Map<String, Value>>;
+pub type Rows = Vec<Map<String, Value>>;
 
 /// The alarm as the Runner saw it.
 pub struct Seen<'a> {
@@ -464,6 +464,12 @@ pub fn log_path(dir: &Path) -> PathBuf {
 impl Tracker {
     pub fn new(gate: crate::gate::Gate, outbox: Arc<Outbox>) -> Tracker {
         Tracker { gate, outbox, cases: vec![], last: BTreeMap::new() }
+    }
+
+    /// The Assieme team and role of the agent whose gate hook ran with `session`; none for an agent found outside
+    /// Assieme.
+    pub fn team_of(&self, session: &str) -> Option<(String, String)> {
+        self.outbox.team_of(&self.gate.terminal_of(session)?)
     }
 
     /// Why an alarm may not nudge, checked before any arm is drawn; None when it may.

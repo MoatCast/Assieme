@@ -160,6 +160,16 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
+    /// The pause rules: replay recordings for B and K, report the shadow log, or move a rule's stage. Prints counts
+    /// and rates only.
+    #[command(hide = true)]
+    LadderPause {
+        #[command(subcommand)]
+        cmd: PauseCmd,
+        /// The state folder of `shadow-pause.jsonl` and `ladder-stage.json` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -206,6 +216,29 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum PauseCmd {
+    /// For B in 2 to 10 and K in 3 to 11: would-pause counts per agent-hour and the wrong share. Writes nothing.
+    Measure {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// Folders of public sessions, each holding `claude` and `codex`.
+        #[arg(long)]
+        public_dir: Vec<PathBuf>,
+    },
+    /// Per rule: shadow pauses, scored outcomes, wrong ones and whether the shadow target is met.
+    Report,
+    /// Move a rule to live (once its shadow target is met) or back to shadow.
+    Stage {
+        #[arg(value_parser = ["high_tokens", "keeps_acting"])]
+        rule: String,
+        #[arg(value_parser = ["shadow", "live"])]
+        to: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -370,6 +403,41 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderPause { cmd, state } => {
+            use crate::ladder::pauserules;
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let result = match cmd {
+                PauseCmd::Measure { claude_dir, codex_dir, public_dir } => {
+                    let codex = codex_dir
+                        .map(|d| vec![d])
+                        .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+                    let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+                    logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+                    for d in public_dir {
+                        logs.push((d.join("claude"), "claude-code", true));
+                        logs.push((d.join("codex"), "codex", true));
+                    }
+                    Ok(serde_json::to_string_pretty(&pauserules::measure(&logs)).unwrap_or_default())
+                }
+                PauseCmd::Report => {
+                    Ok(serde_json::to_string_pretty(&pauserules::report(&dir, &crate::settings::load(None)))
+                        .unwrap_or_default())
+                }
+                PauseCmd::Stage { rule, to } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| pauserules::set_stage(&dir, &rule, to)),
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderDrift { cmd: DriftCmd::Report, state } => {
             let dir = state.unwrap_or_else(crate::quiet::state_dir);
             // the hours since the first escalation the logs hold

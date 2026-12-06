@@ -38,6 +38,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -89,6 +93,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -140,6 +148,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -191,6 +203,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -242,6 +258,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -286,6 +306,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -328,6 +352,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -379,6 +407,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -423,6 +455,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -474,6 +510,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -525,6 +565,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -569,6 +613,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -611,6 +659,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -655,6 +707,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -697,6 +753,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -748,6 +808,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -792,6 +856,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -834,6 +902,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -878,6 +950,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -920,6 +996,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -971,6 +1051,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -1015,6 +1099,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1057,6 +1145,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -1101,6 +1193,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1143,6 +1239,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": null
@@ -1187,6 +1287,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1231,6 +1335,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1267,6 +1375,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1311,6 +1423,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1347,6 +1463,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1421,6 +1541,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1457,6 +1581,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1523,6 +1651,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1561,6 +1693,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1625,6 +1761,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1661,6 +1801,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1725,6 +1869,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1761,6 +1909,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1807,6 +1959,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1845,6 +2001,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1891,6 +2051,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -1929,6 +2093,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -1973,6 +2141,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2011,6 +2183,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2065,6 +2241,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2101,6 +2281,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2145,6 +2329,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2181,6 +2369,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2225,6 +2417,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2261,6 +2457,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2319,6 +2519,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2357,6 +2561,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2423,6 +2631,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2459,6 +2671,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2503,6 +2719,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2539,6 +2759,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2613,6 +2837,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2649,6 +2877,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2713,6 +2945,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2749,6 +2985,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -2793,6 +3033,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -2829,6 +3073,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3012,6 +3260,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3057,6 +3309,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3110,6 +3366,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3155,6 +3415,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3238,6 +3502,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3283,6 +3551,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3356,6 +3628,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3401,6 +3677,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3474,6 +3754,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3519,6 +3803,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3592,6 +3880,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3637,6 +3929,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3691,6 +3987,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3737,6 +4037,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3790,6 +4094,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3835,6 +4143,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3888,6 +4200,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -3934,6 +4250,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -3997,6 +4317,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4042,6 +4366,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4095,6 +4423,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4140,6 +4472,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4193,6 +4529,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4238,6 +4578,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4302,6 +4646,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4346,6 +4694,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4421,6 +4773,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4466,6 +4822,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4519,6 +4879,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4564,6 +4928,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4647,6 +5015,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4692,6 +5064,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4765,6 +5141,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4810,6 +5190,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -4863,6 +5247,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -4908,6 +5296,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5082,6 +5474,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5118,6 +5514,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5162,6 +5562,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5198,6 +5602,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5272,6 +5680,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5308,6 +5720,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5374,6 +5790,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5412,6 +5832,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5476,6 +5900,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5512,6 +5940,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5576,6 +6008,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5612,6 +6048,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5658,6 +6098,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5696,6 +6140,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5742,6 +6190,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5780,6 +6232,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5824,6 +6280,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5862,6 +6322,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5916,6 +6380,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -5952,6 +6420,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -5996,6 +6468,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6032,6 +6508,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6076,6 +6556,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6112,6 +6596,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6170,6 +6658,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6208,6 +6700,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6274,6 +6770,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6310,6 +6810,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6354,6 +6858,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6390,6 +6898,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6464,6 +6976,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6500,6 +7016,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6564,6 +7084,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6600,6 +7124,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
@@ -6644,6 +7172,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   },
   "after": {
@@ -6680,6 +7212,10 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
+   },
+   "pause_rules": {
+    "high_tokens": false,
+    "keeps_acting": false
    }
   }
  },
