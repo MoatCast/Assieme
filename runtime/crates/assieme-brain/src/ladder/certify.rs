@@ -12,7 +12,7 @@ pub const APPROX: &str = "approximate: certified on cross-fitted scores";
 const KINDS: [&str; 2] = ["claude", "codex"];
 
 pub fn default_dir() -> PathBuf {
-    PathBuf::from(crate::rules::home()).join(".local/state/assieme/ladder/stuck")
+    crate::quiet::state_dir().join("ladder/stuck")
 }
 
 /// The logistic regression `weights.json` holds: p = sigmoid(((x - mean) / scale) . coef + intercept).

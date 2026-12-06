@@ -49,13 +49,13 @@ impl Stuck {
         let mut t = std::fs::read_to_string(self.dir.join("threshold.json"))
             .map_err(|e| e.to_string())
             .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
-            .inspect_err(|e| eprintln!("brain: stuck model threshold not read, nothing acts: {e}"))
+            .inspect_err(|e| eprintln!("brain: stuck model threshold not read, no stuck decision acts: {e}"))
             .unwrap_or_default();
         // a threshold certified for other weights does not apply to these
         if t.is_object() && t["weights"].as_str() != certify::file_hash(&self.dir.join("weights.json")).ok().as_deref()
         {
             eprintln!(
-                "brain: stuck model threshold was certified for other weights, nothing acts: run ladder-stuck calibrate"
+                "brain: stuck model threshold was certified for other weights, no stuck decision acts: run ladder-stuck calibrate"
             );
             t = Value::Null;
         }
@@ -63,6 +63,7 @@ impl Stuck {
     }
 
     /// The decision for a loop `alarm` that fired on the last event of `trail`. `source` is `status::Agent::source`.
+    /// Only an alarm that `opens` a stretch may act: the threshold was certified on those alone.
     /// Features come from the trail alone: in the first turn after the brain starts, `steps_in_turn` and `secs_in_turn`
     /// may undercount when the turn began before the first read (the same limit as step 2's counters).
     pub fn decide(
@@ -71,6 +72,7 @@ impl Stuck {
         source: &str,
         trail: &[Event],
         alarm: &Alarm,
+        opens: bool,
         now: Timestamp,
     ) -> Option<Decision> {
         if !super::moments::LOOPS.contains(&alarm.detector) {
@@ -83,10 +85,13 @@ impl Stuck {
         let polling = super::moments::is_polling(alarm.detector, trail.last()?);
         let p = model.weights.p(&features(trail, trail.len().checked_sub(1)?, alarm, codex));
         let lambda = model.lambda[if codex { "codex" } else { "claude" }];
-        let act = !polling && lambda.is_some_and(|l| p >= l);
+        let act = opens && !polling && lambda.is_some_and(|l| p >= l);
         let mut evidence = json!({"alarm": alarm.detector, "p": p, "lambda": lambda, "act": act});
         if polling {
             evidence["polling"] = json!(true);
+        }
+        if !opens {
+            evidence["in_open_stretch"] = json!(true);
         }
         Some(Decision {
             at: alarm.at,
@@ -124,7 +129,15 @@ pub fn realised(
         let path = Path::new(&d.agent);
         let codex = codex_dirs.iter().any(|c| path.starts_with(c));
         let (kind, source) = if codex { ("codex", "codex") } else { ("claude", "claude-code") };
-        let rows = cache.entry(&d.agent).or_insert_with(|| stretches_of(path, source));
+        // an archived Codex thread moves to another of `codex_dirs` under the same file name
+        let moved = || {
+            let name = path.file_name()?;
+            codex_dirs.iter().flat_map(|c| crate::adapters::glob_deep(c)).find(|p| p.file_name() == Some(name))
+        };
+        let rows = cache.entry(&d.agent).or_insert_with(|| {
+            let found = if path.exists() || !codex { None } else { moved() };
+            stretches_of(found.as_deref().unwrap_or(path), source)
+        });
         let hit = rows.iter().find(|r| {
             r.label.is_some()
                 && r.detector == d.evidence["alarm"]
@@ -255,9 +268,14 @@ mod tests {
         let got = stuck_log(&shadow);
         assert_eq!(got.len(), step2.len());
         assert!(got.len() >= 2);
-        for (d, a) in got.iter().zip(&step2) {
+        // only the alarm that opens the stretch may act, as certified; later ones are logged in the open stretch
+        for (i, (d, a)) in got.iter().zip(&step2).enumerate() {
             assert_eq!((d.step, d.detector.as_str(), d.at, d.since), (3, "stuck_model", a.at, a.since));
-            assert_eq!(d.evidence, json!({"alarm": a.detector, "p": 0.5, "lambda": 0.4, "act": true}));
+            let mut want = json!({"alarm": a.detector, "p": 0.5, "lambda": 0.4, "act": i == 0});
+            if i > 0 {
+                want["in_open_stretch"] = json!(true);
+            }
+            assert_eq!(d.evidence, want);
         }
         assert_eq!(std::fs::metadata(log_beside(Some(&shadow))).unwrap().permissions().mode() & 0o777, 0o600);
     }
@@ -370,6 +388,21 @@ mod tests {
             since: at(t),
             evidence: json!({"alarm": "repeat_same", "p": 0.9, "lambda": 0.8, "act": act}),
         }
+    }
+
+    #[test]
+    fn realised_finds_an_archived_codex_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (live, archived) = (tmp.path().join("sessions"), tmp.path().join("archived"));
+        std::fs::create_dir_all(archived.join("2026")).unwrap();
+        std::fs::write(archived.join("2026/rollout-x.jsonl"), "").unwrap();
+        let d = decision(&live.join("2026/rollout-x.jsonl").to_string_lossy(), 1000, true);
+        let read = std::sync::Mutex::new(vec![]);
+        realised(&[d], at(0), &[live, archived.clone()], |p, source| {
+            read.lock().unwrap().push((p.to_path_buf(), source.to_string()));
+            vec![]
+        });
+        assert_eq!(read.into_inner().unwrap(), [(archived.join("2026/rollout-x.jsonl"), "codex".to_string())]);
     }
 
     #[test]

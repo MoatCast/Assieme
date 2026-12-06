@@ -154,6 +154,8 @@ fn cursors(events: &[Event]) -> impl Iterator<Item = Cursor> + '_ {
     })
 }
 
+const TRAIL_MAX: usize = 20_000;
+
 struct Watched {
     cursor: Cursor,
     counting: Counting,
@@ -161,6 +163,10 @@ struct Watched {
     turn: Vec<Event>,
     /// The turn and the 10 calls before it: what `stretches::features` reads, so live features equal replay's.
     trail: Vec<Event>,
+    /// A loop stretch is open, as in `moments::stretches_in`: only the alarm that opens one may act.
+    open: bool,
+    /// The index, among the last `push`'s alarms, of the loop alarm that opened a stretch.
+    opened: Option<usize>,
     seen: Timestamp,
     /// The repository id, from the folder the agent was first seen in; none without one.
     repo: Option<String>,
@@ -172,10 +178,25 @@ impl Watched {
     fn push(&mut self, e: Event) -> Vec<Alarm> {
         let alarms = self.counting.push(&e);
         self.closed.extend(self.counting.take_steps().into_iter().map(|t| (e.at, t)));
+        // the turn's end closes a stretch, as replay's does
+        if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
+            self.open = false;
+        }
+        self.opened = None;
+        if !self.open
+            && let Some(i) = alarms.iter().position(|a| super::moments::LOOPS.contains(&a.detector))
+        {
+            (self.open, self.opened) = (true, Some(i));
+        }
         if matches!(e.kind, Kind::Prompt { .. }) {
             self.turn.clear();
             let calls: Vec<usize> = (0..self.trail.len()).filter(|&i| self.trail[i].kind == Kind::Call).collect();
             self.trail.drain(..calls.len().checked_sub(10).map_or(0, |i| calls[i]));
+        }
+        // shortcut: a turn past TRAIL_MAX events loses its oldest, so its turn features differ from replay's; raise
+        // the cap if such turns show up in the stuck log
+        if self.trail.len() >= TRAIL_MAX {
+            self.trail.drain(..self.trail.len() + 1 - TRAIL_MAX);
         }
         self.trail.push(e.clone());
         self.turn.push(e);
@@ -194,7 +215,9 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(th: Thresholds) -> Runner {
-        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(certify::default_dir()) }
+        // tests never read the person's own model
+        let dir = if cfg!(test) { PathBuf::from("/nonexistent/assieme-stuck") } else { certify::default_dir() };
+        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(dir) }
     }
 
     /// Feed each agent's new events; log alarms and turn-end verdicts. Returns the decisions written. An agent's
@@ -228,6 +251,8 @@ impl Runner {
                     counting: Counting::new(self.th),
                     turn: vec![],
                     trail: vec![],
+                    open: false,
+                    opened: None,
                     seen: now,
                     repo,
                     closed: vec![],
@@ -256,7 +281,13 @@ impl Runner {
                 let at = e.at;
                 let alarms = w.push(e);
                 out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
-                stuck.extend(alarms.iter().filter_map(|a| self.stuck.decide(&agent, source, &w.trail, a, now)));
+                let opened = w.opened;
+                stuck.extend(
+                    alarms
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, a)| self.stuck.decide(&agent, source, &w.trail, a, opened == Some(i), now)),
+                );
                 if stopped && let Some(verdict) = evidence::verdict(&w.turn) {
                     let since = w.turn.first().map_or(at, |e| e.at);
                     out.push(Decision::from_verdict(&agent, at, since, &verdict, now));

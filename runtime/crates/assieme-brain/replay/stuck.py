@@ -13,8 +13,9 @@ import json
 import os
 import sys
 
-STATE = os.path.expanduser('~/.local/state/assieme/ladder/stuck')
-TEST_PUBLIC = os.path.expanduser('~/.local/state/assieme/ladder/testset/test-public.jsonl')
+_STATE_HOME = os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')  # as quiet::state_dir
+STATE = os.path.join(_STATE_HOME, 'assieme/ladder/stuck')
+TEST_PUBLIC = os.path.join(_STATE_HOME, 'assieme/ladder/testset/test-public.jsonl')
 SALT = 'assieme-stuck-groups-1'
 NAMES = ['repeat_same', 'repeat_error', 'alternating', 'cusum_failures', 'alarm_ratio', 'steps_in_turn',
          'secs_in_turn', 'steps_since_new_edit', 'secs_since_new_edit', 'secs_since_pass', 'fails_last10',
