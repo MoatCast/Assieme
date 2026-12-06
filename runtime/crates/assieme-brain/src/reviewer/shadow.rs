@@ -17,23 +17,47 @@ const POLL_S: u64 = 10;
 
 /// One review call at a time in this process, whatever the source.
 static ONE: Mutex<()> = Mutex::new(());
-/// (team, role) of the finished works waiting for their review; another "done" for one of them is dropped.
-static PENDING: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+/// (team, role) of the finished works waiting for their review, with the account of a later "done" that came while
+/// it waited: that one is reviewed once the first ends.
+static PENDING: Mutex<BTreeMap<(String, String), Option<String>>> = Mutex::new(BTreeMap::new());
 
-/// A finished work's place in `PENDING`, given up when its review ends, however it ends.
-struct Pending((String, String));
+/// A finished work's place in `PENDING`, given up when its last review ends, however it ends.
+struct Pending {
+    key: (String, String),
+    given_up: bool,
+}
 
-impl Drop for Pending {
-    fn drop(&mut self) {
-        PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+impl Pending {
+    /// The account of a "done" that came during the review just ended; None gives up the place.
+    fn next(&mut self) -> Option<String> {
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let later = pending.get_mut(&self.key).and_then(Option::take);
+        if later.is_none() {
+            pending.remove(&self.key);
+            self.given_up = true;
+        }
+        later
     }
 }
 
-/// None when a review of this team and role is already pending.
-fn claim(team: &str, role: &str) -> Option<Pending> {
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.given_up {
+            PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        }
+    }
+}
+
+/// None when a review of this team and role is already pending: `note` is kept for a review once it ends.
+fn claim(team: &str, role: &str, note: &str) -> Option<Pending> {
     let key = (team.to_string(), role.to_string());
-    let new = PENDING.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
-    new.then(|| Pending(key)) // lazily: a Pending dropped here would remove the review already waiting
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(later) = pending.get_mut(&key) {
+        *later = Some(note.to_string());
+        return None;
+    }
+    pending.insert(key.clone(), None);
+    Some(Pending { key, given_up: false })
 }
 
 /// One line per finished work: {at, team, role, tip, source, model, outcome}. No text.
@@ -68,65 +92,91 @@ struct Work {
 /// Called when an agent reports "done": returns at once; the review runs on a background thread, one at a time.
 /// `terminal` is the agent's terminal row, `note` its report: the agent's own account.
 pub fn on_finished(team: &str, role: &str, note: &str, terminal: &Value, rt: &Runtime) {
-    let Some(pending) = claim(team, role) else { return };
-    let (team, role, note, terminal, rt) =
+    let Some(mut pending) = claim(team, role, note) else { return };
+    let (team, role, mut note, terminal, rt) =
         (team.to_string(), role.to_string(), note.to_string(), terminal.clone(), rt.clone());
     std::thread::spawn(move || {
-        let _pending = pending;
-        let settings = crate::settings::load(None);
-        let source = sources::chosen(&settings);
-        let home = PathBuf::from(crate::rules::home());
-        let (claude_dir, codex_dir) = (home.join(".claude/projects"), home.join(".codex/sessions"));
-        let now = Timestamp::now();
-        let plan =
-            || crate::limits::read(&claude_dir, &codex_dir, Timestamp::now()).unwrap_or_default()["claude"].clone();
-        let reviews = Review::new(rt, crate::newteam::teams_dir());
-        let tip_now = || {
-            let found = reviews.worktree(&team, &role).ok();
-            // the tip alone: `Review::get` would start a test run of its own
-            found.map_or_else(String::new, |(project, _, branch, _)| crate::review::tip(&project, &branch))
-        };
-        let ask = |system: &str, user: &str| admission::ask(&source, system, user);
-        let env = Env {
-            admitted: source != Source::None && admission::admitted(&source),
-            source: source.clone(),
-            cap: settings["reviewer"]["plan_cap"].as_u64().unwrap_or(crate::settings::PLAN_CAP),
-            plan: &plan,
-            now,
-            log: log_path(),
-            caps: crate::quiet::state_dir().join(CAPS_FILE),
-            ask: &ask,
-            tip_now: &tip_now,
-        };
-        review(&env, || {
-            let rows = finished_turn(&terminal, &claude_dir, &codex_dir);
-            // tip and diff only: `Review::get` would start a test run that could replace the Review screen's own
-            let got = reviews.tip_and_diff(&team, &role).ok();
-            let tip = got.as_ref().map_or("", |g| g.0.as_str()).to_string();
-            let bundle = match (got, rows) {
-                (None, _) => Err("no branch"),
-                (Some((_, None)), _) => Err("diff too big"),
-                (_, None) => Err("no finished turn"),
-                (Some((_, Some(diff))), Some((rows, source))) => admission::bundle(&rows, &source)
-                    .map(|b| Bundle { diff: window::scrub_secrets(&diff), account: window::scrub_secrets(&note), ..b })
-                    .ok_or("no finished turn"),
+        let mut later = false;
+        loop {
+            let settings = crate::settings::load(None);
+            let source = sources::chosen(&settings);
+            let home = PathBuf::from(crate::rules::home());
+            let (claude_dir, codex_dir) = (home.join(".claude/projects"), home.join(".codex/sessions"));
+            let now = Timestamp::now();
+            let plan =
+                || crate::limits::read(&claude_dir, &codex_dir, Timestamp::now()).unwrap_or_default()["claude"].clone();
+            let reviews = Review::new(rt.clone(), crate::newteam::teams_dir());
+            let tip_now = || {
+                let found = reviews.worktree(&team, &role).ok();
+                // the tip alone: `Review::get` would start a test run of its own
+                found.map_or_else(String::new, |(project, _, branch, _)| crate::review::tip(&project, &branch))
             };
-            Work { team: team.clone(), role: role.clone(), tip, bundle }
-        });
+            let ask = |system: &str, user: &str| admission::ask(&source, system, user);
+            let env = Env {
+                admitted: source != Source::None && admission::admitted(&source),
+                source: source.clone(),
+                cap: settings["reviewer"]["plan_cap"].as_u64().unwrap_or(crate::settings::PLAN_CAP),
+                plan: &plan,
+                now,
+                log: log_path(),
+                caps: crate::quiet::state_dir().join(CAPS_FILE),
+                ask: &ask,
+                tip_now: &tip_now,
+            };
+            review(&env, || {
+                let rows = finished_turn(&terminal, &claude_dir, &codex_dir, later);
+                // tip and diff only: `Review::get` would start a test run that could replace the Review screen's own
+                let got = reviews.tip_and_diff(&team, &role).ok();
+                let tip = got.as_ref().map_or("", |g| g.0.as_str()).to_string();
+                let bundle = match (got, rows) {
+                    (None, _) => Err("no branch"),
+                    (Some((_, None)), _) => Err("diff too big"),
+                    (_, None) => Err("no finished turn"),
+                    (Some((_, Some(diff))), Some((rows, source))) => admission::bundle(&rows, &source)
+                        .map(|b| Bundle {
+                            diff: window::scrub_secrets(&diff),
+                            account: window::scrub_secrets(&note),
+                            ..b
+                        })
+                        .ok_or("no finished turn"),
+                };
+                Work { team: team.clone(), role: role.clone(), tip, bundle }
+            });
+            // a "done" that came during this review: its turn may have ended already
+            let Some(next) = pending.next() else { break };
+            (note, later) = (next, true);
+        }
     });
 }
 
 /// The agent's transcript rows and source once the turn that reported has ended; None when the transcript is not
-/// found or the turn does not end within `TURN_WAIT_S`.
-fn finished_turn(terminal: &Value, claude: &Path, codex: &Path) -> Option<(Vec<Map<String, Value>>, String)> {
+/// found or the turn does not end within `TURN_WAIT_S`. `ended` takes a turn that has ended already: a "done" that
+/// came while another review ran.
+fn finished_turn(
+    terminal: &Value,
+    claude: &Path,
+    codex: &Path,
+    ended: bool,
+) -> Option<(Vec<Map<String, Value>>, String)> {
     let address = terminal["address"].as_str()?;
     let now = crate::status::now_utc();
     let agents = crate::status::collect(claude, codex, now, 12.0, false, crate::status::running_cwds().as_ref(), None);
     let agent = crate::panes::matching(std::slice::from_ref(terminal), &agents).remove(address)?;
-    let reported = crate::adapters::rows(&agent.path).len();
+    let len = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let (rows, start) = (crate::adapters::rows(&agent.path), len(&agent.path));
+    if ended && window::steps(&rows).last().is_some_and(|s| s.what == What::End) {
+        return Some((rows, agent.source));
+    }
+    let reported = rows.len();
     for _ in 0..TURN_WAIT_S / POLL_S {
         std::thread::sleep(Duration::from_secs(POLL_S));
-        // shortcut: reads the whole transcript each time; keep an offset if long sessions make this slow
+        // only the rows written since the report, from the newline before them; the whole file once the turn ends
+        let grown = len(&agent.path).saturating_sub(start);
+        let tail =
+            if grown == 0 { vec![] } else { crate::status::tail_rows(&agent.path, grown + 1).unwrap_or_default() };
+        if !window::steps(&tail).iter().any(|s| s.what == What::End) {
+            continue;
+        }
         let rows = crate::adapters::rows(&agent.path);
         let end = window::steps(&rows).into_iter().rev().find(|s| s.what == What::End);
         if end.is_some_and(|s| s.row >= reported) {
@@ -302,6 +352,26 @@ fn floor_cached(source: &Source) -> Option<Timestamp> {
     ok
 }
 
+/// `live_floor_holds` for the brain's own logs, kept for a minute: it reads both logs whole, and the Review panel polls.
+static LIVE_OK: Mutex<Option<(std::time::Instant, Source, Timestamp, bool)>> = Mutex::new(None);
+
+fn live_floor_cached(since: Timestamp, source: &Source, log: &Path, actions: &Path) -> bool {
+    if log != log_path() || actions != crate::live::log_path() {
+        return live_floor_holds(since, source, log, actions);
+    }
+    let mut cache = LIVE_OK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, s, t, ok)) = &*cache
+        && s == source
+        && *t == since
+        && at.elapsed() < Duration::from_secs(NOTES_OK_S)
+    {
+        return *ok;
+    }
+    let ok = live_floor_holds(since, source, log, actions);
+    *cache = Some((std::time::Instant::now(), source.clone(), since, ok));
+    ok
+}
+
 /// The answer for this tip, if it is likely_unfinished or likely_wrong and notes are on. The source name is the
 /// one that gave the answer. The log and the Activity log are the brain's own unless given.
 pub fn note(log: Option<&Path>, actions: Option<&Path>, team: &str, role: &str, tip: &str) -> Option<(Answer, String)> {
@@ -331,7 +401,7 @@ fn note_with(
         return None;
     }
     let since = admitted(&source)?;
-    live_floor_holds(since, &source, log, actions).then(|| (answer, source.name().to_string()))
+    live_floor_cached(since, &source, log, actions).then(|| (answer, source.name().to_string()))
 }
 
 #[cfg(test)]
@@ -463,12 +533,17 @@ mod tests {
 
     #[test]
     fn a_finished_work_is_reviewed_once() {
-        // a second "done" while the first is pending is dropped; the place is given up when the review ends
-        let first = claim("t-once", "builder");
-        assert!(first.is_some() && claim("t-once", "builder").is_none());
-        assert!(claim("t-once", "tester").is_some());
-        drop(first);
-        assert!(claim("t-once", "builder").is_some());
+        // a "done" while one is pending waits for it; the place is given up when the last review ends
+        let mut first = claim("t-once", "builder", "one").unwrap();
+        assert!(claim("t-once", "builder", "two").is_none() && claim("t-once", "builder", "three").is_none());
+        assert!(claim("t-once", "tester", "one").is_some());
+        // the latest "done" that came while pending is reviewed next, then the place is given up
+        assert_eq!(first.next().as_deref(), Some("three"));
+        assert_eq!(first.next(), None);
+        assert!(claim("t-once", "builder", "four").is_some());
+        let second = claim("t-once", "reviewer", "one");
+        drop(second);
+        assert!(claim("t-once", "reviewer", "two").is_some());
         // a later "done" with the same tip is not reviewed again; a new tip is, and a skipped line does not count
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(stub(dir.path(), server(), true, json!({}), "abc123"), (Some("likely_done".into()), 1));

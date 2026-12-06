@@ -78,7 +78,12 @@ fn pair_path() -> PathBuf {
 
 /// Check the address rules, resolve and pin, check `/v1/models` with the key, then save `reviewer-pair.json` (0600).
 pub fn pair(address: &str, key: &str) -> Result<Vec<String>, NetError> {
-    pair_at(&pair_path(), address, key)
+    let file = pair_path();
+    // agents are denied the key only at the default place (`permissions::SECRET_PATHS`): XDG_STATE_HOME moves it
+    if file != PathBuf::from(crate::rules::home()).join(".local/state/assieme").join(PAIR_FILE) {
+        return Err(NetError::NotAllowed("pairing needs the default state folder; unset XDG_STATE_HOME"));
+    }
+    pair_at(&file, address, key)
 }
 
 fn pair_at(file: &Path, address: &str, key: &str) -> Result<Vec<String>, NetError> {

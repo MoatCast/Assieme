@@ -116,6 +116,8 @@ const UNRESOLVED: &str = "the server's name could not be resolved";
 fn lookup(host: &str, port: u16, timeout: Duration) -> Result<Vec<IpAddr>, NetError> {
     let (tx, rx) = std::sync::mpsc::channel();
     let host = host.to_string();
+    // shortcut: a timed-out lookup's thread runs on until the system resolver gives up; lookups are one at a time,
+    // so at most a few linger. Use a resolver with its own timeout if lookups ever run often.
     std::thread::spawn(move || {
         let _ = tx.send((host.as_str(), port).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect::<Vec<_>>()));
     });
