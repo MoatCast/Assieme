@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{certify, difficulty, moments, score, shadow, stretches, stuck};
+use crate::ladder::{certify, difficulty, moments, score, shadow, stretches, stuck, trainlog};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -121,6 +121,12 @@ enum Cmd {
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
     },
+    /// Build the ladder's training log from past agent logs. Prints counts only.
+    #[command(hide = true)]
+    LadderTrainlog {
+        #[command(subcommand)]
+        cmd: TrainlogCmd,
+    },
     /// Certify the stuck model's threshold per agent kind, or report on it. Prints counts, rates and intervals only.
     #[command(hide = true)]
     LadderStuck {
@@ -176,6 +182,33 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum TrainlogCmd {
+    /// Write a new build of the training log from the owner's logs and the licensed public sets.
+    Build {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// A licensed public set, `NAME=DIR=LICENCE` (reads `DIR/claude` and `DIR/codex`) or
+        /// `NAME=DIR=LICENCE=claude-code|codex` (reads DIR's logs as that kind); repeatable.
+        #[arg(long, value_name = "NAME=DIR=LICENCE[=KIND]")]
+        public: Vec<String>,
+        /// A `record.py watch` file whose hook signals label the windows of their sessions (repeatable).
+        #[arg(long, value_name = "WATCH.jsonl")]
+        signals: Vec<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        claude_labels: Option<PathBuf>,
+        /// The frozen test set's folder (default: `<state>/ladder/testset`).
+        #[arg(long, value_name = "DIR")]
+        testset: Option<PathBuf>,
+        /// Where builds go (default: `<state>/ladder/trainlog`).
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -306,6 +339,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderTrainlog { cmd } => trainlog_command(cmd, &home),
         Cmd::LadderStuck { cmd, state } => {
             let dir = state.unwrap_or_else(certify::default_dir);
             let result = match cmd {
@@ -402,6 +436,70 @@ pub fn main(args: Vec<String>) -> i32 {
             let s = crate::reviewer::shadow::score(&crate::reviewer::shadow::log_path(), &crate::live::log_path());
             println!("{s}");
             0
+        }
+    }
+}
+
+/// Parses `NAME=DIR=LICENCE[=KIND]`.
+fn public_input(spec: &str) -> Result<trainlog::Input, String> {
+    let parts: Vec<&str> = spec.splitn(4, '=').collect();
+    let (Some(name), Some(dir), Some(licence)) = (parts.first(), parts.get(1), parts.get(2)) else {
+        return Err("--public wants NAME=DIR=LICENCE[=claude-code|codex]".into());
+    };
+    let agent = match parts.get(3).copied() {
+        None => None,
+        Some("claude-code") => Some("claude-code"),
+        Some("codex") => Some("codex"),
+        Some(_) => return Err("the kind of a --public set is claude-code or codex".into()),
+    };
+    Ok(trainlog::Input {
+        dir: PathBuf::from(crate::quiet::expanduser(dir)),
+        agent,
+        set: (*name).into(),
+        licence: Some((*licence).into()),
+    })
+}
+
+fn trainlog_command(cmd: TrainlogCmd, home: &Path) -> i32 {
+    let state = crate::quiet::state_dir().join("ladder");
+    let result = match cmd {
+        TrainlogCmd::Build { claude_dir, codex_dir, public, signals, claude_labels, testset, out } => (|| {
+            let owner =
+                |dir: PathBuf, agent| trainlog::Input { dir, agent: Some(agent), set: "owner".into(), licence: None };
+            let mut logs = vec![owner(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code")];
+            let codex = codex_dir
+                .map_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")], |d| vec![d]);
+            logs.extend(codex.into_iter().map(|d| owner(d, "codex")));
+            for spec in &public {
+                logs.push(public_input(spec)?);
+            }
+            let dir = crate::signals::file_path().parent().map(Path::to_path_buf).unwrap_or_default();
+            let b = trainlog::Build {
+                logs,
+                signals: crate::signals::files(&dir).into_iter().chain(signals).collect(),
+                claude_labels: claude_labels
+                    .unwrap_or(home.join(".local/share/assieme-dev/ladder/claude-labels.jsonl")),
+                testset: testset.unwrap_or(state.join("testset")),
+                pools: state.join("pools.json"),
+                probes: state.join("probes/probes.jsonl"),
+                out: out.unwrap_or(state.join("trainlog")),
+                salt: crate::ladder::repos::salt(&crate::quiet::state_dir()),
+                max_log_bytes: trainlog::MAX_LOG_BYTES,
+            };
+            trainlog::build(&b).map_err(|e| e.to_string())
+        })(),
+    };
+    match result {
+        Ok(report) => {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            if report["owner_repo_cap_stop"] == true || report["site_cap_stop"] == true {
+                println!("A cap removed more of the rows than its limit allows. Report to the owner before copying.");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("assieme: {e}");
+            1
         }
     }
 }

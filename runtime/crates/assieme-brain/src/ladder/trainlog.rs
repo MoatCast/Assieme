@@ -14,6 +14,7 @@ use crate::signals::Signal;
 use crate::status;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -329,6 +330,523 @@ pub fn rows(path: &Path, log: &Log, signals: &mut BTreeMap<String, Vec<Signal>>,
         });
     }
     out
+}
+
+// ---- the frozen check, deduplication, caps and the build ----
+
+pub const SESSION_CAP: usize = 40;
+pub const SITE_CAP: usize = 40;
+pub const REPO_SHARE: f64 = 0.20;
+pub const NEAR_DUPLICATE: f64 = 0.90;
+pub const MIN_REPOS: usize = 5;
+pub const FROZEN_COPY: usize = 3;
+pub const REPRODUCE_SAMPLE: usize = 200;
+pub const REPRODUCE_MIN: f64 = 0.95;
+pub const OWNER_REPO_STOP: f64 = 0.5;
+pub const SITE_STOP: f64 = 0.10;
+/// Logs above this are skipped and counted: the largest owner log (469 MB) peaks at 1.9 GB in a release build, about
+/// four times its size, and the build must stay under 3 GB with its index.
+pub const MAX_LOG_BYTES: u64 = 600_000_000;
+pub const ALLOWED_LICENCES: [&str; 5] = ["odc-by", "cc-by-4.0", "apache-2.0", "mit", "cc0-1.0"];
+
+/// One log file and where it comes from.
+#[derive(Clone, Debug)]
+pub struct LogFile {
+    pub path: PathBuf,
+    /// `status::Agent::source`.
+    pub agent: &'static str,
+    pub set: String,
+}
+
+/// The stem of a session's name (`<log file stem>@<time>`).
+fn stem_of(session: &str) -> &str {
+    session.rsplit_once('@').map_or(session, |s| s.0)
+}
+
+/// What is frozen: no row of it, or of anything that carries it, may be in the log.
+#[derive(Default, Debug)]
+pub struct Frozen {
+    /// Sessions of the test pools (`pools.json`) and of `test-public.jsonl`.
+    pub sessions: HashSet<String>,
+    /// Owner sessions `pools.json` puts in `calibrate`.
+    pub owner_calibrate: HashSet<String>,
+    /// The id of every row of the four frozen files.
+    pub ids: HashSet<String>,
+    /// Log stems linked to a frozen session as subagent or parent.
+    pub family: HashSet<String>,
+    /// `ends_with|label` counts of the frozen `test` and `test-public` rows.
+    pub ends: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+#[derive(Deserialize)]
+struct Head {
+    id: String,
+    #[serde(default)]
+    session: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    source: String,
+}
+
+/// A frozen file's rows, streamed; a line that is not a row is skipped.
+fn stream_heads(path: &Path, mut each: impl FnMut(Head)) -> std::io::Result<()> {
+    use std::io::BufRead;
+    for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
+        if let Ok(head) = serde_json::from_str::<Head>(&line?) {
+            each(head);
+        }
+    }
+    Ok(())
+}
+
+/// (key, parent key) of a log for the family check: a Claude Code log is keyed by its stem and its parent is the
+/// folder above `subagents`; a Codex one by its thread id, its parent the `parent_thread_id` of its first row.
+fn link_of(file: &LogFile) -> (String, String, Option<String>) {
+    use std::io::BufRead;
+    let stem = file.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if file.agent == "claude-code" {
+        let comps: Vec<_> = file.path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let parent =
+            comps.iter().position(|c| c == "subagents").and_then(|i| i.checked_sub(1)).map(|i| comps[i].clone());
+        return (stem.clone(), stem, parent);
+    }
+    let mut first = String::new();
+    if let Ok(f) = std::fs::File::open(&file.path) {
+        let _ = std::io::BufReader::new(f).read_line(&mut first);
+    }
+    let meta: Value = serde_json::from_str(&first).unwrap_or_default();
+    let p = meta.get("payload");
+    let thread = p.and_then(|p| p.get("id")?.as_str()).unwrap_or(&stem).to_string();
+    let parent =
+        p.and_then(|p| p.pointer("/source/subagent/thread_spawn/parent_thread_id")?.as_str()).map(String::from);
+    (thread, stem, parent)
+}
+
+/// The four frozen files streamed for their `id` and `session` fields, `pools.json` read whole, and the logs linked to
+/// a frozen session.
+pub fn frozen(testset: &Path, pools: &Path, logs: &[LogFile]) -> std::io::Result<Frozen> {
+    let mut f = Frozen::default();
+    let pools: Map<String, Value> = serde_json::from_slice(&std::fs::read(pools)?)?;
+    for (session, pool) in &pools {
+        match pool.as_str() {
+            Some("test") => {
+                f.sessions.insert(session.clone());
+            }
+            Some("calibrate") => {
+                f.owner_calibrate.insert(session.clone());
+            }
+            _ => {}
+        }
+    }
+    for name in ["calibrate", "test", "test-public", "unsure"] {
+        let path = testset.join(format!("{name}.jsonl"));
+        if !path.exists() {
+            continue;
+        }
+        stream_heads(&path, |h| {
+            if name == "test-public" {
+                f.sessions.insert(h.session.clone());
+            }
+            if name == "test" || name == "test-public" {
+                let ends = ends_with(&h.text);
+                *f.ends
+                    .entry(name.into())
+                    .or_default()
+                    .entry(format!("{ends}|{}", h.label.as_deref().unwrap_or("candidates")))
+                    .or_default() += 1;
+            }
+            f.ids.insert(h.id);
+        })?;
+    }
+    // a parent's window carries its subagent's prompt and result: a frozen session freezes both sides of the link
+    let stems: HashSet<&str> = f.sessions.iter().chain(&f.owner_calibrate).map(|s| stem_of(s)).collect();
+    let links: Vec<_> = logs.iter().map(link_of).collect();
+    let frozen_keys: HashSet<&str> =
+        links.iter().filter(|l| stems.contains(l.1.as_str())).map(|l| l.0.as_str()).collect();
+    for (key, stem, parent) in &links {
+        if let Some(parent) = parent
+            && (frozen_keys.contains(key.as_str()) || frozen_keys.contains(parent.as_str()))
+        {
+            f.family.insert(stem.clone());
+            f.family.extend(links.iter().filter(|l| &l.0 == parent).map(|l| l.1.clone()));
+        }
+    }
+    Ok(f)
+}
+
+/// The share of a sample of `source: "log"` rows of the frozen test file whose logs still exist that today's windows
+/// give again.
+pub fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
+    let by_stem: HashMap<String, &LogFile> =
+        logs.iter().filter_map(|l| Some((l.path.file_stem()?.to_string_lossy().into_owned(), l))).collect();
+    let mut wanted: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut taken = 0;
+    stream_heads(frozen_test, |h| {
+        let stem = stem_of(&h.session);
+        if taken < sample && h.source == "log" && by_stem.contains_key(stem) {
+            wanted.entry(stem.to_string()).or_default().push(h.id);
+            taken += 1;
+        }
+    })?;
+    let mut hit = 0;
+    for (stem, ids) in &wanted {
+        let file = by_stem[stem];
+        let now: HashSet<String> = moments::moments(&file.path, file.agent).into_iter().map(|m| m.id).collect();
+        hit += ids.iter().filter(|i| now.contains(*i)).count();
+    }
+    Ok(if taken == 0 { 0.0 } else { hit as f64 / taken as f64 })
+}
+
+/// Which row a cap keeps first: sha1(salt ++ session ++ id), so the choice is fixed per Mac and cannot be predicted
+/// from a log.
+fn order(salt: &[u8], session: &str, id: &str) -> Vec<u8> {
+    use sha1::{Digest as _, Sha1};
+    Sha1::new().chain_update(salt).chain_update(session.as_bytes()).chain_update(id.as_bytes()).finalize().to_vec()
+}
+
+/// A session's rows after the frozen check, deduplication and the session cap.
+pub fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mut Drops) -> Vec<Row> {
+    let Some(first) = rows.first() else { return rows };
+    let n = rows.len() as u64;
+    let (session, owner) = (first.session.clone(), first.set == "owner");
+    if frozen.sessions.contains(&session) || owner && frozen.owner_calibrate.contains(&session) {
+        drops.frozen_session += n;
+        return vec![];
+    }
+    if frozen.family.contains(stem_of(&session)) {
+        drops.frozen_family += n;
+        return vec![];
+    }
+    let held: BTreeSet<&str> = rows.iter().filter(|r| frozen.ids.contains(&r.id)).map(|r| r.id.as_str()).collect();
+    if held.len() >= FROZEN_COPY {
+        drops.frozen_copy += n;
+        return vec![];
+    }
+    let before = rows.len();
+    rows.retain(|r| !frozen.ids.contains(&r.id));
+    drops.frozen_id += (before - rows.len()) as u64;
+    rows.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let mut kept: Vec<Row> = vec![];
+    for r in rows {
+        let near = kept.last().is_some_and(|p| {
+            let (mine, theirs): (Vec<&str>, HashSet<&str>) = (r.text.lines().collect(), p.text.lines().collect());
+            r.label == p.label
+                && r.candidates == p.candidates
+                && !mine.is_empty()
+                && mine.iter().filter(|l| theirs.contains(*l)).count() as f64 >= NEAR_DUPLICATE * mine.len() as f64
+        });
+        if near {
+            drops.near_duplicate += 1;
+        } else {
+            kept.push(r);
+        }
+    }
+    if kept.len() > SESSION_CAP {
+        let mut ranked: Vec<usize> = (0..kept.len()).collect();
+        ranked.sort_by_cached_key(|&i| (kept[i].alarm.is_none(), order(salt, &kept[i].session, &kept[i].id)));
+        let keep: HashSet<usize> = ranked.into_iter().take(SESSION_CAP).collect();
+        drops.session_cap += (kept.len() - SESSION_CAP) as u64;
+        kept = kept.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, r)| r).collect();
+    }
+    kept
+}
+
+/// What the global caps need of a row.
+#[derive(Clone, Debug)]
+pub struct IndexRow {
+    pub session: String,
+    pub id: String,
+    pub repo: String,
+    pub sites: Vec<String>,
+    pub alarm: bool,
+    pub owner: bool,
+}
+
+/// The rows the site cap (40 per fetched site, a row with several sites counting for each) and the repository cap (at
+/// most 20% of the kept rows each) leave, as `(session, id)`; what the caps drop is counted in `drops`, owner and
+/// public apart. Rows with an alarm are kept first, then by `order`. Fewer than `MIN_REPOS` repositories is an error.
+pub fn caps(index: &[IndexRow], salt: &[u8], drops: &mut Drops) -> Result<HashSet<(String, String)>, String> {
+    let rank = |i: usize| (!index[i].alarm, order(salt, &index[i].session, &index[i].id));
+    let mut alive = vec![true; index.len()];
+    let mut by_site: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, r) in index.iter().enumerate() {
+        for s in &r.sites {
+            by_site.entry(s).or_default().push(i);
+        }
+    }
+    for rows in by_site.values_mut().filter(|r| r.len() > SITE_CAP) {
+        rows.sort_by_cached_key(|&i| rank(i));
+        for &i in &rows[SITE_CAP..] {
+            alive[i] = false;
+        }
+    }
+    drops.site_cap += alive.iter().filter(|a| !**a).count() as u64;
+    let mut by_repo: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, r) in index.iter().enumerate().filter(|(i, _)| alive[*i]) {
+        by_repo.entry(&r.repo).or_default().push(i);
+    }
+    if by_repo.keys().filter(|r| !r.starts_with("none:")).count() < MIN_REPOS {
+        return Err(format!("fewer than {MIN_REPOS} repositories: the share cap has nothing to work with"));
+    }
+    // the largest K with K <= share * sum(min(n, K)), found from the top down
+    let mut k = by_repo.values().map(Vec::len).max().unwrap_or(0);
+    loop {
+        let next = (REPO_SHARE * by_repo.values().map(|r| r.len().min(k)).sum::<usize>() as f64).floor() as usize;
+        if next >= k || next == 0 {
+            break;
+        }
+        k = next;
+    }
+    for rows in by_repo.values_mut().filter(|r| r.len() > k) {
+        rows.sort_by_cached_key(|&i| rank(i));
+        for &i in &rows[k..] {
+            alive[i] = false;
+            if index[i].owner {
+                drops.repo_cap_owner += 1;
+            } else {
+                drops.repo_cap_public += 1;
+            }
+        }
+    }
+    Ok(index.iter().zip(&alive).filter(|(_, a)| **a).map(|(r, _)| (r.session.clone(), r.id.clone())).collect())
+}
+
+/// A log folder and its set. `agent` None reads `DIR/claude` and `DIR/codex`.
+#[derive(Clone, Debug)]
+pub struct Input {
+    pub dir: PathBuf,
+    pub agent: Option<&'static str>,
+    pub set: String,
+    /// None for the owner's logs.
+    pub licence: Option<String>,
+}
+
+pub struct Build {
+    pub logs: Vec<Input>,
+    pub signals: Vec<PathBuf>,
+    pub claude_labels: PathBuf,
+    pub testset: PathBuf,
+    pub pools: PathBuf,
+    pub probes: PathBuf,
+    pub out: PathBuf,
+    /// `repos::salt` of the state folder.
+    pub salt: Vec<u8>,
+    pub max_log_bytes: u64,
+}
+
+fn refuse<T>(why: impl Into<String>) -> std::io::Result<T> {
+    Err(std::io::Error::other(why.into()))
+}
+
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest as _, Sha256};
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn files_of(inputs: &[Input]) -> Vec<LogFile> {
+    let mut out = vec![];
+    for i in inputs {
+        let folders = match i.agent {
+            Some(a) => vec![(i.dir.clone(), a)],
+            None => vec![(i.dir.join("claude"), "claude-code"), (i.dir.join("codex"), "codex")],
+        };
+        for (dir, agent) in folders {
+            out.extend(adapters::glob_deep(&dir).into_iter().map(|path| LogFile { path, agent, set: i.set.clone() }));
+        }
+    }
+    out
+}
+
+fn group(r: &Row) -> &'static str {
+    if r.staged {
+        "staged"
+    } else if r.set == "owner" {
+        "owner"
+    } else {
+        "public"
+    }
+}
+
+/// Whether the repository cap dropped more than half of the owner's rows, and whether the site cap dropped more than
+/// 10% of all rows: the owner is asked before the copy.
+pub fn stops(drops: &Drops, owner_rows: u64, all_rows: u64) -> (bool, bool) {
+    let share = |dropped: u64, of: u64| if of == 0 { 0.0 } else { dropped as f64 / of as f64 };
+    (share(drops.repo_cap_owner, owner_rows) > OWNER_REPO_STOP, share(drops.site_cap, all_rows) > SITE_STOP)
+}
+
+/// Builds the training log into `<out>/builds/<stamp>/` and returns its manifest. Counts only.
+pub fn build(b: &Build) -> std::io::Result<Value> {
+    use std::io::{BufRead, Write};
+    for i in &b.logs {
+        if let Some(l) = &i.licence
+            && !ALLOWED_LICENCES.contains(&l.as_str())
+        {
+            return refuse(format!("the licence of set {} is not an allowed one", i.set));
+        }
+    }
+    let frozen_manifest = b.testset.join("manifest.json");
+    for (name, path) in [
+        ("pools.json", &b.pools),
+        ("test.jsonl", &b.testset.join("test.jsonl")),
+        ("test-public.jsonl", &b.testset.join("test-public.jsonl")),
+        ("manifest.json", &frozen_manifest),
+    ] {
+        if !path.is_file() {
+            return refuse(format!("the frozen set's {name} is missing: the log is never built without it"));
+        }
+    }
+    let files = files_of(&b.logs);
+    let reproduced = reproduces(&b.testset.join("test.jsonl"), &files, REPRODUCE_SAMPLE)?;
+    if reproduced < REPRODUCE_MIN {
+        return refuse("Windows no longer match the frozen test set; the frozen check cannot run.");
+    }
+    let frozen = frozen(&b.testset, &b.pools, &files)?;
+    let probe_ids: HashSet<String> = if b.probes.is_file() {
+        let mut ids = HashSet::new();
+        stream_heads(&b.probes, |h| {
+            ids.insert(h.id);
+        })?;
+        ids
+    } else {
+        HashSet::new()
+    };
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&frozen_manifest)?)?;
+    let passing: HashSet<String> = manifest["fact_check"]
+        .as_object()
+        .map(|m| m.iter().filter(|(_, v)| v.as_str() == Some("passes")).map(|(k, _)| k.clone()).collect())
+        .unwrap_or_default();
+    let claude = claude_labels(&b.claude_labels);
+    let (mut signals, _) = moments::read_signals(&b.signals)?;
+    let salt = b.salt.clone();
+    let stamp = status::now_utc().strftime("%Y%m%d-%H%M%S").to_string();
+    let dir = b.out.join("builds").join(&stamp);
+    if dir.exists() {
+        return refuse("a build of this second exists");
+    }
+    private_dir(&dir)?;
+    let tmp = dir.join("rows.tmp");
+    let mut writer = std::io::BufWriter::new(private_file(&tmp)?);
+    let (mut drops, mut index, mut skipped, mut read) = (Drops::default(), vec![], 0u64, 0u64);
+    for (n, file) in files.iter().enumerate() {
+        if n % 1000 == 0 {
+            eprintln!("logs {n} of {}", files.len());
+        }
+        if std::fs::metadata(&file.path).map_or(0, |m| m.len()) > b.max_log_bytes {
+            skipped += 1;
+            continue;
+        }
+        read += 1;
+        let log = Log { agent: file.agent, set: &file.set, salt: &salt, claude: &claude, passing: &passing };
+        let found = session_rows(rows(&file.path, &log, &mut signals, &mut drops), &frozen, &salt, &mut drops);
+        for r in found {
+            if probe_ids.contains(&r.id) {
+                return refuse("probe_in_log: a probe window is in the training log");
+            }
+            index.push(IndexRow {
+                session: r.session.clone(),
+                id: r.id.clone(),
+                repo: r.repo.clone(),
+                sites: r.sites.clone(),
+                alarm: r.alarm.is_some(),
+                owner: r.set == "owner",
+            });
+            writeln!(writer, "{}", serde_json::to_string(&r)?)?;
+        }
+    }
+    writer.flush()?;
+    drop(writer);
+    drop(signals);
+    let entering = index.len() as u64;
+    let owner_entering = index.iter().filter(|r| r.owner).count() as u64;
+    let kept = caps(&index, &salt, &mut drops).map_err(std::io::Error::other)?;
+    drop(index);
+    let owner_before_repo_cap = owner_entering; // the site cap drops few owner rows; the stop is read against all of them
+    // second pass: the kept rows
+    let (data, mut counts, mut sessions) = (
+        dir.join("trainlog.jsonl"),
+        BTreeMap::<String, u64>::new(),
+        BTreeMap::<String, (BTreeSet<String>, BTreeSet<String>)>::new(),
+    );
+    let (mut ends, mut per_repo, mut total) = (BTreeMap::<String, u64>::new(), HashMap::<String, u64>::new(), 0u64);
+    let mut out = std::io::BufWriter::new(private_file(&data)?);
+    for line in std::io::BufReader::new(std::fs::File::open(&tmp)?).lines() {
+        let line = line?;
+        let r: Row = serde_json::from_str(&line)?;
+        if !kept.contains(&(r.session.clone(), r.id.clone())) {
+            continue;
+        }
+        writeln!(out, "{line}")?;
+        total += 1;
+        let state = r.label.as_deref().unwrap_or("candidates");
+        *counts.entry(format!("{state}|{}|{}|{}", r.kind, r.source, group(&r))).or_default() += 1;
+        *ends.entry(format!("{}|{state}", r.ends_with)).or_default() += 1;
+        *per_repo.entry(r.repo).or_default() += 1;
+        let cell = sessions.entry(r.kind).or_default();
+        cell.0.insert(r.session.clone());
+        if r.label.as_deref() == Some("stuck or looping") {
+            cell.1.insert(r.session);
+        }
+    }
+    out.flush()?;
+    drop(out);
+    std::fs::remove_file(&tmp)?;
+    let rate = |dropped: u64, of: u64| if of == 0 { 0.0 } else { dropped as f64 / of as f64 };
+    let (owner_stop, site_stop) = stops(&drops, owner_before_repo_cap, entering);
+    let table = |m: &BTreeMap<String, u64>| json!(m);
+    let frozen_ends: BTreeMap<_, _> = frozen.ends.iter().map(|(k, v)| (k.clone(), table(v))).collect();
+    let mut inputs = BTreeMap::new();
+    for path in [&b.pools, &b.claude_labels, &frozen_manifest] {
+        if path.is_file() {
+            inputs.insert(
+                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                sha256_of(path)?,
+            );
+        }
+    }
+    let report = json!({
+        "built": status::now_utc().to_string(),
+        "asm_version": env!("CARGO_PKG_VERSION"),
+        "constants": {"session_cap": SESSION_CAP, "site_cap": SITE_CAP, "repo_share": REPO_SHARE,
+                      "near_duplicate": NEAR_DUPLICATE, "min_repos": MIN_REPOS, "frozen_copy": FROZEN_COPY,
+                      "max_log_bytes": MAX_LOG_BYTES, "window_bytes": window::WINDOW_BYTES},
+        "sets": b.logs.iter().map(|i| (i.set.clone(), json!(i.licence))).collect::<BTreeMap<_, _>>(),
+        "inputs": inputs,
+        "fact_check_passing": passing.iter().collect::<BTreeSet<_>>(),
+        "reproduced": reproduced,
+        "counts": {"rows": counts, "logs_read": read, "logs_too_large": skipped, "rows_total": total,
+                   "sessions": sessions.iter().map(|(k, v)| (k.clone(), v.0.len())).collect::<BTreeMap<_, _>>(),
+                   "sessions_with_stuck": sessions.iter().map(|(k, v)| (k.clone(), v.1.len())).collect::<BTreeMap<_, _>>(),
+                   "ends_with_label": {"log": table(&ends), "frozen": frozen_ends},
+                   "repositories_over_share": per_repo.values().filter(|n| **n as f64 > REPO_SHARE * total as f64).count()},
+        "drops": drops,
+        "largest_repo_share": rate(per_repo.values().copied().max().unwrap_or(0), total),
+        "owner_rows_before_repo_cap": owner_before_repo_cap,
+        "site_cap_share": rate(drops.site_cap, entering),
+        "owner_repo_cap_share": rate(drops.repo_cap_owner, owner_before_repo_cap),
+        "owner_repo_cap_stop": owner_stop,
+        "site_cap_stop": site_stop,
+        "sessions_per_kind_with_stuck": sessions.iter().map(|(k, v)| (k.clone(), v.1.len())).collect::<BTreeMap<_, _>>(),
+        "sha256": {"trainlog.jsonl": sha256_of(&data)?},
+        "size_bytes": std::fs::metadata(&data)?.len(),
+    });
+    let mut manifest_file = private_file(&dir.join("manifest.json"))?;
+    manifest_file.write_all(serde_json::to_string_pretty(&report)?.as_bytes())?;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -654,5 +1172,561 @@ mod tests {
         for s in ["abcdefabcdef", "hunter2hunter2", "abcdefghijabcdefghij"] {
             assert!(!all.contains(s), "{s}");
         }
+    }
+
+    // ---- Task 4: the frozen check, deduplication, caps and the build ----
+
+    fn word(mut n: usize) -> String {
+        let mut w = String::new();
+        loop {
+            w.push((b'a' + (n % 26) as u8) as char);
+            n /= 26;
+            if n == 0 {
+                return w;
+            }
+        }
+    }
+    /// A Claude Code log of `calls` distinct commands, 40 seconds apart, in `cwd`.
+    fn session(tag: &str, cwd: &str, calls: usize) -> Vec<Value> {
+        let mut rows = vec![user(0, json!(format!("task {tag}")))];
+        for k in 0..calls {
+            rows.extend(bash(10 + 40 * k as i64, &format!("c{k}"), &format!("make {tag}{}", word(k))));
+        }
+        for r in &mut rows {
+            r["cwd"] = json!(cwd);
+        }
+        rows
+    }
+    fn stem_session(stem: &str) -> String {
+        format!("{stem}@1795600800")
+    }
+
+    struct World {
+        root: tempfile::TempDir,
+        pools: Map<String, Value>,
+    }
+    impl World {
+        fn new() -> World {
+            let w = World { root: tempfile::tempdir().unwrap(), pools: Map::new() };
+            std::fs::create_dir_all(w.root.path().join("testset")).unwrap();
+            w
+        }
+        fn path(&self, rel: &str) -> PathBuf {
+            let p = self.root.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            p
+        }
+        /// `tree` is "owner" or a public set; `rel` is under its claude folder.
+        fn log(&self, tree: &str, rel: &str, rows: &[Value]) -> PathBuf {
+            let sub = if tree == "owner" { "owner".to_string() } else { format!("{tree}/claude") };
+            let p = self.path(&format!("{sub}/{rel}"));
+            std::fs::write(&p, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+            p
+        }
+        fn pool(&mut self, stem: &str, pool: &str) {
+            self.pools.insert(stem_session(stem), json!(pool));
+        }
+        fn frozen_file(&self, name: &str, logs: &[PathBuf]) {
+            let mut text = String::new();
+            for p in logs {
+                for m in moments::moments(p, "claude-code").into_iter().filter(|m| m.label.is_some()) {
+                    text += &format!("{}\n", serde_json::to_string(&m).unwrap());
+                }
+            }
+            std::fs::write(self.path(&format!("testset/{name}.jsonl")), text).unwrap();
+        }
+        fn freeze(&self, test: &[PathBuf], test_public: &[PathBuf], calibrate: &[PathBuf]) {
+            self.frozen_file("test", test);
+            self.frozen_file("test-public", test_public);
+            self.frozen_file("calibrate", calibrate);
+            std::fs::write(self.path("pools.json"), serde_json::to_string(&self.pools).unwrap()).unwrap();
+            std::fs::write(
+                self.path("testset/manifest.json"),
+                json!({"fact_check": {"working|claude": "passes", "idle|claude": "fails"}}).to_string(),
+            )
+            .unwrap();
+            std::fs::write(self.path("claude-labels.jsonl"), "").unwrap();
+        }
+        fn inputs(&self, public: &[&str]) -> Vec<Input> {
+            let mut logs = vec![Input {
+                dir: self.path("owner/x"),
+                agent: Some("claude-code"),
+                set: "owner".into(),
+                licence: None,
+            }];
+            logs[0].dir = self.root.path().join("owner");
+            for p in public {
+                logs.push(Input {
+                    dir: self.root.path().join(p).join("claude"),
+                    agent: Some("claude-code"),
+                    set: (*p).into(),
+                    licence: Some("odc-by".into()),
+                });
+            }
+            logs
+        }
+        fn build_with(&self, logs: Vec<Input>, max: u64) -> std::io::Result<Value> {
+            build(&Build {
+                logs,
+                signals: vec![],
+                claude_labels: self.root.path().join("claude-labels.jsonl"),
+                testset: self.root.path().join("testset"),
+                pools: self.root.path().join("pools.json"),
+                probes: self.root.path().join("probes/probes.jsonl"),
+                out: self.root.path().join("out"),
+                salt: SALT.to_vec(),
+                max_log_bytes: max,
+            })
+        }
+        fn build(&self, public: &[&str]) -> std::io::Result<Value> {
+            self.build_with(self.inputs(public), MAX_LOG_BYTES)
+        }
+        fn build_dir(&self) -> PathBuf {
+            let builds = self.root.path().join("out/builds");
+            std::fs::read_dir(builds).unwrap().next().unwrap().unwrap().path()
+        }
+        fn kept(&self) -> Vec<Row> {
+            let text = std::fs::read_to_string(self.build_dir().join("trainlog.jsonl")).unwrap();
+            text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+        /// Seven owner sessions in seven repositories, the base every build needs for its repository cap.
+        fn base(&self) {
+            for k in 0..7 {
+                self.log(
+                    "owner",
+                    &format!("p/base{k}.jsonl"),
+                    &session(&format!("base{}", word(k)), &format!("/home/u/repo{}", word(k)), 5),
+                );
+            }
+        }
+        fn sessions_kept(&self) -> BTreeSet<String> {
+            self.kept().into_iter().map(|r| r.session).collect()
+        }
+    }
+
+    #[test]
+    fn frozen_sessions_never_reach_the_log() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        let cal = w.log("owner", "p/cal.jsonl", &session("calone", "/home/u/rc", 5));
+        let public = w.log("pub", "pp/pubtest.jsonl", &session("pubone", "/home/p/rp", 5));
+        w.pool("tst", "test");
+        w.pool("cal", "calibrate");
+        w.freeze(std::slice::from_ref(&test), std::slice::from_ref(&public), std::slice::from_ref(&cal));
+        // the public test session is named by test-public.jsonl alone
+        let report = w.build(&["pub"]).unwrap();
+        let kept = w.sessions_kept();
+        for stem in ["tst", "cal", "pubtest"] {
+            assert!(!kept.contains(&stem_session(stem)), "{stem}");
+        }
+        assert!(kept.contains(&stem_session("base0")));
+        assert!(report["drops"]["frozen_session"].as_u64().unwrap() >= 10, "{report}");
+    }
+
+    #[test]
+    fn a_public_calibrate_session_is_kept() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.log("pub", "pp/pubcal.jsonl", &session("pubcalone", "/home/p/rp", 5));
+        w.pool("tst", "test");
+        w.pool("pubcal", "calibrate");
+        w.freeze(&[test], &[], &[]);
+        w.build(&["pub"]).unwrap();
+        assert!(w.sessions_kept().contains(&stem_session("pubcal")));
+    }
+
+    #[test]
+    fn a_fork_of_a_test_session_is_dropped() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(std::slice::from_ref(&test), &[], &[]);
+        std::fs::copy(&test, test.with_file_name("fork.jsonl")).unwrap();
+        let report = w.build(&[]).unwrap();
+        assert!(!w.sessions_kept().contains(&stem_session("fork")));
+        assert!(report["drops"]["frozen_copy"].as_u64().unwrap() > 0, "{report}");
+    }
+
+    #[test]
+    fn a_single_shared_frozen_id_drops_the_row_not_the_session() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("sharedone", "/home/u/rt", 1));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        w.log("owner", "p/long.jsonl", &session("sharedone", "/home/u/rl", 6));
+        let report = w.build(&[]).unwrap();
+        assert!(w.sessions_kept().contains(&stem_session("long")));
+        assert_eq!(report["drops"]["frozen_id"], 1, "{report}");
+    }
+
+    fn codex_log(thread: &str, parent: Option<&str>, tag: &str) -> Vec<Value> {
+        let codex = |s: i64, p: Value| json!({"type": "response_item", "timestamp": at(s), "payload": p});
+        let source = parent.map_or(Value::Null, |p| json!({"subagent": {"thread_spawn": {"parent_thread_id": p}}}));
+        let mut rows = vec![
+            json!({"type": "session_meta", "timestamp": at(0), "payload": {"id": thread, "cwd": "/home/u/codexrepo",
+                                    "cli_version": "0.1.0", "source": source, "originator": "codex_cli_rs"}}),
+        ];
+        rows.push(codex(1, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("task {tag}")}]})));
+        for k in 0..5i64 {
+            let id = format!("{thread}{k}");
+            rows.push(codex(
+                10 + 40 * k,
+                json!({"type": "function_call", "name": "exec_command", "call_id": id,
+                                    "arguments": format!("{{\"cmd\": \"make {tag}{}\"}}", word(k as usize))}),
+            ));
+            rows.push(codex(11 + 40 * k, json!({"type": "function_call_output", "call_id": id, "output": "ok"})));
+        }
+        rows
+    }
+
+    #[test]
+    fn a_subagent_of_a_frozen_parent_and_a_parent_of_a_frozen_subagent_are_left_out() {
+        // Claude Code: the subagent log sits under `<parent>/subagents/`
+        for frozen_side in ["parent", "child"] {
+            let mut w = World::new();
+            w.base();
+            let parent = w.log("owner", "p/par.jsonl", &session("parentone", "/home/u/rp1", 5));
+            let child = w.log("owner", "p/par/subagents/agent-x.jsonl", &session("childone", "/home/u/rp2", 5));
+            let (frozen_stem, frozen_log) = if frozen_side == "parent" { ("par", parent) } else { ("agent-x", child) };
+            w.pool(frozen_stem, "test");
+            w.freeze(&[frozen_log], &[], &[]);
+            let report = w.build(&[]).unwrap();
+            let kept = w.sessions_kept();
+            assert!(!kept.contains(&stem_session("par")) && !kept.contains(&stem_session("agent-x")), "{frozen_side}");
+            assert!(report["drops"]["frozen_family"].as_u64().unwrap() > 0, "{report}");
+        }
+        // Codex: the child's first row names its parent thread
+        for frozen_side in ["parent", "child"] {
+            let dir = tempfile::tempdir().unwrap();
+            let w = World::new();
+            w.base();
+            let write = |name: &str, rows: &[Value]| {
+                let p = w.path(&format!("owner/cx/{name}.jsonl"));
+                std::fs::write(&p, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+                p
+            };
+            let parent = write("rollout-par", &codex_log("thrp", None, "parentcx"));
+            let child = write("rollout-chi", &codex_log("thrc", Some("thrp"), "childcx"));
+            let mut w = w;
+            let (stem, log) = if frozen_side == "parent" { ("rollout-par", parent) } else { ("rollout-chi", child) };
+            w.pool(stem, "test");
+            // the frozen file holds claude-code rows only here; write the Codex test rows by hand
+            w.freeze(&[], &[], &[]);
+            let rows: Vec<_> = moments::moments(&log, "codex").into_iter().filter(|m| m.label.is_some()).collect();
+            std::fs::write(
+                w.path("testset/test.jsonl"),
+                rows.iter().map(|m| format!("{}\n", serde_json::to_string(m).unwrap())).collect::<String>(),
+            )
+            .unwrap();
+            let mut inputs = w.inputs(&[]);
+            inputs.push(Input {
+                dir: w.root.path().join("owner/cx"),
+                agent: Some("codex"),
+                set: "owner".into(),
+                licence: None,
+            });
+            let report = w.build_with(inputs, MAX_LOG_BYTES).unwrap();
+            let kept = w.sessions_kept();
+            assert!(
+                !kept.contains(&stem_session("rollout-par")) && !kept.contains(&stem_session("rollout-chi")),
+                "{frozen_side}"
+            );
+            assert!(report["drops"]["frozen_family"].as_u64().unwrap() > 0, "{report}");
+            drop(dir);
+        }
+    }
+
+    #[test]
+    fn a_blind_id_check_stops_the_build() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(std::slice::from_ref(&test), &[], &[]);
+        // windows as they were before `window.rs` changed: ids today's windows do not give
+        let old: String = moments::moments(&test, "claude-code")
+            .into_iter()
+            .filter(|m| m.label.is_some())
+            .map(|mut m| {
+                m.id = format!("{}x", &m.id[..9]);
+                format!("{}\n", serde_json::to_string(&m).unwrap())
+            })
+            .collect();
+        std::fs::write(w.path("testset/test.jsonl"), old).unwrap();
+        let err = w.build(&[]).unwrap_err().to_string();
+        assert!(err.contains("no longer match the frozen test set"), "{err}");
+    }
+
+    fn row(session: &str, id: &str, t: f64, text: &str, label: &str) -> Row {
+        Row {
+            id: id.into(),
+            session: session.into(),
+            kind: "claude".into(),
+            version: None,
+            t,
+            subagent: false,
+            staged: false,
+            set: "owner".into(),
+            repo: "r".into(),
+            sites: vec![],
+            label: Some(label.into()),
+            candidates: vec![label.into()],
+            source: "log".into(),
+            alarm: None,
+            ends_with: "result".into(),
+            features: Features::default(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn near_duplicates_in_a_session_are_dropped_but_a_new_label_is_kept() {
+        let lines = |n: usize| (0..n).map(|i| format!("line {}", word(i))).collect::<Vec<_>>().join("\n");
+        let mut drops = Drops::default();
+        let rows = vec![
+            row("s@1", "a", 1.0, &lines(20), "working"),
+            row("s@1", "b", 2.0, &format!("{}\nnew", lines(20)), "working"), // 20 of 21 lines present: 95%
+            row("s@1", "c", 3.0, &format!("{}\nnew\nnewer\nnewest", lines(10)), "working"), // 10 of 13: kept
+            row("s@1", "d", 4.0, &format!("{}\nnew\nnewer\nnewest", lines(10)), "idle"), // same lines, a new label
+        ];
+        let kept = session_rows(rows, &Frozen::default(), SALT, &mut drops);
+        assert_eq!(kept.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["a", "c", "d"]);
+        assert_eq!(drops.near_duplicate, 1);
+    }
+
+    #[test]
+    fn a_session_keeps_at_most_40_rows_alarm_rows_first() {
+        let mut rows: Vec<Row> = (0..100)
+            .map(|i| row("s@1", &format!("id{i}"), i as f64, &format!("unique {}", word(i)), "working"))
+            .collect();
+        for r in rows.iter_mut().filter(|r| r.t >= 90.0) {
+            r.alarm = Some("repeat_error".into());
+        }
+        let mut drops = Drops::default();
+        let kept = session_rows(rows, &Frozen::default(), SALT, &mut drops);
+        assert_eq!(kept.len(), SESSION_CAP);
+        assert_eq!(kept.iter().filter(|r| r.alarm.is_some()).count(), 10);
+        assert_eq!(drops.session_cap, 60);
+    }
+
+    fn index(repo: &str, n: usize, site: Option<&str>, owner: bool) -> Vec<IndexRow> {
+        (0..n)
+            .map(|i| IndexRow {
+                session: format!("{repo}{site:?}s{}", i / 40),
+                id: format!("{repo}{site:?}{i}"),
+                repo: repo.into(),
+                sites: site.map(String::from).into_iter().collect(),
+                alarm: i % 7 == 0,
+                owner,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_site_supplies_at_most_40_rows() {
+        let mut idx: Vec<IndexRow> = (0..6).flat_map(|r| index(&format!("r{r}"), 30, None, true)).collect();
+        idx.extend(index("r0", 100, Some("example.org"), false));
+        idx.extend(index("r1", 50, Some("other.org"), false));
+        let mut drops = Drops::default();
+        let kept = caps(&idx, SALT, &mut drops).unwrap();
+        let of = |site: &str| {
+            idx.iter()
+                .filter(|r| r.sites.iter().any(|s| s == site) && kept.contains(&(r.session.clone(), r.id.clone())))
+                .count()
+        };
+        // the repository cap may take more of them afterwards
+        assert!((1..=40).contains(&of("example.org")) && (1..=40).contains(&of("other.org")));
+        assert_eq!(drops.site_cap, 60 + 10);
+    }
+
+    fn share_of_largest(idx: &[IndexRow], kept: &HashSet<(String, String)>) -> f64 {
+        let mut per: HashMap<&str, usize> = HashMap::new();
+        for r in idx.iter().filter(|r| kept.contains(&(r.session.clone(), r.id.clone()))) {
+            *per.entry(&r.repo).or_default() += 1;
+        }
+        *per.values().max().unwrap() as f64 / kept.len() as f64
+    }
+
+    #[test]
+    fn no_repository_holds_more_than_20_percent() {
+        let mut idx = index("big", 1000, None, true);
+        for r in 0..5 {
+            idx.extend(index(&format!("small{r}"), 100, None, true));
+        }
+        let mut drops = Drops::default();
+        let kept = caps(&idx, SALT, &mut drops).unwrap();
+        assert!(share_of_largest(&idx, &kept) <= 0.2 + 1e-9, "{}", share_of_largest(&idx, &kept));
+        assert_eq!(kept.len(), 125 + 500);
+        assert_eq!(drops.repo_cap_owner, 875);
+    }
+
+    #[test]
+    fn fewer_than_5_repositories_stops_the_build() {
+        let idx: Vec<IndexRow> = (0..4).flat_map(|r| index(&format!("r{r}"), 50, None, true)).collect();
+        assert!(caps(&idx, SALT, &mut Drops::default()).unwrap_err().contains("fewer than 5 repositories"));
+    }
+
+    #[test]
+    fn none_rows_are_capped_per_session_not_as_one_repository() {
+        let mut idx: Vec<IndexRow> = (0..5).flat_map(|r| index(&format!("r{r}"), 20, None, true)).collect();
+        idx.extend((0..300).flat_map(|s| {
+            (0..10).map(move |i| IndexRow {
+                session: format!("n{s}"),
+                id: format!("n{s}-{i}"),
+                repo: format!("none:n{s}"),
+                sites: vec![],
+                alarm: false,
+                owner: false,
+            })
+        }));
+        let mut drops = Drops::default();
+        let kept = caps(&idx, SALT, &mut drops).unwrap();
+        assert_eq!(kept.len(), idx.len());
+        assert_eq!((drops.repo_cap_owner, drops.repo_cap_public), (0, 0));
+    }
+
+    #[test]
+    fn cap_drops_are_split_owner_and_public_and_set_the_stops() {
+        let small = |idx: &mut Vec<IndexRow>, n: usize, each: usize| {
+            for r in 0..n {
+                idx.extend(index(&format!("s{r}"), each, None, false));
+            }
+        };
+        // an owner repository with 80% of the owner's rows
+        let mut idx = index("mine", 800, None, true);
+        idx.extend((0..4).flat_map(|r| index(&format!("o{r}"), 50, None, true)));
+        small(&mut idx, 5, 100);
+        let mut drops = Drops::default();
+        caps(&idx, SALT, &mut drops).unwrap();
+        let owner = idx.iter().filter(|r| r.owner).count() as u64;
+        assert!(drops.repo_cap_owner > 0 && drops.repo_cap_public == 0, "{drops:?}");
+        assert!(stops(&drops, owner, idx.len() as u64).0);
+        // 30% does not
+        let mut idx = index("mine", 300, None, true);
+        idx.extend((0..4).flat_map(|r| index(&format!("o{r}"), 175, None, true)));
+        let mut drops = Drops::default();
+        caps(&idx, SALT, &mut drops).unwrap();
+        assert!(!stops(&drops, 1000, 1000).0, "{drops:?}");
+        // a site cap that drops 15%
+        let mut idx: Vec<IndexRow> = (0..5).flat_map(|r| index(&format!("r{r}"), 162, None, true)).collect();
+        idx.extend(index("r0", 190, Some("x.org"), true));
+        let mut drops = Drops::default();
+        caps(&idx, SALT, &mut drops).unwrap();
+        assert_eq!(drops.site_cap, 150);
+        assert!(stops(&drops, idx.len() as u64, idx.len() as u64).1);
+    }
+
+    #[test]
+    fn cap_choice_is_the_same_on_every_run_and_changes_with_the_salt() {
+        let mut idx = index("big", 400, None, true);
+        for r in 0..5 {
+            idx.extend(index(&format!("small{r}"), 30, None, true));
+        }
+        let run = |salt: &[u8]| caps(&idx, salt, &mut Drops::default()).unwrap();
+        assert_eq!(run(b"one"), run(b"one"));
+        assert_ne!(run(b"one"), run(b"two"));
+    }
+
+    #[test]
+    fn a_log_above_the_size_limit_is_skipped_and_counted() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        w.log("owner", "p/huge.jsonl", &session("hugeone", "/home/u/rh", 60));
+        let small = std::fs::metadata(w.path("owner/p/base0.jsonl")).unwrap().len();
+        let report = w.build_with(w.inputs(&[]), small + 2000).unwrap();
+        assert_eq!(report["counts"]["logs_too_large"], 1);
+        assert!(!w.sessions_kept().contains(&stem_session("huge")));
+    }
+
+    #[test]
+    fn a_missing_frozen_file_refuses_the_build() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        for name in ["testset/test-public.jsonl", "testset/test.jsonl", "pools.json"] {
+            let keep = std::fs::read(w.path(name)).unwrap();
+            std::fs::remove_file(w.path(name)).unwrap();
+            let err = w.build(&[]).unwrap_err().to_string();
+            assert!(err.contains(name.rsplit('/').next().unwrap()), "{err}");
+            std::fs::write(w.path(name), keep).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_unlisted_licence_refuses_the_build() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let mut inputs = w.inputs(&["pub"]);
+        inputs[1].licence = Some("cc-by-nc-4.0".into());
+        assert!(w.build_with(inputs, MAX_LOG_BYTES).unwrap_err().to_string().contains("licence"));
+    }
+
+    #[test]
+    fn a_probe_id_in_the_log_stops_the_build() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let any = moments::moments(&w.path("owner/p/base0.jsonl"), "claude-code")
+            .into_iter()
+            .find(|m| m.label.is_some())
+            .unwrap();
+        std::fs::create_dir_all(w.root.path().join("probes")).unwrap();
+        std::fs::write(w.path("probes/probes.jsonl"), format!("{}\n", json!({"id": any.id}))).unwrap();
+        assert!(w.build(&[]).unwrap_err().to_string().contains("probe_in_log"));
+    }
+
+    #[test]
+    fn the_report_holds_counts_only() {
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let mut marked = session("zzmarker", "/home/u/projmarker", 5);
+        marked.extend(bash(300, "net", "curl https://secret-host.example.org/page"));
+        w.log("owner", "p/marked.jsonl", &marked);
+        let report = w.build(&[]).unwrap();
+        let printed = report.to_string() + &std::fs::read_to_string(w.build_dir().join("manifest.json")).unwrap();
+        for private in ["zzmarker", "secret-host", "projmarker", "/home/", "marked"] {
+            assert!(!printed.contains(private), "{private}");
+        }
+        assert!(report["inputs"].as_object().unwrap().keys().all(|k| !k.contains('/')));
+        assert!(w.kept().iter().any(|r| r.sites == ["secret-host.example.org"]));
+    }
+
+    #[test]
+    fn files_are_owner_only_and_the_manifest_hash_matches_the_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut w = World::new();
+        w.base();
+        let test = w.log("owner", "p/tst.jsonl", &session("testone", "/home/u/rt", 5));
+        w.pool("tst", "test");
+        w.freeze(&[test], &[], &[]);
+        let report = w.build(&[]).unwrap();
+        let dir = w.build_dir();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            (mode(&dir), mode(&dir.join("trainlog.jsonl")), mode(&dir.join("manifest.json"))),
+            (0o700, 0o600, 0o600)
+        );
+        assert!(!dir.join("rows.tmp").exists());
+        assert_eq!(report["sha256"]["trainlog.jsonl"], sha256_of(&dir.join("trainlog.jsonl")).unwrap());
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(on_disk["sha256"], report["sha256"]);
+        assert!(report["reproduced"].as_f64().unwrap() >= REPRODUCE_MIN);
     }
 }
