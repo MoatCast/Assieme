@@ -1,0 +1,92 @@
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+import reader
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GROUPS = {'a0': '0', 'a1': '1', 'a2': '2', 'a3': '3', 'a4': '4', 'f': 'final'}
+
+
+def jl(path, rows):
+    with open(path, 'w') as f:
+        f.writelines(json.dumps(r) + '\n' for r in rows)
+
+
+def setup(tmp_path, groups=GROUPS, extra_eval=()):
+    exp = tmp_path / 'exp'
+    exp.mkdir()
+    train = [{'session': s, 'kind': 'claude', 'staged': False, 'label': 'stuck', 'prompt': 'p-' + s} for s in groups]
+    train += [{'session': s, 'kind': 'claude', 'staged': False, 'label': 'progress', 'prompt': f'q{i}-{s}'}
+              for s in groups for i in range(2)]
+    train += [{'session': 'staged1', 'kind': 'claude', 'staged': True, 'label': 'stuck', 'prompt': 'st'}]
+    jl(exp / 'train.jsonl', train)
+    ev = [{'session': s, 'kind': 'claude', 'at': 1.0, 'label': 'stuck', 'prompt': 'e-' + s} for s in groups]
+    jl(exp / 'eval.jsonl', ev + list(extra_eval))
+    gp = tmp_path / 'groups.json'
+    gp.write_text(json.dumps({'groups': groups, 'gate': {'claude': {'passes': True}}}))
+    return exp, gp
+
+
+def run(exp, gp, out):
+    return subprocess.run([sys.executable, os.path.join(HERE, 'reader.py'), 'folds', str(exp), '--groups', str(gp),
+                           '--out', str(out)], capture_output=True, text=True)
+
+
+def sessions(path):
+    return {json.loads(l)['prompt'] for l in open(path)}
+
+
+def test_fold_excludes_held_out(tmp_path):
+    exp, gp = setup(tmp_path)
+    assert run(exp, gp, tmp_path / 'o').returncode == 0
+    for g in '01234':
+        p = sessions(tmp_path / 'o' / f'fold-{g}' / 'train.jsonl')
+        assert f'p-a{g}' not in p and 'p-f' not in p
+        assert {json.loads(l)['prompt'] for l in open(tmp_path / 'o' / f'fold-{g}' / 'eval.jsonl')} == {f'e-a{g}'}
+
+
+def test_final_excludes_final(tmp_path):
+    exp, gp = setup(tmp_path)
+    run(exp, gp, tmp_path / 'o')
+    p = sessions(tmp_path / 'o' / 'final' / 'train.jsonl')
+    assert 'p-f' not in p and 'p-a0' in p
+
+
+def test_unknown_sessions_train_only(tmp_path):
+    exp, gp = setup(tmp_path)
+    run(exp, gp, tmp_path / 'o')
+    for d in ['fold-0', 'fold-3', 'final']:
+        assert 'st' in sessions(tmp_path / 'o' / d / 'train.jsonl')
+    assert all('st' not in sessions(tmp_path / 'o' / f'fold-{g}' / 'eval.jsonl') for g in '01234')
+
+
+def test_rows_are_prompt_and_code(tmp_path):
+    exp, gp = setup(tmp_path)
+    run(exp, gp, tmp_path / 'o')
+    rows = [json.loads(l) for l in open(tmp_path / 'o' / 'final' / 'train.jsonl')]
+    assert all(set(r) == {'prompt', 'completion'} and r['completion'] in (' A', ' B') for r in rows)
+    assert oct(os.stat(tmp_path / 'o' / 'final' / 'train.jsonl').st_mode & 0o777) == '0o600'
+
+
+def test_progress_downsampled_to_four_per_stuck():
+    rows = [{'session': 's', 'label': 'stuck', 'prompt': 'x'}] + [
+        {'session': 's', 'label': 'progress', 'prompt': str(i)} for i in range(20)]
+    out = reader.downsample(rows)
+    assert [r['label'] for r in out].count('progress') == 4 and [r['label'] for r in out].count('stuck') == 1
+
+
+def test_every_eval_session_grouped(tmp_path):
+    exp, gp = setup(tmp_path, extra_eval=[{'session': 'zz', 'kind': 'claude', 'at': 1.0, 'label': 'stuck',
+                                           'prompt': 'e'}])
+    assert run(exp, gp, tmp_path / 'o').returncode != 0
+
+
+def test_never_writes_groups(tmp_path):
+    exp, gp = setup(tmp_path)
+    before = gp.read_bytes()
+    run(exp, gp, tmp_path / 'o')
+    assert gp.read_bytes() == before
