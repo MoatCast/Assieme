@@ -395,7 +395,7 @@ pub fn read(path: &Path, source: &str, tail: Option<u64>) -> Stream {
 }
 
 /// A transcript's rows, or only its last `tail` bytes; a Codex tail starts with the log's first row, its
-/// `session_meta`, whose folder decides which commands are tests. None when it can't be read.
+/// `session_meta`, whose folder decides which commands are tests. Empty when it can't be read.
 pub fn tail_rows(path: &Path, source: &str, tail: Option<u64>) -> Vec<Map<String, Value>> {
     let rows = match tail {
         None => Ok(adapters::rows(path)),

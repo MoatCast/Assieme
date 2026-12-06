@@ -40,6 +40,8 @@ pub fn build(
     let prompt = steps.iter().rev().find(|s| s.what == What::Prompt && s.at.is_some_and(|t| t <= at));
     let started = prompt.and_then(|s| s.at);
     // the line reads "person: <text>"
+    // shortcut: a prompt older than the 512 KB tail the runner reads gives task "", and `edited` covers only that
+    // tail; read further back if tickets often lack their task
     let task = prompt.map_or("", |s| s.line.split_once(": ").map_or(s.line.as_str(), |(_, t)| t));
     let mut events = if source == "codex" { events::codex(rows) } else { events::claude(rows) }.events;
     events.retain(|e| e.at <= at);
