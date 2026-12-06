@@ -1,0 +1,449 @@
+//! Step 3's decision rule: the stuck model's weights applied in Rust, and a threshold per agent kind certified with
+//! Learn then Test on cross-fitted scores. Rows and reports hold counts, rates and intervals only.
+use crate::ladder::stretches::Features;
+use crate::prelude::*;
+use serde_json::json;
+use std::collections::BTreeMap as Map2;
+use std::collections::HashMap;
+
+pub const EPS: f64 = 0.1;
+pub const DELTA: f64 = 0.1;
+pub const APPROX: &str = "approximate: certified on cross-fitted scores";
+const KINDS: [&str; 2] = ["claude", "codex"];
+
+pub fn default_dir() -> PathBuf {
+    PathBuf::from(crate::rules::home()).join(".local/state/assieme/ladder/stuck")
+}
+
+/// The logistic regression `weights.json` holds: p = sigmoid(((x - mean) / scale) . coef + intercept).
+pub struct Weights {
+    mean: Vec<f64>,
+    scale: Vec<f64>,
+    coef: Vec<f64>,
+    intercept: f64,
+}
+
+fn floats(v: &Value, key: &str) -> Result<Vec<f64>, String> {
+    let a = v.get(key).and_then(Value::as_array).ok_or(format!("{key} missing"))?;
+    a.iter().map(|x| x.as_f64().ok_or(format!("{key} holds a non-number"))).collect()
+}
+
+impl Weights {
+    pub fn load(path: &Path) -> Result<Weights, String> {
+        let v: Value = read_json(path)?;
+        let names: Vec<&str> =
+            v["names"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        if names != Features::NAMES {
+            return Err(format!("{}: feature names differ from this build's", path.display()));
+        }
+        let w = Weights {
+            mean: floats(&v, "mean")?,
+            scale: floats(&v, "scale")?,
+            coef: floats(&v, "coef")?,
+            intercept: v["intercept"].as_f64().ok_or("intercept missing")?,
+        };
+        let n = Features::NAMES.len();
+        if [w.mean.len(), w.scale.len(), w.coef.len()].iter().any(|&l| l != n) {
+            return Err(format!("{}: mean, scale and coef need {n} numbers each", path.display()));
+        }
+        Ok(w)
+    }
+
+    fn p_of(&self, x: &[f64]) -> f64 {
+        let z =
+            self.intercept + (0..x.len()).map(|i| (x[i] - self.mean[i]) / self.scale[i] * self.coef[i]).sum::<f64>();
+        1.0 / (1.0 + (-z).exp())
+    }
+
+    pub fn p(&self, f: &Features) -> f64 {
+        let v = serde_json::to_value(f).unwrap_or_default();
+        let x: Vec<f64> = Features::NAMES.iter().map(|n| v[n].as_f64().unwrap_or(0.0)).collect();
+        self.p_of(&x)
+    }
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let s = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(path);
+    let mut f =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// P(X <= k) for X ~ Binomial(n, p), summed in log space.
+fn binom_cdf(k: usize, n: usize, p: f64) -> f64 {
+    let ln_fact: Vec<f64> = std::iter::once(0.0)
+        .chain((1..=n).scan(0.0, |s, i| {
+            *s += (i as f64).ln();
+            Some(*s)
+        }))
+        .collect();
+    (0..=k.min(n))
+        .map(|i| (ln_fact[n] - ln_fact[i] - ln_fact[n - i] + i as f64 * p.ln() + (n - i) as f64 * (1.0 - p).ln()).exp())
+        .sum()
+}
+
+/// The one-sided Clopper-Pearson upper bound for a rate with `errors` in `n` at confidence 1 - `delta`: the p at which
+/// seeing this few errors has probability `delta`.
+pub fn upper_bound(errors: usize, n: usize, delta: f64) -> f64 {
+    if n == 0 || errors >= n {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for _ in 0..100 {
+        let mid = (lo + hi) / 2.0;
+        if binom_cdf(errors, n, mid) > delta { lo = mid } else { hi = mid }
+    }
+    hi
+}
+
+/// Learn then Test over a fixed sequence, strict to loose (0.99 down to 0.50): the last threshold before the first one
+/// whose acted cases are empty or whose wrong-action bound exceeds `eps`. `None` when not even 0.99 passes.
+pub fn certify(cases: &[(f64, bool)], eps: f64, delta: f64) -> Option<f64> {
+    let mut last = None;
+    for pct in (50..=99).rev() {
+        let lambda = pct as f64 / 100.0;
+        let acted: Vec<_> = cases.iter().filter(|c| c.0 >= lambda).collect();
+        if acted.is_empty() || upper_bound(acted.iter().filter(|c| c.1).count(), acted.len(), delta) > eps {
+            break;
+        }
+        last = Some(lambda);
+    }
+    last
+}
+
+/// One settled, labelled stretch from `oof.jsonl`.
+struct Row {
+    session: String,
+    kind: String,
+    hours: f64,
+    stuck: bool,
+    final_group: bool,
+    p: f64,
+}
+
+fn rows(dir: &Path) -> Result<Vec<Row>, String> {
+    let path = dir.join("oof.jsonl");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = vec![];
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let v: Value = serde_json::from_str(line).map_err(|e| format!("{}: {e}", path.display()))?;
+        let s = |k: &str| v[k].as_str().map(str::to_string);
+        let (Some(session), Some(kind), Some(label), Some(group)) = (s("session"), s("kind"), s("label"), s("group"))
+        else {
+            continue;
+        };
+        out.push(Row {
+            session,
+            kind,
+            hours: v["hours"].as_f64().unwrap_or(0.0),
+            stuck: label == "stuck",
+            final_group: group == "final",
+            p: v["p"].as_f64().ok_or("p missing")?,
+        });
+    }
+    Ok(out)
+}
+
+fn gate_passes(groups: &Value, kind: &str) -> bool {
+    groups["gate"][kind]["passes"].as_bool().unwrap_or(false)
+}
+
+/// Replays `parity.json` through the weights and refuses a difference above 1e-6 (Python and Rust must agree).
+fn check_parity(dir: &Path) -> Result<f64, String> {
+    let w = Weights::load(&dir.join("weights.json"))?;
+    let parity = read_json(&dir.join("parity.json"))?;
+    let xs = parity["features"].as_array().ok_or("parity.json: features missing")?;
+    let ps = floats(&parity, "p")?;
+    if xs.len() != ps.len() {
+        return Err("parity.json: features and p differ in length".into());
+    }
+    let mut worst = 0.0_f64;
+    for (x, p) in xs.iter().zip(&ps) {
+        let x: Vec<f64> =
+            x.as_array().ok_or("parity.json: bad row")?.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect();
+        if x.len() != Features::NAMES.len() {
+            return Err("parity.json: a row has the wrong length".into());
+        }
+        worst = worst.max((w.p_of(&x) - p).abs());
+    }
+    if worst.is_nan() || worst > 1e-6 {
+        return Err(format!("Rust and Python probabilities differ by {worst:e}, more than 1e-6: not certifying"));
+    }
+    Ok(worst)
+}
+
+/// `ladder-stuck calibrate`: parity first, then a threshold per kind that passed the volume gate, certified on the
+/// cross-fitted rows (never the `final` group); written to `threshold.json`.
+pub fn calibrate(dir: &Path) -> Result<Value, String> {
+    let parity = check_parity(dir)?;
+    let groups = read_json(&dir.join("groups.json"))?;
+    let all = rows(dir)?;
+    let (mut lambdas, mut acted, mut sessions) = (Map::new(), Map::new(), Map::new());
+    for kind in KINDS {
+        let mine: Vec<&Row> = all.iter().filter(|r| r.kind == kind && !r.final_group).collect();
+        let cases: Vec<(f64, bool)> = mine.iter().map(|r| (r.p, !r.stuck)).collect();
+        let lambda = if gate_passes(&groups, kind) { certify(&cases, EPS, DELTA) } else { None };
+        let n = lambda.map_or(0, |l| cases.iter().filter(|c| c.0 >= l).count());
+        lambdas.insert(kind.to_string(), json!(lambda));
+        acted.insert(kind.to_string(), json!(n));
+        sessions.insert(
+            kind.to_string(),
+            json!(mine.iter().map(|r| &r.session).collect::<std::collections::HashSet<_>>().len()),
+        );
+    }
+    let mut out = lambdas;
+    out.extend([
+        ("eps".into(), json!(EPS)),
+        ("delta".into(), json!(DELTA)),
+        ("acted".into(), acted.into()),
+        ("sessions".into(), sessions.into()),
+    ]);
+    let out = Value::Object(out);
+    write_private(&dir.join("threshold.json"), &serde_json::to_string_pretty(&out).unwrap_or_default())?;
+    Ok(json!({"parity_max_difference": parity, "threshold": out, "note": APPROX}))
+}
+
+/// splitmix64: a fixed-seed generator, enough for resampling sessions.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+fn rate(a: usize, b: usize) -> Value {
+    if b == 0 { Value::Null } else { json!(a as f64 / b as f64) }
+}
+
+/// Counts, rates and a by-session 95% bootstrap interval of the wrong-action rate, at `lambda`.
+fn metrics(rows: &[&Row], lambda: Option<f64>) -> Value {
+    let mut by_session: Map2<&str, Vec<&Row>> = Map2::new();
+    rows.iter().for_each(|r| by_session.entry(&r.session).or_default().push(r));
+    let hours: f64 = by_session.values().map(|v| v[0].hours).sum();
+    let is_acted = |r: &Row| lambda.is_some_and(|l| r.p >= l);
+    let count = |f: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| f(r)).count();
+    let (acted, wrong) = (count(&|r| is_acted(r)), count(&|r| is_acted(r) && !r.stuck));
+    let (stuck, false_alarms) = (count(&|r| r.stuck), count(&|r| !r.stuck));
+    let (stuck_sessions, false_sessions) = (
+        rows.iter().filter(|r| r.stuck).map(|r| &r.session).collect::<std::collections::HashSet<_>>().len(),
+        rows.iter().filter(|r| !r.stuck).map(|r| &r.session).collect::<std::collections::HashSet<_>>().len(),
+    );
+    // Per session: (acted, wrong), so a draw adds sessions up.
+    let tally: Vec<(usize, usize)> = by_session
+        .values()
+        .map(|v| (v.iter().filter(|r| is_acted(r)).count(), v.iter().filter(|r| is_acted(r) && !r.stuck).count()))
+        .collect();
+    let mut rng = Rng(0x5EED);
+    let mut draws: Vec<f64> = (0..1000)
+        .filter_map(|_| {
+            let (a, w) = (0..tally.len()).fold((0, 0), |s, _| {
+                let t = tally[(rng.next() % tally.len() as u64) as usize];
+                (s.0 + t.0, s.1 + t.1)
+            });
+            (a > 0).then(|| w as f64 / a as f64)
+        })
+        .collect();
+    draws.sort_by(f64::total_cmp);
+    let ci = if draws.is_empty() || tally.is_empty() {
+        Value::Null
+    } else {
+        json!([
+            draws[(draws.len() as f64 * 0.025) as usize],
+            draws[((draws.len() as f64 * 0.975) as usize).min(draws.len() - 1)]
+        ])
+    };
+    let per_hour = |n: usize| if hours > 0.0 { json!(n as f64 / hours) } else { Value::Null };
+    json!({
+        "stretches": rows.len(),
+        "sessions": by_session.len(),
+        "stuck_sessions": stuck_sessions,
+        "false_alarm_sessions": false_sessions,
+        "acted": acted,
+        "wrong_action_rate": rate(wrong, acted),
+        "wrong_action_interval_95_by_session": ci,
+        "stuck_recall": rate(count(&|r| is_acted(r) && r.stuck), stuck),
+        "acted_per_agent_hour": per_hour(acted),
+        "step2_alone": {
+            "acted": rows.len(),
+            "wrong_action_rate": rate(false_alarms, rows.len()),
+            "acted_per_agent_hour": per_hour(rows.len()),
+        },
+    })
+}
+
+/// `ladder-stuck report`: per kind, on the cross-fitted rows at the certified threshold, and again without the
+/// largest session; then the frozen public `final` rows at the same threshold.
+pub fn report(dir: &Path) -> Result<Value, String> {
+    let threshold = read_json(&dir.join("threshold.json"))?;
+    let all = rows(dir)?;
+    let mut out = Map::new();
+    for kind in KINDS {
+        let lambda = threshold[kind].as_f64();
+        let oof: Vec<&Row> = all.iter().filter(|r| r.kind == kind && !r.final_group).collect();
+        let fin: Vec<&Row> = all.iter().filter(|r| r.kind == kind && r.final_group).collect();
+        let mut sizes: HashMap<&str, usize> = HashMap::new();
+        oof.iter().for_each(|r| *sizes.entry(&r.session).or_default() += 1);
+        let largest = sizes.iter().max_by_key(|(s, n)| (**n, std::cmp::Reverse(**s))).map(|(s, _)| *s);
+        let rest: Vec<&Row> = oof.iter().copied().filter(|r| Some(r.session.as_str()) != largest).collect();
+        let mut finals = metrics(&fin, lambda);
+        if finals["stuck_sessions"].as_u64() < Some(30) || finals["false_alarm_sessions"].as_u64() < Some(30) {
+            finals["note"] = json!("frozen public check, too few sessions to certify");
+        }
+        out.insert(
+            kind.to_string(),
+            json!({
+                "lambda": lambda,
+                "lambda_note": if lambda.is_some() { APPROX } else { "none certified" },
+                "cross_fitted": metrics(&oof, lambda),
+                "without_largest_session": metrics(&rest, lambda),
+                "final": finals,
+            }),
+        );
+    }
+    Ok(Value::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upper_bound_matches_known_values() {
+        assert!(upper_bound(0, 22, 0.1) < 0.1);
+        assert!(upper_bound(0, 21, 0.1) > 0.1);
+        assert!((upper_bound(0, 22, 0.1) - (1.0 - 0.1_f64.powf(1.0 / 22.0))).abs() < 1e-9);
+        assert_eq!(upper_bound(5, 5, 0.1), 1.0);
+    }
+
+    #[test]
+    fn certify_stops_at_the_first_failing_threshold() {
+        // 22 right at 0.995 pass 0.99 to 0.96; 5 wrong at 0.955 fail 0.95; 0.50 would pass again but is not taken.
+        let mut cases: Vec<(f64, bool)> = (0..22).map(|_| (0.995, false)).collect();
+        cases.extend((0..5).map(|_| (0.955, true)));
+        cases.extend((0..400).map(|_| (0.7, false)));
+        assert_eq!(certify(&cases, 0.1, 0.1), Some(0.96));
+    }
+
+    #[test]
+    fn no_certified_threshold_gives_none() {
+        assert_eq!(certify(&[], 0.1, 0.1), None);
+        assert_eq!(certify(&[(0.995, true); 3], 0.1, 0.1), None);
+        assert_eq!(certify(&vec![(0.9, false); 100], 0.1, 0.1), None, "nothing acted at 0.99");
+    }
+
+    fn dir_with(weights_p: f64) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let n = Features::NAMES.len();
+        let mut coef = vec![0.0; n];
+        coef[0] = 1.0;
+        let mut scale = vec![1.0; n];
+        scale[0] = 2.0;
+        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": coef, "intercept": 0.0});
+        std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
+        let mut x = vec![0.0; n];
+        x[0] = 2.0; // z = 1
+        std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [weights_p]}).to_string()).unwrap();
+        d
+    }
+
+    const SIGMOID_1: f64 = 0.7310585786300049;
+
+    #[test]
+    fn rust_probabilities_match_parity_json() {
+        let d = dir_with(SIGMOID_1);
+        assert!(check_parity(d.path()).unwrap() < 1e-12);
+        let w = Weights::load(&d.path().join("weights.json")).unwrap();
+        let f = Features { repeat_same: 2.0, ..Default::default() };
+        assert!((w.p(&f) - SIGMOID_1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn calibrate_refuses_above_1e6() {
+        let d = dir_with(SIGMOID_1 + 1e-3);
+        let e = calibrate(d.path()).unwrap_err();
+        assert!(e.contains("1e-6"), "{e}");
+        assert!(!d.path().join("threshold.json").exists());
+        let names = json!({"names": ["x"], "mean": [0], "scale": [1], "coef": [0], "intercept": 0});
+        std::fs::write(d.path().join("weights.json"), names.to_string()).unwrap();
+        assert!(Weights::load(&d.path().join("weights.json")).is_err());
+    }
+
+    fn row(session: &str, kind: &str, label: &str, group: &str, p: f64, hours: f64) -> String {
+        json!({"session": session, "kind": kind, "at": 0, "hours": hours, "label": label, "group": group, "p": p})
+            .to_string()
+    }
+
+    fn write_state(d: &tempfile::TempDir, oof: &[String], gate: Value) {
+        std::fs::write(d.path().join("oof.jsonl"), oof.join("\n")).unwrap();
+        std::fs::write(d.path().join("groups.json"), json!({"groups": {}, "gate": gate}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn calibrate_ignores_final_rows_and_gives_null_to_a_kind_that_failed_the_gate() {
+        let d = dir_with(SIGMOID_1);
+        let mut oof = vec![];
+        for kind in KINDS {
+            (0..30).for_each(|i| oof.push(row(&format!("{kind}{i}"), kind, "stuck", "0", 0.995, 1.0)));
+            (0..5).for_each(|i| oof.push(row(&format!("{kind}f{i}"), kind, "false alarm", "1", 0.1, 1.0)));
+            // Wrong actions in the frozen group must not count against the certified threshold.
+            (0..10).for_each(|i| oof.push(row(&format!("{kind}z{i}"), kind, "false alarm", "final", 0.999, 1.0)));
+        }
+        write_state(&d, &oof, json!({"claude": {"passes": true}, "codex": {"passes": false}}));
+        let out = calibrate(d.path()).unwrap();
+        let t: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.path().join("threshold.json")).unwrap()).unwrap();
+        assert_eq!(out["threshold"], t);
+        assert_eq!(t["claude"], json!(0.5));
+        assert_eq!(t["codex"], Value::Null);
+        assert_eq!((t["eps"].as_f64(), t["delta"].as_f64()), (Some(0.1), Some(0.1)));
+        assert_eq!(t["acted"], json!({"claude": 30, "codex": 0}));
+        assert_eq!(t["sessions"], json!({"claude": 35, "codex": 35}));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(d.path().join("threshold.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        // A kind missing from the gate counts as failing.
+        write_state(&d, &oof, json!({"claude": {"passes": true}}));
+        assert_eq!(calibrate(d.path()).unwrap()["threshold"]["codex"], Value::Null);
+    }
+
+    #[test]
+    fn report_counts_sessions_beside_rows_and_leaves_the_largest_session_out() {
+        let d = tempfile::tempdir().unwrap();
+        let mut oof = vec![];
+        (0..6).for_each(|_| oof.push(row("big", "claude", "false alarm", "0", 0.9, 4.0)));
+        oof.push(row("b", "claude", "stuck", "1", 0.9, 1.0));
+        oof.push(row("b", "claude", "false alarm", "1", 0.1, 1.0));
+        oof.push(row("c", "claude", "stuck", "2", 0.2, 1.0));
+        oof.push(row("c", "claude", "stuck", "2", 0.95, 1.0));
+        oof.push(row("f", "claude", "stuck", "final", 0.95, 1.0));
+        write_state(&d, &oof, json!({}));
+        std::fs::write(d.path().join("threshold.json"), json!({"claude": 0.8, "codex": null}).to_string()).unwrap();
+        let r = report(d.path()).unwrap();
+        let c = &r["claude"]["cross_fitted"];
+        assert_eq!((c["stretches"].as_u64(), c["sessions"].as_u64()), (Some(10), Some(3)));
+        assert_eq!((c["acted"].as_u64(), c["wrong_action_rate"].as_f64()), (Some(8), Some(0.75)));
+        assert_eq!(c["stuck_recall"].as_f64(), Some(2.0 / 3.0));
+        assert!((c["acted_per_agent_hour"].as_f64().unwrap() - 8.0 / 6.0).abs() < 1e-12);
+        assert_eq!(c["step2_alone"]["wrong_action_rate"].as_f64(), Some(0.7));
+        let l = &r["claude"]["without_largest_session"];
+        assert_eq!((l["stretches"].as_u64(), l["sessions"].as_u64()), (Some(4), Some(2)));
+        assert_eq!(l["wrong_action_rate"].as_f64(), Some(0.0));
+        let f = &r["claude"]["final"];
+        assert_eq!((f["stretches"].as_u64(), f["acted"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(f["note"], "frozen public check, too few sessions to certify");
+        assert_eq!(r["claude"]["lambda_note"], APPROX);
+        assert_eq!(r["codex"]["lambda_note"], "none certified");
+        assert_eq!(r["codex"]["cross_fitted"]["acted"], 0);
+    }
+}
