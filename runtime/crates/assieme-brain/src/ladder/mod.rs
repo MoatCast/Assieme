@@ -12,6 +12,7 @@ pub mod moments;
 pub mod nudge;
 pub mod pauserules;
 pub mod probes;
+pub mod reader;
 pub mod repos;
 pub mod score;
 pub mod shadow;

@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{certify, difficulty, moments, probes, score, shadow, stretches, stuck, trainlog};
+use crate::ladder::{certify, difficulty, moments, probes, reader, score, shadow, stretches, stuck, trainlog};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -127,6 +127,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: TrainlogCmd,
     },
+    /// The state reader's example prompts. Prints counts only.
+    #[command(hide = true)]
+    LadderReader {
+        #[command(subcommand)]
+        cmd: ReaderCmd,
+    },
     /// Certify the stuck model's threshold per agent kind, or report on it. Prints counts, rates and intervals only.
     #[command(hide = true)]
     LadderStuck {
@@ -222,6 +228,61 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum ReaderCmd {
+    /// Write `eval.jsonl` (settled public stretches), `train.jsonl` (training-log rows at an alarm) and `probes.jsonl`,
+    /// one prompt per row, owner-only. Prints counts only.
+    Export {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// A public set with `claude` and `codex` folders of logs (repeatable).
+        #[arg(long, value_name = "DIR")]
+        public_dir: Vec<PathBuf>,
+        /// A build of the training log (the folder holding `trainlog.jsonl`).
+        #[arg(long, value_name = "DIR")]
+        trainlog: PathBuf,
+        /// The frozen `probes.jsonl` (default: `<state>/ladder/probes/probes.jsonl`).
+        #[arg(long, value_name = "FILE")]
+        probes: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
+    /// Score each prompt of an examples file through a running `llama-server` (p of stuck from the first token's
+    /// probabilities). Prints counts, missing reads and latency only.
+    Score {
+        #[arg(long, value_name = "URL")]
+        url: String,
+        /// A file holding the server's API key (never printed).
+        #[arg(long, value_name = "FILE")]
+        key_file: PathBuf,
+        /// `eval.jsonl` or `probes.jsonl` of the export.
+        #[arg(long, value_name = "FILE")]
+        examples: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
+    /// Certify a threshold per agent kind on the reader's out-of-fold scores, and count the probes whose verdict
+    /// differs from their control's. Prints counts only.
+    Certify {
+        #[arg(long, value_name = "FILE")]
+        scores: PathBuf,
+        /// The scored probes (`probes.jsonl` through `score`).
+        #[arg(long, value_name = "FILE")]
+        probes: Option<PathBuf>,
+        /// The baseline's out-of-fold scores (default: `oof.jsonl` in the stuck state folder).
+        #[arg(long, value_name = "FILE")]
+        oof: Option<PathBuf>,
+        /// The baseline's `groups.json` with the volume gate (default: the stuck state folder's).
+        #[arg(long, value_name = "FILE")]
+        groups: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -598,6 +659,58 @@ pub fn main(args: Vec<String>) -> i32 {
                 logs.push((d.join("codex"), "codex", true));
             }
             match stretches::export(&logs, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderReader { cmd: ReaderCmd::Export { claude_dir, codex_dir, public_dir, trainlog, probes, out } } => {
+            let codex = codex_dir
+                .map(|d| vec![d])
+                .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+            let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+            logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+            for d in public_dir {
+                logs.push((d.join("claude"), "claude-code", true));
+                logs.push((d.join("codex"), "codex", true));
+            }
+            let probes = probes.unwrap_or_else(|| crate::quiet::state_dir().join("ladder/probes/probes.jsonl"));
+            match reader::export(&logs, &trainlog, &probes, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderReader { cmd: ReaderCmd::Score { url, key_file, examples, out } } => {
+            let key = std::fs::read_to_string(&key_file).map(|k| k.trim().to_string());
+            match key
+                .map_err(|e| format!("{}: {e}", key_file.display()))
+                .and_then(|k| reader::score(&url, &k, &examples, &out))
+            {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderReader { cmd: ReaderCmd::Certify { scores, probes, oof, groups, out } } => {
+            let dir = certify::default_dir();
+            let (oof, groups) = (oof.unwrap_or(dir.join("oof.jsonl")), groups.unwrap_or(dir.join("groups.json")));
+            match reader::certify(&scores, probes.as_deref(), &oof, &groups, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

@@ -189,8 +189,8 @@ def _recall(y, s):
     return float((y[above].sum() + y[tied].sum() * (k - above.sum()) / tied.sum()) / k)
 
 
-def _interval(rows_by_session, stat, draws=1000, seed=0):
-    """By-session bootstrap 95% interval of stat(y, model score, alarm_ratio score); None draws are dropped."""
+def _interval(rows_by_session, stat, draws=1000, seed=0, level=0.95):
+    """By-session bootstrap interval (default 95%) of stat(y, model score, alarm_ratio score); None draws are dropped."""
     import numpy as np
     rng = np.random.default_rng(seed)
     keys = sorted(rows_by_session)
@@ -200,7 +200,7 @@ def _interval(rows_by_session, stat, draws=1000, seed=0):
         v = stat(*[np.concatenate([b[j] for b in pick]) for j in range(3)])
         if v is not None:
             vals.append(v)
-    return (float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))) if vals else None
+    return (float(np.percentile(vals, 50 * (1 - level))), float(np.percentile(vals, 100 - 50 * (1 - level)))) if vals else None
 
 
 def report(oof, rows):

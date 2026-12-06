@@ -146,8 +146,25 @@ pub struct Stretch {
     pub features: Features,
 }
 
-/// The stretches of a stream. Polling alarms are left out.
-fn rows_of(stream: &[Event], steps: &[Step], last: f64, codex: bool, base: &Stretch) -> Vec<Stretch> {
+/// The raw row of the call the alarm at event `fired` closes: the window to show ends there, so nothing after the
+/// alarm is read. `event_rows` is `events::event_rows` of the same log.
+///
+/// Contract for serving: the window is `window::text`/`window::window` over all the raw rows read up to and including
+/// this row, never chosen by timestamp and never built from trail events alone (they carry no raw row). A live tail
+/// that holds the rows up to the alarm call's result gives the same window as this export.
+pub(crate) fn alarm_row(event_rows: &[usize], fired: usize) -> usize {
+    event_rows[fired]
+}
+
+/// The stretches of a stream, each with the raw row of its opening alarm. Polling alarms are left out.
+fn rows_of(
+    stream: &[Event],
+    event_rows: &[usize],
+    steps: &[Step],
+    last: f64,
+    codex: bool,
+    base: &Stretch,
+) -> Vec<(Stretch, usize)> {
     let hours = score::agent_hours(stream);
     moments::stretches_in(stream, steps, last)
         .into_iter()
@@ -161,14 +178,15 @@ fn rows_of(stream: &[Event], steps: &[Step], last: f64, codex: bool, base: &Stre
             } else {
                 None
             };
-            Stretch {
+            let stretch = Stretch {
                 at: adapters::seconds(f.alarm.at),
                 detector: f.alarm.detector.into(),
                 hours,
                 label: label.map(String::from),
                 features: features(stream, f.fired, &f.alarm, codex),
                 ..base.clone()
-            }
+            };
+            (stretch, alarm_row(event_rows, f.fired))
         })
         .collect()
 }
@@ -176,6 +194,11 @@ fn rows_of(stream: &[Event], steps: &[Step], last: f64, codex: bool, base: &Stre
 /// One log's stretches. `source` is `status::Agent::source`. Subagent logs are left out: the live runner never
 /// watches them.
 pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
+    with_alarm_rows(path, source, public).into_iter().map(|(s, _)| s).collect()
+}
+
+/// [`stretches`], each with the raw row of its opening alarm.
+pub(crate) fn with_alarm_rows(path: &Path, source: &str, public: bool) -> Vec<(Stretch, usize)> {
     let rows = adapters::rows(path);
     if crate::ladder::subagent_log(path, &rows) {
         return vec![];
@@ -198,7 +221,8 @@ pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
         label: None,
         features: Features::default(),
     };
-    rows_of(&stream.events, &window::steps(&rows), last.map_or(0.0, adapters::seconds), codex, &base)
+    let event_rows = events::event_rows(&rows, codex);
+    rows_of(&stream.events, &event_rows, &window::steps(&rows), last.map_or(0.0, adapters::seconds), codex, &base)
 }
 
 /// Writes the stretches of every log under `logs` (folder, `status::Agent::source`, public) to `out`, one JSON line
@@ -233,6 +257,46 @@ pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Val
     let counts: Map<String, Value> =
         cells.into_iter().map(|(k, (rows, s))| (k, json!({"rows": rows, "sessions": s.len()}))).collect();
     Ok(json!({"logs": read, "stretches": counts, "file": out}))
+}
+
+/// Synthetic Claude Code logs for tests here and in `reader`.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use serde_json::{Value, json};
+
+    pub fn ts(t: i64) -> String {
+        jiff::Timestamp::from_second(1_795_600_800 + t).unwrap().to_string()
+    }
+    pub fn person(t: i64, uuid: &str) -> Value {
+        json!({"type": "user", "uuid": uuid, "timestamp": ts(t), "cwd": "/w", "message": {"content": "go"}})
+    }
+    pub fn say(t: i64, uuid: &str, text: &str) -> Value {
+        json!({"type": "assistant", "uuid": uuid, "timestamp": ts(t), "cwd": "/w", "message": {
+            "id": format!("m-{uuid}"), "content": [{"type": "text", "text": text}], "stop_reason": null}})
+    }
+    /// A failing call of one command and its result row.
+    pub fn failure(t: i64, n: usize) -> [Value; 2] {
+        [
+            json!({"type": "assistant", "uuid": format!("a{n}"), "timestamp": ts(t), "cwd": "/w", "message": {
+                "id": format!("m{n}"), "stop_reason": "tool_use", "content": [
+                    {"type": "tool_use", "id": format!("c{n}"), "name": "Bash", "input": {"command": "cargo test"}}]}}),
+            json!({"type": "user", "uuid": format!("r{n}"), "timestamp": ts(t + 1), "cwd": "/w", "message": {
+                "content": [{"type": "tool_result", "tool_use_id": format!("c{n}"), "is_error": true,
+                    "content": "error: could not compile"}]}}),
+        ]
+    }
+    /// A prompt and three failures (rows 0 to 6; the third result, row 6, opens the stretch), then `after`.
+    pub fn loop_log(after: Vec<Value>) -> Vec<Value> {
+        let mut rows = vec![person(0, "p0")];
+        (1..=3).for_each(|n| rows.extend(failure(n as i64 * 10, n)));
+        rows.extend(after);
+        rows
+    }
+    pub fn write(dir: &std::path::Path, name: &str, rows: &[Value]) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, rows.iter().map(|r| r.to_string() + "\n").collect::<String>()).unwrap();
+        path
+    }
 }
 
 #[cfg(test)]
@@ -277,7 +341,11 @@ mod tests {
         v
     }
     fn rows(events: &[Event], last: i64) -> Vec<Stretch> {
-        rows_of(events, &[], adapters::seconds(at(last)), false, &base())
+        let event_rows: Vec<usize> = (0..events.len()).collect();
+        rows_of(events, &event_rows, &[], adapters::seconds(at(last)), false, &base())
+            .into_iter()
+            .map(|r| r.0)
+            .collect()
     }
 
     #[test]
@@ -356,6 +424,67 @@ mod tests {
         assert_eq!((f.secs_since_pass, f.codex, f.alarm_ratio), (30.0, 1.0, 1.5));
     }
 
+    fn log_rows(rows: &[Value]) -> Vec<Map<String, Value>> {
+        rows.iter().map(|r| r.as_object().unwrap().clone()).collect()
+    }
+
+    #[test]
+    fn alarm_row_is_the_closing_step() {
+        use fixture::*;
+        let rows = log_rows(&loop_log(vec![say(700, "z", "still here")]));
+        let stream = events::claude(&rows);
+        let found = moments::stretches_in(&stream.events, &window::steps(&rows), 700.0);
+        assert_eq!(found.len(), 1);
+        let row = alarm_row(&events::event_rows(&rows, false), found[0].fired);
+        assert_eq!(row, 6);
+        // the step that closes the call is the third failure's
+        let steps = window::steps(&rows);
+        assert!(steps.iter().any(|s| s.row == row && matches!(s.what, window::What::Result)));
+    }
+
+    #[test]
+    fn a_live_tail_at_the_alarm_gives_the_exported_window() {
+        use fixture::*;
+        let rows = log_rows(&loop_log(vec![say(700, "z", "still here")]));
+        let row = alarm_row(&events::event_rows(&rows, false), 3);
+        // what a live reader holds the moment the alarm's result row arrives
+        let live = &rows[..=row];
+        assert_eq!(window::window(live, live.len() - 1), window::window(&rows, row));
+        assert_eq!(window::text(&window::steps(live), row), window::text(&window::steps(&rows), row));
+    }
+
+    #[test]
+    fn alarm_row_with_repeated_rows() {
+        use fixture::*;
+        // a resumed log repeats the opening rows, with old timestamps, after the alarm
+        let [call1, result1] = failure(10, 1);
+        let after = vec![person(0, "p0"), call1, result1, say(700, "z", "AFTERWORD")];
+        let rows = log_rows(&loop_log(after));
+        let events = events::claude(&rows);
+        let row = alarm_row(&events::event_rows(&rows, false), 3);
+        assert_eq!(row, 6);
+        let text = window::window(&rows, row);
+        assert!(text.contains("cargo test") && !text.contains("AFTERWORD"));
+        assert_eq!(events.events.iter().filter(|e| e.kind == Kind::Call).count(), 3);
+    }
+
+    #[test]
+    fn alarm_row_with_backward_time() {
+        use fixture::*;
+        // a row that is earlier than the one before it, before and after the alarm
+        let mut rows = vec![person(0, "p0")];
+        rows.extend(failure(10, 1));
+        rows.push(say(5, "b1", "EARLIER"));
+        rows.extend(failure(20, 2));
+        rows.extend(failure(30, 3));
+        rows.push(say(15, "b2", "LATER IN THE FILE"));
+        let rows = log_rows(&rows);
+        let event_rows = events::event_rows(&rows, false);
+        let found = moments::stretches_in(&events::claude(&rows).events, &window::steps(&rows), 700.0);
+        assert_eq!(alarm_row(&event_rows, found[0].fired), 7);
+        assert!(!window::window(&rows, 7).contains("LATER IN THE FILE"));
+    }
+
     #[test]
     fn rows_hold_no_text() {
         let marker = "xyzzy-secret-word";
@@ -371,9 +500,10 @@ mod tests {
         use crate::ladder::window::What;
         let events = loop_then(vec![call(40, 9, false)]);
         let abort = Step { row: 0, at: Some(at(2000)), what: What::Aborted, line: String::new() };
-        let got = rows_of(&events, &[abort], adapters::seconds(at(2000)), false, &base());
+        let event_rows: Vec<usize> = (0..events.len()).collect();
+        let got = rows_of(&events, &event_rows, &[abort], adapters::seconds(at(2000)), false, &base());
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].label.as_deref(), Some("stuck"));
+        assert_eq!(got[0].0.label.as_deref(), Some("stuck"));
     }
 
     #[test]

@@ -68,7 +68,7 @@ impl Weights {
     }
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let s = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -80,7 +80,7 @@ pub fn file_hash(path: &Path) -> Result<String, String> {
     Ok(Sha1::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
@@ -220,7 +220,7 @@ fn rows(dir: &Path) -> Result<Vec<Row>, String> {
     Ok(out)
 }
 
-fn gate_passes(groups: &Value, kind: &str) -> bool {
+pub(crate) fn gate_passes(groups: &Value, kind: &str) -> bool {
     groups["gate"][kind]["passes"].as_bool().unwrap_or(false)
 }
 

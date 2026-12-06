@@ -172,7 +172,8 @@ fn about(rows: &[Map<String, Value>], source: &str) -> About {
     a
 }
 
-const STUCK: &str = "stuck or looping";
+pub(crate) const STUCK: &str = "stuck or looping";
+pub(crate) const WORKING: &str = "working";
 
 /// The stretches, as (from, to) in seconds, in which one of part 3's loop detectors says the agent is stuck: from
 /// the start of what fired it to the next prompt, or the log's end.
@@ -446,7 +447,7 @@ pub(crate) fn from_rows(
                     (m.label, m.candidates) = (Some("working".into()), vec!["working".into()])
                 }
                 (Some("working"), Settled::Unscored) => {
-                    (m.label, m.candidates) = (None, vec!["working".into(), STUCK.into()])
+                    (m.label, m.candidates) = (None, vec![WORKING.into(), STUCK.into()])
                 }
                 _ => {} // asking, failed, at a limit and idle are facts; a false alarm keeps its working labels
             }

@@ -174,3 +174,11 @@ def test_one_class_training_fails_with_a_clear_message():
     import pytest
     with pytest.raises(ValueError, match='only one class'):
         stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)], C=1)
+
+
+def test_interval_level():
+    by = {f's{i}': (np.array([i % 2, 1 - i % 2]), np.array([i / 10, 1 - i / 10]), np.array([0.0, 0.0])) for i in range(8)}
+    f = lambda y, s, a: float((s * np.arange(len(s))).sum())
+    lo90, hi90 = stuck._interval(by, f, level=0.90)
+    lo95, hi95 = stuck._interval(by, f)
+    assert lo95 <= lo90 <= hi90 <= hi95 and (lo90, hi90) != (lo95, hi95)
