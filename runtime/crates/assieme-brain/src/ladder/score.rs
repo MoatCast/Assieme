@@ -303,8 +303,12 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
     };
     let mut streams = vec![];
     for (dir, source) in [(claude, "claude-code"), (codex, "codex")] {
-        for path in adapters::glob_deep(dir) {
+        // replay sees what the live runner sees: no subagent logs, and no sessions the ladder staged itself
+        for path in adapters::glob_deep(dir).into_iter().filter(|p| !super::subagent_log(p)) {
             let stream = events::read(&path, source, None);
+            if log.is_none() && stream.cwd.as_deref().is_some_and(super::staged) {
+                continue;
+            }
             streams.push((path.to_string_lossy().into_owned(), stream));
         }
     }
@@ -321,10 +325,9 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
         Some(file) => {
             std::fs::metadata(file)?;
             let decisions = shadow::read(Some(file));
-            // shortcut: the hours run from the log's oldest stretch, and the brain never watches Claude subagents;
-            // record the watched hours in the log if these rates have to be exact
+            // shortcut: the hours run from the log's oldest stretch; record the watched hours in the log if these
+            // rates have to be exact
             let start = decisions.iter().map(|d| d.since).min();
-            streams.retain(|s| !s.0.contains("/subagents/"));
             for (_, stream) in &mut streams {
                 stream.events.retain(|e| start.is_some_and(|t| e.at >= t));
             }
@@ -582,6 +585,24 @@ mod tests {
         assert!(scored["sessions_without_repo_normal"].is_null()); // the brain's own normals are not replayed
         assert!(run(&claude, &none, Some(&tmp.path().join("missing")), None).is_err());
         assert!(run(&claude, &none, None, Some(&tmp.path().join("missing"))).is_err());
+    }
+
+    #[test]
+    fn replay_leaves_out_staged_sessions_and_subagent_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (claude, none) = (tmp.path().join("claude"), tmp.path().join("codex"));
+        let write = |name: &str, cwd: &str| {
+            let path = claude.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let row =
+                json!({"type": "user", "timestamp": at(100).to_string(), "cwd": cwd, "message": {"content": "go"}});
+            std::fs::write(&path, format!("{row}\n")).unwrap();
+        };
+        write("p/a/subagents/agent-x.jsonl", "/w");
+        write("q/b.jsonl", &format!("{}/.local/share/assieme-dev/staged/stuck-tool/repo", crate::rules::home()));
+        assert_eq!(run(&claude, &none, None, None).unwrap()["sessions"], 0);
+        write("p/a.jsonl", "/w");
+        assert_eq!(run(&claude, &none, None, None).unwrap()["sessions"], 1);
     }
 
     #[test]

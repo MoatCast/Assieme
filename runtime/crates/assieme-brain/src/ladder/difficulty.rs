@@ -99,7 +99,7 @@ pub fn run(claude: &Path, codex: &Path, actions: &Path) -> std::io::Result<Value
             // one session at a time: only the small `Turn` records are kept
             let rows = events::tail_rows(&path, source, None);
             let Stream { cwd, .. } = if source == "codex" { events::codex(&rows) } else { events::claude(&rows) };
-            let Some(cwd) = cwd else { continue };
+            let Some(cwd) = cwd.filter(|c| !super::staged(c)) else { continue }; // staged sessions train, never score
             let id = ids.entry(cwd.clone()).or_insert_with(|| repo_id(&root(&cwd), &[]));
             all.extend(turns(&rows, source, id));
         }
@@ -176,6 +176,25 @@ mod tests {
         assert_eq!(rating(&all, "r", at(6)), Some(6.0 / 7.0));
         assert_eq!(rating(&all, "r", at(3)), None);
         assert_eq!(rating(&all, "other", at(6)), None);
+    }
+
+    #[test]
+    fn a_staged_session_gives_no_turns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (claude, codex) = (tmp.path().join("claude"), tmp.path().join("codex"));
+        let log = |folder: &str, cwd: &str| {
+            std::fs::create_dir_all(claude.join(folder)).unwrap();
+            let user =
+                |t: &str, text: &str| json!({"type": "user", "timestamp": t, "cwd": cwd, "message": {"content": text}});
+            let lines = [user("2026-12-01T10:00:00Z", "first"), user("2026-12-01T10:01:00Z", "second")];
+            std::fs::write(claude.join(folder).join("s.jsonl"), lines.map(|l| l.to_string()).join("\n")).unwrap();
+        };
+        log("staged", &format!("{}/.local/share/assieme-dev/staged/loop/repo", crate::rules::home()));
+        let report = run(&claude, &codex, &tmp.path().join("actions.jsonl")).unwrap();
+        assert_eq!(report["turns"], 0);
+        log("real", &tmp.path().to_string_lossy());
+        let report = run(&claude, &codex, &tmp.path().join("actions.jsonl")).unwrap();
+        assert_eq!(report["turns"], 2);
     }
 
     #[test]

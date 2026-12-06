@@ -50,7 +50,7 @@ pub fn moments(path: &Path, source: &str) -> Vec<Moment> {
 /// -> its signals); and how many of those gave no label.
 fn read_log(path: &Path, source: &str, signals: &mut BTreeMap<String, Vec<Signal>>) -> (Vec<Moment>, u64) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let nested = path.components().any(|c| c.as_os_str() == "subagents");
+    let nested = super::subagent_log(path);
     let rows = adapters::rows(path);
     // the hooks' `session_id`: Claude Code names its log after it, Codex writes it in its first row
     let id = if source == "codex" {
@@ -300,8 +300,8 @@ fn from_rows(
     if about.one_off {
         return (vec![], all_skipped); // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
     }
-    let staged_root = format!("{}/.local/share/assieme-dev/staged/", crate::rules::home());
-    let staged = about.cwds.iter().any(|c| c.starts_with(&staged_root));
+    let staged_root = super::staged_root();
+    let staged = about.cwds.iter().any(|c| super::staged(c));
     let session = format!("{stem}@{}", first.as_second());
     let steps = window::steps(rows);
     let (mut out, mut ids) = (Vec::<Moment>::new(), BTreeSet::new());
