@@ -213,23 +213,25 @@ pub fn score(log: &Path, actions: &Path) -> Value {
         let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
         (s(&row["team"]), s(if row.contains_key("agent") { &row["agent"] } else { &row["role"] }), s(tip))
     };
-    let (mut merged, mut discarded, mut by_id) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
-    let rows = crate::adapters::rows(actions);
-    for row in &rows {
+    // One state per (team, role, tip), the last row wins: an undone merge is discarded until it is merged again.
+    let (mut kept, mut by_id) = (BTreeMap::new(), BTreeMap::new());
+    for row in crate::adapters::rows(actions) {
         match row["action"].as_str() {
             Some("merge") => {
-                let k = key(row, &row["restore"]["tip"]);
+                let k = key(&row, &row["restore"]["tip"]);
                 by_id.insert(row["id"].as_str().unwrap_or_default().to_string(), k.clone());
-                merged.insert(k);
+                kept.insert(k, true);
             }
             Some("discard") => {
-                discarded.insert(key(row, &row["tip"]));
+                kept.insert(key(&row, &row["tip"]), false);
+            }
+            Some("undo-merge") => {
+                if let Some(k) = row["of"].as_str().and_then(|id| by_id.get(id)) {
+                    kept.insert(k.clone(), false);
+                }
             }
             _ => {}
         }
-    }
-    for row in rows.iter().filter(|r| r["action"] == "undo-merge") {
-        discarded.extend(row["of"].as_str().and_then(|id| by_id.get(id)).cloned());
     }
     let (mut reviews, mut answers) = (0, BTreeMap::<String, u64>::new());
     let (mut skipped, mut no_answer, mut stale) = (0, 0, 0);
@@ -244,8 +246,8 @@ pub fn score(log: &Path, actions: &Path) -> Value {
             o => *answers.entry(o.to_string()).or_default() += 1,
         }
         let k = key(&row, &row["tip"]);
-        let (was_discarded, was_merged) = (discarded.contains(&k), merged.contains(&k));
-        up += usize::from(was_merged && !was_discarded);
+        let (was_merged, was_discarded) = (kept.get(&k) == Some(&true), kept.get(&k) == Some(&false));
+        up += usize::from(was_merged);
         down += usize::from(was_discarded);
         if matches!(outcome, "likely_wrong" | "likely_unfinished") {
             flags += 1;
@@ -470,5 +472,9 @@ mod tests {
         act(json!({"team": "t", "agent": "b", "action": "undo-merge", "of": "m2"}));
         let s = score(&log, &actions);
         assert_eq!((&s["flag_precision"], &s["outcomes"]["discarded"]), (&json!(1.0), &json!(2)));
+        // merged again after the undo: kept, so the flag is not correct
+        act(json!({"id": "m2b", "team": "t", "agent": "b", "action": "merge", "restore": {"tip": "t2"}}));
+        let s = score(&log, &actions);
+        assert_eq!((&s["flag_precision"], &s["outcomes"]["merged"]), (&json!(0.5), &json!(2)));
     }
 }
