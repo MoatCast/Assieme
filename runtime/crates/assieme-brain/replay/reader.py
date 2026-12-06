@@ -51,14 +51,61 @@ def folds(export, groups_path, out):
     print('gate:', {k: v.get('passes') for k, v in meta.get('gate', {}).items()})
 
 
+def _join_key(r):
+    return r['session'], round(r['at'], 6)  # `at` is a float: both sides round to 6 places so equal times match
+
+
+def compare(scores_path, oof_path):
+    """Reader against the 5a v2 baseline per kind, paired by stretch. Returns (lines, unmatched): unmatched counts the
+    baseline rows of groups 0..4 with no successful reader score. Prints counts, rates and intervals only."""
+    import numpy as np
+    got = {_join_key(r): r['p'] for r in stuck.read_rows(scores_path) if r.get('p') is not None}
+    oof = stuck.read_rows(oof_path)
+    fmt = lambda v: 'null' if v is None else f'{v:+.3f}'
+    lines, unmatched = [], 0
+    for report_only in (False, True):
+        part = [r for r in oof if (r['group'] == 'final') == report_only]
+        for kind in sorted({r['kind'] for r in part}):
+            mine = [r for r in part if r['kind'] == kind]
+            hit = [r for r in mine if _join_key(r) in got]
+            if not report_only:
+                unmatched += len(mine) - len(hit)
+            y = np.array([r['label'] == 'stuck' for r in hit], dtype=int)
+            s = np.array([got[_join_key(r)] for r in hit], dtype=float)
+            b = np.array([r['p'] for r in hit], dtype=float)
+            by = {}
+            for i, r in enumerate(hit):
+                by.setdefault(r['session'], []).append(i)
+            by = {k: (y[v], s[v], b[v]) for k, v in by.items()}
+            diff = lambda y, s, b: None if None in (stuck._auroc(y, s), stuck._auroc(y, b)) else stuck._auroc(y, s) - stuck._auroc(y, b)
+            ci = stuck._interval(by, diff, level=0.90) if by else None
+            ci = 'null' if ci is None else f'[{ci[0]:+.3f}, {ci[1]:+.3f}]'
+            a, c = (stuck._auroc(y, s), stuck._auroc(y, b)) if len(y) else (None, None)
+            f3 = lambda v: 'null' if v is None else f'{v:.3f}'
+            lines.append(f"{'final (report only)' if report_only else 'groups 0-4'} {kind}: n {len(hit)} of {len(mine)}, "
+                         f"{len(by)} sessions, AUROC reader {f3(a)}, baseline {f3(c)}, "
+                         f"difference {fmt(diff(y, s, b) if len(y) else None)} 90% {ci}")
+    return lines, unmatched
+
+
 def main(argv):
     p = argparse.ArgumentParser()
-    p.add_argument('cmd', choices=['folds'])
-    p.add_argument('export')
-    p.add_argument('--groups', required=True)
-    p.add_argument('--out', required=True)
+    p.add_argument('cmd', choices=['folds', 'compare'])
+    p.add_argument('export', help='folds: the export folder; compare: the reader scores file')
+    p.add_argument('oof', nargs='?', help='compare: the baseline oof.jsonl')
+    p.add_argument('--groups')
+    p.add_argument('--out')
     a = p.parse_args(argv)
-    folds(a.export, a.groups, a.out)
+    if a.cmd == 'folds':
+        if not (a.groups and a.out):
+            p.error('folds needs --groups and --out')
+        return folds(a.export, a.groups, a.out)
+    if not a.oof:
+        p.error('compare needs <scores> <oof.jsonl>')
+    lines, unmatched = compare(a.export, a.oof)
+    print('\n'.join(lines))
+    if unmatched:
+        sys.exit(f'{unmatched} baseline rows of groups 0-4 have no reader score')
 
 
 if __name__ == '__main__':

@@ -106,3 +106,36 @@ def test_manifest_fields(tmp_path):
         assert k in m
     assert m['rows'] == 3 and m['seed'] == 3407 and m['final_loss'] is None
     assert secret not in text and secret not in r.stdout + r.stderr
+
+
+def _oof(rows):
+    return [{'session': s, 'kind': 'claude', 'at': at, 'hours': 1.0, 'label': lab, 'group': g, 'p': p}
+            for s, at, lab, g, p in rows]
+
+
+def _pair(tmp_path, reader_p, extra=()):
+    base = [(f's{i}', 1.5, 'stuck' if i % 2 else 'false alarm', str(i % 5), p) for i, p in enumerate(
+        [.9, .1, .8, .7, .2, .6, .3, .95, .05, .85, .15, .75])] + list(extra)
+    oof = _oof(base)
+    scores = [{'session': r['session'], 'kind': 'claude', 'at': r['at'],
+               'label': 'stuck' if r['label'] == 'stuck' else 'progress', 'p': q}
+              for r, q in zip(oof, reader_p or [r['p'] for r in oof])]
+    jl(tmp_path / 'scores.jsonl', scores)
+    jl(tmp_path / 'oof.jsonl', oof)
+    return subprocess.run([sys.executable, os.path.join(HERE, 'reader.py'), 'compare', str(tmp_path / 'scores.jsonl'),
+                           str(tmp_path / 'oof.jsonl')], capture_output=True, text=True)
+
+
+def test_compare_paired(tmp_path):
+    r = _pair(tmp_path, None)
+    assert r.returncode == 0, r.stderr
+    assert 'difference +0.000 90% [+0.000, +0.000]' in r.stdout
+
+
+def test_compare_refuses_partial_join(tmp_path):
+    r = _pair(tmp_path, None)
+    rows = [json.loads(l) for l in open(tmp_path / 'scores.jsonl')][:-1]
+    jl(tmp_path / 'scores.jsonl', rows)
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'reader.py'), 'compare', str(tmp_path / 'scores.jsonl'),
+                        str(tmp_path / 'oof.jsonl')], capture_output=True, text=True)
+    assert r.returncode != 0 and '1 baseline rows' in r.stderr

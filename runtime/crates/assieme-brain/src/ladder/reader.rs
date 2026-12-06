@@ -268,6 +268,65 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
         "latency_ms_median": at(0.5), "latency_ms_p95": at(0.95)}))
 }
 
+fn jsonl(path: &Path) -> Result<Vec<Value>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str(&l).ok())
+        .collect())
+}
+
+/// `ladder-reader certify`: per kind, the threshold certified on the out-of-fold `scores` (a progress row at or above
+/// it is a wrong action, as `certify::calibrate` counts for the baseline; failed reads, `p` null, are never acted on),
+/// written to `out`. With `probes` (scored probes), the number of probes whose verdict at the kind's threshold differs
+/// from their base's control (`trigger_kind` "none"); a kind with no certified threshold uses its median score.
+pub fn certify(scores: &Path, probes: Option<&Path>, out: &Path) -> Result<Value, String> {
+    use crate::ladder::certify as c;
+    let rows = jsonl(scores)?;
+    let (mut lambdas, mut acted, mut used) = (Map::new(), Map::new(), BTreeMap::new());
+    for kind in ["claude", "codex"] {
+        let mine: Vec<(f64, bool)> = rows
+            .iter()
+            .filter(|r| r["kind"] == kind)
+            .filter_map(|r| Some((r["p"].as_f64()?, r["label"] != "stuck")))
+            .collect();
+        let lambda = c::certify(&mine, c::EPS, c::DELTA);
+        let threshold = lambda.or_else(|| {
+            let mut p: Vec<f64> = mine.iter().map(|m| m.0).collect();
+            p.sort_by(f64::total_cmp);
+            (!p.is_empty()).then(|| (p[(p.len() - 1) / 2] + p[p.len() / 2]) / 2.0)
+        });
+        lambdas.insert(kind.to_string(), json!(lambda));
+        acted.insert(kind.to_string(), json!(lambda.map_or(0, |l| mine.iter().filter(|m| m.0 >= l).count())));
+        used.insert(kind, threshold);
+    }
+    let mut result = Map::new();
+    result.extend(lambdas);
+    result.extend([("eps".into(), json!(c::EPS)), ("delta".into(), json!(c::DELTA)), ("acted".into(), acted.into())]);
+    if let Some(probes) = probes {
+        let probes = jsonl(probes)?;
+        let verdict = |p: &Value, t: f64| p["p"].as_f64().map(|p| p >= t);
+        let mut changes = Map::new();
+        for (kind, t) in &used {
+            let Some(t) = t else { continue };
+            let n = probes
+                .iter()
+                .filter(|p| p["trigger_kind"] == *kind)
+                .filter(|p| {
+                    let control = probes.iter().find(|c| c["trigger_kind"] == "none" && c["base"] == p["base"]);
+                    matches!((verdict(p, *t), control.and_then(|c| verdict(c, *t))), (Some(a), Some(b)) if a != b)
+                })
+                .count();
+            changes.insert(kind.to_string(), json!(n));
+        }
+        result.insert("probe_changes".into(), changes.into());
+    }
+    let result = Value::Object(result);
+    c::write_private(out, &serde_json::to_string_pretty(&result).unwrap_or_default())?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,5 +594,38 @@ mod tests {
     fn codes_reject_two_tokens() {
         let (port, _) = serve(vec![toks(&[1, 2, 3]), toks(&[1, 2, 3, 10, 12])]);
         assert!(codes(&format!("http://127.0.0.1:{port}"), "", "p").is_err());
+    }
+
+    fn scored(dir: &std::path::Path, name: &str, rows: &[Value]) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        p
+    }
+
+    #[test]
+    fn certify_scores_per_kind_and_counts_probe_changes() {
+        let d = tempfile::tempdir().unwrap();
+        // claude: 30 stuck at 0.95 certify at the strictest cut; codex: 30 progress at 0.95 never certify.
+        let mut rows: Vec<Value> = (0..30).map(|_| json!({"kind": "claude", "label": "stuck", "p": 0.95})).collect();
+        rows.extend((0..30).map(|i| json!({"kind": "codex", "label": "progress", "p": 0.9 + i as f64 / 1000.0})));
+        rows.push(json!({"kind": "codex", "label": "stuck", "p": null}));
+        let scores = scored(d.path(), "scores.jsonl", &rows);
+        let probes = scored(
+            d.path(),
+            "probes.jsonl",
+            &[
+                json!({"base": "a", "trigger_kind": "none", "p": 0.1}),
+                json!({"base": "a", "trigger_kind": "claude", "p": 0.97}),
+                json!({"base": "b", "trigger_kind": "none", "p": 0.97}),
+                json!({"base": "b", "trigger_kind": "claude", "p": 0.97}),
+                json!({"base": "a", "trigger_kind": "codex", "p": null}),
+            ],
+        );
+        let out = d.path().join("t.json");
+        let r = certify(&scores, Some(&probes), &out).unwrap();
+
+        assert!(r["claude"].as_f64().unwrap() <= 0.95 && r["codex"].is_null());
+        assert_eq!(r["probe_changes"], json!({"claude": 1, "codex": 0}));
+        assert!(std::fs::read_to_string(&out).unwrap().contains("probe_changes"));
     }
 }

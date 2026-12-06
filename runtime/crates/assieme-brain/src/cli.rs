@@ -266,6 +266,17 @@ enum ReaderCmd {
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
     },
+    /// Certify a threshold per agent kind on the reader's out-of-fold scores, and count the probes whose verdict
+    /// differs from their control's. Prints counts only.
+    Certify {
+        #[arg(long, value_name = "FILE")]
+        scores: PathBuf,
+        /// The scored probes (`probes.jsonl` through `score`).
+        #[arg(long, value_name = "FILE")]
+        probes: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -680,6 +691,18 @@ pub fn main(args: Vec<String>) -> i32 {
                 .map_err(|e| format!("{}: {e}", key_file.display()))
                 .and_then(|k| reader::score(&url, &k, &examples, &out))
             {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderReader { cmd: ReaderCmd::Certify { scores, probes, out } } => {
+            match reader::certify(&scores, probes.as_deref(), &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0
