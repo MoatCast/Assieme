@@ -356,8 +356,10 @@ def finished(counts, target=TARGET):
 # --- run ---------------------------------------------------------------------------------------------------------
 
 def environment(root=ROOT):
-    """The run's own core and brain: short socket paths (macOS allows 103 bytes), state under the staged folder."""
-    return {'XDG_STATE_HOME': os.path.join(root, 'st'), 'ASM_SESSION': 'assieme', 'ASM_SOCKET': os.path.join(root, 'c.sock')}
+    """The run's own core and brain, state under the staged folder. The core listens where the brain looks for it,
+    `<state>/assieme/asm.sock` (macOS allows socket paths of 103 bytes)."""
+    state = os.path.join(root, 'st')
+    return {'XDG_STATE_HOME': state, 'ASM_SESSION': 'assieme', 'ASM_SOCKET': os.path.join(state, 'assieme', 'asm.sock')}
 
 
 def asm(*args, check=True):

@@ -240,3 +240,10 @@ def test_a_nudge_run_labels_its_agents_as_an_assieme_team_so_the_ladder_may_nudg
     nudged = staged.labels('codex', 'stuck-test-2', 'arms')
     assert nudged == plain[:1] + ['assieme.kind=codex'] + plain[2:] + [
         '--label', 'assieme.team=staged', '--label', 'assieme.role=stuck-test-2']
+
+
+def test_the_staged_core_listens_where_the_staged_brain_looks_for_it(tmp_path):
+    env = staged.environment(str(tmp_path))
+    # the brain finds its core at <state>/assieme/asm.sock (`runtime::socket_path`); elsewhere it lists no terminal
+    assert env['ASM_SOCKET'] == os.path.join(env['XDG_STATE_HOME'], env['ASM_SESSION'], 'asm.sock')
+    assert len(staged.environment()['ASM_SOCKET']) <= 103
