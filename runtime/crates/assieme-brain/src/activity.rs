@@ -76,6 +76,7 @@ fn title(e: &Value) -> String {
             )
         }
         "practice" => format!("Turned {agent} {}", if is_set(&e["new"]) { "on" } else { "off" }),
+        "nudge" if e["route"] == "hook" => format!("Gave {agent} a hint before its next step"),
         "undo" => format!("Undid: {}", e["undid"].as_str().filter(|u| !u.is_empty()).unwrap_or("an action")),
         _ => TITLES.iter().find(|t| t.0 == action).map_or(format!("{action} {agent}"), |t| t.1.replace("{}", agent)),
     }

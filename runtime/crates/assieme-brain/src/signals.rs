@@ -14,6 +14,8 @@ pub const HOOK_MESSAGE_MAX: usize = 2 * 1024;
 pub const HOOK_DETAIL_MAX: usize = 1024;
 /// How long `asm hook` may spend handing a signal to the brain before it drops it.
 pub const HOOK_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5);
+/// The whole of `asm hook gate`, from start to exit: past it the tool call runs as if the brain had said nothing.
+pub const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 /// How many signals the brain keeps in memory.
 pub const SIGNALS_KEEP: usize = 1000;
 /// Past this size the brain's signal file starts again, the full one kept as `signals.1.jsonl`.

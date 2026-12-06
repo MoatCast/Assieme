@@ -210,3 +210,144 @@ fn garbage_stdin_exits_zero() {
         assert_eq!(next_line(&l, Duration::from_millis(200)), None);
     }
 }
+
+// --- the gate: `asm hook gate <kind>` before each tool call -----------------------------------------------------
+
+const PRE: &[u8] = br#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo test","description":"Run the tests"}}"#;
+
+/// Runs `asm hook gate claude` with `stdin`; returns its stdout and how long it took from spawn to exit; asserts exit 0.
+fn gate(env: &Env, stdin: &[u8]) -> (String, Duration) {
+    use std::io::Write;
+    let mut cmd = env.cmd();
+    cmd.args(["hook", "gate", "claude"]).env("ASM_TERMINAL_ID", "t3");
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let started = Instant::now();
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let took = started.elapsed();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    (String::from_utf8(out.stdout).unwrap(), took)
+}
+
+/// A stand-in brain that answers each `gate.ask` with `reply` (None: never replies, keeping the connection) and keeps
+/// every line it is sent.
+fn brain(env: &Env, reply: Option<String>) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    let l = listen(env);
+    l.set_nonblocking(false).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        let mut held = vec![];
+        for s in l.incoming().map_while(Result::ok) {
+            let mut r = BufReader::new(s);
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            kept.lock().unwrap().push(line.clone());
+            match &reply {
+                Some(reply) if line.contains("\"gate.ask\"") => {
+                    let _ = std::io::Write::write_all(r.get_mut(), format!("{reply}\n").as_bytes());
+                }
+                _ => held.push(r),
+            }
+        }
+    });
+    seen
+}
+
+fn result(output: serde_json::Value) -> String {
+    serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {"output": output, "event": "hint", "id": "h1"}})
+        .to_string()
+}
+
+#[test]
+fn a_silent_brain_allows_within_the_timeout() {
+    let _timed = TIMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = isolated();
+    let seen = brain(&env, None);
+    let (out, took) = gate(&env, PRE);
+    assert_eq!(out, "");
+    assert!(took < Duration::from_millis(400), "{took:?}");
+    let key = assieme_brain::ladder::nudge::command_key("cargo test");
+    assert!(seen.lock().unwrap()[0].contains(&format!("\"command\":\"{key}\"")), "{:?}", seen.lock().unwrap());
+}
+
+#[test]
+fn a_socket_that_never_accepts_allows_within_the_timeout() {
+    let _timed = TIMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = isolated();
+    let _l = listen(&env); // bound, never accepted
+    let (out, took) = gate(&env, PRE);
+    assert_eq!(out, "");
+    assert!(took < Duration::from_millis(400), "{took:?}");
+}
+
+#[test]
+fn no_socket_allows() {
+    let env = isolated();
+    let (out, took) = gate(&env, PRE);
+    assert_eq!(out, "");
+    assert!(took < Duration::from_millis(400), "{took:?}");
+}
+
+#[test]
+fn a_damaged_reply_allows() {
+    for reply in ["not json", r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"no method"}}"#, "{}"] {
+        let env = isolated();
+        let _seen = brain(&env, Some(reply.into()));
+        assert_eq!(gate(&env, PRE).0, "", "{reply}");
+    }
+}
+
+#[test]
+fn gate_output_is_one_of_three_shapes() {
+    let pre = |extra: serde_json::Value| {
+        let mut h = serde_json::json!({"hookEventName": "PreToolUse"});
+        h.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::json!({"hookSpecificOutput": h})
+    };
+    for refused in [
+        pre(serde_json::json!({"permissionDecision": "allow"})),
+        pre(serde_json::json!({"permissionDecision": "ask", "permissionDecisionReason": "why"})),
+        pre(serde_json::json!({"permissionDecision": "deny", "permissionDecisionReason": "  "})),
+        pre(serde_json::json!({"permissionDecision": "deny"})),
+        pre(serde_json::json!({"additionalContext": "x", "permissionDecision": "allow", "updatedInput": {}})),
+        serde_json::json!({"continue": false}),
+    ] {
+        let env = isolated();
+        let _seen = brain(&env, Some(result(refused.clone())));
+        assert_eq!(gate(&env, PRE).0, "", "{refused}");
+    }
+    for printed in [
+        pre(serde_json::json!({"permissionDecision": "deny", "permissionDecisionReason": "Assieme blocked it."})),
+        pre(serde_json::json!({"additionalContext": "Assieme: try another way."})),
+    ] {
+        let env = isolated();
+        let _seen = brain(&env, Some(result(printed.clone())));
+        // a machine too loaded to answer within GATE_TIMEOUT prints nothing by design: up to three tries
+        let out = (0..3).map(|_| gate(&env, PRE).0).find(|o| !o.is_empty()).unwrap_or_default();
+        let out: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(out, printed);
+    }
+}
+
+#[test]
+fn the_reply_is_read_from_result_output() {
+    let env = isolated();
+    let hint = serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "Assieme: hello."}});
+    let seen = brain(&env, Some(result(hint.clone())));
+    let out = (0..3).map(|_| gate(&env, PRE).0).find(|o| !o.is_empty()).unwrap_or_default(); // as above
+    let out: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(out, hint);
+    let at = Instant::now();
+    let delivered = || seen.lock().unwrap().iter().find(|l| l.contains("gate.delivered")).cloned();
+    while delivered().is_none() && at.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let delivered: serde_json::Value = serde_json::from_str(&delivered().expect("gate.delivered")).unwrap();
+    assert_eq!(
+        (&delivered["method"], &delivered["params"]["id"]),
+        (&serde_json::json!("gate.delivered"), &serde_json::json!("h1"))
+    );
+}

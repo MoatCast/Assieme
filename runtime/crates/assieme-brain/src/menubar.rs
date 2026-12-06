@@ -2,6 +2,7 @@
 //!
 //! Nothing is detected here. Teams and buttons come from `Brain` (the same cards as the Team tab), finished work
 //! from `Review::waiting`, stalls from `status`. The app only draws what this returns.
+use crate::attention::{self, Choice, Policy};
 use crate::prelude::*;
 use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
 use crate::{live, panes, quiet, review, settings, status};
@@ -39,6 +40,93 @@ fn says(state: &str) -> &'static str {
         "waiting" => "has work waiting",
         _ => "",
     }
+}
+
+/// The attention rule beside `events`: in shadow it logs what it would do and today's rule decides (`choose` gives
+/// None); live, and not switched back to today's rule, it decides.
+struct Ladder<'a> {
+    dir: PathBuf,
+    policy: Policy,
+    stage: crate::ladder::nudge::Stage,
+    live: bool,
+    teams: &'a Teams,
+    /// transcript -> the stuck model's last p, read once per poll when a stuck item needs it
+    stuck: Option<BTreeMap<String, f64>>,
+}
+
+impl<'a> Ladder<'a> {
+    fn new(dir: &Path, teams: &'a Teams, st: &Value) -> Ladder<'a> {
+        use crate::ladder::nudge::{Stage, load_stages, stage_of};
+        let stage = stage_of(&load_stages(dir), "attention", None);
+        let policy = Policy::load(&dir.join("attention.json"), &crate::ladder::repos::salt(dir));
+        let live = stage == Stage::Live && settings::ladder_on(st, "attention");
+        Ladder { dir: dir.to_path_buf(), policy, stage, live, teams, stuck: None }
+    }
+
+    fn pane(&self, team: &str, role: &str) -> Option<(&'a Value, Option<&'a Agent>)> {
+        let (_, built, matched) = self.teams.iter().find(|t| t.0 == team)?;
+        let p = panes_of(built).find(|p| p["role"] == role)?;
+        Some((p, matched.get(s(p, "address"))))
+    }
+
+    /// The stuck model's p for a transcript, from the newest 64 KiB of its log, decided in the last 30 minutes.
+    fn stuck_p(&mut self, agent: &Agent, now: Timestamp) -> Option<f64> {
+        let file = crate::ladder::stuck::log_beside(Some(&self.dir.join("shadow.jsonl")));
+        let ps = self.stuck.get_or_insert_with(|| {
+            let mut out = BTreeMap::new();
+            for line in tail(&file, 64 * 1024).lines() {
+                let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
+                let fresh = r["at"]
+                    .as_str()
+                    .and_then(|t| t.parse::<Timestamp>().ok())
+                    .is_some_and(|t| (now - t).as_secs() < 1800);
+                if let (true, Some(agent), Some(p)) = (fresh, r["agent"].as_str(), r["evidence"]["p"].as_f64()) {
+                    out.insert(agent.to_string(), p);
+                }
+            }
+            out
+        });
+        ps.get(agent.path.to_string_lossy().as_ref()).copied()
+    }
+
+    fn choose(&mut self, key: &str, e: &Value, now: Timestamp) -> Option<Choice> {
+        let kind = attention::kind_of(key);
+        let (team, role) = (s(e, "team"), s(e, "role"));
+        let found = self.pane(team, role);
+        let (pane, agent) = (found.map(|f| f.0), found.and_then(|f| f.1));
+        let never = attention::never_suppressed(kind, pane);
+        let p = match (kind, agent) {
+            ("stuck", Some(a)) => self.stuck_p(a, now),
+            _ => None,
+        };
+        let score = attention::score(kind, attention::sureness(kind, p));
+        let at_break = pane.is_none_or(|p| p["state"] == "idle" || p["pending_call"] != true);
+        let who = if role.is_empty() { key.to_string() } else { format!("{team}/{role}") };
+        let held = self.policy.held(key);
+        let choice = self.policy.decide(key, &who, score, never, at_break, now);
+        if !(held && choice == Choice::Hold) {
+            let row = attention::row(&self.policy, key, &who, kind, score, choice, true, self.stage, now);
+            crate::ladder::shadow::append(&attention::log_path(&self.dir), &row);
+        }
+        self.live.then_some(choice)
+    }
+
+    fn save(&self) {
+        self.policy.save();
+    }
+}
+
+/// The last `max` bytes of `file`, from a whole line; empty when it can't be read.
+fn tail(file: &Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(file) else { return String::new() };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let mut buf = vec![];
+    if f.seek(SeekFrom::Start(len.saturating_sub(max))).is_err() || f.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    if len > max { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text }
 }
 
 /// An event for the app to show. `view`: where Open goes.
@@ -162,6 +250,9 @@ impl Menubar {
 
     /// `waiting`: `Review::waiting`, the changes ready to review.
     fn panel(&self, teams: &Teams, st: &Value, waiting: &[Value]) -> Value {
+        let dir = self.store.parent().unwrap_or(Path::new("."));
+        let stage = crate::ladder::nudge::load_stages(dir)["attention"].clone();
+        let sorts_by_score = stage == "live" && settings::ladder_on(st, "attention");
         let mut shown: Vec<Value> = vec![];
         for (name, built, _) in teams {
             let mut items: Vec<Value> = panes_of(built)
@@ -177,6 +268,17 @@ impl Menubar {
                 json!({"role": a["role"], "state": "asking", "since_s": a["since_s"], "text": short(s(a, "title"), MAX_BODY), "says": "",
                        "fix": a["fix"], "buttons": plain(&a["buttons"])})
             }));
+            if sorts_by_score {
+                // what costs most to miss first; stable, so equal items keep the Team tab's order
+                items.sort_by_key(|i| {
+                    let kind = if i["fix"].as_str().is_some_and(|f| f.starts_with("fixpause:")) {
+                        "paused"
+                    } else {
+                        s(i, "state")
+                    };
+                    -((attention::cost(kind) * 1000.0) as i64)
+                });
+            }
             shown.push(json!({"name": name, "where": "This Mac", "need": items.len(), "items": items,
                               "review": to_review(name, waiting)}));
         }
@@ -454,6 +556,8 @@ impl Menubar {
         let mut seen = self.load();
         let before: BTreeSet<String> = seen.keys().cloned().collect();
         let (stamp, forget) = (iso(now), iso(now - jiff::SignedDuration::from_secs(FORGET_S)));
+        let mut ladder = Ladder::new(self.store.parent().unwrap_or(Path::new(".")), teams, st);
+        ladder.policy.forget_closed(&found.iter().map(|(k, _)| k.as_str()).collect());
         let mut out = vec![];
         for (key, mut e) in found {
             let on = e.is_object() && st["notify"][s(&e, "kind")] != false;
@@ -461,10 +565,18 @@ impl Menubar {
                 seen.insert(key, json!(stamp));
             } else if paused.is_none() && on {
                 e["key"] = json!(key);
-                seen.insert(key, json!(stamp));
-                out.push(e);
+                match ladder.choose(&key, &e, now) {
+                    // listed quietly, or part of a notification already shown
+                    Some(Choice::Quiet | Choice::Merged) => drop(seen.insert(key, json!(stamp))),
+                    Some(Choice::Hold) => {} // asked again next poll, until the agent's break or five minutes
+                    Some(Choice::Notify | Choice::Explore) | None => {
+                        seen.insert(key, json!(stamp));
+                        out.push(e);
+                    }
+                }
             }
         }
+        ladder.save();
         seen.retain(|_, v| v.as_str().is_some_and(|v| v >= forget.as_str()));
         if seen.keys().cloned().collect::<BTreeSet<_>>() != before {
             let _ = quiet::write_json(&self.store, &Value::Object(seen));
@@ -542,6 +654,48 @@ mod tests {
             ("t".to_string(), json!({"found": found, "spend": {"tokens": tokens}}), BTreeMap::new())
         };
         assert_eq!(spent(&vec![team(false, 401_651), team(true, 303_964_630), team(false, 1)]), 401_652);
+    }
+
+    fn ladder_dir(name: &str, stage: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("assieme-menubar-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ladder-stage.json"), json!({"attention": stage}).to_string()).unwrap();
+        dir
+    }
+
+    fn shop() -> Teams {
+        let built = json!({"panes": [{"role": "dev", "state": "waiting", "address": "w1", "pending_call": true}]});
+        vec![("shop".to_string(), built, BTreeMap::new())]
+    }
+
+    #[test]
+    fn shadow_stage_returns_todays_events_unchanged() {
+        let dir = ladder_dir("shadow", "shadow");
+        let teams = shop();
+        let mut ladder = Ladder::new(&dir, &teams, &settings::defaults());
+        let e = json!({"team": "shop", "role": "dev"});
+        let now = Timestamp::from_second(1_795_600_800).unwrap();
+        assert_eq!(ladder.choose("need|shop|dev|waiting|", &e, now), None, "today's rule decides");
+        let rows = crate::adapters::rows(&attention::log_path(&dir));
+        assert_eq!(rows.len(), 1, "the ladder's choice is logged beside it");
+        assert_eq!((&rows[0]["kind"], &rows[0]["today"]), (&json!("waiting"), &json!("notify")));
+    }
+
+    #[test]
+    fn the_live_stage_decides_unless_switched_back_to_todays_rule() {
+        let now = Timestamp::from_second(1_795_600_800).unwrap();
+        let e = json!({"team": "shop", "role": "dev"});
+        let teams = shop();
+        let dir = ladder_dir("live", "live");
+        let mut ladder = Ladder::new(&dir, &teams, &settings::defaults());
+        // a waiting agent scores 0.25, under the bar: quiet, or shown anyway
+        let choice = ladder.choose("need|shop|dev|waiting|", &e, now);
+        assert!(matches!(choice, Some(Choice::Quiet | Choice::Explore)), "{choice:?}");
+        assert_eq!(ladder.choose("need|shop|dev|asking|Which one?", &e, now), Some(Choice::Notify));
+        let today = json!({"ladder": {"attention": "today"}});
+        let mut ladder = Ladder::new(&ladder_dir("today", "live"), &teams, &today);
+        assert_eq!(ladder.choose("need|shop|dev|waiting|", &e, now), None);
     }
 
     #[test]

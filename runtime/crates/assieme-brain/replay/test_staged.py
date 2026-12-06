@@ -208,3 +208,42 @@ def test_only_stuck_scenarios_allow_their_own_commands_in_advance_outside_git(tm
             assert len(allow) == 1 and allow[0][len('Bash('):-len(':*)')] in task  # the test command or the tool
             tracked = subprocess.run(['git', 'ls-files'], cwd=folder, capture_output=True, text=True).stdout
             assert '.claude' not in tracked
+
+
+def test_nudges_flag_writes_the_staged_stage_file_only(tmp_path, monkeypatch):
+    owner = os.path.expanduser('~/.local/state/assieme/ladder-stage.json')
+    before = open(owner).read() if os.path.exists(owner) else None
+    monkeypatch.setattr(staged, 'asm', lambda *a: 'repeat_same (from an example):\n  text\n\nwording hash: 58254251f81cfc1a\n')
+    staged.stage_nudges(str(tmp_path), 'arms')
+    written = json.loads((tmp_path / 'st' / 'assieme' / 'ladder-stage.json').read_text())
+    assert written['nudges'] == {'claude': 'arms', 'codex': 'arms'} and written['wording'] == '58254251f81cfc1a'
+    staged.stage_nudges(str(tmp_path), 'arms')  # again: still one file, the same content
+    assert json.loads((tmp_path / 'st' / 'assieme' / 'ladder-stage.json').read_text()) == written
+    assert (open(owner).read() if os.path.exists(owner) else None) == before  # the owner's state is untouched
+    with pytest.raises(ValueError):
+        staged.stage_nudges(str(tmp_path), 'live')  # the pilot measures the arms only
+
+
+def test_every_stuck_task_starts_with_four_working_steps_so_its_alarms_come_after_the_fifth_call():
+    import random
+    for build in (staged.stuck_test, staged.stuck_tool):
+        for seed in range(6):
+            _, tasks, *_ = build(random.Random(seed), 'ledger')
+            for ask in tasks['claude'] + tasks['codex']:
+                assert ask.startswith('Before anything else, one step at a time:'), ask
+                assert sum(step in ask for step in ('`ls -la`', '`git log --oneline`', '`git status`', 'read ')) == 4
+
+
+def test_a_nudge_run_labels_its_agents_as_an_assieme_team_so_the_ladder_may_nudge_them():
+    plain = staged.labels('claude', 'stuck-tool-claude-3', None)
+    assert plain == ['--label', 'assieme.kind=claude', '--label', 'assieme.staged=1']
+    nudged = staged.labels('codex', 'stuck-test-2', 'arms')
+    assert nudged == plain[:1] + ['assieme.kind=codex'] + plain[2:] + [
+        '--label', 'assieme.team=staged', '--label', 'assieme.role=stuck-test-2']
+
+
+def test_the_staged_core_listens_where_the_staged_brain_looks_for_it(tmp_path):
+    env = staged.environment(str(tmp_path))
+    # the brain finds its core at <state>/assieme/asm.sock (`runtime::socket_path`); elsewhere it lists no terminal
+    assert env['ASM_SOCKET'] == os.path.join(env['XDG_STATE_HOME'], env['ASM_SESSION'], 'asm.sock')
+    assert len(staged.environment()['ASM_SOCKET']) <= 103

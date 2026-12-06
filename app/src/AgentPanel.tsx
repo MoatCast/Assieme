@@ -18,6 +18,14 @@ const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
+/** The pause card's label: Assieme's own pause after a suggestion, or the rule that paused it (Paper "pause card"). */
+const pausedBy = (p: { at: string; reason?: string }) => {
+  const rule = RULE_NAMES[p.reason as keyof typeof RULE_NAMES];
+  return rule ? `Paused by the ${rule} rule at ${p.at}` : `Paused by Assieme at ${p.at}: no progress after a suggestion`;
+};
+/** A sentence whose `quoted` parts are commands, set in code. */
+const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 
 /** "HH:MM" minus some minutes. */
 function before(at: string, minutes: number) {
@@ -294,8 +302,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     if (pane.fix?.pause)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><AssiemeBadge /><span>Paused by Assieme at {pane.fix.pause.at}, still stuck</span></div>
-          <div className="card-big">{pane.fix.text}</div>
+          <div className="card-who needs"><i className="card-dot" /><AssiemeBadge /><span>{pausedBy(pane.fix.pause)}</span></div>
+          <div className="card-big">{withCode(pane.fix.text)}</div>
           {pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} onHinted={setHinted} />
         </div>

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import {
-  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, isNotAvailableYet, keepAwake, listTeams, quietPairs, quietSet, readyCheck,
+  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, isNotAvailableYet, keepAwake, ladderStatus, listTeams, quietPairs, quietSet, readyCheck,
   serviceInstall, serviceRunning, setSetting, setTeamDefaults, stopTeam, teamPresets,
-  type AgentKind, type AssistantApp, type Assistants, type CliStatus, type FixMode, type Level, type Practices, type QuietPair, type ReadyRow, type Settings as Values,
+  type AgentKind, type AssistantApp, type Assistants, type CliStatus, type FixMode, type LadderStatus, type Level, type Practices, type QuietPair, type ReadyRow, type Settings as Values,
   type TeamDefaults, type TeamDraft, type TeamListing,
 } from "./bridge";
 import { guessSeat } from "./band";
@@ -271,6 +271,47 @@ function withField(sub: string, values: Values, set: (k: string, v: unknown) => 
   );
 }
 
+/** Settings › Fixes, "Pause an agent": the two pause rules, then the switches back to the earlier rules (Paper). */
+function PauseRules({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
+  const [status, setStatus] = useState<LadderStatus | null>(null);
+  useEffect(() => { void ladderStatus().then(setStatus).catch(() => {}); }, []);
+  const bound = status?.bound ?? 3;
+  const rules = [
+    ["high_tokens", "High token use", `Pause an agent whose last 20 steps used ${bound} times this repository’s usual tokens.`],
+    ["keeps_acting", "Keeps acting when blocked", `Pause an agent that runs ${status?.after_blocked ?? 5} more commands after a command failed in a way it cannot fix.`],
+  ] as const;
+  const earlier = [["nudges", "Suggestions"], ["attention", "Notifications"]] as const;
+  return (
+    <div className="set-block">
+      <div className="set-sub">
+        <h2>Pause an agent</h2>
+        <p>Assieme pauses the agent and asks you, at most 3 times a day for each rule and team. Each rule stays off until you turn it on.</p>
+      </div>
+      <div className="set-list">
+        {rules.map(([id, title, sub]) => {
+          const r = status?.rules[id];
+          const state = r && (r.ready ? `Ready: ${status.target} checks, at most 1 in 10 wrong` : `Collecting evidence: ${r.scored} of ${status.target} checks`);
+          return (
+            <Row key={id} title={title} sub={<>{sub}{state && <small className={r.ready ? "rule-state ready" : "rule-state"}>{state}</small>}</>}>
+              <Toggle label={title} checked={values.pause_rules?.[id] ?? false} onChange={(on) => set(`pause_rules.${id}`, on)} />
+            </Row>
+          );
+        })}
+        <Row title="Earlier rules" sub="Assieme now picks when to suggest a change to an agent and which notifications to send. Switch either back to the rule it used before.">
+          <div className="earlier-rules">
+            {earlier.map(([id, label]) => (
+              <span key={id}>{label}
+                <Segmented label={label} value={values.ladder?.[id] ?? "ladder"} onChange={(v) => set(`ladder.${id}`, v)}
+                  options={[{ value: "ladder", label: "Current" }, { value: "today", label: "Earlier" }]} />
+              </span>
+            ))}
+          </div>
+        </Row>
+      </div>
+    </div>
+  );
+}
+
 function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unknown) => void; team: string | null }) {
   const [pairs, setPairs] = useState<QuietPair[]>([]);
   const [choices, setChoices] = useState<{ role: string; cwd: string }[]>([]);
@@ -323,6 +364,7 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
           );
         })}
       </div>
+      <PauseRules values={values} set={set} />
       <div className="set-block">
         <div className="set-sub">
           <h2>Messages that can wait</h2>

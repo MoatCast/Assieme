@@ -534,6 +534,8 @@ fn build(
         "title": title, "subtitle": sub, "budget": bud, "panes": panes_, "strip": strip, "nodes": nodes, "edges": edges,
         "waits": waits, "groups": gs, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
         "spend_ready": today.ready(),
+        // brain-only (Brain::map strips it): the sessions with a tool call still open, for a pause's tool boundary
+        "open_calls": agents.iter().filter(|a| !a.pending.is_empty()).map(status::session_id).collect::<Vec<_>>(),
     });
     if found {
         out["run_by_assieme"] = json!(st["run_found"][team_name] == true);
@@ -656,6 +658,16 @@ fn detail_of(
            "wakers": a.map_or(vec![], |a| wakers(a, &alias, now)), "empty_wakes": empty_wakes})
 }
 
+/// Whether the ladder's nudges take over today's fix: while they reach an agent kind (stage arms or live, and not
+/// switched back to today's rule), today's same-command nudge is the ladder's `repeat_same`. Its other nudges stay.
+fn ladder_takes(action: &str, sent: &str, kind: &str, st: &Value, stages: &Value) -> bool {
+    use crate::ladder::nudge::{Stage, kind_of, stage_of};
+    action == "nudge"
+        && sent == live::SAME_COMMAND_NUDGE
+        && settings::ladder_on(st, "nudges")
+        && matches!(stage_of(stages, "nudges", Some(kind_of(kind))), Stage::Arms | Stage::Live)
+}
+
 /// Carry out the fixes switched to automatic on teams started in Assieme. Only buttons that are fixes: a question is
 /// the person's to answer. One attempt per problem (`fixes::problem_key`), measured as it starts. `tokens` is
 /// (team, role) -> (tokens now, tokens when the problem began).
@@ -669,6 +681,7 @@ fn run_automatic(
     let mut out = vec![];
     let _one = fixes::LOCK.lock().unwrap_or_else(|e| e.into_inner()); // a failed try counts as the attempt too
     let mut entries = live::recent_actions(None, 500);
+    let stages = crate::ladder::nudge::load_stages(&quiet::state_dir());
     for (name, built) in views {
         for p in objects(built, "panes") {
             for b in p["fix"]["buttons"].as_array().into_iter().flatten() {
@@ -678,6 +691,9 @@ fn run_automatic(
                     || (action == "compact" && p["memory_full"] != true)
                 {
                     continue; // asking can come sooner; doing it without asking waits until memory really is full
+                }
+                if ladder_takes(action, s(b, "send"), s(&p, "agent"), st, &stages) {
+                    continue;
                 }
                 let role = s(&p, "role");
                 let started = now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0));
@@ -879,6 +895,10 @@ pub struct Brain {
     starter: Arc<Starter>,
     answers: Arc<Answers>,
     pub today: Today,
+    /// Ladder nudges: the gate the hook asks, and what the ladder's Runner decided.
+    nudges: Option<(crate::gate::Gate, Arc<crate::ladder::nudge::Outbox>)>,
+    /// hint id -> (team, role, address, arm, detector, text): what its Activity row says once delivered
+    hinted: Mutex<BTreeMap<String, [String; 6]>>,
 }
 
 impl Brain {
@@ -890,7 +910,119 @@ impl Brain {
         answers: Arc<Answers>,
     ) -> Brain {
         let today = Today::new(&claude_dir, &codex_dir);
-        Brain { claude_dir, codex_dir, rt, starter, answers, today }
+        Brain { claude_dir, codex_dir, rt, starter, answers, today, nudges: None, hinted: Mutex::default() }
+    }
+
+    /// The brain also acts on the ladder's nudges, through `gate`.
+    pub fn with_nudges(self, gate: crate::gate::Gate, outbox: Arc<crate::ladder::nudge::Outbox>) -> Brain {
+        Brain { nudges: Some((gate, outbox)), ..self }
+    }
+
+    /// Each tick: tells the ladder which terminals are Assieme agents, then acts on what it decided. Every act names
+    /// a session; it is resolved to the terminal whose gate hook ran with that session, never to a folder's guess. An
+    /// act with no Assieme terminal is refused back to the ladder, which logs why.
+    fn act_on_nudges(&self, st: &Value, now: Timestamp) {
+        use crate::gate::Pending;
+        use crate::ladder::nudge::Act;
+        let Some((gate, outbox)) = &self.nudges else { return };
+        let terminals: BTreeMap<String, (String, String)> = self
+            .assieme_rows(None)
+            .iter()
+            .filter(|r| r["state"] == "live")
+            .map(|r| {
+                (s(r, "address").to_string(), (s(&r["labels"], team::TEAM).into(), s(&r["labels"], team::ROLE).into()))
+            })
+            .collect();
+        outbox.set_terminals(terminals.clone());
+        let on = settings::ladder_on(st, "nudges");
+        gate.set_off(!on);
+        let mut hinted = self.hinted.lock().unwrap_or_else(|e| e.into_inner());
+        for act in outbox.take() {
+            let (session, id) = match &act {
+                Act::Hint { session, id, .. }
+                | Act::Hold { session, id, .. }
+                | Act::Deny { session, id, .. }
+                | Act::Lift { session, id }
+                | Act::Failed { session, id, .. } => (session.clone(), id.clone()),
+                Act::Pause { session, .. } => (session.clone(), String::new()),
+            };
+            // a lift only clears the gate: applied with the switch off too, or an old deny answers once it is back on
+            if let Act::Lift { .. } = act {
+                gate.remove(&session, &id);
+                continue;
+            }
+            if !on {
+                outbox.refuse(&id, "today");
+                continue;
+            }
+            let found = gate.terminal_of(&session).and_then(|t| Some((terminals.get(&t)?.clone(), t)));
+            let Some(((team_name, role), terminal)) = found else {
+                outbox.refuse(&id, "not ours");
+                continue;
+            };
+            match act {
+                Act::Hint { text, detector, arm, .. } => {
+                    if fixes::nudged(&team_name, &role, &detector) {
+                        outbox.refuse(&id, "nudged_before");
+                        continue;
+                    }
+                    let arm =
+                        serde_json::to_value(arm).ok().and_then(|a| a.as_str().map(String::from)).unwrap_or_default();
+                    hinted.insert(id.clone(), [team_name, role, terminal.clone(), arm, detector, text.clone()]);
+                    gate.put(&session, Pending::Hint { text, id, terminal });
+                }
+                Act::Hold { detector, .. } if fixes::nudged(&team_name, &role, &detector) => {
+                    outbox.refuse(&id, "nudged_before");
+                }
+                Act::Deny { commands, reason, shadow, .. } => {
+                    gate.put(&session, Pending::Deny { commands, reason, id, terminal, shadow });
+                }
+                Act::Failed { detector, .. } => {
+                    if fixes::keep_failed_nudge(&team_name, &role, &detector, &id, now) {
+                        let measured = json!({"pattern": detector});
+                        fixes::request_pause(
+                            &team_name,
+                            &role,
+                            &terminal,
+                            Some(&session),
+                            fixes::Reason::Nudge,
+                            &id,
+                            &measured,
+                            now,
+                            None,
+                        );
+                    }
+                }
+                Act::Pause { rule, measured, .. } => {
+                    fixes::request_pause(&team_name, &role, &terminal, Some(&session), rule, "", &measured, now, None);
+                }
+                Act::Hold { .. } | Act::Lift { .. } => {}
+            }
+        }
+        for (id, at) in gate.to_record() {
+            let Some([team_name, role, address, arm, detector, text]) = hinted.remove(&id) else { continue };
+            let extra = Map::from_iter([
+                ("route".into(), json!("hook")),
+                ("arm".into(), json!(arm)),
+                ("pattern".into(), json!(detector)),
+                ("sent".into(), json!(text)),
+                ("nudge_id".into(), json!(id)),
+            ]);
+            // no `problem` or `check_until`: `fixes::check_outcomes` never judges a ladder nudge, the ladder does
+            live::record(live::Record {
+                action: "nudge",
+                agent: &role,
+                reason: crate::ladder::nudge::reason(&detector),
+                team: Some(&team_name),
+                by: "auto",
+                address: Some(&address),
+                now: Some(at),
+                extra,
+                ..Default::default()
+            });
+        }
+        // a hint no longer waiting at the gate was dropped undelivered: its row is never written
+        hinted.retain(|id, _| gate.waiting(id));
     }
 
     /// Within this, on this thread, logs and terminals are read once: a poll asks about every team, and each would read
@@ -980,6 +1112,12 @@ impl Brain {
         for p in built["panes"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             p.remove("refused");
             p.remove("turn_at");
+            p.remove("turn_from_agent");
+            p.remove("session_id");
+            p.remove("pending_call");
+        }
+        if let Some(b) = built.as_object_mut() {
+            b.remove("open_calls");
         }
         Ok(built)
     }
@@ -1498,6 +1636,7 @@ impl Brain {
         let now = now.unwrap_or_else(status::now_utc);
         self.today.refresh(now);
         let st = settings::load(None);
+        self.act_on_nudges(&st, now);
         let (limited, paused) = (budget::teams(), fixes::paused_teams()); // a pause ends by itself even once every fix asks first
         let auto = st["fixes"].as_object().is_some_and(|f| f.values().any(|v| v == "auto"));
         if limited.is_empty() && !auto && paused.is_empty() {
@@ -1527,6 +1666,7 @@ impl Brain {
         }
         let all: Vec<Value> = views.into_values().collect();
         done.extend(fixes::check_outcomes(&all, &self.rt, None, Some(now)));
+        fixes::press_pending(&all, &self.rt, now, None);
         done
     }
 
@@ -1664,6 +1804,7 @@ impl Brain {
         add("settings.get", Box::new(|_, _| Ok(settings::load(None))));
         add("settings.set", Box::new(|b, p| b.change_setting(arg(p, "key")?, &p["value"])));
         add("quiet.pairs", Box::new(|b, p| Ok(b.pairs(p["team"].as_str()))));
+        add("ladder.status", Box::new(|_, _| Ok(crate::ladder::pauserules::status(&crate::quiet::state_dir()))));
         add(
             "quiet.set",
             Box::new(|b, p| {
@@ -1732,6 +1873,21 @@ mod found_tests {
     use super::*;
 
     /// Recent teams: a team with no terminal rows left still says when it stopped, with the day when not today.
+
+    #[test]
+    fn todays_same_command_nudge_is_skipped_while_the_ladder_nudges() {
+        let stages = |claude: &str| json!({"nudges": {"claude": claude, "codex": "shadow"}});
+        let (on, today) = (settings::defaults(), json!({"ladder": {"nudges": "today"}}));
+        let same = live::SAME_COMMAND_NUDGE;
+        assert!(ladder_takes("nudge", same, "claude", &on, &stages("arms")));
+        assert!(ladder_takes("nudge", same, "claude", &on, &stages("live")));
+        assert!(!ladder_takes("nudge", same, "claude", &on, &stages("shadow")), "shadow sends nothing");
+        assert!(!ladder_takes("nudge", same, "codex", &on, &stages("live")), "per agent kind");
+        assert!(!ladder_takes("nudge", same, "claude", &today, &stages("live")), "today's rule");
+        assert!(!ladder_takes("nudge", "assieme: no progress for a while.", "claude", &on, &stages("live")));
+        assert!(!ladder_takes("compact", same, "claude", &on, &stages("live")));
+    }
+
     #[test]
     fn stopped_at_names_the_day_unless_it_is_today() {
         let now = Timestamp::from_second(1_800_000_000).unwrap();

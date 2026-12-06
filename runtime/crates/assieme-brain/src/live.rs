@@ -207,10 +207,13 @@ fn find<'a>(agents: &'a [Agent], name: &str) -> Option<&'a Agent> {
     if near.len() == 1 { Some(near[0]) } else { None }
 }
 
+/// Today's nudge for an agent that runs the same command again and again: the ladder's `repeat_same` covers it.
+pub const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command several times in a row. Stop retrying \
+                                      it. Say what you are trying to do, then try a different approach.";
+
 fn nudge_text(a: &Agent) -> &'static str {
     if a.detail.starts_with("same command") {
-        "assieme: you have run the same command several times in a row. Stop retrying it. Say what you are trying \
-         to do, then try a different approach."
+        SAME_COMMAND_NUDGE
     } else if a.detail.starts_with("subagent") {
         "assieme: one of your subagents has gone silent. Check it or stop it, then carry on."
     } else if a.detail.starts_with("no reply") {

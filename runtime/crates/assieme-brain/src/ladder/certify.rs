@@ -90,17 +90,66 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
     std::io::Write::write_all(&mut f, text.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// P(X <= k) for X ~ Binomial(n, p), summed in log space.
-fn binom_cdf(k: usize, n: usize, p: f64) -> f64 {
-    let ln_fact: Vec<f64> = std::iter::once(0.0)
+/// ln(i!) for i in 0..=n.
+fn ln_fact(n: usize) -> Vec<f64> {
+    std::iter::once(0.0)
         .chain((1..=n).scan(0.0, |s, i| {
             *s += (i as f64).ln();
             Some(*s)
         }))
-        .collect();
+        .collect()
+}
+
+/// P(X <= k) for X ~ Binomial(n, p), summed in log space.
+fn binom_cdf(k: usize, n: usize, p: f64) -> f64 {
+    let ln_fact = ln_fact(n);
     (0..=k.min(n))
         .map(|i| (ln_fact[n] - ln_fact[i] - ln_fact[n - i] + i as f64 * p.ln() + (n - i) as f64 * (1.0 - p).ln()).exp())
         .sum()
+}
+
+/// The one-sided Clopper-Pearson lower bound for a rate with `errors` in `n` at confidence 1 - `delta`: the p at which
+/// seeing this many errors or more has probability `delta`.
+pub fn lower_bound(errors: usize, n: usize, delta: f64) -> f64 {
+    if n == 0 || errors == 0 {
+        return 0.0;
+    }
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for _ in 0..100 {
+        let mid = (lo + hi) / 2.0;
+        // P(X >= errors) = 1 - P(X <= errors - 1), rising in p
+        if 1.0 - binom_cdf(errors - 1, n, mid) < delta { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// One-sided exact (Fisher) p that arm 1's rate (`a` of `n1`) is below arm 2's (`b` of `n2`): the hypergeometric lower
+/// tail P(X <= a) with the margins fixed.
+pub fn fisher_less(a: usize, n1: usize, b: usize, n2: usize) -> f64 {
+    let (n, k) = (n1 + n2, a + b);
+    let ln_fact = ln_fact(n);
+    let ln_choose = |n: usize, r: usize| ln_fact[n] - ln_fact[r] - ln_fact[n - r];
+    let lo = k.saturating_sub(n2);
+    (lo..=a.min(k)).map(|x| (ln_choose(n1, x) + ln_choose(n2, k - x) - ln_choose(n, k)).exp()).sum::<f64>().min(1.0)
+}
+
+/// The Wilson score interval of `k` in `n` at normal quantile `z`; (0, 1) when n is 0.
+pub fn wilson(k: f64, n: f64, z: f64) -> (f64, f64) {
+    if n <= 0.0 {
+        return (0.0, 1.0);
+    }
+    let p = k / n;
+    let d = 1.0 + z * z / n;
+    let mid = (p + z * z / (2.0 * n)) / d;
+    let half = z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt() / d;
+    ((mid - half).max(0.0), (mid + half).min(1.0))
+}
+
+/// Newcombe's (hybrid Wilson score) lower bound for p1 - p2 at normal quantile `z`.
+pub fn newcombe_lower(k1: f64, n1: f64, k2: f64, n2: f64, z: f64) -> f64 {
+    let (p1, p2) = (k1 / n1.max(1.0), k2 / n2.max(1.0));
+    let ((l1, _), (_, u2)) = (wilson(k1, n1, z), wilson(k2, n2, z));
+    p1 - p2 - ((p1 - l1).powi(2) + (u2 - p2).powi(2)).sqrt()
 }
 
 /// The one-sided Clopper-Pearson upper bound for a rate with `errors` in `n` at confidence 1 - `delta`: the p at which
@@ -355,6 +404,20 @@ mod tests {
         assert!(upper_bound(0, 21, 0.1) > 0.1);
         assert!((upper_bound(0, 22, 0.1) - (1.0 - 0.1_f64.powf(1.0 / 22.0))).abs() < 1e-9);
         assert_eq!(upper_bound(5, 5, 0.1), 1.0);
+    }
+
+    #[test]
+    fn lower_bound_matches_known_values() {
+        // one-sided Clopper-Pearson at delta 0.1: 3 of 22 stays below 0.1, 8 of 22 clears it
+        assert!((lower_bound(3, 22, 0.1) - 0.051).abs() < 0.001, "{}", lower_bound(3, 22, 0.1));
+        assert!((lower_bound(8, 22, 0.1) - 0.225).abs() < 0.001, "{}", lower_bound(8, 22, 0.1));
+        assert_eq!(lower_bound(0, 22, 0.1), 0.0);
+    }
+
+    #[test]
+    fn fisher_less_matches_a_known_value() {
+        assert!((fisher_less(1, 10, 8, 10) - 0.0027).abs() < 0.0001, "{}", fisher_less(1, 10, 8, 10));
+        assert!(fisher_less(8, 10, 1, 10) > 0.99);
     }
 
     #[test]

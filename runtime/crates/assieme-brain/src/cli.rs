@@ -136,6 +136,46 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
+    /// Ladder nudges: move a stage, approve the template wording, preview it, or report. Prints counts, rates and
+    /// intervals only.
+    #[command(hide = true)]
+    LadderNudge {
+        #[command(subcommand)]
+        cmd: NudgeCmd,
+        /// The state folder of `shadow-nudge.jsonl` and `ladder-stage.json` (default: the brain's; the staged pilot's
+        /// to read its run).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
+    /// Ladder notifications: report what the attention rule would do and did, or move its stage. Prints counts only.
+    #[command(hide = true)]
+    LadderAttention {
+        #[command(subcommand)]
+        cmd: AttentionCmd,
+        /// The state folder of `shadow-attention.jsonl` and `ladder-stage.json` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
+    /// Each acting rule's realised wrong-action rate and moves back to shadow, escalations per agent-hour, and the
+    /// unsure rate. Prints counts and rates only.
+    #[command(hide = true)]
+    LadderDrift {
+        #[command(subcommand)]
+        cmd: DriftCmd,
+        /// The state folder of the shadow logs and `ladder-drift.jsonl` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
+    /// The pause rules: replay recordings for B and K, report the shadow log, or move a rule's stage. Prints counts
+    /// and rates only.
+    #[command(hide = true)]
+    LadderPause {
+        #[command(subcommand)]
+        cmd: PauseCmd,
+        /// The state folder of `shadow-pause.jsonl` and `ladder-stage.json` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -227,6 +267,63 @@ enum TrainlogCmd {
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum PauseCmd {
+    /// For B in 2 to 10 and K in 3 to 11: would-pause counts per agent-hour and the wrong share. Writes nothing.
+    Measure {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// Folders of public sessions, each holding `claude` and `codex`.
+        #[arg(long)]
+        public_dir: Vec<PathBuf>,
+    },
+    /// Per rule: shadow pauses, scored outcomes, wrong ones and whether the shadow target is met.
+    Report,
+    /// Move a rule to live (once its shadow target is met) or back to shadow.
+    Stage {
+        #[arg(value_parser = ["high_tokens", "keeps_acting"])]
+        rule: String,
+        #[arg(value_parser = ["shadow", "live"])]
+        to: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum DriftCmd {
+    /// Per acting rule: settled outcomes, the newest block of 22 and moves back to shadow; escalations; unsure rate.
+    Report,
+}
+
+#[derive(Subcommand)]
+enum AttentionCmd {
+    /// Move notifications to live (once the pass target is met) or back to shadow.
+    Stage {
+        #[arg(value_parser = ["shadow", "live"])]
+        to: String,
+    },
+    /// Per kind: today's and the ladder's notifications per agent-hour, held, quiet, shown anyway, the harm share.
+    Report,
+}
+
+#[derive(Subcommand)]
+enum NudgeCmd {
+    /// Move the nudges of one agent kind, or both, to a stage; refused while its target is not met.
+    Stage {
+        #[arg(value_parser = ["shadow", "arms", "live", "off"])]
+        to: String,
+        #[arg(long, value_parser = ["claude", "codex"])]
+        kind: Option<String>,
+    },
+    /// Record the templates' wording, as `preview` shows it, as approved.
+    ApproveWording,
+    /// Every template filled from a recorded alarm, or an example where none is recorded.
+    Preview,
+    /// Per agent kind and arm: decisions, outcomes, intervals, the pass target and the harm stop.
+    Report,
 }
 
 #[derive(Subcommand)]
@@ -358,6 +455,111 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         },
         Cmd::LadderTrainlog { cmd } => trainlog_command(cmd, &home),
+        Cmd::LadderPause { cmd, state } => {
+            use crate::ladder::pauserules;
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let result = match cmd {
+                PauseCmd::Measure { claude_dir, codex_dir, public_dir } => {
+                    let codex = codex_dir
+                        .map(|d| vec![d])
+                        .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+                    let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+                    logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+                    for d in public_dir {
+                        logs.push((d.join("claude"), "claude-code", true));
+                        logs.push((d.join("codex"), "codex", true));
+                    }
+                    Ok(serde_json::to_string_pretty(&pauserules::measure(&logs)).unwrap_or_default())
+                }
+                PauseCmd::Report => {
+                    Ok(serde_json::to_string_pretty(&pauserules::report(&dir, &crate::settings::load(None)))
+                        .unwrap_or_default())
+                }
+                PauseCmd::Stage { rule, to } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| pauserules::set_stage(&dir, &rule, to)),
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderDrift { cmd: DriftCmd::Report, state } => {
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            // the hours since the first escalation the logs hold
+            let first = [crate::attention::log_path(&dir), dir.join("shadow-pause.jsonl")]
+                .iter()
+                .filter_map(|f| crate::adapters::rows(f).first()?.get("at")?.as_str()?.parse::<Timestamp>().ok())
+                .min();
+            let dirs = [(home.join(".claude/projects"), "claude-code"), (home.join(".codex/sessions"), "codex")];
+            let hours = first.map(|t| crate::attention::agent_hours_since(&dirs, t));
+            let pauses = crate::ladder::drift::pause_outcomes(&dir);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&crate::ladder::drift::report(&dir, &pauses, hours)).unwrap_or_default()
+            );
+            0
+        }
+        Cmd::LadderAttention { cmd, state } => {
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let actions: Vec<Value> =
+                crate::adapters::rows(&crate::live::log_path()).into_iter().map(Value::Object).collect();
+            let result = match cmd {
+                AttentionCmd::Stage { to } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| crate::attention::set_stage(&dir, to, &actions)),
+                AttentionCmd::Report => {
+                    let first = crate::adapters::rows(&crate::attention::log_path(&dir))
+                        .first()
+                        .and_then(|r| r.get("at")?.as_str()?.parse::<Timestamp>().ok());
+                    let dirs =
+                        [(home.join(".claude/projects"), "claude-code"), (home.join(".codex/sessions"), "codex")];
+                    let hours = first.map(|t| crate::attention::agent_hours_since(&dirs, t));
+                    Ok(serde_json::to_string_pretty(&crate::attention::report(&dir, &actions, hours))
+                        .unwrap_or_default())
+                }
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderNudge { cmd, state } => {
+            use crate::ladder::nudge;
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            let result = match cmd {
+                NudgeCmd::Stage { to, kind } => serde_json::from_value(Value::from(to))
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| nudge::set_stage(&dir, to, kind.as_deref())),
+                NudgeCmd::ApproveWording => nudge::approve_wording(&dir),
+                NudgeCmd::Preview => Ok(nudge::preview(&dir)),
+                NudgeCmd::Report => {
+                    Ok(serde_json::to_string_pretty(&nudge::report(&dir, jiff::Timestamp::now())).unwrap_or_default())
+                }
+            };
+            match result {
+                Ok(text) => {
+                    println!("{text}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderStuck { cmd, state } => {
             let dir = state.unwrap_or_else(certify::default_dir);
             let result = match cmd {
@@ -660,8 +862,12 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let (rt, teams) = (Runtime::new("assieme", None), newteam::teams_dir());
     let scheduled = || schedule::load().iter().filter_map(|x| x["team"].as_str().map(String::from)).collect();
     let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(scheduled)));
-    let brain =
-        Arc::new(Brain::new(claude.clone(), codex.clone(), rt.clone(), starter.clone(), Arc::new(Answers::new())));
+    // the gate hook and the ladder's nudges: the Runner decides, the brain acts, the gate answers the hook
+    let (gate, outbox) = (crate::gate::Gate::default(), Arc::new(crate::ladder::nudge::Outbox::default()));
+    let brain = Arc::new(
+        Brain::new(claude.clone(), codex.clone(), rt.clone(), starter.clone(), Arc::new(Answers::new()))
+            .with_nudges(gate.clone(), outbox.clone()),
+    );
     let reviews = Arc::new(review::Review::new(rt.clone(), teams));
     activity::register_merge(reviews.clone());
     let previews = Arc::new(preview::Previews::new(reviews.clone()));
@@ -828,6 +1034,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let signals =
         Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
     table.extend(crate::signals::Signals::handlers(signals));
+    // the gate hook, before each tool call: in memory only, and never routed either
+    table.extend(crate::gate::Gate::handlers(gate.clone()));
     table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer)));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
@@ -860,7 +1068,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     );
     // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
     // notifications or the steps below.
-    let shadow = shadow::Runner::new(Thresholds::default());
+    let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
     let mut ladder = Loop::default();
     ladder.step(
         "shadow",

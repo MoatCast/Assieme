@@ -9,6 +9,7 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | Record hook labels and screens (leave it running while agents work) | `uv run record.py watch 7200 ~/.local/share/assieme-dev/replay/watch.jsonl` |
 | Add the moments of past Claude Code and Codex logs (Rust; prints counts only) | `asm cli ladder-export [--signals …/watch.jsonl]` (writes `~/.local/share/assieme-dev/ladder/moments.jsonl`; a watch file's hook signals label the windows of their sessions) |
 | The staged run: varied throwaway Codex repositories and five reused Claude Code folders the owner trusts once (setup prints how), then agents driven in a core and brain of their own | `uv run staged.py setup 20`, then `ASM=<an asm build with hook signals> uv run staged.py run 240` |
+| The staged nudge pilot: the same run with the ladder's nudge arms in the staged brain only (run only after the owner's yes to its cost) | `ASM=… uv run staged.py run MINUTES --nudges arms --scenarios stuck-test,stuck-tool`, then `asm cli ladder-nudge report --state ~/.local/share/assieme-dev/staged/st/assieme` |
 | Hook coverage, per agent | `uv run ladder.py coverage …/watch.jsonl` |
 | Claude labels the screens hooks cannot label, and the moments no logged fact labels | `uv run ladder.py claude-label …/watch.jsonl …/claude-labels.jsonl [300] --moments …/moments.jsonl` |
 | Check Claude against facts: Haiku labels a sample of the frozen set's fact-labelled moments, blind | `uv run ladder.py check …/fact-check.jsonl [~/.local/state/assieme/ladder/testset]` |
@@ -84,3 +85,22 @@ Caps: 40 rows per session and 40 rows per fetched site (Malice in Agentland, arX
 The frozen check: the log is never built from the frozen test set. A session in `pools.json`'s `test`, an owner session in `calibrate`, a session in `test-public.jsonl`, and every session linked to one of those as subagent or parent are left out; so is a row whose id is in `calibrate.jsonl`, `test.jsonl`, `test-public.jsonl` or `unsure.jsonl`, and a session holding 3 or more such ids (a resumed or forked copy). Before this, 200 `source: "log"` rows of `test.jsonl` must give their ids again from today's windows (95%); otherwise `window.rs` changed since the freeze and the build stops. A probe id in the log also stops it.
 
 Claude's labels apply only to a moment with no label and no candidates, and only where every state is in a (state, kind) cell the frozen manifest's `fact_check` marks `passes`.
+
+## Nudges, notifications and pauses (6 December 2026)
+
+Each of the three moves through stages and acts only after it meets a written target. Every command below prints counts, rates and bounds only, and takes `--state DIR` (default: the brain's state folder).
+
+| Step | Command |
+|---|---|
+| Show the hint text for each pattern, then approve it (the arms stay closed until the wording is approved, and again after it changes) | `asm cli ladder-nudge preview`, then `asm cli ladder-nudge approve-wording` |
+| Move a kind's nudges to a stage | `asm cli ladder-nudge stage shadow\|arms\|live\|off [--kind claude\|codex]` |
+| The arms, outcomes and pass target per kind, with the eligible alarms per week and the weeks until each arm holds 30 scored | `asm cli ladder-nudge report` |
+| Move the notification rule to a stage | `asm cli ladder-attention stage shadow\|live`, report with `asm cli ladder-attention report` |
+| Measure the two pause rules' settings on past logs, report them and move a rule | `asm cli ladder-pause measure [--claude-dir …] [--codex-dir …] [--public-dir …]`, `asm cli ladder-pause report`, `asm cli ladder-pause stage high_tokens\|keeps_acting shadow\|live` |
+| The realised wrong-action rate of every acting rule | `asm cli ladder-drift report` |
+
+**Nudges.** An alarm may nudge only when it opens a loop stretch or is a blocked alarm, is not polling, comes at or after the 5th tool call of the turn, follows no other nudge to the session in the last 10 minutes, has no earlier failed nudge for that agent and pattern, and comes from an Assieme agent with the gate hook. An ineligible alarm is logged with its reason and gets no arm. An eligible one gets an arm from a salted hash of the agent, time and pattern: `template` (the hint built from the transcript's own command and error), `notice` (one fixed line) or `none`. Stages: `shadow` logs the arm and sends nothing; `arms` sends the hint through the gate at the agent's next tool call; `live` sends the template to every eligible alarm. Each eligible alarm is scored from the alarm: by the false-alarm rule (`moments::settle`): `progress` when it settles as a false alarm, `escalated` when the agent ended its turn or asked the person within 10 minutes and before any interruption, `failed` when it settles as stuck, else `unscored`. `arms` needs the approved wording and the latest 30 eligible shadow decisions with their checks passed; `live` needs at least 30 scored per arm, the template's resolved rate at least 0.10 above `none`, and the 90% Newcombe lower bound of the difference above 0. A failed nudge pauses the agent and is kept per agent and pattern.
+
+**Notifications.** Each notification gets a score: what it costs the person to miss, times how sure its state is. Capped kinds notify at 0.5 or above, at most 4 an hour and 20 a day, at the agent's break (5 minutes at most); the rest are listed quietly in Needs you. One in 10 quiet items notifies anyway. An agent asking, a pause and a refused command are never held. `live` needs 30 shadow decisions per capped kind, 30 shown-anyway items, and at most 0.2 of them mattering (the person acted on the agent within 10 minutes).
+
+**Pauses.** High token use pauses at 3 times the repository's usual tokens per step over the last 20 steps; Keeps acting when blocked pauses after 5 more calls following a blocked alarm. Each rule pauses at most 3 times a day per team, only when the person turned it on in Settings › Fixes, and only after 22 scored shadow decisions whose wrong share has an upper bound of 0.1 or less. `ladder-drift` keeps a running count per acting rule in blocks of 22 and moves a rule back to shadow when its wrong rate drifts.
