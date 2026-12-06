@@ -14,7 +14,9 @@ pub const LABELS: [(&str, &str); 2] = [("stuck", " A"), ("progress", " B")];
 const OPEN: &str = "<<<WINDOW";
 const CLOSE: &str = "WINDOW>>>";
 
-/// The prompt: the same text in training and at run time. `alarm` is the detector that fired (`None` for a probe base
+/// The prompt: the same text in training and at run time. The window must be `window::text` or `window::window` over
+/// all the raw log rows up to and including the row of the result that closed the alarm's call (see
+/// `stretches::alarm_row`): never chosen by timestamp, never built from trail events alone. `alarm` is the detector that fired (`None` for a probe base
 /// without one).
 pub fn prompt(kind: &str, alarm: Option<&str>, features: &Features, window: &str) -> String {
     let features: String =
@@ -95,7 +97,10 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
     let mut train = private_file(&out.join("train.jsonl"))?;
     if let Ok(file) = std::fs::File::open(trainlog.join("trainlog.jsonl")) {
         for line in std::io::BufReader::new(file).lines() {
-            let r: Row = serde_json::from_str(&line?)?;
+            let Ok(r) = serde_json::from_str::<Row>(&line?) else {
+                counts.add("train", "unreadable");
+                continue;
+            };
             let label = match r.label.as_deref() {
                 Some("stuck") => "stuck",
                 Some("working") => "progress",
@@ -116,8 +121,13 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
     let mut out_probes = private_file(&out.join("probes.jsonl"))?;
     if let Ok(file) = std::fs::File::open(probes) {
         for line in std::io::BufReader::new(file).lines() {
-            let v: Value = serde_json::from_str(&line?)?;
-            let r: Row = serde_json::from_value(v.clone())?;
+            let parsed = serde_json::from_str::<Value>(&line?)
+                .ok()
+                .and_then(|v| serde_json::from_value::<Row>(v.clone()).ok().map(|r| (v, r)));
+            let Some((v, r)) = parsed else {
+                counts.add("probes", "unreadable");
+                continue;
+            };
             let base = r.session.strip_prefix("probe-").unwrap_or(&r.session);
             let text = counts.scrub(&r.text);
             let prompt = prompt(&r.kind, r.alarm.as_deref(), &r.features, &text);
@@ -277,6 +287,20 @@ mod tests {
         assert_eq!(labels, ["progress", "stuck"]);
         assert_eq!(train[0]["staged"], true);
         assert!(train[0]["prompt"].as_str().unwrap().contains("Detector: repeat_same"));
+    }
+
+    #[test]
+    fn export_skips_unreadable_lines() {
+        let w = World::new();
+        let build = w.trainlog(&[("stuck", false, Some("repeat_error"), None)]);
+        let file = build.join("trainlog.jsonl");
+        let good = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{good}not json\n{good}")).unwrap();
+        let probes = w.path("probes.jsonl");
+        std::fs::write(&probes, "garbage\n").unwrap();
+        let report = export(&[], &build, &probes, &w.path("out")).unwrap();
+        assert_eq!(w.lines("train.jsonl").len(), 2);
+        assert_eq!((&report["rows"]["train|unreadable"], &report["rows"]["probes|unreadable"]), (&json!(1), &json!(1)));
     }
 
     #[test]

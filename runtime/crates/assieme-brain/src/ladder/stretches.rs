@@ -148,6 +148,10 @@ pub struct Stretch {
 
 /// The raw row of the call the alarm at event `fired` closes: the window to show ends there, so nothing after the
 /// alarm is read. `event_rows` is `events::event_rows` of the same log.
+///
+/// Contract for serving: the window is `window::text`/`window::window` over all the raw rows read up to and including
+/// this row, never chosen by timestamp and never built from trail events alone (they carry no raw row). A live tail
+/// that holds the rows up to the alarm call's result gives the same window as this export.
 pub(crate) fn alarm_row(event_rows: &[usize], fired: usize) -> usize {
     event_rows[fired]
 }
@@ -436,6 +440,17 @@ mod tests {
         // the step that closes the call is the third failure's
         let steps = window::steps(&rows);
         assert!(steps.iter().any(|s| s.row == row && matches!(s.what, window::What::Result)));
+    }
+
+    #[test]
+    fn a_live_tail_at_the_alarm_gives_the_exported_window() {
+        use fixture::*;
+        let rows = log_rows(&loop_log(vec![say(700, "z", "still here")]));
+        let row = alarm_row(&events::event_rows(&rows, false), 3);
+        // what a live reader holds the moment the alarm's result row arrives
+        let live = &rows[..=row];
+        assert_eq!(window::window(live, live.len() - 1), window::window(&rows, row));
+        assert_eq!(window::text(&window::steps(live), row), window::text(&window::steps(&rows), row));
     }
 
     #[test]
