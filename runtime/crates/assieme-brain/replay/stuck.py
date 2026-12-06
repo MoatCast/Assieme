@@ -133,6 +133,8 @@ def choose_c(rows):
 
 def fit(rows, C=None):
     rows = usable(rows)
+    if len(set(labels(rows))) < 2:
+        raise ValueError(f'cannot train: {len(rows)} labelled rows hold only one class')
     return pipeline(choose_c(rows)[0] if C is None else C).fit(matrix(rows), labels(rows))
 
 
@@ -175,10 +177,15 @@ def _auroc(y, s):
 
 
 def _recall(y, s):
-    """Flag the top-q share by score, q = stuck share; stuck recall."""
+    """Flag the top-q share by score, q = stuck share; stuck recall. Rows tied at the cut are credited
+    fractionally (expected recall under random tie-breaking), so row order never matters."""
     import numpy as np
     k = int(y.sum())
-    return float(y[np.argsort(-s, kind='stable')[:k]].sum() / k) if k else None
+    if not k:
+        return None
+    cut = np.sort(s)[::-1][k - 1]
+    above, tied = s > cut, s == cut
+    return float((y[above].sum() + y[tied].sum() * (k - above.sum()) / tied.sum()) / k)
 
 
 def _interval(rows_by_session, stat, draws=1000, seed=0):
@@ -230,11 +237,20 @@ def train(rows, a):
         print('no agent kind passes the volume gate')
         return 3
     chosen = {}
-    oof = crossfit(rows, grp, chosen)
+    try:
+        oof = crossfit(rows, grp, chosen)
+    except ValueError as e:
+        print(e)
+        return 2
     write_private(a.state, 'oof.jsonl', oof, lines=True)
     train_rows = [r for r in usable(rows) if grp.get(r['session'], 'final') != 'final' and r['session'] in grp]
     C, note = choose_c(train_rows)
-    export(fit(train_rows, C), a.state, C, train_rows, parity_sample(rows))
+    try:
+        shipped = fit(train_rows, C)
+    except ValueError as e:
+        print(e)
+        return 2
+    export(shipped, a.state, C, train_rows, parity_sample(rows))
     print(f'shipped model: C {C}{" (" + note + ")" if note else ""}, {len(train_rows)} rows, '
           f"{len({r['session'] for r in train_rows})} sessions")
     for name, (c, n) in sorted(chosen.items()):

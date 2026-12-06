@@ -151,3 +151,26 @@ def test_the_cli_writes_private_oof_weights_and_parity_and_prints_no_text(tmp_pa
     oof = [json.loads(l) for l in (state / 'oof.jsonl').read_text().splitlines()]
     assert {'stage', 'nolabel'}.isdisjoint(r['session'] for r in oof)
     assert 'AUROC' in capsys.readouterr().out
+
+
+def test_recall_at_the_alarm_share_ignores_row_order_among_ties():
+    y = np.array([1, 0, 0, 1, 0, 0, 0, 0])
+    s = np.ones(8)
+    assert stuck._recall(y, s) == y.mean()
+    assert stuck._recall(y[::-1], s) == y.mean()
+    assert stuck._recall(y, np.array([2.0, 1, 1, 1, 0, 0, 0, 0])) == (1 + 1 / 3) / 2  # one above the cut, one slot among 3 tied rows holding 1 stuck
+
+
+def test_the_exported_files_replay_to_the_same_probabilities(tmp_path):
+    rows = fitted_rows()
+    stuck.export(stuck.fit(rows, C=1), str(tmp_path), 1, rows, stuck.parity_sample(rows))
+    w = json.loads((tmp_path / 'weights.json').read_text())
+    par = json.loads((tmp_path / 'parity.json').read_text())
+    z = ((np.array(par['features']) - w['mean']) / w['scale']) @ w['coef'] + w['intercept']
+    assert np.allclose(1 / (1 + np.exp(-z)), par['p'], atol=1e-9)
+
+
+def test_one_class_training_fails_with_a_clear_message():
+    import pytest
+    with pytest.raises(ValueError, match='only one class'):
+        stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)], C=1)
