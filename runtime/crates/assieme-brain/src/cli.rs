@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{difficulty, moments, score, shadow};
+use crate::ladder::{certify, difficulty, moments, score, shadow, stretches, stuck};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -107,6 +107,29 @@ enum Cmd {
         #[arg(value_name = "OUT.jsonl")]
         out: Option<PathBuf>,
     },
+    /// Write the ladder's settled alarm stretches, one row of numbers each, from past agent logs. Prints counts only.
+    #[command(hide = true)]
+    LadderStretches {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// A public set with `claude` and `codex` folders of logs (repeatable).
+        #[arg(long, value_name = "DIR")]
+        public_dir: Vec<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
+    /// Certify the stuck model's threshold per agent kind, or report on it. Prints counts, rates and intervals only.
+    #[command(hide = true)]
+    LadderStuck {
+        #[command(subcommand)]
+        cmd: StuckCmd,
+        /// The folder of `weights.json`, `oof.jsonl` and the rest (default: `~/.local/state/assieme/ladder/stuck`).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -153,6 +176,26 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum StuckCmd {
+    /// Check the weights against `parity.json`, then certify a threshold per kind and write `threshold.json`.
+    Calibrate,
+    /// Wrong-action rates and recall at the certified thresholds.
+    Report,
+    /// How the shadow log's acted decisions since a date turned out, per kind: counts and rates only.
+    Realised {
+        /// A date, `YYYY-MM-DD` (UTC); decisions are kept by when they were logged.
+        #[arg(long)]
+        since: String,
+        /// The stuck decisions log (default: `shadow-stuck.jsonl` in the brain's state folder, not `--state`).
+        #[arg(long, value_name = "FILE")]
+        log: Option<PathBuf>,
+        /// Codex logs, to tell a Codex agent's transcript from a Claude Code one (default: its sessions and archive).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -263,6 +306,54 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderStuck { cmd, state } => {
+            let dir = state.unwrap_or_else(certify::default_dir);
+            let result = match cmd {
+                StuckCmd::Calibrate => certify::calibrate(&dir),
+                StuckCmd::Report => certify::report(&dir),
+                StuckCmd::Realised { since, log, codex_dir } => {
+                    let codex = codex_dir.map_or_else(
+                        || vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")],
+                        |d| vec![d],
+                    );
+                    format!("{since}T00:00:00Z")
+                        .parse()
+                        .map_err(|e| format!("--since {since}: {e}"))
+                        .map(|since| stuck::realised_from(&log.unwrap_or_else(stuck::log_path), since, &codex))
+                }
+            };
+            match result {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderStretches { claude_dir, codex_dir, public_dir, out } => {
+            let codex = codex_dir
+                .map(|d| vec![d])
+                .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+            let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+            logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+            for d in public_dir {
+                logs.push((d.join("claude"), "claude-code", true));
+                logs.push((d.join("codex"), "codex", true));
+            }
+            match stretches::export(&logs, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
         Cmd::LadderExport { claude_dir, codex_dir, days, signals, out } => {
             let codex = codex_dir
                 .map(|d| vec![d])

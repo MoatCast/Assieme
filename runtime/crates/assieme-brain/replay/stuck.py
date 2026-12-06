@@ -1,0 +1,297 @@
+"""The stuck model: session groups, the volume gate, cross-fitted logistic regression and weights export.
+
+    stuck.py groups STRETCHES [--test-public PATH] [--state DIR]
+    stuck.py train STRETCHES [--groups PATH] [--state DIR]
+
+Prints counts, rates and intervals only. Exits 3 when no agent kind passes the volume gate.
+The model needs numpy and scikit-learn (imported only when training).
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import sys
+
+_STATE_HOME = os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')  # as quiet::state_dir
+STATE = os.path.join(_STATE_HOME, 'assieme/ladder/stuck')
+TEST_PUBLIC = os.path.join(_STATE_HOME, 'assieme/ladder/testset/test-public.jsonl')
+SALT = 'assieme-stuck-groups-1'
+NAMES = ['repeat_same', 'repeat_error', 'alternating', 'cusum_failures', 'alarm_ratio', 'steps_in_turn',
+         'secs_in_turn', 'steps_since_new_edit', 'secs_since_new_edit', 'secs_since_pass', 'fails_last10',
+         'distinct_inputs_last10', 'same_input_run', 'tokens_per_step_last10', 'codex']
+CS = [0.01, 0.1, 1, 10]
+
+
+def _h(session):
+    return int(hashlib.sha256((SALT + session).encode()).hexdigest(), 16)
+
+
+def groups(rows, test_public_sessions, k=5):
+    """session -> "0".."k-1" or "final". Staged rows are ignored (ruling R4)."""
+    rows = [r for r in rows if not r['staged']]
+    out = {r['session']: 'final' for r in rows if r['session'] in test_public_sessions}
+    stuck = {}  # kind -> sessions with a stuck stretch
+    for r in rows:
+        if r['label'] == 'stuck' and r['session'] not in out:
+            stuck.setdefault(r['kind'], set()).add(r['session'])
+    for sessions in stuck.values():
+        for i, s in enumerate(sorted(sessions, key=lambda s: (_h(s), s))):
+            out[s] = str(i % k)
+    for r in rows:
+        out.setdefault(r['session'], str(_h(r['session']) % k))
+    return out
+
+
+def gate(rows, groups, min_sessions=30):
+    """Per kind, over cross-fitted sessions only (groups 0..k-1, not final, not staged)."""
+    out = {}
+    seen = {}
+    for r in rows:
+        if r['staged'] or groups.get(r['session'], 'final') == 'final':
+            continue
+        g = out.setdefault(r['kind'], {'stuck_sessions': 0, 'false_alarm_sessions': 0, 'stretches': 0, 'unscored': 0})
+        g['stretches'] += 1
+        g['unscored'] += r['label'] is None
+        key = (r['kind'], r['session'], r['label'])
+        if r['label'] in ('stuck', 'false alarm') and key not in seen:
+            seen[key] = 1
+            g['stuck_sessions' if r['label'] == 'stuck' else 'false_alarm_sessions'] += 1
+    for g in out.values():
+        g['passes'] = g['stuck_sessions'] >= min_sessions and g['false_alarm_sessions'] >= min_sessions
+    return out
+
+
+def read_rows(path):
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def test_public_sessions(path):
+    """Only the `session` of each line; the file is large, so one line at a time."""
+    found = set()
+    with open(path) as f:
+        for line in f:
+            found.add(json.loads(line)['session'])
+    return found
+
+
+def write_private(state, name, data, lines=False):
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    os.chmod(state, 0o700)
+    path = os.path.join(state, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        if lines:
+            f.writelines(json.dumps(d) + '\n' for d in data)
+        else:
+            json.dump(data, f)
+    os.chmod(path, 0o600)
+
+
+def usable(rows):
+    """Labelled, live rows: the only ones ever trained or scored."""
+    return [r for r in rows if not r['staged'] and r['label'] in ('stuck', 'false alarm')]
+
+
+def matrix(rows):
+    import numpy as np
+    return np.array([[r['features'][n] for n in NAMES] for r in rows], dtype=float)
+
+
+def labels(rows):
+    import numpy as np
+    return np.array([r['label'] == 'stuck' for r in rows], dtype=int)
+
+
+def pipeline(C):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+    return make_pipeline(StandardScaler(), LogisticRegression(C=C, class_weight='balanced', max_iter=1000))
+
+
+def choose_c(rows):
+    """C by GroupKFold (groups = sessions) average precision; (C, note). Folds with one class are skipped."""
+    import numpy as np
+    from sklearn.metrics import average_precision_score
+    from sklearn.model_selection import GroupKFold
+    rows = usable(rows)
+    x, y, g = matrix(rows), labels(rows), np.array([r['session'] for r in rows])
+    n = min(4, len(set(g)))
+    if n < 2:
+        return 1, 'no usable inner fold, C=1'
+    scores = {c: [] for c in CS}
+    for tr, te in GroupKFold(n_splits=n).split(x, y, g):
+        if len(set(y[tr])) < 2 or len(set(y[te])) < 2:
+            continue
+        for c in CS:
+            scores[c].append(average_precision_score(y[te], pipeline(c).fit(x[tr], y[tr]).predict_proba(x[te])[:, 1]))
+    if not scores[CS[0]]:
+        return 1, 'every inner fold had one class, C=1'
+    return max(CS, key=lambda c: np.mean(scores[c])), ''  # ties go to the smaller C
+
+
+def fit(rows, C=None):
+    rows = usable(rows)
+    if len(set(labels(rows))) < 2:
+        raise ValueError(f'cannot train: {len(rows)} labelled rows hold only one class')
+    return pipeline(choose_c(rows)[0] if C is None else C).fit(matrix(rows), labels(rows))
+
+
+def crossfit(rows, groups, chosen=None):
+    """Out-of-fold rows for groups 0..4 (model trained on the other four) and `final` (shipped model).
+    `chosen`, if given, is filled with group -> (C, note)."""
+    rows = [r for r in usable(rows) if r['session'] in groups]
+    out = []
+    for name in sorted(set(groups.values())):
+        test = [r for r in rows if groups[r['session']] == name]
+        train = [r for r in rows if groups[r['session']] not in (name, 'final')]
+        if not test:
+            continue
+        c, note = choose_c(train)
+        if chosen is not None:
+            chosen[name] = (c, note)
+        p = fit(train, c).predict_proba(matrix(test))[:, 1]
+        out += [{'session': r['session'], 'kind': r['kind'], 'at': r['at'], 'hours': r['hours'],
+                 'label': r['label'], 'group': name, 'p': float(q)} for r, q in zip(test, p)]
+    return out
+
+
+def export(pipe, folder, C, train, parity_rows, today=None):
+    sc, lr = pipe.named_steps['standardscaler'], pipe.named_steps['logisticregression']
+    write_private(folder, 'weights.json', {
+        'names': NAMES, 'mean': sc.mean_.tolist(), 'scale': sc.scale_.tolist(), 'coef': lr.coef_[0].tolist(),
+        'intercept': float(lr.intercept_[0]), 'C': C, 'trained': today or datetime.date.today().isoformat(),
+        'rows': len(train), 'sessions': len({r['session'] for r in train})})
+    x = matrix(parity_rows)
+    write_private(folder, 'parity.json', {'features': x.tolist(), 'p': pipe.predict_proba(x)[:, 1].tolist()})
+
+
+def parity_sample(rows, n=50):
+    return sorted(usable(rows), key=lambda r: (_h(r['session'] + str(r['at'])), r['session'], r['at']))[:n]
+
+
+def _auroc(y, s):
+    from sklearn.metrics import roc_auc_score
+    return float(roc_auc_score(y, s)) if len(set(y)) == 2 else None
+
+
+def _recall(y, s):
+    """Flag the top-q share by score, q = stuck share; stuck recall. Rows tied at the cut are credited
+    fractionally (expected recall under random tie-breaking), so row order never matters."""
+    import numpy as np
+    k = int(y.sum())
+    if not k:
+        return None
+    cut = np.sort(s)[::-1][k - 1]
+    above, tied = s > cut, s == cut
+    return float((y[above].sum() + y[tied].sum() * (k - above.sum()) / tied.sum()) / k)
+
+
+def _interval(rows_by_session, stat, draws=1000, seed=0):
+    """By-session bootstrap 95% interval of stat(y, model score, alarm_ratio score); None draws are dropped."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    keys = sorted(rows_by_session)
+    vals = []
+    for _ in range(draws):
+        pick = [rows_by_session[keys[i]] for i in rng.integers(0, len(keys), len(keys))]
+        v = stat(*[np.concatenate([b[j] for b in pick]) for j in range(3)])
+        if v is not None:
+            vals.append(v)
+    return (float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))) if vals else None
+
+
+def report(oof, rows):
+    """Printable lines per kind over out-of-fold rows (groups 0..4): counts, rates, intervals only."""
+    import numpy as np
+    ratio = {(r['session'], r['kind'], r['at']): r['features']['alarm_ratio'] for r in rows}
+    fmt = lambda v: 'null' if v is None else f'{v:.3f}'
+    ci = lambda i: 'null' if i is None else f'[{i[0]:.3f}, {i[1]:.3f}]'
+    lines = []
+    for kind in sorted({r['kind'] for r in oof}):
+        mine = [r for r in oof if r['kind'] == kind and r['group'] != 'final']
+        if not mine:
+            continue
+        y = np.array([r['label'] == 'stuck' for r in mine], dtype=int)
+        s = np.array([r['p'] for r in mine])
+        a = np.array([ratio[(r['session'], r['kind'], r['at'])] for r in mine])
+        by = {}
+        for i, r in enumerate(mine):
+            by.setdefault(r['session'], []).append(i)
+        by = {k: (y[v], s[v], a[v]) for k, v in by.items()}
+        lines.append(f"{kind}: {len(mine)} stretches, {len(by)} sessions, stuck share {y.mean():.3f}")
+        stats = [('AUROC model', lambda y, s, a: _auroc(y, s)), ('AUROC alarm_ratio', lambda y, s, a: _auroc(y, a)),
+                 ('recall at alarm share, model', lambda y, s, a: _recall(y, s)),
+                 ('recall at alarm share, alarm_ratio', lambda y, s, a: _recall(y, a))]
+        for name, f in stats:
+            lines.append(f"  {name}: {fmt(f(y, s, a))} 95% {ci(_interval(by, f))}")
+        lines.append('  step 2 alone (every alarm acted on): share 1.000, recall 1.000')
+    return lines
+
+
+def train(rows, a):
+    info = json.load(open(a.groups or os.path.join(a.state, 'groups.json')))
+    grp = info['groups']
+    if not any(c['passes'] for c in info['gate'].values()):
+        print('no agent kind passes the volume gate')
+        return 3
+    chosen = {}
+    try:
+        oof = crossfit(rows, grp, chosen)
+    except ValueError as e:
+        print(e)
+        return 2
+    write_private(a.state, 'oof.jsonl', oof, lines=True)
+    train_rows = [r for r in usable(rows) if grp.get(r['session'], 'final') != 'final' and r['session'] in grp]
+    C, note = choose_c(train_rows)
+    try:
+        shipped = fit(train_rows, C)
+    except ValueError as e:
+        print(e)
+        return 2
+    export(shipped, a.state, C, train_rows, parity_sample(rows))
+    print(f'shipped model: C {C}{" (" + note + ")" if note else ""}, {len(train_rows)} rows, '
+          f"{len({r['session'] for r in train_rows})} sessions")
+    for name, (c, n) in sorted(chosen.items()):
+        print(f"group {name}: C {c}{' (' + n + ')' if n else ''}")
+    print('\n'.join(report(oof, rows)))
+    print('thresholds from the 5 cross-fitted models are applied to the shipped one: the guarantee is approximate')
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest='cmd', required=True)
+    g = sub.add_parser('groups')
+    g.add_argument('stretches')
+    g.add_argument('--test-public', default=TEST_PUBLIC)
+    g.add_argument('--state', default=STATE)
+    t = sub.add_parser('train')
+    t.add_argument('stretches')
+    t.add_argument('--groups')
+    t.add_argument('--state', default=STATE)
+    a = p.parse_args(argv)
+    rows = read_rows(a.stretches)
+    if a.cmd == 'train':
+        return train(rows, a)
+    grp = groups(rows, test_public_sessions(a.test_public))
+    gt = gate(rows, grp)
+    write_private(a.state, 'groups.json', {'groups': grp, 'gate': gt})
+    live = [r for r in rows if not r['staged']]
+    for kind, c in sorted(gt.items()):
+        print(f"{kind}: stuck sessions {c['stuck_sessions']}, false-alarm sessions {c['false_alarm_sessions']}, "
+              f"stretches {c['stretches']}, unscored {c['unscored']}, passes {c['passes']}")
+    for name in ['0', '1', '2', '3', '4', 'final']:
+        mine = [r for r in live if grp[r['session']] == name]
+        cells = {}
+        for r in mine:
+            cells[(r['kind'], r['label'] or 'unscored')] = cells.get((r['kind'], r['label'] or 'unscored'), 0) + 1
+        print(f"group {name}: {len({r['session'] for r in mine})} sessions, {len(mine)} stretches, "
+              + ', '.join(f'{k} {l} {n}' for (k, l), n in sorted(cells.items())))
+    return 0 if any(c['passes'] for c in gt.values()) else 3
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

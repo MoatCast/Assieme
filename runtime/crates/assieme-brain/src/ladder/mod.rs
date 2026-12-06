@@ -2,6 +2,7 @@
 //! Step 2, counting, reads the transcripts the brain already reads.
 
 pub mod blockers;
+pub mod certify;
 pub mod counting;
 pub mod difficulty;
 pub mod events;
@@ -10,6 +11,8 @@ pub mod moments;
 pub mod repos;
 pub mod score;
 pub mod shadow;
+pub mod stretches;
+pub mod stuck;
 pub mod ticket;
 pub mod window;
 

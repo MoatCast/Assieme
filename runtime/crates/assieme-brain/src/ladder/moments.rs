@@ -63,6 +63,38 @@ fn read_log(path: &Path, source: &str, signals: &mut BTreeMap<String, Vec<Signal
     from_rows(&rows, &stem, source, nested, status::now_utc(), &own)
 }
 
+/// A session's name: `<log file stem>@<time of its first row>`.
+pub(crate) fn session_name(stem: &str, first: Timestamp) -> String {
+    format!("{stem}@{}", first.as_second())
+}
+
+/// What decides whether a log has moments, and their session: shared by `from_rows` and the stretch export, so they
+/// agree on which sessions exist.
+pub(crate) struct Facts {
+    /// "claude" or "codex".
+    pub kind: &'static str,
+    pub session: String,
+    pub staged: bool,
+    about: About,
+}
+
+/// A log's facts, or None when it has no moments: another source, no timestamp, under 2 rows, or a one-off
+/// (`claude -p`, `codex exec`: a scripted question, not an agent someone watches).
+pub(crate) fn facts(rows: &[Map<String, Value>], stem: &str, source: &str) -> Option<Facts> {
+    let kind = match source {
+        "claude-code" => "claude",
+        "codex" => "codex",
+        _ => return None,
+    };
+    let first = rows.iter().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts))?;
+    let about = about(rows, source);
+    if rows.len() < 2 || about.one_off {
+        return None;
+    }
+    let staged = about.cwds.iter().any(|c| super::staged(c));
+    Some(Facts { kind, session: session_name(stem, first), staged, about })
+}
+
 /// The state a hook signal gives the window at its time, for the events that settle one.
 fn hook_label(event: &Hook) -> Option<&'static str> {
     match event {
@@ -137,11 +169,11 @@ const STUCK: &str = "stuck or looping";
 /// The stretches, as (from, to) in seconds, in which one of part 3's loop detectors says the agent is stuck: from
 /// the start of what fired it to the next prompt, or the log's end.
 /// Part 3's detectors that mean a loop; the token and long-message ones signal other states.
-const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
+pub(crate) const LOOPS: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
 
 /// What follows a stretch in a real session says how it turned out (spec, "What counts as a false alarm").
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Settled {
+pub(crate) enum Settled {
     /// Progress soon after the alarm: the agent was working.
     FalseAlarm,
     Stuck,
@@ -154,22 +186,46 @@ const SETTLE_WITHIN_S: f64 = 600.0;
 /// The stretches as (from, to, how it turned out).
 fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) -> Vec<(f64, f64, Settled)> {
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
-    let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
-    for (i, e) in stream.events.iter().enumerate() {
-        // the turn's end closes a stretch too: the quiet after it is the person's time, not the agent's
-        if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
-            found.extend(open.take().map(|(from, alarm)| (from, alarm, adapters::seconds(e.at))));
-        }
-        if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
-            // the same call with the same successful result is polling: the agent waits
-            let polling = alarm.detector == "repeat_same" && e.outcome == events::Outcome::Ok;
-            open = open.or(Some((adapters::seconds(alarm.since), (i, adapters::seconds(alarm.at), polling))));
-        }
-    }
-    found.extend(open.map(|(from, alarm)| (from, alarm, f64::INFINITY)));
     let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
     let last = last.map_or(0.0, adapters::seconds);
-    found.into_iter().flat_map(|(from, alarm, to)| settle(&stream.events, steps, from, alarm, to, last)).collect()
+    stretches_in(&stream.events, steps, last).into_iter().flat_map(|f| f.pieces).collect()
+}
+
+/// A loop alarm that opened a stretch: the event it fired on, the alarm, whether it is polling, and the pieces
+/// the stretch settled into.
+pub(crate) struct Found {
+    pub fired: usize,
+    pub alarm: crate::ladder::counting::Alarm,
+    pub polling: bool,
+    pub pieces: Vec<(f64, f64, Settled)>,
+}
+
+/// The same call with the same successful result is polling: the agent waits. `e` is the event the alarm fired on.
+pub(crate) fn is_polling(detector: &str, e: &events::Event) -> bool {
+    detector == "repeat_same" && e.outcome == events::Outcome::Ok
+}
+
+/// The stretches of a stream, in a log whose last row is at `last`.
+pub(crate) fn stretches_in(stream: &[events::Event], steps: &[Step], last: f64) -> Vec<Found> {
+    let (mut counting, mut found, mut open) = (Counting::new(Thresholds::default()), vec![], None);
+    for (i, e) in stream.iter().enumerate() {
+        // the turn's end closes a stretch too: the quiet after it is the person's time, not the agent's
+        if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
+            found.extend(open.take().map(|o| (o, adapters::seconds(e.at))));
+        }
+        if let Some(alarm) = counting.push(e).into_iter().find(|a| LOOPS.contains(&a.detector)) {
+            let polling = is_polling(alarm.detector, e);
+            open = open.or(Some((adapters::seconds(alarm.since), i, alarm, polling)));
+        }
+    }
+    found.extend(open.map(|o| (o, f64::INFINITY)));
+    found
+        .into_iter()
+        .map(|((from, fired, alarm, polling), to)| {
+            let pieces = settle(stream, steps, from, (fired, adapters::seconds(alarm.at), polling), to, last);
+            Found { fired, alarm, polling, pieces }
+        })
+        .collect()
 }
 
 /// A stretch from `from` to `to`, flagged at event `alarm.0` at time `alarm.1`, in a log whose last row is at `last`.
@@ -288,21 +344,9 @@ fn from_rows(
     signals: &[Signal],
 ) -> (Vec<Moment>, u64) {
     let all_skipped = signals.iter().filter(|s| hook_label(&s.event).is_some()).count() as u64;
-    let kind = match source {
-        "claude-code" => "claude",
-        "codex" => "codex",
-        _ => return (vec![], all_skipped),
-    };
     let time = |o: &Map<String, Value>| o.get("timestamp").and_then(crate::model::parse_ts);
-    let first = rows.iter().find_map(time);
-    let (Some(first), true) = (first, rows.len() >= 2) else { return (vec![], all_skipped) };
-    let about = about(rows, source);
-    if about.one_off {
-        return (vec![], all_skipped); // `claude -p` or `codex exec`: a scripted question, not an agent someone watches
-    }
+    let Some(Facts { kind, session, staged, about }) = facts(rows, stem, source) else { return (vec![], all_skipped) };
     let staged_root = super::staged_root();
-    let staged = about.cwds.iter().any(|c| super::staged(c));
-    let session = format!("{stem}@{}", first.as_second());
     let steps = window::steps(rows);
     let (mut out, mut ids) = (Vec::<Moment>::new(), BTreeSet::new());
     // the window up to `row`, at time `t`
