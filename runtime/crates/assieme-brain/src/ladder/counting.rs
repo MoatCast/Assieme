@@ -163,8 +163,8 @@ pub struct Counting {
     blocked_repeated: BTreeSet<Blocker>,
     /// Classes that fired on a repeat in the previous turn; they fire on their first call here.
     blocked_before: BTreeSet<Blocker>,
-    /// Tools whose calls met a network blocker this turn.
-    network_tools: HashSet<String>,
+    /// Calls (tool, input hash) that met a network blocker this turn.
+    network_calls: HashSet<(String, u64)>,
 }
 
 impl Counting {
@@ -174,6 +174,11 @@ impl Counting {
 
     pub fn set_repo_mean(&mut self, mean: Option<f64>) {
         self.repo_mean = mean;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn repo_mean(&self) -> Option<f64> {
+        self.repo_mean
     }
 
     /// The tokens of each step closed since the last call.
@@ -197,7 +202,7 @@ impl Counting {
                 self.turn = Some(e.at);
                 self.blocked.clear();
                 self.blocked_fired.clear();
-                self.network_tools.clear();
+                self.network_calls.clear();
                 self.blocked_before = std::mem::take(&mut self.blocked_repeated);
             }
             Kind::Usage => {
@@ -270,12 +275,13 @@ impl Counting {
 
         if let Some(b) = e.blocker {
             if b == Blocker::Network {
-                self.network_tools.insert(e.tool.clone());
+                self.network_calls.insert((e.tool.clone(), e.input));
             }
             self.blocked(b, at, out);
-        } else if !failed && self.network_tools.contains(&e.tool) {
-            // a network fault is often transient: the same tool working again clears its count and its memory; a
-            // denial the agent routes around still needs the person
+        } else if !failed && self.network_calls.contains(&(e.tool.clone(), e.input)) {
+            // a network fault is often transient: the same call working again clears its count and its memory; another
+            // command succeeding says nothing about the service, and a denial the agent routes around still needs the
+            // person
             self.blocked.remove(&Blocker::Network);
             self.blocked_repeated.remove(&Blocker::Network);
         }
@@ -554,17 +560,25 @@ mod tests {
     }
 
     #[test]
-    fn the_same_tool_working_again_clears_a_network_blocker_only() {
-        let ok = call(1, "Bash", 1, true, 0);
-        let network = [blocked_call(0, Blocker::Network), ok.clone(), blocked_call(2, Blocker::Network)];
+    fn the_same_call_working_again_clears_a_network_blocker_only() {
+        // the same command each time: input 7
+        let same = |t: i64, b: Blocker| Event { input: 7, ..blocked_call(t, b) };
+        let ok = call(1, "Bash", 7, true, 0);
+        let network = [same(0, Blocker::Network), ok.clone(), same(2, Blocker::Network)];
         assert!(fired(&network, "blocked_network").is_empty());
-        let permission = [blocked_call(0, Blocker::Permission), ok, blocked_call(2, Blocker::Permission)];
+        let permission = [same(0, Blocker::Permission), ok, same(2, Blocker::Permission)];
         assert_eq!(fired(&permission, "blocked_permission"), vec![(2, at(0))]);
         // its one-turn memory goes too
         let n = Blocker::Network;
-        let remembered =
-            [blocked_call(0, n), blocked_call(1, n), call(2, "Bash", 2, true, 0), prompt(3), blocked_call(4, n)];
+        let remembered = [same(0, n), same(1, n), call(2, "Bash", 7, true, 0), prompt(3), same(4, n)];
         assert_eq!(fired(&remembered, "blocked_network"), vec![(1, at(0))]);
+    }
+
+    #[test]
+    fn another_command_working_does_not_clear_a_network_blocker() {
+        let same = |t: i64| Event { input: 7, ..blocked_call(t, Blocker::Network) };
+        let events = [same(0), call(1, "Bash", 8, true, 0), same(2)];
+        assert_eq!(fired(&events, "blocked_network"), vec![(2, at(0))]);
     }
 
     #[test]

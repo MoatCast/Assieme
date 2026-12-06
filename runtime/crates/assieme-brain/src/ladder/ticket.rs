@@ -3,7 +3,7 @@
 use super::blockers::Blocker;
 use super::events::{self, Event, Kind};
 use super::evidence::{self, Verdict};
-use super::window::{self, What};
+use super::window;
 use crate::prelude::*;
 use crate::quiet;
 use serde_json::json;
@@ -37,12 +37,12 @@ pub fn build(
     repo: &str,
 ) -> Value {
     let steps = window::steps(rows);
-    let prompt = steps.iter().rev().find(|s| s.what == What::Prompt && s.at.is_some_and(|t| t <= at));
+    // the person's last request; a teammate's message or a slash command opens no turn, as in counting
+    let prompt = steps.iter().rev().find(|s| s.asked().is_some() && s.at.is_some_and(|t| t <= at));
     let started = prompt.and_then(|s| s.at);
-    // the line reads "person: <text>"
     // shortcut: a prompt older than the 512 KB tail the runner reads gives task "", and `edited` covers only that
     // tail; read further back if tickets often lack their task
-    let task = prompt.map_or("", |s| s.line.split_once(": ").map_or(s.line.as_str(), |(_, t)| t));
+    let task = prompt.and_then(|s| s.asked()).unwrap_or("");
     let mut events = if source == "codex" { events::codex(rows) } else { events::claude(rows) }.events;
     events.retain(|e| e.at <= at);
     let mut edited: Vec<String> = vec![];
@@ -145,6 +145,19 @@ mod tests {
         let r = transcript(&["ssh host"], out);
         let t = build(&r, "claude-code", Blocker::Permission, at(8), "/a.jsonl", "");
         assert!(!t.to_string().contains("secretmaterial"));
+    }
+
+    #[test]
+    fn a_teammates_message_or_a_slash_command_does_not_start_the_task() {
+        let mut r = transcript(&["./deploy.sh", "sh deploy.sh"], DENIED);
+        let user = |n: u32, text: &str| json!({"type": "user", "timestamp": stamp(n), "message": {"content": text}});
+        let between =
+            rows(&[user(4, r#"<asm from="builder">done</asm>"#), user(4, "<command-name>/compact</command-name>")]);
+        r.splice(5..5, between); // after the first denied call
+        let t = build(&r, "claude-code", Blocker::Permission, at(8), "/a.jsonl", "");
+        assert!(t["task"].as_str().unwrap().starts_with("deploy the site"), "{t}");
+        assert_eq!(t["evidence"].as_array().unwrap().len(), 2);
+        assert_eq!(t["edited"], json!(["src/a.rs"]));
     }
 
     #[test]

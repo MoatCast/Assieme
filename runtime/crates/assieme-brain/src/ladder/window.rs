@@ -56,6 +56,17 @@ pub(crate) struct Step {
     pub line: String,
 }
 
+impl Step {
+    /// What the person asked, when this step opens a turn: a person's prompt reads "person: ...", while a teammate's
+    /// message, Codex's empty task start and a slash command's rows (`<command-name>`, `<command-message>`,
+    /// `<local-command-stdout>`) open none.
+    pub fn asked(&self) -> Option<&str> {
+        let said = self.line.strip_prefix("person: ").filter(|_| self.what == What::Prompt)?;
+        let command = ["<command-name>", "<command-message>", "<local-command-"].iter().any(|t| said.starts_with(t));
+        (!command).then_some(said)
+    }
+}
+
 /// The text of a transcript's steps up to and including row `upto`.
 pub fn window(rows: &[Map<String, Value>], upto: usize) -> String {
     text(&steps(&rows[..rows.len().min(upto.saturating_add(1))]), upto)

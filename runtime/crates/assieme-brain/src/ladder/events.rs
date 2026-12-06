@@ -163,7 +163,9 @@ impl Builder {
             passed: !failed,
             touches_edited: self.edited.iter().any(|f| names(f, &call.command) || names(f, output)),
         });
-        let blocker = blockers::classify(failed, output);
+        // a failing test prints the code under test's own errors (403 Forbidden, permission denied), not the agent's;
+        // a refusal of the test command still counts
+        let blocker = blockers::classify(failed && test.is_none(), output);
         if let (true, Some(blocker)) = (self.keep, blocker) {
             let (command, output) = (call.command.clone(), output.to_string());
             self.blocked.push(BlockedCall { at, blocker, command, output });
@@ -577,6 +579,16 @@ mod tests {
         ]));
         assert_eq!(s.events[0].blocker, Some(Blocker::Permission));
         assert!(!format!("{:?}", s.events).contains("/etc/x"));
+    }
+
+    #[test]
+    fn a_failing_test_run_is_not_a_blocker_but_a_refused_one_is() {
+        let s = claude(&rows(&bash("t1", "cargo test", true, "expected 200, got 403 Forbidden\ntest result: FAILED")));
+        assert!(s.events[0].test.is_some());
+        assert_eq!(s.events[0].blocker, None);
+        let refused = "Permission to use Bash with command cargo test has been denied.";
+        let s = claude(&rows(&bash("t1", "cargo test", true, refused)));
+        assert_eq!(s.events[0].blocker, Some(Blocker::Permission));
     }
 
     #[test]

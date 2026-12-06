@@ -231,7 +231,8 @@ impl Runner {
                 watched.insert(path.clone(), w);
                 continue;
             };
-            w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
+            // the normal stays as at first sight, as replay judges a session against the steps before it: folding the
+            // agent's own steps in would let a costly session raise its own baseline
             // shortcut: a row written with a time before the cursor is not counted (18 of 7,008 recorded rows run
             // backwards); keep a file offset if that matters
             let new: Vec<bool> = cursors(&stream.events).map(|c| c > w.cursor).collect();
@@ -486,6 +487,30 @@ mod tests {
         (0..2).for_each(|_| t.call("Bash", json!({"command": "ls"})));
         r.tick(&agents, at(100), Some(&log));
         assert_eq!(Normals::load(&file).0.values().map(|n| n.steps).collect::<Vec<_>>(), [5]);
+    }
+
+    #[test]
+    fn an_agents_repository_normal_stays_as_at_first_sight() {
+        use crate::ladder::repos::{Normal, Normals, repo_id, root, salt};
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        t.cwd = repo.to_string_lossy().into_owned();
+        assert!(crate::worktree::git_env(&t.cwd, &["init", "-q"], &[]).unwrap().status.success());
+        let id = repo_id(&root(&t.cwd), &salt(tmp.path()));
+        let normal = Normal { mean: 100.0, steps: 60, last: None };
+        assert!(Normals([(id.clone(), normal)].into()).save(&tmp.path().join("ladder-repos.json")));
+        t.call("Bash", json!({"command": "ls"}));
+        let r = Runner::new(Thresholds::default());
+        let path = t.path.clone();
+        let mean = |r: &Runner| r.agents.lock().unwrap()[&path].counting.repo_mean();
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(mean(&r), Some(100.0));
+        (0..3).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        r.tick(&agents, at(100), Some(&log));
+        assert!(Normals::load(&tmp.path().join("ladder-repos.json")).0[&id].steps > 61); // still folded for others
+        assert_eq!(mean(&r), Some(100.0));
     }
 
     #[test]

@@ -25,15 +25,7 @@ pub struct Turn {
 /// The person's turns (from one person prompt to the next) of one transcript.
 pub fn turns(rows: &[Map<String, Value>], source: &str, repo: &str) -> Vec<Turn> {
     let steps = window::steps(rows);
-    // a person's prompt reads "person: ..."; Codex's empty task-start step opens no turn of its own
-    // a slash command's rows (`<command-name>`, `<command-message>`, `<local-command-stdout>`) are no request
-    let asks = |line: &str| {
-        line.strip_prefix("person: ").is_some_and(|said| {
-            !["<command-name>", "<command-message>", "<local-command-"].iter().any(|tag| said.starts_with(tag))
-        })
-    };
-    let starts: Vec<Timestamp> =
-        steps.iter().filter(|s| s.what == What::Prompt && asks(&s.line)).filter_map(|s| s.at).collect();
+    let starts: Vec<Timestamp> = steps.iter().filter(|s| s.asked().is_some()).filter_map(|s| s.at).collect();
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
     let last = steps.iter().filter_map(|s| s.at).max();
     let mut out = vec![];
@@ -104,6 +96,9 @@ pub fn run(claude: &Path, codex: &Path, actions: &Path) -> std::io::Result<Value
         for path in adapters::glob_deep(dir) {
             // one session at a time: only the small `Turn` records are kept
             let rows = events::tail_rows(&path, source, None);
+            if super::subagent_log(&path, &rows) {
+                continue; // as in `score::run`: the live runner never watches them
+            }
             let Stream { cwd, .. } = if source == "codex" { events::codex(&rows) } else { events::claude(&rows) };
             let Some(cwd) = cwd.filter(|c| !super::staged(c)) else { continue }; // staged sessions train, never score
             let id = ids.entry(cwd.clone()).or_insert_with(|| repo_id(&root(&cwd), &[]));
