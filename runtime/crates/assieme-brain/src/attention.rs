@@ -114,7 +114,7 @@ fn hash(salt: &[u8], text: &str) -> String {
 impl Policy {
     pub fn load(file: &Path, salt: &[u8]) -> Policy {
         let mut st = quiet::read_json(file, json!({}));
-        for (k, empty) in [("sent", json!([])), ("held", json!({})), ("never", json!({}))] {
+        for (k, empty) in [("sent", json!([])), ("held", json!({})), ("never", json!({})), ("never_key", json!({}))] {
             if st.get(k).is_none_or(|v| std::mem::discriminant(v) != std::mem::discriminant(&empty)) {
                 st[k] = empty;
             }
@@ -152,6 +152,18 @@ impl Policy {
         }
     }
 
+    /// Ends the merge window of each agent whose notified never-suppressed item is no longer listed (`open` keys): a
+    /// new prompt after the person answered the last one notifies again.
+    pub fn forget_closed(&mut self, open: &std::collections::BTreeSet<&str>) {
+        let agents: Vec<String> = self.st["never"].as_object().map(|n| n.keys().cloned().collect()).unwrap_or_default();
+        for agent in agents {
+            if !self.st["never_key"][&agent].as_str().is_some_and(|k| open.contains(k)) {
+                self.st["never"].as_object_mut().map(|n| n.remove(&agent));
+                self.st["never_key"].as_object_mut().map(|n| n.remove(&agent));
+            }
+        }
+    }
+
     /// The rule's choice for a new item. `agent` names its agent ("team/role"), or the item for one with none.
     pub fn decide(
         &mut self,
@@ -163,12 +175,17 @@ impl Policy {
         now: Timestamp,
     ) -> Choice {
         let t = now.as_second();
+        // a held key today's rule already showed never comes back: forget it once well past its wait
+        if let Some(h) = self.st["held"].as_object_mut() {
+            h.retain(|_, first| first.as_i64().is_some_and(|f| t - f <= 2 * BREAK_WAIT_S));
+        }
         if never {
             let last = self.st["never"][agent].as_i64();
             self.st["never"][agent] = json!(t);
             if last.is_some_and(|l| t - l < MERGE_S) {
                 return Choice::Merged;
             }
+            self.st["never_key"][agent] = json!(key);
             self.send(t); // counts toward the caps, though never held by them
             return Choice::Notify;
         }
@@ -356,6 +373,7 @@ pub fn set_stage(dir: &Path, to: crate::ladder::nudge::Stage, actions: &[Value])
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn t(s: i64) -> Timestamp {
         Timestamp::from_second(1_795_600_800 + s).unwrap()
@@ -389,6 +407,29 @@ mod tests {
             assert_eq!(choice, Choice::Notify, "{key}");
         }
         assert!(!never_suppressed("stuck", None) && !never_suppressed("finished", None));
+    }
+
+    #[test]
+    fn a_second_prompt_merges_only_while_the_first_is_still_open() {
+        let mut p = policy("merge-open");
+        let (a, b) = ("need|shop|dev|asking|1", "need|shop|dev|asking|2");
+        assert_eq!(p.decide(a, "shop/dev", 1.0, true, false, t(0)), Choice::Notify);
+        p.forget_closed(&BTreeSet::from([a]));
+        assert_eq!(p.decide(b, "shop/dev", 1.0, true, false, t(60)), Choice::Merged, "the first is still open");
+        p.forget_closed(&BTreeSet::new());
+        let c = "need|shop|dev|asking|3";
+        assert_eq!(p.decide(c, "shop/dev", 1.0, true, false, t(180)), Choice::Notify, "the first was answered");
+    }
+
+    #[test]
+    fn a_held_key_that_never_comes_back_is_pruned() {
+        let mut p = policy("held-prune");
+        assert_eq!(p.decide("need|shop|dev|stuck|1", "shop/dev", 0.6, false, false, t(0)), Choice::Hold);
+        assert!(p.held("need|shop|dev|stuck|1"));
+        // today's rule notified it at once and marked it seen: the key is never asked about again
+        p.decide("need|shop|qa|stuck|2", "shop/qa", 0.6, false, false, t(2 * BREAK_WAIT_S + 1));
+        assert!(!p.held("need|shop|dev|stuck|1"), "gone once older than twice the break wait");
+        assert!(p.held("need|shop|qa|stuck|2"));
     }
 
     #[test]

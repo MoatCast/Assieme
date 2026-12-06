@@ -14,6 +14,8 @@ const HIGH_TOKENS: &str = "Paused by the High token use rule.";
 const KEEPS_ACTING: &str = "Paused by the Keeps acting when blocked rule.";
 /// A queued pause is pressed at the agent's next tool boundary, or this long after it was queued.
 pub const BOUNDARY_WAIT_S: i64 = 120;
+/// A queued pause whose team has had no view for this long is dropped: its team stopped or is no longer built.
+pub const STALE_QUEUE_S: i64 = 5 * BOUNDARY_WAIT_S;
 
 /// Why an agent is paused. Every pause, from a failed nudge or a rule, goes through [`request_pause`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -217,13 +219,21 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
     let before = st.clone();
     for (k, x) in pending(&mut st).clone() {
         let (team, role) = k.split_once('/').unwrap_or((&k, ""));
-        let Some(view) = views.iter().find(|v| v["team"] == team) else { continue }; // not looked at this tick
-        let Some(q) = pane(views, team, role).filter(|q| q["state"] != "exited" && q["address"] == x["address"]) else {
-            pending(&mut st).remove(&k);
+        let Some(view) = views.iter().find(|v| v["team"] == team) else {
+            // not looked at this tick; dropped once its team has been out of view for long
+            if parse_ts(&x["at"]).is_none_or(|at| (now - at).as_secs() > STALE_QUEUE_S) {
+                drop_queued(&mut st, &k, &x, "no_view", now, log);
+            }
             continue;
         };
-        if parse_ts(&q["turn_at"]).zip(parse_ts(&x["at"])).is_some_and(|(turn, at)| turn > at) {
-            pending(&mut st).remove(&k); // the person took over before the pause was pressed
+        let Some(q) = pane(views, team, role).filter(|q| q["state"] != "exited" && q["address"] == x["address"]) else {
+            drop_queued(&mut st, &k, &x, "agent_gone", now, log);
+            continue;
+        };
+        // the person took over before the pause was pressed; a turn a teammate's message started is no reason
+        let new_turn = parse_ts(&q["turn_at"]).zip(parse_ts(&x["at"])).is_some_and(|(turn, at)| turn > at);
+        if new_turn && q["turn_from_agent"] != true {
+            drop_queued(&mut st, &k, &x, "person_took_over", now, log);
             continue;
         }
         let busy = match x["session"].as_str() {
@@ -252,6 +262,25 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
     if st != before {
         save(&st);
     }
+}
+
+/// Removes the queued pause `k` without pressing it, and records why in Activity.
+fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, log: Option<&Path>) {
+    pending(st).remove(k);
+    let (team, role) = k.split_once('/').unwrap_or((k, ""));
+    let reason = Reason::of(&x["reason"]);
+    live::record(Record {
+        action: "fix_pause_dropped",
+        agent: role,
+        reason: reason.text(),
+        team: Some(team),
+        by: "auto",
+        address: x["address"].as_str(),
+        log,
+        now: Some(now),
+        extra: obj(json!({"of": x["of"], "pause_reason": reason, "result": why})),
+        ..Default::default()
+    });
 }
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused.
@@ -327,9 +356,9 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
         parse_ts(&x["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string());
     let reason = Reason::of(&x["reason"]);
     let m = &x["measured"];
-    let (text, detail) = match rule_card(reason, role, m) {
-        Some(card) => card,
-        None => (reason.text().to_string(), nudge_detail(m)),
+    let (text, detail) = match reason {
+        Reason::Nudge => (reason.text().to_string(), nudge_detail(m)),
+        _ => rule_card(reason, role, m),
     };
     Some(
         json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"], "reason": reason}, "text": text, "reason": reason,
@@ -338,36 +367,46 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
     )
 }
 
-/// A pause rule's card: what it measured, then what Resume and a hint do (Paper "pause card"). None without a
-/// measurement, as for a nudge's pause or a repeat after its nudge failed.
-fn rule_card(reason: Reason, role: &str, m: &Value) -> Option<(String, String)> {
-    match reason {
-        Reason::HighTokens => {
-            let tokens = m["tokens"].as_i64().filter(|t| *t > 0)?;
-            let times = m["value"].as_f64()?;
-            Some((
-                format!(
-                    "Used {} tokens over its last 20 steps, {times:.1} times this repository’s usual rate.",
-                    crate::budget::words(tokens)
-                ),
-                format!(
-                    "No progress was lost. Resume lets {role} carry on as it was; a hint tells it what to change first."
-                ),
-            ))
-        }
-        Reason::KeepsActing => {
-            let command = m["command"].as_str().filter(|c| !c.is_empty())?;
-            let blocker = crate::ladder::blockers::Blocker::of_name(m["blocker"].as_str()?)?;
-            let n = m["value"].as_f64()? as i64;
-            Some((
-                format!("{n} more commands after `{command}` failed: {}.", blocker.class()),
-                format!(
-                    "{role} cannot fix this on its own. Give it a hint {}, or resume it to let it try another way.",
-                    blocker.once()
-                ),
-            ))
-        }
-        Reason::Nudge => None,
+/// A pause rule's card: what it measured, then what Resume and a hint do (Paper "pause card"). Without a measurement,
+/// the rule's own line; a repeat after a failed nudge names its pattern. Never a nudge's detail.
+fn rule_card(reason: Reason, role: &str, m: &Value) -> (String, String) {
+    let try_another = "Give it a hint, or resume it to let it try another way.";
+    if reason == Reason::HighTokens {
+        let used = m["tokens"].as_i64().filter(|t| *t > 0).zip(m["value"].as_f64()).map(|(tokens, times)| {
+            format!(
+                "Used {} tokens over its last 20 steps, {times:.1} times this repository’s usual rate.",
+                crate::budget::words(tokens)
+            )
+        });
+        let detail = format!(
+            "No progress was lost. Resume lets {role} carry on as it was; a hint tells it what to change first."
+        );
+        return (used.unwrap_or_else(|| reason.text().to_string()), detail);
+    }
+    if let Some(d) = m["repeated"].as_str() {
+        let what = crate::ladder::nudge::reason(d).trim_end_matches('.');
+        return (
+            format!("{what}, after its one suggestion did not help."),
+            format!("{role} kept to the same approach after Assieme’s suggestion. {try_another}"),
+        );
+    }
+    let blocked = m["command"]
+        .as_str()
+        .filter(|c| !c.is_empty())
+        .zip(m["blocker"].as_str().and_then(crate::ladder::blockers::Blocker::of_name))
+        .zip(m["value"].as_f64());
+    match blocked {
+        Some(((command, blocker), n)) => (
+            format!("{} more commands after `{command}` failed: {}.", n as i64, blocker.class()),
+            format!(
+                "{role} cannot fix this on its own. Give it a hint {}, or resume it to let it try another way.",
+                blocker.once()
+            ),
+        ),
+        None => (
+            reason.text().to_string(),
+            format!("{role} kept running commands after a command failed in a way it cannot fix. {try_another}"),
+        ),
     }
 }
 

@@ -946,12 +946,13 @@ impl Brain {
                 | Act::Failed { session, id, .. } => (session.clone(), id.clone()),
                 Act::Pause { session, .. } => (session.clone(), String::new()),
             };
-            if !on {
-                outbox.refuse(&id, "today");
-                continue;
-            }
+            // a lift only clears the gate: applied with the switch off too, or an old deny answers once it is back on
             if let Act::Lift { .. } = act {
                 gate.remove(&session, &id);
+                continue;
+            }
+            if !on {
+                outbox.refuse(&id, "today");
                 continue;
             }
             let found = gate.terminal_of(&session).and_then(|t| Some((terminals.get(&t)?.clone(), t)));
@@ -1111,6 +1112,7 @@ impl Brain {
         for p in built["panes"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             p.remove("refused");
             p.remove("turn_at");
+            p.remove("turn_from_agent");
             p.remove("session_id");
             p.remove("pending_call");
         }

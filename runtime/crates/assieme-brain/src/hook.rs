@@ -65,9 +65,16 @@ fn find_tty(mut pid: i32) -> Option<String> {
 
 /// Writes `line` to the brain's socket within `HOOK_SEND_TIMEOUT` per write, never reading a reply. False on any error.
 pub fn send(line: &[u8], socket: &Path) -> bool {
-    let Ok(mut stream) = UnixStream::connect(socket) else { return false };
-    stream.set_write_timeout(Some(HOOK_SEND_TIMEOUT)).is_ok() && stream.write_all(line).is_ok()
+    send_within(line, socket, HOOK_SEND_TIMEOUT)
 }
+
+fn send_within(line: &[u8], socket: &Path, timeout: std::time::Duration) -> bool {
+    let Ok(mut stream) = UnixStream::connect(socket) else { return false };
+    stream.set_write_timeout(Some(timeout)).is_ok() && stream.write_all(line).is_ok()
+}
+
+/// The `gate.delivered` write's own budget: the hint is already printed, so a busy brain gets longer than a signal.
+const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("gate") {
@@ -112,8 +119,18 @@ pub fn gate_command(payload: &serde_json::Value) -> Option<String> {
     Some(crate::ladder::nudge::command_key(&command))
 }
 
-/// Set while the gate prints: the watchdog then leaves the exit to it.
-static PRINTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Who owns the hook's way out: still running, printing (the watchdog then waits), or the watchdog exiting.
+static RACE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(RUNNING);
+const RUNNING: u8 = 0;
+const PRINTING: u8 = 1;
+const EXITING: u8 = 2;
+
+/// Claims the hook's one way out for `side` (PRINTING or EXITING): true for whichever claims it first, so the watchdog
+/// never exits mid-print and a print never starts once the watchdog is exiting.
+fn claim(race: &std::sync::atomic::AtomicU8, side: u8) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    race.compare_exchange(RUNNING, side, SeqCst, SeqCst).is_ok()
+}
 
 /// `asm hook gate <kind>`, on `PreToolUse`: asks the brain (`gate.ask`) whether to hand the agent a hint, refuse the
 /// call, or say nothing, and prints that. A watchdog exits 0 with no output at [`GATE_TIMEOUT`], so no socket, a
@@ -123,7 +140,7 @@ fn gate(kind: &str) -> i32 {
     std::panic::set_hook(Box::new(|_| {})); // a panic is a silent exit 0 below, never text on the agent's screen
     std::thread::spawn(move || {
         std::thread::sleep(GATE_TIMEOUT);
-        if !PRINTING.load(std::sync::atomic::Ordering::SeqCst) {
+        if claim(&RACE, EXITING) {
             std::process::exit(0);
         }
     });
@@ -161,12 +178,13 @@ fn ask(kind: &str, deadline: std::time::Instant) -> Option<()> {
     let mut out = serde_json::to_vec(output).ok()?;
     out.push(b'\n');
     left()?; // past the deadline the watchdog may already be exiting: print nothing rather than half
-    PRINTING.store(true, std::sync::atomic::Ordering::SeqCst); // held through the confirmation: the watchdog waits
+    if !claim(&RACE, PRINTING) {
+        return None; // the watchdog is exiting
+    } // held through the confirmation: the watchdog waits
     let printed = std::io::stdout().lock().write_all(&out).and_then(|()| std::io::stdout().flush()).is_ok();
     if printed && output["hookSpecificOutput"].get("additionalContext").is_some() {
         confirm_delivered(&socket, &result["id"]); // fire and forget
     }
-    PRINTING.store(false, std::sync::atomic::Ordering::SeqCst);
     Some(())
 }
 
@@ -178,19 +196,30 @@ fn ask_params(kind: &str, terminal: &str, payload: &serde_json::Value) -> serde_
                        "command": gate_command(payload), "agent_id": text("agent_id")})
 }
 
-/// `gate.delivered` for the hint `id` just printed, on its own [`HOOK_SEND_TIMEOUT`], not what is left of the gate's
+/// `gate.delivered` for the hint `id` just printed, on its own [`CONFIRM_TIMEOUT`], not what is left of the gate's
 /// deadline: a hint printed near the deadline is still confirmed.
 fn confirm_delivered(socket: &Path, id: &serde_json::Value) -> bool {
     let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "gate.delivered", "params": {"id": id}});
     let Ok(mut line) = serde_json::to_vec(&call) else { return false };
     line.push(b'\n');
-    send(&line, socket)
+    send_within(&line, socket, CONFIRM_TIMEOUT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::BufRead;
+
+    #[test]
+    fn only_one_of_printing_and_the_watchdog_exit_proceeds() {
+        use std::sync::atomic::AtomicU8;
+        let race = AtomicU8::new(RUNNING);
+        assert!(claim(&race, EXITING), "the watchdog first");
+        assert!(!claim(&race, PRINTING), "then nothing is printed");
+        let race = AtomicU8::new(RUNNING);
+        assert!(claim(&race, PRINTING), "printing first");
+        assert!(!claim(&race, EXITING), "then the watchdog waits for it");
+    }
 
     #[test]
     fn a_delivered_hint_is_confirmed_on_its_own_budget_after_the_gate_deadline() {

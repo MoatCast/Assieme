@@ -224,6 +224,25 @@ fn a_queued_pause_is_dropped_when_the_person_took_over() {
     assert!(paused_entry().is_null());
     fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(10), Some(&log));
     assert_eq!(presses(&seen), 0, "the queued entry is gone");
+    let rows: Vec<Value> =
+        std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let dropped: Vec<_> = rows.iter().filter(|r| r["action"] == "fix_pause_dropped").collect();
+    assert_eq!(dropped.len(), 1, "a dropped pause is recorded: {rows:?}");
+    assert_eq!(dropped[0]["result"], "person_took_over");
+}
+
+#[test]
+fn a_queued_pause_waits_through_a_turn_a_teammate_started() {
+    let s = scratch("teammate-turn");
+    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    assert!(request(Reason::HighTokens, None, &log));
+    let mut v = view("working", false, &[]);
+    v[0]["panes"][0]["turn_at"] = json!((t0() + SignedDuration::from_secs(3)).to_string());
+    v[0]["panes"][0]["turn_from_agent"] = json!(true); // the planner's message started this turn
+    fixes::press_pending(&v, &rt, t0() + SignedDuration::from_secs(5), Some(&log));
+    assert_eq!(presses(&seen), 1, "pressed at the tool boundary as usual");
 }
 
 #[test]
@@ -258,4 +277,37 @@ fn the_card_names_its_rule_and_measurement() {
     );
     let c = card(Reason::KeepsActing, json!({"rule": "keeps_acting", "value": 0.0}));
     assert_eq!(c["text"], "Paused by the Keeps acting when blocked rule.", "no measurement: the rule's own line");
+    assert_eq!(
+        c["detail"],
+        "dev kept running commands after a command failed in a way it cannot fix. Give it a hint, or resume it to let it try another way."
+    );
+    let c = card(Reason::KeepsActing, json!({"rule": "keeps_acting", "value": 0.0, "repeated": "repeat_error"}));
+    assert_eq!(
+        c["text"],
+        "It ran the same command again and again with the same result, after its one suggestion did not help."
+    );
+    assert_eq!(
+        c["detail"],
+        "dev kept to the same approach after Assieme’s suggestion. Give it a hint, or resume it to let it try another way."
+    );
+    let c = card(Reason::HighTokens, json!({"rule": "high_tokens", "value": 3.2}));
+    assert_eq!(c["text"], "Paused by the High token use rule.");
+    assert!(!c["detail"].as_str().unwrap().contains("null"), "{}", c["detail"]);
+}
+
+#[test]
+fn a_queued_pause_for_a_team_with_no_view_is_dropped_after_a_while() {
+    let s = scratch("no-view");
+    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    assert!(request(Reason::HighTokens, None, &log));
+    let at = |secs: i64| t0() + SignedDuration::from_secs(secs);
+    fixes::press_pending(&[], &rt, at(fixes::BOUNDARY_WAIT_S), Some(&log));
+    assert_eq!(fixes::paused_teams(), ["shop".to_string()].into(), "kept while its team may come back into view");
+    fixes::press_pending(&[], &rt, at(fixes::STALE_QUEUE_S + 1), Some(&log));
+    assert!(fixes::paused_teams().is_empty(), "then dropped");
+    assert_eq!(presses(&seen), 0);
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("\"no_view\""), "{text}");
 }

@@ -361,11 +361,11 @@ impl Runner {
                 let normal = w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable());
                 let stages = stages.get_or_insert_with(|| super::nudge::load_stages(&dir));
                 let mut fired = w.pause.check(&super::pauserules::Rules::load(stages), normal);
-                let again = team.as_ref().is_some_and(|(t, r)| {
-                    alarms.iter().any(|a| super::nudge::nudges(a.detector) && crate::fixes::nudged(t, r, a.detector))
+                let again = team.as_ref().and_then(|(t, r)| {
+                    alarms.iter().find(|a| super::nudge::nudges(a.detector) && crate::fixes::nudged(t, r, a.detector))
                 });
-                if again && w.pause.repeat_after_cap() {
-                    fired.push(("keeps_acting", 0.0, serde_json::json!({})));
+                if let Some(a) = again.filter(|_| w.pause.repeat_after_cap()) {
+                    fired.push(("keeps_acting", 0.0, serde_json::json!({"repeated": a.detector})));
                 }
                 for (rule, value, mut detail) in fired {
                     let since = w.turn.first().map_or(at, |e| e.at);

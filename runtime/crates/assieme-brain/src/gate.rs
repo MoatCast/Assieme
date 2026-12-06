@@ -82,9 +82,11 @@ impl Gate {
         list.push(p);
     }
 
-    /// Removes the hint or deny `id` (a deny lifted by progress, a hint not delivered in time). True if it was there.
+    /// Removes the hint or deny `id` (a deny lifted by progress, a hint not delivered in time), and ends the wait for
+    /// a hint answered but never confirmed. True if it was still pending.
     pub fn remove(&self, session: &str, id: &str) -> bool {
         let mut st = self.lock();
+        st.answered.remove(id);
         let Some(list) = st.pending.get_mut(session) else { return false };
         let n = list.len();
         list.retain(|x| x.id() != id);
@@ -255,6 +257,17 @@ mod tests {
         assert!(!g.confirm("never-answered", t()));
         assert_eq!(g.delivered(), vec![("h1".to_string(), t())]);
         assert!(g.delivered().is_empty(), "drained");
+    }
+
+    #[test]
+    fn removing_an_answered_hint_ends_its_wait_for_a_confirmation() {
+        let g = Gate::default();
+        g.put("s1", hint("h1", "w1"));
+        assert_eq!(g.answer("s1", "w1", Some("ls"), t())["event"], "hint");
+        assert!(g.waiting("h1"), "answered, not yet confirmed");
+        g.remove("s1", "h1"); // the tracker dropped or scored its case
+        assert!(!g.waiting("h1"), "never left waiting for good");
+        assert!(!g.confirm("h1", t()), "a late confirmation counts for nothing");
     }
 
     #[test]

@@ -202,6 +202,29 @@ fn the_today_switch_drops_every_act_and_the_gate_answers_null() {
 }
 
 #[test]
+fn a_lift_while_switched_to_today_still_clears_the_deny_for_when_the_switch_goes_back() {
+    let s = scratch("today-lift");
+    let (b, gate, outbox) = brain(&s);
+    gate.answer("sess", "w1", None, now());
+    let deny = assieme_brain::gate::Pending::Deny {
+        commands: vec![assieme_brain::ladder::nudge::command_key("cargo test")],
+        reason: "r".into(),
+        id: "d1:deny".into(),
+        terminal: "w1".into(),
+        shadow: false,
+    };
+    gate.put("sess", deny);
+    let settings = s.dir.join("state/assieme/settings.json");
+    std::fs::write(&settings, json!({"ladder": {"nudges": "today"}}).to_string()).unwrap();
+    outbox.put(Act::Lift { session: "sess".into(), id: "d1:deny".into() });
+    b.tick(Some(now()), None);
+    assert!(outbox.refused().is_empty(), "a lift is never refused");
+    std::fs::write(&settings, json!({"ladder": {"nudges": "ladder"}}).to_string()).unwrap();
+    b.tick(Some(now()), None);
+    assert_eq!(event(&gate.answer("sess", "w1", Some("cargo test"), now())), Value::Null, "the old deny is gone");
+}
+
+#[test]
 fn ladder_nudges_are_never_judged_by_check_outcomes() {
     let s = scratch("judged");
     let (b, gate, outbox) = brain(&s);

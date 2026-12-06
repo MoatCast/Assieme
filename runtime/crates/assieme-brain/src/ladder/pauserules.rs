@@ -171,8 +171,20 @@ impl Pauses {
         let rules = Rules::load(stages);
         let bound = if f.rule == "high_tokens" { rules.bound } else { rules.after_blocked as f64 };
         let day = now.strftime("%Y-%m-%d").to_string();
-        let count =
-            f.team.as_ref().map_or(0, |(t, _)| self.today.get(&(t.clone(), f.rule, day.clone())).copied().unwrap_or(0));
+        let count = f.team.as_ref().map_or(0, |(t, _)| {
+            // after a restart, today's acted pauses are read back from the log once, so the cap holds
+            *self.today.entry((t.clone(), f.rule, day.clone())).or_insert_with(|| {
+                crate::adapters::rows(&log_path(dir))
+                    .iter()
+                    .filter(|r| {
+                        r.get("acted") == Some(&Value::Bool(true))
+                            && r.get("rule").and_then(Value::as_str) == Some(f.rule)
+                    })
+                    .filter(|r| r.get("team").and_then(Value::as_str) == Some(t))
+                    .filter(|r| r.get("logged").and_then(Value::as_str).is_some_and(|l| l.starts_with(&day)))
+                    .count()
+            })
+        });
         let acted = settings["pause_rules"][f.rule] == true
             && stage == Stage::Live
             && f.team.is_some()
@@ -185,7 +197,8 @@ impl Pauses {
         };
         let row = json!({"at": f.at.to_string(), "logged": now.to_string(), "agent": f.agent.to_string_lossy(),
             "id": id, "rule": f.rule, "value": (f.value * 100.0).round() / 100.0, "bound": bound, "stage": stage,
-            "acted": acted, "ours": f.team.is_some(), "capped": count >= DAILY_CAP});
+            "acted": acted, "ours": f.team.is_some(), "capped": count >= DAILY_CAP,
+            "team": if acted { f.team.as_ref().map(|t| t.0.clone()) } else { None }});
         super::shadow::append(&log_path(dir), &row);
         if let (true, Some(outbox), Some((team, _))) = (acted, outbox, &f.team) {
             *self.today.entry((team.clone(), f.rule, day)).or_default() += 1;
@@ -543,6 +556,22 @@ mod tests {
         assert_eq!((&rows[3]["acted"], &rows[3]["capped"]), (&json!(false), &json!(true)));
         p.fire(&fired(Some("shop")), &stages("live"), &on(), Some(&outbox), t(86_400), &dir);
         assert_eq!(outbox.take().len(), 1, "a new day");
+    }
+
+    #[test]
+    fn the_daily_cap_survives_a_brain_restart() {
+        let dir = scratch("cap-restart");
+        let outbox = Outbox::default();
+        let mut p = Pauses::default();
+        for i in 0..3 {
+            p.fire(&fired(Some("shop")), &stages("live"), &on(), Some(&outbox), t(i), &dir);
+        }
+        assert_eq!(outbox.take().len(), 3);
+        let mut restarted = Pauses::default();
+        restarted.fire(&fired(Some("shop")), &stages("live"), &on(), Some(&outbox), t(10), &dir);
+        assert!(outbox.take().is_empty(), "today's three pauses are read back from the log");
+        restarted.fire(&fired(Some("cafe")), &stages("live"), &on(), Some(&outbox), t(11), &dir);
+        assert_eq!(outbox.take().len(), 1, "another team has its own count");
     }
 
     #[test]

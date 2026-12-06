@@ -557,6 +557,7 @@ impl Menubar {
         let before: BTreeSet<String> = seen.keys().cloned().collect();
         let (stamp, forget) = (iso(now), iso(now - jiff::SignedDuration::from_secs(FORGET_S)));
         let mut ladder = Ladder::new(self.store.parent().unwrap_or(Path::new(".")), teams, st);
+        ladder.policy.forget_closed(&found.iter().map(|(k, _)| k.as_str()).collect());
         let mut out = vec![];
         for (key, mut e) in found {
             let on = e.is_object() && st["notify"][s(&e, "kind")] != false;
