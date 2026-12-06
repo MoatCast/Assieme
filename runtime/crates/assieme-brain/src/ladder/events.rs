@@ -127,6 +127,9 @@ struct Open {
 #[derive(Default)]
 struct Builder {
     out: Stream,
+    /// The row being read, and the row each event came from (parallel to `out.events`).
+    row: usize,
+    rows: Vec<usize>,
     open: BTreeMap<String, Open>,
     /// Call ids already closed: a resumed session's log repeats the earlier rows.
     closed: BTreeSet<String>,
@@ -141,11 +144,13 @@ struct Builder {
 
 impl Builder {
     fn push(&mut self, at: Timestamp, kind: Kind) {
+        self.rows.push(self.row);
         self.out.events.push(Event::new(at, kind));
     }
 
     fn usage(&mut self, at: Timestamp, tokens: i64) {
         if tokens > 0 {
+            self.rows.push(self.row);
             self.out.events.push(Event { tokens, ..Event::new(at, Kind::Usage) });
         }
     }
@@ -188,6 +193,7 @@ impl Builder {
         }
         let edits = if failed { vec![] } else { call.edits };
         self.edited.extend(edits.iter().cloned());
+        self.rows.push(self.row);
         self.out.events.push(Event {
             tool: call.tool,
             input: call.input,
@@ -218,7 +224,8 @@ fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
     let mut b = Builder { keep, ..Builder::default() };
     // Rows repeat by uuid in a resumed session; a message split over rows repeats its usage and stop reason.
     let (mut rows_seen, mut counted, mut stopped) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    for o in rows {
+    for (i, o) in rows.iter().enumerate() {
+        b.row = i;
         if let Some(uuid) = o.get("uuid").and_then(Value::as_str)
             && !rows_seen.insert(uuid)
         {
@@ -304,6 +311,13 @@ fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
     Ok(b)
 }
 
+/// The row each event of `claude(rows)` or `codex(rows)` came from, by event index: a call's is its result's. Rows a
+/// resumed log repeats add no event, so the rows are in file order whatever the timestamps say.
+pub(crate) fn event_rows(rows: &[Map<String, Value>], codex: bool) -> Vec<usize> {
+    let built = if codex { codex_rows(rows, false) } else { claude_rows(rows, false) };
+    built.map(|b| b.rows).unwrap_or_default()
+}
+
 pub fn codex(rows: &[Map<String, Value>]) -> Stream {
     codex_rows(rows, false).map(|b| b.out).unwrap_or_default()
 }
@@ -311,7 +325,8 @@ pub fn codex(rows: &[Map<String, Value>]) -> Stream {
 fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
     let mut b = Builder { keep, ..Builder::default() };
     let mut last_total = None; // the same count is re-emitted between calls
-    for o in rows {
+    for (i, o) in rows.iter().enumerate() {
+        b.row = i;
         let row_type = o.get("type").and_then(Value::as_str);
         let at = o.get("timestamp").and_then(crate::model::parse_ts);
         if row_type == Some("compacted") {
