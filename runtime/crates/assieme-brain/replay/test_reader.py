@@ -90,3 +90,19 @@ def test_never_writes_groups(tmp_path):
     before = gp.read_bytes()
     run(exp, gp, tmp_path / 'o')
     assert gp.read_bytes() == before
+
+
+def test_manifest_fields(tmp_path):
+    secret = 'SECRET-EXAMPLE-TEXT'
+    jl(tmp_path / 'train.jsonl', [{'prompt': secret + str(i), 'completion': ' A' if i % 2 else ' B'} for i in range(3)])
+    out = tmp_path / 'adapter'
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'reader_train.py'), str(tmp_path / 'train.jsonl'),
+                        '--base', 'unsloth/Qwen3.5-0.8B', '--out', str(out), '--dry-run'], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    text = (out / 'manifest.json').read_text()
+    m = json.loads(text)
+    for k in ('base', 'base_revision', 'rows', 'rows_dropped', 'dropped_share', 'steps', 'seed', 'final_loss',
+              'unsloth_version', 'transformers_version'):
+        assert k in m
+    assert m['rows'] == 3 and m['seed'] == 3407 and m['final_loss'] is None
+    assert secret not in text and secret not in r.stdout + r.stderr
