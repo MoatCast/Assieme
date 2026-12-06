@@ -50,8 +50,8 @@ pub fn moments(path: &Path, source: &str) -> Vec<Moment> {
 /// -> its signals); and how many of those gave no label.
 fn read_log(path: &Path, source: &str, signals: &mut BTreeMap<String, Vec<Signal>>) -> (Vec<Moment>, u64) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let nested = super::subagent_log(path);
     let rows = adapters::rows(path);
+    let nested = super::subagent_log(path, &rows);
     // the hooks' `session_id`: Claude Code names its log after it, Codex writes it in its first row
     let id = if source == "codex" {
         let meta = rows.iter().find(|o| o.get("type").and_then(Value::as_str) == Some("session_meta"));

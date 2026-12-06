@@ -304,8 +304,12 @@ pub fn run(claude: &Path, codex: &Path, log: Option<&Path>, labels: Option<&Path
     let mut streams = vec![];
     for (dir, source) in [(claude, "claude-code"), (codex, "codex")] {
         // replay sees what the live runner sees: no subagent logs, and no sessions the ladder staged itself
-        for path in adapters::glob_deep(dir).into_iter().filter(|p| !super::subagent_log(p)) {
-            let stream = events::read(&path, source, None);
+        for path in adapters::glob_deep(dir) {
+            let rows = events::tail_rows(&path, source, None);
+            if super::subagent_log(&path, &rows) {
+                continue;
+            }
+            let stream = if source == "codex" { events::codex(&rows) } else { events::claude(&rows) };
             if log.is_none() && stream.cwd.as_deref().is_some_and(super::staged) {
                 continue;
             }
@@ -600,6 +604,14 @@ mod tests {
         };
         write("p/a/subagents/agent-x.jsonl", "/w");
         write("q/b.jsonl", &format!("{}/.local/share/assieme-dev/staged/stuck-tool/repo", crate::rules::home()));
+        std::fs::create_dir_all(&none).unwrap();
+        let spawned = [
+            json!({"type": "session_meta", "timestamp": at(100).to_string(), "payload": {"cwd": "/w",
+                   "source": {"subagent": {"thread_spawn": {"parent_thread_id": "t1"}}}}}),
+            json!({"type": "response_item", "timestamp": at(100).to_string(),
+                   "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}}),
+        ];
+        std::fs::write(none.join("rollout-x.jsonl"), spawned.map(|r| r.to_string()).join("\n")).unwrap();
         assert_eq!(run(&claude, &none, None, None).unwrap()["sessions"], 0);
         write("p/a.jsonl", "/w");
         assert_eq!(run(&claude, &none, None, None).unwrap()["sessions"], 1);
