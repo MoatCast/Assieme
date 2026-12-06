@@ -63,6 +63,17 @@ pub struct BlockedCall {
     pub output: String,
 }
 
+/// A call with its text, for a nudge's evidence. Kept apart from `Event`, which holds none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallText {
+    pub at: Timestamp,
+    pub tool: String,
+    /// The shell command; "" for any other tool.
+    pub command: String,
+    pub output: String,
+    pub failed: bool,
+}
+
 impl Event {
     pub(crate) fn new(at: Timestamp, kind: Kind) -> Event {
         Event {
@@ -125,6 +136,7 @@ struct Builder {
     /// Set by `blocked_calls`: keep the text of blocked calls.
     keep: bool,
     blocked: Vec<BlockedCall>,
+    calls: Vec<CallText>,
 }
 
 impl Builder {
@@ -169,6 +181,10 @@ impl Builder {
         if let (true, Some(blocker)) = (self.keep, blocker) {
             let (command, output) = (call.command.clone(), output.to_string());
             self.blocked.push(BlockedCall { at, blocker, command, output });
+        }
+        if self.keep {
+            let (tool, command, output) = (call.tool.clone(), call.command.clone(), output.to_string());
+            self.calls.push(CallText { at, tool, command, output, failed });
         }
         let edits = if failed { vec![] } else { call.edits };
         self.edited.extend(edits.iter().cloned());
@@ -374,6 +390,16 @@ pub fn blocked_calls(rows: &[Map<String, Value>], source: &str) -> Vec<BlockedCa
         _ => return vec![],
     };
     built.map(|b| b.blocked).unwrap_or_default()
+}
+
+/// Every closed call with its text, oldest first. `source` is `status::Agent::source`.
+pub fn call_texts(rows: &[Map<String, Value>], source: &str) -> Vec<CallText> {
+    let built = match source {
+        "claude-code" => claude_rows(rows, true),
+        "codex" => codex_rows(rows, true),
+        _ => return vec![],
+    };
+    built.map(|b| b.calls).unwrap_or_default()
 }
 
 /// The files an `apply_patch` call writes.

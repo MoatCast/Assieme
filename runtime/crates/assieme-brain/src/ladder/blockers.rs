@@ -59,6 +59,21 @@ impl Blocker {
         }
     }
 
+    /// What a nudge tells the agent: the person's part, and what the agent must not do instead. `needs` speaks to the
+    /// person.
+    pub fn agent_need(self) -> &'static str {
+        match self {
+            Blocker::Permission => "The person must allow this command; do not try to get around the refusal.",
+            Blocker::Credential => {
+                "The person must sign in or provide the credential; do not look for or create credentials."
+            }
+            Blocker::Network => {
+                "The person must check that the service is running and reachable; do not change network or proxy settings."
+            }
+            Blocker::MissingTool => "The person must install the tool or name another; do not install it yourself.",
+        }
+    }
+
     pub fn needs(self) -> &'static str {
         match self {
             Blocker::Permission => "Allow this command, or run it yourself and tell the agent the result.",
