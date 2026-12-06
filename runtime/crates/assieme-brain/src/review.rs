@@ -499,19 +499,7 @@ impl Review {
     pub fn get(&self, team: &str, role: &str, retest: bool) -> Result<Value, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
         let (tip, mut files) = (tip(&project, &branch), self.files(&project, &base, &branch));
-        // The viewer reads git's plain format, whatever the person's own git settings say.
-        let range = format!("{base}...{branch}");
-        let plain = [
-            "-c",
-            "core.quotepath=off",
-            "diff",
-            "-M",
-            "--no-color",
-            "--no-ext-diff",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-        ];
-        let diff = git(&project, &[&plain[..], &[&range]].concat()).out;
+        let diff = branch_diff(&project, &base, &branch);
         let too_big = diff.len() > MAX_DIFF;
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
@@ -1119,6 +1107,22 @@ fn base_name(project: &str) -> String {
 
 fn has_branch(project: &str, branch: &str) -> bool {
     git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok()
+}
+
+/// The branch's diff from its base in git's plain format, whatever the person's own git settings say.
+fn branch_diff(project: &str, base: &str, branch: &str) -> String {
+    let plain =
+        ["-c", "core.quotepath=off", "diff", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+    git(project, &[&plain[..], &[&format!("{base}...{branch}")]].concat()).out
+}
+
+impl Review {
+    /// The branch tip and its diff, as `get` reads them, with None for a diff over `MAX_DIFF`. Starts no test run.
+    pub(crate) fn tip_and_diff(&self, team: &str, role: &str) -> Result<(String, Option<String>), ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let diff = branch_diff(&project, &base, &branch);
+        Ok((tip(&project, &branch), (diff.len() <= MAX_DIFF).then_some(diff)))
+    }
 }
 
 pub(crate) fn tip(project: &str, branch: &str) -> String {
