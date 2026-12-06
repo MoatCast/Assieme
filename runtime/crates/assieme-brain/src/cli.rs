@@ -160,7 +160,7 @@ enum StuckCmd {
     Report,
     /// How the shadow log's acted decisions since a date turned out, per kind: counts and rates only.
     Realised {
-        /// A date, `YYYY-MM-DD` (UTC).
+        /// A date, `YYYY-MM-DD` (UTC); decisions are kept by when they were logged.
         #[arg(long)]
         since: String,
         /// The stuck decisions log (default: `shadow-stuck.jsonl` in the state folder).

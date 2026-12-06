@@ -26,7 +26,7 @@ struct Model {
     lambda: BTreeMap<&'static str, Option<f64>>,
 }
 
-/// The model, read once and lazily; `None` when it can't be (one note per start, no decisions).
+/// The model, read once and lazily (weights or a threshold written after the first load need a brain restart); `None` when it can't be (one note per start, no decisions).
 pub struct Stuck {
     dir: PathBuf,
     model: Mutex<Option<Option<Model>>>,
@@ -109,7 +109,11 @@ pub fn realised(
         let codex = codex_dirs.iter().any(|c| path.starts_with(c));
         let (kind, source) = if codex { ("codex", "codex") } else { ("claude", "claude-code") };
         let rows = cache.entry(&d.agent).or_insert_with(|| stretches_of(path, source));
-        let hit = rows.iter().find(|r| r.label.is_some() && (r.at - crate::adapters::seconds(d.at)).abs() <= 1.0);
+        let hit = rows.iter().find(|r| {
+            r.label.is_some()
+                && r.detector == d.evidence["alarm"]
+                && (r.at - crate::adapters::seconds(d.at)).abs() <= 1.0
+        });
         let cell = out.get_mut(kind).expect("both kinds");
         cell.0 += 1;
         if let Some(r) = hit {
@@ -128,7 +132,8 @@ pub fn realised(
             (k.to_string(), v)
         })
         .collect();
-    json!({"since": since.to_string(), "kinds": kinds})
+    json!({"since": since.to_string(), "kinds": kinds,
+        "note": "joined is at most acted: acted decisions on polling alarms and on later alarms of a stretch never join"})
 }
 
 /// `realised` over a stuck log and the transcripts it names, read from disk.
@@ -340,5 +345,25 @@ mod tests {
         assert!(over(&run(22, 5)));
         assert!(!over(&run(22, 0)));
         assert_eq!(run(0, 0)["acted"], json!(0));
+        // two alarms on one call (same `at`, different detectors) join the one stretch once
+        let mut two = decision("/a.jsonl", 1000, true);
+        let mut other = two.clone();
+        other.evidence["alarm"] = json!("cusum_failures");
+        two.evidence["alarm"] = json!("repeat_same");
+        let rows = |_: &Path, _: &str| {
+            vec![stretches::Stretch {
+                session: "s".into(),
+                kind: "claude".into(),
+                public: false,
+                staged: false,
+                at: 1000.0,
+                detector: "repeat_same".into(),
+                hours: 1.0,
+                label: Some("false alarm".into()),
+                features: Features::default(),
+            }]
+        };
+        let v = realised(&[two, other], at(0), &[], rows)["kinds"]["claude"].clone();
+        assert_eq!((v["acted"].as_u64(), v["joined"].as_u64(), v["wrong"].as_u64()), (Some(2), Some(1), Some(1)));
     }
 }
