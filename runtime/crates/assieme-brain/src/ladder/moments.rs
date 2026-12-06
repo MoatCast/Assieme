@@ -30,6 +30,9 @@ pub struct Moment {
     pub version: Option<String>,
     pub subagent: bool,
     pub staged: bool,
+    /// The log row the window ends on (not exported).
+    #[serde(skip)]
+    pub row: usize,
 }
 
 const SETTLE_S: f64 = 10.0; // an end or an error counts once no prompt could still be about to follow it
@@ -75,7 +78,7 @@ pub(crate) struct Facts {
     pub kind: &'static str,
     pub session: String,
     pub staged: bool,
-    about: About,
+    pub(crate) about: About,
 }
 
 /// A log's facts, or None when it has no moments: another source, no timestamp, under 2 rows, or a one-off
@@ -133,10 +136,12 @@ fn retried(failed: &Signal, signals: &[Signal]) -> bool {
 
 /// What a log says about its whole session.
 #[derive(Default)]
-struct About {
-    cwds: BTreeSet<String>,
+pub(crate) struct About {
+    pub(crate) cwds: BTreeSet<String>,
+    /// The cwd as of each row.
+    pub(crate) cwd: Vec<Option<String>>,
     /// The agent's version as of each row.
-    versions: Vec<Option<String>>,
+    pub(crate) versions: Vec<Option<String>>,
     /// Started to answer one request and exit: `claude -p`, `codex exec`.
     one_off: bool,
     subagent: bool,
@@ -144,7 +149,7 @@ struct About {
 
 fn about(rows: &[Map<String, Value>], source: &str) -> About {
     let mut a = About::default();
-    let mut version = None;
+    let (mut version, mut cwd) = (None, None::<String>);
     for o in rows {
         let row_type = o.get("type").and_then(Value::as_str);
         let (fields, version_key) = if source == "codex" {
@@ -157,7 +162,10 @@ fn about(rows: &[Map<String, Value>], source: &str) -> About {
             a.one_off |= o.get("entrypoint").and_then(Value::as_str) == Some("sdk-cli");
             (Some(o), "version")
         };
-        a.cwds.extend(get_str(fields, "cwd").filter(|c| !c.is_empty()).map(String::from));
+        let here = get_str(fields, "cwd").filter(|c| !c.is_empty()).map(String::from);
+        a.cwds.extend(here.clone());
+        cwd = here.or(cwd);
+        a.cwd.push(cwd.clone());
         version = get_str(fields, version_key).map(String::from).or(version);
         a.versions.push(version.clone());
     }
@@ -179,6 +187,8 @@ pub(crate) enum Settled {
     Stuck,
     /// Neither: training only, through both candidates.
     Unscored,
+    /// What follows the progress that settled a false alarm: nothing is confirmed, a new loop may start.
+    AfterProgress,
 }
 
 const SETTLE_WITHIN_S: f64 = 600.0;
@@ -260,7 +270,9 @@ fn settle(
         .find(|a| (from..=to).contains(a));
     let seen = flagged + SETTLE_WITHIN_S;
     match (progress, interrupted) {
-        (Some(p), a) if a.is_none_or(|a| a > p) => vec![(from, to, Settled::FalseAlarm)],
+        (Some(p), a) if a.is_none_or(|a| a > p) => {
+            vec![(from, p, Settled::FalseAlarm), (p, to, Settled::AfterProgress)]
+        }
         // the interrupted window shows the interruption, not the loop; a long stretch is known stuck only near its ends
         (_, Some(a)) if a - SETTLE_WITHIN_S > seen => vec![
             (from, seen, Settled::Stuck),
@@ -334,8 +346,19 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
     found
 }
 
+/// A moment at a call `labels` leaves unlabelled on purpose (no result yet, so it may be waiting for a yes; or refused,
+/// which the log writes the same for a no and for Esc), or at the result of a refused call.
+fn undecided(steps: &[Step], row: usize) -> bool {
+    steps.iter().any(|s| match s.what {
+        What::Call { done, refused, .. } => {
+            (s.row == row && (done.is_none() || refused)) || (refused && done == Some(row))
+        }
+        _ => false,
+    })
+}
+
 /// A log's moments, and how many of `signals` that settle a state gave no label.
-fn from_rows(
+pub(crate) fn from_rows(
     rows: &[Map<String, Value>],
     stem: &str,
     source: &str,
@@ -368,6 +391,7 @@ fn from_rows(
             version: about.versions[row].clone(),
             subagent: nested || about.subagent,
             staged,
+            row,
         });
         true
     };
@@ -417,6 +441,10 @@ fn from_rows(
                 (None | Some("working"), Settled::Stuck) => {
                     (m.label, m.candidates) = (Some(STUCK.into()), vec![STUCK.into()])
                 }
+                // progress settled the stretch: its other moments were the agent at work, not a stuck window
+                (None, Settled::FalseAlarm) if !undecided(&steps, m.row) => {
+                    (m.label, m.candidates) = (Some("working".into()), vec!["working".into()])
+                }
                 (Some("working"), Settled::Unscored) => {
                     (m.label, m.candidates) = (None, vec!["working".into(), STUCK.into()])
                 }
@@ -461,7 +489,7 @@ impl Held {
 /// The hook signals in the brain's signal files (a signal a line) and in `record.py watch` files (their rows'
 /// `signals`), by session id, and how many were read. A signal in more than one file counts once; one of a kind this
 /// build does not know is left out.
-fn read_signals(files: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
+pub(crate) fn read_signals(files: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
     let (mut found, mut seen) = (BTreeMap::<String, Vec<Signal>>::new(), BTreeSet::new());
     for path in files {
         for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
@@ -1323,6 +1351,13 @@ mod tests {
     fn stretch(found: &[Moment], to: i64) -> Vec<(i64, Option<&str>, Vec<&str>)> {
         states(found).into_iter().filter(|m| (11..to).contains(&m.0)).collect()
     }
+    #[test]
+    fn about_gives_the_cwd_of_each_row() {
+        let rows = [json!({"cwd": "/a", "type": "user"}), json!({"type": "user"}), json!({"cwd": "/b"})];
+        let rows: Vec<_> = rows.iter().filter_map(|r| r.as_object().cloned()).collect();
+        let a = about(&rows, "claude-code");
+        assert_eq!(a.cwd, vec![Some("/a".into()), Some("/a".into()), Some("/b".into())]);
+    }
     const BOTH: [&str; 2] = ["working", "stuck or looping"];
 
     #[test]
@@ -1333,12 +1368,68 @@ mod tests {
             stretch(&found, 400),
             vec![
                 (50, Some("working"), vec!["working"]),
-                (70, None, vec![]),
+                (70, Some("working"), vec!["working"]),
                 (90, Some("working"), vec!["working"]),
                 (150, Some("working"), vec!["working"]),
                 (151, None, vec![])
             ]
         );
+    }
+
+    #[test]
+    fn a_false_alarm_labels_its_unlabelled_moments_working_up_to_the_progress() {
+        let found = real_loop([edit(150, "e", "/Users/me/project/src/other.rs"), vec![user(400, json!("x"))]].concat());
+        let ends =
+            |m: &&Moment| m.text.lines().last().is_some_and(|l| l.starts_with("result") || l.starts_with("agent:"));
+        let tail: Vec<_> = found.iter().filter(ends).filter(|m| m.t < 1_795_600_800.0 + 150.0).collect();
+        assert!(!tail.is_empty());
+        assert!(tail.iter().all(|m| m.label.as_deref() == Some("working") && m.candidates == ["working"]), "{tail:?}");
+    }
+
+    #[test]
+    fn a_false_alarm_leaves_refused_and_unanswered_calls_unlabelled() {
+        let mut more = vec![];
+        more.push(call(200, "r1", "Bash", json!({"command": "make refused"})));
+        more.push(result(201, "r1", true, REFUSAL));
+        more.push(call(270, "u1", "Bash", json!({"command": "make unanswered"})));
+        more.extend(edit(400, "e", "/Users/me/project/src/other.rs"));
+        more.push(user(500, json!("thanks")));
+        let found = real_loop(more);
+        let undecided: Vec<_> = found
+            .iter()
+            .filter(|m| {
+                let last = m.text.lines().last().unwrap_or_default();
+                last.contains("make refused") || last.contains("make unanswered") || last.contains("doesn't want")
+            })
+            .collect();
+        assert!(!undecided.is_empty());
+        assert!(
+            undecided.iter().all(|m| m.label.is_none()),
+            "{:?}",
+            undecided.iter().map(|m| (&m.label, m.t)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_second_loop_after_progress_gets_no_working_label_from_the_first() {
+        let mut more = edit(150, "e", "/Users/me/project/src/other.rs");
+        for k in 0..4i64 {
+            let (s, id) = (200 + 40 * k, format!("u{k}"));
+            more.push(call(s, &id, "Bash", json!({"command": "cargo test again"})));
+            more.push(result(s + 1, &id, true, "again ... FAILED"));
+            more.push(say(s + 20, &format!("once more {}", "y".repeat(k as usize))));
+        }
+        more.push(user(500, json!("thanks")));
+        let found = real_loop(more);
+        let later: Vec<_> = states(&found).into_iter().filter(|m| (221..500).contains(&m.0)).collect();
+        assert!(later.contains(&(281, None, vec![])), "{later:?}");
+    }
+
+    #[test]
+    fn a_false_alarm_keeps_facts() {
+        let found = real_loop([edit(150, "e", "/Users/me/project/src/other.rs"), vec![user(400, json!("x"))]].concat());
+        // the log's working labels are untouched and nothing already labelled is overwritten
+        assert!(found.iter().filter(|m| m.label.is_some()).all(|m| m.candidates.len() == 1));
     }
 
     #[test]

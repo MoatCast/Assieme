@@ -121,7 +121,7 @@ struct Builder {
 
 /// A text without secrets, paths and numbers, on one line, cut to `max` characters. Secrets go first: blanking the
 /// numbers or cutting could leave part of a key that no longer matches.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     util::words(&detect::scrub(&scrub_secrets(text))).join(" ").chars().take(max).collect()
 }
 
@@ -383,6 +383,8 @@ pub fn scrub_secrets(text: &str) -> String {
     static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         const NAME: &str = r"[A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_.-]*";
         const QUOTED: &str = r#""(?:\\.|[^"\\])*"|'[^']*'"#;
+        // where a word starts, after a printed `\n`, or after URL-encoded (also twice: `%253D`) or escaped text
+        const STARTS: &str = r"(^|[^A-Za-z0-9]|\\[nrt]|%(?:25)*[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2})";
         [
             // a block with no end line was cut off: the rest of the text is inside it
             (
@@ -390,14 +392,21 @@ pub fn scrub_secrets(text: &str) -> String {
                 "<secret>",
             ),
             (r"sk-ant-[A-Za-z0-9_-]+".into(), "<secret>"),
-            // `sk-` only where a word starts (or after a printed `\n`): "task-list" holds no key
-            (r"(^|[^A-Za-z0-9]|\\[nrt])sk-[A-Za-z0-9_-]{8,}".into(), "${1}<secret>"),
+            // `sk-` only where a word starts: "task-list" holds no key
+            (format!("{STARTS}sk-[A-Za-z0-9_-]{{8,}}"), "${1}<secret>"),
             (r"(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]+|xox[abpr]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}".into(), "<secret>"),
             (
                 r"(?:sk|rk)_live_[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{20,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{20,}"
                     .into(),
                 "<secret>",
             ),
+            // Hugging Face, Tailscale and xAI tokens, where a word starts
+            (
+                format!("{STARTS}(?:hf_[A-Za-z0-9]{{30,}}|tskey-[A-Za-z0-9-]{{10,}}|xai-[A-Za-z0-9]{{20,}})"),
+                "${1}<secret>",
+            ),
+            // a JWT's three long parts are no word
+            (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}".into(), "<secret>"),
             (r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}".into(), "${1}<secret>"),
             // a password inside a URL
             (r#"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"']*:)[^/\s@"']+@"#.into(), "${1}<secret>@"),
@@ -721,6 +730,60 @@ mod tests {
             "the primary key: the user id",
             "open http://localhost:3000/a@b",
             "npm_config_registry",
+        ] {
+            assert_eq!(scrub_secrets(plain), plain);
+        }
+    }
+
+    #[test]
+    fn each_new_token_form_is_replaced() {
+        let jwt = concat!("ey", "Jabcdefghij.abcdefghij.abcdefghij");
+        for input in [
+            format!("{}{}", "hf", "_abcdefghijabcdefghijabcdefghijab"),
+            jwt.to_string(),
+            format!("{}{}", "ts", "key-auth-abcdefghij"),
+            format!("{}{}", "xa", "i-abcdefghijabcdefghijab"),
+        ] {
+            for text in [format!("export X={input} ok"), format!("a\\n{input}"), input.clone()] {
+                let out = scrub_secrets(&text);
+                assert!(out.contains("<secret>") && !out.contains("abcdefghij"), "{text} -> {out}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_token_after_encoded_text_is_replaced() {
+        let hf = format!("{}{}", "hf", "_abcdefghijabcdefghijabcdefghijab");
+        let jwt = concat!("ey", "Jabcdefghij.abcdefghij.abcdefghij");
+        let ts = format!("{}{}", "ts", "key-auth-abcdefghij");
+        let xai = format!("{}{}", "xa", "i-abcdefghijabcdefghijab");
+        let sk = format!("{}{}", "sk", "-proj-abcdefghij");
+        for text in [
+            format!("key%3D{sk}"),
+            format!("key%253D{sk}"),
+            format!("token%253D{hf}"),
+            format!("q\\u003d{sk}"),
+            format!("token%3D{hf}"),
+            format!("a%20{ts}"),
+            format!("q\\u003d{xai}"),
+            format!("x{jwt}"),
+            format!("x%3D{jwt}"),
+        ] {
+            let out = scrub_secrets(&text);
+            assert!(out.contains("<secret>") && !out.contains("abcdefghij"), "{text} -> {out}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_are_kept() {
+        for plain in [
+            "shf_sizes",
+            "eyJ",
+            "taskey-1",
+            "xai-short",
+            "hf_short",
+            "mythf_abcdefghijabcdefghijabcdefghijab",
+            "task-list-abcdefghij",
         ] {
             assert_eq!(scrub_secrets(plain), plain);
         }

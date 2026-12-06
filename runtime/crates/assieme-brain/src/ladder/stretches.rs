@@ -12,7 +12,7 @@ use serde_json::json;
 use std::collections::HashSet;
 
 /// What the model sees of the agent at an alarm.
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, serde::Deserialize)]
 pub struct Features {
     pub repeat_same: f64,
     pub repeat_error: f64,
