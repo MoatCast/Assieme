@@ -3,11 +3,11 @@
 Runs on the PC, not the Mac. Rows are {"prompt": text, "completion": " stuck" | " progress"}; loss is on the completion only
 (TRL's default for prompt/completion rows). Writes the PEFT adapter, the tokenizer and manifest.json into --out.
 
-PC setup (Windows, RTX 4070 Ti SUPER 16 GB; WSL2 is the likely route because of the Mamba/Triton kernels):
-  uv venv --python 3.12 C:\\Users\\propt\\assieme-reader\\.venv
-  uv pip install unsloth torchvision pillow "transformers>=5"      # Qwen3.5 is a unified vision-language model
-  C:\\Users\\propt\\assieme-reader\\.venv\\Scripts\\python reader_train.py fold-0\\train.jsonl ^
-      --base unsloth/Qwen3.5-0.8B --out adapters\\fold-0            # add --max-steps 50 for the smoke run
+PC setup (Windows, RTX 4070 Ti SUPER 16 GB): Unsloth Studio's own packages (unsloth, transformers 5, trl, torch CUDA).
+Its venv launcher cannot follow its Python junction over SSH, so run the base interpreter with Studio's site-packages
+added (run.py does site.addsitedir, then runpy), and set CC to Triton's bundled TinyCC
+(...\\unsloth_studio\\Lib\\site-packages\\triton\\runtime\\tcc\\tcc.exe) or training stops with "Failed to find C compiler".
+  python run.py fold-0\\train.jsonl --base unsloth/Qwen3.5-0.8B --out adapters\\fold-0   # --max-steps 50 for the smoke run
 
 --dry-run needs none of that: it reads the file and writes the manifest with the fields it cannot know set to null.
 Length rule: a row over 4096 tokens is dropped and counted; above 2% dropped the run stops. Without a tokenizer a
@@ -55,7 +55,8 @@ def main():
         import torch
 
         t0 = time.time()
-        model, tok = FastLanguageModel.from_pretrained(model_name=a.base, max_seq_length=MAX_LEN, load_in_16bit=True)
+        model, tok = FastLanguageModel.from_pretrained(model_name=a.base, max_seq_length=MAX_LEN,
+                                                     load_in_4bit=False, load_in_16bit=True)
         text_tok = getattr(tok, 'tokenizer', tok)  # the VL model may hand back a processor
         for r in rows[:50]:  # each answer word must add exactly one token to any prompt
             base = text_tok(r['prompt'])['input_ids']
