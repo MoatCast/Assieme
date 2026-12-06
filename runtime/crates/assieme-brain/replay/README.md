@@ -67,3 +67,22 @@ Admission has two bars:
 Live flags can turn notes off. Once 20 or more flags have a recorded outcome (`reviewer-score` shows them), a lower bound under 0.60 turns notes off until a new admission run meets the floor.
 
 A stored result goes stale, and notes go off with it, when the review source or its model changed, the model's details changed (its `/v1/models` metadata, or Claude's model and effort), the review prompt or answer schema changed, or the Claude Code or Codex version changed. Run `reviewer-test` again.
+
+## Nudges, notifications and pauses (6 December 2026)
+
+Each of the three moves through stages and acts only after it meets a written target. Every command below prints counts, rates and bounds only, and takes `--state DIR` (default: the brain's state folder).
+
+| Step | Command |
+|---|---|
+| Show the hint text for each pattern, then approve it (the arms stay closed until the wording is approved, and again after it changes) | `asm cli ladder-nudge preview`, then `asm cli ladder-nudge approve-wording` |
+| Move a kind's nudges to a stage | `asm cli ladder-nudge stage shadow\|arms\|live\|off [--kind claude\|codex]` |
+| The arms, outcomes and pass target per kind, with the eligible alarms per week and the weeks until each arm holds 30 scored | `asm cli ladder-nudge report` |
+| Move the notification rule to a stage | `asm cli ladder-attention stage shadow\|live`, report with `asm cli ladder-attention report` |
+| Measure the two pause rules' settings on past logs, report them and move a rule | `asm cli ladder-pause measure [--claude-dir …] [--codex-dir …] [--public-dir …]`, `asm cli ladder-pause report`, `asm cli ladder-pause stage high_tokens\|keeps_acting shadow\|live` |
+| The realised wrong-action rate of every acting rule | `asm cli ladder-drift report` |
+
+**Nudges.** An alarm may nudge only when it opens a loop stretch or is a blocked alarm, is not polling, comes at or after the 5th tool call of the turn, follows no other nudge to the session in the last 10 minutes, has no earlier failed nudge for that agent and pattern, and comes from an Assieme agent with the gate hook. An ineligible alarm is logged with its reason and gets no arm. An eligible one gets an arm from a salted hash of the agent, time and pattern: `template` (the hint built from the transcript's own command and error), `notice` (one fixed line) or `none`. Stages: `shadow` logs the arm and sends nothing; `arms` sends the hint through the gate at the agent's next tool call; `live` sends the template to every eligible alarm. Each eligible alarm is scored from the alarm: by the false-alarm rule (`moments::settle`): `progress` when it settles as a false alarm, `escalated` when the agent ended its turn or asked the person within 10 minutes and before any interruption, `failed` when it settles as stuck, else `unscored`. `arms` needs the approved wording and the latest 30 eligible shadow decisions with their checks passed; `live` needs at least 30 scored per arm, the template's resolved rate at least 0.10 above `none`, and the 90% Newcombe lower bound of the difference above 0. A failed nudge pauses the agent and is kept per agent and pattern.
+
+**Notifications.** Each notification gets a score: what it costs the person to miss, times how sure its state is. Capped kinds notify at 0.5 or above, at most 4 an hour and 20 a day, at the agent's break (5 minutes at most); the rest are listed quietly in Needs you. One in 10 quiet items notifies anyway. An agent asking, a pause and a refused command are never held. `live` needs 30 shadow decisions per capped kind, 30 shown-anyway items, and at most 0.2 of them mattering (the person acted on the agent within 10 minutes).
+
+**Pauses.** High token use pauses at 3 times the repository's usual tokens per step over the last 20 steps; Keeps acting when blocked pauses after 5 more calls following a blocked alarm. Each rule pauses at most 3 times a day per team, only when the person turned it on in Settings › Fixes, and only after 22 scored shadow decisions whose wrong share has an upper bound of 0.1 or less. `ladder-drift` keeps a running count per acting rule in blocks of 22 and moves a rule back to shadow when its wrong rate drifts.

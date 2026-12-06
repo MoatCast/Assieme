@@ -493,7 +493,9 @@ pub fn main(args: Vec<String>) -> i32 {
                     .and_then(|to| nudge::set_stage(&dir, to, kind.as_deref())),
                 NudgeCmd::ApproveWording => nudge::approve_wording(&dir),
                 NudgeCmd::Preview => Ok(nudge::preview(&dir)),
-                NudgeCmd::Report => Ok(serde_json::to_string_pretty(&nudge::report(&dir)).unwrap_or_default()),
+                NudgeCmd::Report => {
+                    Ok(serde_json::to_string_pretty(&nudge::report(&dir, jiff::Timestamp::now())).unwrap_or_default())
+                }
             };
             match result {
                 Ok(text) => {

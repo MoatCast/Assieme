@@ -844,7 +844,7 @@ pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
 }
 
 /// `ladder-nudge report`: per kind and arm, counts, rates and intervals only.
-pub fn report(dir: &Path) -> Value {
+pub fn report(dir: &Path, now: Timestamp) -> Value {
     let rows = joined(dir);
     let stages = load_stages(dir);
     let all = crate::adapters::rows(&log_path(dir));
@@ -889,6 +889,17 @@ pub fn report(dir: &Path) -> Value {
                 mine.iter().any(|m| m.get("id").and_then(Value::as_str) == id)
             })
             .count();
+        // the live rate since the arms began: eligible alarms per week, and the weeks until each arm holds 30 scored
+        let live: Vec<_> =
+            mine.iter().filter(|r| matches!(r.get("stage").and_then(Value::as_str), Some("arms" | "live"))).collect();
+        let began = live.iter().filter_map(|r| r.get("at")?.as_str()?.parse::<Timestamp>().ok()).min();
+        let eligible = live.iter().filter(|r| r.get("eligible") == Some(&Value::Bool(true))).count();
+        let per_week = began
+            .filter(|_| eligible > 0)
+            .map(|b| eligible as f64 / ((now - b).as_secs_f64() / 604_800.0).max(1.0 / 7.0));
+        let scored = t.1 + h.1 + n.1;
+        let weeks: Value =
+            per_week.map_or("no alarms yet".into(), |w| (90usize.saturating_sub(scored) as f64 / w).into());
         let harm = (t.1 >= HARM_MIN && h.1 >= HARM_MIN).then(|| super::certify::fisher_less(t.0, t.1, h.0, h.1));
         out["kinds"][kind] = serde_json::json!({
             "stage": stage_of(&stages, "nudges", Some(kind)),
@@ -901,6 +912,8 @@ pub fn report(dir: &Path) -> Value {
             "harm_stopped": all.iter().any(|r| r.get("harm_stop") == Some(&Value::Bool(true)) && r.get("kind").and_then(Value::as_str) == Some(kind)),
             "pass_target_met": met,
             "would_deny": would,
+            "eligible_per_week": per_week,
+            "weeks_to_30_per_arm": weeks,
         });
     }
     out
@@ -1631,6 +1644,25 @@ mod tests {
         });
         failed("new");
         assert!(set_stage(&dir, Stage::Arms, None).unwrap_err().contains("29 passed"), "a recent one does");
+    }
+
+    #[test]
+    fn the_report_projects_the_weeks_to_30_scored_per_arm_from_the_live_rate() {
+        let dir = scratch("report-rate");
+        let t0: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
+        let row = |i: i64, stage: &str| {
+            let at = t0 + jiff::SignedDuration::from_hours(i);
+            json!({"at": at.to_string(), "id": format!("r{i}"), "detector": "repeat_error", "eligible": true,
+                "stage": stage, "kind": "claude", "arm": "template"})
+        };
+        super::super::shadow::append(&log_path(&dir), &row(-100, "shadow"));
+        for i in 0..4 {
+            super::super::shadow::append(&log_path(&dir), &row(i, "arms"));
+        }
+        let r = report(&dir, t0 + jiff::SignedDuration::from_hours(14 * 24));
+        assert_eq!(r["kinds"]["claude"]["eligible_per_week"], json!(2.0), "4 eligible alarms in 2 weeks of arms");
+        assert_eq!(r["kinds"]["claude"]["weeks_to_30_per_arm"], json!(45.0), "90 scored still needed at 2 a week");
+        assert_eq!(r["kinds"]["codex"]["weeks_to_30_per_arm"], json!("no alarms yet"));
     }
 
     #[test]
