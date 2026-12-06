@@ -290,6 +290,16 @@ pub fn wording_hash() -> String {
     h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// What Activity says a nudge was for.
+pub fn reason(detector: &str) -> &'static str {
+    match detector {
+        "repeat_same" | "repeat_error" => "It ran the same command again and again with the same result.",
+        "alternating" => "It switched between two commands with the same results.",
+        "cusum_failures" => "Most of its recent tool calls failed.",
+        _ => "It kept retrying a command it is blocked from running.",
+    }
+}
+
 // --- what the brain must do ------------------------------------------------------------------------------------------
 
 /// What the ladder asks the brain loop to do. Every act names the agent's session, which the brain resolves to a
@@ -1375,6 +1385,37 @@ mod tests {
         assert_eq!((&r["arm"], &r["undelivered"], &r["outcome"]), (&json!("template"), &json!(true), &json!("failed")));
         // never delivered: no failed act, so no pause and no ledger entry
         assert!(!tr.outbox.take().iter().any(|a| matches!(a, Act::Failed { .. })));
+    }
+
+    #[test]
+    fn a_failed_nudge_that_was_never_delivered_does_not_pause() {
+        let (rows, at, since) = looping(vec![]);
+        let salt = (0..)
+            .map(|i| format!("salt{i}"))
+            .find(|salt| super::arm(salt.as_bytes(), "/a/agent.jsonl", at, "repeat_error") == Arm::Template)
+            .unwrap();
+        let failed = |delivered: bool| {
+            let dir = scratch(&format!("failed-{delivered}"));
+            let mut tr = tracker(&["s1"]);
+            let mut s = seen("s1", "repeat_error", 0);
+            (s.at, s.since) = (at, since);
+            tr.alarm(&s, &stages_at(Stage::Arms), salt.as_bytes(), &mut || rows.clone(), at, &dir);
+            let id = match &tr.outbox.take()[0] {
+                Act::Hint { id, .. } => id.clone(),
+                other => panic!("{other:?}"),
+            };
+            if delivered {
+                tr.gate
+                    .put("s1", crate::gate::Pending::Hint { text: "x".into(), id: id.clone(), terminal: "w1".into() });
+                tr.gate.answer("s1", "w1", None, at);
+                tr.gate.confirm(&id, at);
+            }
+            let mut read = |_: &Path, _: &str| rows.clone();
+            tr.tick(at + jiff::SignedDuration::from_secs(2000), &dir, &mut read, &|_| true);
+            tr.outbox.take().iter().any(|a| matches!(a, Act::Failed { .. }))
+        };
+        assert!(failed(true), "a delivered hint that failed pauses");
+        assert!(!failed(false));
     }
 
     #[test]

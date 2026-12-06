@@ -34,6 +34,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -81,6 +85,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -128,6 +136,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -175,6 +187,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -222,6 +238,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -262,6 +282,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -300,6 +324,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -347,6 +375,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -387,6 +419,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -434,6 +470,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -481,6 +521,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -521,6 +565,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -559,6 +607,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -599,6 +651,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -637,6 +693,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -684,6 +744,10 @@
    "thresholds": {
     "quiet_minutes": 120.0,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -724,6 +788,10 @@
    "thresholds": {
     "quiet_minutes": 120.0,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -762,6 +830,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -802,6 +874,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -840,6 +916,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -887,6 +967,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -927,6 +1011,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -965,6 +1053,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -1005,6 +1097,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1043,6 +1139,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": null
@@ -1083,6 +1183,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1123,6 +1227,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1155,6 +1263,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1195,6 +1307,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1227,6 +1343,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1297,6 +1417,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1329,6 +1453,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1391,6 +1519,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1425,6 +1557,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1485,6 +1621,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1517,6 +1657,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1577,6 +1721,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1609,6 +1757,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1651,6 +1803,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1685,6 +1841,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1727,6 +1887,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1761,6 +1925,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1801,6 +1969,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1835,6 +2007,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1885,6 +2061,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1917,6 +2097,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -1957,6 +2141,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -1989,6 +2177,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2029,6 +2221,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2061,6 +2257,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2115,6 +2315,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2149,6 +2353,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2211,6 +2419,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2243,6 +2455,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2283,6 +2499,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2315,6 +2535,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2385,6 +2609,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2417,6 +2645,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2477,6 +2709,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2509,6 +2745,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2549,6 +2789,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2581,6 +2825,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2760,6 +3008,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2801,6 +3053,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2850,6 +3106,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -2891,6 +3151,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -2970,6 +3234,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3011,6 +3279,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3080,6 +3352,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3121,6 +3397,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3190,6 +3470,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3231,6 +3515,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3300,6 +3588,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3341,6 +3633,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3391,6 +3687,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3433,6 +3733,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3482,6 +3786,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3523,6 +3831,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3572,6 +3884,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3614,6 +3930,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3673,6 +3993,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3714,6 +4038,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3763,6 +4091,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3804,6 +4136,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3853,6 +4189,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3894,6 +4234,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -3954,6 +4298,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -3994,6 +4342,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4065,6 +4417,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4106,6 +4462,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4155,6 +4515,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4196,6 +4560,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4275,6 +4643,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4316,6 +4688,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4385,6 +4761,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4426,6 +4806,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4475,6 +4859,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4516,6 +4904,10 @@
    "thresholds": {
     "quiet_minutes": 30,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4686,6 +5078,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4718,6 +5114,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4758,6 +5158,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4790,6 +5194,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4860,6 +5268,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4892,6 +5304,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -4954,6 +5370,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -4988,6 +5408,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5048,6 +5472,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5080,6 +5508,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5140,6 +5572,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5172,6 +5608,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5214,6 +5654,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5248,6 +5692,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5290,6 +5738,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5324,6 +5776,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5364,6 +5820,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5398,6 +5858,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5448,6 +5912,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5480,6 +5948,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5520,6 +5992,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5552,6 +6028,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5592,6 +6072,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5624,6 +6108,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5678,6 +6166,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5712,6 +6204,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5774,6 +6270,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5806,6 +6306,10 @@
    "thresholds": {
     "quiet_minutes": 5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5846,6 +6350,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5878,6 +6386,10 @@
    "thresholds": {
     "quiet_minutes": 120,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -5948,6 +6460,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -5980,6 +6496,10 @@
    "thresholds": {
     "quiet_minutes": 30.5,
     "memory_full": 0.75
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -6040,6 +6560,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -6072,6 +6596,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.5
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },
@@ -6112,6 +6640,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   },
   "after": {
@@ -6144,6 +6676,10 @@
    "thresholds": {
     "quiet_minutes": 15,
     "memory_full": 0.95
+   },
+   "ladder": {
+    "nudges": "ladder",
+    "attention": "ladder"
    }
   }
  },

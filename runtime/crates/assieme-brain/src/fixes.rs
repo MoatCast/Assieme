@@ -123,6 +123,25 @@ pub fn nudged(team: &str, role: &str, detector: &str) -> bool {
     state()["failed_nudges"][format!("{team}/{role}")][detector].is_object()
 }
 
+/// Keeps a failed ladder nudge for good: that agent is never nudged for `detector` again. False if one was kept.
+pub fn keep_failed_nudge(team: &str, role: &str, detector: &str, id: &str, now: Timestamp) -> bool {
+    let _one = lock();
+    let mut st = state();
+    let agent = format!("{team}/{role}");
+    if st["failed_nudges"][&agent][detector].is_object() {
+        return false;
+    }
+    if !st["failed_nudges"].is_object() {
+        st["failed_nudges"] = json!({});
+    }
+    if !st["failed_nudges"][&agent].is_object() {
+        st["failed_nudges"][&agent] = json!({});
+    }
+    st["failed_nudges"][&agent][detector] = json!({"at": stamp(now), "id": id});
+    save(&st);
+    true
+}
+
 /// Teams with an agent paused or waiting to be paused.
 pub fn paused_teams() -> BTreeSet<String> {
     let mut st = state();

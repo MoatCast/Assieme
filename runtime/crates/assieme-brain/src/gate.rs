@@ -32,6 +32,8 @@ struct State {
     /// hint ids answered to a hook, not yet confirmed by `gate.delivered`
     answered: BTreeSet<String>,
     delivered: Vec<(String, Timestamp)>,
+    /// the same deliveries, for the brain's Activity rows
+    to_record: Vec<(String, Timestamp)>,
     /// (id, "deny" | "would_deny", when)
     denials: Vec<(String, &'static str, Timestamp)>,
     /// `ladder.nudges == "today"`: the gate answers null to every call
@@ -93,9 +95,11 @@ impl Gate {
         gone
     }
 
-    /// Whether a hint `id` is still waiting for its agent's next tool call.
+    /// Whether a hint `id` is still waiting for its agent's next tool call, or was answered and not yet confirmed.
     pub fn waiting(&self, id: &str) -> bool {
-        self.lock().pending.values().flatten().any(|p| matches!(p, Pending::Hint { id: i, .. } if i == id))
+        let st = self.lock();
+        st.answered.contains(id)
+            || st.pending.values().flatten().any(|p| matches!(p, Pending::Hint { id: i, .. } if i == id))
     }
 
     /// The terminal of an agent whose gate hook has run, by its session id.
@@ -164,6 +168,7 @@ impl Gate {
         let was = st.answered.remove(id);
         if was {
             st.delivered.push((id.to_string(), now));
+            st.to_record.push((id.to_string(), now));
         }
         was
     }
@@ -171,6 +176,11 @@ impl Gate {
     /// Hints delivered since the last call: (id, when). Drained each tick by the ladder's Runner.
     pub fn delivered(&self) -> Vec<(String, Timestamp)> {
         std::mem::take(&mut self.lock().delivered)
+    }
+
+    /// Hints delivered since the last call: (id, when). Drained each tick by the brain, for Activity.
+    pub fn to_record(&self) -> Vec<(String, Timestamp)> {
+        std::mem::take(&mut self.lock().to_record)
     }
 
     /// Denies and shadow denies answered since the last call: (id, "deny" | "would_deny", when).

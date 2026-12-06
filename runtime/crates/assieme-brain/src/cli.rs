@@ -573,8 +573,12 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let (rt, teams) = (Runtime::new("assieme", None), newteam::teams_dir());
     let scheduled = || schedule::load().iter().filter_map(|x| x["team"].as_str().map(String::from)).collect();
     let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(scheduled)));
-    let brain =
-        Arc::new(Brain::new(claude.clone(), codex.clone(), rt.clone(), starter.clone(), Arc::new(Answers::new())));
+    // the gate hook and the ladder's nudges: the Runner decides, the brain acts, the gate answers the hook
+    let (gate, outbox) = (crate::gate::Gate::default(), Arc::new(crate::ladder::nudge::Outbox::default()));
+    let brain = Arc::new(
+        Brain::new(claude.clone(), codex.clone(), rt.clone(), starter.clone(), Arc::new(Answers::new()))
+            .with_nudges(gate.clone(), outbox.clone()),
+    );
     let reviews = Arc::new(review::Review::new(rt.clone(), teams));
     activity::register_merge(reviews.clone());
     let previews = Arc::new(preview::Previews::new(reviews.clone()));
@@ -742,8 +746,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
     table.extend(crate::signals::Signals::handlers(signals));
     // the gate hook, before each tool call: in memory only, and never routed either
-    let gate = crate::gate::Gate::default();
-    table.extend(crate::gate::Gate::handlers(gate));
+    table.extend(crate::gate::Gate::handlers(gate.clone()));
     table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer)));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
@@ -776,7 +779,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     );
     // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
     // notifications or the steps below.
-    let shadow = shadow::Runner::new(Thresholds::default());
+    let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
     let mut ladder = Loop::default();
     ladder.step(
         "shadow",

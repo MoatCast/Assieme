@@ -44,6 +44,14 @@ fn reviewer_ok(v: &Value) -> bool {
         && v.get("plan_cap").is_none_or(plan_cap_ok)
 }
 
+/// The ladder's rules that have a switch back to today's: `"ladder"` (default) or `"today"`.
+const LADDER: [&str; 2] = ["nudges", "attention"];
+
+/// Whether the ladder's `rule` acts, rather than today's rule.
+pub fn ladder_on(st: &Value, rule: &str) -> bool {
+    st["ladder"][rule] != "today"
+}
+
 pub fn defaults() -> Value {
     json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
            "fixes_notice": false, "fixes_version": 2, "run_found": {},
@@ -55,7 +63,8 @@ pub fn defaults() -> Value {
            "groups": {},
            "first_run_done": false,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
-           "thresholds": {"quiet_minutes": 15, "memory_full": 0.75}})
+           "thresholds": {"quiet_minutes": 15, "memory_full": 0.75},
+           "ladder": {"nudges": "ladder", "attention": "ladder"}})
 }
 
 pub fn path() -> PathBuf {
@@ -119,6 +128,13 @@ fn clean(raw: &Map<String, Value>) -> Value {
     if let Some(cap) = reviewer.get("plan_cap").filter(|v| plan_cap_ok(v)) {
         s["reviewer"]["plan_cap"] = cap.clone();
     }
+    // the switch back to today's rule, per ladder rule
+    let ladder = dict(raw, "ladder");
+    for k in LADDER {
+        if ladder.get(k).is_some_and(|v| v == "today") {
+            s["ladder"][k] = json!("today");
+        }
+    }
     for (name, ..) in BOUNDS {
         if let Some(v) = thresholds.get(name).filter(|v| in_bounds(name, v)) {
             s["thresholds"][name] = v.clone();
@@ -170,6 +186,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
             _ => false,
         },
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),
+        "ladder" => LADDER.contains(&sub) && (value == "ladder" || value == "today"),
         _ => false,
     };
     if !good {
