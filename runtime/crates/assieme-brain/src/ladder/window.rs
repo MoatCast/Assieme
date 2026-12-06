@@ -121,7 +121,7 @@ struct Builder {
 
 /// A text without secrets, paths and numbers, on one line, cut to `max` characters. Secrets go first: blanking the
 /// numbers or cutting could leave part of a key that no longer matches.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     util::words(&detect::scrub(&scrub_secrets(text))).join(" ").chars().take(max).collect()
 }
 
@@ -397,6 +397,12 @@ pub fn scrub_secrets(text: &str) -> String {
                 r"(?:sk|rk)_live_[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{20,}|glpat-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]{20,}"
                     .into(),
                 "<secret>",
+            ),
+            // Hugging Face, JWT, Tailscale and xAI tokens, also only where a word starts
+            (
+                r"(^|[^A-Za-z0-9]|\\[nrt])(?:hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9-]{10,}|xai-[A-Za-z0-9]{20,})"
+                    .into(),
+                "${1}<secret>",
             ),
             (r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}".into(), "${1}<secret>"),
             // a password inside a URL
@@ -722,6 +728,30 @@ mod tests {
             "open http://localhost:3000/a@b",
             "npm_config_registry",
         ] {
+            assert_eq!(scrub_secrets(plain), plain);
+        }
+    }
+
+    #[test]
+    fn each_new_token_form_is_replaced() {
+        let jwt = concat!("ey", "Jabcdefghij.abcdefghij.abcdefghij");
+        for input in [
+            format!("{}{}", "hf", "_abcdefghijabcdefghijabcdefghijab"),
+            jwt.to_string(),
+            format!("{}{}", "ts", "key-auth-abcdefghij"),
+            format!("{}{}", "xa", "i-abcdefghijabcdefghijab"),
+        ] {
+            for text in [format!("export X={input} ok"), format!("a\\n{input}"), input.clone()] {
+                let out = scrub_secrets(&text);
+                assert!(out.contains("<secret>") && !out.contains("abcdefghij"), "{text} -> {out}");
+            }
+        }
+    }
+
+    #[test]
+    fn look_alikes_are_kept() {
+        for plain in ["shf_sizes", "eyJ", "taskey-1", "xai-short", "hf_short", "mythf_abcdefghijabcdefghijabcdefghijab"]
+        {
             assert_eq!(scrub_secrets(plain), plain);
         }
     }
