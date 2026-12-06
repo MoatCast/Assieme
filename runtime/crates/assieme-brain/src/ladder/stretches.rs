@@ -58,6 +58,28 @@ impl Features {
         "tokens_per_step_last10",
         "codex",
     ];
+
+    /// The values in `NAMES` order (a renamed or added field breaks this build, not the model).
+    pub fn values(&self) -> [f64; 15] {
+        let f = self;
+        [
+            f.repeat_same,
+            f.repeat_error,
+            f.alternating,
+            f.cusum_failures,
+            f.alarm_ratio,
+            f.steps_in_turn,
+            f.secs_in_turn,
+            f.steps_since_new_edit,
+            f.secs_since_new_edit,
+            f.secs_since_pass,
+            f.fails_last10,
+            f.distinct_inputs_last10,
+            f.same_input_run,
+            f.tokens_per_step_last10,
+            f.codex,
+        ]
+    }
 }
 
 /// The features at event `upto`, from the events up to and including it: nothing after the alarm is read.

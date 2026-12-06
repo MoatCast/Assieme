@@ -16,6 +16,7 @@ pub fn default_dir() -> PathBuf {
 }
 
 /// The logistic regression `weights.json` holds: p = sigmoid(((x - mean) / scale) . coef + intercept).
+#[derive(Debug)]
 pub struct Weights {
     mean: Vec<f64>,
     scale: Vec<f64>,
@@ -43,6 +44,13 @@ impl Weights {
             intercept: v["intercept"].as_f64().ok_or("intercept missing")?,
         };
         let n = Features::NAMES.len();
+        let all = [&w.mean, &w.scale, &w.coef];
+        if all.iter().any(|v| v.iter().any(|x| !x.is_finite())) || !w.intercept.is_finite() {
+            return Err(format!("{}: a weight is not a finite number", path.display()));
+        }
+        if w.scale.contains(&0.0) {
+            return Err(format!("{}: a scale is zero", path.display()));
+        }
         if [w.mean.len(), w.scale.len(), w.coef.len()].iter().any(|&l| l != n) {
             return Err(format!("{}: mean, scale and coef need {n} numbers each", path.display()));
         }
@@ -56,9 +64,7 @@ impl Weights {
     }
 
     pub fn p(&self, f: &Features) -> f64 {
-        let v = serde_json::to_value(f).unwrap_or_default();
-        let x: Vec<f64> = Features::NAMES.iter().map(|n| v[n].as_f64().unwrap_or(0.0)).collect();
-        self.p_of(&x)
+        self.p_of(&f.values())
     }
 }
 
@@ -104,14 +110,20 @@ pub fn upper_bound(errors: usize, n: usize, delta: f64) -> f64 {
     hi
 }
 
-/// Learn then Test over a fixed sequence, strict to loose (0.99 down to 0.50): the last threshold before the first one
-/// whose acted cases are empty or whose wrong-action bound exceeds `eps`. `None` when not even 0.99 passes.
+/// Learn then Test over a fixed sequence, strict to loose (0.99 down to 0.50). A threshold with fewer acted cases than
+/// `n_min` = ceil(ln delta / ln(1 - eps)) (22 at 0.1 and 0.1) cannot certify even with no error, so it is skipped, not
+/// stopped at: the skip depends on the scores alone, so the sequence stays fixed. From the first threshold with enough
+/// acted cases, the last one before the first whose wrong-action bound exceeds `eps`. `None` when none passes.
 pub fn certify(cases: &[(f64, bool)], eps: f64, delta: f64) -> Option<f64> {
+    let n_min = (delta.ln() / (1.0 - eps).ln()).ceil() as usize;
     let mut last = None;
     for pct in (50..=99).rev() {
         let lambda = pct as f64 / 100.0;
         let acted: Vec<_> = cases.iter().filter(|c| c.0 >= lambda).collect();
-        if acted.is_empty() || upper_bound(acted.iter().filter(|c| c.1).count(), acted.len(), delta) > eps {
+        if acted.len() < n_min {
+            continue;
+        }
+        if upper_bound(acted.iter().filter(|c| c.1).count(), acted.len(), delta) > eps {
             break;
         }
         last = Some(lambda);
@@ -165,6 +177,9 @@ fn check_parity(dir: &Path) -> Result<f64, String> {
     if xs.len() != ps.len() {
         return Err("parity.json: features and p differ in length".into());
     }
+    if xs.is_empty() {
+        return Err("parity.json has no rows: not certifying".into());
+    }
     let mut worst = 0.0_f64;
     for (x, p) in xs.iter().zip(&ps) {
         let x: Vec<f64> =
@@ -172,9 +187,13 @@ fn check_parity(dir: &Path) -> Result<f64, String> {
         if x.len() != Features::NAMES.len() {
             return Err("parity.json: a row has the wrong length".into());
         }
-        worst = worst.max((w.p_of(&x) - p).abs());
+        let d = (w.p_of(&x) - p).abs();
+        if !d.is_finite() {
+            return Err("parity.json: a probability is not a finite number: not certifying".into());
+        }
+        worst = worst.max(d);
     }
-    if worst.is_nan() || worst > 1e-6 {
+    if worst > 1e-6 {
         return Err(format!("Rust and Python probabilities differ by {worst:e}, more than 1e-6: not certifying"));
     }
     Ok(worst)
@@ -340,7 +359,63 @@ mod tests {
     fn no_certified_threshold_gives_none() {
         assert_eq!(certify(&[], 0.1, 0.1), None);
         assert_eq!(certify(&[(0.995, true); 3], 0.1, 0.1), None);
-        assert_eq!(certify(&vec![(0.9, false); 100], 0.1, 0.1), None, "nothing acted at 0.99");
+        assert_eq!(certify(&[(0.995, false); 21], 0.1, 0.1), None, "21 right is below the 22 needed");
+    }
+
+    #[test]
+    fn leading_thresholds_with_too_few_acted_are_skipped_not_stopped_at() {
+        // Nothing acts at 0.99, 100 right cases act from 0.9 down: the first testable lambda is 0.9, and all pass.
+        assert_eq!(certify(&vec![(0.9, false); 100], 0.1, 0.1), Some(0.5));
+        // 21 at 0.97 are skipped for 0.97 down to 0.91, then 100 at 0.9 make 0.9 testable: 15 wrong of 121 fail.
+        let mut cases = vec![(0.97, false); 21];
+        cases.extend(vec![(0.9, true); 15]);
+        cases.extend(vec![(0.9, false); 85]);
+        assert_eq!(certify(&cases, 0.1, 0.1), None);
+        cases.truncate(21);
+        cases.extend(vec![(0.9, false); 100]);
+        assert_eq!(certify(&cases, 0.1, 0.1), Some(0.5));
+    }
+
+    #[test]
+    fn parity_refuses_nan_empty_and_bad_weights() {
+        let d = dir_with(SIGMOID_1);
+        let n = Features::NAMES.len();
+        let mut x: Vec<Value> = vec![json!(0.0); n];
+        x[1] = Value::Null; // a NaN feature
+        std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [0.5]}).to_string()).unwrap();
+        assert!(check_parity(d.path()).is_err());
+        std::fs::write(d.path().join("parity.json"), json!({"features": [], "p": []}).to_string()).unwrap();
+        assert!(check_parity(d.path()).unwrap_err().contains("no rows"));
+        let mut scale = vec![1.0; n];
+        scale[3] = 0.0;
+        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": vec![0.0; n], "intercept": 0.0});
+        std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
+        assert!(Weights::load(&d.path().join("weights.json")).unwrap_err().contains("zero"));
+    }
+
+    #[test]
+    fn every_feature_name_maps_to_its_own_field() {
+        let f = Features {
+            repeat_same: 1.0,
+            repeat_error: 2.0,
+            alternating: 3.0,
+            cusum_failures: 4.0,
+            alarm_ratio: 5.0,
+            steps_in_turn: 6.0,
+            secs_in_turn: 7.0,
+            steps_since_new_edit: 8.0,
+            secs_since_new_edit: 9.0,
+            secs_since_pass: 10.0,
+            fails_last10: 11.0,
+            distinct_inputs_last10: 12.0,
+            same_input_run: 13.0,
+            tokens_per_step_last10: 14.0,
+            codex: 15.0,
+        };
+        let v = serde_json::to_value(&f).unwrap();
+        for (i, name) in Features::NAMES.iter().enumerate() {
+            assert_eq!(v[name].as_f64(), Some(f.values()[i]), "{name}");
+        }
     }
 
     fn dir_with(weights_p: f64) -> tempfile::TempDir {
