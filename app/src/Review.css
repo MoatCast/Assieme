@@ -102,6 +102,12 @@
 .review-diff .unchanged .diff-decoration-gutter:first-child { display: none; }
 .review .unchanged-mark { display: inline-block; width: 40px; padding-left: var(--spacing-5); }
 
+/* The reviewer's note under Checks: likely unfinished or likely wrong, never blocking. */
+.review .reviewer-note { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3_5) var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }
+.review .reviewer-note-title { color: var(--color-note-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .reviewer-note-text { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+
 /* A reviewer's comment under its line. */
 .review .note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-1_5) var(--spacing-5) var(--spacing-1_5) 60px; padding: var(--spacing-3_5) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }

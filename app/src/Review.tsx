@@ -368,6 +368,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                   {link("Show ›", () => { setView(null); setPicked(data.notes[0].file); })}</div>
               </div>
             )}
+            {data.note && (
+              <div className="reviewer-note">
+                <div className="reviewer-note-title">{data.note.answer === "likely_wrong" ? "Likely wrong" : "Likely unfinished"}</div>
+                <div className="reviewer-note-text">From a review by {data.note.source} of the tests, task and changes. It does not block merging.</div>
+              </div>
+            )}
           </div>
           <PreviewGroup team={team} role={role} pv={pv} />
           <div className="side-group files">

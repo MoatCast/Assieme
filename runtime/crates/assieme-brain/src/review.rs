@@ -534,6 +534,7 @@ impl Review {
             json!({"team": team, "role": role, "project": base_name(&project), "base": base, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
+                  "note": crate::reviewer::shadow::note(team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
                   "agent": self.agent(team, role)}),
         )
     }

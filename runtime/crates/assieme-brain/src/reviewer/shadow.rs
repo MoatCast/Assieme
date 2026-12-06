@@ -1,7 +1,7 @@
 //! The closeout review of each finished work, in shadow mode: one call at a time, within the Claude plan's daily cap,
 //! logged with ids, times and enums only. The answer is never shown to anyone, sent to an agent or acted on.
 use super::admission;
-use super::closeout::{self, Bundle, Plan};
+use super::closeout::{self, Answer, Bundle, Plan};
 use super::sources::{self, Source};
 use crate::ladder::window::{self, What};
 use crate::prelude::*;
@@ -259,9 +259,45 @@ pub fn score(log: &Path, actions: &Path) -> Value {
     json!({"reviews": reviews, "answers": answers, "skipped": skipped, "no_answer": no_answer, "stale": stale,
            "outcomes": {"merged": up, "discarded": down}, "flags": flags,
            "flag_precision": (with_outcome > 0).then(|| correct as f64 / with_outcome as f64),
-           "flag_lower_bound": lower,
+           "flag_lower_bound": lower, "flags_with_outcome": with_outcome,
            "floor_met": with_outcome >= admission::FLOOR_MIN_FLAGS
                && lower.is_some_and(|l| l >= admission::FLOOR_LOWER_BOUND)})
+}
+
+/// Notes show when the admission result meets the floor and is not stale, and live flags, once 20 or more, still do.
+pub fn notes_on() -> bool {
+    let source = sources::chosen(&crate::settings::load(None));
+    notes_at(admission::floor_met(&source), &log_path(), &crate::live::log_path())
+}
+
+fn notes_at(admitted: bool, log: &Path, actions: &Path) -> bool {
+    let s = score(log, actions);
+    admitted
+        && (s["flags_with_outcome"].as_u64().unwrap_or(0) < admission::FLOOR_MIN_FLAGS as u64 || s["floor_met"] == true)
+}
+
+/// The answer for this tip, if it is likely_unfinished or likely_wrong and notes are on.
+pub fn note(team: &str, role: &str, tip: &str) -> Option<(Answer, String)> {
+    let source = sources::chosen(&crate::settings::load(None));
+    note_at(&log_path(), &crate::live::log_path(), admission::floor_met(&source), &source, team, role, tip)
+}
+
+fn note_at(
+    log: &Path,
+    actions: &Path,
+    admitted: bool,
+    source: &Source,
+    team: &str,
+    role: &str,
+    tip: &str,
+) -> Option<(Answer, String)> {
+    let last = crate::adapters::rows(log)
+        .into_iter()
+        .rev()
+        .find(|l| l["team"] == team && l["role"] == role && l["tip"] == tip)?;
+    let answer: Answer = serde_json::from_value(last["outcome"].clone()).ok()?;
+    (matches!(answer, Answer::LikelyUnfinished | Answer::LikelyWrong) && notes_at(admitted, log, actions))
+        .then(|| (answer, source.name().to_string()))
 }
 
 #[cfg(test)]
@@ -476,5 +512,61 @@ mod tests {
         act(json!({"id": "m2b", "team": "t", "agent": "b", "action": "merge", "restore": {"tip": "t2"}}));
         let s = score(&log, &actions);
         assert_eq!((&s["flag_precision"], &s["outcomes"]["merged"]), (&json!(0.5), &json!(2)));
+    }
+
+    fn logged(dir: &Path, rows: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        let (log, actions) = (dir.join(LOG_FILE), dir.join("actions.jsonl"));
+        for (tip, outcome) in rows {
+            crate::ladder::shadow::append(&log, &json!({"team": "t", "role": "r", "tip": tip, "outcome": outcome}));
+        }
+        (log, actions)
+    }
+
+    #[test]
+    fn a_note_shows_only_past_the_floor_and_only_for_its_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, actions) = logged(dir.path(), &[("A", "likely_wrong")]);
+        let s = server();
+        let got = note_at(&log, &actions, true, &s, "t", "r", "A");
+        assert_eq!(got, Some((Answer::LikelyWrong, "LM Studio on this Mac".to_string())));
+        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "B"), None);
+        // a failed or stale admission result
+        assert_eq!(note_at(&log, &actions, false, &s, "t", "r", "A"), None);
+        // the last answer for the tip wins
+        let (log, actions) = logged(dir.path(), &[("A", "likely_unfinished")]);
+        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "A").map(|n| n.0), Some(Answer::LikelyUnfinished));
+        let (log, actions) = logged(dir.path(), &[("A", "skipped: no key")]);
+        assert_eq!(note_at(&log, &actions, true, &s, "t", "r", "A"), None);
+    }
+
+    #[test]
+    fn live_precision_under_the_floor_turns_notes_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let tips: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+        let rows: Vec<(&str, &str)> = tips.iter().map(|t| (t.as_str(), "likely_wrong")).collect();
+        let (log, actions) = logged(dir.path(), &rows);
+        // 14 flags have a kept (merged) tip: 6 of 20 correct
+        for (i, t) in tips.iter().enumerate() {
+            let row = if i < 6 {
+                json!({"team": "t", "agent": "r", "action": "discard", "tip": t})
+            } else {
+                json!({"id": format!("m{i}"), "team": "t", "agent": "r", "action": "merge", "restore": {"tip": t}})
+            };
+            crate::ladder::shadow::append(&actions, &row);
+        }
+        assert!(!notes_at(true, &log, &actions));
+        // under 20 flags with an outcome, the admission result alone counts
+        let (log, actions) = logged(dir.path(), &[("x", "likely_wrong")]);
+        let _ = std::fs::remove_file(&actions);
+        assert!(notes_at(true, &log, &actions) && !notes_at(false, &log, &actions));
+    }
+
+    #[test]
+    fn likely_done_never_makes_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, actions) = logged(dir.path(), &[("A", "likely_done"), ("B", "cannot_tell"), ("C", "stale")]);
+        for tip in ["A", "B", "C"] {
+            assert_eq!(note_at(&log, &actions, true, &server(), "t", "r", tip), None);
+        }
     }
 }

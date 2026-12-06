@@ -490,6 +490,8 @@ export type ReviewData = {
   too_big: boolean;
   checks: ReviewCheck[];
   notes: ReviewNote[];
+  /** The reviewer's closeout answer for this tip, only when it is a flag and its flags pass the precision floor. */
+  note?: { answer: "likely_unfinished" | "likely_wrong"; source: string } | null;
   agent: { live: boolean; working: boolean; address: string | null };
 };
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number };

@@ -22,6 +22,18 @@ pub enum Source {
     None,
 }
 
+impl Source {
+    /// What the review panel calls the source: "From a review by <name> ...".
+    pub fn name(&self) -> &'static str {
+        match self {
+            Source::Claude => "your Claude plan",
+            Source::Server { .. } => "LM Studio on this Mac",
+            Source::Paired { .. } => "your paired computer",
+            Source::None => "no source",
+        }
+    }
+}
+
 /// The reviewer's RPC methods; later steps add what the reviews themselves need.
 #[derive(Debug, Default)]
 pub struct Reviewer;

@@ -457,3 +457,19 @@ test("without a task the heading and the breadcrumb name the agent and the proje
   expect(screen.getByRole("heading", { name: "builder-1" })).toBeInTheDocument();
   expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
+
+test("the review panel shows the note as drawn and nothing for likely done", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_wrong", source: "LM Studio on this Mac" } }));
+  await open();
+  screen.getByText("Likely wrong");
+  screen.getByText("From a review by LM Studio on this Mac of the tests, task and changes. It does not block merging.");
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_unfinished", source: "your Claude plan" } }));
+  await open();
+  screen.getByText("Likely unfinished");
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ note: null }));
+  await open();
+  expect(screen.queryByText(/Likely (wrong|unfinished)/)).toBeNull();
+  expect(screen.queryByText(/From a review by/)).toBeNull();
+});

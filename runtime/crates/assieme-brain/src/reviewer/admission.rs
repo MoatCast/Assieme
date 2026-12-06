@@ -505,6 +505,11 @@ pub(crate) fn admitted(source: &Source) -> bool {
     matches!(current(source), (Some(_), None))
 }
 
+/// Whether the source's stored result meets the finished-work floor and still holds.
+pub(crate) fn floor_met(source: &Source) -> bool {
+    matches!(current(source), (Some(a), None) if a.floor_met)
+}
+
 /// The stored admission result and why it does not hold now, if it does not; no reason when none is stored.
 fn current(source: &Source) -> (Option<Admission>, Option<String>) {
     let stored = load(&crate::quiet::state_dir().join(ADMISSION_FILE));
