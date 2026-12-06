@@ -26,8 +26,14 @@ pub struct Turn {
 pub fn turns(rows: &[Map<String, Value>], source: &str, repo: &str) -> Vec<Turn> {
     let steps = window::steps(rows);
     // a person's prompt reads "person: ..."; Codex's empty task-start step opens no turn of its own
+    // a slash command's rows (`<command-name>`, `<command-message>`, `<local-command-stdout>`) are no request
+    let asks = |line: &str| {
+        line.strip_prefix("person: ").is_some_and(|said| {
+            !["<command-name>", "<command-message>", "<local-command-"].iter().any(|tag| said.starts_with(tag))
+        })
+    };
     let starts: Vec<Timestamp> =
-        steps.iter().filter(|s| s.what == What::Prompt && s.line.starts_with("person:")).filter_map(|s| s.at).collect();
+        steps.iter().filter(|s| s.what == What::Prompt && asks(&s.line)).filter_map(|s| s.at).collect();
     let stream = if source == "codex" { events::codex(rows) } else { events::claude(rows) };
     let last = steps.iter().filter_map(|s| s.at).max();
     let mut out = vec![];
@@ -159,6 +165,10 @@ mod tests {
             user("2026-12-01T10:00:00Z", "first"),
             said("2026-12-01T10:00:05Z", "m1", 40),
             user("2026-12-01T10:01:00Z", r#"<asm from="builder">done</asm>"#),
+            // a slash command's rows are the person's but open no turn
+            user("2026-12-01T10:01:10Z", "<command-name>/clear</command-name>"),
+            user("2026-12-01T10:01:20Z", "<command-message>clear</command-message>"),
+            user("2026-12-01T10:01:30Z", "<local-command-stdout>cleared</local-command-stdout>"),
             user("2026-12-01T10:02:00Z", "second"),
             said("2026-12-01T10:02:05Z", "m2", 70),
             user("2026-12-01T10:02:10Z", "[Request interrupted by user]"),
@@ -176,6 +186,10 @@ mod tests {
         assert_eq!(rating(&all, "r", at(6)), Some(6.0 / 7.0));
         assert_eq!(rating(&all, "r", at(3)), None);
         assert_eq!(rating(&all, "other", at(6)), None);
+        // a turn still running at 6 is not yet earlier
+        let mut all = all;
+        all.push(Turn { start: at(2), end: at(10), interrupted: true, ..turn(2, true) });
+        assert_eq!(rating(&all, "r", at(6)), Some(6.0 / 7.0));
     }
 
     #[test]
