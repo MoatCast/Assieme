@@ -96,8 +96,8 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
     eval.flush()?;
     let mut train = private_file(&out.join("train.jsonl"))?;
     if let Ok(file) = std::fs::File::open(trainlog.join("trainlog.jsonl")) {
-        for line in std::io::BufReader::new(file).lines() {
-            let Ok(r) = serde_json::from_str::<Row>(&line?) else {
+        for line in std::io::BufReader::new(file).split(b'\n') {
+            let Ok(r) = serde_json::from_slice::<Row>(&line?) else {
                 counts.add("train", "unreadable");
                 continue;
             };
@@ -120,8 +120,8 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
     train.flush()?;
     let mut out_probes = private_file(&out.join("probes.jsonl"))?;
     if let Ok(file) = std::fs::File::open(probes) {
-        for line in std::io::BufReader::new(file).lines() {
-            let parsed = serde_json::from_str::<Value>(&line?)
+        for line in std::io::BufReader::new(file).split(b'\n') {
+            let parsed = serde_json::from_slice::<Value>(&line?)
                 .ok()
                 .and_then(|v| serde_json::from_value::<Row>(v.clone()).ok().map(|r| (v, r)));
             let Some((v, r)) = parsed else {
@@ -295,12 +295,14 @@ mod tests {
         let build = w.trainlog(&[("stuck", false, Some("repeat_error"), None)]);
         let file = build.join("trainlog.jsonl");
         let good = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(&file, format!("{good}not json\n{good}")).unwrap();
+        // a text line, then a line torn mid-character
+        let bytes = [good.as_bytes(), b"not json\n", b"{\"id\":\"\xff\xfe\n", good.as_bytes()].concat();
+        std::fs::write(&file, bytes).unwrap();
         let probes = w.path("probes.jsonl");
-        std::fs::write(&probes, "garbage\n").unwrap();
+        std::fs::write(&probes, b"garbage\n").unwrap();
         let report = export(&[], &build, &probes, &w.path("out")).unwrap();
         assert_eq!(w.lines("train.jsonl").len(), 2);
-        assert_eq!((&report["rows"]["train|unreadable"], &report["rows"]["probes|unreadable"]), (&json!(1), &json!(1)));
+        assert_eq!((&report["rows"]["train|unreadable"], &report["rows"]["probes|unreadable"]), (&json!(2), &json!(1)));
     }
 
     #[test]
