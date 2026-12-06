@@ -148,8 +148,10 @@ pub const SERVER_FLAGS: &[&str] = &["--ctx-size", "4096", "--parallel", "1", "--
 
 #[derive(Debug, PartialEq)]
 pub enum ReadError {
-    /// No answer, or one without both codes among the top probabilities.
+    /// The answer has the probability arrays, but not both codes among them.
     Missing,
+    /// The answer has no `completion_probabilities[0].top_logprobs` or `top_probs` array: another server version or flags.
+    Shape,
     Timeout,
     Http(u16),
 }
@@ -211,8 +213,17 @@ pub fn codes(url: &str, key: &str, prompt: &str) -> Result<[i64; 2], String> {
 pub fn read(url: &str, key: &str, prompt: &str, ids: [i64; 2], timeout: Duration) -> Result<f64, ReadError> {
     let body = json!({"prompt": prompt, "n_predict": 1, "n_probs": 10, "temperature": -1, "cache_prompt": false});
     let v = post(url, key, "/completion", &body, timeout)?;
-    let top = v["completion_probabilities"][0]["top_logprobs"].as_array().ok_or(ReadError::Missing)?;
-    let find = |id: i64| top.iter().find(|t| t["id"].as_i64() == Some(id)).and_then(|t| t["logprob"].as_f64());
+    let item = &v["completion_probabilities"][0];
+    // `top_probs` (post_sampling_probs) carries `prob`; log space keeps the rescaling the same.
+    let (top, key) = match (item["top_logprobs"].as_array(), item["top_probs"].as_array()) {
+        (Some(t), _) => (t, "logprob"),
+        (None, Some(t)) => (t, "prob"),
+        _ => return Err(ReadError::Shape),
+    };
+    let find = |id: i64| {
+        let x = top.iter().find(|t| t["id"].as_i64() == Some(id))?[key].as_f64()?;
+        Some(if key == "prob" { x.ln() } else { x })
+    };
     let (a, b) = (find(ids[0]).ok_or(ReadError::Missing)?, find(ids[1]).ok_or(ReadError::Missing)?);
     Ok(1.0 / (1.0 + (b - a).exp()))
 }
@@ -229,23 +240,32 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
     let first = rows.iter().find_map(|r| r["prompt"].as_str()).ok_or("no prompts in the examples file")?;
     let ids = codes(url, key, first)?;
     let mut w = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
-    let (mut times, mut missing) = (vec![], 0);
+    let (mut times, mut kinds) = (vec![], BTreeMap::<&str, usize>::new());
     for mut row in rows {
         let prompt = row["prompt"].take();
         let started = Instant::now();
         let p = read(url, key, prompt.as_str().unwrap_or(""), ids, Duration::from_secs(120));
-        times.push(started.elapsed().as_secs_f64() * 1000.0);
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
         row.as_object_mut().ok_or("a row is not an object")?.remove("prompt");
         row["p"] = p.as_ref().map_or(Value::Null, |p| json!(p));
-        missing += p.is_err() as usize;
+        match &p {
+            Ok(_) => times.push(ms),
+            Err(ReadError::Missing) => *kinds.entry("missing").or_default() += 1,
+            Err(ReadError::Shape) => *kinds.entry("shape").or_default() += 1,
+            Err(ReadError::Timeout) => *kinds.entry("timeout").or_default() += 1,
+            Err(ReadError::Http(_)) => *kinds.entry("http").or_default() += 1,
+        }
         writeln!(w, "{row}").map_err(|e| e.to_string())?;
     }
     w.flush().map_err(|e| e.to_string())?;
+    let missing: usize = kinds.values().sum();
+    if times.is_empty() {
+        return Err(format!("no read succeeded ({missing} failed: {kinds:?}); scores are in {}", out.display()));
+    }
     times.sort_by(f64::total_cmp);
-    let at = |q: f64| times.get(((times.len() as f64 * q).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0.0);
-    Ok(
-        json!({"scored": times.len() - missing, "missing": missing, "latency_ms_median": at(0.5), "latency_ms_p95": at(0.95)}),
-    )
+    let at = |q: f64| times[((times.len() as f64 * q).ceil() as usize).saturating_sub(1)];
+    Ok(json!({"scored": times.len(), "missing": missing, "missing_by_kind": kinds,
+        "latency_ms_median": at(0.5), "latency_ms_p95": at(0.95)}))
 }
 
 #[cfg(test)]
@@ -443,6 +463,21 @@ mod tests {
         let (port, _) = serve(vec![completion(top)]);
         let p = read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T).unwrap();
         assert!((p - 0.75).abs() < 1e-9, "{p}");
+    }
+
+    #[test]
+    fn read_accepts_post_sampling_probs() {
+        let (port, _) = serve(vec![ok(
+            &json!({"completion_probabilities": [{"top_probs": [{"id": 7, "prob": 0.6}, {"id": 9, "prob": 0.2}]}]}),
+        )]);
+        let p = read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T).unwrap();
+        assert!((p - 0.75).abs() < 1e-9, "{p}");
+    }
+
+    #[test]
+    fn read_shape_is_not_missing() {
+        let (port, _) = serve(vec![ok(&json!({"probs": [{"top_logprobs": []}]}))]);
+        assert_eq!(read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T), Err(ReadError::Shape));
     }
 
     #[test]
