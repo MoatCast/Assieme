@@ -222,6 +222,10 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             pending(&mut st).remove(&k);
             continue;
         };
+        if parse_ts(&q["turn_at"]).zip(parse_ts(&x["at"])).is_some_and(|(turn, at)| turn > at) {
+            pending(&mut st).remove(&k); // the person took over before the pause was pressed
+            continue;
+        }
         let busy = match x["session"].as_str() {
             Some(id) => view["open_calls"].as_array().is_some_and(|o| o.iter().any(|s| s == id)),
             None => q["pending_call"] == true,

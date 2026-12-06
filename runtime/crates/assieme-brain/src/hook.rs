@@ -102,15 +102,14 @@ fn signal(stdin: &[u8]) {
     }
 }
 
-/// The command of a `PreToolUse` payload's tool call, normalised as an alarm's evidence is
-/// (`ladder::nudge::normalise`); None for a tool with no command. Claude Code sends `{command, description}`, Codex
+/// The command of a `PreToolUse` payload's tool call, as the key a deny matches (`ladder::nudge::command_key`); None for a tool with no command. Claude Code sends `{command, description}`, Codex
 /// `{command}` (a string, or argv as a list).
 pub fn gate_command(payload: &serde_json::Value) -> Option<String> {
     let input = payload.get("tool_input")?;
     let mut p = serde_json::Map::new();
     p.insert("input".into(), input.clone());
     let command = crate::adapters::codex_command(&p).ok().filter(|c| !c.trim().is_empty())?;
-    Some(crate::ladder::nudge::normalise(&command))
+    Some(crate::ladder::nudge::command_key(&command))
 }
 
 /// Set while the gate prints: the watchdog then leaves the exit to it.
@@ -140,12 +139,10 @@ fn ask(kind: &str, deadline: std::time::Instant) -> Option<()> {
     }
     let terminal = std::env::var("ASM_TERMINAL_ID").ok().filter(|t| !t.is_empty())?;
     let payload: serde_json::Value = serde_json::from_slice(&stdin).ok()?;
-    let text = |k: &str| payload.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-    let params = serde_json::json!({"kind": kind, "terminal": terminal, "session": text("session_id"),
-                                    "tool": text("tool_name"), "command": gate_command(&payload)});
+    let params = ask_params(kind, &terminal, &payload);
     let left = || deadline.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero());
     let socket = crate::quiet::state_dir().join("brain.sock");
-    let call = |method: &str, params: serde_json::Value, read: bool| -> Option<serde_json::Value> {
+    let call = |method: &str, params: serde_json::Value| -> Option<serde_json::Value> {
         let mut stream = UnixStream::connect(&socket).ok()?;
         stream.set_write_timeout(Some(left()?)).ok()?;
         let mut line =
@@ -153,25 +150,73 @@ fn ask(kind: &str, deadline: std::time::Instant) -> Option<()> {
                 .ok()?;
         line.push(b'\n');
         stream.write_all(&line).ok()?;
-        if !read {
-            return Some(serde_json::Value::Null);
-        }
         stream.set_read_timeout(Some(left()?)).ok()?;
         let mut reply = Vec::new();
         std::io::BufReader::new(stream).read_until(b'\n', &mut reply).ok()?;
         serde_json::from_slice(&reply).ok()
     };
-    let reply = call("gate.ask", params, true)?;
+    let reply = call("gate.ask", params)?;
     let result = reply.get("result")?;
     let output = result.get("output").filter(|o| crate::gate::printable(o))?;
     let mut out = serde_json::to_vec(output).ok()?;
     out.push(b'\n');
     left()?; // past the deadline the watchdog may already be exiting: print nothing rather than half
-    PRINTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    PRINTING.store(true, std::sync::atomic::Ordering::SeqCst); // held through the confirmation: the watchdog waits
     let printed = std::io::stdout().lock().write_all(&out).and_then(|()| std::io::stdout().flush()).is_ok();
-    PRINTING.store(false, std::sync::atomic::Ordering::SeqCst);
     if printed && output["hookSpecificOutput"].get("additionalContext").is_some() {
-        call("gate.delivered", serde_json::json!({"id": result["id"]}), false); // fire and forget
+        confirm_delivered(&socket, &result["id"]); // fire and forget
     }
+    PRINTING.store(false, std::sync::atomic::Ordering::SeqCst);
     Some(())
+}
+
+/// The `gate.ask` params of a `PreToolUse` payload. Claude Code runs a subagent's hooks with its parent's
+/// `session_id` and adds `agent_id`; the gate answers such a call with nothing.
+fn ask_params(kind: &str, terminal: &str, payload: &serde_json::Value) -> serde_json::Value {
+    let text = |k: &str| payload.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    serde_json::json!({"kind": kind, "terminal": terminal, "session": text("session_id"), "tool": text("tool_name"),
+                       "command": gate_command(payload), "agent_id": text("agent_id")})
+}
+
+/// `gate.delivered` for the hint `id` just printed, on its own [`HOOK_SEND_TIMEOUT`], not what is left of the gate's
+/// deadline: a hint printed near the deadline is still confirmed.
+fn confirm_delivered(socket: &Path, id: &serde_json::Value) -> bool {
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "gate.delivered", "params": {"id": id}});
+    let Ok(mut line) = serde_json::to_vec(&call) else { return false };
+    line.push(b'\n');
+    send(&line, socket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+
+    #[test]
+    fn a_delivered_hint_is_confirmed_on_its_own_budget_after_the_gate_deadline() {
+        let dir = std::env::temp_dir().join(format!("assieme-hook-confirm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("brain.sock");
+        let l = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // the gate's own deadline has long passed: the confirmation does not read it
+        assert!(confirm_delivered(&socket, &serde_json::json!("h1")));
+        let mut line = String::new();
+        std::io::BufReader::new(l.accept().unwrap().0).read_line(&mut line).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            (&v["method"], &v["params"]["id"]),
+            (&serde_json::json!("gate.delivered"), &serde_json::json!("h1"))
+        );
+    }
+
+    #[test]
+    fn a_subagents_call_carries_its_agent_id_to_the_gate() {
+        let sub = serde_json::json!({"session_id": "parent", "agent_id": "a7", "agent_type": "Explore",
+            "tool_name": "Bash", "tool_input": {"command": "ls"}});
+        let p = ask_params("claude", "t3", &sub);
+        assert_eq!((&p["session"], &p["agent_id"]), (&serde_json::json!("parent"), &serde_json::json!("a7")));
+        let main = serde_json::json!({"session_id": "parent", "tool_name": "Bash", "tool_input": {"command": "ls"}});
+        assert_eq!(ask_params("claude", "t3", &main)["agent_id"], "");
+    }
 }

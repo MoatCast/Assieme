@@ -12,7 +12,7 @@ use serde_json::json;
 pub enum Pending {
     /// Given once, as `additionalContext`.
     Hint { text: String, id: String, terminal: String },
-    /// Every call whose normalised command is in `commands` is denied with `reason` until lifted. In `shadow` the call
+    /// Every call whose command key (`ladder::nudge::command_key`) is in `commands` is denied with `reason` until lifted. In `shadow` the call
     /// runs and the gate only notes that it would have denied it.
     Deny { commands: Vec<String>, reason: String, id: String, terminal: String, shadow: bool },
 }
@@ -162,6 +162,16 @@ impl Gate {
         }
     }
 
+    /// `gate.ask` params: `{session, terminal, command, agent_id}`. A subagent's call carries its parent's session
+    /// with an `agent_id`; it is never answered, so a hint waits for the parent agent itself.
+    pub fn ask(&self, p: &Value, now: Timestamp) -> Value {
+        let text = |k: &str| p[k].as_str().unwrap_or("");
+        if !text("agent_id").is_empty() {
+            return json!({"output": null, "event": null, "id": null});
+        }
+        self.answer(text("session"), text("terminal"), p["command"].as_str(), now)
+    }
+
     /// `gate.delivered`: the hook printed the hint `id`. Only a hint answered to a hook counts.
     pub fn confirm(&self, id: &str, now: Timestamp) -> bool {
         let mut st = self.lock();
@@ -191,10 +201,7 @@ impl Gate {
     /// `gate.ask` and `gate.delivered`.
     pub fn handlers(this: Gate) -> Handlers {
         let ask = this.clone();
-        let ask: crate::server::Handler = Box::new(move |p, _| {
-            let text = |k: &str| p[k].as_str().unwrap_or("");
-            Ok(ask.answer(text("session"), text("terminal"), p["command"].as_str(), crate::status::now_utc()))
-        });
+        let ask: crate::server::Handler = Box::new(move |p, _| Ok(ask.ask(&p, crate::status::now_utc())));
         let delivered: crate::server::Handler = Box::new(move |p, _| {
             Ok(json!({"ok": this.confirm(p["id"].as_str().unwrap_or(""), crate::status::now_utc())}))
         });
@@ -214,7 +221,7 @@ fn self_remove(st: &mut State, session: &str, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ladder::nudge::normalise;
+    use crate::ladder::nudge::command_key;
 
     fn t() -> Timestamp {
         "2026-12-06T12:00:00Z".parse().unwrap()
@@ -304,6 +311,24 @@ mod tests {
     }
 
     #[test]
+    fn a_subagent_sharing_its_parents_session_is_never_answered() {
+        let g = Gate::default();
+        g.answer("s1", "w1", None, t());
+        g.put("s1", hint("h1", "w1"));
+        let sub = json!({"session": "s1", "terminal": "w1", "agent_id": "a7"});
+        assert_eq!(g.ask(&sub, t())["event"], Value::Null);
+        let main = json!({"session": "s1", "terminal": "w1"});
+        assert_eq!(g.ask(&main, t())["event"], "hint", "the hint waits for the parent agent itself");
+    }
+
+    #[test]
+    fn commands_sharing_their_first_120_characters_are_told_apart() {
+        let long = |tail: &str| json!({"tool_name": "Bash", "tool_input": {"command": format!("cat <<'EOF' > notes.md\n{}{tail}\nEOF", "x".repeat(150))}});
+        let (a, b) = (crate::hook::gate_command(&long("a")), crate::hook::gate_command(&long("b")));
+        assert!(a.is_some() && a != b);
+    }
+
+    #[test]
     fn the_command_is_read_from_a_recorded_claude_and_a_recorded_codex_payload() {
         // the shapes Claude Code 2.x and Codex 0.174 send to a PreToolUse hook (code.claude.com hooks reference;
         // codex-rs/hooks/src/events/pre_tool_use.rs)
@@ -313,7 +338,7 @@ mod tests {
         let codex = json!({"session_id": "019a", "turn_id": "t1", "transcript_path": "/x/rollout.jsonl", "cwd": "/w",
             "hook_event_name": "PreToolUse", "model": "gpt-5", "permission_mode": "default", "tool_name": "Bash",
             "tool_input": {"command": "cargo test -p shop"}, "tool_use_id": "call_1"});
-        let evidence = normalise("cargo test -p shop");
+        let evidence = command_key("cargo test -p shop");
         for p in [claude, codex] {
             assert_eq!(crate::hook::gate_command(&p).as_deref(), Some(evidence.as_str()), "{p}");
         }

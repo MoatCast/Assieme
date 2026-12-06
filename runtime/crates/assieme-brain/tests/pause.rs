@@ -209,3 +209,19 @@ fn a_queued_pause_is_pressed_when_every_fix_asks_first() {
     assert_eq!(presses(&seen), 1, "{:?}", seen.lock().unwrap());
     assert!(!paused_entry().is_null());
 }
+
+#[test]
+fn a_queued_pause_is_dropped_when_the_person_took_over() {
+    let s = scratch("took-over");
+    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    assert!(request(Reason::HighTokens, None, &log));
+    let mut v = view("working", false, &[]);
+    v[0]["panes"][0]["turn_at"] = json!((t0() + SignedDuration::from_secs(3)).to_string()); // the person typed
+    fixes::press_pending(&v, &rt, t0() + SignedDuration::from_secs(5), Some(&log));
+    assert_eq!(presses(&seen), 0);
+    assert!(paused_entry().is_null());
+    fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(10), Some(&log));
+    assert_eq!(presses(&seen), 0, "the queued entry is gone");
+}

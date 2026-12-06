@@ -269,7 +269,8 @@ fn a_silent_brain_allows_within_the_timeout() {
     let (out, took) = gate(&env, PRE);
     assert_eq!(out, "");
     assert!(took < Duration::from_millis(400), "{took:?}");
-    assert!(seen.lock().unwrap()[0].contains("\"command\":\"cargo test\""), "{:?}", seen.lock().unwrap());
+    let key = assieme_brain::ladder::nudge::command_key("cargo test");
+    assert!(seen.lock().unwrap()[0].contains(&format!("\"command\":\"{key}\"")), "{:?}", seen.lock().unwrap());
 }
 
 #[test]

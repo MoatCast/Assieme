@@ -68,6 +68,8 @@ pub struct Evidence {
     pub command: String,
     /// Whether `command` is a shell command, which a deny can match.
     pub shell: bool,
+    /// [`command_key`] of the shell command: what a deny matches.
+    pub key: String,
     /// The other side of an alternation.
     pub other: Option<String>,
     /// The last lines of the latest failed output; "" when the calls did not fail.
@@ -105,6 +107,7 @@ pub fn evidence(rows: &[Map<String, Value>], source: &str, detector: &str, at: T
             .collect();
         if let Some(last) = blocked.last() {
             (e.command, e.shell) = (normalise(&last.command), !last.command.trim().is_empty());
+            e.key = command_key(&last.command);
             e.error = error_of(&last.output);
         }
         e.count = blocked.len();
@@ -113,6 +116,7 @@ pub fn evidence(rows: &[Map<String, Value>], source: &str, detector: &str, at: T
     }
     let Some(last) = calls.last() else { return e };
     (e.command, e.shell) = name_of(last);
+    e.key = command_key(&last.command);
     let key = |c: &CallText| (c.tool.clone(), normalise(&c.command), c.failed);
     match detector {
         "alternating" => {
@@ -176,7 +180,8 @@ fn has_banned(text: &str) -> bool {
 }
 
 /// The fixed check every filled hint passes before it is sent: at most [`HINT_MAX`] characters, names the observed
-/// command, holds no link, no slot spans lines, and none of the banned words.
+/// command, holds no link, no slot spans lines, and none of the banned words in Assieme's own words (a quoted command
+/// or error may hold them: git's "nothing to commit").
 pub fn check(text: &str, e: &Evidence) -> bool {
     let slots = [Some(e.command.as_str()), e.other.as_deref(), Some(e.error.as_str())];
     text.chars().count() <= HINT_MAX
@@ -185,7 +190,9 @@ pub fn check(text: &str, e: &Evidence) -> bool {
         && !text.contains("http://")
         && !text.contains("https://")
         && slots.iter().flatten().all(|s| !s.contains('\n') && !s.contains('\r'))
-        && !has_banned(text)
+        && !has_banned(
+            &slots.iter().flatten().filter(|s| !s.is_empty()).fold(text.to_string(), |t, s| t.replace(*s, "")),
+        )
 }
 
 /// The text to send for a templated nudge, and whether the template passed [`check`]: a hint that fails it is
@@ -207,9 +214,19 @@ pub fn clean(slot: &str, max: usize) -> String {
 /// The form both an alarm's evidence command and the gate's `tool_input.command` pass through, so a deny matches the
 /// command it names: the shell commands in it (`detect::commands_of`), whitespace collapsed, then [`clean`] to 120.
 pub fn normalise(command: &str) -> String {
+    clean(&whole(command), 120)
+}
+
+/// The command with its words rejoined, uncut.
+fn whole(command: &str) -> String {
     let commands = crate::detect::commands_of(Some(command));
-    let joined = commands.iter().map(|c| crate::util::words(c).join(" ")).collect::<Vec<_>>().join(" && ");
-    clean(&joined, 120)
+    commands.iter().map(|c| crate::util::words(c).join(" ")).collect::<Vec<_>>().join(" && ")
+}
+
+/// What a deny matches: a hash of the whole normalised command, so commands sharing a long prefix (heredocs,
+/// patches) are told apart; [`normalise`] keeps the cut form for display.
+pub fn command_key(command: &str) -> String {
+    Sha256::digest(whole(command)).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 // --- stages ---------------------------------------------------------------------------------------------------------
@@ -273,6 +290,7 @@ pub fn wording_hash() -> String {
     let mut e = Evidence {
         command: "cmd".into(),
         shell: true,
+        key: String::new(),
         other: Some("other".into()),
         error: "error".into(),
         count: 4,
@@ -552,8 +570,8 @@ impl Tracker {
                 self.outbox.put(Act::Deny {
                     agent: agent_path.clone(),
                     session: session.clone(),
-                    id: id.clone(),
-                    commands: vec![e.command.clone()],
+                    id: deny_id(&id),
+                    commands: vec![e.key.clone()],
                     reason: deny_reason(s.detector, &e),
                     shadow: stage != Stage::Live, // the arms measure the hint alone: the deny waits in shadow
                 });
@@ -586,7 +604,7 @@ impl Tracker {
         for c in self.cases.iter_mut().filter(|c| c.deny && c.agent == agent && e.at > c.at) {
             if progress {
                 c.deny = false;
-                self.outbox.put(Act::Lift { session: c.session.clone(), id: c.id.clone() });
+                self.outbox.put(Act::Lift { session: c.session.clone(), id: deny_id(&c.id) });
             }
         }
     }
@@ -638,9 +656,11 @@ impl Tracker {
                 &log,
                 &serde_json::json!({"id": c.id, "outcome": outcome, "secs": (now - c.at).as_secs()}),
             );
+            if !c.delivered {
+                self.gate.remove(&c.session, &c.id); // a hint not yet asked for must not be handed out after scoring
+            }
             if c.deny {
-                self.gate.remove(&c.session, &c.id);
-                self.outbox.put(Act::Lift { session: c.session.clone(), id: c.id.clone() });
+                self.outbox.put(Act::Lift { session: c.session.clone(), id: deny_id(&c.id) });
             }
             if outcome == Outcome::Failed && c.delivered && c.arm != Arm::Hold {
                 self.outbox.put(Act::Failed { agent: c.agent, session: c.session, id: c.id, detector: c.detector });
@@ -651,6 +671,11 @@ impl Tracker {
             harm_stop(dir, now);
         }
     }
+}
+
+/// The gate id of decision `id`'s deny: its own entry, so lifting the deny never takes the hint with it.
+pub fn deny_id(id: &str) -> String {
+    format!("{id}:deny")
 }
 
 /// How the stretch an alarm at `at` opened turned out, by the false-alarm rule (`moments::settle`), or None while it
@@ -669,7 +694,10 @@ pub(crate) fn score(
     let source = if source == "codex" { "codex" } else { "claude-code" };
     let events = if source == "codex" { events::codex(rows) } else { events::claude(rows) }.events;
     let steps = super::window::steps(rows);
-    let fired = events.iter().rposition(|e| e.at <= at)?;
+    let Some(fired) = events.iter().rposition(|e| e.at <= at) else {
+        // the alarm is older than the rows read: once its window has passed it can no longer be scored
+        return ((now - at).as_secs() >= WINDOW_S).then_some(Outcome::Unscored);
+    };
     let flagged = seconds(at);
     let end = events[fired + 1..].iter().find(|e| matches!(e.kind, Kind::Prompt { .. } | Kind::Stop));
     let to = end.map_or(f64::INFINITY, |e| seconds(e.at));
@@ -857,7 +885,7 @@ pub fn report(dir: &Path) -> Value {
             .iter()
             .filter(|r| r.get("gate").and_then(Value::as_str) == Some("would_deny"))
             .filter(|r| {
-                let id = r.get("id").and_then(Value::as_str);
+                let id = r.get("id").and_then(Value::as_str).map(|i| i.trim_end_matches(":deny"));
                 mine.iter().any(|m| m.get("id").and_then(Value::as_str) == id)
             })
             .count();
@@ -900,10 +928,12 @@ pub fn set_stage(dir: &Path, to: Stage, kind: Option<&str>) -> Result<String, St
                         && r.get("stage").and_then(Value::as_str) == Some("shadow")
                 })
                 .collect();
+            // the latest decisions: a check that failed under wording or evidence since fixed does not block for good
+            let shadow = &shadow[shadow.len().saturating_sub(super::shadow::SHADOW_MIN_DECISIONS)..];
             let checked = shadow.iter().filter(|r| r.get("check") == Some(&Value::Bool(true))).count();
             if shadow.len() < super::shadow::SHADOW_MIN_DECISIONS || checked < shadow.len() {
                 return Err(format!(
-                    "Shadow mode needs {} eligible decisions with every check passed; it has {} ({} passed).",
+                    "Shadow mode needs its latest {} eligible decisions with every check passed; it has {} ({} passed).",
                     super::shadow::SHADOW_MIN_DECISIONS,
                     shadow.len(),
                     checked
@@ -951,6 +981,7 @@ pub fn preview(dir: &Path) -> String {
     let example = Evidence {
         command: "cargo test -p shop".into(),
         shell: true,
+        key: String::new(),
         other: Some("cargo build -p shop".into()),
         error: "error[E0308]: mismatched types".into(),
         count: 4,
@@ -994,6 +1025,7 @@ mod tests {
         Evidence {
             command: command.into(),
             shell: true,
+            key: String::new(),
             other: Some("cargo build".into()),
             error: error.into(),
             count: 4,
@@ -1051,13 +1083,9 @@ mod tests {
         let (text, ok) = message("repeat_error", &e);
         assert!(ok && !text.contains("http") && text.contains("<link>"), "{text}");
         // a slot that slipped through uncleaned fails the check and sends the notice
-        for bad in [
-            ev("cargo test", "line one\nline two"),
-            ev("curl https://x.y", ""),
-            ev("", "x"),
-            ev("cargo test", "nothing to commit"),
-            ev(&"x".repeat(700), ""),
-        ] {
+        for bad in
+            [ev("cargo test", "line one\nline two"), ev("curl https://x.y", ""), ev("", "x"), ev(&"x".repeat(700), "")]
+        {
             assert_eq!(message("repeat_error", &bad), (NOTICE.to_string(), false), "{bad:?}");
         }
     }
@@ -1358,6 +1386,26 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_scrolled_out_of_the_read_tail_is_unscored_once_its_window_has_passed() {
+        let later = vec![
+            call(300, "l", "Bash", json!({"command": "cargo test parser"})),
+            result(301, "l", true, "test parser ... FAILED"),
+        ];
+        let (rows, at, since) = looping(later);
+        let cut = at.to_string();
+        let tail: Rows =
+            rows.iter().filter(|r| r.get("timestamp").and_then(Value::as_str) > Some(&*cut)).cloned().collect();
+        assert!(!tail.is_empty() && tail.len() < rows.len());
+        let tail_score = |now| score(&tail, "claude-code", at, since, now);
+        assert_eq!(tail_score(t(2000)), Some(Outcome::Unscored));
+        assert_eq!(
+            tail_score(at + jiff::SignedDuration::from_secs(60)),
+            None,
+            "inside its window it may still be read"
+        );
+    }
+
+    #[test]
     fn a_prompt_from_the_person_first_is_unscored() {
         assert_eq!(scored(vec![user(300, json!("try another way"))], 2000), Some(Outcome::Unscored));
     }
@@ -1403,6 +1451,31 @@ mod tests {
         assert_eq!((&r["arm"], &r["undelivered"], &r["outcome"]), (&json!("template"), &json!(true), &json!("failed")));
         // never delivered: no failed act, so no pause and no ledger entry
         assert!(!tr.outbox.take().iter().any(|a| matches!(a, Act::Failed { .. })));
+    }
+
+    #[test]
+    fn a_case_scored_before_its_hint_was_delivered_takes_the_hint_off_the_gate() {
+        let dir = scratch("scored-early");
+        let (rows, at, since) = looping(edit(300, "e", "/w/src/other.rs"));
+        let salt = (0..)
+            .map(|i| format!("salt{i}"))
+            .find(|salt| super::arm(salt.as_bytes(), "/a/agent.jsonl", at, "repeat_error") == Arm::Template)
+            .unwrap();
+        let mut tr = tracker(&["s1"]);
+        let mut s = seen("s1", "repeat_error", 0);
+        (s.at, s.since) = (at, since);
+        tr.alarm(&s, &stages_at(Stage::Arms), salt.as_bytes(), &mut || rows.clone(), at, &dir);
+        let id = tr
+            .outbox
+            .take()
+            .into_iter()
+            .find_map(|a| if let Act::Hint { id, .. } = a { Some(id) } else { None })
+            .unwrap();
+        tr.gate.put("s1", crate::gate::Pending::Hint { text: "x".into(), id, terminal: "w1".into() });
+        let mut read = |_: &Path, _: &str| rows.clone();
+        tr.tick(t(400), &dir, &mut read, &|_| true); // progress before WINDOW_S: scored, hint never asked for
+        assert!(tr.cases.is_empty(), "scored");
+        assert_eq!(tr.gate.answer("s1", "w1", None, t(401))["event"], Value::Null, "no stale hint later");
     }
 
     #[test]
@@ -1453,7 +1526,7 @@ mod tests {
             acts.into_iter()
                 .find_map(|a| if let Act::Deny { shadow, commands, .. } = a { Some((shadow, commands)) } else { None })
         };
-        assert_eq!(denied(tr.outbox.take()), Some((true, vec!["cargo test parser".to_string()])));
+        assert_eq!(denied(tr.outbox.take()), Some((true, vec![command_key("cargo test parser")])));
         let mut live = tracker(&["s2"]);
         let mut s2 = seen("s2", "repeat_error", 0);
         (s2.at, s2.since) = (at, since);
@@ -1464,9 +1537,42 @@ mod tests {
             edit(600, "e", "/w/src/other.rs").into_iter().map(|r| r.as_object().unwrap().clone()).collect();
         let change = events::claude(&edits).events.into_iter().find(|e| !e.edits.is_empty()).unwrap();
         tr.event(Path::new("/a/agent.jsonl"), &change);
-        assert!(matches!(&tr.outbox.take()[..], [Act::Lift { session, .. }] if session == "s1"));
+        assert!(
+            matches!(&tr.outbox.take()[..], [Act::Lift { session, id }] if session == "s1" && id.ends_with(":deny"))
+        );
         tr.event(Path::new("/a/agent.jsonl"), &change);
         assert!(tr.outbox.take().is_empty(), "lifted once");
+    }
+
+    #[test]
+    fn a_hint_and_its_deny_keep_their_own_gate_entries() {
+        let dir = scratch("ids");
+        let (rows, at, since) = looping(vec![]);
+        let mut s = seen("s1", "repeat_error", 0);
+        (s.at, s.since) = (at, since);
+        let salt = (0..)
+            .map(|i| format!("salt{i}"))
+            .find(|salt| super::arm(salt.as_bytes(), "/a/agent.jsonl", at, "repeat_error") == Arm::Template)
+            .unwrap();
+        let mut tr = tracker(&["s1"]);
+        tr.alarm(&s, &stages_at(Stage::Arms), salt.as_bytes(), &mut || rows.clone(), at, &dir);
+        let gate = crate::gate::Gate::default();
+        let mut deny_id = String::new();
+        for a in tr.outbox.take() {
+            match a {
+                Act::Hint { id, text, .. } => {
+                    gate.put("s1", crate::gate::Pending::Hint { text, id, terminal: "w1".into() })
+                }
+                Act::Deny { id, commands, reason, shadow, .. } => {
+                    deny_id = id.clone();
+                    gate.put("s1", crate::gate::Pending::Deny { commands, reason, id, terminal: "w1".into(), shadow })
+                }
+                _ => {}
+            }
+        }
+        assert!(!deny_id.is_empty());
+        gate.remove("s1", &deny_id); // the deny lifted by progress
+        assert_eq!(gate.answer("s1", "w1", None, at)["event"], "hint", "the hint survives its deny");
     }
 
     /// A log of `n` scored loop decisions per (kind, arm, resolved), in stage `stage`.
@@ -1505,6 +1611,40 @@ mod tests {
         write_log(&dir, "shadow", &[("codex", "none", 0, 1)]);
         assert!(set_stage(&dir, Stage::Arms, None).is_ok(), "30 pooled over both kinds");
         assert_eq!(stage_of(&load_stages(&dir), "nudges", Some("codex")), Stage::Arms);
+    }
+
+    #[test]
+    fn stage_arms_reads_only_the_latest_30_shadow_decisions() {
+        let dir = scratch("to-arms-recent");
+        approve_wording(&dir).unwrap();
+        let failed = |id: &str| {
+            let row = json!({"id": id, "detector": "repeat_error", "eligible": true, "stage": "shadow", "kind": "claude", "check": false});
+            super::super::shadow::append(&log_path(&dir), &row);
+        };
+        failed("old");
+        write_log(&dir, "shadow", &[("claude", "template", 10, 30)]);
+        assert!(set_stage(&dir, Stage::Arms, None).is_ok(), "an old failed check no longer blocks");
+        save_stages(&dir, &{
+            let mut st = load_stages(&dir);
+            st["nudges"] = json!({"claude": "shadow", "codex": "shadow"});
+            st
+        });
+        failed("new");
+        assert!(set_stage(&dir, Stage::Arms, None).unwrap_err().contains("29 passed"), "a recent one does");
+    }
+
+    #[test]
+    fn the_banned_words_are_read_in_assiemes_own_words_only() {
+        let e = ev("git commit -m wip", "nothing to commit, working tree clean");
+        for d in DETECTORS {
+            let text = hint(d, &e);
+            if text.contains(&e.error) {
+                assert!(check(&text, &e), "{d}: {text}");
+            }
+        }
+        let quoted = ev("echo everything", "x");
+        assert!(check(&hint("repeat_same", &quoted), &quoted), "a banned word in the quoted command");
+        assert!(!check("Assieme: something about `echo everything`.", &quoted), "a banned word in its own text");
     }
 
     #[test]
