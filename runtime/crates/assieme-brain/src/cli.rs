@@ -252,6 +252,20 @@ enum ReaderCmd {
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
     },
+    /// Score each prompt of an examples file through a running `llama-server` (p of stuck from the first token's
+    /// probabilities). Prints counts, missing reads and latency only.
+    Score {
+        #[arg(long, value_name = "URL")]
+        url: String,
+        /// A file holding the server's API key (never printed).
+        #[arg(long, value_name = "FILE")]
+        key_file: PathBuf,
+        /// `eval.jsonl` or `probes.jsonl` of the export.
+        #[arg(long, value_name = "FILE")]
+        examples: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -650,6 +664,22 @@ pub fn main(args: Vec<String>) -> i32 {
             }
             let probes = probes.unwrap_or_else(|| crate::quiet::state_dir().join("ladder/probes/probes.jsonl"));
             match reader::export(&logs, &trainlog, &probes, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderReader { cmd: ReaderCmd::Score { url, key_file, examples, out } } => {
+            let key = std::fs::read_to_string(&key_file).map(|k| k.trim().to_string());
+            match key
+                .map_err(|e| format!("{}: {e}", key_file.display()))
+                .and_then(|k| reader::score(&url, &k, &examples, &out))
+            {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

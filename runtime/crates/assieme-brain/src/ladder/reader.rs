@@ -7,6 +7,7 @@ use crate::ladder::window;
 use crate::prelude::*;
 use serde_json::json;
 use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
 
 /// The reader's two answers: the label and the code it is trained to say (the space starts the token).
 pub const LABELS: [(&str, &str); 2] = [("stuck", " A"), ("progress", " B")];
@@ -139,6 +140,111 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
     out_probes.flush()?;
     let cells: Map<String, Value> = counts.cells.into_iter().map(|(k, n)| (k, json!(n))).collect();
     Ok(json!({"logs": read, "rows": cells, "scrubbed": counts.scrubbed}))
+}
+
+/// How the Mac serves the quantised base with an adapter (`llama-server --model <gguf> --lora <adapter> ...`).
+pub const SERVER_FLAGS: &[&str] = &["--ctx-size", "4096", "--parallel", "1", "--no-webui"];
+
+#[derive(Debug, PartialEq)]
+pub enum ReadError {
+    /// No answer, or one without both codes among the top probabilities.
+    Missing,
+    Timeout,
+    Http(u16),
+}
+
+fn post(url: &str, key: &str, path: &str, body: &Value, timeout: Duration) -> Result<Value, ReadError> {
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .timeout_global(Some(timeout))
+        .build()
+        .new_agent();
+    let mut r = agent.post(&format!("{}{path}", url.trim_end_matches('/'))).header("Content-Type", "application/json");
+    if !key.is_empty() {
+        r = r.header("Authorization", &format!("Bearer {key}"));
+    }
+    let timed_out = |e: &ureq::Error| match e {
+        ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(io) => matches!(io.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock),
+        _ => false,
+    };
+    let mut res =
+        r.send(body.to_string()).map_err(|e| if timed_out(&e) { ReadError::Timeout } else { ReadError::Missing })?;
+    let status = res.status().as_u16();
+    if status != 200 {
+        return Err(ReadError::Http(status));
+    }
+    let text = res
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| if timed_out(&e) { ReadError::Timeout } else { ReadError::Missing })?;
+    serde_json::from_str(&text).map_err(|_| ReadError::Missing)
+}
+
+/// Token ids as `/completion` sees the text: `add_special` and `parse_special` match how the server builds a prompt.
+fn tokens(url: &str, key: &str, text: &str) -> Result<Vec<i64>, String> {
+    let body = json!({"content": text, "add_special": true, "parse_special": true});
+    let v = post(url, key, "/tokenize", &body, Duration::from_secs(30)).map_err(|e| format!("/tokenize: {e:?}"))?;
+    v["tokens"].as_array().and_then(|a| a.iter().map(Value::as_i64).collect()).ok_or("/tokenize: no token ids".into())
+}
+
+/// The token ids of the two codes (stuck, progress): each code must add exactly one token to the prompt's tokens.
+pub fn codes(url: &str, key: &str, prompt: &str) -> Result<[i64; 2], String> {
+    let base = tokens(url, key, prompt)?;
+    let mut ids = [0; 2];
+    for (id, (name, code)) in ids.iter_mut().zip(LABELS) {
+        let t = tokens(url, key, &format!("{prompt}{code}"))?;
+        if t.len() != base.len() + 1 || t[..base.len()] != base[..] {
+            return Err(format!("the code for {name} is not one extra token"));
+        }
+        *id = t[base.len()];
+    }
+    if ids[0] == ids[1] {
+        return Err("both codes are the same token".into());
+    }
+    Ok(ids)
+}
+
+/// p(stuck) from the first generated token: both codes' probabilities, rescaled over the two.
+pub fn read(url: &str, key: &str, prompt: &str, ids: [i64; 2], timeout: Duration) -> Result<f64, ReadError> {
+    let body = json!({"prompt": prompt, "n_predict": 1, "n_probs": 10, "temperature": -1, "cache_prompt": false});
+    let v = post(url, key, "/completion", &body, timeout)?;
+    let top = v["completion_probabilities"][0]["top_logprobs"].as_array().ok_or(ReadError::Missing)?;
+    let find = |id: i64| top.iter().find(|t| t["id"].as_i64() == Some(id)).and_then(|t| t["logprob"].as_f64());
+    let (a, b) = (find(ids[0]).ok_or(ReadError::Missing)?, find(ids[1]).ok_or(ReadError::Missing)?);
+    Ok(1.0 / (1.0 + (b - a).exp()))
+}
+
+/// Scores each row of `examples` (rows `{..., prompt}`) into `out` as the row without `prompt` plus `p` (null when
+/// the read failed). Prints nothing; returns counts and latency in milliseconds.
+pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value, String> {
+    let file = std::fs::File::open(examples).map_err(|e| format!("{}: {e}", examples.display()))?;
+    let rows: Vec<Value> = std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str(&l).ok())
+        .collect();
+    let first = rows.iter().find_map(|r| r["prompt"].as_str()).ok_or("no prompts in the examples file")?;
+    let ids = codes(url, key, first)?;
+    let mut w = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let (mut times, mut missing) = (vec![], 0);
+    for mut row in rows {
+        let prompt = row["prompt"].take();
+        let started = Instant::now();
+        let p = read(url, key, prompt.as_str().unwrap_or(""), ids, Duration::from_secs(120));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+        row.as_object_mut().ok_or("a row is not an object")?.remove("prompt");
+        row["p"] = p.as_ref().map_or(Value::Null, |p| json!(p));
+        missing += p.is_err() as usize;
+        writeln!(w, "{row}").map_err(|e| e.to_string())?;
+    }
+    w.flush().map_err(|e| e.to_string())?;
+    times.sort_by(f64::total_cmp);
+    let at = |q: f64| times.get(((times.len() as f64 * q).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0.0);
+    Ok(
+        json!({"scored": times.len() - missing, "missing": missing, "latency_ms_median": at(0.5), "latency_ms_p95": at(0.95)}),
+    )
 }
 
 #[cfg(test)]
@@ -317,5 +423,77 @@ mod tests {
         let report = export(&[], &build, &w.path("none"), &w.path("out")).unwrap();
         assert_eq!(w.lines("train.jsonl").len(), 1);
         assert_eq!(report["rows"]["train|stuck"], 1);
+    }
+
+    use crate::reviewer::net::tests::{ok, serve};
+
+    fn completion(top: Value) -> String {
+        ok(&json!({"completion_probabilities": [{"top_logprobs": top}]}))
+    }
+    const T: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn read_rescales() {
+        let top = json!([{"id": 7, "logprob": 0.6f64.ln()}, {"id": 9, "logprob": 0.2f64.ln()}]);
+        let (port, _) = serve(vec![completion(top)]);
+        let p = read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T).unwrap();
+        assert!((p - 0.75).abs() < 1e-9, "{p}");
+    }
+
+    #[test]
+    fn read_matches_by_id() {
+        let top = json!([{"id": 1, "token": " A", "logprob": -0.1}, {"id": 2, "token": " B", "logprob": -2.0}]);
+        let (port, _) = serve(vec![completion(top)]);
+        assert_eq!(read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T), Err(ReadError::Missing));
+    }
+
+    #[test]
+    fn read_timeout() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _held = l.accept();
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        let t = Instant::now();
+        let r = read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], Duration::from_millis(300));
+        assert_eq!(r, Err(ReadError::Timeout));
+        assert!(t.elapsed() < Duration::from_millis(400), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn read_http_error() {
+        let (port, _) = serve(vec!["HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()]);
+        assert_eq!(read(&format!("http://127.0.0.1:{port}"), "", "x", [7, 9], T), Err(ReadError::Http(503)));
+    }
+
+    #[test]
+    fn read_sends_greedy_one_token() {
+        let top = json!([{"id": 7, "logprob": -1.0}, {"id": 9, "logprob": -1.0}]);
+        let (port, bodies) = serve(vec![completion(top)]);
+        read(&format!("http://127.0.0.1:{port}"), "k", "the prompt", [7, 9], T).unwrap();
+        let sent: Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(
+            sent,
+            json!({"prompt": "the prompt", "n_predict": 1, "n_probs": 10, "temperature": -1, "cache_prompt": false})
+        );
+    }
+
+    fn toks(t: &[i64]) -> String {
+        ok(&json!({ "tokens": t }))
+    }
+
+    #[test]
+    fn codes_find_the_one_added_token() {
+        let (port, bodies) = serve(vec![toks(&[1, 2, 3]), toks(&[1, 2, 3, 10]), toks(&[1, 2, 3, 11])]);
+        assert_eq!(codes(&format!("http://127.0.0.1:{port}"), "", "p").unwrap(), [10, 11]);
+        let first: Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(first["add_special"], true);
+    }
+
+    #[test]
+    fn codes_reject_two_tokens() {
+        let (port, _) = serve(vec![toks(&[1, 2, 3]), toks(&[1, 2, 3, 10, 12])]);
+        assert!(codes(&format!("http://127.0.0.1:{port}"), "", "p").is_err());
     }
 }
