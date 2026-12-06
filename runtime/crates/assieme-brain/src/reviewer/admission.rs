@@ -187,7 +187,7 @@ fn runs_tests(command: &str) -> bool {
 
 /// The session's last turn that edited files and ended: its evidence, its last test after the last edit, its task
 /// and closing message, and every edit of the session up to its end. None when it has no such turn.
-fn bundle(rows: &[Map<String, Value>], source: &str) -> Option<Bundle> {
+pub(crate) fn bundle(rows: &[Map<String, Value>], source: &str) -> Option<Bundle> {
     let steps = window::steps(rows);
     let raw = raw(rows);
     let in_turn = |row: usize, (start, end): (usize, usize)| row > start && row <= end;
@@ -280,7 +280,7 @@ pub fn examples(claude: &Path, codex: &Path, labels: &Path, pools: &Path, seed: 
     out
 }
 
-fn model_of(source: &Source) -> String {
+pub(crate) fn model_of(source: &Source) -> String {
     match source {
         Source::Claude => claude::CLAUDE_MODEL.into(),
         Source::Server { model, .. } | Source::Paired { model } => model.clone(),
@@ -339,13 +339,19 @@ pub fn run(source: &Source, examples: &[(Bundle, String)]) -> Admission {
 
 /// `run` with the source's model details already read.
 fn run_at(source: &Source, meta: &str, examples: &[(Bundle, String)]) -> Admission {
-    let (e, model, schema) = (endpoint(source), model_of(source), closeout::schema());
-    let ask = |system: &str, user: &str| match (source, &e) {
+    run_with(source, meta, &versions(), examples, |system, user| ask(source, system, user))
+}
+
+/// One closeout question to the source; None when it gives no answer.
+pub(crate) fn ask(source: &Source, system: &str, user: &str) -> Option<Value> {
+    let schema = closeout::schema();
+    match (source, endpoint(source)) {
         (Source::Claude, _) => claude::ask(system, user, schema).ok(),
-        (Source::Server { .. } | Source::Paired { .. }, Some(e)) => net::ask(e, &model, system, user, schema).ok(),
+        (Source::Server { .. } | Source::Paired { .. }, Some(e)) => {
+            net::ask(&e, &model_of(source), system, user, schema).ok()
+        }
         _ => None,
-    };
-    run_with(source, meta, &versions(), examples, ask)
+    }
 }
 
 fn run_with(
@@ -490,6 +496,17 @@ fn reason(
 
 /// `reviewer.status`: the chosen source, its stored admission result, and the reason it does not hold, if any.
 pub fn status(source: &Source) -> Value {
+    let (stored, why) = current(source);
+    json!({"source": source, "admission": stored, "reason": why})
+}
+
+/// Whether the source's stored admission result passed and still holds: the decision `reviewer.status` shows.
+pub(crate) fn admitted(source: &Source) -> bool {
+    matches!(current(source), (Some(_), None))
+}
+
+/// The stored admission result and why it does not hold now, if it does not; no reason when none is stored.
+fn current(source: &Source) -> (Option<Admission>, Option<String>) {
     let stored = load(&crate::quiet::state_dir().join(ADMISSION_FILE));
     let paired = !matches!(source, Source::Paired { .. }) || sources::paired().is_some();
     // only a stored result needs the versions and the server's answer; a server that does not answer is no change
@@ -498,11 +515,11 @@ pub fn status(source: &Source) -> Value {
         None => (String::new(), vec![]),
     };
     let why = reason(source, stored.as_ref(), paired, &meta, &versions);
-    json!({"source": source, "admission": stored, "reason": why})
+    (stored, why)
 }
 
 /// A file only the person can read, replaced whole.
-fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;

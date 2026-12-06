@@ -1121,7 +1121,7 @@ fn has_branch(project: &str, branch: &str) -> bool {
     git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok()
 }
 
-fn tip(project: &str, branch: &str) -> String {
+pub(crate) fn tip(project: &str, branch: &str) -> String {
     git(project, &["rev-parse", &format!("refs/heads/{branch}")]).out.trim().to_string()
 }
 

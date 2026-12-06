@@ -4,4 +4,5 @@ pub mod admission;
 pub mod claude;
 pub mod closeout;
 pub mod net;
+pub mod shadow;
 pub mod sources;

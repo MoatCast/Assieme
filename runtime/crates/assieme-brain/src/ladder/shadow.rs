@@ -90,6 +90,11 @@ pub fn record(d: &Decision, file: Option<&Path>) -> bool {
     append_capped(&file.map_or_else(log_path, Path::to_path_buf), &d.to_json().to_string(), SHADOW_MAX_BYTES, false)
 }
 
+/// Append one JSON line to a log capped at `SHADOW_MAX_BYTES`. Returns whether it did. Never fatal.
+pub(crate) fn append(file: &Path, v: &Value) -> bool {
+    append_capped(file, &v.to_string(), SHADOW_MAX_BYTES, false)
+}
+
 /// Append `line` to `file`; over `max` bytes, the newest half from a whole line stays first. `private`: only the owner
 /// reads the file. Returns whether it did. Never fatal.
 pub fn append_capped(file: &Path, line: &str, max: u64, private: bool) -> bool {

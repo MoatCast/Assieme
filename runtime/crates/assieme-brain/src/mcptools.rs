@@ -158,6 +158,8 @@ impl Tools {
         reports::save(&name, &me, state, note, None, reports::running_turn(&info))?;
         if state == "done" {
             reports::finish(&name, &me, note, None, reports::running_turn(&info));
+            // shadow mode: a background review whose answer only reaches the reviewer's own log
+            crate::reviewer::shadow::on_finished(&name, &me, note, &info, &self.rt);
             // a finished row in Activity; the summary itself is shown from `finished`, as the log keeps no agent words
             live::record(live::Record {
                 action: "finished",

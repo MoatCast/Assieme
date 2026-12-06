@@ -20,7 +20,7 @@ const BOUNDS: [(&str, f64, f64, &str); 2] = [
 ];
 
 /// Reviews a day on the person's Claude plan, at most.
-const PLAN_CAP: u64 = 50;
+pub(crate) const PLAN_CAP: u64 = 50;
 
 /// A review source, written the one way it is kept; a model server must be on this Mac (a computer is paired instead).
 fn review_source(v: &Value) -> Option<Value> {

@@ -100,7 +100,7 @@ pub fn words(n: i64) -> String {
     }
 }
 
-fn day(now: Timestamp) -> String {
+pub(crate) fn day(now: Timestamp) -> String {
     now.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d").to_string()
 }
 
