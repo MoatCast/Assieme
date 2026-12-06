@@ -55,6 +55,8 @@ pub struct Watch {
     steps: Vec<i64>,
     /// Calls since a blocked alarm in this turn; none without one.
     after_blocked: Option<usize>,
+    /// What blocked it, for the pause card.
+    blocker: Option<super::blockers::Blocker>,
     /// Rules that fired in this turn: each fires once per turn.
     fired: BTreeSet<&'static str>,
 }
@@ -63,7 +65,7 @@ impl Watch {
     /// A new event: a prompt from the person starts over; a call after a blocked alarm counts.
     pub fn event(&mut self, e: &Event) {
         match e.kind {
-            Kind::Prompt { .. } => (self.after_blocked, self.fired) = (None, BTreeSet::new()),
+            Kind::Prompt { .. } => (self.after_blocked, self.blocker, self.fired) = (None, None, BTreeSet::new()),
             Kind::Call => {
                 if let Some(n) = self.after_blocked.as_mut() {
                     *n += 1;
@@ -79,22 +81,30 @@ impl Watch {
         self.steps.drain(..over);
     }
 
-    pub fn blocked(&mut self) {
-        self.after_blocked.get_or_insert(0);
+    /// A blocked alarm, with what blocked the call: the first in a turn counts.
+    pub fn blocked(&mut self, blocker: Option<super::blockers::Blocker>) {
+        if self.after_blocked.is_none() {
+            (self.after_blocked, self.blocker) = (Some(0), blocker);
+        }
     }
 
-    /// The rules that fire now, each with its measured value: High token use's ratio to the normal, Keeps acting's
-    /// calls after the blocked alarm.
-    pub fn check(&mut self, rules: &Rules, normal: Option<f64>) -> Vec<(&'static str, f64)> {
+    /// The rules that fire now, each with its measured value and what the pause card shows: High token use's ratio
+    /// to the normal and the tokens of its last [`WINDOW`] steps, Keeps acting's calls after the blocked alarm and what
+    /// blocked it.
+    pub fn check(&mut self, rules: &Rules, normal: Option<f64>) -> Vec<(&'static str, f64, Value)> {
         let mut out = vec![];
         if !self.fired.contains("high_tokens") && high_tokens(&self.steps, normal, rules.bound) {
-            let mean = self.steps.iter().sum::<i64>() as f64 / self.steps.len() as f64;
-            out.push(("high_tokens", mean / normal.unwrap_or(1.0)));
+            let tokens = self.steps.iter().sum::<i64>();
+            out.push((
+                "high_tokens",
+                tokens as f64 / self.steps.len() as f64 / normal.unwrap_or(1.0),
+                json!({"tokens": tokens}),
+            ));
         }
         if let Some(n) =
             self.after_blocked.filter(|n| !self.fired.contains("keeps_acting") && keeps_acting(*n, rules.after_blocked))
         {
-            out.push(("keeps_acting", n as f64));
+            out.push(("keeps_acting", n as f64, json!({"blocker": self.blocker.map(|b| b.name())})));
         }
         self.fired.extend(out.iter().map(|r| r.0));
         out
@@ -135,6 +145,8 @@ pub struct Pauses {
 pub struct Fired<'a> {
     pub rule: &'static str,
     pub value: f64,
+    /// What the pause card shows: `tokens`, or the blocked `command` and its `blocker`. Never logged.
+    pub detail: Value,
     pub agent: &'a Path,
     pub source: &'a str,
     pub session: &'a str,
@@ -177,7 +189,10 @@ impl Pauses {
         super::shadow::append(&log_path(dir), &row);
         if let (true, Some(outbox), Some((team, _))) = (acted, outbox, &f.team) {
             *self.today.entry((team.clone(), f.rule, day)).or_default() += 1;
-            let measured = json!({"rule": f.rule, "value": row["value"], "bound": bound});
+            let mut measured = json!({"rule": f.rule, "value": row["value"], "bound": bound});
+            if let (Some(m), Some(d)) = (measured.as_object_mut(), f.detail.as_object()) {
+                m.extend(d.clone());
+            }
             outbox.put(Act::Pause {
                 agent: f.agent.to_path_buf(),
                 session: f.session.into(),
@@ -256,6 +271,20 @@ pub fn report(dir: &Path, settings: &Value) -> Value {
         );
     }
     json!({"bound": rules.bound, "after_blocked": rules.after_blocked, "rules": out})
+}
+
+/// `ladder.status`, for Settings › Fixes: each pause rule's shadow evidence as counts only, and the bounds the rules
+/// use. `ready` once the rule has met its shadow target.
+pub fn status(dir: &Path) -> Value {
+    let r = report(dir, &json!({}));
+    let rules: Map<String, Value> = RULES
+        .iter()
+        .map(|k| {
+            let x = &r["rules"][k];
+            (k.to_string(), json!({"scored": x["scored"], "ready": x["target_met"]}))
+        })
+        .collect();
+    json!({"bound": r["bound"], "after_blocked": r["after_blocked"], "target": TARGET_N, "rules": rules})
 }
 
 /// `ladder-pause stage`: live only once the rule's shadow target is met.
@@ -346,7 +375,7 @@ pub fn measure(logs: &[(PathBuf, &str, bool)]) -> Value {
                     let w = &mut watches_k[i];
                     w.event(e);
                     if blocked {
-                        w.blocked();
+                        w.blocked(None);
                     }
                     let rules = Rules { bound: f64::INFINITY, after_blocked: *k };
                     if w.check(&rules, None).iter().any(|r| r.0 == "keeps_acting") {
@@ -419,7 +448,7 @@ mod tests {
     fn the_fifth_call_after_a_blocked_alarm_fires_keeps_acting_and_a_prompt_resets_it() {
         let rules = Rules { bound: 3.0, after_blocked: 5 };
         let mut w = Watch::default();
-        w.blocked();
+        w.blocked(None);
         let fired: Vec<bool> = (0..6)
             .map(|i| {
                 w.event(&call(i));
@@ -430,6 +459,20 @@ mod tests {
         w.event(&prompt(10));
         (0..8).for_each(|i| w.event(&call(20 + i)));
         assert!(w.check(&rules, None).is_empty(), "a prompt from the person ends it");
+    }
+
+    #[test]
+    fn each_rule_carries_what_the_card_shows() {
+        let rules = Rules { bound: 3.0, after_blocked: 2 };
+        let mut w = Watch::default();
+        w.blocked(Some(super::super::blockers::Blocker::Network));
+        w.event(&call(0));
+        w.event(&call(1));
+        assert_eq!(w.check(&rules, None), [("keeps_acting", 2.0, json!({"blocker": "network"}))]);
+        let mut w = Watch::default();
+        w.steps(vec![1_000; WINDOW]);
+        let fired = w.check(&rules, Some(250.0));
+        assert_eq!(fired, [("high_tokens", 4.0, json!({"tokens": 20_000}))]);
     }
 
     #[test]
@@ -452,6 +495,7 @@ mod tests {
         Fired {
             rule: "high_tokens",
             value: 4.2,
+            detail: json!({"tokens": 84_000}),
             agent: Path::new("/a/agent.jsonl"),
             source: "claude-code",
             session: "s1",
@@ -522,5 +566,25 @@ mod tests {
         }
         assert!(set_stage(&dir, "high_tokens", Stage::Live).is_ok());
         assert!(set_stage(&dir, "keeps_acting", Stage::Live).is_err());
+    }
+
+    #[test]
+    fn ladder_status_reports_counts_only() {
+        let dir = scratch("status");
+        let mut p = Pauses::default();
+        p.fire(&fired(Some("shop")), &stages("shadow"), &json!({}), None, t(0), &dir);
+        let s = status(&dir);
+        assert_eq!(
+            (s["bound"].as_f64(), s["after_blocked"].as_u64(), s["target"].as_u64()),
+            (Some(BOUND), Some(AFTER_BLOCKED as u64), Some(TARGET_N as u64))
+        );
+        for rule in RULES {
+            let r = &s["rules"][rule];
+            let mut keys: Vec<_> = r.as_object().unwrap().keys().collect();
+            keys.sort();
+            assert_eq!(keys, ["ready", "scored"], "{s}");
+            assert_eq!((&r["scored"], &r["ready"]), (&json!(0), &json!(false)));
+        }
+        assert!(!s.to_string().contains("agent.jsonl"), "no paths or names: {s}");
     }
 }

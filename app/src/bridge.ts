@@ -259,7 +259,7 @@ export type Pane = {
   live: boolean;
   paused_by_fix?: boolean;
   /** `budget` is set on a pause at a daily limit: its scope ("*" is the whole team), who is paused, and the line under the question. */
-  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string } } | null;
+  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" } } | null;
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
 
@@ -422,7 +422,15 @@ export type Settings = {
   thresholds?: { quiet_minutes: number; memory_full: number };
   keep_awake?: boolean;
   defaults?: TeamDefaults;
+  /** "ladder" (the current rules) or "today" (the earlier rule), for suggestions to agents and for notifications. */
+  ladder?: { nudges: "ladder" | "today"; attention: "ladder" | "today" };
+  /** The two pause rules, off until the person turns them on. */
+  pause_rules?: { high_tokens: boolean; keeps_acting: boolean };
 };
+/** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong. */
+export type LadderStatus = { bound: number; after_blocked: number; target: number;
+  rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean }> };
+export const ladderStatus = () => brain<LadderStatus>("ladder.status");
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null };
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 export type FoundAgent = { name: string; cwd: string; group: string };

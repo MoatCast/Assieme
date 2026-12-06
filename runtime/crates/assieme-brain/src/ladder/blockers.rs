@@ -74,6 +74,30 @@ impl Blocker {
         }
     }
 
+    /// How the pause card names it: "… failed: no network access."
+    pub fn class(self) -> &'static str {
+        match self {
+            Blocker::Permission => "no permission to run it",
+            Blocker::Credential => "a sign-in or credential is missing",
+            Blocker::Network => "no network access",
+            Blocker::MissingTool => "a tool is missing",
+        }
+    }
+
+    /// When a hint can help: "Give it a hint once the network is back".
+    pub fn once(self) -> &'static str {
+        match self {
+            Blocker::Permission => "once you have allowed the command",
+            Blocker::Credential => "once you have signed in",
+            Blocker::Network => "once the network is back",
+            Blocker::MissingTool => "once the tool is installed",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<Blocker> {
+        Blocker::ALL.into_iter().find(|b| b.name() == name)
+    }
+
     pub fn needs(self) -> &'static str {
         match self {
             Blocker::Permission => "Allow this command, or run it yourself and tell the agent the result.",

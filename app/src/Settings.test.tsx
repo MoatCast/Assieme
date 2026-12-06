@@ -7,6 +7,7 @@ const b = vi.hoisted(() => ({
   assistantsStatus: vi.fn(), assistantsInstall: vi.fn(), assistantsRemove: vi.fn(), scheduleList: vi.fn(),
   cliStatus: vi.fn(), cliInstall: vi.fn(), cliRemove: vi.fn(),
   keepAwake: vi.fn(), readyCheck: vi.fn(), setTeamDefaults: vi.fn(), isNotAvailableYet: vi.fn(() => false),
+  ladderStatus: vi.fn(),
 }));
 vi.mock("./bridge", () => b);
 
@@ -42,6 +43,8 @@ beforeEach(() => {
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, fixes: { ...VALUES.fixes, [k.split(".")[1]]: v } }));
   b.quietPairs.mockResolvedValue({ pairs: [], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   b.quietSet.mockResolvedValue({ ok: true });
+  b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
+    rules: { high_tokens: { scored: 9, ready: false }, keeps_acting: { scored: 22, ready: true } } });
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   b.serviceRunning.mockResolvedValue(true);
   b.assistantsStatus.mockResolvedValue({ apps: [] });
@@ -515,4 +518,30 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
   expect(b.setSetting).toHaveBeenCalledWith("show_found_teams", true);
   expect(b.listTeams).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("button", { name: "Change the groups" })).toBeTruthy();
+});
+
+test("pause rules are off by default and show their evidence state", async () => {
+  await open("Fixes");
+  const tokens = screen.getByRole("switch", { name: "High token use" });
+  const acting = screen.getByRole("switch", { name: "Keeps acting when blocked" });
+  expect([tokens.getAttribute("aria-checked"), acting.getAttribute("aria-checked")]).toEqual(["false", "false"]);
+  expect(screen.getByText("Pause an agent whose last 20 steps used 3 times this repository’s usual tokens.")).toBeTruthy();
+  expect(screen.getByText("Pause an agent that runs 5 more commands after a command failed in a way it cannot fix.")).toBeTruthy();
+  expect(screen.getByText("Collecting evidence: 9 of 22 checks")).toBeTruthy();
+  expect(screen.getByText("Ready: 22 checks, at most 1 in 10 wrong")).toBeTruthy();
+  fireEvent.click(tokens);
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("pause_rules.high_tokens", true);
+});
+
+test("earlier rules switches set ladder nudges and ladder attention to today", async () => {
+  await open("Fixes");
+  const suggestions = screen.getByRole("radiogroup", { name: "Suggestions" });
+  expect(within(suggestions).getByRole("radio", { name: "Current" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(within(suggestions).getByRole("radio", { name: "Earlier" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("ladder.nudges", "today");
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Notifications" })).getByRole("radio", { name: "Earlier" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("ladder.attention", "today");
 });

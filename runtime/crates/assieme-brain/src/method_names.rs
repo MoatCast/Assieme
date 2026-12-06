@@ -49,6 +49,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "held.send_now",
     "herdr.find",
     "herdr.import",
+    "ladder.status",
     "mcp.answer",
     "mcp.brief",
     "mcp.draft_get",

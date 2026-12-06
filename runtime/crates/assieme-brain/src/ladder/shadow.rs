@@ -187,8 +187,8 @@ impl Watched {
         let steps = self.counting.take_steps();
         self.pause.event(&e);
         self.pause.steps(steps.iter().copied());
-        if alarms.iter().any(|a| ticket::blocker_of(a.detector).is_some()) {
-            self.pause.blocked();
+        if let Some(b) = alarms.iter().find_map(|a| ticket::blocker_of(a.detector)) {
+            self.pause.blocked(Some(b));
         }
         self.closed.extend(steps.into_iter().map(|t| (e.at, t)));
         // the turn's end closes a stretch, as replay's does
@@ -365,13 +365,20 @@ impl Runner {
                     alarms.iter().any(|a| super::nudge::nudges(a.detector) && crate::fixes::nudged(t, r, a.detector))
                 });
                 if again && w.pause.repeat_after_cap() {
-                    fired.push(("keeps_acting", 0.0));
+                    fired.push(("keeps_acting", 0.0, serde_json::json!({})));
                 }
-                for (rule, value) in fired {
+                for (rule, value, mut detail) in fired {
                     let since = w.turn.first().map_or(at, |e| e.at);
+                    // the blocked command, for the card: read only when Keeps acting fires after a blocked call
+                    if let Some(b) = detail["blocker"].as_str().and_then(super::blockers::Blocker::of_name) {
+                        let rows = events::tail_rows(path, source, Some(status::TAIL_BYTES));
+                        let kind = if source == "codex" { "codex" } else { "claude-code" };
+                        detail["command"] = super::nudge::evidence(&rows, kind, b.detector(), at).command.into();
+                    }
                     let f = super::pauserules::Fired {
                         rule,
                         value,
+                        detail,
                         agent: path,
                         source,
                         session: &session,

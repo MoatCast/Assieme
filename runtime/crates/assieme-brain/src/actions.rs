@@ -85,6 +85,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("activity.list", "Lists what Assieme did, with its reason, newest first.", &[("team", "optional team name")], false),
     ("activity.undo", "Undoes an action from Activity, where it can be undone.", &[("id", "activity id")], true),
     ("settings.get", "Shows Assieme’s settings.", &[], false),
+    ("ladder.status", "Shows how much evidence each pause rule has gathered, as counts.", &[], false),
     ("settings.set", "Changes one Assieme setting.", &[("key", "setting name, for example notify.needs_you"), ("value", "its new value")], true),
     ("notifications.pause", "Pauses Assieme’s Mac notifications for one hour.", &[], true),
     ("notifications.resume", "Turns Assieme’s Mac notifications back on.", &[], true),

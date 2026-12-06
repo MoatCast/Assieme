@@ -225,3 +225,37 @@ fn a_queued_pause_is_dropped_when_the_person_took_over() {
     fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(10), Some(&log));
     assert_eq!(presses(&seen), 0, "the queued entry is gone");
 }
+
+#[test]
+fn the_card_names_its_rule_and_measurement() {
+    let s = scratch("card-measure");
+    let _seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    let card = |reason: Reason, measured: Value| {
+        assert!(fixes::request_pause("shop", "dev", "w1", None, reason, "", &measured, t0(), Some(&log)));
+        fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
+        let card = fixes::pane_fix("shop", "dev", t0()).unwrap();
+        fixes::resume("shop", "dev", &rt, Some(&log), Some(t0()), "you");
+        card
+    };
+    let c = card(Reason::HighTokens, json!({"rule": "high_tokens", "value": 3.42, "bound": 3.0, "tokens": 412_000}));
+    assert_eq!(c["pause"]["reason"], "high_tokens");
+    assert_eq!(c["text"], "Used 412K tokens over its last 20 steps, 3.4 times this repository’s usual rate.");
+    assert_eq!(
+        c["detail"],
+        "No progress was lost. Resume lets dev carry on as it was; a hint tells it what to change first."
+    );
+    assert_eq!(c["buttons"][1]["label"], "Resume without a hint");
+    let c = card(
+        Reason::KeepsActing,
+        json!({"rule": "keeps_acting", "value": 5.0, "command": "npm install", "blocker": "network"}),
+    );
+    assert_eq!(c["text"], "5 more commands after `npm install` failed: no network access.");
+    assert_eq!(
+        c["detail"],
+        "dev cannot fix this on its own. Give it a hint once the network is back, or resume it to let it try another way."
+    );
+    let c = card(Reason::KeepsActing, json!({"rule": "keeps_acting", "value": 0.0}));
+    assert_eq!(c["text"], "Paused by the Keeps acting when blocked rule.", "no measurement: the rule's own line");
+}

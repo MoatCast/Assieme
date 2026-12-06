@@ -327,7 +327,53 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
         parse_ts(&x["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string());
     let reason = Reason::of(&x["reason"]);
     let m = &x["measured"];
-    let detail = if m.is_object() {
+    let (text, detail) = match rule_card(reason, role, m) {
+        Some(card) => card,
+        None => (reason.text().to_string(), nudge_detail(m)),
+    };
+    Some(
+        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"], "reason": reason}, "text": text, "reason": reason,
+        "detail": detail, "question": null,
+        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]}),
+    )
+}
+
+/// A pause rule's card: what it measured, then what Resume and a hint do (Paper "pause card"). None without a
+/// measurement, as for a nudge's pause or a repeat after its nudge failed.
+fn rule_card(reason: Reason, role: &str, m: &Value) -> Option<(String, String)> {
+    match reason {
+        Reason::HighTokens => {
+            let tokens = m["tokens"].as_i64().filter(|t| *t > 0)?;
+            let times = m["value"].as_f64()?;
+            Some((
+                format!(
+                    "Used {} tokens over its last 20 steps, {times:.1} times this repository’s usual rate.",
+                    crate::budget::words(tokens)
+                ),
+                format!(
+                    "No progress was lost. Resume lets {role} carry on as it was; a hint tells it what to change first."
+                ),
+            ))
+        }
+        Reason::KeepsActing => {
+            let command = m["command"].as_str().filter(|c| !c.is_empty())?;
+            let blocker = crate::ladder::blockers::Blocker::of_name(m["blocker"].as_str()?)?;
+            let n = m["value"].as_f64()? as i64;
+            Some((
+                format!("{n} more commands after `{command}` failed: {}.", blocker.class()),
+                format!(
+                    "{role} cannot fix this on its own. Give it a hint {}, or resume it to let it try another way.",
+                    blocker.once()
+                ),
+            ))
+        }
+        Reason::Nudge => None,
+    }
+}
+
+/// The detail under a nudge's pause: what the agent was doing before the fix, and the tokens it used on it.
+fn nudge_detail(m: &Value) -> String {
+    if m.is_object() {
         let what = m["what"]
             .as_str()
             .filter(|w| !w.is_empty())
@@ -339,12 +385,7 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
         format!("Before the fix: {what}.{}", tokens.unwrap_or_default())
     } else {
         String::new()
-    };
-    Some(
-        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"]}, "text": reason.text(), "reason": reason,
-        "detail": detail, "question": null,
-        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume as is", "kind": "action"}]}),
-    )
+    }
 }
 
 /// Minute precision, so every poll of one problem agrees.

@@ -164,3 +164,8 @@
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
 .group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
 .modal .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* Fixes › Pause an agent: each rule's evidence line, and the two switches back to the earlier rules */
+.rule-state { display: block; padding-top: var(--spacing-0_5); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
+.rule-state.ready { color: var(--color-working); }
+.earlier-rules { display: flex; flex-direction: column; align-items: flex-end; gap: var(--spacing-2_5); flex-shrink: 0; }
+.earlier-rules > span { display: flex; align-items: center; gap: var(--spacing-3); font-size: var(--text-sm); color: var(--color-text); }

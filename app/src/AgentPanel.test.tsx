@@ -123,20 +123,42 @@ test("Undo after an answer calls answerUndo while the answer is held, and is gon
 
 const PAUSE = { id: "fixpause:shop/builder-3", text: "No progress for 10 min after Assieme asked it to try another way.",
   detail: "Before the fix: test_retry_backoff still fails. 38K tokens used on it.", buttons: [
-    { id: "hint", label: "Give it a hint", kind: "reply" as const }, { id: "resume", label: "Resume as is", kind: "action" as const }],
+    { id: "hint", label: "Give it a hint", kind: "reply" as const }, { id: "resume", label: "Resume without a hint", kind: "action" as const }],
   pause: { at: "14:32", of: "f1" } };
 
-test("paused after a fix: the measured failure, Give it a hint and Resume as is", async () => {
+test("paused after a fix: the measured failure, Give it a hint and Resume without a hint", async () => {
   await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Paused by Assieme at 14:32, still stuck")).toBeTruthy();
+  expect(within(card).getByText("Paused by Assieme at 14:32: no progress after a suggestion")).toBeTruthy();
   expect(within(card).getByText(PAUSE.text)).toBeTruthy();
   expect(within(card).getByText(PAUSE.detail)).toBeTruthy();
   expect(within(card).getByRole("button", { name: "Give it a hint" }).className).toContain("primary");
-  expect(within(card).getByRole("button", { name: "Resume as is" }).className).toContain("secondary");
+  expect(within(card).getByRole("button", { name: "Resume without a hint" }).className).toContain("secondary");
   expect(within(card).queryByRole("button", { name: "Write a reply" })).toBeNull();
-  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Resume as is" })); });
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Resume without a hint" })); });
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "fixpause:shop/builder-3", button: "resume" });
+});
+
+test("the pause card names its rule and measurement", async () => {
+  const card = async (reason: "nudge" | "high_tokens" | "keeps_acting", text: string, detail: string) => {
+    const fix = { ...PAUSE, text, detail, pause: { at: "14:32", of: "f1", reason } };
+    const { unmount } = await show(pane("builder-3", { state: "idle", fix, paused_by_fix: true }));
+    const c = screen.getByTestId("card");
+    const got = [c.querySelector(".card-who > span:last-child")?.textContent, c.querySelector(".card-big")?.textContent, c.querySelector(".card-sub")?.textContent];
+    expect(within(c).getByRole("button", { name: "Resume without a hint" })).toBeTruthy();
+    unmount();
+    return got;
+  };
+  expect(await card("nudge", PAUSE.text, PAUSE.detail)).toEqual(
+    ["Paused by Assieme at 14:32: no progress after a suggestion", PAUSE.text, PAUSE.detail]);
+  const tokens = "Used 412k tokens over its last 20 steps, 3.4 times this repository’s usual rate.";
+  const lost = "No progress was lost. Resume lets builder-3 carry on as it was; a hint tells it what to change first.";
+  expect(await card("high_tokens", tokens, lost)).toEqual(["Paused by the High token use rule at 14:32", tokens, lost]);
+  const blocked = "5 more commands after `npm install` failed: no network access.";
+  const own = "builder-3 cannot fix this on its own. Give it a hint once the network is back, or resume it to let it try another way.";
+  const [who, big] = await card("keeps_acting", blocked, own);
+  expect(who).toBe("Paused by the Keeps acting when blocked rule at 14:32");
+  expect(big).toBe("5 more commands after npm install failed: no network access.");
 });
 
 test("Give it a hint opens a field, sends the hint with agentHint and says it resumed", async () => {
