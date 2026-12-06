@@ -324,7 +324,9 @@ fn gate_output_is_one_of_three_shapes() {
     ] {
         let env = isolated();
         let _seen = brain(&env, Some(result(printed.clone())));
-        let out: serde_json::Value = serde_json::from_str(gate(&env, PRE).0.trim()).unwrap();
+        // a machine too loaded to answer within GATE_TIMEOUT prints nothing by design: up to three tries
+        let out = (0..3).map(|_| gate(&env, PRE).0).find(|o| !o.is_empty()).unwrap_or_default();
+        let out: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
         assert_eq!(out, printed);
     }
 }
@@ -334,14 +336,15 @@ fn the_reply_is_read_from_result_output() {
     let env = isolated();
     let hint = serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "Assieme: hello."}});
     let seen = brain(&env, Some(result(hint.clone())));
-    let out: serde_json::Value = serde_json::from_str(gate(&env, PRE).0.trim()).unwrap();
+    let out = (0..3).map(|_| gate(&env, PRE).0).find(|o| !o.is_empty()).unwrap_or_default(); // as above
+    let out: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(out, hint);
     let at = Instant::now();
-    while seen.lock().unwrap().len() < 2 && at.elapsed() < Duration::from_secs(2) {
+    let delivered = || seen.lock().unwrap().iter().find(|l| l.contains("gate.delivered")).cloned();
+    while delivered().is_none() && at.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let lines = seen.lock().unwrap().clone();
-    let delivered: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+    let delivered: serde_json::Value = serde_json::from_str(&delivered().expect("gate.delivered")).unwrap();
     assert_eq!(
         (&delivered["method"], &delivered["params"]["id"]),
         (&serde_json::json!("gate.delivered"), &serde_json::json!("h1"))
