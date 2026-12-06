@@ -189,13 +189,17 @@ fn decide(env: &Env, w: &Work) -> String {
 
 /// Whether the last review logged for this team and role that got past its checks was of the same tip.
 fn reviewed(log: &Path, w: &Work) -> bool {
-    let rows = crate::adapters::rows(log);
-    let mine = rows.iter().rev().find(|l| {
-        l.get("team") == Some(&json!(w.team))
-            && l.get("role") == Some(&json!(w.role))
-            && l.get("outcome").and_then(Value::as_str).is_some_and(|o| !o.starts_with("skipped:"))
-    });
-    mine.is_some_and(|l| l.get("tip") == Some(&json!(w.tip)))
+    last_review(log, &w.team, &w.role, None).is_some_and(|l| l["tip"] == w.tip)
+}
+
+/// The last row for this team and role that got past its checks (not `skipped:`); given a tip, only a row of that tip.
+fn last_review(log: &Path, team: &str, role: &str, tip: Option<&str>) -> Option<Map<String, Value>> {
+    crate::adapters::rows(log).into_iter().rev().find(|l| {
+        l["team"] == team
+            && l["role"] == role
+            && l["outcome"].as_str().is_some_and(|o| !o.starts_with("skipped:"))
+            && tip.is_none_or(|t| l["tip"] == t)
+    })
 }
 
 /// Reviews sent to the Claude plan on `day`.
@@ -209,6 +213,11 @@ fn sent_today(file: &Path, day: &str) -> u64 {
 /// counts as a flag but not in `flag_precision`. Merge rows match on `restore.tip`, undo-merge rows through `of`,
 /// discard rows on `tip`; discard rows written before they carried a tip stay unmatched.
 pub fn score(log: &Path, actions: &Path) -> Value {
+    score_where(log, actions, |_| true)
+}
+
+/// `score` over the log rows `keep` accepts.
+fn score_where(log: &Path, actions: &Path, keep: impl Fn(&Value) -> bool) -> Value {
     let key = |row: &Map<String, Value>, tip: &Value| {
         let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
         (s(&row["team"]), s(if row.contains_key("agent") { &row["agent"] } else { &row["role"] }), s(tip))
@@ -236,7 +245,7 @@ pub fn score(log: &Path, actions: &Path) -> Value {
     let (mut reviews, mut answers) = (0, BTreeMap::<String, u64>::new());
     let (mut skipped, mut no_answer, mut stale) = (0, 0, 0);
     let (mut up, mut down, mut flags, mut with_outcome, mut correct) = (0, 0, 0, 0, 0);
-    for row in crate::adapters::rows(log) {
+    for row in crate::adapters::rows(log).into_iter().filter(|r| keep(&Value::Object(r.clone()))) {
         reviews += 1;
         let outcome = row["outcome"].as_str().unwrap_or_default();
         match outcome {
@@ -264,23 +273,23 @@ pub fn score(log: &Path, actions: &Path) -> Value {
                && lower.is_some_and(|l| l >= admission::FLOOR_LOWER_BOUND)})
 }
 
-/// Notes show when the admission result meets the floor and is not stale, and live flags, once 20 or more, still do.
-pub fn notes_on() -> bool {
-    let source = sources::chosen(&crate::settings::load(None));
-    notes_at(admission::floor_met(&source), &log_path(), &crate::live::log_path())
-}
-
-fn notes_at(admitted: bool, log: &Path, actions: &Path) -> bool {
-    let s = score(log, actions);
-    admitted
-        && (s["flags_with_outcome"].as_u64().unwrap_or(0) < admission::FLOOR_MIN_FLAGS as u64 || s["floor_met"] == true)
+/// Live flags, once 20 or more have an outcome, must still meet the floor. Only the chosen source's rows made after
+/// its admission run count, so a new admission run starts the record again.
+fn live_floor_holds(since: Timestamp, source: &Source, log: &Path, actions: &Path) -> bool {
+    let (kind, model) = (json!(source)["kind"].clone(), json!(admission::model_of(source)));
+    let s = score_where(log, actions, |r| {
+        r["source"] == kind
+            && r["model"] == model
+            && r["at"].as_str().and_then(|t| t.parse::<Timestamp>().ok()) > Some(since)
+    });
+    s["flags_with_outcome"].as_u64().unwrap_or(0) < admission::FLOOR_MIN_FLAGS as u64 || s["floor_met"] == true
 }
 
 /// The admission decision for a source, kept for a minute: it costs two version calls and maybe a server call.
-static NOTES_OK: Mutex<Option<(std::time::Instant, Source, bool)>> = Mutex::new(None);
+static NOTES_OK: Mutex<Option<(std::time::Instant, Source, Option<Timestamp>)>> = Mutex::new(None);
 const NOTES_OK_S: u64 = 60;
 
-fn floor_cached(source: &Source) -> bool {
+fn floor_cached(source: &Source) -> Option<Timestamp> {
     let mut cache = NOTES_OK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, s, ok)) = &*cache
         && s == source
@@ -288,7 +297,7 @@ fn floor_cached(source: &Source) -> bool {
     {
         return *ok;
     }
-    let ok = admission::floor_met(source);
+    let ok = admission::floor_since(source);
     *cache = Some((std::time::Instant::now(), source.clone(), ok));
     ok
 }
@@ -308,13 +317,10 @@ fn note_with(
     role: &str,
     tip: &str,
     source: &dyn Fn() -> Source,
-    admitted: &dyn Fn(&Source) -> bool,
+    admitted: &dyn Fn(&Source) -> Option<Timestamp>,
 ) -> Option<(Answer, String)> {
     // the cheap lookups first: this runs on every poll of the review panel
-    let last = crate::adapters::rows(log)
-        .into_iter()
-        .rev()
-        .find(|l| l["team"] == team && l["role"] == role && l["tip"] == tip)?;
+    let last = last_review(log, team, role, Some(tip))?;
     let answer: Answer = serde_json::from_value(last["outcome"].clone()).ok()?;
     if !matches!(answer, Answer::LikelyUnfinished | Answer::LikelyWrong) {
         return None;
@@ -324,7 +330,8 @@ fn note_with(
     if last["source"] != json!(source)["kind"] || last["model"] != json!(admission::model_of(&source)) {
         return None;
     }
-    (admitted(&source) && notes_at(true, log, actions)).then(|| (answer, source.name().to_string()))
+    let since = admitted(&source)?;
+    live_floor_holds(since, &source, log, actions).then(|| (answer, source.name().to_string()))
 }
 
 #[cfg(test)]
@@ -552,6 +559,10 @@ mod tests {
         (log, actions)
     }
 
+    fn long_ago() -> Timestamp {
+        "2000-01-01T00:00:00Z".parse().unwrap()
+    }
+
     fn note_for(
         log: &Path,
         actions: &Path,
@@ -561,14 +572,14 @@ mod tests {
         role: &str,
         tip: &str,
     ) -> Option<(Answer, String)> {
-        note_with(log, actions, team, role, tip, &|| s.clone(), &|_| ok)
+        note_with(log, actions, team, role, tip, &|| s.clone(), &|_| ok.then(long_ago))
     }
 
     #[test]
     fn a_tip_with_no_flag_never_reaches_the_slow_check() {
         let dir = tempfile::tempdir().unwrap();
         let (log, actions) = logged(dir.path(), &[("A", "likely_done"), ("B", "likely_wrong")]);
-        let slow = |_: &Source| -> bool { panic!("the admission check ran") };
+        let slow = |_: &Source| -> Option<Timestamp> { panic!("the admission check ran") };
         for tip in ["A", "none"] {
             assert_eq!(note_with(&log, &actions, "t", "r", tip, &server, &slow), None);
         }
@@ -598,30 +609,63 @@ mod tests {
         // the last answer for the tip wins
         let (log, actions) = logged(dir.path(), &[("A", "likely_unfinished")]);
         assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A").map(|n| n.0), Some(Answer::LikelyUnfinished));
-        let (log, actions) = logged(dir.path(), &[("A", "skipped: no key")]);
+        let (fresh, again) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (log, actions) = logged(fresh.path(), &[("A", "skipped: no key")]);
         assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A"), None);
+        // a repeated done report logs a skipped row for the same tip; the note stays
+        let (log, actions) = logged(again.path(), &[("A", "likely_wrong"), ("A", "skipped: already reviewed")]);
+        assert_eq!(note_for(&log, &actions, true, &s, "t", "r", "A").map(|n| n.0), Some(Answer::LikelyWrong));
     }
 
-    #[test]
-    fn live_precision_under_the_floor_turns_notes_off() {
-        let dir = tempfile::tempdir().unwrap();
-        let tips: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
-        let rows: Vec<(&str, &str)> = tips.iter().map(|t| (t.as_str(), "likely_wrong")).collect();
-        let (log, actions) = logged(dir.path(), &rows);
-        // 14 flags have a kept (merged) tip: 6 of 20 correct
-        for (i, t) in tips.iter().enumerate() {
+    /// 20 flags of `source`, written at `at`; 6 of their tips discarded and the rest merged, so 6 of 20 are right.
+    fn live_flags(dir: &Path, source: &Source, at: &str, prefix: &str) -> (PathBuf, PathBuf) {
+        let (log, actions) = (dir.join(LOG_FILE), dir.join("actions.jsonl"));
+        let (kind, model) = (json!(source)["kind"].clone(), admission::model_of(source));
+        for i in 0..20 {
+            let tip = format!("{prefix}{i}");
+            crate::ladder::shadow::append(
+                &log,
+                &json!({"at": at, "team": "t", "role": "r", "tip": tip, "source": kind, "model": model,
+                        "outcome": "likely_wrong"}),
+            );
             let row = if i < 6 {
-                json!({"team": "t", "agent": "r", "action": "discard", "tip": t})
+                json!({"team": "t", "agent": "r", "action": "discard", "tip": tip})
             } else {
-                json!({"id": format!("m{i}"), "team": "t", "agent": "r", "action": "merge", "restore": {"tip": t}})
+                json!({"id": format!("{prefix}m{i}"), "team": "t", "agent": "r", "action": "merge", "restore": {"tip": tip}})
             };
             crate::ladder::shadow::append(&actions, &row);
         }
-        assert!(!notes_at(true, &log, &actions));
+        (log, actions)
+    }
+
+    #[test]
+    fn live_flags_count_only_for_the_source_and_admission_run_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = server();
+        let (log, actions) = live_flags(dir.path(), &s, "2026-01-02T00:00:00Z", "t");
+        let at = |t: &str| t.parse::<Timestamp>().unwrap();
+        // 6 of 20 right: under the floor, notes are off
+        assert!(!live_floor_holds(at("2026-01-01T00:00:00Z"), &s, &log, &actions));
+        // a newer admission run starts the record again: notes are back on
+        assert!(live_floor_holds(at("2026-01-03T00:00:00Z"), &s, &log, &actions));
+        // rows of another source or model do not count against this one
+        let other = Source::Server { base: "http://127.0.0.1:1234".into(), model: "x".into() };
+        assert!(live_floor_holds(at("2026-01-01T00:00:00Z"), &other, &log, &actions));
+        assert!(live_floor_holds(at("2026-01-01T00:00:00Z"), &Source::Claude, &log, &actions));
         // under 20 flags with an outcome, the admission result alone counts
-        let (log, actions) = logged(dir.path(), &[("x", "likely_wrong")]);
         let _ = std::fs::remove_file(&actions);
-        assert!(notes_at(true, &log, &actions) && !notes_at(false, &log, &actions));
+        assert!(live_floor_holds(at("2026-01-01T00:00:00Z"), &s, &log, &actions));
+    }
+
+    #[test]
+    fn the_note_follows_the_live_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = server();
+        let (log, actions) = live_flags(dir.path(), &s, "2026-01-02T00:00:00Z", "t");
+        let since = |t: &'static str| move |_: &Source| Some(t.parse::<Timestamp>().unwrap());
+        let note = |f: &dyn Fn(&Source) -> Option<Timestamp>| note_with(&log, &actions, "t", "r", "t0", &server, f);
+        assert_eq!(note(&since("2026-01-01T00:00:00Z")), None);
+        assert!(note(&since("2026-01-03T00:00:00Z")).is_some());
     }
 
     #[test]

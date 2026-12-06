@@ -368,7 +368,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                   {link("Show ›", () => { setView(null); setPicked(data.notes[0].file); })}</div>
               </div>
             )}
-            {data.note && (
+            {data.note && (data.note.answer === "likely_wrong" || data.note.answer === "likely_unfinished") && (
               <div className="reviewer-note">
                 <div className="reviewer-note-title">{data.note.answer === "likely_wrong" ? "Likely wrong" : "Likely unfinished"}</div>
                 <div className="reviewer-note-text">From a review by {data.note.source} of the tests, task and changes. It does not block merging.</div>

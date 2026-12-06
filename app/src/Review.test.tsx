@@ -472,4 +472,10 @@ test("the review panel shows the note as drawn and nothing for likely done", asy
   await open();
   expect(screen.queryByText(/Likely (wrong|unfinished)/)).toBeNull();
   expect(screen.queryByText(/From a review by/)).toBeNull();
+  cleanup();
+  // an answer the app does not know shows no note
+  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_done", source: "your Claude plan" } as never }));
+  await open();
+  expect(screen.queryByText(/Likely (wrong|unfinished)/)).toBeNull();
+  expect(screen.queryByText(/From a review by/)).toBeNull();
 });

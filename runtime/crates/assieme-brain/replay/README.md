@@ -50,7 +50,7 @@ The reviewer reads finished work and may add a note to the review panel (never a
 Labels come from the public commit record, never from a model's rating of the session:
 - `as_is`: the agent's lines were committed and the person modified or removed none of them.
 - `changed`: the person modified or removed agent lines before committing.
-- `not_committed`: the agent edited files and nothing was committed.
+- `not_committed`: the agent edited files and made no commit.
 
 A session that fits none of these has no row. A person's edit is not always a correction, so the labels are noisy; this is why the floor below is set on a bound, not on the plain rate.
 
