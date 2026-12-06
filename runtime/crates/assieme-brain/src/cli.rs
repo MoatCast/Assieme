@@ -7,7 +7,7 @@
 //! assieme mcp        the MCP server for assistants and for agents in a team (stdio)
 //! assieme serve      the brain as a background service
 use crate::ladder::counting::Thresholds;
-use crate::ladder::{certify, difficulty, moments, score, shadow, stretches, stuck, trainlog};
+use crate::ladder::{certify, difficulty, moments, probes, score, shadow, stretches, stuck, trainlog};
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop};
@@ -186,6 +186,24 @@ enum Switch {
 
 #[derive(Subcommand)]
 enum TrainlogCmd {
+    /// Send builds not yet copied to the PC over SSH (`sftp`), oldest first. Waits when the PC does not answer.
+    Copy {
+        /// The SSH host name in `~/.ssh/config`.
+        #[arg(long, default_value = "pc")]
+        host: String,
+        /// Where builds are (default: `<state>/ladder/trainlog`).
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Copy a build whose cap removed more rows than its limit, once the owner has answered.
+        #[arg(long)]
+        after_owner_review: bool,
+    },
+    /// Freeze the private probe set from `triggers.json`: 96 trigger windows and 4 controls. Stays on this Mac.
+    Probes {
+        /// The folder of `triggers.json` and the probes (default: `<state>/ladder/probes`).
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
     /// Write a new build of the training log from the owner's logs and the licensed public sets.
     Build {
         #[arg(long)]
@@ -463,6 +481,27 @@ fn public_input(spec: &str) -> Result<trainlog::Input, String> {
 fn trainlog_command(cmd: TrainlogCmd, home: &Path) -> i32 {
     let state = crate::quiet::state_dir().join("ladder");
     let result = match cmd {
+        TrainlogCmd::Copy { host, out, after_owner_review } => {
+            let out = out.unwrap_or(state.join("trainlog"));
+            return match trainlog::copy(&out, &host, Path::new("sftp"), after_owner_review) {
+                Ok(report) => {
+                    println!("{report}");
+                    0
+                }
+                Err(trainlog::CopyError::Waiting(_)) => {
+                    println!("The PC did not answer. The copy waits; run this command again when the PC is on.");
+                    75
+                }
+                Err(trainlog::CopyError::Failed(why)) => {
+                    eprintln!("assieme: {why}");
+                    1
+                }
+            };
+        }
+        TrainlogCmd::Probes { dir } => {
+            let dir = dir.unwrap_or(state.join("probes"));
+            probes::freeze(&dir.join("triggers.json"), &dir)
+        }
         TrainlogCmd::Build { claude_dir, codex_dir, public, signals, claude_labels, testset, out } => (|| {
             let owner =
                 |dir: PathBuf, agent| trainlog::Input { dir, agent: Some(agent), set: "owner".into(), licence: None };

@@ -849,6 +849,102 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     Ok(report)
 }
 
+// ---- the copy to the PC ----
+
+/// Why a copy did not finish: the PC gave no answer (wait and run it again), or it answered and refused.
+#[derive(Debug, PartialEq)]
+pub enum CopyError {
+    Waiting(String),
+    Failed(String),
+}
+
+/// What `sftp` writes when nothing answered. Anything else (a changed host key, a refused key, a remote write error)
+/// is a refusal that waiting does not mend.
+const NO_ANSWER: [&str; 7] = [
+    "Connection refused",
+    "Connection timed out",
+    "Operation timed out",
+    "Host is down",
+    "No route to host",
+    "Network is unreachable",
+    "Could not resolve hostname",
+];
+
+/// The batch for one build: the data goes up under a `.part` name and is renamed, the manifest last, so a manifest on
+/// the PC means a complete copy. SFTP v3 refuses a rename onto a file, so the old one goes first; a retry writes the
+/// same paths. A leading `-` lets a command fail (the folder may exist, the old file may not).
+fn batch(local: &Path, stamp: &str) -> String {
+    let d = format!("assieme-trainlog-{stamp}");
+    let l = local.display();
+    format!(
+        "-mkdir {d}\nput \"{l}/trainlog.jsonl\" {d}/trainlog.jsonl.part\n-rm {d}/trainlog.jsonl\n\
+         rename {d}/trainlog.jsonl.part {d}/trainlog.jsonl\nput \"{l}/manifest.json\" {d}/manifest.json\n"
+    )
+}
+
+/// Sends every build without `copied.json` to `host` with `sftp` over SSH, oldest first, then keeps only the newest
+/// copied build locally besides the pending ones. A build whose manifest holds a cap stop waits for the owner's word
+/// (`reviewed`). The first build that gets no answer ends the run.
+pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: bool) -> Result<Value, CopyError> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let failed = |e: &dyn std::fmt::Display| CopyError::Failed(e.to_string());
+    let mut stamps: Vec<String> = std::fs::read_dir(out.join("builds"))
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.path().join("manifest.json").is_file())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    stamps.sort();
+    let mut sent = 0;
+    for stamp in &stamps {
+        let dir = out.join("builds").join(stamp);
+        if dir.join("copied.json").exists() {
+            continue;
+        }
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).map_err(|e| failed(&e))?)
+                .map_err(|e| failed(&e))?;
+        if !reviewed && (manifest["owner_repo_cap_stop"] == true || manifest["site_cap_stop"] == true) {
+            return Err(CopyError::Failed(
+                "A cap removed more of the rows than its limit allows; the owner has not answered. Run with --after-owner-review once they have."
+                    .into(),
+            ));
+        }
+        let mut child = Command::new(sftp)
+            .args(["-b", "-", "-q", "-C", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"])
+            .args(["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4", host])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| failed(&e))?;
+        let input = batch(&dir, stamp);
+        // the batch is small; sftp reads it at its own pace, and a closed pipe shows in the exit status
+        let _ = child.stdin.take().map(|mut s| s.write_all(input.as_bytes()));
+        let done = child.wait_with_output().map_err(|e| failed(&e))?;
+        if !done.status.success() {
+            let err = String::from_utf8_lossy(&done.stderr);
+            if NO_ANSWER.iter().any(|w| err.contains(w)) {
+                return Err(CopyError::Waiting(err.lines().next().unwrap_or_default().to_string()));
+            }
+            return Err(CopyError::Failed(err.lines().next().unwrap_or("sftp failed").to_string()));
+        }
+        let file = private_file(&dir.join("copied.json")).map_err(|e| failed(&e))?;
+        serde_json::to_writer(file, &json!({"host": host, "at": status::now_utc().to_string()}))
+            .map_err(|e| failed(&e))?;
+        sent += 1;
+    }
+    let copied: Vec<&String> =
+        stamps.iter().filter(|s| out.join("builds").join(s).join("copied.json").exists()).collect();
+    for old in copied.iter().rev().skip(1) {
+        let _ = std::fs::remove_dir_all(out.join("builds").join(old));
+    }
+    Ok(json!({"copied_now": sent, "pending": stamps.len() - copied.len()}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1728,5 +1824,141 @@ mod tests {
         let on_disk: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(on_disk["sha256"], report["sha256"]);
         assert!(report["reproduced"].as_f64().unwrap() >= REPRODUCE_MIN);
+    }
+
+    // ---- Task 6: the copy ----
+
+    /// Builds under `out/builds/<stamp>` with a manifest.
+    fn builds(out: &Path, stamps: &[&str], manifest: Value) {
+        for s in stamps {
+            let d = out.join("builds").join(s);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("trainlog.jsonl"), "{}\n").unwrap();
+            std::fs::write(d.join("manifest.json"), manifest.to_string()).unwrap();
+        }
+    }
+    /// A fake `sftp` that records its arguments and batch for each call and answers as told.
+    struct Fake {
+        dir: tempfile::TempDir,
+        script: PathBuf,
+    }
+    impl Fake {
+        fn new(stderr: &str, exit: i32) -> Fake {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("sftp");
+            let body = format!(
+                "#!/bin/sh\nn=$(ls {d}/call-* 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s\\n' \"$@\" > {d}/call-$n.args\ncat > {d}/call-$n.batch\necho '{stderr}' >&2\nexit {exit}\n",
+                d = dir.path().display()
+            );
+            std::fs::write(&script, body).unwrap();
+            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            Fake { dir, script }
+        }
+        fn calls(&self) -> usize {
+            std::fs::read_dir(self.dir.path())
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".args"))
+                .count()
+        }
+        fn read(&self, n: usize, ext: &str) -> String {
+            std::fs::read_to_string(self.dir.path().join(format!("call-{n}.{ext}"))).unwrap()
+        }
+    }
+
+    #[test]
+    fn copy_uses_sftp_with_batch_mode_and_a_pinned_host_key() {
+        let out = tempfile::tempdir().unwrap();
+        builds(out.path(), &["20261206-100000"], json!({}));
+        let fake = Fake::new("", 0);
+        let report = copy(out.path(), "pc", &fake.script, false).unwrap();
+        assert_eq!(report["copied_now"], 1);
+        let args = fake.read(0, "args");
+        let args: Vec<&str> = args.lines().collect();
+        for need in ["-b", "BatchMode=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10", "-C"] {
+            assert!(args.contains(&need), "{need} in {args:?}");
+        }
+        assert_eq!(args.last(), Some(&"pc"));
+        let batch = fake.read(0, "batch");
+        let lines: Vec<&str> = batch.lines().collect();
+        assert_eq!(lines[0], "-mkdir assieme-trainlog-20261206-100000");
+        assert!(
+            lines[1].starts_with("put ") && lines[1].ends_with("trainlog.jsonl.part") || lines[1].contains(".part")
+        );
+        assert!(lines[2].starts_with("-rm ") && lines[3].starts_with("rename "));
+        assert!(lines.last().unwrap().contains("manifest.json"), "the manifest goes last");
+        assert!(out.path().join("builds/20261206-100000/copied.json").exists());
+    }
+
+    #[test]
+    fn each_no_answer_wording_makes_the_copy_wait_and_keeps_the_build_pending() {
+        for wording in NO_ANSWER.iter().chain(&["Connection timed out during banner exchange"]) {
+            for exit in [1, 255] {
+                let out = tempfile::tempdir().unwrap();
+                builds(out.path(), &["20261206-100000", "20261206-110000"], json!({}));
+                let fake = Fake::new(&format!("ssh: connect to host pc: {wording}"), exit);
+                assert!(matches!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Waiting(_))), "{wording}");
+                assert_eq!(fake.calls(), 1, "later builds are not tried");
+                assert!(!out.path().join("builds/20261206-100000/copied.json").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_host_key_fails_and_never_waits() {
+        for text in ["Host key verification failed.", "propt@pc: Permission denied (publickey)."] {
+            let out = tempfile::tempdir().unwrap();
+            builds(out.path(), &["20261206-100000"], json!({}));
+            let fake = Fake::new(text, 255);
+            assert_eq!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Failed(text.into())));
+        }
+    }
+
+    #[test]
+    fn a_retry_after_a_partial_copy_writes_the_same_paths() {
+        let out = tempfile::tempdir().unwrap();
+        builds(out.path(), &["20261206-100000"], json!({}));
+        let first = Fake::new("Couldn't write to remote file", 1);
+        assert!(matches!(copy(out.path(), "pc", &first.script, false), Err(CopyError::Failed(_))));
+        let second = Fake::new("", 0);
+        copy(out.path(), "pc", &second.script, false).unwrap();
+        assert_eq!(first.read(0, "batch"), second.read(0, "batch"));
+        assert!(!second.read(0, "batch").contains("assieme-trainlog-20261206-100000/assieme-trainlog"));
+    }
+
+    #[test]
+    fn a_copied_build_is_not_sent_again_and_older_copied_builds_are_removed_locally() {
+        let out = tempfile::tempdir().unwrap();
+        builds(out.path(), &["20261206-100000", "20261206-110000", "20261206-120000"], json!({}));
+        let fake = Fake::new("", 0);
+        let report = copy(out.path(), "pc", &fake.script, false).unwrap();
+        assert_eq!((report["copied_now"].as_u64(), report["pending"].as_u64()), (Some(3), Some(0)));
+        assert_eq!(fake.calls(), 3);
+        let left: Vec<String> = std::fs::read_dir(out.path().join("builds"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["20261206-120000"]);
+        copy(out.path(), "pc", &fake.script, false).unwrap();
+        assert_eq!(fake.calls(), 3, "nothing is sent twice");
+        // a build not yet copied stays
+        builds(out.path(), &["20261206-130000"], json!({}));
+        let down = Fake::new("Connection refused", 255);
+        assert!(copy(out.path(), "pc", &down.script, false).is_err());
+        assert!(out.path().join("builds/20261206-130000").exists());
+    }
+
+    #[test]
+    fn a_build_with_a_cap_stop_is_not_copied_before_owner_review() {
+        for key in ["owner_repo_cap_stop", "site_cap_stop"] {
+            let out = tempfile::tempdir().unwrap();
+            builds(out.path(), &["20261206-100000"], json!({ key: true }));
+            let fake = Fake::new("", 0);
+            assert!(matches!(copy(out.path(), "pc", &fake.script, false), Err(CopyError::Failed(_))));
+            assert_eq!(fake.calls(), 0);
+            copy(out.path(), "pc", &fake.script, true).unwrap();
+            assert_eq!(fake.calls(), 1);
+        }
     }
 }

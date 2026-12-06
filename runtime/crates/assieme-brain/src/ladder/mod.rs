@@ -8,6 +8,7 @@ pub mod difficulty;
 pub mod events;
 pub mod evidence;
 pub mod moments;
+pub mod probes;
 pub mod repos;
 pub mod score;
 pub mod shadow;
