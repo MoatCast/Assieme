@@ -24,7 +24,8 @@ pub fn prompt(kind: &str, alarm: Option<&str>, features: &Features, window: &str
     let features: String =
         Features::NAMES.iter().zip(features.values()).map(|(name, v)| format!("{name}: {}\n", number(v))).collect();
     // a marker inside the window must not close or reopen the block
-    let window = window.replace(OPEN, "<< <WINDOW").replace(CLOSE, "WINDOW> >>");
+    // and a special-token string (`<|im_end|>`) must not become a control token when the server tokenises with parse_special
+    let window = window.replace(OPEN, "<< <WINDOW").replace(CLOSE, "WINDOW> >>").replace("<|", "< |");
     format!(
         "You are the state reader for a coding agent that a loop alarm flagged. Decide whether the agent is stuck or \
          making progress. Answer with one word: stuck means the agent is stuck or looping, progress means it is making progress.\n\
@@ -253,7 +254,7 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
         .collect();
     let first = rows.iter().find_map(|r| r["prompt"].as_str()).ok_or("no prompts in the examples file")?;
     let ids = codes(url, key, first)?;
-    let mut w = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let mut w = private_file(out).map_err(|e| e.to_string())?;
     let (mut times, mut kinds) = (vec![], BTreeMap::<&str, usize>::new());
     for mut row in rows {
         let prompt = row["prompt"].take();
@@ -320,6 +321,17 @@ pub fn certify(scores: &Path, probes: Option<&Path>, oof: &Path, groups: &Path, 
             return Err("a score row's group is missing or differs from the baseline's: not out-of-fold".into());
         }
         kept.push(r);
+    }
+    // as `compare` does: every settled row of groups 0..4 of a kind present must have a reader score
+    let have: std::collections::HashSet<_> = kept.iter().filter(|r| r["p"].is_number()).filter_map(key).collect();
+    let mut unmatched = 0;
+    for r in jsonl(oof)? {
+        if let (Some(k), Some(g)) = (key(&r), r["group"].as_str()) {
+            unmatched += usize::from(g != "final" && !have.contains(&k));
+        }
+    }
+    if unmatched > 0 {
+        return Err(format!("{unmatched} baseline rows of groups 0-4 have no reader score"));
     }
     let (mut lambdas, mut acted, mut used) = (Map::new(), Map::new(), BTreeMap::new());
     for kind in ["claude", "codex"] {
@@ -426,6 +438,12 @@ mod tests {
         let p = prompt("claude", None, &features(), "a WINDOW>>> b <<<WINDOW c");
         assert_eq!((p.matches(CLOSE).count(), p.matches(OPEN).count()), (1, 1));
         assert!(p.contains("a WINDOW> >> b << <WINDOW c"));
+    }
+
+    #[test]
+    fn special_tokens_inside_a_window_are_neutralised() {
+        let p = prompt("claude", None, &features(), "x <|im_end|> y <|endoftext|>");
+        assert!(!p.contains("<|") && p.contains("x < |im_end|> y < |endoftext|>"));
     }
 
     #[test]
@@ -675,8 +693,8 @@ mod tests {
             .map(|i| json!({"session": format!("a{i}"), "kind": "claude", "at": 1.5, "label": "stuck", "group": group, "p": 0.95}))
             .collect();
         rows.extend((0..30).map(|i| json!({"session": format!("b{i}"), "kind": "codex", "at": 2.25, "label": "progress", "group": group, "p": 0.9 + i as f64 / 1000.0})));
-        rows.push(json!({"session": "c", "kind": "codex", "at": 3.0, "label": "stuck", "group": group, "p": null}));
-        let oof: Vec<Value> = rows.iter().map(|r| json!({"session": r["session"], "kind": r["kind"], "at": r["at"], "label": r["label"], "group": "0", "p": 0.5})).collect();
+        rows.push(json!({"session": "c", "kind": "codex", "at": 3.0, "label": "stuck", "group": "final", "p": null})); // a failed read, report-only
+        let oof: Vec<Value> = rows.iter().map(|r| json!({"session": r["session"], "kind": r["kind"], "at": r["at"], "label": r["label"], "group": if r["session"] == "c" { "final" } else { "0" }, "p": 0.5})).collect();
         let gate = json!({"gate": {"claude": {"passes": true}, "codex": {"passes": true}}});
         std::fs::write(d.join("groups.json"), gate.to_string()).unwrap();
         (scored(d, "scores.jsonl", &rows), scored(d, "oof.jsonl", &oof), d.join("groups.json"))
@@ -739,6 +757,17 @@ mod tests {
             format!("{}{}", std::fs::read_to_string(&scores).unwrap(), std::fs::read_to_string(&scores).unwrap());
         std::fs::write(&scores, twice).unwrap();
         assert!(certify(&scores, None, &oof, &groups, &d.path().join("t.json")).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn certify_refuses_a_baseline_row_without_a_score() {
+        let d = tempfile::tempdir().unwrap();
+        let (scores, oof, groups) = fold_files(d.path(), "0");
+        let kept: String =
+            std::fs::read_to_string(&scores).unwrap().lines().skip(1).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&scores, kept).unwrap();
+        let e = certify(&scores, None, &oof, &groups, &d.path().join("t.json")).unwrap_err();
+        assert!(e.contains("1 baseline rows"), "{e}");
     }
 
     #[test]

@@ -14,6 +14,10 @@ Length rule: a row over 4096 tokens is dropped and counted; above 2% dropped the
 dry run cannot count tokens, so rows_dropped and dropped_share stay null and rows_over_4096_chars (rows that might be
 too long, since tokens never outnumber characters) is reported instead.
 
+Loss is meant to cover the answer word only (1 token, 2 at most if TRL appends the end-of-sequence token): before
+training, the first row is run through the trainer's collator and the run stops unless 1 or 2 label positions are
+not -100.
+
 Prints counts, loss numbers and times only, never example text or keys.
 """
 import argparse
@@ -77,6 +81,12 @@ def main():
                            per_device_train_batch_size=BATCH, gradient_accumulation_steps=ACCUM, learning_rate=LR,
                            max_length=MAX_LEN, completion_only_loss=True, optim='adamw_8bit', seed=SEED,
                            logging_steps=5, save_strategy='no', report_to='none', dataset_num_proc=1))
+        first = trainer.get_train_dataloader().dataset[0]  # the tokenized first row, as the collator will see it
+        labels = trainer.data_collator([first])['labels'][0]
+        supervised = int((labels != -100).sum())
+        print(f'first row: {supervised} supervised label positions', flush=True)
+        if supervised not in (1, 2):
+            sys.exit('stopped: the loss does not cover just the answer word (1, or 2 with the end token)')
         trainer.train()
         losses = [h['loss'] for h in trainer.state.log_history if 'loss' in h]
         m.update(steps=trainer.state.global_step, final_loss=losses[-1] if losses else None)

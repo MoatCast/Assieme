@@ -25,6 +25,12 @@ def downsample(rows):
     return stuck_rows + progress[:PER_STUCK * len(stuck_rows)]
 
 
+def _window(prompt):
+    """The text between the window markers (OPEN/CLOSE in src/ladder/reader.rs); the whole prompt if there are none."""
+    a, b = prompt.find('<<<WINDOW\n'), prompt.rfind('\nWINDOW>>>')
+    return prompt[a + 10:b] if 0 <= a < b else prompt
+
+
 def folds(export, groups_path, out):
     with open(groups_path) as f:
         meta = json.load(f)
@@ -34,6 +40,7 @@ def folds(export, groups_path, out):
     ungrouped = sorted({r['session'] for r in ev if r['session'] not in groups})
     if ungrouped:
         sys.exit(f'{len(ungrouped)} settled-stretch sessions are not in {groups_path}')
+    leaks = 0
     for g in ['0', '1', '2', '3', '4', 'final']:
         name = 'final' if g == 'final' else f'fold-{g}'
         rows = downsample([r for r in tr if groups.get(r['session']) not in (g, 'final')])
@@ -43,12 +50,15 @@ def folds(export, groups_path, out):
         for r in rows:
             counts[(r['label'], r['kind'])] += 1
         line = f'{name}: train {dict(sorted(counts.items()))}'
-        if g != 'final':
-            held = [r for r in ev if groups[r['session']] == g]
-            stuck.write_private(os.path.join(out, name), 'eval.jsonl', [{**r, 'group': g} for r in held], lines=True)
-            line += f' eval {len(held)}'
-        print(line)
+        held = [r for r in ev if groups[r['session']] == g]
+        stuck.write_private(os.path.join(out, name), 'eval.jsonl', [{**r, 'group': g} for r in held], lines=True)
+        # a held-out window must not also be a training window, whatever the session
+        overlap = len({_window(r['prompt']) for r in held} & {_window(r['prompt']) for r in rows})
+        leaks += overlap > 0
+        print(f'{line} eval {len(held)} window overlap {overlap}')
     print('gate:', {k: v.get('passes') for k, v in meta.get('gate', {}).items()})
+    if leaks:
+        sys.exit(f'{leaks} folds have a training window equal to a held-out window')
 
 
 def _join_key(r):
@@ -93,6 +103,8 @@ def compare(scores_path, oof_path):
                 d = None if None in (stuck._auroc(y, s), stuck._auroc(y, b)) else stuck._auroc(y, s) - stuck._auroc(y, b)
                 dropped[0] += d is None
                 return d
+            point = diff(y, s, b) if len(y) else None
+            dropped[0] = 0  # the point estimate is not a bootstrap draw
             ci = stuck._interval(by, diff, level=0.90) if by else None
             n_dropped = dropped[0]
             ci = 'null' if ci is None else f'[{ci[0]:+.3f}, {ci[1]:+.3f}]'
@@ -100,7 +112,7 @@ def compare(scores_path, oof_path):
             f3 = lambda v: 'null' if v is None else f'{v:.3f}'
             lines.append(f"{'final (report only)' if report_only else 'groups 0-4'} {kind}: n {len(hit)} of {len(mine)}, "
                          f"{len(by)} sessions, AUROC reader {f3(a)}, baseline {f3(c)}, "
-                         f"difference {fmt(diff(y, s, b) if len(y) else None)} 90% {ci}, {n_dropped} of 1000 draws dropped (one class)")
+                         f"difference {fmt(point)} 90% {ci}, {n_dropped} of 1000 draws dropped (one class)")
     return lines, unmatched
 
 

@@ -161,3 +161,27 @@ def test_folds_write_group_into_eval(tmp_path):
     assert run(exp, gp, out).returncode == 0
     g = json.loads(open(out / 'fold-0' / 'eval.jsonl').readline())['group']
     assert g == '0'
+
+
+def test_folds_write_final_eval_and_compare_keeps_it_report_only(tmp_path):
+    exp, gp = setup(tmp_path)
+    out = tmp_path / 'out'
+    assert run(exp, gp, out).returncode == 0
+    rows = [json.loads(l) for l in open(out / 'final' / 'eval.jsonl')]
+    assert [r['group'] for r in rows] == ['final'] and rows[0]['session'] == 'f'
+    r = _pair(tmp_path, None, extra=[('sf', 1.5, 'stuck', 'final', .5), ('sg', 1.5, 'false alarm', 'final', .4)])
+    assert r.returncode == 0 and 'final (report only) claude: n 2 of 2' in r.stdout
+    assert 'groups 0-4 claude: n 12 of 12' in r.stdout
+
+
+def test_folds_refuse_a_window_shared_with_another_session(tmp_path):
+    exp, gp = setup(tmp_path)
+    rows = [json.loads(l) for l in open(exp / 'train.jsonl')]
+    win = lambda t: f'head\n<<<WINDOW\n{t}\nWINDOW>>>\ntail'
+    rows += [{'session': 'a1', 'kind': 'claude', 'staged': False, 'label': 'stuck', 'prompt': win('same')}]
+    jl(exp / 'train.jsonl', rows)
+    ev = [json.loads(l) for l in open(exp / 'eval.jsonl')]
+    ev[0]['prompt'] = 'other head\n<<<WINDOW\nsame\nWINDOW>>>\nother tail'
+    jl(exp / 'eval.jsonl', ev)
+    r = run(exp, gp, tmp_path / 'o')
+    assert r.returncode != 0 and 'window overlap 1' in r.stdout and 'same' not in r.stdout + r.stderr
