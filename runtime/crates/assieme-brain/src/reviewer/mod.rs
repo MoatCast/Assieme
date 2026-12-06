@@ -1,5 +1,6 @@
 //! The ladder's reviewer: asks a model for an enum verdict on finished work, in shadow mode only.
 
+pub mod admission;
 pub mod claude;
 pub mod closeout;
 pub mod net;

@@ -13,6 +13,7 @@ Run every command from this folder with `uv run` (it installs scikit-learn and s
 | Claude labels the screens hooks cannot label, and the moments no logged fact labels | `uv run ladder.py claude-label …/watch.jsonl …/claude-labels.jsonl [300] --moments …/moments.jsonl` |
 | Check Claude against facts: Haiku labels a sample of the frozen set's fact-labelled moments, blind | `uv run ladder.py check …/fact-check.jsonl [~/.local/state/assieme/ladder/testset]` |
 | Freeze the test set (staged moments go to training only; Claude's labels of a cell the check fails leave training) | `uv run ladder.py testset …/watch.jsonl …/claude-labels.jsonl …/fact-check.jsonl --moments …/moments.jsonl` |
+| Label public SWE-chat sessions by their commit record (as_is, changed, not_committed), for the reviewer's admission test (`asm cli reviewer-examples`) | `uv run ladder.py swe-chat-outcomes ~/.local/share/assieme-dev/public/swe-chat/sessions.parquet ~/.local/share/assieme-dev/ladder/swe-chat-outcomes.jsonl` |
 | Tests | `uv run --python 3.12 --with pytest --with scikit-learn --with statsmodels pytest -q` |
 | Score step 2 against today's rule (Rust, not Python) | `asm cli ladder-score --claude-dir …/claude --codex-dir …/codex` |
 | Rate each repository's difficulty from its earlier turns (Rust; prints counts and AUROCs only) | `asm cli ladder-difficulty [--claude-dir …/claude --codex-dir …/codex] [--actions …/actions.jsonl]` |

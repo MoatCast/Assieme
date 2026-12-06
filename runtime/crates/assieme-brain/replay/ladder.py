@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["scikit-learn>=1.5", "statsmodels>=0.14"]
+# dependencies = ["scikit-learn>=1.5", "statsmodels>=0.14", "pyarrow>=15"]
 # ///
 """The intelligence ladder's groundwork, from a `record.py watch` recording (WATCH.jsonl) and the moments
 `asm cli ladder-export` reads from past agent logs (MOMENTS.jsonl). A row's `text` is a terminal screen from a
@@ -17,6 +17,9 @@ recording, or a transcript window from the export.
         [--moments MOMENTS]                        with the labelled exported moments; staged ones train only
         [--public PUBLIC]                          other people's exported moments: train, or a test slice of
                                                    their own (test-public.jsonl), never calibrate
+    ladder.py swe-chat-outcomes SESSIONS_PARQUET OUT
+                                                   each public Claude Code or Codex session's outcome from its commit
+                                                   record: as_is, changed or not_committed
 """
 import bisect
 import collections
@@ -363,6 +366,33 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     return manifest
 
 
+def swe_chat_outcomes(rows):
+    """{session: transcript stem, label} per Claude Code or Codex session whose commit record settles its outcome: the
+    agent's lines kept as they were, changed by a person, or edits that were never committed."""
+    for r in rows:
+        if r['agent'] not in ('Claude Code', 'Codex'):
+            continue
+        agent, human = r['agent_lines'], (r['human_modified'], r['human_removed'])
+        if agent is not None and agent > 0 and None not in human:
+            label = 'changed' if sum(human) > 0 else 'as_is'
+        elif r['total_committed'] == 0 and (r['files_touched_count'] or 0) > 0:
+            label = 'not_committed'
+        else:
+            continue
+        yield {'session': os.path.splitext(os.path.basename(r['transcript_path']))[0], 'label': label}
+
+
+def write_outcomes(sessions, out):
+    import pyarrow.parquet as pq
+    columns = ['transcript_path', 'agent', 'agent_lines', 'human_modified', 'human_removed', 'total_committed',
+               'files_touched_count']
+    rows = list(swe_chat_outcomes(pq.read_table(sessions, columns=columns).to_pylist()))
+    with open(out, 'w') as f:
+        f.writelines(json.dumps(r) + '\n' for r in rows)
+    for label, n in sorted(collections.Counter(r['label'] for r in rows).items()):
+        print(f'{label}: {n}')
+
+
 def main(argv):
     import labelling  # it imports this module
     os.umask(0o077)  # every file written holds agents' log text: the owner's only
@@ -373,7 +403,7 @@ def main(argv):
             named[flag[2:]] = args[i + 1]
             del args[i:i + 2]
     {'coverage': coverage, 'testset': testset, 'claude-label': labelling.claude_label,
-     'check': labelling.check}[command](*args, **named)
+     'check': labelling.check, 'swe-chat-outcomes': write_outcomes}[command](*args, **named)
 
 
 if __name__ == '__main__':

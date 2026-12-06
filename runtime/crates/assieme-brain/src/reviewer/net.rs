@@ -209,10 +209,21 @@ fn net_error(e: ureq::Error) -> NetError {
     }
 }
 
+fn listing(e: &Endpoint, timeout_ms: u64) -> Result<Vec<Value>, NetError> {
+    let mut list = call(e, "/v1/models", None, Instant::now() + Duration::from_millis(timeout_ms))?;
+    match list["data"].take() {
+        Value::Array(data) => Ok(data),
+        _ => Err(NetError::Bad("the model list has no data".into())),
+    }
+}
+
 pub fn models(e: &Endpoint, timeout_ms: u64) -> Result<Vec<String>, NetError> {
-    let list = call(e, "/v1/models", None, Instant::now() + Duration::from_millis(timeout_ms))?;
-    let data = list["data"].as_array().ok_or(NetError::Bad("the model list has no data".into()))?;
-    Ok(data.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
+    Ok(listing(e, timeout_ms)?.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
+}
+
+/// What `/v1/models` says about `model`, as JSON text; "" when it is not listed.
+pub fn model_meta(e: &Endpoint, model: &str, timeout_ms: u64) -> Result<String, NetError> {
+    Ok(listing(e, timeout_ms)?.iter().find(|m| m["id"] == model).map(Value::to_string).unwrap_or_default())
 }
 
 /// A draft (no schema, `max_tokens` REASONING_BUDGET, discarded), then the answer with the draft as an assistant

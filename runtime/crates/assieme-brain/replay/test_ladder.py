@@ -364,3 +364,20 @@ def test_an_unscored_loop_trains_through_its_candidates_and_never_calibrates_or_
     assert all(r['candidates'] == both for r in ladder.jsonl(str(tmp_path / 'set' / 'train.jsonl')) if not r['label'])
     manifest = json.loads((tmp_path / 'set' / 'manifest.json').read_text())
     assert manifest['unscored'] == {'train': 3, 'left_out': 2}
+
+
+def test_outcome_labels_follow_the_commit_record():
+    def session(stem, agent='Claude Code', **n):
+        return {'transcript_path': f'transcripts/{stem}.jsonl', 'agent': agent, 'agent_lines': 0.0,
+                'human_modified': 0.0, 'human_removed': 0.0, 'total_committed': 0.0, 'files_touched_count': 0, **n}
+    rows = [session('kept', agent_lines=10.0, total_committed=10.0, files_touched_count=1),
+            session('edited', agent='Codex', agent_lines=10.0, human_modified=2.0, total_committed=12.0,
+                    files_touched_count=1),
+            session('trimmed', agent_lines=10.0, human_removed=1.0, total_committed=10.0, files_touched_count=1),
+            session('dropped', files_touched_count=3),
+            session('talk'),                                                  # no edits: no row
+            session('other', agent='Gemini CLI', agent_lines=5.0, files_touched_count=1),
+            session('unknown', agent_lines=None, total_committed=None, files_touched_count=2)]
+    assert list(ladder.swe_chat_outcomes(rows)) == [
+        {'session': 'kept', 'label': 'as_is'}, {'session': 'edited', 'label': 'changed'},
+        {'session': 'trimmed', 'label': 'changed'}, {'session': 'dropped', 'label': 'not_committed'}]

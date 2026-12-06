@@ -5,7 +5,8 @@ use crate::prelude::*;
 use crate::worktree::git_env;
 use std::ffi::OsStr;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Ran { passed: bool },
     NotRun,

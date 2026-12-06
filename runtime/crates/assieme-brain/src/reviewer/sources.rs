@@ -27,7 +27,7 @@ pub enum Source {
 pub struct Reviewer;
 
 /// A computer on the network: longer than a port on this Mac, short enough for a settings screen.
-const NETWORK_MS: u64 = 2000;
+pub(crate) const NETWORK_MS: u64 = 2000;
 
 /// What answers now, in the default order: a server already running, then a paired computer, then the plan.
 pub fn discover() -> Vec<Source> {
@@ -162,9 +162,8 @@ pub fn handlers(_this: Arc<Reviewer>) -> Handlers {
         let settings = crate::settings::set_value("reviewer.source", &p["source"], None)?;
         Ok(json!({"source": chosen(&settings)}))
     });
-    // Task 5 adds the admission result and, when it failed or is stale, the reason.
-    let status: Handler =
-        Box::new(|_, _| Ok(json!({"source": chosen(&crate::settings::load(None)), "admission": null})));
+    // the admission result and, when it failed, is stale or the pairing is missing, the reason
+    let status: Handler = Box::new(|_, _| Ok(super::admission::status(&chosen(&crate::settings::load(None)))));
     vec![
         ("reviewer.sources", sources),
         ("reviewer.pair", pair),
