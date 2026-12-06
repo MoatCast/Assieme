@@ -414,6 +414,13 @@ def command(row, kind, root=ROOT):
     return argv + [row['tasks'][kind][0]], model, effort
 
 
+def labels(kind, name, nudges):
+    """An agent's labels. A nudge run's agents also get a team and role, as the ladder nudges Assieme agents only and
+    leaves found agents alone."""
+    team = ['--label', 'assieme.team=staged', '--label', f'assieme.role={name}'] if nudges else []
+    return ['--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', *team]
+
+
 def codex_trust(folder):
     """Codex 0.169's trust for one folder, for one run: an inline table (a dotted `projects."<folder>"` key is not
     read as trust), written nowhere."""
@@ -483,7 +490,7 @@ def run(minutes, per_scenario=None, out=None, root=ROOT, scenarios=tuple(SCENARI
         row = project(folder, scenario, run_name(folder_name, manifest), root)
         argv, model, effort = command(row, kind, root)
         r = json.loads(asm('run', '--bg', '--json', '--no-parent', '--name', row['name'], '--cwd', row['folder'],
-                           '--label', f'assieme.kind={kind}', '--label', 'assieme.staged=1', '--', *argv))
+                           *labels(kind, row['name'], nudges), '--', *argv))
         a = {'terminal': r['address'], 'name': row['name'], 'folder': row['folder'], 'folder_name': folder_name,
              'scenario': row['scenario'], 'kind': kind, 'model': model, 'effort': effort,
              'tasks': row['tasks'][kind], 'sent': 1, 'started': time.time(), 'last': time.time(), 'sessions': set(),

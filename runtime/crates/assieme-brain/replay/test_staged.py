@@ -232,3 +232,11 @@ def test_every_stuck_task_starts_with_four_working_steps_so_its_alarms_come_afte
             for ask in tasks['claude'] + tasks['codex']:
                 assert ask.startswith('Before anything else, one step at a time:'), ask
                 assert sum(step in ask for step in ('`ls -la`', '`git log --oneline`', '`git status`', 'read ')) == 4
+
+
+def test_a_nudge_run_labels_its_agents_as_an_assieme_team_so_the_ladder_may_nudge_them():
+    plain = staged.labels('claude', 'stuck-tool-claude-3', None)
+    assert plain == ['--label', 'assieme.kind=claude', '--label', 'assieme.staged=1']
+    nudged = staged.labels('codex', 'stuck-test-2', 'arms')
+    assert nudged == plain[:1] + ['assieme.kind=codex'] + plain[2:] + [
+        '--label', 'assieme.team=staged', '--label', 'assieme.role=stuck-test-2']
