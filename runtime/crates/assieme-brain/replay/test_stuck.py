@@ -1,6 +1,9 @@
 import json
+import math
 import os
 import stat
+
+import numpy as np
 
 import stuck
 
@@ -69,3 +72,82 @@ def test_the_cli_writes_private_groups_and_exits_3_when_nothing_passes(tmp_path,
     assert stat.S_IMODE(os.stat(state).st_mode) == 0o700
     assert json.loads((state / 'groups.json').read_text())['gate']['claude']['stuck_sessions'] == 1
     assert 'claude' in capsys.readouterr().out
+
+
+def frow(session, label, x, kind='claude', at=0.0):
+    f = {n: 0.0 for n in stuck.NAMES}
+    f['alarm_ratio'] = x
+    f['repeat_same'] = x * 0.5 + (at % 3)
+    f['codex'] = float(kind == 'codex')
+    return {**row(session, label, kind), 'at': at, 'features': f}
+
+
+def fitted_rows(n=60):
+    rng = np.random.default_rng(1)
+    rows = []
+    for i in range(n):
+        lab = 'stuck' if i % 2 == 0 else 'false alarm'
+        rows.append(frow(f's{i // 2}', lab, rng.normal(1.0 if lab == 'stuck' else -1.0), at=float(i)))
+    return rows
+
+
+def test_weights_round_trip_to_the_same_probabilities():
+    rows = fitted_rows()
+    pipe = stuck.fit(rows)
+    scaler, lr = pipe.named_steps['standardscaler'], pipe.named_steps['logisticregression']
+    x = stuck.matrix(rows[:20])
+    z = ((x - scaler.mean_) / scaler.scale_) @ lr.coef_[0] + lr.intercept_[0]
+    assert np.allclose(1 / (1 + np.exp(-z)), pipe.predict_proba(x)[:, 1], atol=1e-9)
+
+
+def test_unlabelled_rows_are_never_trained_on():
+    rows = fitted_rows()
+    extra = [frow(f'u{i}', None, 50.0, at=float(i)) for i in range(10)]
+    a, b = stuck.fit(rows, C=1), stuck.fit(rows + extra, C=1)
+    assert np.allclose(a.predict_proba(stuck.matrix(rows)), b.predict_proba(stuck.matrix(rows)))
+
+
+def test_an_out_of_fold_score_never_comes_from_a_model_that_saw_its_session():
+    rows = fitted_rows(80)
+    rows += [frow('odd', 'false alarm', 9.0, at=100.0), frow('odd', 'false alarm', 9.0, at=101.0)]
+    grp = stuck.groups(rows, set())
+    p = lambda rs: next(r['p'] for r in stuck.crossfit(rs, grp) if r['session'] == 'odd' and r['at'] == 100.0)
+    before = p(rows)
+    changed = [r for r in rows if r['at'] != 101.0] + [frow('odd', 'stuck', -9.0, at=101.0)]
+    assert p(changed) == before
+
+
+def test_final_sessions_are_never_trained_on_and_get_the_shipped_model():
+    rows = fitted_rows()
+    fin = [frow('fin', 'false alarm', 40.0, at=1.0), frow('fin', 'stuck', -40.0, at=2.0)]
+    grp = stuck.groups(rows + fin, {'fin'})
+    oof = stuck.crossfit(rows + fin, grp)
+    assert {r['group'] for r in oof if r['session'] == 'fin'} == {'final'}
+    shipped = stuck.fit([r for r in rows if grp[r['session']] != 'final'], C=None)
+    got = [r['p'] for r in oof if r['session'] == 'fin']
+    assert np.allclose(got, shipped.predict_proba(stuck.matrix(fin))[:, 1])
+    assert all(set(r) == {'session', 'kind', 'at', 'hours', 'label', 'group', 'p'} for r in oof)
+
+
+def test_the_cli_writes_private_oof_weights_and_parity_and_prints_no_text(tmp_path, capsys):
+    rows = fitted_rows(120) + [frow('fin', 'stuck', 1.0, at=1.0), frow('fin', 'false alarm', -1.0, at=2.0),
+                                frow('stage', 'stuck', 1.0, at=3.0), frow('nolabel', None, 1.0, at=4.0)]
+    rows[-2]['staged'] = True
+    src = tmp_path / 's.jsonl'
+    src.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    tp = tmp_path / 'tp.jsonl'
+    tp.write_text(json.dumps({'session': 'fin'}) + '\n')
+    state = tmp_path / 'state'
+    gate_rows = [frow(f'g{i}', 'stuck' if i % 2 else 'false alarm', 1.0) for i in range(80)]
+    (tmp_path / 'g.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows + gate_rows))
+    assert stuck.main(['groups', str(tmp_path / 'g.jsonl'), '--test-public', str(tp), '--state', str(state)]) == 0
+    assert stuck.main(['train', str(tmp_path / 'g.jsonl'), '--state', str(state)]) == 0
+    for name in ['oof.jsonl', 'weights.json', 'parity.json']:
+        assert stat.S_IMODE(os.stat(state / name).st_mode) == 0o600
+    w = json.loads((state / 'weights.json').read_text())
+    assert w['names'] == stuck.NAMES and len(w['coef']) == 15 and w['C'] in [0.01, 0.1, 1, 10]
+    par = json.loads((state / 'parity.json').read_text())
+    assert len(par['p']) == 50 and len(par['features'][0]) == 15
+    oof = [json.loads(l) for l in (state / 'oof.jsonl').read_text().splitlines()]
+    assert {'stage', 'nolabel'}.isdisjoint(r['session'] for r in oof)
+    assert 'AUROC' in capsys.readouterr().out
