@@ -407,6 +407,20 @@ mod tests {
     }
 
     #[test]
+    fn lower_bound_matches_known_values() {
+        // one-sided Clopper-Pearson at delta 0.1: 3 of 22 stays below 0.1, 8 of 22 clears it
+        assert!((lower_bound(3, 22, 0.1) - 0.051).abs() < 0.001, "{}", lower_bound(3, 22, 0.1));
+        assert!((lower_bound(8, 22, 0.1) - 0.225).abs() < 0.001, "{}", lower_bound(8, 22, 0.1));
+        assert_eq!(lower_bound(0, 22, 0.1), 0.0);
+    }
+
+    #[test]
+    fn fisher_less_matches_a_known_value() {
+        assert!((fisher_less(1, 10, 8, 10) - 0.0027).abs() < 0.0001, "{}", fisher_less(1, 10, 8, 10));
+        assert!(fisher_less(8, 10, 1, 10) > 0.99);
+    }
+
+    #[test]
     fn certify_stops_at_the_first_failing_threshold() {
         // 22 right at 0.995 pass 0.99 to 0.96; 5 wrong at 0.955 fail 0.95; 0.50 would pass again but is not taken.
         let mut cases: Vec<(f64, bool)> = (0..22).map(|_| (0.995, false)).collect();

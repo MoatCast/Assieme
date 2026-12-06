@@ -5,6 +5,7 @@ pub mod blockers;
 pub mod certify;
 pub mod counting;
 pub mod difficulty;
+pub mod drift;
 pub mod events;
 pub mod evidence;
 pub mod moments;

@@ -771,9 +771,22 @@ fn needed(t: (usize, usize), h: (usize, usize)) -> Option<usize> {
 /// less often than the no-nudge arm with one-sided Fisher p at most 0.05 turns the nudge off for that kind alone.
 pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
     let rows = joined(dir);
-    let mut stages = load_stages(dir);
+    let stages = load_stages(dir);
     let mut stopped = vec![];
     for kind in KINDS {
+        if stage_of(&stages, "nudges", Some(kind)) == Stage::Live {
+            // drift: the same test on the live stage's 10% hold moves the kind back to shadow mode
+            let (t, h) = (counts(&rows, kind, "template", &["live"]), counts(&rows, kind, "none", &["live"]));
+            if t.1 >= HARM_MIN && h.1 >= HARM_MIN {
+                let p = super::certify::fisher_less(t.0, t.1, h.0, h.1);
+                if p <= 0.05 {
+                    let rule = format!("nudges.{kind}");
+                    super::drift::back_to_shadow(dir, &rule, t.1 + h.1, t.1 + h.1, t.1 - t.0, p, now);
+                    stopped.push(kind);
+                }
+            }
+            continue;
+        }
         if stage_of(&stages, "nudges", Some(kind)) != Stage::Arms {
             continue;
         }
@@ -783,16 +796,15 @@ pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
         }
         let p = super::certify::fisher_less(t.0, t.1, h.0, h.1);
         if p <= 0.05 {
-            stages["nudges"][kind] = serde_json::json!(Stage::Off);
+            let mut fresh = load_stages(dir); // a kind moved back above is saved already
+            fresh["nudges"][kind] = serde_json::json!(Stage::Off);
+            save_stages(dir, &fresh);
             super::shadow::append(
                 &log_path(dir),
                 &serde_json::json!({"at": now.to_string(), "kind": kind, "harm_stop": true, "p": p}),
             );
             stopped.push(kind);
         }
-    }
-    if !stopped.is_empty() {
-        save_stages(dir, &stages);
     }
     stopped
 }
@@ -1520,6 +1532,21 @@ mod tests {
         assert_eq!(stage_of(&stages, "nudges", Some("claude")), Stage::Off);
         assert_eq!(stage_of(&stages, "nudges", Some("codex")), Stage::Arms);
         assert!(crate::adapters::rows(&log_path(&dir)).iter().any(|r| r.get("harm_stop") == Some(&json!(true))));
+    }
+
+    #[test]
+    fn the_live_hold_moves_a_harmful_kind_back_to_shadow() {
+        let dir = scratch("live-drift");
+        let mut stages = load_stages(&dir);
+        stages["nudges"] = json!({"claude": "live", "codex": "live"});
+        save_stages(&dir, &stages);
+        write_log(&dir, "live", &[("claude", "template", 1, 10), ("claude", "none", 8, 10)]);
+        assert_eq!(harm_stop(&dir, t(0)), ["claude"]);
+        let stages = load_stages(&dir);
+        assert_eq!(stage_of(&stages, "nudges", Some("claude")), Stage::Shadow);
+        assert_eq!(stage_of(&stages, "nudges", Some("codex")), Stage::Live);
+        let drift = crate::adapters::rows(&super::super::drift::log_path(&dir));
+        assert_eq!(drift[0]["rule"], "nudges.claude");
     }
 
     #[test]

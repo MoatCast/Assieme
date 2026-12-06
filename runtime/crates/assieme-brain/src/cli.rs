@@ -150,6 +150,16 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
+    /// Each acting rule's realised wrong-action rate and moves back to shadow, escalations per agent-hour, and the
+    /// unsure rate. Prints counts and rates only.
+    #[command(hide = true)]
+    LadderDrift {
+        #[command(subcommand)]
+        cmd: DriftCmd,
+        /// The state folder of the shadow logs and `ladder-drift.jsonl` (default: the brain's).
+        #[arg(long, value_name = "DIR", global = true)]
+        state: Option<PathBuf>,
+    },
     /// The command line Assieme starts an agent with at the safe level, hooks included, as JSON: for the ladder's
     /// staged run (`replay/staged.py`).
     #[command(hide = true)]
@@ -196,6 +206,12 @@ enum Switch {
     On,
     Off,
     Status,
+}
+
+#[derive(Subcommand)]
+enum DriftCmd {
+    /// Per acting rule: settled outcomes, the newest block of 22 and moves back to shadow; escalations; unsure rate.
+    Report,
 }
 
 #[derive(Subcommand)]
@@ -354,6 +370,22 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
+        Cmd::LadderDrift { cmd: DriftCmd::Report, state } => {
+            let dir = state.unwrap_or_else(crate::quiet::state_dir);
+            // the hours since the first escalation the logs hold
+            let first = [crate::attention::log_path(&dir), dir.join("shadow-pause.jsonl")]
+                .iter()
+                .filter_map(|f| crate::adapters::rows(f).first()?.get("at")?.as_str()?.parse::<Timestamp>().ok())
+                .min();
+            let dirs = [(home.join(".claude/projects"), "claude-code"), (home.join(".codex/sessions"), "codex")];
+            let hours = first.map(|t| crate::attention::agent_hours_since(&dirs, t));
+            let pauses = crate::ladder::drift::pause_outcomes(&dir);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&crate::ladder::drift::report(&dir, &pauses, hours)).unwrap_or_default()
+            );
+            0
+        }
         Cmd::LadderAttention { cmd, state } => {
             let dir = state.unwrap_or_else(crate::quiet::state_dir);
             let actions: Vec<Value> =
