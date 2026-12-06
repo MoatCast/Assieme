@@ -69,6 +69,18 @@ fn private(ip: IpAddr) -> bool {
     }
 }
 
+/// Plain HTTP that leaves this Mac outside Tailscale (100.64/10, fd7a:115c:a1e0::/48), so anyone on the same network
+/// can read the key and the review bundle.
+pub fn readable_on_network(base: &str) -> bool {
+    let Ok((scheme, host, _)) = parts(base) else { return true };
+    let ip = host.parse::<IpAddr>().ok().map(|ip| ip.to_canonical());
+    let tailscale = |ip: IpAddr| match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]),
+        IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    };
+    scheme == "http" && host != "localhost" && !ip.is_some_and(|ip| ip.is_loopback() || tailscale(ip))
+}
+
 fn private_or_loopback(ip: IpAddr) -> bool {
     ip.to_canonical().is_loopback() || private(ip)
 }
@@ -283,6 +295,21 @@ pub(crate) mod tests {
     use serde_json::json;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn only_tailscale_and_this_mac_are_not_readable_on_the_network() {
+        for base in ["http://192.168.1.20:1234", "http://10.44.0.154:1234", "http://studio.local:1234"] {
+            assert!(readable_on_network(base), "{base}");
+        }
+        for base in [
+            "http://100.101.2.3:1234",
+            "http://[fd7a:115c:a1e0::1]:1234",
+            "http://127.0.0.1:1234",
+            "http://localhost:1234",
+        ] {
+            assert!(!readable_on_network(base), "{base}");
+        }
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 

@@ -72,6 +72,9 @@ fn discover_on(ports: &[u16], paired: Option<Endpoint>, claude: bool) -> Vec<Sou
     found
 }
 
+const UNENCRYPTED: &str = "This connection is not encrypted: other devices on this network can read the key and \
+     the work sent for review. Pair over Tailscale to encrypt it.";
+
 fn pair_path() -> PathBuf {
     crate::quiet::state_dir().join(PAIR_FILE)
 }
@@ -162,7 +165,10 @@ pub fn handlers(_this: Arc<Reviewer>) -> Handlers {
     let sources: Handler = Box::new(|_, _| Ok(json!({"sources": discover()})));
     let pair: Handler = Box::new(|p, _| {
         let served = self::pair(p["address"].as_str().unwrap_or(""), p["key"].as_str().unwrap_or(""));
-        Ok(json!({"models": served.map_err(|e| BrainError::new(words(e)))?}))
+        let models = served.map_err(|e| BrainError::new(words(e)))?;
+        // allowed, but the person is told: plain HTTP on a home network is readable by its other devices
+        let warning = paired().filter(|e| net::readable_on_network(&e.base)).map(|_| UNENCRYPTED);
+        Ok(json!({"models": models, "warning": warning}))
     });
     let choose: Handler = Box::new(|p, _| {
         let source: Source = serde_json::from_value(p["source"].clone())
