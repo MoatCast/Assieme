@@ -30,6 +30,9 @@ pub struct Moment {
     pub version: Option<String>,
     pub subagent: bool,
     pub staged: bool,
+    /// The log row the window ends on (not exported).
+    #[serde(skip)]
+    pub row: usize,
 }
 
 const SETTLE_S: f64 = 10.0; // an end or an error counts once no prompt could still be about to follow it
@@ -377,6 +380,7 @@ pub(crate) fn from_rows(
             version: about.versions[row].clone(),
             subagent: nested || about.subagent,
             staged,
+            row,
         });
         true
     };

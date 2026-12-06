@@ -14,6 +14,7 @@ pub mod shadow;
 pub mod stretches;
 pub mod stuck;
 pub mod ticket;
+pub mod trainlog;
 pub mod window;
 
 /// The folder the ladder's own staged runs work in. Their sessions are synthetic: training only, never scored.

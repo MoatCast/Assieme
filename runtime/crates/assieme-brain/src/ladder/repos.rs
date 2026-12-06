@@ -18,18 +18,26 @@ pub const REPO_WARMUP: u64 = 50;
 /// Weight of a new step once past 1,000 steps.
 pub const REPO_EWMA: f64 = 1.0 / 1000.0;
 
-/// The main working tree of `cwd` (every worktree of a project gives the same one), else `cwd` itself.
-pub fn root(cwd: &str) -> String {
-    // A Claude Code or Assieme worktree sits in its project and is often deleted before its log is replayed (and a
-    // container role's is a clone of its own): start from the project, so live and offline agree.
+/// `cwd` without the worktree folder a Claude Code or Assieme worktree sits in: it is often deleted before its log is
+/// replayed (and a container role's is a clone of its own), so live and offline both start from the project.
+pub fn cut(cwd: &str) -> &str {
     let cut = ["/.claude/worktrees/", "/.assieme/worktrees/"].iter().filter_map(|m| cwd.find(m)).min();
-    let cwd = cut.map_or(cwd, |i| &cwd[..i]);
-    let common = git_env(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"], &[])
+    cut.map_or(cwd, |i| &cwd[..i])
+}
+
+/// The main working tree `git` finds for `cwd` (every worktree of a project gives the same one), if it finds one.
+pub fn git_root(cwd: &str) -> Option<String> {
+    let common = git_env(cut(cwd), &["rev-parse", "--path-format=absolute", "--git-common-dir"], &[])
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     // shortcut: a bare repository has no working tree above it, so it keeps `cwd`
-    common.as_deref().and_then(|c| c.strip_suffix("/.git")).map_or_else(|| cwd.to_string(), str::to_string)
+    common.as_deref().and_then(|c| c.strip_suffix("/.git")).map(str::to_string)
+}
+
+/// The main working tree of `cwd`, else `cwd` itself.
+pub fn root(cwd: &str) -> String {
+    git_root(cwd).unwrap_or_else(|| cut(cwd).to_string())
 }
 
 /// sha1(salt ++ root), first 16 hex characters.
