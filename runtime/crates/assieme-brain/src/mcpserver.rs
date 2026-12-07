@@ -452,12 +452,12 @@ impl Server {
         let got = self.call("review.get", json!({"team": get("team"), "role": get("role")}))?;
         let note = got["notes"].as_array().and_then(|n| n.iter().find(|n| n["id"] == get("note")));
         let Some(n) = note else { return Ok("This note has changed. Take another look.".into()) };
+        let verb = if get("action") == "fix" { "Fix" } else { "Ignore" };
+        let line = n["line"].as_i64().map(|l| format!(" line {l}")).unwrap_or_default();
         let question = format!(
-            "{} this note from {} on {} line {}?\n\n{}",
-            get("action"),
+            "{verb} this note from {} on {}{line}?\n\n{}",
             n["author"].as_str().unwrap_or(""),
             n["file"].as_str().unwrap_or(""),
-            n["line"],
             n["text"].as_str().unwrap_or("")
         );
         self.with_yes(peer, &question, "", "assistant.do", json!({"name": p.name, "params": p.params})).await
