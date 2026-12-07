@@ -206,7 +206,7 @@ impl Tools {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|d| d.path().join("team.toml").is_file())
+            .filter(|d| d.path().join("team.toml").is_file() && !d.file_name().to_string_lossy().starts_with('.'))
             .map(|d| d.file_name().to_string_lossy().into_owned())
             .collect();
         saved.sort();

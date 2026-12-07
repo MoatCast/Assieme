@@ -279,6 +279,9 @@ impl Review {
     fn known_teams(&self) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         for e in std::fs::read_dir(&self.teams).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue; // a team folder being swapped in
+            }
             let project = team_file(&e.path()).and_then(|t| t.get("project")?.as_str().map(String::from));
             if let Some(p) = project.filter(|p| Path::new(p).is_dir()) {
                 out.insert(e.file_name().to_string_lossy().into_owned(), p);

@@ -193,8 +193,13 @@ pub fn presets(teams: Option<&Path>) -> Value {
     let teams = teams.map_or_else(teams_dir, Path::to_path_buf);
     let builtin: Vec<Value> =
         BUILTIN.iter().filter_map(|id| as_preset(&presets_dir().join(id), id, None).ok()).collect();
-    let mut saved: Vec<PathBuf> =
-        std::fs::read_dir(&teams).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let mut saved: Vec<PathBuf> = std::fs::read_dir(&teams)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+        .collect();
     saved.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
     // a half-written or hand-edited folder: try the next one
     let last =
@@ -427,9 +432,24 @@ pub fn team_folder(teams: &Path, name: &str) -> Result<PathBuf, BrainError> {
     }
 }
 
+/// One write to a team folder at a time: a read-modify-write holds it across the read and the write.
+static TEAM_FILES: Mutex<()> = Mutex::new(());
+
 /// Write the team folder `preset::load` reads. `scripts`: setup, run and archive lines brought over from another
 /// tool (step 30).
 pub fn save(
+    project: &str,
+    roles: &[Value],
+    practices: &Map<String, Value>,
+    name: &str,
+    teams: &Path,
+    scripts: Option<&BTreeMap<String, String>>,
+) -> Result<PathBuf, BrainError> {
+    let _one = lock(&TEAM_FILES);
+    write_team(project, roles, practices, name, teams, scripts)
+}
+
+fn write_team(
     project: &str,
     roles: &[Value],
     practices: &Map<String, Value>,
@@ -455,10 +475,47 @@ pub fn save(
     let io = |e: std::io::Error| BrainError::new(e.to_string());
     // a preset's own label is the person's: saving the team again keeps it
     let label = read_toml(&folder.join("team.toml")).and_then(|d| Some(d.get("label")?.as_str()?.to_string()));
-    if folder.is_dir() {
-        std::fs::remove_dir_all(&folder).map_err(io)?;
+    // written whole beside the team, then swapped in: a failed write leaves the old folder as it was. The leading dot
+    // keeps `valid_team_name` from ever matching these, so no listing offers them as a team.
+    let side = |ext: &str| folder.with_file_name(format!(".{name}.{ext}"));
+    let (new, old) = (side("new"), side("old"));
+    let _ = std::fs::remove_dir_all(&new);
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::create_dir_all(&new).map_err(io)?;
+    let written = write_files(&new, project, &roles, practices, name, scripts, label);
+    if let Err(e) = written.and_then(|()| swap(&folder, &new, &old).map_err(io)) {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(e);
     }
-    std::fs::create_dir_all(&folder).map_err(io)?;
+    Ok(folder)
+}
+
+/// `new` becomes `folder`; the old folder goes through `old`, and comes back if the second rename fails.
+fn swap(folder: &Path, new: &Path, old: &Path) -> std::io::Result<()> {
+    let had = folder.is_dir();
+    if had {
+        std::fs::rename(folder, old)?;
+    }
+    if let Err(e) = std::fs::rename(new, folder) {
+        if had {
+            let _ = std::fs::rename(old, folder);
+        }
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
+fn write_files(
+    folder: &Path,
+    project: &str,
+    roles: &[Value],
+    practices: &Map<String, Value>,
+    name: &str,
+    scripts: BTreeMap<&String, &String>,
+    label: Option<String>,
+) -> Result<(), BrainError> {
+    let io = |e: std::io::Error| BrainError::new(e.to_string());
     let on =
         |v: &Value| !matches!(v, Value::Null | Value::Bool(false)) && v.as_str() != Some("") && v.as_f64() != Some(0.0);
     let mut file = toml::Table::from_iter([
@@ -481,14 +538,14 @@ pub fn save(
             toml::Value::Table(scripts.iter().map(|(k, v)| (k.to_string(), v.as_str().into())).collect()),
         );
     }
-    for r in &roles {
+    for r in roles {
         let brief = str_of(r, "brief").unwrap_or("").trim_end_matches('\n');
         std::fs::write(folder.join(format!("{}.md", str_of(r, "name").unwrap_or(""))), format!("{brief}\n"))
             .map_err(io)?;
     }
     std::fs::write(folder.join("team.toml"), toml::to_string(&file).map_err(|e| BrainError::new(e.to_string()))?)
         .map_err(io)?;
-    Ok(folder)
+    Ok(())
 }
 
 /// The saved team and its roles as the form holds them, in the file's order.
@@ -506,12 +563,13 @@ fn saved(folder: &Path) -> Result<(Team, Vec<Value>), BrainError> {
 }
 
 fn resave(tm: &Team, roles: &[Value], folder: &Path) -> Result<(), BrainError> {
-    save(&tm.project, roles, &tm.practices, &tm.name, folder.parent().unwrap_or(Path::new(".")), Some(&tm.scripts))
-        .map(|_| ())
+    let teams = folder.parent().unwrap_or(Path::new("."));
+    write_team(&tm.project, roles, &tm.practices, &tm.name, teams, Some(&tm.scripts)).map(|_| ())
 }
 
 /// Take a role back out of a saved team, so it doesn't return at the next start and its name is free again.
 pub fn forget_role(folder: &Path, name: &str) -> Result<(), BrainError> {
+    let _one = lock(&TEAM_FILES);
     let (tm, mut roles) = saved(folder)?;
     let up = tm.roles.iter().find(|r| r.name == name).and_then(|g| g.parent.clone());
     roles.retain(|r| r["name"] != name);
@@ -526,6 +584,7 @@ pub fn forget_role(folder: &Path, name: &str) -> Result<(), BrainError> {
 
 /// Save the team again with one role's fields changed. `changes` holds the fields by their saved names.
 pub fn rewrite_role(folder: &Path, name: &str, changes: &Map<String, Value>) -> Result<(), BrainError> {
+    let _one = lock(&TEAM_FILES);
     let (tm, mut roles) = saved(folder)?;
     if let Some(m) = roles.iter_mut().find(|r| r["name"] == name).and_then(|r| r.as_object_mut()) {
         m.extend(changes.clone());
@@ -868,6 +927,7 @@ impl Starter {
             format!("{}\n", str_of(&role, "brief").unwrap_or("").trim_end_matches('\n')),
         )
         .map_err(io)?;
+        let _one = lock(&TEAM_FILES);
         let mut file = std::fs::read_to_string(folder.join("team.toml")).map_err(io)?;
         file.push_str(&format!(
             "\n{}",
@@ -878,6 +938,7 @@ impl Starter {
             .unwrap_or_default()
         ));
         std::fs::write(folder.join("team.toml"), file).map_err(io)?;
+        drop(_one);
         let tm = preset::load(&folder, true)?;
         if let Err(e) = worktree::ensure(&tm, tm.roles.iter().find(|r| r.name == name).unwrap_or(&new)) {
             let _ = forget_role(&folder, &name);
@@ -1408,6 +1469,56 @@ mod edit_tests {
         let err = save("/tmp/proj", &[role], &Map::new(), "../victim", &teams, None).unwrap_err();
         assert!(err.message.contains("not a team name"), "{}", err.message);
         assert!(victim.join("keep.txt").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn two_roles() -> Vec<Value> {
+        ["a", "b"]
+            .map(|n| json!({"name": n, "kind": "builder", "agent": "claude", "job": "builds", "brief": "Build."}))
+            .to_vec()
+    }
+
+    #[test]
+    fn save_keeps_old_folder_when_write_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("save-fails-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let teams = dir.join("teams");
+        std::fs::create_dir_all(&teams).unwrap();
+        let folder = save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).unwrap();
+        std::fs::write(folder.join("notes.md"), "keep").unwrap();
+        let before = std::fs::read_to_string(folder.join("team.toml")).unwrap();
+        std::fs::set_permissions(&teams, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let again = save("/tmp/other", &two_roles(), &Map::new(), "t", &teams, None);
+        std::fs::set_permissions(&teams, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(again.is_err());
+        assert_eq!(std::fs::read_to_string(folder.join("team.toml")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(folder.join("notes.md")).unwrap(), "keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parallel_role_rewrites_both_land() {
+        let dir = std::env::temp_dir().join(format!("save-parallel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let teams = dir.join("teams");
+        std::fs::create_dir_all(&teams).unwrap();
+        let folder = save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).unwrap();
+        let run = |role: &'static str, job: &'static str| {
+            let folder = folder.clone();
+            std::thread::spawn(move || {
+                for i in 0..50 {
+                    let v = format!("{job}{}", i % 2);
+                    rewrite_role(&folder, role, &change("job", json!(v))).unwrap();
+                }
+            })
+        };
+        let (a, b) = (run("a", "x"), run("b", "y"));
+        a.join().unwrap();
+        b.join().unwrap();
+        let (_, roles) = saved(&folder).unwrap();
+        let job = |n: &str| roles.iter().find(|r| r["name"] == n).unwrap()["job"].clone();
+        assert_eq!((job("a"), job("b")), (json!("x1"), json!("y1")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
