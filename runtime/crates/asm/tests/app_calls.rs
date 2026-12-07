@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-struct Brain(Child, BufReader<UnixStream>);
+struct Brain(Child, BufReader<UnixStream>, String);
 
 impl Drop for Brain {
     fn drop(&mut self) {
@@ -32,7 +32,9 @@ fn start(env: &Env) -> Brain {
     let at = Instant::now();
     loop {
         if let Ok(s) = UnixStream::connect(&sock) {
-            return Brain(child, BufReader::new(s));
+            // The app sends the key the brain wrote before it listened.
+            let key = std::fs::read_to_string(env.root.join("state/assieme/brain.key")).unwrap();
+            return Brain(child, BufReader::new(s), key);
         }
         if at.elapsed() > Duration::from_secs(10) {
             let _ = child.kill();
@@ -44,7 +46,7 @@ fn start(env: &Env) -> Brain {
 }
 
 fn ask(brain: &mut Brain, method: &str, params: Value) -> Option<String> {
-    let line = json!({"id": 1, "method": method, "params": params});
+    let line = json!({"id": 1, "method": method, "params": params, "key": brain.2});
     writeln!(brain.1.get_mut(), "{line}").unwrap();
     let mut reply = String::new();
     brain.1.read_line(&mut reply).unwrap();

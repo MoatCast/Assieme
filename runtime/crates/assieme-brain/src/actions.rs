@@ -154,7 +154,7 @@ fn run(table: &Methods, name: &str, params: &Value, call: &Call) -> Result<Value
     }
     let by = if call.by == By::Assistant { "assistant" } else { "you" };
     let request = json!({"jsonrpc": "2.0", "id": 0, "method": name, "params": params, "by": by});
-    let reply = table.reply(request.to_string().as_bytes());
+    let reply = table.reply_trusted(request.to_string().as_bytes());
     match reply["error"]["message"].as_str() {
         Some(message) => Err(BrainError::new(message)),
         None => Ok(reply["result"].clone()),

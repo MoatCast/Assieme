@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use assieme_brain::server::{BrainError, By, Loop, Methods, serve};
+use assieme_brain::server::{BrainError, By, Loop, Methods, serve, set_key};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -7,8 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+const TEST_KEY: &str = "test-key";
+
 /// Serves `methods` on a fresh socket in its own thread; returns the socket path.
 fn start(methods: Methods) -> std::path::PathBuf {
+    set_key(TEST_KEY.into());
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::path::PathBuf::from("/var/tmp").join(format!(
         "brain-srv-{}-{}",
@@ -42,7 +45,9 @@ impl Client {
         self.0.read_line(&mut reply).unwrap();
         serde_json::from_str(&reply).unwrap()
     }
-    fn call(&mut self, request: Value) -> Value {
+    /// With the brain's key, as the app sends it.
+    fn call(&mut self, mut request: Value) -> Value {
+        request["key"] = TEST_KEY.into();
         self.raw(&request.to_string())
     }
 }

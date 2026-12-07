@@ -6,7 +6,7 @@ use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 
-const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 8] = [
     "mcp.teammates",
     "mcp.message",
     "mcp.report",
