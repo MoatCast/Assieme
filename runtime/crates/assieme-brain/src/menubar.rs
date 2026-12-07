@@ -3,6 +3,7 @@
 //! Nothing is detected here. Teams and buttons come from `Brain` (the same cards as the Team tab), finished work
 //! from `Review::waiting`, stalls from `status`. The app only draws what this returns.
 use crate::attention::{self, Choice, Policy};
+use crate::ladder::shadow::{Tail, tails};
 use crate::prelude::*;
 use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
 use crate::{live, panes, quiet, review, settings, status};
@@ -515,6 +516,38 @@ impl Menubar {
         out
     }
 
+    /// "Not making progress": each agent's tail row, once per alarm. An agent already shown as stuck gets its stuck
+    /// notification alone.
+    fn progress(teams: &Teams, tails: &[Tail]) -> Events {
+        let mut out = vec![];
+        for (name, built, matched) in teams {
+            for p in panes_of(built).filter(|p| p["state"] != "stuck") {
+                let Some(a) = matched.get(s(p, "address")) else { continue };
+                let path = a.path.to_string_lossy();
+                let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
+                let role = s(p, "role");
+                let body = format!(
+                    "{role} in {name} has made {} calls since its last successful edit or passing test.",
+                    t.calls
+                );
+                out.push((
+                    format!("tail|{path}|{}", &iso(t.alarm)[..16]),
+                    event(
+                        "progress",
+                        Some(name),
+                        Some(role),
+                        Some("terminals"),
+                        &Value::Null,
+                        &format!("{role} is not making progress"),
+                        &body,
+                        labels(&[]),
+                    ),
+                ));
+            }
+        }
+        out
+    }
+
     fn stalls(stalls: &[Value]) -> Events {
         stalls
             .iter()
@@ -551,6 +584,10 @@ impl Menubar {
         found.extend(self.stops(teams, &ready_roles));
         found.extend(self.ready(waiting, teams, now, &self.load(), showing));
         found.extend(Self::stalls(stalls));
+        if st["notify"]["needs_you"] != false {
+            let dir = self.store.parent().unwrap_or(Path::new("."));
+            found.extend(Self::progress(teams, &tails(&dir.join("shadow.jsonl"), now)));
+        }
         found.extend(Self::limits(teams, plan_limits));
         let _lock = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = self.load();
@@ -708,5 +745,107 @@ mod tests {
         ];
         assert_eq!(to_review("flow-demo", &w), 3);
         assert_eq!(to_review("shop", &w), 0);
+    }
+
+    use crate::ladder::shadow::{Decision, record};
+    use crate::review::testkit::{ENV, Temp};
+
+    /// A menu bar whose state folder is `tmp`'s, over one team `t` with agent `solo` (a transcript path) in `state`.
+    fn bar(tmp: &Temp, state: &str) -> (Menubar, Teams) {
+        let dir = tmp.state().join("assieme");
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: the caller holds testkit::ENV
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let rt = Runtime::new("t", Some(tmp.0.join("core.sock")));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Arc::new(Brain::new(
+            tmp.0.join("claude"),
+            tmp.0.join("codex"),
+            rt.clone(),
+            starter,
+            Arc::new(Answers::new()),
+        ));
+        let reviews = Arc::new(Review::new(rt, tmp.0.join("teams")));
+        let bar = Menubar::new(brain, reviews);
+        let built = json!({"panes": [{"role": "solo", "state": state, "address": "w1"}]});
+        let agent = Agent { path: "/logs/solo.jsonl".into(), ..Default::default() };
+        (bar, vec![("t".to_string(), built, BTreeMap::from([("w1".to_string(), agent)]))])
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::from_second(1_795_600_800).unwrap()
+    }
+
+    /// A "No progress" row for `agent`, as the runner logs it.
+    fn tail_row(tmp: &Temp, agent: &str, calls: u64) {
+        let d = Decision {
+            at: now() - jiff::SignedDuration::from_secs(90),
+            logged: now(),
+            agent: agent.into(),
+            step: 2,
+            detector: "unproductive_tail".into(),
+            since: now() - jiff::SignedDuration::from_secs(600),
+            evidence: json!({"value": calls, "threshold": 40}),
+        };
+        assert!(record(&d, Some(&tmp.state().join("assieme/shadow.jsonl"))));
+    }
+
+    fn poll(bar: &Menubar, teams: &Teams, st: &Value) -> Vec<Value> {
+        bar.events(teams, &[], &[], now(), st, &Value::Null)
+    }
+
+    #[test]
+    fn a_tail_notifies_a_team_of_one_once() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let st = json!({});
+        let sent = poll(&bar, &teams, &st);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let (e, key) = (&sent[0], sent[0]["key"].as_str().unwrap());
+        assert_eq!(
+            (s(e, "kind"), s(e, "title"), s(e, "body")),
+            (
+                "progress",
+                "solo is not making progress",
+                "solo in t has made 42 calls since its last successful edit or passing test."
+            )
+        );
+        assert_eq!(key, format!("tail|/logs/solo.jsonl|{}", &iso(now() - jiff::SignedDuration::from_secs(90))[..16]));
+        assert!(poll(&bar, &teams, &st).is_empty(), "a second poll");
+        // a restarted app, and the same alarm logged again
+        let (again, teams) = self::bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 43);
+        assert!(poll(&again, &teams, &st).is_empty(), "after a restart");
+    }
+
+    #[test]
+    fn a_tail_for_an_agent_outside_assieme_is_skipped() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/other.jsonl", 42);
+        assert!(poll(&bar, &teams, &json!({})).is_empty());
+    }
+
+    #[test]
+    fn tails_respect_the_needs_you_switch() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        assert!(poll(&bar, &teams, &json!({"notify": {"needs_you": false}})).is_empty());
+        assert_eq!(poll(&bar, &teams, &json!({"notify": {"needs_you": true}})).len(), 1);
+    }
+
+    #[test]
+    fn a_pane_already_stuck_gets_no_tail_notification() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams) = bar(&tmp, "stuck");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let sent = poll(&bar, &teams, &json!({}));
+        assert!(sent.iter().all(|e| s(e, "kind") != "progress"), "{sent:?}");
     }
 }

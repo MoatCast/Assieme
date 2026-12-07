@@ -161,6 +161,34 @@ fn cursors(events: &[Event]) -> impl Iterator<Item = Cursor> + '_ {
 
 const TRAIL_MAX: usize = 20_000;
 
+/// Calls without a successful edit or a passing test, inside an open non-polling stretch, that raise "No progress".
+pub(crate) const TAIL_ALERT: usize = 40;
+const TAIL_FRESH_S: i64 = 30 * 60;
+
+/// An agent's latest "No progress" row: the alarm's time and the calls since its last edit or passing test.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Tail {
+    pub agent: String,
+    pub alarm: Timestamp,
+    pub calls: u64,
+}
+
+/// The "No progress" rows logged in the last 30 minutes, the latest per agent.
+pub(crate) fn tails(log: &Path, now: Timestamp) -> Vec<Tail> {
+    let mut latest: BTreeMap<String, (Timestamp, Tail)> = BTreeMap::new();
+    for d in read(Some(log)).into_iter().filter(|d| d.detector == "unproductive_tail") {
+        let (Some(calls), true) = (d.evidence["value"].as_u64(), now.as_second() - d.logged.as_second() < TAIL_FRESH_S)
+        else {
+            continue;
+        };
+        let tail = Tail { agent: d.agent.clone(), alarm: d.at, calls };
+        if latest.get(&d.agent).is_none_or(|(l, _)| d.logged >= *l) {
+            latest.insert(d.agent, (d.logged, tail));
+        }
+    }
+    latest.into_values().map(|(_, t)| t).collect()
+}
+
 struct Watched {
     cursor: Cursor,
     counting: Counting,
@@ -172,6 +200,10 @@ struct Watched {
     open: bool,
     /// The index, among the last `push`'s alarms, of the loop alarm that opened a stretch.
     opened: Option<usize>,
+    /// The open stretch's alarm time and start, whether its alarm is polling, and whether "No progress" fired for it.
+    stretch: Option<(Timestamp, Timestamp)>,
+    polling: bool,
+    tail_fired: bool,
     seen: Timestamp,
     /// The repository id, from the folder the agent was first seen in; none without one.
     repo: Option<String>,
@@ -200,6 +232,9 @@ impl Watched {
             && let Some(i) = alarms.iter().position(|a| super::moments::LOOPS.contains(&a.detector))
         {
             (self.open, self.opened) = (true, Some(i));
+            let a = &alarms[i];
+            (self.stretch, self.polling, self.tail_fired) =
+                (Some((a.at, a.since)), super::moments::is_polling(a.detector, &e), false);
         }
         if matches!(e.kind, Kind::Prompt { .. }) {
             self.turn.clear();
@@ -214,6 +249,17 @@ impl Watched {
         self.trail.push(e.clone());
         self.turn.push(e);
         alarms
+    }
+
+    /// The stretch's alarm time and start and the tail's length, once, when the open stretch's tail reaches
+    /// `TAIL_ALERT` without polling.
+    fn tail_alert(&mut self) -> Option<(Timestamp, Timestamp, usize)> {
+        let (at, since) = self.stretch.filter(|_| self.open && !self.polling && !self.tail_fired)?;
+        let n = super::stretches::unproductive_tail(&self.trail, self.trail.len().checked_sub(1)?);
+        (n >= TAIL_ALERT).then(|| {
+            self.tail_fired = true;
+            (at, since, n)
+        })
     }
 }
 
@@ -293,6 +339,9 @@ impl Runner {
                     trail: vec![],
                     open: false,
                     opened: None,
+                    stretch: None,
+                    polling: false,
+                    tail_fired: false,
                     seen: now,
                     repo,
                     closed: vec![],
@@ -327,6 +376,18 @@ impl Runner {
                     super::moments::LOOPS.iter().copied().filter(|d| super::moments::is_polling(d, &e)).collect();
                 let alarms = w.push(e);
                 out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
+                if let Some((alarm, since, n)) = w.tail_alert() {
+                    let evidence = json!({"value": n, "threshold": TAIL_ALERT});
+                    out.push(Decision {
+                        at: alarm,
+                        logged: now,
+                        agent: agent.to_string(),
+                        step: 2,
+                        detector: "unproductive_tail".into(),
+                        since,
+                        evidence,
+                    });
+                }
                 let opened = w.opened;
                 stuck.extend(
                     alarms
@@ -520,6 +581,13 @@ mod tests {
         }
         fn stop(&mut self) {
             self.add(json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}}));
+        }
+        fn failing(&mut self, command: &str) {
+            let id = format!("t{}", self.rows);
+            self.add(json!({"type": "assistant", "message":
+                {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}}));
+            self.add(json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "exit 1"}]}}));
         }
     }
     fn setup(tmp: &tempfile::TempDir) -> (Log, Vec<(PathBuf, String)>, PathBuf) {
@@ -763,5 +831,79 @@ mod tests {
         assert_eq!(d.detector, "test_evidence");
         assert_eq!(d.evidence["verdict"], "cannot tell");
         assert_eq!(d.step, 2);
+    }
+
+    /// A loop alarm that is not polling, then `n` more failing calls in ticks of ten; `edit` puts a successful edit
+    /// after that many of them. Returns the log.
+    fn tail_run(n: usize, edit: Option<usize>, alarm: bool) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        t.prompt();
+        if alarm {
+            (0..4).for_each(|_| t.failing("make"));
+        }
+        for i in 0..n {
+            match (edit == Some(i), alarm) {
+                (true, _) => t.call("Edit", json!({"file_path": "src/foo.rs"})),
+                (_, true) => t.failing(&format!("make step{i}")),
+                _ => t.call("Read", json!({"file_path": format!("src/{i}.rs")})),
+            }
+            if i % 10 == 9 {
+                r.tick(&agents, at(100), Some(&log));
+            }
+        }
+        r.tick(&agents, at(100), Some(&log));
+        (tmp, log)
+    }
+    fn tail_rows(log: &Path) -> Vec<Decision> {
+        read(Some(log)).into_iter().filter(|d| d.detector == "unproductive_tail").collect()
+    }
+
+    #[test]
+    fn a_long_tail_in_a_stretch_logs_once() {
+        let (_tmp, log) = tail_run(45, None, true);
+        let rows = tail_rows(&log);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let (value, threshold) = (rows[0].evidence["value"].as_u64().unwrap(), &rows[0].evidence["threshold"]);
+        assert!(value >= 40 && *threshold == json!(40) && rows[0].step == 2, "{rows:?}");
+        let (_tmp, log) = tail_run(45, Some(30), true);
+        assert!(tail_rows(&log).is_empty());
+    }
+
+    #[test]
+    fn a_tail_outside_a_stretch_does_not_fire() {
+        let (_tmp, log) = tail_run(45, None, false);
+        assert!(tail_rows(&log).is_empty());
+    }
+
+    #[test]
+    fn tails_keep_the_latest_fresh_row_per_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("shadow.jsonl");
+        let row = |agent: &str, logged: i64, calls: u64| Decision {
+            at: at(logged - 5),
+            logged: at(logged),
+            agent: agent.into(),
+            step: 2,
+            detector: "unproductive_tail".into(),
+            since: at(0),
+            evidence: json!({"value": calls, "threshold": 40}),
+        };
+        for d in [row("/a", 100, 41), row("/a", 200, 50), row("/b", 100, 42), row("/c", 10, 43)] {
+            assert!(record(&d, Some(&log)));
+        }
+        assert!(record(&decision("repeat_error"), Some(&log)));
+        let mut found = tails(&log, at(1850));
+        found.sort_by(|x, y| x.agent.cmp(&y.agent));
+        assert_eq!(
+            found,
+            [
+                Tail { agent: "/a".into(), alarm: at(195), calls: 50 },
+                Tail { agent: "/b".into(), alarm: at(95), calls: 42 }
+            ]
+        );
     }
 }
