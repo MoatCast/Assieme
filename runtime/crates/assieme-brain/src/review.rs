@@ -679,6 +679,9 @@ impl Review {
         {
             return Some(format!("Couldn't stop {role}: {e}"));
         }
+        if worktree::is_clone(path) {
+            self.sync(name); // its last commits live only in the copy until now
+        }
         // a commit made after the person looked, before the agent stopped: `branch -D` below would lose it
         let late = self::tip(project, branch);
         let mut late_note = None;
@@ -706,6 +709,15 @@ impl Review {
             // a container agent's copy: its commits are already in the project
             if dirty(path) && !force {
                 return Some("Its copy has uncommitted changes, so it was left in place.".into());
+            }
+            let head = worktree::git(path, &["rev-parse", "HEAD"]);
+            let head = head.as_ref().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout));
+            let safe = head.as_ref().is_some_and(|h| {
+                let (h, to) = (h.trim(), if late.is_empty() { tip } else { &late });
+                h.is_empty() || git(project, &["merge-base", "--is-ancestor", h, to]).ok()
+            });
+            if !safe {
+                return Some("Its copy has commits Assieme couldn't bring back, so it was left in place.".into());
             }
             let _ = std::fs::remove_dir_all(path);
         } else if Path::new(path).is_dir() {
@@ -1183,7 +1195,9 @@ impl Review {
 }
 
 pub(crate) fn tip(project: &str, branch: &str) -> String {
-    git(project, &["rev-parse", &format!("refs/heads/{branch}")]).out.trim().to_string()
+    // a missing ref makes older git echo the name on stdout
+    let r = git(project, &["rev-parse", &format!("refs/heads/{branch}")]);
+    if r.ok() { r.out.trim().to_string() } else { String::new() }
 }
 
 /// A copy git can't read counts as dirty: callers delete or reset a clean one.
@@ -1362,6 +1376,51 @@ mod tests {
         let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
         assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
         assert!(Path::new(&clone).join("wip.txt").is_file());
+    }
+
+    /// A saved container team with one role `box`, and its clone; `box` has a commit the project doesn't know.
+    fn container_world(team: &str) -> (World, String, String, String) {
+        let w = world(team, false);
+        let project = w.project.to_string_lossy().into_owned();
+        let toml = format!(
+            "name = {team:?}\nproject = {project:?}\n[[role]]\nname = \"box\"\nagent = \"claude\"\ncontainer = true\n"
+        );
+        std::fs::write(w.review.teams.join(team).join("team.toml"), toml).unwrap();
+        std::fs::write(w.review.teams.join(team).join("box.md"), "Work.\n").unwrap();
+        let tm = Team { name: team.into(), project, ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        let branch = format!("assieme/{team}/box");
+        let tip = sh(&w.project, &["rev-parse", &branch]);
+        sh(Path::new(&clone), &["config", "user.name", "t"]);
+        sh(Path::new(&clone), &["config", "user.email", "t@t"]);
+        commit(Path::new(&clone), "late.txt", "late\n");
+        (w, clone, branch, tip)
+    }
+
+    #[test]
+    fn archive_fetches_a_clone_commit_made_after_the_last_sync() {
+        let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, clone, branch, tip) = container_world("arch-late");
+        let project = w.project.to_string_lossy().into_owned();
+        let head = sh(Path::new(&clone), &["rev-parse", "HEAD"]);
+        let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+        assert!(said.as_deref().is_some_and(|s| s.contains("committed after you looked")), "{said:?}");
+        let kept = sh(&w.project, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/assieme/archive/"]);
+        let prefix = format!("refs/assieme/archive/{}/box/", w.team);
+        assert!(kept.lines().any(|l| l.starts_with(&prefix) && l.contains("-late ") && l.ends_with(&head)), "{kept}");
+        assert!(!Path::new(&clone).exists());
+    }
+
+    #[test]
+    fn archive_keeps_a_clone_whose_commits_cannot_be_fetched() {
+        let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, clone, branch, tip) = container_world("arch-skip");
+        let project = w.project.to_string_lossy().into_owned();
+        sh(&w.project, &["branch", "-m", &branch, "elsewhere"]); // sync skips a role whose branch is gone
+        let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+        assert_eq!(said.as_deref(), Some("Its copy has commits Assieme couldn't bring back, so it was left in place."));
+        assert!(Path::new(&clone).is_dir());
     }
 
     #[test]
