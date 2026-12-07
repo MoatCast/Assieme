@@ -549,7 +549,9 @@ impl Review {
     fn plain_diff(cwd: &str, args: &[&str]) -> String {
         let plain =
             ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
-        let out = git(cwd, &[&plain[..], args].concat()).out;
+        // a container agent's copy runs git with the brain's own config, quotePath off included, and no `-c`
+        let plain = if worktree::is_clone(cwd) { &plain[2..] } else { &plain[..] };
+        let out = git(cwd, &[plain, args].concat()).out;
         if out.len() > MAX_DIFF { String::new() } else { out }
     }
 
@@ -1261,6 +1263,23 @@ mod tests {
             "{detail}"
         );
         assert!(detail.ends_with("open Review again to run the tests again."), "{detail}");
+    }
+
+    #[test]
+    fn a_container_agents_unsaved_changes_show_their_diff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = std::fs::canonicalize(tmp.path()).unwrap();
+        sh(&p, &["init", "-q", "-b", "main"]);
+        sh(&p, &["config", "user.name", "T"]);
+        sh(&p, &["config", "user.email", "t@t"]);
+        commit(&p, "é.txt", "one\n");
+        let project = p.to_string_lossy().into_owned();
+        let tm = Team { name: "t".into(), project, ..Team::default() };
+        let r = Role { name: "dev".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        std::fs::write(format!("{clone}/é.txt"), "two\n").unwrap();
+        let diff = Review::plain_diff(&clone, &["HEAD"]);
+        assert!(diff.contains("diff --git a/é.txt b/é.txt") && diff.contains("+two"), "{diff}");
     }
 
     #[test]

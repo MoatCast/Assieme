@@ -112,6 +112,10 @@ fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> s
     if !IN_CLONE.contains(&command) || (command == "checkout" && !args.contains(&"--")) {
         return Err(std::io::Error::other(format!("Assieme doesn't run git {command} in a container agent's copy.")));
     }
+    let index = root.join(".git").join("index");
+    if std::fs::symlink_metadata(&index).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other(NOT_OURS));
+    }
     let project = root.ancestors().nth(3).unwrap_or(root).to_string_lossy().into_owned();
     let tmp = shadow(root, &project)?;
     let mut all = vec![command];
@@ -195,7 +199,7 @@ fn shadow(root: &Path, project: &str) -> std::io::Result<tempfile::TempDir> {
     let (version, extensions) = if sha256 { (1, "[extensions]\n\tobjectformat = sha256\n") } else { (0, "") };
     let config = format!(
         "[core]\n\trepositoryformatversion = {version}\n\tbare = false\n\tfsmonitor = false\n\thooksPath = /dev/null\n\
-         \tuntrackedCache = false\n[diff]\n\tignoreSubmodules = all\n{extensions}"
+         \tuntrackedCache = false\n\tquotePath = false\n[diff]\n\tignoreSubmodules = all\n{extensions}"
     );
     let dir = tmp.path();
     std::fs::write(dir.join("config"), config)?;
@@ -821,6 +825,18 @@ mod tests {
         std::fs::rename(&objects, format!("{clone}/o")).unwrap();
         std::os::unix::fs::symlink(format!("{clone}/o"), &objects).unwrap();
         assert!(!run(&clone, &["status"]).ok);
+    }
+
+    #[test]
+    fn a_linked_index_in_a_clone_is_refused() {
+        let (d, _p, clone, _) = container();
+        let index = format!("{clone}/.git/index");
+        let elsewhere = d.path().join("index");
+        std::fs::rename(&index, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &index).unwrap();
+        let r = run(&clone, &["status", "--porcelain"]);
+        assert!(!r.ok);
+        assert_eq!(r.err, NOT_OURS);
     }
 
     #[test]
