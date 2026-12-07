@@ -386,6 +386,22 @@ mod tests {
     }
 
     #[test]
+    fn progress_checks_count_from_the_last_progress() {
+        let mut v = vec![prompt(0)];
+        v.extend((0..14).map(|i| match i {
+            3 => edit(10 + i, "a.rs"),
+            6 => Event { test: Some(TestRun { passed: true, touches_edited: false }), ..call(10 + i, 60, true) },
+            9.. => Event { sig: Some("boom".into()), ..call(10 + i, 90, false) },
+            _ => call(10 + i, i as u64, true),
+        }));
+        let f = features(&v, 14, &alarm("repeat_error"), false);
+        assert_eq!((f.unproductive_tail, f.edits_last10, f.failing_repeats_last10), (7.0, 0.0, 5.0));
+        let none: Vec<Event> = std::iter::once(prompt(0)).chain((0..4).map(|i| call(10 + i, i as u64, true))).collect();
+        let f = features(&none, 4, &alarm("repeat_error"), false);
+        assert_eq!((f.unproductive_tail, f.edits_last10, f.failing_repeats_last10), (f.steps_in_turn, 0.0, 0.0));
+    }
+
+    #[test]
     fn features_ignore_events_after_the_alarm() {
         let head = vec![prompt(0), edit(5, "a"), call(10, 1, false), call(20, 1, false), call(30, 1, false)];
         let (mut a, mut b) = (head.clone(), head);
