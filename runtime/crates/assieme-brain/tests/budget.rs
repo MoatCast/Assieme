@@ -68,11 +68,10 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
         (Some(1450), 2),
         "dev's own limit still holds it, and the team's pause keeps the agents whose message failed (no core)"
     );
-    assert_eq!(
-        budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log))["ok"],
-        false,
-        "still paused: no core to tell"
-    );
+    let still = budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log));
+    assert_eq!(still["ok"], false, "still paused: no core to tell");
+    let d = still["detail"].as_str().unwrap();
+    assert!(d.starts_with("ops didn't get the message") || d.starts_with("qa didn't get the message"), "{d}");
     // from here the core answers, so the pauses the new limits no longer call for can carry on
     let _core = testkit::FakeCore::start(
         &dir.join("no-core.sock"),
@@ -81,6 +80,8 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
 
     set(json!({"*": 1000, "dev": 400}), "tell").unwrap(); // "tell" lets every pause go
     assert!(budget::view("t", &used, 1200, now)["asks"].as_array().unwrap().is_empty());
+    let gone = budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log));
+    assert_eq!((&gone["ok"], &gone["detail"]), (&json!(false), &json!("This has already carried on.")));
     assert_eq!(budget::check("t", &built, &rt, now, None, Some(&log)).len(), 1, "dev only: the team has today's extra");
     assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty());
     let told = &budget::view("t", &used, 1200, now)["told"];

@@ -25,7 +25,9 @@ fn resume_keeps_a_role_paused_when_its_message_fails() {
     assert_eq!(reply["ok"], false);
     let detail = reply["detail"].as_str().unwrap();
     assert!(detail.starts_with("b didn't get the message, so it stays paused: "), "{detail}");
-    assert_eq!(core.calls("terminal.send").len(), 2);
+    let sends = core.calls("terminal.send");
+    assert_eq!(sends.len(), 2);
+    assert_eq!(sends[1]["terminal"], "addr-b", "the failed send was the one to b: {sends:?}");
 
     let used = BTreeMap::new();
     let view = budget::view("t", &used, 200, now);
@@ -39,7 +41,7 @@ fn resume_keeps_a_role_paused_when_its_message_fails() {
         .rfind(|r| r["action"] == "budget_resume")
         .unwrap();
     assert_eq!(row["ok"], false);
-    assert!(row["detail"].as_str().unwrap().contains("b"), "{row}");
+    assert!(row["detail"].as_str().unwrap().starts_with("b didn't get the message, so it stays paused: "), "{row}");
 
     // once the core answers, b is sent its held messages
     let sock = t.0.join("core2.sock");
