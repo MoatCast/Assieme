@@ -426,6 +426,7 @@ impl Server {
         done(match changes(&p.name) {
             Err(e) => Ok(e.into()),
             Ok(false) => Ok(format!("{} only reads: run it with app_read.", p.name).into()),
+            Ok(true) if p.name == "review.note" => self.review_note(&peer, &p).await,
             Ok(true) => {
                 let details: Vec<String> = p
                     .params
@@ -442,6 +443,23 @@ impl Server {
         })
     }
 
+    /// A reviewer's note, shown as the person will see it, so the yes is for that note and not an id.
+    async fn review_note(&self, peer: &Peer<RoleServer>, p: &Do) -> Result<Value, String> {
+        let get = |k: &str| p.params.get(k).and_then(Value::as_str).unwrap_or("");
+        let got = self.call("review.get", json!({"team": get("team"), "role": get("role")}))?;
+        let note = got["notes"].as_array().and_then(|n| n.iter().find(|n| n["id"] == get("note")));
+        let Some(n) = note else { return Ok("This note has changed. Take another look.".into()) };
+        let question = format!(
+            "{} this note from {} on {} line {}?\n\n{}",
+            get("action"),
+            n["author"].as_str().unwrap_or(""),
+            n["file"].as_str().unwrap_or(""),
+            n["line"],
+            n["text"].as_str().unwrap_or("")
+        );
+        self.with_yes(peer, &question, "", "assistant.do", json!({"name": p.name, "params": p.params})).await
+    }
+
     /// Start a team drafted with draft_team from here, once the person agrees: for when New team on the Mac is out of reach, as from a phone. `project` (the folder's name) and `agents` (the agents' names, in order) must match the draft: an approval prompt shows them, so the person sees what they agree to. On a no, the draft stays.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     async fn start_draft(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Draft>) -> CallToolResult {
@@ -456,9 +474,9 @@ impl Server {
             if (given, &p.agents) != (folder, &roles) {
                 return Ok(format!("That isn't this draft. It is {} in {folder}: call again with those.", names(&roles)).into());
             }
-            let task = d["task"].as_str().filter(|t| !t.is_empty()).map(|t| format!("\n\nTask: {t}")).unwrap_or_default();
+            let question = draft_question(folder, d["roles"].as_array().map_or(&[][..], Vec::as_slice), d["task"].as_str().unwrap_or(""));
             let params = json!({"project": path, "task": d["task"].as_str().unwrap_or(""), "roles": d["roles"], "practices": d["practices"]});
-            let got = self.with_yes(&peer, &format!("Start this team? {} in {folder}{task}", names(&roles)), "", "team.start", params).await?;
+            let got = self.with_yes(&peer, &question, "", "team.start", params).await?;
             Ok(match got.get("team").and_then(Value::as_str) {
                 Some(team) => format!("Started {team}.").into(),
                 None if got == NOT_DONE => "Not done. The draft is waiting in New team on your Mac.".into(),
@@ -503,15 +521,22 @@ impl Server {
     /// Answer an agent's question or menu, once the person agrees. Use a choice from `can_answer_with`, or words.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     async fn answer(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Answer>) -> CallToolResult {
-        let question = format!("Answer {} in {} with: {}", p.agent, p.team, p.answer);
         done(
-            self.with_yes(
-                &peer,
-                &question,
-                "",
-                "mcp.answer",
-                json!({"team": p.team, "role": p.agent, "answer": p.answer}),
-            )
+            async {
+                let q = self.call("mcp.question", json!({"team": p.team, "role": p.agent}))?;
+                if q["asking"] != true {
+                    return self.call("mcp.answer", json!({"team": p.team, "role": p.agent, "answer": p.answer}));
+                }
+                let question = format!(
+                    "{} in {} asks: {}\n\nAnswer with: {}",
+                    p.agent,
+                    p.team,
+                    q["question"].as_str().unwrap_or(""),
+                    p.answer
+                );
+                let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "fix_id": q["id"]});
+                self.with_yes(&peer, &question, "", "mcp.answer", params).await
+            }
             .await,
         )
     }
@@ -580,13 +605,16 @@ impl Server {
     async fn add_agent(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<AddAgent>) -> CallToolResult {
         let role = json!({"name": p.name, "agent": p.agent, "kind": p.kind, "job": p.job, "parent": p.parent, "brief": p.brief});
         let (agent, kind) = (json!(p.agent), json!(p.kind));
-        let question = format!(
+        let mut question = format!(
             "Add {} ({}, {}) to {}?",
             p.name,
             kind.as_str().unwrap_or(""),
             agent.as_str().unwrap_or(""),
             p.team
         );
+        if !p.brief.trim().is_empty() {
+            question = format!("{question}\n\n{}", brief_excerpt(&p.brief));
+        }
         done(self.with_yes(&peer, &question, "", "team.add_agent", json!({"team": p.team, "role": role})).await)
     }
 
@@ -617,6 +645,39 @@ impl Server {
             format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), basename(&p.project)).into()
         }))
     }
+}
+
+/// The first 200 characters of a brief, with an ellipsis when it goes on.
+fn brief_excerpt(brief: &str) -> String {
+    let mut chars = brief.trim().chars();
+    let head: String = chars.by_ref().take(200).collect();
+    if chars.next().is_some() { format!("{head}…") } else { head }
+}
+
+/// What a person approves when a draft starts: each agent's level, where it runs, its rules and the start of its brief.
+fn draft_question(folder: &str, roles: &[Value], task: &str) -> String {
+    let lines: Vec<String> = roles
+        .iter()
+        .map(|r| {
+            let rules = r["rules"].as_array().map_or(0, Vec::len);
+            let mut line = format!(
+                "{}: {}, {}, {rules} rule{}",
+                r["name"].as_str().unwrap_or(""),
+                r["level"].as_str().unwrap_or("safe"),
+                if r["container"] == true { "in a container" } else { "on this Mac" },
+                if rules == 1 { "" } else { "s" },
+            );
+            if r["share_signin"] == true {
+                line.push_str(" (shares sign-in)");
+            }
+            match brief_excerpt(r["brief"].as_str().unwrap_or("")) {
+                b if b.is_empty() => line,
+                b => format!("{line}\n{b}"),
+            }
+        })
+        .collect();
+    let task = if task.is_empty() { String::new() } else { format!("\n\nTask: {task}") };
+    format!("Start this team in {folder}?\n\n{}{task}", lines.join("\n"))
 }
 
 fn basename(path: &str) -> &str {
@@ -774,5 +835,18 @@ mod tests {
             (&json!("k"), &json!("assistant"), &json!("team.stop"))
         );
         assert!(request("mcp.message", json!({}), None, None).get("key").is_none());
+    }
+
+    #[test]
+    fn draft_question_shows_level_rules_and_brief() {
+        let brief = format!("{}Z", "x".repeat(199));
+        let roles = [
+            json!({"name": "a", "level": "trusted", "container": false, "rules": [{"r": 1}, {"r": 2}], "brief": format!("{brief}{}", "y".repeat(100))}),
+            json!({"name": "b", "container": true, "share_signin": true, "rules": [], "brief": ""}),
+        ];
+        let text = draft_question("proj", &roles, "");
+        assert!(text.contains("a: trusted, on this Mac, 2 rules"), "{text}");
+        assert!(text.contains(&format!("{brief}…")) && !text.contains(&format!("{brief}y")), "{text}");
+        assert!(text.contains("b: safe, in a container, 0 rules (shares sign-in)"), "{text}");
     }
 }

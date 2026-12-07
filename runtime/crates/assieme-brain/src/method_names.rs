@@ -59,6 +59,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "mcp.list_teams",
     "mcp.message",
     "mcp.needs_you",
+    "mcp.question",
     "mcp.read",
     "mcp.record_decision",
     "mcp.report",
