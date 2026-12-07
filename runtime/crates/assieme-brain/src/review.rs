@@ -125,6 +125,10 @@ fn plain_pytest(path: &Path) -> bool {
     tests_in(path) || tests_in(&path.join("tests"))
 }
 
+/// Said when the core doesn't answer: `{role}` is the agent's name.
+const UNKNOWN: &str =
+    "Assieme's runtime didn't answer, so it can't tell whether {role} is still working. Try again in a moment.";
+
 const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
 /// No test command found: the files Assieme looks for.
 const CONTAINER_TESTS: &str = "Tests of a container agent's work don't run on this Mac. Run them in its container.";
@@ -265,11 +269,11 @@ impl Review {
         *lock(&self.on_archive) = f;
     }
 
-    fn rows(&self, name: Option<&str>) -> Vec<Value> {
+    fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
         let labels = name.map(|n| BTreeMap::from([(TEAM.to_string(), n.to_string())])).unwrap_or_default();
-        let Ok(rows) = self.rt.list(&labels, true) else { return vec![] }; // the core isn't running: no terminals
+        let rows = self.rt.list(&labels, true).map_err(|_| err(UNKNOWN.replace("{role}", "its agent")))?;
         let of = |r: &Value| r["labels"][TEAM].as_str().map(String::from);
-        rows.into_iter().filter(|r| of(r).is_some_and(|t| name.is_none_or(|n| n == t))).collect()
+        Ok(rows.into_iter().filter(|r| of(r).is_some_and(|t| name.is_none_or(|n| n == t))).collect())
     }
 
     fn known_teams(&self) -> BTreeMap<String, String> {
@@ -280,7 +284,7 @@ impl Review {
                 out.insert(e.file_name().to_string_lossy().into_owned(), p);
             }
         }
-        for r in self.rows(None) {
+        for r in self.rows(None).unwrap_or_default() {
             // started from the command line: no saved folder
             if let Some((head, _)) = r["cwd"].as_str().unwrap_or("").split_once("/.assieme/worktrees/")
                 && Path::new(head).is_dir()
@@ -324,7 +328,7 @@ impl Review {
     }
 
     pub fn team_live(&self, team: &str) -> bool {
-        self.rows(Some(team)).iter().any(|r| r["state"] == "live")
+        self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
     }
 
     fn base(&self, project: &str) -> Result<String, ReviewError> {
@@ -394,13 +398,14 @@ impl Review {
         numstat(&git(project, &["diff", "--numstat", "-z", "-M", &format!("{base}...{branch}")]).out)
     }
 
-    fn agent(&self, name: &str, role: &str) -> Value {
+    /// The agent's state; an error when the core doesn't answer, which is not the same as "not running".
+    fn agent(&self, name: &str, role: &str) -> Result<Value, ReviewError> {
         let mine = |r: &&Value| r["labels"][ROLE] == role && r["state"] == "live";
-        let rows = self.rows(Some(name));
+        let rows = self.rows(Some(name)).map_err(|_| err(UNKNOWN.replace("{role}", role)))?;
         let Some(r) = rows.iter().filter(mine).max_by_key(|r| r["created_ms"].as_i64().unwrap_or(0)) else {
-            return json!({"live": false, "working": false, "address": null});
+            return Ok(json!({"live": false, "working": false, "address": null}));
         };
-        json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]})
+        Ok(json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]}))
     }
 
     /// The test result for this commit, starting the run when there is none yet.
@@ -553,7 +558,7 @@ impl Review {
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
                   "note": crate::reviewer::shadow::note(self.shadow_log.as_deref(), self.log.as_deref(), team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
-                  "agent": self.agent(team, role)}),
+                  "agent": self.agent(team, role).unwrap_or_default()}),
         )
     }
 
@@ -665,7 +670,11 @@ impl Review {
         if !git(project, &["update-ref", &keep, tip]).ok() {
             return Some("Couldn't set its work aside, so its copy was left in place.".into());
         }
-        if let Some(address) = self.agent(name, role)["address"].as_str()
+        let agent = match self.agent(name, role) {
+            Ok(a) => a,
+            Err(e) => return Some(e.message),
+        };
+        if let Some(address) = agent["address"].as_str()
             && let Err(e) = self.rt.kill(address)
         {
             return Some(format!("Couldn't stop {role}: {e}"));
@@ -814,7 +823,8 @@ impl Review {
         if !force && tests.is_some_and(|s| s == "bad" || s == "running") {
             return Err(err("The tests have not passed on this branch."));
         }
-        if !force && self.agent(team, role)["working"] == true {
+        let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
+        if !force && agent["working"] == true {
             return Err(err(format!("{role} is still working.")));
         }
         let notes: BTreeSet<String> =
@@ -927,6 +937,7 @@ impl Review {
         let _op = lock(&self.lock);
         let (project, _, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
+        self.agent(team, role)?;
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect())
@@ -1001,7 +1012,7 @@ impl Review {
             return Err(err("Say what should change."));
         }
         self.worktree(team, role)?;
-        let agent = self.agent(team, role);
+        let agent = self.agent(team, role)?;
         let restarted = agent["live"] == true;
         if restarted {
             self.rt.send(agent["address"].as_str().unwrap_or(""), text, 30.0).map_err(|e| err(e.message))?;
@@ -1398,6 +1409,15 @@ mod tests {
 
     /// `state`: the agent's terminal is live and in that state, or there is none.
     fn world_as(team: &str, state: Option<&str>) -> World {
+        world_with(team, state, true)
+    }
+
+    /// A world whose core has no `terminal.list` answer (it replies "no method"): the core "does not answer".
+    fn world_core_down(team: &str) -> World {
+        world_with(team, None, false)
+    }
+
+    fn world_with(team: &str, state: Option<&str>, lists: bool) -> World {
         let tmp = Temp::new();
         let (project, teams, sock) = (tmp.git_repo("proj"), tmp.0.join("teams"), tmp.0.join("core.sock"));
         std::fs::create_dir_all(teams.join(team)).unwrap();
@@ -1409,10 +1429,11 @@ mod tests {
             Some(s) => json!([{"address": "t1", "labels": labels, "state": "live", "status": {"state": s}}]),
             None => json!([]),
         };
-        let core = FakeCore::start(
-            &sock,
-            [("terminal.list", json!({"terminals": rows})), ("terminal.kill", json!(null))].into(),
-        );
+        let mut answers = std::collections::HashMap::from([("terminal.kill", json!(null))]);
+        if lists {
+            answers.insert("terminal.list", json!({"terminals": rows}));
+        }
+        let core = FakeCore::start(&sock, answers);
         sh(&project, &["config", "user.name", "t"]);
         sh(&project, &["config", "user.email", "t@t"]);
         let mut review = Review::new(Runtime::new("t", Some(sock)), teams);
@@ -1652,5 +1673,25 @@ mod tests {
         let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/late/dev/"]);
         assert_eq!(kept.lines().count(), 2, "the looked-at tip and the late commit: {kept}");
         assert!(kept.lines().any(|k| k == tip), "{kept}");
+    }
+
+    /// A core that does not answer is not "the agent is not running": merge (forced or not) and discard refuse.
+    #[test]
+    fn refuses_when_core_does_not_answer() {
+        let unknown = UNKNOWN.replace("{role}", "dev");
+        for force in [false, true] {
+            let w = world_core_down(&format!("down-{force}"));
+            commit(&w.dev, "a.txt", "a\n");
+            let (main, tip) = (w.main(), w.tip());
+            let e = w.review.merged(&w.team, "dev", &tip, force).unwrap_err();
+            assert_eq!(e.message, unknown, "force={force}");
+            assert_eq!(w.main(), main);
+            assert!(w.dev.exists() && w.branch_exists());
+        }
+        let w = world_core_down("down-discard");
+        commit(&w.dev, "a.txt", "a\n");
+        let tip = w.tip();
+        assert_eq!(w.review.discarded(&w.team, "dev", &tip).unwrap_err().message, unknown);
+        assert!(w.dev.exists() && w.branch_exists());
     }
 }
