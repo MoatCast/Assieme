@@ -422,7 +422,9 @@ impl Review {
             return got.clone();
         }
         if worktree::is_clone(path) {
-            return check("none", "Tests didn't run", CONTAINER_TESTS);
+            let none = check("none", "Tests didn't run", CONTAINER_TESTS);
+            st.tests.insert(key, none.clone()); // merge reads the stored result; without it container work could never merge
+            return none;
         }
         if !start {
             return check("none", "Not tested yet", "Open Review to run the tests.");
@@ -1750,6 +1752,16 @@ mod tests {
         let e = w.review.merged(&w.team, "dev", &w.tip(), false).unwrap_err();
         assert_eq!(e.message, "The tests have not run on this commit yet. Open Review to run them, then merge.");
         assert_eq!(w.main(), main);
+    }
+
+    #[test]
+    fn container_work_merges_after_review_opens() {
+        let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, _clone, _branch, _tip) = container_world("ct-merge");
+        w.review.get(&w.team, "box", false, true).unwrap();
+        let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();
+        let out = w.review.merged(&w.team, "box", &tip, false).unwrap();
+        assert_eq!(out["tests"], "none", "{out}");
     }
 
     #[test]
