@@ -106,7 +106,8 @@ const IN_CLONE: &[&str] = &[
 const NOT_OURS: &str = "This agent's copy isn't one Assieme made, so Assieme won't run git in it.";
 
 /// Git in a container agent's copy, reading none of its settings: a throwaway git folder (`shadow`) holds the brain's
-/// own config and points at the copy's objects, index and work tree.
+/// own config and points at the copy's objects, index and work tree. A `.git` swapped for a link after the checks can
+/// redirect index writes but never runs a command: config and hooks live only in the throwaway folder.
 fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
     let command = args.first().copied().unwrap_or("");
     if !IN_CLONE.contains(&command) || (command == "checkout" && !args.contains(&"--")) {
@@ -173,7 +174,7 @@ fn read_ref(git_dir: &Path, name: &str) -> Option<String> {
 }
 
 /// A throwaway git folder for the copy at `root`: the brain's own config, the copy's HEAD, the ref it names, the
-/// copy's objects as an alternate and its info/exclude. Nothing else of the copy's is read.
+/// copy's objects as an alternate and its info/exclude. Nothing else of the copy's is read; HEAD's ref is the only ref.
 fn shadow(root: &Path, project: &str) -> std::io::Result<tempfile::TempDir> {
     let not_ours = || std::io::Error::other(NOT_OURS);
     let git = root.join(".git");

@@ -1142,8 +1142,12 @@ pub(crate) fn tip(project: &str, branch: &str) -> String {
     git(project, &["rev-parse", &format!("refs/heads/{branch}")]).out.trim().to_string()
 }
 
+/// A copy git can't read counts as dirty: callers delete or reset a clean one.
 fn dirty(path: &str) -> bool {
-    Path::new(path).is_dir() && !git(path, &["status", "--porcelain"]).out.trim().is_empty()
+    Path::new(path).is_dir() && {
+        let r = git(path, &["status", "--porcelain"]);
+        !r.ok() || !r.out.trim().is_empty()
+    }
 }
 
 /// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
@@ -1280,6 +1284,23 @@ mod tests {
         std::fs::write(format!("{clone}/é.txt"), "two\n").unwrap();
         let diff = Review::plain_diff(&clone, &["HEAD"]);
         assert!(diff.contains("diff --git a/é.txt b/é.txt") && diff.contains("+two"), "{diff}");
+    }
+
+    #[test]
+    fn a_copy_git_wont_read_is_left_in_place_by_archive() {
+        let w = world("arch-at", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        // a valid branch name the brain won't read HEAD for, and work not committed yet
+        sh(Path::new(&clone), &["checkout", "-q", "-b", "fix@2"]);
+        std::fs::write(format!("{clone}/wip.txt"), "unsaved").unwrap();
+        let branch = format!("assieme/{}/box", w.team);
+        let tip = sh(&w.project, &["rev-parse", &branch]);
+        let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+        assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
+        assert!(Path::new(&clone).join("wip.txt").is_file());
     }
 
     #[test]
