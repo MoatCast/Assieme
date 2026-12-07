@@ -305,6 +305,7 @@ impl Tools {
         if p["state"] != "asking" || fix.is_null() {
             return Ok(json!({"ok": false, "detail": format!("{role} isn't asking anything right now.")}));
         }
+        // callers without a fix_id (the app) are guarded by the brain key, not by a question the person was shown
         if fix_id.is_some_and(|id| fix["id"] != id) {
             return Ok(
                 json!({"ok": false, "detail": format!("{role}'s question changed since you were asked. Look again.")}),

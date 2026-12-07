@@ -446,6 +446,9 @@ impl Server {
     /// A reviewer's note, shown as the person will see it, so the yes is for that note and not an id.
     async fn review_note(&self, peer: &Peer<RoleServer>, p: &Do) -> Result<Value, String> {
         let get = |k: &str| p.params.get(k).and_then(Value::as_str).unwrap_or("");
+        if !matches!(get("action"), "fix" | "ignore") {
+            return Ok("Choose fix or ignore.".into());
+        }
         let got = self.call("review.get", json!({"team": get("team"), "role": get("role")}))?;
         let note = got["notes"].as_array().and_then(|n| n.iter().find(|n| n["id"] == get("note")));
         let Some(n) = note else { return Ok("This note has changed. Take another look.".into()) };
@@ -524,16 +527,10 @@ impl Server {
         done(
             async {
                 let q = self.call("mcp.question", json!({"team": p.team, "role": p.agent}))?;
-                if q["asking"] != true {
-                    return self.call("mcp.answer", json!({"team": p.team, "role": p.agent, "answer": p.answer}));
-                }
-                let question = format!(
-                    "{} in {} asks: {}\n\nAnswer with: {}",
-                    p.agent,
-                    p.team,
-                    q["question"].as_str().unwrap_or(""),
-                    p.answer
-                );
+                let question = match answer_question(&p.team, &p.agent, &p.answer, &q) {
+                    Ok(question) => question,
+                    Err(reply) => return Ok(reply.into()),
+                };
                 let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "fix_id": q["id"]});
                 self.with_yes(&peer, &question, "", "mcp.answer", params).await
             }
@@ -678,6 +675,18 @@ fn draft_question(folder: &str, roles: &[Value], task: &str) -> String {
         .collect();
     let task = if task.is_empty() { String::new() } else { format!("\n\nTask: {task}") };
     format!("Start this team in {folder}?\n\n{}{task}", lines.join("\n"))
+}
+
+/// The question to put to the person, or the reply that ends the call without asking (nothing is sent).
+fn answer_question(team: &str, agent: &str, answer: &str, q: &Value) -> Result<String, String> {
+    if q["asking"] != true {
+        return Err(format!("{agent} isn't asking anything right now."));
+    }
+    // the id is what keeps a changed question from taking this answer
+    if q["id"].as_str().is_none_or(str::is_empty) {
+        return Err(format!("Not done: {agent}'s question can't be identified. Look again in the Assieme app."));
+    }
+    Ok(format!("{agent} in {team} asks: {}\n\nAnswer with: {answer}", q["question"].as_str().unwrap_or("")))
 }
 
 fn basename(path: &str) -> &str {
@@ -848,5 +857,21 @@ mod tests {
         assert!(text.contains("a: trusted, on this Mac, 2 rules"), "{text}");
         assert!(text.contains(&format!("{brief}…")) && !text.contains(&format!("{brief}y")), "{text}");
         assert!(text.contains("b: safe, in a container, 0 rules (shares sign-in)"), "{text}");
+    }
+
+    #[test]
+    fn an_answer_is_asked_only_for_an_identified_question() {
+        let asks = json!({"asking": true, "id": "f1", "question": "Proceed?"});
+        assert_eq!(answer_question("t", "b", "yes", &asks).unwrap(), "b in t asks: Proceed?\n\nAnswer with: yes");
+        let idle = json!({"asking": false, "id": null, "question": ""});
+        assert_eq!(answer_question("t", "b", "yes", &idle), Err("b isn't asking anything right now.".into()));
+        for id in [json!(null), json!(""), json!(3)] {
+            let q = json!({"asking": true, "id": id, "question": "Proceed?"});
+            assert!(
+                answer_question("t", "b", "yes", &q)
+                    .unwrap_err()
+                    .starts_with("Not done: b's question can't be identified")
+            );
+        }
     }
 }
