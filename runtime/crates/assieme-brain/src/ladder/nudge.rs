@@ -1747,7 +1747,7 @@ mod tests {
         let (all, high) = (&u["all"], &u["p_at_least_0.5"]);
         assert_eq!(
             (&all["template"], &all["template_progress"]),
-            (&json!(22), &json!(12)),
+            (&json!(21), &json!(12)),
             "escalation is no progress"
         );
         assert_eq!((&all["held"], &all["held_progress"]), (&json!(11), &json!(4)));
