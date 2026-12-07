@@ -479,11 +479,11 @@ impl Menubar {
             if !showing {
                 continue;
             }
-            // Starts the tests once per commit, as opening Review would. Review keeps the result. Its folder may be
+            // Says how the tests went only when Review already ran them; it never starts them. Its folder may be
             // gone: the work is still ready.
             let tests = self
                 .reviews
-                .get(s(w, "team"), s(w, "role"), false)
+                .get(s(w, "team"), s(w, "role"), false, false)
                 .ok()
                 .and_then(|r| {
                     r["checks"].as_array()?.iter().find(|c| c["id"] == "tests").map(|c| s(c, "state").to_string())

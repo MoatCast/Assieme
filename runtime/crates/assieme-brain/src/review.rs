@@ -408,11 +408,11 @@ impl Review {
         Ok(json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]}))
     }
 
-    /// The test result for this commit, starting the run when there is none yet.
-    fn tests_check(&self, project: &str, path: &str, tip: &str, retest: bool) -> Value {
+    /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
+    fn tests_check(&self, project: &str, path: &str, tip: &str, retest: bool, start: bool) -> Value {
         let key = (project.to_string(), tip.to_string());
         let mut st = lock(&self.state);
-        if retest && st.tests.get(&key).is_some_and(|t| matches!(t["state"].as_str(), Some("bad" | "none"))) {
+        if retest && start && st.tests.get(&key).is_some_and(|t| matches!(t["state"].as_str(), Some("bad" | "none"))) {
             st.tests.remove(&key); // opening Review again tries again, say after installing what was missing
         }
         if let Some(got) = st.tests.get(&key) {
@@ -420,6 +420,9 @@ impl Review {
         }
         if worktree::is_clone(path) {
             return check("none", "Tests didn't run", CONTAINER_TESTS);
+        }
+        if !start {
+            return check("none", "Not tested yet", "Open Review to run the tests.");
         }
         let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
         let first = cmd.as_ref().map_or_else(
@@ -519,7 +522,7 @@ impl Review {
         out
     }
 
-    pub fn get(&self, team: &str, role: &str, retest: bool) -> Result<Value, ReviewError> {
+    pub fn get(&self, team: &str, role: &str, retest: bool, run_tests: bool) -> Result<Value, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
         let (tip, mut files) = (tip(&project, &branch), self.files(&project, &base, &branch));
         let diff = branch_diff(&project, &base, &branch);
@@ -527,7 +530,7 @@ impl Review {
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
-        let mut tests = self.tests_check(&project, &path, &tip, retest);
+        let mut tests = self.tests_check(&project, &path, &tip, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
         let conflicts = match conflicts(&project, &base, &branch) {
@@ -630,15 +633,14 @@ impl Review {
         set_aside(&project, &base, role, || self.merge(team, role, tip, force))
     }
 
-    /// What a board card shows about this agent's branch, or None when it has none. The tests run, as on opening
-    /// Review, only when there is something to review.
+    /// What a board card shows about this agent's branch, or None when it has none. The tests never start here.
     pub fn card(&self, team: &str, role: &str) -> Option<Value> {
         let (project, base, branch, path) = self.worktree(team, role).ok()?;
         let (tip, files, ahead) =
             (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
-            .then(|| self.tests_check(&project, &path, &tip, false))
+            .then(|| self.tests_check(&project, &path, &tip, false, false))
             .map(|t| json!({"state": t["state"], "text": t["text"]}));
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
@@ -1132,6 +1134,7 @@ impl Review {
             stash: bool,
             other: String,
             retest: bool,
+            run_tests: bool,
             line: Option<i64>,
         }
         let h = |f: fn(&Review, P) -> Result<Value, ReviewError>| -> Handler {
@@ -1143,7 +1146,7 @@ impl Review {
         };
         vec![
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
-            ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest))),
+            ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
             (
                 "review.merge",
                 h(|r, p| {
@@ -1355,7 +1358,7 @@ mod tests {
         let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
         std::fs::write(format!("{clone}/package.json"), script).unwrap();
         std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
-        let got = w.review.tests_check(&tm.project, &clone, "tip", false);
+        let got = w.review.tests_check(&tm.project, &clone, "tip", false, true);
         assert_eq!(got["state"], "none");
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!marker.exists());
@@ -1828,7 +1831,46 @@ mod tests {
     fn detail_shows_agent_not_running_when_core_does_not_answer() {
         let w = world_core_down("down-get");
         commit(&w.dev, "a.txt", "a\n");
-        let got = w.review.get(&w.team, "dev", false).unwrap();
+        let got = w.review.get(&w.team, "dev", false, false).unwrap();
         assert_eq!(got["agent"], json!({"live": false, "working": false, "address": null}));
+    }
+
+    fn with_makefile(w: &World) {
+        std::fs::write(w.dev.join("Makefile"), "test:\n\ttrue\n").unwrap();
+        commit(&w.dev, "a.txt", "a\n");
+    }
+
+    #[test]
+    fn card_does_not_start_tests() {
+        let w = world("no-start", false);
+        with_makefile(&w);
+        let tests = w.review.card(&w.team, "dev").unwrap()["tests"].clone();
+        assert_eq!(
+            (tests["state"].as_str(), tests["text"].as_str()),
+            (Some("none"), Some("Not tested yet")),
+            "{tests}"
+        );
+        assert!(w.review.state.lock().unwrap().tests.is_empty());
+        let got = w.review.get(&w.team, "dev", false, false).unwrap();
+        assert_eq!(got["checks"][0]["text"], "Not tested yet");
+    }
+
+    #[test]
+    fn get_with_run_tests_starts_them() {
+        let w = world("do-start", false);
+        with_makefile(&w);
+        let got = w.review.get(&w.team, "dev", false, true).unwrap();
+        assert_eq!(got["checks"][0]["state"], "running");
+    }
+
+    #[test]
+    fn preview_refuses_a_container_copy() {
+        let World { _tmp, review, project, dev, team, .. } = world("prev-clone", false);
+        let dev = dev.to_string_lossy().into_owned();
+        sh(&project, &["worktree", "remove", "--force", &dev]);
+        sh(&project, &["clone", "-q", ".", &dev]);
+        let previews = crate::preview::Previews::new(Arc::new(review));
+        let e = previews.start(&team, "dev", None, false, None).unwrap_err();
+        assert_eq!(e.0, "dev works in a container, so its preview can't run on this Mac.");
     }
 }
