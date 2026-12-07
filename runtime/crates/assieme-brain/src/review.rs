@@ -4,7 +4,7 @@
 //! per commit and undo records, both in memory. Refusals are a `ReviewError` with a sentence for the screen.
 use crate::prelude::*;
 use crate::team::{ROLE, TEAM};
-use crate::{adapters, live, newteam, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -127,6 +127,7 @@ fn plain_pytest(path: &Path) -> bool {
 
 const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
 /// No test command found: the files Assieme looks for.
+const CONTAINER_TESTS: &str = "Tests of a container agent's work don't run on this Mac. Run them in its container.";
 const NO_COMMAND: &str = "No test command was found: a package.json test script, Cargo.toml, a Makefile test target or \
                           Python test_*.py files.";
 
@@ -290,6 +291,14 @@ impl Review {
         out
     }
 
+    /// Bring a team's container branches back; a team that does not load is not synced.
+    fn sync(&self, name: &str) {
+        let loaded = newteam::team_folder(&self.teams, name).ok().and_then(|f| preset::load(&f, true).ok());
+        if let Some(team) = loaded {
+            worktree::sync(&team);
+        }
+    }
+
     fn project(&self, name: &str) -> Result<String, ReviewError> {
         if !newteam::valid_team_name(name) {
             return Err(err(format!("{name:?} is not a team name.")));
@@ -307,7 +316,7 @@ impl Review {
             .kept(team)
             .remove(role)
             .unwrap_or_else(|| (format!("assieme/{team}/{role}"), format!("{project}/.assieme/worktrees/{role}")));
-        worktree::sync(&project);
+        self.sync(team);
         if !has_branch(&project, &branch) {
             return Err(err(format!("{role} has no branch to review. It may have been merged or discarded.")));
         }
@@ -364,7 +373,7 @@ impl Review {
     pub fn waiting(&self) -> Vec<Value> {
         let mut out = vec![];
         for (name, project) in self.known_teams() {
-            worktree::sync(&project);
+            self.sync(&name);
             let Ok(base) = self.base(&project) else { continue }; // not a repository any more, or no commits yet
             for (role, branch) in self.team_branches(&project, &name) {
                 let ahead = self.ahead(&project, &base, &branch);
@@ -403,6 +412,9 @@ impl Review {
         }
         if let Some(got) = st.tests.get(&key) {
             return got.clone();
+        }
+        if worktree::is_clone(path) {
+            return check("none", "Tests didn't run", CONTAINER_TESTS);
         }
         let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
         let first = cmd.as_ref().map_or_else(
@@ -1284,6 +1296,23 @@ mod tests {
         std::fs::write(format!("{clone}/é.txt"), "two\n").unwrap();
         let diff = Review::plain_diff(&clone, &["HEAD"]);
         assert!(diff.contains("diff --git a/é.txt b/é.txt") && diff.contains("+two"), "{diff}");
+    }
+
+    #[test]
+    fn container_work_tests_do_not_run() {
+        let w = world("ct-at", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project, ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        let marker = w.project.join("RAN");
+        let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
+        std::fs::write(format!("{clone}/package.json"), script).unwrap();
+        std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
+        let got = w.review.tests_check(&tm.project, &clone, "tip", false);
+        assert_eq!(got["state"], "none");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!marker.exists());
     }
 
     #[test]

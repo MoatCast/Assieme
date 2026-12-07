@@ -479,19 +479,24 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
     Ok(path.to_string())
 }
 
-/// Fetch each container agent's branch from its clone into the project, so Review and the board see its commits.
-pub fn sync(project: &str) {
-    let base = Path::new(project).join(".assieme").join("worktrees");
-    let Ok(names) = std::fs::read_dir(&base) else { return };
-    let is_one = |n: &std::ffi::OsString| is_clone(&base.join(n).to_string_lossy());
-    if !names.flatten().any(|e| is_one(&e.file_name())) {
-        return; // the usual case: no git call at all
-    }
-    for r in run(project, &["for-each-ref", "--format=%(refname)", "refs/heads/assieme/"]).out.split_whitespace() {
-        let path = base.join(r.rsplit('/').next().unwrap_or(""));
-        let path = path.to_string_lossy();
-        if is_clone(&path) {
-            run(project, &["fetch", "--quiet", "--no-tags", &path, &format!("+{r}:{r}")]);
+/// Fetch each container agent's own branch from its clone into the project, so Review and the board see its commits.
+/// Git never runs on the clone's own `.git`: the fetch reads a throwaway folder that holds only that one ref.
+pub fn sync(team: &Team) {
+    for role in team.roles.iter().filter(|r| r.container && r.checkout != "read-only") {
+        let Some(root) = clone_root(&folder(team, role)) else { continue };
+        let name = format!("refs/heads/assieme/{}/{}", team.name, role.name);
+        if !run(&team.project, &["rev-parse", "--verify", "--quiet", &name]).ok {
+            continue;
+        }
+        let Some(id) = read_ref(&root.join(".git"), &name) else { continue };
+        let Ok(tmp) = shadow(&root, &team.project) else { continue };
+        let file = tmp.path().join(&name);
+        let wrote = std::fs::create_dir_all(file.parent().unwrap_or(tmp.path()))
+            .and_then(|()| std::fs::write(&file, format!("{id}\n")));
+        if wrote.is_ok() {
+            let spec = format!("+{name}:{name}");
+            let from = tmp.path().to_string_lossy();
+            run(&team.project, &["-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", &from, &spec]);
         }
     }
 }
@@ -675,10 +680,42 @@ mod tests {
         inside(&path, &["add", "."]);
         inside(&path, &["commit", "-q", "-m", "work"]);
         let before = run(&p, &["rev-parse", "assieme/t/builder"]).out;
-        sync(&p);
+        sync(&Team { roles: vec![r], ..tm });
         let after = run(&p, &["rev-parse", "assieme/t/builder"]).out;
         assert_ne!(before, after);
         assert_eq!(after, run(&path, &["rev-parse", "HEAD"]).out);
+    }
+
+    #[test]
+    fn sync_moves_only_this_teams_branch() {
+        let (_d, p) = repo();
+        let r = Role { container: true, ..role("dev") };
+        run(&p, &["branch", "assieme/t2/dev"]);
+        let tm = Team { name: "t1".into(), roles: vec![r.clone()], ..team(&p) };
+        let path = ensure(&tm, &r).unwrap();
+        std::fs::write(format!("{path}/b.txt"), "x").unwrap();
+        inside(&path, &["add", "."]);
+        inside(&path, &["commit", "-q", "-m", "work"]);
+        let tip = inside(&path, &["rev-parse", "HEAD"]);
+        inside(&path, &["update-ref", "refs/heads/assieme/t2/dev", &tip]);
+        let t2_before = run(&p, &["rev-parse", "assieme/t2/dev"]).out;
+        sync(&tm);
+        assert_eq!(run(&p, &["rev-parse", "assieme/t1/dev"]).out, tip);
+        assert_eq!(run(&p, &["rev-parse", "assieme/t2/dev"]).out, t2_before);
+    }
+
+    #[test]
+    fn sync_skips_a_branch_the_project_lacks() {
+        let (_d, p) = repo();
+        let r = Role { container: true, ..role("dev") };
+        let tm = Team { name: "t1".into(), roles: vec![r.clone()], ..team(&p) };
+        let path = ensure(&tm, &r).unwrap();
+        assert!(run(&p, &["branch", "-D", "assieme/t1/dev"]).ok);
+        std::fs::write(format!("{path}/b.txt"), "x").unwrap();
+        inside(&path, &["add", "."]);
+        inside(&path, &["commit", "-q", "-m", "work"]);
+        sync(&tm);
+        assert!(!run(&p, &["rev-parse", "--verify", "--quiet", "refs/heads/assieme/t1/dev"]).ok);
     }
 
     /// git as the container runs it in its own copy: its own settings, nothing from the person's.
@@ -846,7 +883,7 @@ mod tests {
         let path = ensure(&team(&p), &role("builder")).unwrap();
         assert!(!is_clone(&path));
         assert!(!is_clone(&p));
-        sync(&p); // nothing to fetch, nothing breaks
+        sync(&team(&p)); // nothing to fetch, nothing breaks
     }
 
     #[test]
