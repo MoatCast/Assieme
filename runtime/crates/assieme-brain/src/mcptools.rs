@@ -206,7 +206,7 @@ impl Tools {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|d| d.path().join("team.toml").is_file())
+            .filter(|d| d.path().join("team.toml").is_file() && !d.file_name().to_string_lossy().starts_with('.'))
             .map(|d| d.file_name().to_string_lossy().into_owned())
             .collect();
         saved.sort();
@@ -284,11 +284,32 @@ impl Tools {
         Ok(json!({"ok": true, "detail": format!("Sent to {role}.")}))
     }
 
-    fn answer(&self, team: &str, role: &str, answer: &str) -> R {
+    /// What the agent is asking right now, with the id of that question and, for a permission, what it would run.
+    fn question(&self, team: &str, role: &str) -> R {
+        let p = self.reach(team, role)?;
+        let fix = &p["fix"];
+        if p["state"] != "asking" || fix.is_null() {
+            return Ok(json!({"asking": false, "id": null, "question": ""}));
+        }
+        let text = fix["question"].as_str().filter(|q| !q.is_empty()).or(fix["text"].as_str()).unwrap_or("");
+        let text = match p["command"].as_str().filter(|c| !c.is_empty()) {
+            Some(c) => format!("{c}\n{text}"),
+            None => text.to_string(),
+        };
+        Ok(json!({"asking": true, "id": fix["id"], "question": text}))
+    }
+
+    fn answer(&self, team: &str, role: &str, answer: &str, fix_id: Option<&str>) -> R {
         let p = self.reach(team, role)?;
         let fix = &p["fix"];
         if p["state"] != "asking" || fix.is_null() {
             return Ok(json!({"ok": false, "detail": format!("{role} isn't asking anything right now.")}));
+        }
+        // callers without a fix_id (the app) are guarded by the brain key, not by a question the person was shown
+        if fix_id.is_some_and(|id| fix["id"] != id) {
+            return Ok(
+                json!({"ok": false, "detail": format!("{role}'s question changed since you were asked. Look again.")}),
+            );
         }
         let is = |b: &&Value, kinds: &[&str]| kinds.contains(&b["kind"].as_str().unwrap_or(""));
         let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
@@ -353,10 +374,6 @@ impl Tools {
         };
         let address = row["address"].as_str().unwrap_or("");
         self.rt.kill(address)?;
-        // no saved folder to tidy when the team name isn't one: the agent itself has stopped
-        if let Ok(folder) = newteam::team_folder(&self.teams, team) {
-            let _ = newteam::forget_role(&folder, role);
-        }
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {
             action: "stop_agent",
@@ -513,7 +530,7 @@ impl Tools {
         fn s(p: &Value, k: &str) -> String {
             p[k].as_str().unwrap_or("").to_string()
         }
-        let table: [(&'static str, F); 23] = [
+        let table: [(&'static str, F); 24] = [
             ("mcp.teammates", |t, p| t.teammates(&s(p, "address"))),
             ("mcp.message", |t, p| t.message(&s(p, "address"), &s(p, "to"), &s(p, "text"))),
             ("mcp.report", |t, p| t.report(&s(p, "address"), &s(p, "state"), &s(p, "note"))),
@@ -522,7 +539,8 @@ impl Tools {
             ("mcp.needs_you", |t, _| t.needs_you()),
             ("mcp.read", |t, p| t.read(&s(p, "team"), &s(p, "role"), p["lines"].as_i64().unwrap_or(200))),
             ("mcp.send", |t, p| t.send(&s(p, "team"), &s(p, "role"), &s(p, "text"))),
-            ("mcp.answer", |t, p| t.answer(&s(p, "team"), &s(p, "role"), &s(p, "answer"))),
+            ("mcp.answer", |t, p| t.answer(&s(p, "team"), &s(p, "role"), &s(p, "answer"), p["fix_id"].as_str())),
+            ("mcp.question", |t, p| t.question(&s(p, "team"), &s(p, "role"))),
             ("mcp.fix_check", |t, p| t.fix_check(&s(p, "team"), &s(p, "role"), &s(p, "action"))),
             ("mcp.fix", |t, p| {
                 let by = p["by"].as_str().unwrap_or("you");
@@ -570,4 +588,101 @@ impl Tools {
 
 fn base(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::testkit::{ENV, FakeCore, Temp};
+
+    #[test]
+    fn stop_agent_keeps_the_role_saved() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let project = tmp.git_repo("proj");
+        let teams = tmp.0.join("teams");
+        let roles = [
+            json!({"name": "a", "agent": "claude", "job": "plans"}),
+            json!({"name": "b", "agent": "claude", "job": "builds"}),
+        ];
+        newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
+        let live = json!({"terminals": [{"address": "t2", "state": "live",
+            "labels": {"assieme.team": "crew", "assieme.role": "b"}}]});
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(&sock, [("terminal.list", live), ("terminal.kill", json!({}))].into());
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
+        let brain = Brain::new(
+            tmp.0.join("claude"),
+            tmp.0.join("codex"),
+            rt.clone(),
+            starter.clone(),
+            Arc::new(Answers::new()),
+        );
+        let tools = Tools { rt, brain: Arc::new(brain), starter, scheduler: None, teams: teams.clone() };
+
+        tools.stop_agent("crew", "b").unwrap();
+
+        assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t2"})]);
+        let saved = newteam::roster("crew", Some(&teams));
+        assert!(saved.contains_key("a") && saved.contains_key("b"), "{saved:?}");
+    }
+    /// A team whose agent `b` asks a permission question on its screen.
+    fn asking() -> (Tools, FakeCore, Temp) {
+        let tmp = Temp::new();
+        // SAFETY: the caller holds testkit::ENV
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let project = tmp.git_repo("proj");
+        let teams = tmp.0.join("teams");
+        let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
+        newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
+        let row = json!({"address": "t2", "state": "live", "created_ms": 1,
+            "status": {"state": "blocked", "kind": "permission"},
+            "labels": {"assieme.team": "crew", "assieme.role": "b"}, "argv": ["claude"]});
+        let screen = " Bash command\n\n   cargo test\n\n Do you want to proceed?\n \
+            ❯ 1. Yes\n   2. No";
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(
+            &sock,
+            [
+                ("terminal.list", json!({"terminals": [row]})),
+                ("terminal.read", json!({"text": screen})),
+                ("terminal.send", json!({})),
+                ("terminal.keys", json!({})),
+            ]
+            .into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
+        let brain = Brain::new(
+            tmp.0.join("claude"),
+            tmp.0.join("codex"),
+            rt.clone(),
+            starter.clone(),
+            Arc::new(Answers::new()),
+        );
+        (Tools { rt, brain: Arc::new(brain), starter, scheduler: None, teams }, core, tmp)
+    }
+
+    #[test]
+    fn question_reports_the_current_fix() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (tools, _core, _tmp) = asking();
+        let id = tools.reach("crew", "b").unwrap()["fix"]["id"].clone();
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!(q["asking"], true, "{q}");
+        assert_eq!(q["id"], id, "{q}");
+        assert!(q["question"].as_str().unwrap().contains("Do you want to proceed?"), "{q}");
+    }
+
+    #[test]
+    fn answer_refuses_a_changed_question() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (tools, core, _tmp) = asking();
+        let got = tools.answer("crew", "b", "yes", Some("old-id")).unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "b's question changed since you were asked. Look again."}));
+        assert!(core.calls("terminal.send").is_empty() && core.calls("terminal.keys").is_empty());
+    }
 }

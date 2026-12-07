@@ -56,7 +56,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("tools.find", "Lists the skills and MCP servers installed for a kind of agent.", &[("kind", "agent kind"), ("project", "optional full path"), ("own_copy", "optional, true or false")], false),
     ("tools.suggest", "Suggests which skills and MCP servers a role needs.", &[("role_kind", "planner, builder, reviewer or tester"), ("kind", "agent kind"), ("project", "optional full path"), ("own_copy", "optional, true or false")], false),
     ("review.waiting", "Lists the agents whose work is ready to review.", &[], false),
-    ("review.get", "Shows an agent’s changes and its checks: tests, conflicts with main, files touched.", &[("team", "team name"), ("role", "agent name in the team"), ("retest", "optional, true to run the tests again")], false),
+    ("review.get", "Shows an agent’s changes and its checks: tests, conflicts with main, files touched.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.merge", "Merges an agent’s work into main.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("force", "optional, true to merge despite failing checks"), ("stash", "optional, true to set your own changes in main aside first")], true),
     ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change")], true),
     ("review.discard", "Throws away an agent’s work on its branch.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], true),
@@ -173,4 +173,18 @@ pub fn handlers(table: Arc<Methods>) -> Handlers {
             Box::new(move |p: Value, call: &Call| run(&table, p["name"].as_str().unwrap_or(""), &p["params"], call)),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_cannot_pass_run_tests() {
+        let mut table = Methods::default();
+        table.insert("review.get", Box::new(|_, _| Ok(json!(null))));
+        let call = Call { by: By::Assistant };
+        let e = run(&table, "review.get", &json!({"team": "t", "role": "r", "run_tests": true}), &call).unwrap_err();
+        assert_eq!(e.message, "review.get takes: team, role.");
+    }
 }

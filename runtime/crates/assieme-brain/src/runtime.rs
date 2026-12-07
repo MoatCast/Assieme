@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Variables that mark "running inside another agent session". An inherited one turns off agents' transcripts
 /// (CLAUDE_CODE_CHILD_SESSION) or confuses them; configuration and logins (CODEX_HOME, tokens) are kept.
@@ -72,17 +73,37 @@ fn number(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 9e15 { json!(x as i64) } else { json!(x) }
 }
 
+/// How long a call may take: its own wait (at most a day) plus 30 s here, plus 300 s when it reaches another machine
+/// (`machine.*`, an `on` machine, or a `terminal`/`parent` address `machine/terminal`; the core allows its machine timeout and readiness).
+fn limit(method: &str, params: &Value) -> Duration {
+    let wait = params["timeout"].as_f64().filter(|t| t.is_finite() && *t >= 0.0).map(|t| t.min(86_400.0));
+    let remote = method.starts_with("machine.")
+        || params["on"].as_str().is_some_and(|m| !m.is_empty())
+        || ["terminal", "parent"]
+            .iter()
+            .any(|k| params[*k].as_str().is_some_and(|v| v.contains('/') && !v.starts_with('/')));
+    let base = if remote { 300.0 } else { 30.0 };
+    Duration::from_secs_f64(base + wait.unwrap_or(0.0))
+}
+
 /// A client of Assieme's own core, one connection per call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Runtime {
     pub session: String,
     pub sock: PathBuf,
+    limit: Option<Duration>,
 }
 
 impl Runtime {
     /// `session` is "assieme" for the app's core; `sock` None: the session's own socket.
     pub fn new(session: &str, sock: Option<PathBuf>) -> Runtime {
-        Runtime { session: session.into(), sock: sock.unwrap_or_else(socket_path) }
+        Runtime { session: session.into(), sock: sock.unwrap_or_else(socket_path), limit: None }
+    }
+
+    /// Test-only: one limit for every call.
+    pub fn with_limit(mut self, d: Duration) -> Runtime {
+        self.limit = Some(d);
+        self
     }
 
     /// Start this session's core (clean environment) unless it is listening; a stale socket file is removed.
@@ -144,14 +165,28 @@ impl Runtime {
         };
         let closed =
             || RuntimeError::new("unavailable", format!("Assieme's runtime closed the connection during {method}"), "");
+        let limit = self.limit.unwrap_or_else(|| limit(method, &params));
+        let slow =
+            |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+        let timed_out = || {
+            let n = limit.as_secs_f64().ceil();
+            RuntimeError::new("timeout", format!("Assieme's runtime did not answer {method} within {n} s"), "")
+        };
+        let unavailable = |_| {
+            RuntimeError::new("unavailable", format!("cannot reach Assieme's runtime at {}", self.sock.display()), "")
+        };
+        stream.set_read_timeout(Some(limit)).map_err(unavailable)?;
+        stream.set_write_timeout(Some(limit)).map_err(unavailable)?;
         let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let mut line = request.to_string().into_bytes();
         line.push(b'\n');
         let mut reader = BufReader::new(stream);
-        reader.get_mut().write_all(&line).map_err(|_| closed())?;
+        reader.get_mut().write_all(&line).map_err(|e| if slow(&e) { timed_out() } else { closed() })?;
         let mut reply = vec![];
-        if reader.read_until(b'\n', &mut reply).unwrap_or(0) == 0 {
-            return Err(closed());
+        match reader.read_until(b'\n', &mut reply) {
+            Err(e) if slow(&e) => return Err(timed_out()),
+            Ok(n) if n > 0 => {}
+            _ => return Err(closed()),
         }
         // A bad reply from the core.
         let bad = || {
@@ -244,5 +279,24 @@ impl Runtime {
         let got = self.call("terminal.list", json!({"labels": labels, "all": all}))?;
         let terminals = got["terminals"].as_array().cloned().unwrap_or_default();
         Ok(terminals.into_iter().filter(|t| !t["address"].as_str().unwrap_or_default().contains('/')).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limit_follows_the_methods_timeout() {
+        assert_eq!(limit("terminal.wait", &json!({"timeout": 120})), Duration::from_secs(150));
+        assert_eq!(limit("machine.exec", &json!({})), Duration::from_secs(300));
+        assert_eq!(limit("machine.exec", &json!({"timeout": 60})), Duration::from_secs(360));
+        assert_eq!(limit("terminal.run", &json!({"on": "box"})), Duration::from_secs(300));
+        assert_eq!(limit("terminal.send", &json!({"terminal": "box/1", "timeout": 10})), Duration::from_secs(310));
+        let text = json!({"terminal": "t1", "text": "see src/a.rs", "timeout": 10});
+        assert_eq!(limit("terminal.send", &text), Duration::from_secs(40));
+        assert_eq!(limit("terminal.wait", &json!({"timeout": -5})), Duration::from_secs(30));
+        assert_eq!(limit("terminal.wait", &json!({"timeout": 1e30})), Duration::from_secs(86_430));
+        assert_eq!(limit("terminal.list", &json!({})), Duration::from_secs(30));
     }
 }

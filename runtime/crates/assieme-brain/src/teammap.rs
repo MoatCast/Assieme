@@ -1239,6 +1239,9 @@ impl Brain {
         let Ok(dirs) = std::fs::read_dir(newteam::teams_dir()) else { return json!({"teams": []}) };
         for dir in dirs.flatten() {
             let name = dir.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue; // a team folder being swapped in
+            }
             let Ok(tm) = crate::preset::load(&dir.path(), false) else { continue };
             let rows = self.assieme_rows(Some(&name));
             if rows.iter().any(|r| r["state"] == "live") {

@@ -115,3 +115,20 @@ fn a_core_that_answers_is_not_started_again() {
     assert_eq!(Runtime::new("test", Some(sock)).ensure_core(), Ok(()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn call_times_out_when_the_core_never_answers() {
+    let dir = scratch("silent");
+    let sock = dir.join("core.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        let (conn, _) = listener.accept().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        drop(conn);
+    });
+    let rt = Runtime::new("t", Some(sock)).with_limit(std::time::Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    let err = rt.list(&BTreeMap::new(), false).unwrap_err();
+    assert_eq!(err.kind, "timeout");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}

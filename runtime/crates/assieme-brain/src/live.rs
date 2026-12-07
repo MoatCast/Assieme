@@ -57,8 +57,11 @@ pub fn announce(
         let mut roots: Vec<&str> =
             st["roots"].as_array().map(|r| r.iter().filter_map(|r| r["agent"].as_str()).collect()).unwrap_or_default();
         roots.sort();
-        let key = format!("stall|{}", roots.join("|"));
-        if !seen.contains_key(&key) && st["quiet_seconds"].as_f64().unwrap_or(0.0) <= NOTIFY_MAX_AGE as f64 {
+        let quiet = st["quiet_seconds"].as_f64().unwrap_or(0.0);
+        // The quiet start, cut to the minute, tells one stall from the next one of the same agents.
+        let start = isoformat(now - jiff::SignedDuration::from_secs_f64(quiet));
+        let key = format!("stall|{}|{}", roots.join("|"), &start[..16]);
+        if !seen.contains_key(&key) && quiet <= NOTIFY_MAX_AGE as f64 {
             let text: String = st["text"].as_str().unwrap_or("").chars().take(220).collect();
             sent.push((key, "Team stalled".into(), text));
         }
@@ -452,4 +455,29 @@ pub fn record_given_up(notes: &[Value], now: Option<Timestamp>) -> Option<Value>
         now,
         ..Record::default()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::testkit::{ENV, Temp};
+
+    #[test]
+    fn a_new_stall_of_the_same_agents_is_announced() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let stall = |quiet: i64| {
+            json!({"quiet_seconds": quiet, "text": "Team stalled",
+            "roots": [{"agent": "b"}, {"agent": "a"}]})
+        };
+        let silent: &Notify = &|_: &str, _: &str| {};
+        let now: Timestamp = "2027-01-15T08:00:30Z".parse().unwrap();
+        let sent = |stall: Value, at: Timestamp| announce(&[], &[stall], at, Some(silent), None).len();
+        assert_eq!(sent(stall(600), now), 1);
+        let later = now + jiff::SignedDuration::from_hours(3);
+        assert_eq!(sent(stall(600), later), 1);
+        assert_eq!(sent(stall(660), later + jiff::SignedDuration::from_secs(60)), 0);
+    }
 }

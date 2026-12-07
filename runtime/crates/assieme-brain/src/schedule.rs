@@ -303,10 +303,13 @@ impl Scheduler {
         Scheduler { rt, teams: crate::newteam::teams_dir(), start, starting, announce }
     }
 
-    fn going(&self, name: &str) -> bool {
-        // The core isn't running: nothing of this team is.
-        crate::team::status(&self.rt, Some(name)).is_ok_and(|rows| rows.iter().any(|r| r["state"] == "live"))
-            || (self.starting)().iter().any(|r| r["team"] == name && !flag(r, "done"))
+    /// Whether a run of this team is going; None when the core didn't answer and no start is in progress.
+    fn going(&self, name: &str) -> Option<bool> {
+        if (self.starting)().iter().any(|r| r["team"] == name && !flag(r, "done")) {
+            return Some(true);
+        }
+        let rows = crate::team::status(&self.rt, Some(name)).ok()?;
+        Some(rows.iter().any(|r| r["state"] == "live"))
     }
 
     /// One Activity row.
@@ -370,10 +373,12 @@ impl Scheduler {
         let open = seen.and_then(|t| t.elapsed().ok()).is_some_and(|d| d < APP_OPEN);
         for s in load() {
             let (id, team) = (text(&s, "id"), text(&s, "team"));
-            let mut going = self.going(team);
+            // A core that doesn't answer: no run is ended or removed this tick, tried again next tick.
+            let known = self.going(team);
+            let mut going = known.unwrap_or_else(|| flag(&s, "running"));
             if flag(&s, "running") && flag(&s, "done") {
                 going = !self.finish(&s, "finished"); // a core that doesn't answer leaves the run going: tried again next tick
-            } else if flag(&s, "running") && !going {
+            } else if flag(&s, "running") && known == Some(false) {
                 match self.start_failure(team) {
                     Some(why) => self.failed(&s, s["last"]["at"].as_str().map(String::from), &why),
                     None => {
@@ -395,7 +400,7 @@ impl Scheduler {
                 }
             }
             if flag(&s, "removed") {
-                if !going {
+                if known.is_some() && !going {
                     let _lock = lock();
                     save_all(&load().into_iter().filter(|x| x["id"] != s["id"]).collect::<Vec<_>>());
                 }
@@ -649,7 +654,13 @@ impl Scheduler {
     pub fn run_now(&self, id: &str) -> Result<Value, ScheduleError> {
         let s = load().into_iter().find(|x| x["id"] == id && !flag(x, "removed"));
         let s = s.ok_or_else(|| ScheduleError::new("run", "This schedule was removed."))?;
-        if self.going(text(&s, "team")) {
+        let Some(going) = self.going(text(&s, "team")) else {
+            return Err(ScheduleError::new(
+                "run",
+                "Assieme's runtime didn't answer, so it can't tell whether this schedule is running. Try again in a moment.",
+            ));
+        };
+        if going {
             return Err(ScheduleError::new("run", "It is running now."));
         }
         self.run(&s, Timestamp::now());

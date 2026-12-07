@@ -139,7 +139,7 @@ const FORGET_AFTER: i64 = 12 * 3600; // an agent not seen for this long is dropp
 
 /// The agents the brain watches, as (transcript, source). Only Claude Code and Codex have one.
 pub fn agents_now(claude: &Path, codex: &Path, now: Timestamp) -> Vec<(PathBuf, String)> {
-    status::collect(claude, codex, now, 12.0, false, status::running_cwds().as_ref(), None)
+    super::not_staged(status::collect(claude, codex, now, 12.0, false, status::running_cwds().as_ref(), None))
         .into_iter()
         .filter(|a| !teammap::is_own_session(a))
         .map(|a| (a.path, a.source))

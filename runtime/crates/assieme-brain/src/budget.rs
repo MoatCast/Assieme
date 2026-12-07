@@ -204,11 +204,14 @@ pub fn check(
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut b = get(team);
     let before = b.clone();
-    b.paused.retain(|_, e| {
-        // an agent that has gone is no longer paused
-        e.roles.retain(|r, _| here.contains_key(r.as_str()));
-        !e.roles.is_empty()
-    });
+    // A live team always has panes, so none means the view could not be built: keep the pauses.
+    if !here.is_empty() {
+        b.paused.retain(|_, e| {
+            // an agent that has gone is no longer paused
+            e.roles.retain(|r, _| here.contains_key(r.as_str()));
+            !e.roles.is_empty()
+        });
+    }
     for (scope, _) in b.limits.clone() {
         let (u, who) = (used_by(&scope, &used, total), who(team, &scope).to_string());
         let allowed = b.allowed(&scope, &today).unwrap_or(i64::MAX);
@@ -265,6 +268,11 @@ pub fn check(
     for entry in b.paused.values_mut() {
         for (role, x) in entry.roles.iter_mut() {
             let Some(p) = here.get(role.as_str()) else { continue };
+            match p["address"].as_str() {
+                // restarted while paused: carry on must reach the new terminal, which is not stopped yet
+                Some(a) if !a.is_empty() && a != x.address => (x.address, x.stopped) = (a.into(), false),
+                _ => {}
+            }
             if x.stopped || p["state"] == "asking" {
                 continue; // a real question from its CLI is the person's to answer first
             }
@@ -313,6 +321,7 @@ fn carry_on(
         *b.extra.by.entry(scope.into()).or_default() += add;
     }
     let mut failed = vec![];
+    let mut kept = BTreeMap::new();
     for (role, x) in entry.roles {
         if let Some(other) = b.paused.values_mut().find_map(|e| e.roles.get_mut(&role)) {
             other.notes.extend(x.notes); // its own limit, or the team's, still holds it: its messages wait there
@@ -324,8 +333,16 @@ fn carry_on(
             text += &x.notes.iter().map(|n| format!("- from {}: {}", n.from, n.text)).collect::<Vec<_>>().join("\n");
         }
         if let Err(e) = rt.send(&x.address, &text, 30.0) {
-            failed.push(format!("{role}: {}", e.to_string().chars().take(80).collect::<String>()));
+            // the message did not arrive: it stays paused, with its notes, under the same scope
+            failed.push(format!(
+                "{role} didn't get the message, so it stays paused: {}",
+                e.to_string().chars().take(80).collect::<String>()
+            ));
+            kept.insert(role, x);
         }
+    }
+    if !kept.is_empty() {
+        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept });
     }
     save(team, b);
     let who = who(team, scope);

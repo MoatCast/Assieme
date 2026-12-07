@@ -361,6 +361,9 @@ impl Previews {
         if !Path::new(&path).is_dir() {
             return Err(PreviewError(format!("{role}'s copy isn't there any more, so it can't be previewed.")));
         }
+        if crate::worktree::is_clone(&path) {
+            return Err(PreviewError(format!("{role} works in a container, so its preview can't run on this Mac.")));
+        }
         let typed = command.unwrap_or_default().trim();
         let key = (team.to_string(), role.to_string());
         let name = Path::new(&project).file_name().map(|n| n.to_string_lossy().into_owned());

@@ -30,3 +30,62 @@ fn matches_the_recorded_answers() {
         }
     }
 }
+
+use crate::review::testkit;
+
+/// A scheduler on a core that answers nothing but "no method", with one saved schedule that is running.
+fn scheduler_on_a_silent_core(tag: &str, starting: Vec<Value>) -> (testkit::Temp, testkit::FakeCore, Scheduler) {
+    let tmp = testkit::Temp::new();
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+    std::fs::create_dir_all(tmp.state().join("assieme")).unwrap();
+    let created = (Timestamp::now() - jiff::SignedDuration::from_hours(3)).to_string();
+    let s = json!([{"id": "s1", "name": "Nightly", "team": tag, "project": "/nowhere", "preset": "p", "task": "t",
+                    "every": {"kind": "hours", "n": 1}, "created": created, "running": true,
+                    "last": {"at": "2026-01-01T00:00:00Z", "result": "started"}}]);
+    std::fs::write(file(), s.to_string()).unwrap();
+    let sock = tmp.0.join("core.sock");
+    let core = testkit::FakeCore::start(&sock, Default::default());
+    let rt = Runtime::new("t", Some(sock));
+    let sched = Scheduler::new(rt, Box::new(|_, _, _, _, _| Ok(json!({}))), Box::new(move || starting.clone()), None);
+    (tmp, core, sched)
+}
+
+#[test]
+fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-tick", vec![]);
+    sched.app_tick();
+    let s = &load()[0];
+    assert_eq!(s["running"], true);
+    assert_eq!(s["last"]["result"], "started");
+    let logged = std::fs::read_to_string(crate::live::log_path()).unwrap_or_default();
+    assert!(!logged.contains("schedule_ended"), "{logged}");
+}
+
+#[test]
+fn run_now_refuses_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-run", vec![]);
+    let err = sched.run_now("s1").unwrap_err();
+    let said =
+        "Assieme's runtime didn't answer, so it can't tell whether this schedule is running. Try again in a moment.";
+    assert!(err.0.ends_with(said), "{}", err.0);
+}
+
+#[test]
+fn a_start_in_progress_is_going_even_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-start", vec![json!({"team": "silent-start"})]);
+    assert_eq!(sched.going("silent-start"), Some(true));
+    assert_eq!(sched.going("other"), None);
+}
+
+#[test]
+fn a_removed_schedule_is_kept_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-removed", vec![]);
+    update("s1", json!({"removed": true, "done": true}));
+    sched.app_tick();
+    assert_eq!(load().len(), 1, "its finish couldn't reach the core, so it is not deleted");
+}
