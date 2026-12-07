@@ -271,7 +271,7 @@ impl Review {
 
     fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
         let labels = name.map(|n| BTreeMap::from([(TEAM.to_string(), n.to_string())])).unwrap_or_default();
-        let rows = self.rt.list(&labels, true).map_err(|_| err(UNKNOWN.replace("{role}", "its agent")))?;
+        let rows = self.rt.list(&labels, true).map_err(|_| err("The runtime did not answer."))?; // `agent` re-maps this to the UNKNOWN text
         let of = |r: &Value| r["labels"][TEAM].as_str().map(String::from);
         Ok(rows.into_iter().filter(|r| of(r).is_some_and(|t| name.is_none_or(|n| n == t))).collect())
     }
@@ -558,7 +558,7 @@ impl Review {
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
                   "note": crate::reviewer::shadow::note(self.shadow_log.as_deref(), self.log.as_deref(), team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
-                  "agent": self.agent(team, role).unwrap_or_default()}),
+                  "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
     }
 
@@ -1693,5 +1693,14 @@ mod tests {
         let tip = w.tip();
         assert_eq!(w.review.discarded(&w.team, "dev", &tip).unwrap_err().message, unknown);
         assert!(w.dev.exists() && w.branch_exists());
+    }
+
+    /// The detail view still carries a readable agent (not running) when the core does not answer.
+    #[test]
+    fn detail_shows_agent_not_running_when_core_does_not_answer() {
+        let w = world_core_down("down-get");
+        commit(&w.dev, "a.txt", "a\n");
+        let got = w.review.get(&w.team, "dev", false).unwrap();
+        assert_eq!(got["agent"], json!({"live": false, "working": false, "address": null}));
     }
 }
