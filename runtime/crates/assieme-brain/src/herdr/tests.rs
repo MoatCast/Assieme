@@ -77,3 +77,16 @@ fn matches_the_recorded_answers() {
         assert_eq!(from_workspace(&env, &c["workspace"]), c["draft"], "{c}");
     }
 }
+
+#[test]
+fn a_container_agents_copy_belongs_to_its_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = crate::quiet::real(&dir.path().to_string_lossy());
+    let git = |args: &[&str]| assert!(crate::worktree::run(&p, args).ok, "{args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"]);
+    let tm = Team { name: "t".into(), project: p.clone(), ..Team::default() };
+    let r = Role { name: "builder".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = crate::worktree::ensure(&tm, &r).unwrap();
+    assert_eq!(checkout(&clone), (p, Some("assieme/t/builder".to_string())));
+}

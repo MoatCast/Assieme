@@ -6,9 +6,6 @@ use crate::prelude::*;
 use std::ffi::OsStr;
 use std::process::Output;
 
-/// Git options that run no hook or watcher a container agent could have planted.
-pub const SAFE: &[&str] = &["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorktreeError {
     pub message: String,
@@ -37,28 +34,189 @@ fn real(path: &str) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
-/// A container agent's copy: a repository of its own at <project>/.assieme/worktrees/<role>.
-pub fn is_clone(path: &str) -> bool {
-    let real = real(path);
-    let Some(parent) = real.parent() else { return false };
-    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_os_string());
-    name(Some(parent)).is_some_and(|n| n == "worktrees")
-        && name(parent.parent()).is_some_and(|n| n == ".assieme")
-        && Path::new(path).join(".git").is_dir()
+const CLONES: &str = "/.assieme/worktrees/";
+
+/// The container agent's copy `path` is in: <project>/.assieme/worktrees/<name>, unless the project's own git lists that
+/// folder as a worktree. The folder's own contents never decide it: the container can rewrite all of them.
+pub fn clone_root(path: &str) -> Option<PathBuf> {
+    let found = |p: &str| {
+        let i = p.find(CLONES)?;
+        let name = p[i + CLONES.len()..].split('/').next().filter(|n| !["", ".", ".."].contains(n))?;
+        Some((p[..i].to_string(), PathBuf::from(format!("{}{CLONES}{name}", &p[..i]))))
+    };
+    let (project, root) = found(path).or_else(|| found(&real(path).to_string_lossy()))?;
+    if !root.is_dir() {
+        return None;
+    }
+    // plain git in the project, which the container cannot write; a failed list counts the folder as a copy
+    let list = std::process::Command::new("git")
+        .args(["-C", &project, "worktree", "list", "--porcelain"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let me = real(&root.to_string_lossy());
+    let listed = list.lines().filter_map(|l| l.strip_prefix("worktree ")).any(|w| real(w) == me);
+    (!listed).then_some(root)
 }
 
-/// `git -C cwd args`, with SAFE in a container agent's clone.
+/// A container agent's copy: a repository of its own at <project>/.assieme/worktrees/<role>.
+pub fn is_clone(path: &str) -> bool {
+    clone_root(path).is_some()
+}
+
+/// `git -C cwd args`; in a container agent's copy, only with the brain's own settings (see `clone_git`).
 pub fn git(cwd: &str, args: &[&str]) -> std::io::Result<Output> {
     git_env(cwd, args, &[])
 }
 
 /// [`git`] with these variables set.
 pub fn git_env(cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
-    let mut cmd = std::process::Command::new("git");
-    if is_clone(cwd) {
-        cmd.args(SAFE);
+    if let Some(root) = clone_root(cwd) {
+        return clone_git(&root, cwd, args, env);
     }
-    cmd.arg("-C").arg(cwd).args(args).envs(env.iter().copied()).stdin(std::process::Stdio::null()).output()
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::null())
+        .output()
+}
+
+/// What review, launch and herdr run in an agent's folder; `checkout` only with `--`.
+const IN_CLONE: &[&str] = &[
+    "rev-parse",
+    "branch",
+    "status",
+    "diff",
+    "log",
+    "show",
+    "ls-files",
+    "update-index",
+    "checkout",
+    "for-each-ref",
+    "cat-file",
+    "write-tree",
+    "count-objects",
+];
+
+const NOT_OURS: &str = "This agent's copy isn't one Assieme made, so Assieme won't run git in it.";
+
+/// Git in a container agent's copy, reading none of its settings: a throwaway git folder (`shadow`) holds the brain's
+/// own config and points at the copy's objects, index and work tree.
+fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
+    let command = args.first().copied().unwrap_or("");
+    if !IN_CLONE.contains(&command) || (command == "checkout" && !args.contains(&"--")) {
+        return Err(std::io::Error::other(format!("Assieme doesn't run git {command} in a container agent's copy.")));
+    }
+    let project = root.ancestors().nth(3).unwrap_or(root).to_string_lossy().into_owned();
+    let tmp = shadow(root, &project)?;
+    let mut all = vec![command];
+    if ["status", "diff"].contains(&command) {
+        // a submodule the container planted has its own config; only this flag keeps git out of it
+        all.push("--ignore-submodules=all");
+    }
+    all.extend(&args[1..]);
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .arg(format!("--git-dir={}", tmp.path().display()))
+        .arg(format!("--work-tree={}", root.display()))
+        .args(all)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_INDEX_FILE", root.join(".git").join("index"))
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::null())
+        .output()
+}
+
+fn real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+}
+
+/// A regular file the container may have written, never through a link, at most 1 MiB.
+fn read_small(p: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    // O_NONBLOCK: a planted FIFO must not hang the brain
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut out = vec![];
+    f.take(1 << 20).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+fn is_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The object id ref `name` holds in `git_dir`: its loose file, else its line in packed-refs.
+fn read_ref(git_dir: &Path, name: &str) -> Option<String> {
+    let loose = read_small(&git_dir.join(name)).map(|b| String::from_utf8_lossy(&b).trim().to_string());
+    if let Some(id) = loose.filter(|id| is_id(id)) {
+        return Some(id);
+    }
+    let packed = read_small(&git_dir.join("packed-refs"))?;
+    String::from_utf8_lossy(&packed)
+        .lines()
+        .find_map(|l| l.split_once(' ').filter(|(id, n)| *n == name && is_id(id)).map(|(id, _)| id.to_string()))
+}
+
+/// A throwaway git folder for the copy at `root`: the brain's own config, the copy's HEAD, the ref it names, the
+/// copy's objects as an alternate and its info/exclude. Nothing else of the copy's is read.
+fn shadow(root: &Path, project: &str) -> std::io::Result<tempfile::TempDir> {
+    let not_ours = || std::io::Error::other(NOT_OURS);
+    let git = root.join(".git");
+    if !real_dir(&git) || !real_dir(&git.join("objects")) {
+        return Err(not_ours());
+    }
+    let head = read_small(&git.join("HEAD")).ok_or_else(not_ours)?;
+    let head = String::from_utf8_lossy(&head).trim().to_string();
+    let named = match head.strip_prefix("ref: ") {
+        Some(name) => {
+            let branch = name.strip_prefix("refs/heads/").unwrap_or("");
+            let fine = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
+            if branch.is_empty() || branch.contains("..") || !branch.chars().all(fine) {
+                return Err(not_ours());
+            }
+            Some(name)
+        }
+        None if is_id(&head) => None,
+        None => return Err(not_ours()),
+    };
+    let tmp = tempfile::tempdir()?;
+    let sha256 = run(project, &["config", "--get", "extensions.objectformat"]).out == "sha256";
+    let (version, extensions) = if sha256 { (1, "[extensions]\n\tobjectformat = sha256\n") } else { (0, "") };
+    let config = format!(
+        "[core]\n\trepositoryformatversion = {version}\n\tbare = false\n\tfsmonitor = false\n\thooksPath = /dev/null\n\
+         \tuntrackedCache = false\n[diff]\n\tignoreSubmodules = all\n{extensions}"
+    );
+    let dir = tmp.path();
+    std::fs::write(dir.join("config"), config)?;
+    std::fs::write(dir.join("HEAD"), format!("{head}\n"))?;
+    if let Some(name) = named {
+        // a branch with no commits yet has no ref file
+        if let Some(id) = read_ref(&git, name) {
+            let file = dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap_or(dir))?;
+            std::fs::write(file, format!("{id}\n"))?;
+        }
+    }
+    std::fs::create_dir_all(dir.join("refs"))?;
+    std::fs::create_dir_all(dir.join("objects").join("info"))?;
+    let objects = std::path::absolute(git.join("objects"))?;
+    std::fs::write(dir.join("objects/info/alternates"), format!("{}\n", objects.display()))?;
+    std::fs::create_dir_all(dir.join("info"))?;
+    if let Some(text) = read_small(&git.join("info").join("exclude")) {
+        std::fs::write(dir.join("info").join("exclude"), text)?;
+    }
+    Ok(tmp)
 }
 
 /// A git call's outcome: did it succeed, what it printed (trimmed) and what it said on stderr (trimmed).
@@ -102,22 +260,46 @@ pub fn check_repo(project: &str) -> Result<(), WorktreeError> {
 
 /// Keep a file Assieme writes out of every commit: one line in the repository's own info/exclude.
 pub fn exclude(project: &str, line: &str) {
-    let rel = run(project, &["rev-parse", "--git-path", "info/exclude"]).out;
-    if rel.is_empty() {
-        return;
-    }
-    let path = Path::new(project).join(&rel); // an absolute path stays as it is
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let (path, flags) = match clone_root(project) {
+        Some(root) => {
+            // a container agent's copy: written directly, never through a link it planted
+            let info = root.join(".git").join("info");
+            if !real_dir(&root.join(".git")) {
+                return;
+            }
+            let _ = std::fs::create_dir(&info);
+            if !real_dir(&info) {
+                return;
+            }
+            (info.join("exclude"), libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        }
+        None => {
+            let rel = run(project, &["rev-parse", "--git-path", "info/exclude"]).out;
+            if rel.is_empty() {
+                return;
+            }
+            let path = Path::new(project).join(&rel); // an absolute path stays as it is
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            (path, 0)
+        }
+    };
+    let text = if flags == 0 {
+        std::fs::read_to_string(&path).unwrap_or_default()
+    } else {
+        read_small(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    };
     let lines: Vec<&str> = text.lines().collect();
     if lines.contains(&line) {
         return;
     }
     let lead = if lines.last().is_some_and(|l| !l.is_empty()) { "\n" } else { "" };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).custom_flags(flags).open(&path)
+        && f.metadata().is_ok_and(|m| m.is_file())
+    {
         let _ = writeln!(f, "{lead}{line}");
     }
 }
@@ -264,6 +446,16 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
     }
     // No hard links: the container must not be able to change the project's own object files.
     let mut args = vec!["clone", "--quiet", "--no-hardlinks"];
+    // who the agent's commits are by, as in a worktree
+    let who: Vec<String> = ["user.name", "user.email"]
+        .iter()
+        .map(|key| (key, run(project, &["config", key]).out))
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(key, v)| format!("{key}={v}"))
+        .collect();
+    for c in &who {
+        args.extend(["--config", c]);
+    }
     if !read_only {
         args.extend(["--branch", branch]);
     }
@@ -273,14 +465,11 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
         return Err(failed(name, &args, &r));
     }
     if read_only {
-        run(path, &["checkout", "--quiet", "--detach"]);
-    }
-    for key in ["user.name", "user.email"] {
-        // who the agent's commits are by, as in a worktree
-        let value = run(project, &["config", key]).out;
-        if !value.is_empty() {
-            run(path, &["config", key, &value]);
-        }
+        // the brain made this folder a moment ago; no agent has run in it
+        let _ = std::process::Command::new("git")
+            .args(["-C", path, "checkout", "--quiet", "--detach"])
+            .stdin(std::process::Stdio::null())
+            .output();
     }
     Ok(path.to_string())
 }
@@ -475,11 +664,11 @@ mod tests {
         let path = ensure(&tm, &r).unwrap();
         assert!(is_clone(&path));
         assert!(Path::new(&path).join(".git").is_dir(), "its own repository, not a pointer into the project's");
-        assert_eq!(run(&path, &["config", "user.name"]).out, "T");
+        assert_eq!(inside(&path, &["config", "user.name"]), "T");
         assert_eq!(run(&path, &["branch", "--show-current"]).out, "assieme/t/builder");
         std::fs::write(format!("{path}/b.txt"), "from the container").unwrap();
-        assert!(run(&path, &["add", "."]).ok);
-        assert!(run(&path, &["commit", "-q", "-m", "work"]).ok);
+        inside(&path, &["add", "."]);
+        inside(&path, &["commit", "-q", "-m", "work"]);
         let before = run(&p, &["rev-parse", "assieme/t/builder"]).out;
         sync(&p);
         let after = run(&p, &["rev-parse", "assieme/t/builder"]).out;
@@ -487,18 +676,151 @@ mod tests {
         assert_eq!(after, run(&path, &["rev-parse", "HEAD"]).out);
     }
 
+    /// git as the container runs it in its own copy: its own settings, nothing from the person's.
+    fn inside(path: &str, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@t", "-C", path])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    /// A project with one commit, a container agent's copy of it, and where a planted command would leave a file.
+    fn container() -> (tempfile::TempDir, String, String, PathBuf) {
+        let (d, p) = repo();
+        let clone = ensure(&team(&p), &Role { container: true, ..role("builder") }).unwrap();
+        let marker = d.path().join("PLANTED");
+        (d, p, clone, marker)
+    }
+
     #[test]
     fn git_in_a_clone_runs_no_hook_the_container_planted() {
-        let (_d, p) = repo();
-        let r = Role { container: true, ..role("builder") };
-        let path = ensure(&team(&p), &r).unwrap();
-        let hook = format!("{path}/.git/hooks/pre-commit");
-        std::fs::write(&hook, format!("#!/bin/sh\ntouch {p}/PWNED\n")).unwrap();
-        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        std::fs::write(format!("{path}/c.txt"), "x").unwrap();
-        run(&path, &["add", "."]);
-        assert!(run(&path, &["commit", "-q", "-m", "x"]).ok);
-        assert!(!Path::new(&format!("{p}/PWNED")).exists());
+        let (_d, _p, path, marker) = container();
+        for hook in ["pre-commit", "post-checkout", "post-index-change"] {
+            let hook = format!("{path}/.git/hooks/{hook}");
+            std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+            std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(format!("{path}/a.txt"), "changed\n").unwrap();
+        assert!(run(&path, &["update-index", "--skip-worktree", "a.txt"]).ok);
+        assert!(run(&path, &["update-index", "--no-skip-worktree", "a.txt"]).ok);
+        let r = run(&path, &["checkout", "--", "a.txt"]);
+        assert!(r.ok, "{}", r.err);
+        assert_eq!(std::fs::read_to_string(format!("{path}/a.txt")).unwrap(), "one\n");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn gitfile_in_clone_is_refused() {
+        let (_d, _p, clone, marker) = container();
+        std::fs::remove_dir_all(format!("{clone}/.git")).unwrap();
+        std::fs::write(format!("{clone}/.git"), "gitdir: ./x\n").unwrap();
+        inside(&clone, &["init", "-q", "--bare", "x"]);
+        let x = format!("{clone}/x");
+        inside(&x, &["config", "core.bare", "false"]);
+        inside(&x, &["config", "core.fsmonitor", &format!("touch {}", marker.display())]);
+        assert!(is_clone(&clone));
+        let r = run(&clone, &["status", "--porcelain"]);
+        assert!(!r.ok);
+        assert_eq!(r.err, "This agent's copy isn't one Assieme made, so Assieme won't run git in it.");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn clone_config_filters_and_textconv_do_not_run() {
+        let (_d, _p, clone, marker) = container();
+        let cmd = format!("touch {}; cat", marker.display());
+        for key in ["filter.x.clean", "filter.x.smudge", "diff.x.textconv"] {
+            inside(&clone, &["config", key, &cmd]);
+        }
+        std::fs::write(format!("{clone}/.gitattributes"), "* filter=x diff=x\n").unwrap();
+        std::fs::write(format!("{clone}/a.txt"), "two\n").unwrap();
+        let st = run(&clone, &["status", "--porcelain"]);
+        assert!(st.ok && st.out.contains("M a.txt"), "{}", st.err);
+        assert!(run(&clone, &["diff", "HEAD"]).ok);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn planted_submodule_is_not_entered() {
+        let (_d, _p, clone, marker) = container();
+        let sub = format!("{clone}/sub");
+        std::fs::create_dir(&sub).unwrap();
+        inside(&sub, &["init", "-q"]);
+        std::fs::write(format!("{sub}/f"), "one\n").unwrap();
+        inside(&sub, &["add", "f"]);
+        inside(&sub, &["commit", "-q", "-m", "f"]);
+        inside(&sub, &["config", "filter.x.clean", &format!("touch {}; cat", marker.display())]);
+        std::fs::write(format!("{sub}/.git/info/attributes"), "f filter=x\n").unwrap();
+        std::fs::write(format!("{sub}/f"), "two\n").unwrap();
+        let id = inside(&sub, &["rev-parse", "HEAD"]);
+        inside(&clone, &["update-index", "--add", "--cacheinfo", &format!("160000,{id},sub")]);
+        std::fs::write(
+            format!("{clone}/.gitmodules"),
+            "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n",
+        )
+        .unwrap();
+        inside(&clone, &["add", ".gitmodules"]);
+        inside(&clone, &["commit", "-q", "-m", "sub"]);
+        assert!(run(&clone, &["status", "--porcelain"]).ok);
+        assert!(run(&clone, &["diff", "HEAD"]).ok);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn unlisted_git_command_is_refused_in_clone() {
+        let (_d, _p, clone, _) = container();
+        let r = run(&clone, &["stash"]);
+        assert!(!r.ok);
+        assert_eq!(r.err, "Assieme doesn't run git stash in a container agent's copy.");
+        assert!(!run(&clone, &["checkout", "main"]).ok);
+    }
+
+    #[test]
+    fn status_in_clone_honours_its_own_exclude() {
+        let (_d, _p, clone, _) = container();
+        exclude(&clone, "/s.json");
+        exclude(&clone, "/s.json");
+        std::fs::write(format!("{clone}/s.json"), "{}").unwrap();
+        assert_eq!(run(&clone, &["status", "--porcelain"]).out, "");
+        let text = std::fs::read_to_string(format!("{clone}/.git/info/exclude")).unwrap();
+        assert_eq!(text.lines().filter(|l| *l == "/s.json").count(), 1);
+    }
+
+    #[test]
+    fn exclude_in_clone_does_not_follow_a_link() {
+        let (_d, _p, clone, _) = container();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::remove_dir_all(format!("{clone}/.git/info")).unwrap();
+        std::os::unix::fs::symlink(other.path(), format!("{clone}/.git/info")).unwrap();
+        exclude(&clone, "/x");
+        assert!(std::fs::read_dir(other.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_clone_reads_packed_refs_and_refuses_an_odd_head_or_linked_objects() {
+        let (_d, _p, clone, _) = container();
+        std::fs::write(format!("{clone}/b.txt"), "b").unwrap();
+        inside(&clone, &["add", "."]);
+        inside(&clone, &["commit", "-q", "-m", "b"]);
+        inside(&clone, &["pack-refs", "--all"]);
+        assert!(!Path::new(&format!("{clone}/.git/refs/heads/assieme/t/builder")).exists());
+        assert_eq!(run(&clone, &["rev-parse", "HEAD"]).out, inside(&clone, &["rev-parse", "HEAD"]));
+        assert_eq!(run(&clone, &["status", "--porcelain"]).out, "");
+        let head = format!("{clone}/.git/HEAD");
+        std::fs::write(&head, "ref: refs/heads/../../x\n").unwrap();
+        assert!(!run(&clone, &["status"]).ok);
+        std::fs::remove_file(&head).unwrap();
+        assert!(!run(&clone, &["status"]).ok);
+        std::fs::write(&head, "ref: refs/heads/new\n").unwrap();
+        assert!(run(&clone, &["status"]).ok, "a branch with no commits yet");
+        let objects = format!("{clone}/.git/objects");
+        std::fs::rename(&objects, format!("{clone}/o")).unwrap();
+        std::os::unix::fs::symlink(format!("{clone}/o"), &objects).unwrap();
+        assert!(!run(&clone, &["status"]).ok);
     }
 
     #[test]

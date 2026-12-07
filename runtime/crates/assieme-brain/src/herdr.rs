@@ -136,11 +136,16 @@ fn checkout(cwd: &str) -> (String, Option<String>) {
         return (cwd.to_string(), None);
     }
     let git = |args: &[&str]| crate::worktree::git(cwd, args).ok().filter(|o| o.status.success());
-    let Some(common) = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
-        return (cwd.to_string(), None);
+    let main = if let Some(root) = crate::worktree::clone_root(cwd) {
+        // a container agent's copy: its project, as for a worktree
+        root.ancestors().nth(3).unwrap_or(&root).to_string_lossy().into_owned()
+    } else {
+        let Some(common) = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
+            return (cwd.to_string(), None);
+        };
+        let path = String::from_utf8_lossy(&common.stdout).trim().to_string();
+        if base_name(&path) == ".git" { dir_name(&path) } else { path }
     };
-    let path = String::from_utf8_lossy(&common.stdout).trim().to_string();
-    let main = if base_name(&path) == ".git" { dir_name(&path) } else { path };
     let branch = git(&["branch", "--show-current"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|b| !b.is_empty());

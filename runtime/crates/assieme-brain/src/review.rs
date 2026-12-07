@@ -588,9 +588,8 @@ impl Review {
         if !Path::new(&path).is_dir() {
             return Err(err(format!("{role}'s copy is gone.")));
         }
-        let status =
-            git(&path, &["-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"]).out;
-        // -z: "XY path", and after a rename or copy (R, C) one more entry with its old path, skipped
+        // -z: "XY path", unquoted, and after a rename or copy (R, C) one more entry with its old path, skipped
+        let status = git(&path, &["status", "--porcelain", "-z", "--untracked-files=all"]).out;
         let (mut files, mut entries) = (vec![], status.split('\0'));
         while let Some(e) = entries.next() {
             if let Some(path) = e.get(3..).filter(|p| !p.is_empty()) {
