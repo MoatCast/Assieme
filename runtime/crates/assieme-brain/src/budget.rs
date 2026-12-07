@@ -204,11 +204,14 @@ pub fn check(
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut b = get(team);
     let before = b.clone();
-    b.paused.retain(|_, e| {
-        // an agent that has gone is no longer paused
-        e.roles.retain(|r, _| here.contains_key(r.as_str()));
-        !e.roles.is_empty()
-    });
+    // A live team always has panes, so none means the view could not be built: keep the pauses.
+    if !here.is_empty() {
+        b.paused.retain(|_, e| {
+            // an agent that has gone is no longer paused
+            e.roles.retain(|r, _| here.contains_key(r.as_str()));
+            !e.roles.is_empty()
+        });
+    }
     for (scope, _) in b.limits.clone() {
         let (u, who) = (used_by(&scope, &used, total), who(team, &scope).to_string());
         let allowed = b.allowed(&scope, &today).unwrap_or(i64::MAX);

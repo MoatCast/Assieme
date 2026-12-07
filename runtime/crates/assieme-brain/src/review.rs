@@ -1273,7 +1273,7 @@ fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[
 
 #[cfg(test)]
 #[path = "../tests/testkit/mod.rs"]
-mod testkit;
+pub(crate) mod testkit;
 
 /// Merge safety, against real temporary repositories: what a merge, an undo and an archive do to git, and what
 /// they refuse to touch. `merged`, `undone` and `discarded` are the public methods without the board's update.

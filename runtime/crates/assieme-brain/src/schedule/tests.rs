@@ -30,3 +30,47 @@ fn matches_the_recorded_answers() {
         }
     }
 }
+
+use crate::review::testkit;
+
+/// A scheduler on a core that answers nothing but "no method", with one saved schedule that is running.
+fn scheduler_on_a_silent_core(tag: &str) -> (testkit::Temp, testkit::FakeCore, Scheduler) {
+    let tmp = testkit::Temp::new();
+    // SAFETY: the folder is private to the test that holds ENV; other tests only read the variable to place their logs
+    unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+    std::fs::create_dir_all(tmp.state().join("assieme")).unwrap();
+    let created = (Timestamp::now() - jiff::SignedDuration::from_hours(3)).to_string();
+    let s = json!([{"id": "s1", "name": "Nightly", "team": tag, "project": "/nowhere", "preset": "p", "task": "t",
+                    "every": {"kind": "hours", "n": 1}, "created": created, "running": true,
+                    "last": {"at": "2026-01-01T00:00:00Z", "result": "started"}}]);
+    std::fs::write(file(), s.to_string()).unwrap();
+    let sock = tmp.0.join("core.sock");
+    let core = testkit::FakeCore::start(&sock, Default::default());
+    let rt = Runtime::new("t", Some(sock));
+    let sched = Scheduler::new(rt, Box::new(|_, _, _, _, _| Ok(json!({}))), Box::new(Vec::new), None);
+    (tmp, core, sched)
+}
+
+static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-tick");
+    sched.app_tick();
+    let s = &load()[0];
+    assert_eq!(s["running"], true);
+    assert_eq!(s["last"]["result"], "started");
+    let logged = std::fs::read_to_string(crate::live::log_path()).unwrap_or_default();
+    assert!(!logged.contains("schedule_ended"), "{logged}");
+}
+
+#[test]
+fn run_now_refuses_when_core_does_not_answer() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-run");
+    let err = sched.run_now("s1").unwrap_err();
+    let said =
+        "Assieme's runtime didn't answer, so it can't tell whether this schedule is running. Try again in a moment.";
+    assert!(err.0.ends_with(said), "{}", err.0);
+}
