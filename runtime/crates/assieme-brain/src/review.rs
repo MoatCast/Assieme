@@ -753,7 +753,15 @@ impl Review {
         });
     }
 
-    fn do_merge(&self, project: &str, base: &str, branch: &str, role: &str) -> Result<(String, String), ReviewError> {
+    /// Merges `commit`, the one the person saw; `branch` only names the work in the message.
+    fn do_merge(
+        &self,
+        project: &str,
+        base: &str,
+        branch: &str,
+        commit: &str,
+        role: &str,
+    ) -> Result<(String, String), ReviewError> {
         let message = format!("Merge {role}'s work ({branch})");
         let old = tip(project, base);
         if let Some(checkout) = checkout_of(project, base) {
@@ -763,7 +771,7 @@ impl Review {
                     "Your {base} checkout is in the middle of a merge. Finish it, then merge again."
                 )));
             }
-            let r = git(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, branch]);
+            let r = git(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit]);
             if !r.ok() {
                 let said = format!("{}{}", r.err, r.out);
                 if merging(&checkout) {
@@ -776,7 +784,7 @@ impl Review {
             }
         } else {
             // main isn't checked out anywhere, so no files to update
-            let tree = git(project, &["merge-tree", "--write-tree", base, branch]);
+            let tree = git(project, &["merge-tree", "--write-tree", base, commit]);
             if !tree.ok() {
                 // exit 1 still prints a tree, with conflict markers in its files
                 return Err(err(format!(
@@ -785,12 +793,12 @@ impl Review {
                 )));
             }
             let tree_id = tree.out.split_whitespace().next().unwrap_or("");
-            let commit = git(project, &["commit-tree", tree_id, "-p", base, "-p", branch, "-m", &message]);
-            let done = git(project, &["update-ref", &format!("refs/heads/{base}"), commit.out.trim(), &old]);
-            if !commit.ok() || !done.ok() {
+            let made = git(project, &["commit-tree", tree_id, "-p", base, "-p", commit, "-m", &message]);
+            let done = git(project, &["update-ref", &format!("refs/heads/{base}"), made.out.trim(), &old]);
+            if !made.ok() || !done.ok() {
                 return Err(err(format!(
                     "Couldn't merge: {}",
-                    if commit.err.is_empty() { &done.err } else { &commit.err }.trim()
+                    if made.err.is_empty() { &done.err } else { &made.err }.trim()
                 )));
             }
         }
@@ -807,30 +815,38 @@ impl Review {
         let _op = lock(&self.lock);
         let (project, base, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
-        if self.ahead(&project, &base, &branch) == 0 {
+        if self.ahead(&project, &base, expected) == 0 {
             return Err(err(format!("{role} has nothing new to merge.")));
         }
         if dirty(&path) {
             return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
         }
-        if let Some(found) = conflicts(&project, &base, &branch).filter(|f| !f.is_empty()) {
+        if let Some(found) = conflicts(&project, &base, expected).filter(|f| !f.is_empty()) {
             return Err(err(format!(
                 "This conflicts with {base} in {}. Ask {role} to fix that first.",
                 found.join(", ")
             )));
         }
         let tests = lock(&self.state).tests.get(&(project.clone(), expected.to_string())).map(|t| t["state"].clone());
-        if !force && tests.is_some_and(|s| s == "bad" || s == "running") {
-            return Err(err("The tests have not passed on this branch."));
-        }
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
+        if !force {
+            match &tests {
+                None => {
+                    return Err(err("The tests have not run on this commit yet. Open Review to run them, then merge."));
+                }
+                Some(s) if s == "bad" || s == "running" => {
+                    return Err(err("The tests have not passed on this branch."));
+                }
+                _ => {}
+            }
+        }
         if !force && agent["working"] == true {
             return Err(err(format!("{role} is still working.")));
         }
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
-        let (old, new) = self.do_merge(&project, &base, &branch, role)?;
+        let (old, new) = self.do_merge(&project, &base, &branch, expected, role)?;
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
@@ -855,7 +871,9 @@ impl Review {
                               "title": format!("Merged {role} into {base}"),
                               "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
-        Ok(json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed}))
+        Ok(
+            json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests}),
+        )
     }
 
     /// After a brain restart the undo record is only in the Activity row's `restore`: take it back, unless still held.
@@ -1451,6 +1469,8 @@ mod tests {
             sh(&self.project, &["rev-parse", "refs/heads/main"])
         }
         fn merge(&self) -> Result<Value, ReviewError> {
+            let key = (self.project.display().to_string(), self.tip());
+            lock(&self.review.state).tests.entry(key).or_insert_with(|| json!({"state": "good"}));
             self.review.merged(&self.team, "dev", &self.tip(), false)
         }
         fn branch_exists(&self) -> bool {
@@ -1631,6 +1651,54 @@ mod tests {
             w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
             assert_ne!(w.main(), main, "{name}: merge anyway");
         }
+    }
+
+    /// The merge takes the commit the person saw, whichever way main is merged into.
+    #[test]
+    fn merge_takes_the_seen_commit_not_a_later_one() {
+        for checked_out in [true, false] {
+            let w = world(&format!("seen-{checked_out}"), true);
+            commit(&w.dev, "a", "a\n");
+            let seen = w.tip();
+            commit(&w.dev, "b", "b\n");
+            if !checked_out {
+                sh(&w.project, &["checkout", "-q", "--detach"]);
+            }
+            let branch = format!("assieme/{}/dev", w.team);
+            w.review.do_merge(w.project.to_str().unwrap(), "main", &branch, &seen, "dev").unwrap();
+            let parents = sh(&w.project, &["rev-parse", "main^1", "main^2"]);
+            assert_eq!(parents.lines().nth(1), Some(seen.as_str()), "checked_out={checked_out}");
+            assert_ne!(seen, w.tip());
+        }
+    }
+
+    fn unrun_world(name: &str) -> World {
+        let w = world(name, true);
+        commit(&w.dev, "a", "a\n");
+        w
+    }
+
+    #[test]
+    fn merge_refuses_when_tests_never_ran() {
+        let w = unrun_world("untested");
+        let main = w.main();
+        let e = w.review.merged(&w.team, "dev", &w.tip(), false).unwrap_err();
+        assert_eq!(e.message, "The tests have not run on this commit yet. Open Review to run them, then merge.");
+        assert_eq!(w.main(), main);
+    }
+
+    #[test]
+    fn merge_with_force_skips_missing_tests() {
+        let w = unrun_world("forced-untested");
+        let out = w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
+        assert_eq!(out["tests"], Value::Null);
+    }
+
+    #[test]
+    fn merge_allows_tests_none() {
+        let w = unrun_world("tests-none");
+        lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), json!({"state": "none"}));
+        assert_eq!(w.merge().unwrap()["tests"], "none");
     }
 
     /// Discarding keeps the work under refs/assieme before it removes anything, even from a dirty folder.
