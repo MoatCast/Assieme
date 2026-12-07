@@ -134,6 +134,7 @@ fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> s
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_INDEX_FILE", root.join(".git").join("index"))
+        // the caller's env is applied last and may override GIT_INDEX_FILE (ladder evidence does so by design)
         .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
         .output()

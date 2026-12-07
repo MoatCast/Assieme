@@ -423,7 +423,7 @@ pub fn team_folder(teams: &Path, name: &str) -> Result<PathBuf, BrainError> {
     if valid_team_name(name) {
         Ok(teams.join(name))
     } else {
-        Err(BrainError::new(format!("{name:?} is not a team name.")))
+        Err(BrainError::new(format!("{name} is not a team name.")))
     }
 }
 
@@ -760,13 +760,7 @@ impl Starter {
             }
             container_ready(&tm.roles)?;
             // Copies made by this start get the team's setup script; brought-over folders are already set up.
-            let fresh = tm
-                .roles
-                .iter()
-                .filter(|r| r.checkout != "read-only" && !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir()))
-                .map(|r| (r.name.clone(), worktree::folder(&tm, r)))
-                .filter(|(_, f)| !Path::new(f).is_dir())
-                .collect();
+            let fresh = fresh_copies(&tm);
             for r in &tm.roles {
                 worktree::ensure(&tm, r)?; // every worktree now, so a dirty one is reported to the form, not the log
             }
@@ -985,6 +979,19 @@ fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>, on
     }
     let mut r = lock(rec);
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
+}
+
+/// Role name and folder of each copy this start will make. A container role's copy is left out: its commits come from
+/// the container, so the team's setup script never runs in it.
+fn fresh_copies(tm: &Team) -> BTreeMap<String, String> {
+    tm.roles
+        .iter()
+        .filter(|r| {
+            !r.container && r.checkout != "read-only" && !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir())
+        })
+        .map(|r| (r.name.clone(), worktree::folder(tm, r)))
+        .filter(|(_, f)| !Path::new(f).is_dir())
+        .collect()
 }
 
 /// The team's setup script in each copy this start made, when the person has said yes to it; otherwise the record
@@ -1402,5 +1409,18 @@ mod edit_tests {
         assert!(err.message.contains("not a team name"), "{}", err.message);
         assert!(victim.join("keep.txt").is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_container_role_gets_no_setup_script() {
+        let role =
+            |name: &str, container| Role { name: name.into(), checkout: "branch".into(), container, ..Role::default() };
+        let tm = Team {
+            name: "t".into(),
+            project: "/nonexistent/proj".into(),
+            roles: vec![role("dev", false), role("box", true)],
+            ..Team::default()
+        };
+        assert_eq!(fresh_copies(&tm).into_keys().collect::<Vec<_>>(), vec!["dev".to_string()]);
     }
 }

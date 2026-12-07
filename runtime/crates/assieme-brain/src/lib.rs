@@ -130,15 +130,12 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let written = assieme_core::platform::private_dir(&quiet::state_dir()).and_then(|()| {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let path = quiet::state_dir().join("brain.key");
-        let _ = std::fs::remove_file(&path); // so `mode` applies even to a file left with other permissions
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?
-            .write_all(key.as_bytes())
+        let dir = quiet::state_dir();
+        // a temp file renamed over the key: a caller never finds it missing, and `mode` applies to the new file
+        let tmp = dir.join(format!("brain.key.{}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(key.as_bytes())?;
+        std::fs::rename(&tmp, dir.join("brain.key"))
     });
     if let Err(e) = written {
         eprintln!("asm brain: can't write brain.key: {e}");

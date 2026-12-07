@@ -301,7 +301,7 @@ impl Review {
 
     fn project(&self, name: &str) -> Result<String, ReviewError> {
         if !newteam::valid_team_name(name) {
-            return Err(err(format!("{name:?} is not a team name.")));
+            return Err(err(format!("{name} is not a team name.")));
         }
         self.known_teams().remove(name).ok_or_else(|| err(format!("Can't find the project for team {name}.")))
     }
@@ -716,6 +716,9 @@ impl Review {
 
     /// The team's archive script (brought over, step 30) in the copy about to go, if the person said yes to it.
     fn archive_script(&self, project: &str, name: &str, role: &str, path: &str) {
+        if worktree::is_clone(path) {
+            return; // a container agent wrote these files; they never run on the Mac
+        }
         let line = newteam::team_folder(&self.teams, name)
             .ok()
             .and_then(|f| team_file(&f))
@@ -1330,6 +1333,26 @@ mod tests {
         let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
         assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
         assert!(Path::new(&clone).join("wip.txt").is_file());
+    }
+
+    #[test]
+    fn a_container_copys_archive_script_does_not_run() {
+        let w = world("arch-sc", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        let marker = w.project.join("RAN");
+        let line = format!("touch {}", marker.display());
+        let state = w._tmp.0.join("state");
+        // SAFETY: the folder is private to this test; other tests only read the variable to place their own logs
+        unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+        scripts::allow(&w.team, "archive", &line).unwrap();
+        assert!(scripts::allowed(&w.team, "archive", &line), "the yes was not kept");
+        let toml = format!("project = {:?}\n[scripts]\narchive = {line:?}\n", project);
+        std::fs::write(w.review.teams.join(&w.team).join("team.toml"), toml).unwrap();
+        w.review.archive_script(&project, &w.team, "box", &clone);
+        assert!(!marker.exists());
     }
 
     #[test]
