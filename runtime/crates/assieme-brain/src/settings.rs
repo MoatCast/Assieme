@@ -263,7 +263,10 @@ pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value,
     let at = file.map_or_else(path, Path::to_path_buf);
     // never write over a file that could not be read
     if read(&at).is_err() {
-        return Err(BrainError::new("the settings file cannot be read, so it was left as it is"));
+        return Err(BrainError::new(format!(
+            "Assieme can't read its settings file, so it left the file as it is. Fix or delete the file at {}, then try again.",
+            at.display()
+        )));
     }
     let mut s = load(file);
     if sub.is_empty() {

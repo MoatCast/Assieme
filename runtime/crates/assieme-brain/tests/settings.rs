@@ -74,7 +74,14 @@ fn broken_file_after_a_good_one_keeps_the_good_one() {
     std::fs::write(&file, r#"{"fixes": "#).unwrap();
     assert_eq!(settings::load(Some(&file))["fixes"]["nudge"], "off");
     // a change must not overwrite the file it could not read
-    assert!(settings::set_value("fixes.tell", &json!("ask"), Some(&file)).is_err());
+    let refused = settings::set_value("fixes.tell", &json!("ask"), Some(&file)).unwrap_err();
+    assert_eq!(
+        refused.message,
+        format!(
+            "Assieme can't read its settings file, so it left the file as it is. Fix or delete the file at {}, then try again.",
+            file.display()
+        )
+    );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"fixes": "#);
 }
 
