@@ -224,8 +224,8 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         if let Some(coef) = coef {
             let n = Features::NAMES.len();
-            let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": vec![10.0; n], "coef": coef,
-                "intercept": 0.0});
+            let w = json!({"names": Features::NAMES, "transform": "log1p", "mean": vec![0.0; n], "scale": vec![10.0; n],
+                "coef": coef, "intercept": 0.0});
             std::fs::write(dir.join("weights.json"), w.to_string()).unwrap();
         }
         if let Some(t) = threshold {

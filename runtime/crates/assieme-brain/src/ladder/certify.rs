@@ -15,7 +15,8 @@ pub fn default_dir() -> PathBuf {
     crate::quiet::state_dir().join("ladder/stuck")
 }
 
-/// The logistic regression `weights.json` holds: p = sigmoid(((x - mean) / scale) . coef + intercept).
+/// The logistic regression `weights.json` holds: p = sigmoid(((t(x) - mean) / scale) . coef + intercept),
+/// with t(x) = ln(1 + max(x, 0)) and a non-finite x taken as 0.
 #[derive(Debug)]
 pub struct Weights {
     mean: Vec<f64>,
@@ -36,6 +37,12 @@ impl Weights {
             v["names"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         if names != Features::NAMES {
             return Err(format!("{}: feature names differ from this build's", path.display()));
+        }
+        if v["transform"].as_str() != Some("log1p") {
+            return Err(format!(
+                "{}: these weights were trained without the log transform; retrain them",
+                path.display()
+            ));
         }
         let w = Weights {
             mean: floats(&v, "mean")?,
@@ -58,8 +65,9 @@ impl Weights {
     }
 
     fn p_of(&self, x: &[f64]) -> f64 {
+        let t = |v: f64| if v.is_finite() { v.max(0.0).ln_1p() } else { 0.0 };
         let z =
-            self.intercept + (0..x.len()).map(|i| (x[i] - self.mean[i]) / self.scale[i] * self.coef[i]).sum::<f64>();
+            self.intercept + (0..x.len()).map(|i| (t(x[i]) - self.mean[i]) / self.scale[i] * self.coef[i]).sum::<f64>();
         1.0 / (1.0 + (-z).exp())
     }
 
@@ -242,6 +250,9 @@ fn check_parity(dir: &Path) -> Result<f64, String> {
             x.as_array().ok_or("parity.json: bad row")?.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect();
         if x.len() != Features::NAMES.len() {
             return Err("parity.json: a row has the wrong length".into());
+        }
+        if x.iter().any(|v| !v.is_finite()) {
+            return Err("parity.json: a feature is not a finite number: not certifying".into());
         }
         let d = (w.p_of(&x) - p).abs();
         if !d.is_finite() {
@@ -462,7 +473,7 @@ mod tests {
         assert!(check_parity(d.path()).unwrap_err().contains("no rows"));
         let mut scale = vec![1.0; n];
         scale[3] = 0.0;
-        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": vec![0.0; n], "intercept": 0.0});
+        let w = json!({"names": Features::NAMES, "transform": "log1p", "mean": vec![0.0; n], "scale": scale, "coef": vec![0.0; n], "intercept": 0.0});
         std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
         assert!(Weights::load(&d.path().join("weights.json")).unwrap_err().contains("zero"));
     }
@@ -499,10 +510,10 @@ mod tests {
         coef[0] = 1.0;
         let mut scale = vec![1.0; n];
         scale[0] = 2.0;
-        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": coef, "intercept": 0.0});
+        let w = json!({"names": Features::NAMES, "transform": "log1p", "mean": vec![0.0; n], "scale": scale, "coef": coef, "intercept": 0.0});
         std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
         let mut x = vec![0.0; n];
-        x[0] = 2.0; // z = 1
+        x[0] = std::f64::consts::E.powi(2) - 1.0; // ln(1 + x) = 2, z = 1
         std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [weights_p]}).to_string()).unwrap();
         d
     }
@@ -514,8 +525,34 @@ mod tests {
         let d = dir_with(SIGMOID_1);
         assert!(check_parity(d.path()).unwrap() < 1e-12);
         let w = Weights::load(&d.path().join("weights.json")).unwrap();
-        let f = Features { repeat_same: 2.0, ..Default::default() };
+        let f = Features { repeat_same: std::f64::consts::E.powi(2) - 1.0, ..Default::default() };
         assert!((w.p(&f) - SIGMOID_1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn weights_without_the_transform_are_refused() {
+        let d = dir_with(SIGMOID_1);
+        let path = d.path().join("weights.json");
+        let mut w: Value = read_json(&path).unwrap();
+        w.as_object_mut().unwrap().remove("transform");
+        std::fs::write(&path, w.to_string()).unwrap();
+        let e = Weights::load(&path).unwrap_err();
+        assert!(e.ends_with("these weights were trained without the log transform; retrain them"), "{e}");
+        w["transform"] = json!("none");
+        std::fs::write(&path, w.to_string()).unwrap();
+        assert!(Weights::load(&path).is_err());
+    }
+
+    #[test]
+    fn negative_and_large_features_stay_finite() {
+        let d = dir_with(SIGMOID_1);
+        let w = Weights::load(&d.path().join("weights.json")).unwrap();
+        // only feature 0 has weight (coef 1, scale 2): -3 -> 0, 1e12 -> ln(1e12 + 1), NaN -> 0
+        let p = |v: f64| w.p(&Features { repeat_same: v, ..Default::default() });
+        assert_eq!(p(-3.0), 0.5);
+        assert_eq!(p(f64::NAN), 0.5);
+        let want = 1.0 / (1.0 + (-(1e12_f64.ln_1p() / 2.0)).exp());
+        assert!(p(1e12).is_finite() && (p(1e12) - want).abs() < 1e-12);
     }
 
     #[test]
@@ -524,7 +561,8 @@ mod tests {
         let e = calibrate(d.path()).unwrap_err();
         assert!(e.contains("1e-6"), "{e}");
         assert!(!d.path().join("threshold.json").exists());
-        let names = json!({"names": ["x"], "mean": [0], "scale": [1], "coef": [0], "intercept": 0});
+        let names =
+            json!({"names": ["x"], "transform": "log1p", "mean": [0], "scale": [1], "coef": [0], "intercept": 0});
         std::fs::write(d.path().join("weights.json"), names.to_string()).unwrap();
         assert!(Weights::load(&d.path().join("weights.json")).is_err());
     }

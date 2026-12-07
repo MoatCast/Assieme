@@ -20,7 +20,6 @@ SALT = 'assieme-stuck-groups-1'
 NAMES = ['repeat_same', 'repeat_error', 'alternating', 'cusum_failures', 'alarm_ratio', 'steps_in_turn',
          'secs_in_turn', 'steps_since_new_edit', 'secs_since_new_edit', 'secs_since_pass', 'fails_last10',
          'distinct_inputs_last10', 'same_input_run', 'tokens_per_step_last10', 'codex']
-CS = [0.01, 0.1, 1, 10]
 
 
 def _h(session):
@@ -104,44 +103,29 @@ def labels(rows):
     return np.array([r['label'] == 'stuck' for r in rows], dtype=int)
 
 
-def pipeline(C):
+def log1p_clipped(x):
+    """ln(1 + max(x, 0)), a non-finite value taken as 0: the same transform as certify.rs."""
+    import numpy as np
+    return np.log1p(np.clip(np.nan_to_num(x, nan=0, posinf=0, neginf=0), 0, None))
+
+
+def pipeline():
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-    return make_pipeline(StandardScaler(), LogisticRegression(C=C, class_weight='balanced', max_iter=1000))
+    from sklearn.preprocessing import FunctionTransformer, StandardScaler
+    return make_pipeline(FunctionTransformer(log1p_clipped), StandardScaler(),
+                         LogisticRegression(C=1, class_weight='balanced', max_iter=1000))
 
 
-def choose_c(rows):
-    """C by GroupKFold (groups = sessions) average precision; (C, note). Folds with one class are skipped."""
-    import numpy as np
-    from sklearn.metrics import average_precision_score
-    from sklearn.model_selection import GroupKFold
-    rows = usable(rows)
-    x, y, g = matrix(rows), labels(rows), np.array([r['session'] for r in rows])
-    n = min(4, len(set(g)))
-    if n < 2:
-        return 1, 'no usable inner fold, C=1'
-    scores = {c: [] for c in CS}
-    for tr, te in GroupKFold(n_splits=n).split(x, y, g):
-        if len(set(y[tr])) < 2 or len(set(y[te])) < 2:
-            continue
-        for c in CS:
-            scores[c].append(average_precision_score(y[te], pipeline(c).fit(x[tr], y[tr]).predict_proba(x[te])[:, 1]))
-    if not scores[CS[0]]:
-        return 1, 'every inner fold had one class, C=1'
-    return max(CS, key=lambda c: np.mean(scores[c])), ''  # ties go to the smaller C
-
-
-def fit(rows, C=None):
+def fit(rows):
     rows = usable(rows)
     if len(set(labels(rows))) < 2:
         raise ValueError(f'cannot train: {len(rows)} labelled rows hold only one class')
-    return pipeline(choose_c(rows)[0] if C is None else C).fit(matrix(rows), labels(rows))
+    return pipeline().fit(matrix(rows), labels(rows))
 
 
-def crossfit(rows, groups, chosen=None):
-    """Out-of-fold rows for groups 0..4 (model trained on the other four) and `final` (shipped model).
-    `chosen`, if given, is filled with group -> (C, note)."""
+def crossfit(rows, groups):
+    """Out-of-fold rows for groups 0..4 (model trained on the other four) and `final` (shipped model)."""
     rows = [r for r in usable(rows) if r['session'] in groups]
     out = []
     for name in sorted(set(groups.values())):
@@ -149,20 +133,17 @@ def crossfit(rows, groups, chosen=None):
         train = [r for r in rows if groups[r['session']] not in (name, 'final')]
         if not test:
             continue
-        c, note = choose_c(train)
-        if chosen is not None:
-            chosen[name] = (c, note)
-        p = fit(train, c).predict_proba(matrix(test))[:, 1]
+        p = fit(train).predict_proba(matrix(test))[:, 1]
         out += [{'session': r['session'], 'kind': r['kind'], 'at': r['at'], 'hours': r['hours'],
                  'label': r['label'], 'group': name, 'p': float(q)} for r, q in zip(test, p)]
     return out
 
 
-def export(pipe, folder, C, train, parity_rows, today=None):
+def export(pipe, folder, train, parity_rows, today=None):
     sc, lr = pipe.named_steps['standardscaler'], pipe.named_steps['logisticregression']
     write_private(folder, 'weights.json', {
-        'names': NAMES, 'mean': sc.mean_.tolist(), 'scale': sc.scale_.tolist(), 'coef': lr.coef_[0].tolist(),
-        'intercept': float(lr.intercept_[0]), 'C': C, 'trained': today or datetime.date.today().isoformat(),
+        'names': NAMES, 'transform': 'log1p', 'mean': sc.mean_.tolist(), 'scale': sc.scale_.tolist(), 'coef': lr.coef_[0].tolist(),
+        'intercept': float(lr.intercept_[0]), 'C': lr.C, 'trained': today or datetime.date.today().isoformat(),
         'rows': len(train), 'sessions': len({r['session'] for r in train})})
     x = matrix(parity_rows)
     write_private(folder, 'parity.json', {'features': x.tolist(), 'p': pipe.predict_proba(x)[:, 1].tolist()})
@@ -237,25 +218,20 @@ def train(rows, a):
     if not any(c['passes'] for c in info['gate'].values()):
         print('no agent kind passes the volume gate')
         return 3
-    chosen = {}
     try:
-        oof = crossfit(rows, grp, chosen)
+        oof = crossfit(rows, grp)
     except ValueError as e:
         print(e)
         return 2
     write_private(a.state, 'oof.jsonl', oof, lines=True)
     train_rows = [r for r in usable(rows) if grp.get(r['session'], 'final') != 'final' and r['session'] in grp]
-    C, note = choose_c(train_rows)
     try:
-        shipped = fit(train_rows, C)
+        shipped = fit(train_rows)
     except ValueError as e:
         print(e)
         return 2
-    export(shipped, a.state, C, train_rows, parity_sample(rows))
-    print(f'shipped model: C {C}{" (" + note + ")" if note else ""}, {len(train_rows)} rows, '
-          f"{len({r['session'] for r in train_rows})} sessions")
-    for name, (c, n) in sorted(chosen.items()):
-        print(f"group {name}: C {c}{' (' + n + ')' if n else ''}")
+    export(shipped, a.state, train_rows, parity_sample(rows))
+    print(f"shipped model: C 1, {len(train_rows)} rows, {len({r['session'] for r in train_rows})} sessions")
     print('\n'.join(report(oof, rows)))
     print('thresholds from the 5 cross-fitted models are applied to the shipped one: the guarantee is approximate')
     return 0

@@ -95,15 +95,33 @@ def test_weights_round_trip_to_the_same_probabilities():
     rows = fitted_rows()
     pipe = stuck.fit(rows)
     scaler, lr = pipe.named_steps['standardscaler'], pipe.named_steps['logisticregression']
-    x = stuck.matrix(rows[:20])
+    x = stuck.log1p_clipped(stuck.matrix(rows[:20]))
     z = ((x - scaler.mean_) / scaler.scale_) @ lr.coef_[0] + lr.intercept_[0]
-    assert np.allclose(1 / (1 + np.exp(-z)), pipe.predict_proba(x)[:, 1], atol=1e-9)
+    assert np.allclose(1 / (1 + np.exp(-z)), pipe.predict_proba(stuck.matrix(rows[:20]))[:, 1], atol=1e-9)
+
+
+def test_log_transform_matches_rust_formula():
+    first = stuck.pipeline().steps[0][1]
+    got = first.transform(np.array([[-5, 0, 1, 1e6, np.nan]]))
+    assert np.allclose(got, [[0, 0, math.log(2), math.log(1e6 + 1), 0]], atol=1e-12)
+
+
+def test_c_is_fixed_at_one():
+    assert stuck.fit(fitted_rows()).named_steps['logisticregression'].C == 1
+    assert not hasattr(stuck, 'CS') and not hasattr(stuck, 'choose_c')
+
+
+def test_export_names_the_transform(tmp_path):
+    rows = fitted_rows()
+    stuck.export(stuck.fit(rows), str(tmp_path), rows, stuck.parity_sample(rows))
+    w = json.loads((tmp_path / 'weights.json').read_text())
+    assert w['transform'] == 'log1p' and w['C'] == 1
 
 
 def test_unlabelled_rows_are_never_trained_on():
     rows = fitted_rows()
     extra = [frow(f'u{i}', None, 50.0, at=float(i)) for i in range(10)]
-    a, b = stuck.fit(rows, C=1), stuck.fit(rows + extra, C=1)
+    a, b = stuck.fit(rows), stuck.fit(rows + extra)
     assert np.allclose(a.predict_proba(stuck.matrix(rows)), b.predict_proba(stuck.matrix(rows)))
 
 
@@ -123,7 +141,7 @@ def test_final_sessions_are_never_trained_on_and_get_the_shipped_model():
     grp = stuck.groups(rows + fin, {'fin'})
     oof = stuck.crossfit(rows + fin, grp)
     assert {r['group'] for r in oof if r['session'] == 'fin'} == {'final'}
-    shipped = stuck.fit([r for r in rows if grp[r['session']] != 'final'], C=None)
+    shipped = stuck.fit([r for r in rows if grp[r['session']] != 'final'])
     got = [r['p'] for r in oof if r['session'] == 'fin']
     assert np.allclose(got, shipped.predict_proba(stuck.matrix(fin))[:, 1])
     assert all(set(r) == {'session', 'kind', 'at', 'hours', 'label', 'group', 'p'} for r in oof)
@@ -145,7 +163,7 @@ def test_the_cli_writes_private_oof_weights_and_parity_and_prints_no_text(tmp_pa
     for name in ['oof.jsonl', 'weights.json', 'parity.json']:
         assert stat.S_IMODE(os.stat(state / name).st_mode) == 0o600
     w = json.loads((state / 'weights.json').read_text())
-    assert w['names'] == stuck.NAMES and len(w['coef']) == 15 and w['C'] in [0.01, 0.1, 1, 10]
+    assert w['names'] == stuck.NAMES and len(w['coef']) == 15 and w['C'] == 1
     par = json.loads((state / 'parity.json').read_text())
     assert len(par['p']) == 50 and len(par['features'][0]) == 15
     oof = [json.loads(l) for l in (state / 'oof.jsonl').read_text().splitlines()]
@@ -163,17 +181,17 @@ def test_recall_at_the_alarm_share_ignores_row_order_among_ties():
 
 def test_the_exported_files_replay_to_the_same_probabilities(tmp_path):
     rows = fitted_rows()
-    stuck.export(stuck.fit(rows, C=1), str(tmp_path), 1, rows, stuck.parity_sample(rows))
+    stuck.export(stuck.fit(rows), str(tmp_path), rows, stuck.parity_sample(rows))
     w = json.loads((tmp_path / 'weights.json').read_text())
     par = json.loads((tmp_path / 'parity.json').read_text())
-    z = ((np.array(par['features']) - w['mean']) / w['scale']) @ w['coef'] + w['intercept']
+    z = ((stuck.log1p_clipped(np.array(par['features'])) - w['mean']) / w['scale']) @ w['coef'] + w['intercept']
     assert np.allclose(1 / (1 + np.exp(-z)), par['p'], atol=1e-9)
 
 
 def test_one_class_training_fails_with_a_clear_message():
     import pytest
     with pytest.raises(ValueError, match='only one class'):
-        stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)], C=1)
+        stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)])
 
 
 def test_interval_level():
