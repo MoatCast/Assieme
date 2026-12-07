@@ -268,6 +268,11 @@ pub fn check(
     for entry in b.paused.values_mut() {
         for (role, x) in entry.roles.iter_mut() {
             let Some(p) = here.get(role.as_str()) else { continue };
+            match p["address"].as_str() {
+                // restarted while paused: carry on must reach the new terminal, which is not stopped yet
+                Some(a) if !a.is_empty() && a != x.address => (x.address, x.stopped) = (a.into(), false),
+                _ => {}
+            }
             if x.stopped || p["state"] == "asking" {
                 continue; // a real question from its CLI is the person's to answer first
             }
