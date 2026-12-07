@@ -1,6 +1,7 @@
 //! Money and limits: a daily token limit pauses once, the person's extra raises today's allowance, and a bad limit is
 //! refused. One test: it sets the process environment.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;
 use serde_json::json;
@@ -64,10 +65,19 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     let view = budget::view("t", &used, 1200, now);
     assert_eq!(
         (view["allowed"].as_i64(), view["asks"].as_array().unwrap().len()),
-        (Some(1450), 1),
-        "dev's own limit still holds it"
+        (Some(1450), 2),
+        "dev's own limit still holds it, and the team's pause keeps the agents whose message failed (no core)"
     );
-    assert_eq!(budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log))["ok"], false, "already carried on");
+    assert_eq!(
+        budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log))["ok"],
+        false,
+        "still paused: no core to tell"
+    );
+    // from here the core answers, so the pauses the new limits no longer call for can carry on
+    let _core = testkit::FakeCore::start(
+        &dir.join("no-core.sock"),
+        std::collections::HashMap::from([("terminal.send", json!({})), ("terminal.interrupt", json!({}))]),
+    );
 
     set(json!({"*": 1000, "dev": 400}), "tell").unwrap(); // "tell" lets every pause go
     assert!(budget::view("t", &used, 1200, now)["asks"].as_array().unwrap().is_empty());

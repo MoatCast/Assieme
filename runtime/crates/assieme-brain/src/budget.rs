@@ -316,6 +316,7 @@ fn carry_on(
         *b.extra.by.entry(scope.into()).or_default() += add;
     }
     let mut failed = vec![];
+    let mut kept = BTreeMap::new();
     for (role, x) in entry.roles {
         if let Some(other) = b.paused.values_mut().find_map(|e| e.roles.get_mut(&role)) {
             other.notes.extend(x.notes); // its own limit, or the team's, still holds it: its messages wait there
@@ -327,8 +328,16 @@ fn carry_on(
             text += &x.notes.iter().map(|n| format!("- from {}: {}", n.from, n.text)).collect::<Vec<_>>().join("\n");
         }
         if let Err(e) = rt.send(&x.address, &text, 30.0) {
-            failed.push(format!("{role}: {}", e.to_string().chars().take(80).collect::<String>()));
+            // the message did not arrive: it stays paused, with its notes, under the same scope
+            failed.push(format!(
+                "{role} didn't get the message, so it stays paused: {}",
+                e.to_string().chars().take(80).collect::<String>()
+            ));
+            kept.insert(role, x);
         }
+    }
+    if !kept.is_empty() {
+        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept });
     }
     save(team, b);
     let who = who(team, scope);

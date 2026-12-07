@@ -73,6 +73,11 @@ pub struct FakeCore {
 
 impl FakeCore {
     pub fn start(sock: &Path, answers: HashMap<&'static str, Value>) -> FakeCore {
+        FakeCore::start_failing(sock, answers, "")
+    }
+
+    /// Like `start`, but a request whose params contain `bad` (when not empty) gets an error.
+    pub fn start_failing(sock: &Path, answers: HashMap<&'static str, Value>, bad: &'static str) -> FakeCore {
         let listener = UnixListener::bind(sock).unwrap();
         let log = Arc::new(Mutex::new(vec![]));
         let kept = log.clone();
@@ -83,9 +88,10 @@ impl FakeCore {
                 while conn.read_line(&mut line).unwrap_or(0) > 0 {
                     let req: Value = serde_json::from_str(&line).unwrap();
                     kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
+                    let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
                     let reply = match answers.get(req["method"].as_str().unwrap_or_default()) {
-                        Some(result) => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
-                        None => {
+                        Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
+                        _ => {
                             json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "no method"}})
                         }
                     };
