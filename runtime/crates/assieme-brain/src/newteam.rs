@@ -412,6 +412,21 @@ fn instruments(roles: &[Value]) -> Vec<String> {
     musicians::pick(&roles.iter().map(|r| (str_of(r, "kind"), str_of(r, "musician"))).collect::<Vec<_>>())
 }
 
+/// Review's rule for a team name: no `/`, no leading `.`, not empty.
+pub fn valid_team_name(name: &str) -> bool {
+    let mut c = name.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphanumeric()) && c.all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// The folder of team `name` in `teams`; a name that is a path never gets one.
+pub fn team_folder(teams: &Path, name: &str) -> Result<PathBuf, BrainError> {
+    if valid_team_name(name) {
+        Ok(teams.join(name))
+    } else {
+        Err(BrainError::new(format!("{name} is not a team name.")))
+    }
+}
+
 /// Write the team folder `preset::load` reads. `scripts`: setup, run and archive lines brought over from another
 /// tool (step 30).
 pub fn save(
@@ -436,7 +451,7 @@ pub fn save(
             r
         })
         .collect();
-    let folder = teams.join(name);
+    let folder = team_folder(teams, name)?;
     let io = |e: std::io::Error| BrainError::new(e.to_string());
     // a preset's own label is the person's: saving the team again keeps it
     let label = read_toml(&folder.join("team.toml")).and_then(|d| Some(d.get("label")?.as_str()?.to_string()));
@@ -550,7 +565,9 @@ fn gone_notes(roles: &[Role]) -> Vec<String> {
 }
 
 fn load_saved(name: &str, teams: Option<&Path>, practices: bool) -> Result<Team, preset::PresetError> {
-    preset::load(&teams.map_or_else(teams_dir, Path::to_path_buf).join(name), practices)
+    let folder = team_folder(&teams.map_or_else(teams_dir, Path::to_path_buf), name)
+        .map_err(|e| preset::PresetError(e.message))?;
+    preset::load(&folder, practices)
 }
 
 /// {role: {job, group, parent}}; {} for a team started from the command line.
@@ -587,7 +604,7 @@ pub fn set_musician(name: &str, role: &str, musician: &str, teams: Option<&Path>
         return Err(field(&format!("{role} is not in this team.")));
     }
     rewrite_role(
-        &teams.map_or_else(teams_dir, Path::to_path_buf).join(name),
+        &team_folder(&teams.map_or_else(teams_dir, Path::to_path_buf), name)?,
         role,
         &change("musician", json!(musician)),
     )?;
@@ -660,7 +677,7 @@ impl Starter {
 
     pub fn project_of(&self, name: &str) -> Option<String> {
         // None: started from the command line, or the folder is gone
-        read_toml(&self.teams.join(name).join("team.toml"))?.get("project")?.as_str().map(String::from)
+        read_toml(&team_folder(&self.teams, name).ok()?.join("team.toml"))?.get("project")?.as_str().map(String::from)
     }
 
     /// `allow_scripts`: the brought-over scripts the person said yes to in New team, for this team's name.
@@ -743,13 +760,7 @@ impl Starter {
             }
             container_ready(&tm.roles)?;
             // Copies made by this start get the team's setup script; brought-over folders are already set up.
-            let fresh = tm
-                .roles
-                .iter()
-                .filter(|r| r.checkout != "read-only" && !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir()))
-                .map(|r| (r.name.clone(), worktree::folder(&tm, r)))
-                .filter(|(_, f)| !Path::new(f).is_dir())
-                .collect();
+            let fresh = fresh_copies(&tm);
             for r in &tm.roles {
                 worktree::ensure(&tm, r)?; // every worktree now, so a dirty one is reported to the form, not the log
             }
@@ -781,7 +792,7 @@ impl Starter {
                 for r in tm.roles.iter().filter(|r| r.resume.is_some()) {
                     // a conversation brought over is picked up once; later starts begin fresh
                     if results.iter().any(|s| s.role == r.name && s.address.is_some()) {
-                        clear_resume(&teams.join(&tm.name), &r.name)?;
+                        clear_resume(&team_folder(&teams, &tm.name)?, &r.name)?;
                     }
                 }
                 fill(&rec, &results);
@@ -794,7 +805,10 @@ impl Starter {
 
     /// Start a stopped team again, with its saved agents, scripts and label; an empty `task` keeps the one it had.
     pub fn start_again(&self, team_name: &str, task: &str) -> Result<Value, BrainError> {
-        let Ok(tm) = preset::load(&self.teams.join(team_name), false) else {
+        let Ok(tm) = team_folder(&self.teams, team_name)
+            .map_err(|e| preset::PresetError(e.message))
+            .and_then(|f| preset::load(&f, false))
+        else {
             return Err(BrainError::new(format!("No saved team named {team_name}.")));
         };
         let roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
@@ -806,7 +820,7 @@ impl Starter {
 
     /// One more agent for a running team: added to its saved folder, then started like any other.
     pub fn add_agent(&self, team_name: &str, role: &Value) -> Result<Value, NewTeamError> {
-        let folder = self.teams.join(team_name);
+        let folder = team_folder(&self.teams, team_name)?;
         if !folder.join("team.toml").is_file() {
             return Err(NewTeamError::new(
                 "start",
@@ -965,6 +979,19 @@ fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>, on
     }
     let mut r = lock(rec);
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
+}
+
+/// Role name and folder of each copy this start will make. A container role's copy is left out: its commits come from
+/// the container, so the team's setup script never runs in it.
+fn fresh_copies(tm: &Team) -> BTreeMap<String, String> {
+    tm.roles
+        .iter()
+        .filter(|r| {
+            !r.container && r.checkout != "read-only" && !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir())
+        })
+        .map(|r| (r.name.clone(), worktree::folder(tm, r)))
+        .filter(|(_, f)| !Path::new(f).is_dir())
+        .collect()
 }
 
 /// The team's setup script in each copy this start made, when the person has said yes to it; otherwise the record
@@ -1350,5 +1377,50 @@ mod edit_tests {
         );
         let codex = [json!({"name": "x", "kind": "builder", "agent": "codex", "job": ""})];
         assert!(answer_roles(&codex, &have, &models, &[], &wrong).is_err(), "not installed");
+    }
+
+    #[test]
+    fn team_folder_refuses_paths() {
+        let teams = Path::new("/tmp/teams");
+        for bad in ["", ".", "..", "../x", "/tmp/x", "a/b", ".hidden", "a\0b", "a b"] {
+            assert!(team_folder(teams, bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn team_folder_keeps_existing_names() {
+        let teams = Path::new("/tmp/teams");
+        for good in ["shop", "Shop.v2", "my-team_2"] {
+            assert_eq!(team_folder(teams, good).unwrap(), teams.join(good));
+        }
+    }
+
+    #[test]
+    fn save_refuses_a_path_as_team_name() {
+        // a folder outside the teams folder, with a file in it, survives save(name = "../victim")
+        let dir = std::env::temp_dir().join(format!("save-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (teams, victim) = (dir.join("teams"), dir.join("victim"));
+        std::fs::create_dir_all(&teams).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(victim.join("keep.txt"), "x").unwrap();
+        let role = json!({"name": "dev", "kind": "builder", "agent": "claude", "job": "builds"});
+        let err = save("/tmp/proj", &[role], &Map::new(), "../victim", &teams, None).unwrap_err();
+        assert!(err.message.contains("not a team name"), "{}", err.message);
+        assert!(victim.join("keep.txt").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_container_role_gets_no_setup_script() {
+        let role =
+            |name: &str, container| Role { name: name.into(), checkout: "branch".into(), container, ..Role::default() };
+        let tm = Team {
+            name: "t".into(),
+            project: "/nonexistent/proj".into(),
+            roles: vec![role("dev", false), role("box", true)],
+            ..Team::default()
+        };
+        assert_eq!(fresh_copies(&tm).into_keys().collect::<Vec<_>>(), vec!["dev".to_string()]);
     }
 }

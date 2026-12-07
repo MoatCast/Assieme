@@ -125,6 +125,23 @@ pub fn run(args: Vec<OsString>) -> i32 {
     if let Err(e) = quiet::install() {
         eprintln!("asm brain: can't write the asm stand-in: {e}");
     }
+    // A fresh key each start: only callers that can read this file change state (`server::open` lists the rest).
+    let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let written = assieme_core::platform::private_dir(&quiet::state_dir()).and_then(|()| {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = quiet::state_dir();
+        // a temp file renamed over the key: a caller never finds it missing, and `mode` applies to the new file
+        let tmp = dir.join(format!("brain.key.{}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(key.as_bytes())?;
+        std::fs::rename(&tmp, dir.join("brain.key"))
+    });
+    if let Err(e) = written {
+        eprintln!("asm brain: can't write brain.key: {e}");
+        return 1;
+    }
+    server::set_key(key);
     let _ = std::fs::remove_file(&socket); // a stale file from a brain that died
     let old = unsafe { libc::umask(0o177) }; // created 0600: only this user can talk to the brain
     let bound = std::os::unix::net::UnixListener::bind(&socket);

@@ -24,11 +24,8 @@ const TEAM_DESIGN: &str = include_str!("../assets/guide/team-design.md");
 const NUMBERS: &str = include_str!("../assets/guide/numbers.md");
 
 /// One request to the brain: over its socket, or from inside a container over the bridge (`ASSIEME_BRIDGE=host:port/ticket`).
+/// Only the control server (`by` assistant) on the socket sends the brain's key; agents' tools are open without it.
 fn call(method: &str, params: Value, by: Option<&str>) -> Result<Value, String> {
-    let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    if let Some(by) = by {
-        request["by"] = by.into();
-    }
     let timeout = Some(std::time::Duration::from_secs(CALL_TIMEOUT_S));
     let bridge = std::env::var("ASSIEME_BRIDGE").ok().and_then(|v| {
         let (where_, ticket) = v.split_once('/')?;
@@ -37,10 +34,13 @@ fn call(method: &str, params: Value, by: Option<&str>) -> Result<Value, String> 
         })
     });
     let line = if let Some((address, ticket)) = bridge {
+        let mut request = request(method, params, by, None);
         request["ticket"] = ticket.into();
         let s = std::net::TcpStream::connect(address).map_err(|_| NOT_RUNNING)?;
         exchange(&s, &s, &request, timeout, |s, t| s.set_read_timeout(t))?
     } else {
+        let key = if by == Some("assistant") { crate::server::stored_key() } else { None };
+        let request = request(method, params, by, key.as_deref());
         let s =
             std::os::unix::net::UnixStream::connect(quiet::state_dir().join("brain.sock")).map_err(|_| NOT_RUNNING)?;
         exchange(&s, &s, &request, timeout, |s, t| s.set_read_timeout(t))?
@@ -50,6 +50,17 @@ fn call(method: &str, params: Value, by: Option<&str>) -> Result<Value, String> 
         Some(e) => Err(e["message"].as_str().unwrap_or("The brain failed.").to_string()),
         None => Ok(reply["result"].clone()),
     }
+}
+
+fn request(method: &str, params: Value, by: Option<&str>, key: Option<&str>) -> Value {
+    let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    if let Some(by) = by {
+        request["by"] = by.into();
+    }
+    if let Some(key) = key {
+        request["key"] = key.into();
+    }
+    request
 }
 
 fn exchange<S>(
@@ -749,4 +760,19 @@ pub fn main() -> i32 {
         },
         |()| 0,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_control_server_sends_the_key() {
+        let control = request("team.stop", json!({}), Some("assistant"), Some("k"));
+        assert_eq!(
+            (&control["key"], &control["by"], &control["method"]),
+            (&json!("k"), &json!("assistant"), &json!("team.stop"))
+        );
+        assert!(request("mcp.message", json!({}), None, None).get("key").is_none());
+    }
 }

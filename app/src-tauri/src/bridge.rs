@@ -57,7 +57,14 @@ pub fn call_at_with(
         .map_err(|e| e.to_string())?;
     s.set_write_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let mut req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    // The brain changes state only for callers holding the key it writes at each start.
+    if sock == brain_socket() {
+        let key = std::fs::read_to_string(state_home().join("assieme/brain.key")).unwrap_or_default();
+        if !key.trim().is_empty() {
+            req["key"] = key.trim().into();
+        }
+    }
     s.write_all(format!("{req}\n").as_bytes())
         .map_err(|e| e.to_string())?;
     let mut line = String::new();
@@ -443,6 +450,41 @@ mod tests {
             true
         );
         assert!(rx.recv().unwrap().contains("\"method\":\"brain.snapshot\""));
+    }
+
+    #[test]
+    fn brain_calls_read_the_key_each_time() {
+        let state = std::env::temp_dir().join(format!("assieme-bridge-{}-key", std::process::id()));
+        let _ = std::fs::create_dir_all(state.join("assieme"));
+        // shortcut: the only test that sets XDG_STATE_HOME; others build their paths from temp_sock
+        unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+        let sock = brain_socket();
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for s in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(&s).read_line(&mut line).unwrap();
+                tx.send(line).unwrap();
+                (&s).write_all(b"{\"id\":1,\"result\":{}}\n").unwrap();
+            }
+        });
+        for key in ["one", "two"] {
+            std::fs::write(state.join("assieme/brain.key"), format!("{key}\n")).unwrap();
+            call_at(&sock, "team.stop", serde_json::json!({})).unwrap();
+            let req: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+            assert_eq!(req["key"], key);
+        }
+    }
+
+    #[test]
+    fn core_calls_carry_no_key() {
+        let sock = temp_sock("core-no-key");
+        let rx = fake_line_server(&sock, "{\"id\":1,\"result\":{}}\n");
+        call_at(&sock, "team.list", serde_json::json!({})).unwrap();
+        let req: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+        assert!(req.get("key").is_none(), "{req}");
     }
 
     #[test]

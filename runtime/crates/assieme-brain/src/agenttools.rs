@@ -19,7 +19,7 @@ fn role_of(
     role_name: &str,
     practices: bool,
 ) -> Result<(PathBuf, preset::Team, Role), BrainError> {
-    let folder = teams.join(team_name);
+    let folder = newteam::team_folder(teams, team_name)?;
     let tm = preset::load(&folder, practices)?;
     let role = tm.roles.iter().find(|r| r.name == role_name).cloned();
     role.map(|r| (folder, tm, r)).ok_or_else(|| BrainError::new(format!("No agent named {role_name} in {team_name}.")))
@@ -85,8 +85,10 @@ pub fn set_tools(
 
 /// Undo of a `tools` Activity row.
 pub fn undo(e: &Value) -> Result<(), BrainError> {
-    let folder =
-        e["folder"].as_str().map_or_else(|| newteam::teams_dir().join(e["team"].as_str().unwrap_or("")), PathBuf::from);
+    let folder = match e["folder"].as_str() {
+        Some(f) => PathBuf::from(f),
+        None => newteam::team_folder(&newteam::teams_dir(), e["team"].as_str().unwrap_or(""))?,
+    };
     newteam::rewrite_role(&folder, e["agent"].as_str().unwrap_or(""), e["old"].as_object().unwrap_or(&Map::new()))
 }
 

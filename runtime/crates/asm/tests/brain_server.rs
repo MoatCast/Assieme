@@ -128,10 +128,19 @@ fn signals_sent_to_the_brain_can_be_listed() {
         .replace('\n', "");
     let added = ask(format!(r#"{{"jsonrpc":"2.0","id":1,"method":"signals.add","params":{signal}}}"#));
     assert_eq!(added["result"]["seq"], 1, "{added}");
-    let listed = ask(r#"{"jsonrpc":"2.0","id":2,"method":"signals.list","params":{"since":0}}"#.into());
+    // signals.add is open to hooks; reading them back needs the key the brain wrote, readable by this user only.
+    let refused = ask(r#"{"jsonrpc":"2.0","id":2,"method":"signals.list","params":{"since":0}}"#.into());
+    assert_eq!(refused["error"]["code"], -32003, "{refused}");
+    let key_file = env.root.join("state/assieme/brain.key");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777, 0o600);
+    let key = std::fs::read_to_string(key_file).unwrap();
+    let listed =
+        ask(format!(r#"{{"jsonrpc":"2.0","id":2,"method":"signals.list","params":{{"since":0}},"key":"{key}"}}"#));
     assert_eq!(listed["result"]["signals"][0]["event"]["type"], "tool_failed", "{listed}");
     assert_eq!(listed["result"]["next"], 1);
-    let later = ask(r#"{"jsonrpc":"2.0","id":3,"method":"signals.list","params":{"since":1}}"#.into());
+    let later =
+        ask(format!(r#"{{"jsonrpc":"2.0","id":3,"method":"signals.list","params":{{"since":1}},"key":"{key}"}}"#));
     assert_eq!(later["result"], serde_json::json!({"signals": [], "next": 1}), "{later}");
     drop(child.stdin.take());
     assert_eq!(exit_within(&mut child, Duration::from_secs(5)), Some(0));

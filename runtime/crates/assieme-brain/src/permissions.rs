@@ -26,7 +26,7 @@ const GIT_PATHS: [&str; 5] = [
 ];
 const GIT_PUSH: [&[&str]; 3] = [&["git", "push"], &["git", "tag"], &["git", "merge"]];
 // The state folder is ~/.local/state/assieme on macOS and Linux alike (`quiet::state_dir`), unless XDG_STATE_HOME moves it.
-pub(crate) const SECRET_PATHS: [&str; 8] = [
+pub(crate) const SECRET_PATHS: [&str; 9] = [
     "~/.ssh/**",
     "~/.aws/**",
     "~/.config/gcloud/**",
@@ -35,7 +35,10 @@ pub(crate) const SECRET_PATHS: [&str; 8] = [
     "~/.netrc",
     "~/Library/Keychains/**",
     "~/.local/state/assieme/reviewer-pair.json",
+    "~/.local/state/assieme/brain.key",
 ];
+// The brain's own commands, which read its key.
+const ASM_BRAIN: [&[&str]; 2] = [&["asm", "call"], &["asm", "mcp"]];
 // Allowing one of these would allow everything run through it.
 const LAUNCHERS: [&str; 12] =
     ["bash", "sh", "zsh", "fish", "env", "sudo", "xargs", "eval", "exec", "nohup", "time", "command"];
@@ -119,7 +122,19 @@ fn programs(key: &str) -> Vec<Program> {
     match key {
         "commit" | "edit" => progs(&[&["git", "add"], &["git", "commit"]]),
         "read" => progs(&[&["git", "status"], &["git", "diff"], &["git", "log"], &["git", "show"]]),
-        "push" => GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS)).collect(),
+        "push" => {
+            let asm_paths: Vec<String> = [Some(crate::quiet::shim_dir().join("asm")), std::env::current_exe().ok()]
+                .into_iter()
+                .flatten()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            let asm = ASM_BRAIN.iter().map(|p| prog(p));
+            let asm_abs = asm_paths
+                .iter()
+                .flat_map(|a| ASM_BRAIN.iter().map(move |p| [&[a.as_str()], &p[1..]].concat()))
+                .map(|p| prog(&p));
+            GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS)).chain(asm).chain(asm_abs).collect()
+        }
         "install" => progs(&[
             &["npm", "install"],
             &["npm", "i"],
@@ -195,6 +210,9 @@ pub fn check_rule(decision: Option<&Value>, program: Option<&Value>) -> Result<P
         let named: Program = std::iter::once(name.to_string()).chain(words[1..].iter().cloned()).collect();
         if GIT_PUSH.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
             return Err("Pushing stays blocked at every level. You merge in Review.".into());
+        }
+        if ASM_BRAIN.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
+            return Err("Calling the brain directly stays blocked at every level. Use the Assieme app.".into());
         }
         if LAUNCHERS.contains(&name) {
             return Err(format!("Allowing {} would allow anything run through it. Name the program itself.", words[0]));
@@ -537,6 +555,11 @@ mod tests {
             assert!(deny.contains(&"Bash(git push:*)".to_string()), "{level}");
             assert!(deny.contains(&"Bash(/usr/bin/git merge:*)".to_string()), "{level}");
             assert!(deny.contains(&"Bash(rm:*)".to_string()), "{level}");
+            assert!(deny.contains(&"Bash(asm call:*)".to_string()), "{level}");
+            assert!(deny.contains(&"Bash(asm mcp:*)".to_string()), "{level}");
+            let shim = format!("Bash({}:*)", crate::quiet::shim_dir().join("asm call").display());
+            assert!(deny.contains(&shim), "{level}: {shim}");
+            assert_eq!(deny.iter().filter(|d| *d == "Read(~/.local/state/assieme/brain.key)").count(), 1, "{level}");
             assert_eq!(deny.iter().filter(|d| *d == "Read(~/.ssh/**)").count(), 1, "{level}");
             assert!(allow.contains(&"Bash(cargo test:*)".to_string()), "{level}");
             assert_eq!(allow.contains(&"Bash(git commit:*)".to_string()), commits, "{level}");
@@ -545,6 +568,12 @@ mod tests {
             assert_eq!(allow.iter().any(|a| a.starts_with("Edit(//w/x/")), level != "read-only", "{level}");
         }
         assert_eq!(claude(&Role::new("r", "claude"), "/w", None), (vec![], vec![]));
+    }
+
+    #[test]
+    fn allowing_asm_call_is_refused() {
+        assert!(check_rule(Some(&json!("allow")), Some(&json!(["asm", "call"]))).is_err());
+        assert!(check_rule(Some(&json!("allow")), Some(&json!(["/usr/local/bin/asm", "mcp"]))).is_err());
     }
 
     #[test]
@@ -657,6 +686,8 @@ mod tests {
             ("wget", "DDA"),
             ("curl", "DDA"),
             ("security", "DDD"),
+            ("asm call", "DDD"),
+            ("asm mcp", "DDD"),
             ("cargo test", "AAA"),
             ("rm", "DDD"),
             ("go.sh", "AAA"),

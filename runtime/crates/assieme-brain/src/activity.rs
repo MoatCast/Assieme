@@ -230,7 +230,9 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
             // Stop the team, forget it, and take back the files Assieme wrote into the brought-over folders.
             // Branches, commits, folders and the other tool's own files stay as they are.
             team::stop(rt, s("team"))?;
-            let _ = std::fs::remove_dir_all(newteam::teams_dir().join(s("team")));
+            if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), s("team")) {
+                let _ = std::fs::remove_dir_all(folder);
+            }
             for folder in e["adopted"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 if Path::new(folder).is_dir() {
                     launch::unmerge(folder);
@@ -253,7 +255,9 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
             }
             rt.kill(s("address"))?;
             // no saved folder to tidy is fine: the agent itself has stopped
-            let _ = newteam::forget_role(&newteam::teams_dir().join(s("team")), s("agent"));
+            if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), s("team")) {
+                let _ = newteam::forget_role(&folder, s("agent"));
+            }
         }
         "merge" => {
             let review = MERGES.lock().unwrap_or_else(|e| e.into_inner()).clone();

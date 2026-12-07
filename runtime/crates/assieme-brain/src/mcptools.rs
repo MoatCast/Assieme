@@ -353,7 +353,10 @@ impl Tools {
         };
         let address = row["address"].as_str().unwrap_or("");
         self.rt.kill(address)?;
-        let _ = newteam::forget_role(&self.teams.join(team), role); // no saved folder to tidy: the agent itself has stopped
+        // no saved folder to tidy when the team name isn't one: the agent itself has stopped
+        if let Ok(folder) = newteam::team_folder(&self.teams, team) {
+            let _ = newteam::forget_role(&folder, role);
+        }
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {
             action: "stop_agent",

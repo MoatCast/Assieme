@@ -750,7 +750,10 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     for r in rows.iter().filter(|r| r["state"] == "live" && r["labels"][team::ROLE] == role) {
         rt.kill(s(r, "address"))?;
     }
-    let _ = newteam::forget_role(&newteam::teams_dir().join(team_name), role); // no saved folder to tidy: the agent itself has stopped
+    // no saved folder to tidy when the team name isn't one: the agent itself has stopped
+    if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), team_name) {
+        let _ = newteam::forget_role(&folder, role);
+    }
     let reason = "You removed it after it couldn't start. Its branch and files stay.";
     live::record(live::Record {
         action: "stop_agent",
@@ -1388,9 +1391,17 @@ impl Brain {
             self.starter.add_agent(group, &role)?
         } else {
             // a stopped saved team of that name keeps its agents: the new team gets a name of its own
-            let saved = newteam::teams_dir().join(group).join("team.toml").exists()
+            let saved = newteam::team_folder(&newteam::teams_dir(), group).is_ok_and(|f| f.join("team.toml").exists())
                 || self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
-            self.starter.start(&top.out, "", &[role], &json!({}), (!saved).then_some(group.as_str()), None, &[])?
+            self.starter.start(
+                &top.out,
+                "",
+                &[role],
+                &json!({}),
+                (!saved && newteam::valid_team_name(group)).then_some(group.as_str()),
+                None,
+                &[],
+            )?
         };
         Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
     }

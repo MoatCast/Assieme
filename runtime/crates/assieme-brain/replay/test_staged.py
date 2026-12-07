@@ -247,3 +247,36 @@ def test_the_staged_core_listens_where_the_staged_brain_looks_for_it(tmp_path):
     # the brain finds its core at <state>/assieme/asm.sock (`runtime::socket_path`); elsewhere it lists no terminal
     assert env['ASM_SOCKET'] == os.path.join(env['XDG_STATE_HOME'], env['ASM_SESSION'], 'asm.sock')
     assert len(staged.environment()['ASM_SOCKET']) <= 103
+
+
+def test_a_brain_call_carries_the_key_the_brain_wrote(monkeypatch):
+    import pathlib
+    import shutil
+    import socket
+    import tempfile
+    import threading
+
+    import record
+
+    tmp_path = pathlib.Path(tempfile.mkdtemp(dir='/tmp'))  # a unix socket path must be short
+    monkeypatch.setattr(record, 'STATE', str(tmp_path))
+    (tmp_path / 'brain.key').write_text('k-1\n')
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(tmp_path / 'brain.sock'))
+    server.listen(1)
+    seen = []
+
+    def serve():
+        conn, _ = server.accept()
+        with conn, conn.makefile('rwb') as f:
+            seen.append(json.loads(f.readline()))
+            f.write(b'{"result": {"signals": []}}\n')
+            f.flush()
+
+    t = threading.Thread(target=serve)
+    t.start()
+    assert record.brain('signals.list', since=0) == {'signals': []}
+    t.join()
+    server.close()
+    shutil.rmtree(tmp_path)
+    assert seen[0]['key'] == 'k-1'

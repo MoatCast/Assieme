@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -64,8 +64,17 @@ impl Methods {
         self.0.keys().copied().collect()
     }
 
-    /// The reply to one request line.
+    /// The reply to one request line from the socket: a method that isn't `open` needs the brain's key.
     pub fn reply(&self, line: &[u8]) -> Value {
+        self.answer(line, false)
+    }
+
+    /// The reply to a request the brain makes itself, behind a method that already needed the key.
+    pub fn reply_trusted(&self, line: &[u8]) -> Value {
+        self.answer(line, true)
+    }
+
+    fn answer(&self, line: &[u8], trusted: bool) -> Value {
         let request = match crate::util::parse_json_bytes(line) {
             Ok(Value::Object(o)) => o,
             _ => return json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}}),
@@ -76,6 +85,10 @@ impl Methods {
             let message = format!("no method {method}");
             return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": message}});
         };
+        let keyed = key().is_some_and(|k| request.get("key").and_then(Value::as_str) == Some(k));
+        if !trusted && !keyed && !method.as_str().is_some_and(open) {
+            return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32003, "message": NEEDS_KEY}});
+        }
         let by = if request.get("by").and_then(Value::as_str) == Some("assistant") { By::Assistant } else { By::You };
         // Missing or empty params are `{}`.
         let params = match request.get("params") {
@@ -89,6 +102,29 @@ impl Methods {
             Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e.text()}}),
         }
     }
+}
+
+const NEEDS_KEY: &str = "This needs the Assieme app, or asm call in your own terminal.";
+static KEY: OnceLock<String> = OnceLock::new();
+
+/// The key callers must send to change state; set once, when the brain starts.
+pub fn set_key(key: String) {
+    let _ = KEY.set(key);
+}
+
+pub fn key() -> Option<&'static str> {
+    KEY.get().map(String::as_str)
+}
+
+/// The key a caller on this machine sends: `brain.key` as the running brain wrote it, read on every call.
+pub fn stored_key() -> Option<String> {
+    let key = std::fs::read_to_string(crate::quiet::state_dir().join("brain.key")).ok()?;
+    Some(key.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+/// Methods any caller may use without the key: an agent's own tools and its hooks.
+pub fn open(method: &str) -> bool {
+    crate::bridge::METHODS.contains(&method) || ["signals.add", "gate.ask", "gate.delivered"].contains(&method)
 }
 
 fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
@@ -152,5 +188,55 @@ impl Loop {
                 std::thread::sleep(every);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_KEY: &str = "test-key";
+
+    fn methods() -> Methods {
+        set_key(TEST_KEY.into());
+        let mut m = Methods::default();
+        m.insert("team.stop", Box::new(|_, _| Ok(json!("stopped"))));
+        m.insert("mcp.message", Box::new(|_, _| Ok(json!("sent"))));
+        m
+    }
+
+    #[test]
+    fn change_without_key_is_refused() {
+        let r = methods().reply(br#"{"jsonrpc":"2.0","id":1,"method":"team.stop","params":{}}"#);
+        assert_eq!(r["error"]["code"], -32003, "{r}");
+        assert_eq!(r["error"]["message"], "This needs the Assieme app, or asm call in your own terminal.");
+        let r = methods().reply(br#"{"jsonrpc":"2.0","id":1,"method":"team.stop","params":{},"key":"wrong"}"#);
+        assert_eq!(r["error"]["code"], -32003, "{r}");
+    }
+
+    #[test]
+    fn change_with_key_runs() {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "team.stop", "params": {}, "key": TEST_KEY});
+        assert_eq!(methods().reply(line.to_string().as_bytes())["result"], "stopped");
+    }
+
+    #[test]
+    fn trusted_reply_skips_the_key() {
+        let r = methods().reply_trusted(br#"{"jsonrpc":"2.0","id":1,"method":"team.stop","params":{}}"#);
+        assert_eq!(r["result"], "stopped");
+    }
+
+    #[test]
+    fn open_method_without_key_runs() {
+        let r = methods().reply(br#"{"jsonrpc":"2.0","id":1,"method":"mcp.message","params":{}}"#);
+        assert_eq!(r["result"], "sent", "{r}");
+        assert!(open("signals.add") && open("gate.ask") && open("gate.delivered") && open("mcp.task_set"));
+        assert!(!open("team.stop") && !open("review.merge") && !open("assistant.do"));
+    }
+
+    #[test]
+    fn unknown_method_still_says_no_method() {
+        let r = methods().reply(br#"{"jsonrpc":"2.0","id":1,"method":"service.ping"}"#);
+        assert_eq!(r["error"]["code"], -32601, "{r}");
     }
 }

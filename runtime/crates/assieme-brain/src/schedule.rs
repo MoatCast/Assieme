@@ -218,7 +218,7 @@ fn base(path: &str) -> String {
 fn folder(teams: &Path, id: &str) -> Result<PathBuf, ScheduleError> {
     match id.strip_prefix("saved:") {
         _ if crate::newteam::BUILTIN.contains(&id) => Ok(crate::newteam::PRESETS_DIR.join(id)),
-        Some(d) if !d.is_empty() && !d.contains('/') => Ok(teams.join(d)),
+        Some(d) if crate::newteam::valid_team_name(d) => Ok(teams.join(d)),
         _ => Err(ScheduleError::new("preset", "Choose a team.")),
     }
 }
@@ -268,7 +268,9 @@ fn options(teams: &Path) -> Vec<Value> {
     let mut saved: Vec<String> = std::fs::read_dir(teams)
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    saved.retain(|d| teams.join(d).join("team.toml").is_file() && !own.contains(d));
+    saved.retain(|d| {
+        crate::newteam::valid_team_name(d) && teams.join(d).join("team.toml").is_file() && !own.contains(d)
+    });
     saved.sort();
     let ids = crate::newteam::BUILTIN.iter().map(|i| i.to_string()).chain(saved.iter().map(|d| format!("saved:{d}")));
     // a half-written or hand-edited folder is not offered
@@ -669,7 +671,9 @@ impl Scheduler {
     /// reachable after its agents stop.
     pub fn run_teams(&self) -> Vec<String> {
         let live = load().into_iter().filter(|s| !flag(s, "removed"));
-        live.map(|s| text(&s, "team").to_string()).filter(|t| self.teams.join(t).is_dir()).collect()
+        live.map(|s| text(&s, "team").to_string())
+            .filter(|t| crate::newteam::team_folder(&self.teams, t).is_ok_and(|f| f.is_dir()))
+            .collect()
     }
 
     pub fn rows(&self) -> Vec<Value> {

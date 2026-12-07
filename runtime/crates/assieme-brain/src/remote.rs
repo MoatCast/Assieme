@@ -1118,7 +1118,11 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
             sock.map_or_else(|| crate::quiet::state_dir().join("brain.sock"), Path::to_path_buf),
         )
         .map_err(down)?;
-        writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).map_err(down)?;
+        let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        if let Some(key) = crate::server::stored_key() {
+            request["key"] = key.into();
+        }
+        writeln!(stream, "{request}").map_err(down)?;
         let mut line = String::new();
         std::io::BufReader::new(stream).read_line(&mut line).map_err(down)?;
         Ok(line)

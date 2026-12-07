@@ -4,7 +4,7 @@
 //! per commit and undo records, both in memory. Refusals are a `ReviewError` with a sentence for the screen.
 use crate::prelude::*;
 use crate::team::{ROLE, TEAM};
-use crate::{adapters, live, newteam, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -127,6 +127,7 @@ fn plain_pytest(path: &Path) -> bool {
 
 const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
 /// No test command found: the files Assieme looks for.
+const CONTAINER_TESTS: &str = "Tests of a container agent's work don't run on this Mac. Run them in its container.";
 const NO_COMMAND: &str = "No test command was found: a package.json test script, Cargo.toml, a Makefile test target or \
                           Python test_*.py files.";
 
@@ -290,9 +291,17 @@ impl Review {
         out
     }
 
+    /// Bring a team's container branches back; a team that does not load is not synced.
+    fn sync(&self, name: &str) {
+        let loaded = newteam::team_folder(&self.teams, name).ok().and_then(|f| preset::load(&f, true).ok());
+        if let Some(team) = loaded {
+            worktree::sync(&team);
+        }
+    }
+
     fn project(&self, name: &str) -> Result<String, ReviewError> {
-        if !NAME.is_match(name) {
-            return Err(err(format!("{name:?} is not a team name.")));
+        if !newteam::valid_team_name(name) {
+            return Err(err(format!("{name} is not a team name.")));
         }
         self.known_teams().remove(name).ok_or_else(|| err(format!("Can't find the project for team {name}.")))
     }
@@ -307,7 +316,7 @@ impl Review {
             .kept(team)
             .remove(role)
             .unwrap_or_else(|| (format!("assieme/{team}/{role}"), format!("{project}/.assieme/worktrees/{role}")));
-        worktree::sync(&project);
+        self.sync(team);
         if !has_branch(&project, &branch) {
             return Err(err(format!("{role} has no branch to review. It may have been merged or discarded.")));
         }
@@ -332,7 +341,10 @@ impl Review {
     /// {role: (branch, folder)} of the team's agents brought over in their own worktree (step 30), while that folder
     /// is there.
     fn kept(&self, name: &str) -> Kept {
-        let roles = team_file(&self.teams.join(name)).and_then(|t| t.get("role")?.as_array().cloned());
+        let roles = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
+            .and_then(|t| t.get("role")?.as_array().cloned());
         let field = |r: &toml::Value, k: &str| r.get(k)?.as_str().filter(|s| !s.is_empty()).map(String::from);
         let found = roles
             .unwrap_or_default()
@@ -361,7 +373,7 @@ impl Review {
     pub fn waiting(&self) -> Vec<Value> {
         let mut out = vec![];
         for (name, project) in self.known_teams() {
-            worktree::sync(&project);
+            self.sync(&name);
             let Ok(base) = self.base(&project) else { continue }; // not a repository any more, or no commits yet
             for (role, branch) in self.team_branches(&project, &name) {
                 let ahead = self.ahead(&project, &base, &branch);
@@ -400,6 +412,9 @@ impl Review {
         }
         if let Some(got) = st.tests.get(&key) {
             return got.clone();
+        }
+        if worktree::is_clone(path) {
+            return check("none", "Tests didn't run", CONTAINER_TESTS);
         }
         let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
         let first = cmd.as_ref().map_or_else(
@@ -546,7 +561,9 @@ impl Review {
     fn plain_diff(cwd: &str, args: &[&str]) -> String {
         let plain =
             ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
-        let out = git(cwd, &[&plain[..], args].concat()).out;
+        // a container agent's copy runs git with the brain's own config, quotePath off included, and no `-c`
+        let plain = if worktree::is_clone(cwd) { &plain[2..] } else { &plain[..] };
+        let out = git(cwd, &[plain, args].concat()).out;
         if out.len() > MAX_DIFF { String::new() } else { out }
     }
 
@@ -585,9 +602,8 @@ impl Review {
         if !Path::new(&path).is_dir() {
             return Err(err(format!("{role}'s copy is gone.")));
         }
-        let status =
-            git(&path, &["-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"]).out;
-        // -z: "XY path", and after a rename or copy (R, C) one more entry with its old path, skipped
+        // -z: "XY path", unquoted, and after a rename or copy (R, C) one more entry with its old path, skipped
+        let status = git(&path, &["status", "--porcelain", "-z", "--untracked-files=all"]).out;
         let (mut files, mut entries) = (vec![], status.split('\0'));
         while let Some(e) = entries.next() {
             if let Some(path) = e.get(3..).filter(|p| !p.is_empty()) {
@@ -667,7 +683,7 @@ impl Review {
         }
         if self.kept(name).contains_key(role) {
             // brought over (step 30): its folder and branch belong to the other tool
-            if let Err(e) = newteam::clear_worktree(&self.teams.join(name), role) {
+            if let Err(e) = newteam::team_folder(&self.teams, name).and_then(|f| newteam::clear_worktree(&f, role)) {
                 return Some(e.message);
             }
             let short = path.replacen(&crate::rules::home(), "~", 1);
@@ -700,7 +716,12 @@ impl Review {
 
     /// The team's archive script (brought over, step 30) in the copy about to go, if the person said yes to it.
     fn archive_script(&self, project: &str, name: &str, role: &str, path: &str) {
-        let line = team_file(&self.teams.join(name))
+        if worktree::is_clone(path) {
+            return; // a container agent wrote these files; they never run on the Mac
+        }
+        let line = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
             .and_then(|t| t.get("scripts")?.get("archive")?.as_str().map(String::from));
         let Some(line) =
             line.filter(|l| !l.is_empty() && Path::new(path).is_dir() && scripts::allowed(name, "archive", l))
@@ -883,7 +904,9 @@ impl Review {
         if rec.kept {
             // brought over: it works in that folder on that branch again
             let back = Map::from_iter([("worktree".to_string(), json!(path)), ("branch".to_string(), json!(branch))]);
-            newteam::rewrite_role(&self.teams.join(&rec.team), &rec.role, &back).map_err(|e| err(e.message))?;
+            newteam::team_folder(&self.teams, &rec.team)
+                .and_then(|f| newteam::rewrite_role(&f, &rec.role, &back))
+                .map_err(|e| err(e.message))?;
         }
         let rest = Self::ignored(project).difference(&rec.notes.iter().cloned().collect()).cloned().collect();
         let _ = Self::set_ignored(project, &rest);
@@ -987,7 +1010,8 @@ impl Review {
                 message: format!("{role} has stopped and couldn't start again: {m}"),
                 detail: detail.unwrap_or_default(),
             };
-            let tm = crate::preset::load(&self.teams.join(team), true).map_err(|e| stopped(e.0, None))?;
+            let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
+            let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
                 .map_err(|e| stopped(e.message, e.detail))?;
             if let Some(s) = started.first().filter(|s| s.state != "running") {
@@ -1133,8 +1157,12 @@ pub(crate) fn tip(project: &str, branch: &str) -> String {
     git(project, &["rev-parse", &format!("refs/heads/{branch}")]).out.trim().to_string()
 }
 
+/// A copy git can't read counts as dirty: callers delete or reset a clean one.
 fn dirty(path: &str) -> bool {
-    Path::new(path).is_dir() && !git(path, &["status", "--porcelain"]).out.trim().is_empty()
+    Path::new(path).is_dir() && {
+        let r = git(path, &["status", "--porcelain"]);
+        !r.ok() || !r.out.trim().is_empty()
+    }
 }
 
 /// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
@@ -1254,6 +1282,77 @@ mod tests {
             "{detail}"
         );
         assert!(detail.ends_with("open Review again to run the tests again."), "{detail}");
+    }
+
+    #[test]
+    fn a_container_agents_unsaved_changes_show_their_diff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = std::fs::canonicalize(tmp.path()).unwrap();
+        sh(&p, &["init", "-q", "-b", "main"]);
+        sh(&p, &["config", "user.name", "T"]);
+        sh(&p, &["config", "user.email", "t@t"]);
+        commit(&p, "é.txt", "one\n");
+        let project = p.to_string_lossy().into_owned();
+        let tm = Team { name: "t".into(), project, ..Team::default() };
+        let r = Role { name: "dev".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        std::fs::write(format!("{clone}/é.txt"), "two\n").unwrap();
+        let diff = Review::plain_diff(&clone, &["HEAD"]);
+        assert!(diff.contains("diff --git a/é.txt b/é.txt") && diff.contains("+two"), "{diff}");
+    }
+
+    #[test]
+    fn container_work_tests_do_not_run() {
+        let w = world("ct-at", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project, ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        let marker = w.project.join("RAN");
+        let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
+        std::fs::write(format!("{clone}/package.json"), script).unwrap();
+        std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
+        let got = w.review.tests_check(&tm.project, &clone, "tip", false);
+        assert_eq!(got["state"], "none");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_copy_git_wont_read_is_left_in_place_by_archive() {
+        let w = world("arch-at", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        // a valid branch name the brain won't read HEAD for, and work not committed yet
+        sh(Path::new(&clone), &["checkout", "-q", "-b", "fix@2"]);
+        std::fs::write(format!("{clone}/wip.txt"), "unsaved").unwrap();
+        let branch = format!("assieme/{}/box", w.team);
+        let tip = sh(&w.project, &["rev-parse", &branch]);
+        let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+        assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
+        assert!(Path::new(&clone).join("wip.txt").is_file());
+    }
+
+    #[test]
+    fn a_container_copys_archive_script_does_not_run() {
+        let w = world("arch-sc", false);
+        let project = w.project.to_string_lossy().into_owned();
+        let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+        let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+        let clone = worktree::ensure(&tm, &r).unwrap();
+        let marker = w.project.join("RAN");
+        let line = format!("touch {}", marker.display());
+        let state = w._tmp.0.join("state");
+        // SAFETY: the folder is private to this test; other tests only read the variable to place their own logs
+        unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+        scripts::allow(&w.team, "archive", &line).unwrap();
+        assert!(scripts::allowed(&w.team, "archive", &line), "the yes was not kept");
+        let toml = format!("project = {:?}\n[scripts]\narchive = {line:?}\n", project);
+        std::fs::write(w.review.teams.join(&w.team).join("team.toml"), toml).unwrap();
+        w.review.archive_script(&project, &w.team, "box", &clone);
+        assert!(!marker.exists());
     }
 
     #[test]

@@ -42,10 +42,17 @@ def core(method, sock='asm.sock', **params):
     path = os.path.join(STATE, sock)
     if sock == 'asm.sock' and os.environ.get('ASM_SOCKET'):
         path = os.environ['ASM_SOCKET']  # the core's socket as asm finds it: staged.py's own core
+    req = {'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}
+    if sock == 'brain.sock':
+        try:  # the brain refuses calls that change or list state without the key it wrote at start
+            with open(os.path.join(STATE, 'brain.key')) as k:
+                req['key'] = k.read().strip()
+        except OSError:
+            pass
     s = socket.socket(socket.AF_UNIX)
     s.connect(path)
     with s, s.makefile('rwb') as f:
-        f.write((json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + '\n').encode())
+        f.write((json.dumps(req) + '\n').encode())
         f.flush()
         return json.loads(f.readline()).get('result')
 

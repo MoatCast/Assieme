@@ -17,6 +17,7 @@ fn every_method_is_in_the_table() {
 #[test]
 fn every_method_answers_not_ported_yet() {
     let methods = assieme_brain::methods();
-    let reply = methods.reply(br#"{"id": 1, "method": "brain.snapshot"}"#);
+    assieme_brain::server::set_key("test-key".into());
+    let reply = methods.reply(br#"{"id": 1, "method": "brain.snapshot", "key": "test-key"}"#);
     assert_eq!(reply["error"]["message"], "Not ported yet: brain.snapshot.");
 }
