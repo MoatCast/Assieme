@@ -1753,7 +1753,7 @@ mod tests {
         assert_eq!((&all["held"], &all["held_progress"]), (&json!(11), &json!(4)));
         assert_eq!(
             (&high["template"], &high["template_progress"], &high["held"], &high["held_progress"]),
-            (&json!(21), &json!(12), &json!(10), &json!(3))
+            (&json!(20), &json!(12), &json!(10), &json!(3))
         );
         assert_eq!(high["held_stuck"], json!(0.7));
         let lower = super::super::certify::newcombe_lower(12.0, 20.0, 3.0, 10.0, Z90);
