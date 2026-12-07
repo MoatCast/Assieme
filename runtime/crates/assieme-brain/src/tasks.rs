@@ -69,7 +69,9 @@ pub fn for_project(project: &str, teams: &Path) -> Value {
     let want = quiet::real(project);
     let mut out: Vec<(i64, Value)> = vec![];
     for (team, b) in all() {
-        let file = std::fs::read_to_string(teams.join(&team).join("team.toml")).unwrap_or_default();
+        let file = crate::newteam::team_folder(teams, &team)
+            .and_then(|f| std::fs::read_to_string(f.join("team.toml")).map_err(|e| BrainError::new(e.to_string())))
+            .unwrap_or_default();
         let saved = file.parse::<toml::Table>().ok().and_then(|t| t.get("project")?.as_str().map(quiet::real));
         if saved.as_deref() != Some(want.as_str()) {
             continue;

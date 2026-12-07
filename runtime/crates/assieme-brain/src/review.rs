@@ -291,7 +291,7 @@ impl Review {
     }
 
     fn project(&self, name: &str) -> Result<String, ReviewError> {
-        if !NAME.is_match(name) {
+        if !newteam::valid_team_name(name) {
             return Err(err(format!("{name:?} is not a team name.")));
         }
         self.known_teams().remove(name).ok_or_else(|| err(format!("Can't find the project for team {name}.")))
@@ -332,7 +332,10 @@ impl Review {
     /// {role: (branch, folder)} of the team's agents brought over in their own worktree (step 30), while that folder
     /// is there.
     fn kept(&self, name: &str) -> Kept {
-        let roles = team_file(&self.teams.join(name)).and_then(|t| t.get("role")?.as_array().cloned());
+        let roles = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
+            .and_then(|t| t.get("role")?.as_array().cloned());
         let field = |r: &toml::Value, k: &str| r.get(k)?.as_str().filter(|s| !s.is_empty()).map(String::from);
         let found = roles
             .unwrap_or_default()
@@ -667,7 +670,7 @@ impl Review {
         }
         if self.kept(name).contains_key(role) {
             // brought over (step 30): its folder and branch belong to the other tool
-            if let Err(e) = newteam::clear_worktree(&self.teams.join(name), role) {
+            if let Err(e) = newteam::team_folder(&self.teams, name).and_then(|f| newteam::clear_worktree(&f, role)) {
                 return Some(e.message);
             }
             let short = path.replacen(&crate::rules::home(), "~", 1);
@@ -700,7 +703,9 @@ impl Review {
 
     /// The team's archive script (brought over, step 30) in the copy about to go, if the person said yes to it.
     fn archive_script(&self, project: &str, name: &str, role: &str, path: &str) {
-        let line = team_file(&self.teams.join(name))
+        let line = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
             .and_then(|t| t.get("scripts")?.get("archive")?.as_str().map(String::from));
         let Some(line) =
             line.filter(|l| !l.is_empty() && Path::new(path).is_dir() && scripts::allowed(name, "archive", l))
@@ -883,7 +888,9 @@ impl Review {
         if rec.kept {
             // brought over: it works in that folder on that branch again
             let back = Map::from_iter([("worktree".to_string(), json!(path)), ("branch".to_string(), json!(branch))]);
-            newteam::rewrite_role(&self.teams.join(&rec.team), &rec.role, &back).map_err(|e| err(e.message))?;
+            newteam::team_folder(&self.teams, &rec.team)
+                .and_then(|f| newteam::rewrite_role(&f, &rec.role, &back))
+                .map_err(|e| err(e.message))?;
         }
         let rest = Self::ignored(project).difference(&rec.notes.iter().cloned().collect()).cloned().collect();
         let _ = Self::set_ignored(project, &rest);
@@ -987,7 +994,8 @@ impl Review {
                 message: format!("{role} has stopped and couldn't start again: {m}"),
                 detail: detail.unwrap_or_default(),
             };
-            let tm = crate::preset::load(&self.teams.join(team), true).map_err(|e| stopped(e.0, None))?;
+            let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
+            let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
                 .map_err(|e| stopped(e.message, e.detail))?;
             if let Some(s) = started.first().filter(|s| s.state != "running") {
