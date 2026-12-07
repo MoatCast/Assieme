@@ -1537,9 +1537,11 @@ mod edit_tests {
         std::fs::write(folder.join("notes.md"), "keep").unwrap();
         let old = teams.join(".t.old");
         std::fs::rename(&folder, &old).unwrap(); // the process died between the two renames
-        save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).unwrap();
+        std::fs::write(teams.join(".t.new"), "").unwrap(); // the save fails before the swap
+        assert!(save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).is_err());
         assert!(!old.exists());
         assert_eq!(saved(&folder).unwrap().1.len(), 2);
+        assert_eq!(std::fs::read_to_string(folder.join("notes.md")).unwrap(), "keep");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
