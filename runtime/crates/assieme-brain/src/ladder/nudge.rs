@@ -843,12 +843,53 @@ pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
     stopped
 }
 
+/// Template against held-back alarms of one stage, by the stuck model's p at the alarm: intention to treat, with
+/// progress as outcome `Progress` only (an escalation means the person stepped in). `held_stuck`, the share of held
+/// alarms that did not progress, stands in for p, which comes from a balanced fit and is not calibrated.
+fn uplift(rows: &[&Map<String, Value>], p_of: &dyn Fn(&Map<String, Value>) -> Option<f64>) -> Value {
+    // (template n, template progress, held n, held progress) per band: all, p < 0.5, p >= 0.5
+    let mut c = [[0usize; 4]; 3];
+    for r in rows {
+        let held = match r.get("arm").and_then(Value::as_str) {
+            Some("template") => false,
+            Some("none") => true,
+            _ => continue,
+        };
+        let progress = r.get("outcome").and_then(Value::as_str) == Some("progress");
+        let bands = [Some(0), p_of(r).map(|p| 1 + usize::from(p >= 0.5))];
+        for b in bands.into_iter().flatten() {
+            let i = if held { 2 } else { 0 };
+            c[b][i] += 1;
+            c[b][i + 1] += usize::from(progress);
+        }
+    }
+    let u = |[n1, k1, n2, k2]: [usize; 4]| {
+        let both = n1 > 0 && n2 > 0;
+        let diff = both.then(|| k1 as f64 / n1 as f64 - k2 as f64 / n2 as f64);
+        let lower = both.then(|| newcombe(k1 as f64, n1 as f64, k2 as f64, n2 as f64));
+        serde_json::json!({"template": n1, "template_progress": k1, "held": n2, "held_progress": k2,
+            "held_stuck": (n2 > 0).then(|| (n2 - k2) as f64 / n2 as f64), "difference": diff, "lower_90": lower})
+    };
+    serde_json::json!({"all": u(c[0]), "p_below_0.5": u(c[1]), "p_at_least_0.5": u(c[2])})
+}
+
 /// `ladder-nudge report`: per kind and arm, counts, rates and intervals only.
 pub fn report(dir: &Path, now: Timestamp) -> Value {
     let rows = joined(dir);
     let stages = load_stages(dir);
     let all = crate::adapters::rows(&log_path(dir));
     let mut out = serde_json::json!({"wording_approved": stages["wording"] == wording_hash(), "kinds": {}});
+    // the stuck model's p per agent and alarm time, joined to a nudge row within a second as `stuck::realised` joins
+    let mut stuck: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+    for d in super::stuck::read(&super::stuck::log_beside(Some(&log_path(dir)))) {
+        if let (3, "stuck_model", Some(p)) = (d.step, d.detector.as_str(), d.evidence["p"].as_f64()) {
+            stuck.entry(d.agent).or_default().push((crate::adapters::seconds(d.at), p));
+        }
+    }
+    let p_of = |r: &Map<String, Value>| {
+        let at = crate::adapters::seconds(r.get("at")?.as_str()?.parse().ok()?);
+        stuck.get(r.get("agent")?.as_str()?)?.iter().find(|(t, _)| (t - at).abs() <= 1.0).map(|(_, p)| *p)
+    };
     for kind in KINDS {
         let mine: Vec<&Map<String, Value>> =
             rows.iter().filter(|r| r.get("kind").and_then(Value::as_str) == Some(kind)).collect();
@@ -901,7 +942,22 @@ pub fn report(dir: &Path, now: Timestamp) -> Value {
         let weeks: Value =
             per_week.map_or("no alarms yet".into(), |w| (90usize.saturating_sub(scored) as f64 / w).into());
         let harm = (t.1 >= HARM_MIN && h.1 >= HARM_MIN).then(|| super::certify::fisher_less(t.0, t.1, h.0, h.1));
+        // Shadow rows are never sent, so they are left out; the arms and live stages are separate blocks
+        let by_stage = |stage: &str| {
+            let of: Vec<_> = mine
+                .iter()
+                .copied()
+                .filter(|r| {
+                    r.get("stage").and_then(Value::as_str) == Some(stage)
+                        && r.get("eligible") == Some(&Value::Bool(true))
+                        && !r.contains_key("refused")
+                        && r.get("detector").and_then(Value::as_str).is_some_and(|d| LOOP_NUDGES.contains(&d))
+                })
+                .collect();
+            uplift(&of, &p_of)
+        };
         out["kinds"][kind] = serde_json::json!({
+            "uplift": {"arms": by_stage("arms"), "live": by_stage("live")},
             "stage": stage_of(&stages, "nudges", Some(kind)),
             "arms": arms,
             "difference": rate(t).zip(rate(h)).map(|(a, b)| a - b),
@@ -1644,6 +1700,64 @@ mod tests {
         });
         failed("new");
         assert!(set_stage(&dir, Stage::Arms, None).unwrap_err().contains("29 passed"), "a recent one does");
+    }
+
+    #[test]
+    fn uplift_compares_template_with_held() {
+        let dir = scratch("uplift");
+        let t0: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
+        let mut n = 0;
+        // (arm, stage, outcome, stuck p): the stuck row sits 0.5 s from the alarm
+        let mut add = |arm: &str, stage: &str, outcome: &str, p: Option<f64>| {
+            n += 1;
+            let at = t0 + jiff::SignedDuration::from_secs(n * 1000);
+            let id = format!("u{n}");
+            super::super::shadow::append(
+                &log_path(&dir),
+                &json!({"at": at.to_string(), "agent": "a", "kind": "claude", "id": id, "detector": "repeat_error",
+                    "eligible": true, "arm": arm, "stage": stage, "sent": true, "check": true}),
+            );
+            super::super::shadow::append(&log_path(&dir), &json!({"id": id, "outcome": outcome}));
+            if let Some(p) = p {
+                let near = at + jiff::SignedDuration::from_millis(500);
+                super::super::shadow::append(
+                    &super::super::stuck::log_beside(Some(&log_path(&dir))),
+                    &json!({"at": near.to_string(), "logged": near.to_string(), "agent": "a", "step": 3,
+                        "detector": "stuck_model", "since": near.to_string(), "evidence": {"alarm": "repeat_error", "p": p}}),
+                );
+            }
+        };
+        for i in 0..20 {
+            add("template", "arms", if i < 12 { "progress" } else { "failed" }, Some(0.8));
+        }
+        for i in 0..10 {
+            add("none", "arms", if i < 3 { "progress" } else { "failed" }, Some(0.8));
+        }
+        add("notice", "arms", "progress", Some(0.8));
+        add("template", "arms", "escalated", Some(0.8));
+        add("template", "shadow", "progress", Some(0.8));
+        add("template", "arms", "failed", None);
+        add("none", "arms", "progress", None);
+        let r = report(&dir, t0 + jiff::SignedDuration::from_hours(48));
+        let u = &r["kinds"]["claude"]["uplift"]["arms"];
+        let (all, high) = (&u["all"], &u["p_at_least_0.5"]);
+        assert_eq!(
+            (&all["template"], &all["template_progress"]),
+            (&json!(22), &json!(12)),
+            "escalation is no progress"
+        );
+        assert_eq!((&all["held"], &all["held_progress"]), (&json!(11), &json!(4)));
+        assert_eq!(
+            (&high["template"], &high["template_progress"], &high["held"], &high["held_progress"]),
+            (&json!(21), &json!(12), &json!(10), &json!(3))
+        );
+        assert_eq!(high["held_stuck"], json!(0.7));
+        let lower = super::super::certify::newcombe_lower(12.0, 21.0, 3.0, 10.0, Z90);
+        assert_eq!(high["lower_90"], json!(lower));
+        assert!((high["difference"].as_f64().unwrap() - (12.0 / 21.0 - 0.3)).abs() < 1e-12);
+        assert_eq!(u["p_below_0.5"]["template"], json!(0));
+        assert_eq!(u["p_below_0.5"]["difference"], Value::Null);
+        assert_eq!(r["kinds"]["claude"]["uplift"]["live"]["all"]["template"], json!(0), "shadow rows are left out");
     }
 
     #[test]
