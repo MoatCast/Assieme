@@ -74,14 +74,14 @@ fn number(x: f64) -> Value {
 }
 
 /// How long a call may take: its own wait (at most a day) plus 30 s here, plus 300 s when it reaches another machine
-/// (`machine.*`, an `on` machine, or an address `machine/terminal`; the core allows its machine timeout and readiness).
+/// (`machine.*`, an `on` machine, or a `terminal`/`parent` address `machine/terminal`; the core allows its machine timeout and readiness).
 fn limit(method: &str, params: &Value) -> Duration {
     let wait = params["timeout"].as_f64().filter(|t| t.is_finite() && *t >= 0.0).map(|t| t.min(86_400.0));
     let remote = method.starts_with("machine.")
         || params["on"].as_str().is_some_and(|m| !m.is_empty())
-        || params
-            .as_object()
-            .is_some_and(|p| p.values().any(|v| v.as_str().is_some_and(|v| v.contains('/') && !v.starts_with('/'))));
+        || ["terminal", "parent"]
+            .iter()
+            .any(|k| params[*k].as_str().is_some_and(|v| v.contains('/') && !v.starts_with('/')));
     let base = if remote { 300.0 } else { 30.0 };
     Duration::from_secs_f64(base + wait.unwrap_or(0.0))
 }
@@ -293,6 +293,8 @@ mod tests {
         assert_eq!(limit("machine.exec", &json!({"timeout": 60})), Duration::from_secs(360));
         assert_eq!(limit("terminal.run", &json!({"on": "box"})), Duration::from_secs(300));
         assert_eq!(limit("terminal.send", &json!({"terminal": "box/1", "timeout": 10})), Duration::from_secs(310));
+        let text = json!({"terminal": "t1", "text": "see src/a.rs", "timeout": 10});
+        assert_eq!(limit("terminal.send", &text), Duration::from_secs(40));
         assert_eq!(limit("terminal.wait", &json!({"timeout": -5})), Duration::from_secs(30));
         assert_eq!(limit("terminal.wait", &json!({"timeout": 1e30})), Duration::from_secs(86_430));
         assert_eq!(limit("terminal.list", &json!({})), Duration::from_secs(30));
