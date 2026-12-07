@@ -34,9 +34,9 @@ fn matches_the_recorded_answers() {
 use crate::review::testkit;
 
 /// A scheduler on a core that answers nothing but "no method", with one saved schedule that is running.
-fn scheduler_on_a_silent_core(tag: &str) -> (testkit::Temp, testkit::FakeCore, Scheduler) {
+fn scheduler_on_a_silent_core(tag: &str, starting: Vec<Value>) -> (testkit::Temp, testkit::FakeCore, Scheduler) {
     let tmp = testkit::Temp::new();
-    // SAFETY: the folder is private to the test that holds ENV; other tests only read the variable to place their logs
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
     unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
     std::fs::create_dir_all(tmp.state().join("assieme")).unwrap();
     let created = (Timestamp::now() - jiff::SignedDuration::from_hours(3)).to_string();
@@ -47,16 +47,14 @@ fn scheduler_on_a_silent_core(tag: &str) -> (testkit::Temp, testkit::FakeCore, S
     let sock = tmp.0.join("core.sock");
     let core = testkit::FakeCore::start(&sock, Default::default());
     let rt = Runtime::new("t", Some(sock));
-    let sched = Scheduler::new(rt, Box::new(|_, _, _, _, _| Ok(json!({}))), Box::new(Vec::new), None);
+    let sched = Scheduler::new(rt, Box::new(|_, _, _, _, _| Ok(json!({}))), Box::new(move || starting.clone()), None);
     (tmp, core, sched)
 }
 
-static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
-    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-tick");
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-tick", vec![]);
     sched.app_tick();
     let s = &load()[0];
     assert_eq!(s["running"], true);
@@ -67,10 +65,27 @@ fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
 
 #[test]
 fn run_now_refuses_when_core_does_not_answer() {
-    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-run");
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-run", vec![]);
     let err = sched.run_now("s1").unwrap_err();
     let said =
         "Assieme's runtime didn't answer, so it can't tell whether this schedule is running. Try again in a moment.";
     assert!(err.0.ends_with(said), "{}", err.0);
+}
+
+#[test]
+fn a_start_in_progress_is_going_even_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-start", vec![json!({"team": "silent-start"})]);
+    assert_eq!(sched.going("silent-start"), Some(true));
+    assert_eq!(sched.going("other"), None);
+}
+
+#[test]
+fn a_removed_schedule_is_kept_when_core_does_not_answer() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-removed", vec![]);
+    update("s1", json!({"removed": true, "done": true}));
+    sched.app_tick();
+    assert_eq!(load().len(), 1, "its finish couldn't reach the core, so it is not deleted");
 }

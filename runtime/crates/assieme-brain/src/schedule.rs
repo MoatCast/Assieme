@@ -400,7 +400,7 @@ impl Scheduler {
                 }
             }
             if flag(&s, "removed") {
-                if known == Some(false) {
+                if known.is_some() && !going {
                     let _lock = lock();
                     save_all(&load().into_iter().filter(|x| x["id"] != s["id"]).collect::<Vec<_>>());
                 }

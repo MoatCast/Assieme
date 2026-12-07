@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Held by every unit test that sets `XDG_STATE_HOME`, so two of them never change it under each other.
+pub static ENV: Mutex<()> = Mutex::new(());
+
 /// A scratch folder under /var/tmp (short paths keep sockets under the macOS limit), removed on drop.
 pub struct Temp(pub PathBuf);
 

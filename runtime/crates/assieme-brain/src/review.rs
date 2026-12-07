@@ -1356,7 +1356,8 @@ mod tests {
         let marker = w.project.join("RAN");
         let line = format!("touch {}", marker.display());
         let state = w._tmp.0.join("state");
-        // SAFETY: the folder is private to this test; other tests only read the variable to place their own logs
+        let _env = super::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
         scripts::allow(&w.team, "archive", &line).unwrap();
         assert!(scripts::allowed(&w.team, "archive", &line), "the yes was not kept");
