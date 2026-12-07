@@ -1728,13 +1728,17 @@ mod tests {
             }
         };
         for i in 0..20 {
-            add("template", "arms", if i < 12 { "progress" } else { "failed" }, Some(0.8));
+            add(
+                "template",
+                "arms",
+                ["progress", "escalated", "failed"][usize::from(i >= 12) + usize::from(i >= 13)],
+                Some(0.8),
+            );
         }
         for i in 0..10 {
             add("none", "arms", if i < 3 { "progress" } else { "failed" }, Some(0.8));
         }
         add("notice", "arms", "progress", Some(0.8));
-        add("template", "arms", "escalated", Some(0.8));
         add("template", "shadow", "progress", Some(0.8));
         add("template", "arms", "failed", None);
         add("none", "arms", "progress", None);
@@ -1752,9 +1756,9 @@ mod tests {
             (&json!(21), &json!(12), &json!(10), &json!(3))
         );
         assert_eq!(high["held_stuck"], json!(0.7));
-        let lower = super::super::certify::newcombe_lower(12.0, 21.0, 3.0, 10.0, Z90);
+        let lower = super::super::certify::newcombe_lower(12.0, 20.0, 3.0, 10.0, Z90);
         assert_eq!(high["lower_90"], json!(lower));
-        assert!((high["difference"].as_f64().unwrap() - (12.0 / 21.0 - 0.3)).abs() < 1e-12);
+        assert!((high["difference"].as_f64().unwrap() - 0.3).abs() < 1e-12);
         assert_eq!(u["p_below_0.5"]["template"], json!(0));
         assert_eq!(u["p_below_0.5"]["difference"], Value::Null);
         assert_eq!(r["kinds"]["claude"]["uplift"]["live"]["all"]["template"], json!(0), "shadow rows are left out");
