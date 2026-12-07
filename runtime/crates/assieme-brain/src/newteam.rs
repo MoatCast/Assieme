@@ -473,6 +473,11 @@ fn write_team(
         .collect();
     let folder = team_folder(teams, name)?;
     let io = |e: std::io::Error| BrainError::new(e.to_string());
+    // a save that died between its two renames left the team only in `.old`: bring it back before anything removes it
+    let old = folder.with_file_name(format!(".{name}.old"));
+    if !folder.exists() && old.is_dir() {
+        std::fs::rename(&old, &folder).map_err(io)?;
+    }
     // a preset's own label is the person's: saving the team again keeps it
     let label = read_toml(&folder.join("team.toml")).and_then(|d| Some(d.get("label")?.as_str()?.to_string()));
     // written whole beside the team, then swapped in: a failed write leaves the old folder as it was. The leading dot
@@ -1519,6 +1524,36 @@ mod edit_tests {
         let (_, roles) = saved(&folder).unwrap();
         let job = |n: &str| roles.iter().find(|r| r["name"] == n).unwrap()["job"].clone();
         assert_eq!((job("a"), job("b")), (json!("x1"), json!("y1")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_recovers_a_folder_left_in_old() {
+        let dir = std::env::temp_dir().join(format!("save-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let teams = dir.join("teams");
+        std::fs::create_dir_all(&teams).unwrap();
+        let folder = save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).unwrap();
+        std::fs::write(folder.join("notes.md"), "keep").unwrap();
+        let old = teams.join(".t.old");
+        std::fs::rename(&folder, &old).unwrap(); // the process died between the two renames
+        save("/tmp/proj", &two_roles(), &Map::new(), "t", &teams, None).unwrap();
+        assert!(!old.exists());
+        assert_eq!(saved(&folder).unwrap().1.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn swap_puts_the_old_folder_back_when_the_second_rename_fails() {
+        let dir = std::env::temp_dir().join(format!("swap-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (folder, new, old) = (dir.join("t"), dir.join("t.new"), dir.join("t.old"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("team.toml"), "old").unwrap();
+        // `new` does not exist, so the second rename fails
+        assert!(swap(&folder, &new, &old).is_err());
+        assert_eq!(std::fs::read_to_string(folder.join("team.toml")).unwrap(), "old");
+        assert!(!old.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
