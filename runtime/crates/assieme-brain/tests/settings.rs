@@ -9,10 +9,10 @@ fn settings_as_recorded() {
     let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-{}", std::process::id()));
     let mut wrong = vec![];
-    for c in &cases {
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("settings.json");
+    for (n, c) in cases.iter().enumerate() {
+        // a file of its own per case: the last good load is kept per file
+        let file = dir.join(n.to_string()).join("settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         if let Some(text) = c["file"].as_str() {
             std::fs::write(&file, text).unwrap();
         }
@@ -52,4 +52,38 @@ fn off_keep_awake_and_team_defaults_are_kept_and_checked() {
     assert!(set("defaults", json!({"level": "root"})).is_err());
     assert!(set("defaults", json!({"colour": "red"})).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn fresh(name: &str) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("settings.json")
+}
+
+#[test]
+fn missing_file_gives_defaults() {
+    assert_eq!(settings::load(Some(&fresh("missing"))), settings::defaults());
+}
+
+#[test]
+fn broken_file_after_a_good_one_keeps_the_good_one() {
+    let file = fresh("kept");
+    std::fs::write(&file, r#"{"fixes": {"nudge": "off"}}"#).unwrap();
+    assert_eq!(settings::load(Some(&file))["fixes"]["nudge"], "off");
+    std::fs::write(&file, r#"{"fixes": "#).unwrap();
+    assert_eq!(settings::load(Some(&file))["fixes"]["nudge"], "off");
+    // a change must not overwrite the file it could not read
+    assert!(settings::set_value("fixes.tell", &json!("ask"), Some(&file)).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"fixes": "#);
+}
+
+#[test]
+fn broken_file_with_no_good_one_asks() {
+    let file = fresh("asks");
+    std::fs::write(&file, "not json").unwrap();
+    let got = settings::load(Some(&file));
+    for k in ["nudge", "compact", "tell", "quiet"] {
+        assert_eq!(got["fixes"][k], "ask", "{k}");
+    }
 }

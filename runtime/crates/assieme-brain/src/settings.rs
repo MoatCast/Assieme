@@ -1,9 +1,10 @@
-//! The app's settings: a small JSON file in the state folder. A damaged file gives the defaults, which are Automatic:
-//! only the exact words 'ask' and 'off' keep a fix on asking or off.
+//! The app's settings: a small JSON file in the state folder. No file gives the defaults, which are Automatic: only the exact
+//! words 'ask' and 'off' keep a fix on asking or off. A file that cannot be read never means Automatic.
 use crate::reviewer::sources::{self, Source};
 use crate::server::BrainError;
 use crate::util;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -151,9 +152,29 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s
 }
 
-fn read(file: &Path) -> Option<Value> {
-    let text = String::from_utf8(std::fs::read(file).ok()?).ok()?;
-    util::parse_json(&text).ok()
+/// The file's settings object: `Ok(None)` when there is no file, `Err` when it is there but cannot be read.
+fn read(file: &Path) -> Result<Option<Map<String, Value>>, ()> {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    match String::from_utf8(bytes).ok().and_then(|t| util::parse_json(&t).ok()) {
+        Some(Value::Object(o)) => Ok(Some(o)),
+        _ => Err(()),
+    }
+}
+
+/// The last good load of each file.
+static LAST: Mutex<BTreeMap<PathBuf, Value>> = Mutex::new(BTreeMap::new());
+
+/// What a file nobody could read gives when no good load came before: every fix asks.
+fn cautious() -> Value {
+    let mut s = defaults();
+    for k in FIXES {
+        s["fixes"][k] = json!("ask");
+    }
+    s
 }
 
 /// Defaults for new teams: {agent, model, level, container}, each optional.
@@ -204,11 +225,19 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     Ok((top.into(), sub.into()))
 }
 
-/// The settings, cleaned: a damaged file gives the defaults.
+/// The settings, cleaned: no file gives the defaults; a file that cannot be read gives the last good load of it, else
+/// every fix asking.
 pub fn load(file: Option<&Path>) -> Value {
-    match read(file.map_or_else(path, Path::to_path_buf).as_path()) {
-        Some(Value::Object(raw)) => clean(&raw),
-        _ => defaults(),
+    let file = file.map_or_else(path, Path::to_path_buf);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match read(&file) {
+        Ok(Some(raw)) => {
+            let s = clean(&raw);
+            last.insert(file, s.clone());
+            s
+        }
+        Ok(None) => defaults(),
+        Err(()) => last.get(&file).cloned().unwrap_or_else(cautious),
     }
 }
 
@@ -216,7 +245,7 @@ pub fn load(file: Option<&Path>) -> Value {
 pub fn migrate(file: Option<&Path>) -> bool {
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let file = file.map_or_else(path, Path::to_path_buf);
-    let Some(Value::Object(raw)) = read(&file) else { return false };
+    let Ok(Some(raw)) = read(&file) else { return false };
     let mut s = clean(&raw);
     if s["fixes_version"].as_f64().unwrap_or(0.0) >= 2.0 {
         return false;
@@ -231,13 +260,17 @@ pub fn migrate(file: Option<&Path>) -> bool {
 pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value, BrainError> {
     let (top, sub) = check(key, value)?;
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let at = file.map_or_else(path, Path::to_path_buf);
+    // never write over a file that could not be read
+    if read(&at).is_err() {
+        return Err(BrainError::new("the settings file cannot be read, so it was left as it is"));
+    }
     let mut s = load(file);
     if sub.is_empty() {
         s[&top] = value.clone();
     } else {
         s[&top][&sub] = value.clone();
     }
-    let at = file.map_or_else(path, Path::to_path_buf);
     crate::quiet::write_json(&at, &s).map_err(|e| BrainError::new(e.to_string()))?;
     Ok(load(file))
 }
