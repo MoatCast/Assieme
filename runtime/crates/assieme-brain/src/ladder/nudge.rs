@@ -844,31 +844,38 @@ pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
 }
 
 /// Template against held-back alarms of one stage, by the stuck model's p at the alarm: intention to treat, with
-/// progress as outcome `Progress` only (an escalation means the person stepped in). `held_stuck`, the share of held
-/// alarms that did not progress, stands in for p, which comes from a balanced fit and is not calibrated.
+/// progress as outcome `Progress` only (an escalation means the person stepped in). `held_stuck`, the share of scored
+/// held alarms that failed or escalated, stands in for p, which comes from a balanced fit and is not calibrated.
 fn uplift(rows: &[&Map<String, Value>], p_of: &dyn Fn(&Map<String, Value>) -> Option<f64>) -> Value {
-    // (template n, template progress, held n, held progress) per band: all, p < 0.5, p >= 0.5
-    let mut c = [[0usize; 4]; 3];
+    // (template n, template progress, held n, held progress, held scored, held stuck) per band: all, p < 0.5, p >= 0.5
+    let mut c = [[0usize; 6]; 3];
     for r in rows {
         let held = match r.get("arm").and_then(Value::as_str) {
             Some("template") => false,
             Some("none") => true,
             _ => continue,
         };
-        let progress = r.get("outcome").and_then(Value::as_str) == Some("progress");
+        let outcome = r.get("outcome").and_then(Value::as_str);
+        let progress = outcome == Some("progress");
+        let stuck = matches!(outcome, Some("failed" | "escalated"));
         let bands = [Some(0), p_of(r).map(|p| 1 + usize::from(p >= 0.5))];
         for b in bands.into_iter().flatten() {
             let i = if held { 2 } else { 0 };
             c[b][i] += 1;
             c[b][i + 1] += usize::from(progress);
+            if held {
+                c[b][4] += usize::from(progress || stuck);
+                c[b][5] += usize::from(stuck);
+            }
         }
     }
-    let u = |[n1, k1, n2, k2]: [usize; 4]| {
+    let u = |[n1, k1, n2, k2, scored, stuck]: [usize; 6]| {
         let both = n1 > 0 && n2 > 0;
         let diff = both.then(|| k1 as f64 / n1 as f64 - k2 as f64 / n2 as f64);
         let lower = both.then(|| newcombe(k1 as f64, n1 as f64, k2 as f64, n2 as f64));
         serde_json::json!({"template": n1, "template_progress": k1, "held": n2, "held_progress": k2,
-            "held_stuck": (n2 > 0).then(|| (n2 - k2) as f64 / n2 as f64), "difference": diff, "lower_90": lower})
+            // held_stuck: the stuck share of held alarms with a scored outcome; pending alarms are excluded
+            "held_stuck": (scored > 0).then(|| stuck as f64 / scored as f64), "difference": diff, "lower_90": lower})
     };
     serde_json::json!({"all": u(c[0]), "p_below_0.5": u(c[1]), "p_at_least_0.5": u(c[2])})
 }
@@ -1736,7 +1743,12 @@ mod tests {
             );
         }
         for i in 0..10 {
-            add("none", "arms", if i < 3 { "progress" } else { "failed" }, Some(0.8));
+            add(
+                "none",
+                "arms",
+                ["progress", "failed", "unscored"][usize::from(i >= 3) + usize::from(i == 9)],
+                Some(0.8),
+            );
         }
         add("notice", "arms", "progress", Some(0.8));
         add("template", "shadow", "progress", Some(0.8));
@@ -1755,7 +1767,8 @@ mod tests {
             (&high["template"], &high["template_progress"], &high["held"], &high["held_progress"]),
             (&json!(20), &json!(12), &json!(10), &json!(3))
         );
-        assert_eq!(high["held_stuck"], json!(0.7));
+        // 6 failed of 9 scored held alarms: the unscored one is left out
+        assert!((high["held_stuck"].as_f64().unwrap() - 6.0 / 9.0).abs() < 1e-12);
         let lower = super::super::certify::newcombe_lower(12.0, 20.0, 3.0, 10.0, Z90);
         assert_eq!(high["lower_90"], json!(lower));
         assert!((high["difference"].as_f64().unwrap() - 0.3).abs() < 1e-12);
