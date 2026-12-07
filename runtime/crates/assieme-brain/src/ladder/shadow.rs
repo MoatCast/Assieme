@@ -176,7 +176,10 @@ pub(crate) struct Tail {
 /// The "No progress" rows logged in the last 30 minutes, the latest per agent.
 pub(crate) fn tails(log: &Path, now: Timestamp) -> Vec<Tail> {
     let mut latest: BTreeMap<String, (Timestamp, Tail)> = BTreeMap::new();
-    for d in read(Some(log)).into_iter().filter(|d| d.detector == "unproductive_tail") {
+    // only the newest 64 KiB: this runs on every menu bar poll
+    let text = crate::menubar::tail(log, 64 * 1024);
+    let rows = text.lines().filter_map(|l| Decision::from_json(&serde_json::from_str(l).ok()?));
+    for d in rows.filter(|d| d.detector == "unproductive_tail") {
         let (Some(calls), true) = (d.evidence["value"].as_u64(), now.as_second() - d.logged.as_second() < TAIL_FRESH_S)
         else {
             continue;
@@ -896,6 +899,12 @@ mod tests {
             assert!(record(&d, Some(&log)));
         }
         assert!(record(&decision("repeat_error"), Some(&log)));
+        // a row near the end of a log over 64 KiB is still found; the cut first line is dropped
+        let filler = format!("{}\n", decision("monologue").to_json()).repeat(600);
+        let mut text = std::fs::read_to_string(&log).unwrap();
+        text.insert_str(0, &filler);
+        std::fs::write(&log, text).unwrap();
+        assert!(std::fs::metadata(&log).unwrap().len() > 64 * 1024);
         let mut found = tails(&log, at(1850));
         found.sort_by(|x, y| x.agent.cmp(&y.agent));
         assert_eq!(

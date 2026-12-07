@@ -118,7 +118,7 @@ impl<'a> Ladder<'a> {
 }
 
 /// The last `max` bytes of `file`, from a whole line; empty when it can't be read.
-fn tail(file: &Path, max: u64) -> String {
+pub(crate) fn tail(file: &Path, max: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(file) else { return String::new() };
     let len = f.metadata().map_or(0, |m| m.len());
@@ -751,9 +751,10 @@ mod tests {
     use crate::review::testkit::{ENV, Temp};
 
     /// A menu bar whose state folder is `tmp`'s, over one team `t` with agent `solo` (a transcript path) in `state`.
-    fn bar(tmp: &Temp, state: &str) -> (Menubar, Teams) {
+    fn bar(tmp: &Temp, state: &str) -> (Menubar, Teams, StateHome) {
         let dir = tmp.state().join("assieme");
         std::fs::create_dir_all(&dir).unwrap();
+        let home = StateHome(std::env::var_os("XDG_STATE_HOME"));
         // SAFETY: the caller holds testkit::ENV
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
         let rt = Runtime::new("t", Some(tmp.0.join("core.sock")));
@@ -769,7 +770,21 @@ mod tests {
         let bar = Menubar::new(brain, reviews);
         let built = json!({"panes": [{"role": "solo", "state": state, "address": "w1"}]});
         let agent = Agent { path: "/logs/solo.jsonl".into(), ..Default::default() };
-        (bar, vec![("t".to_string(), built, BTreeMap::from([("w1".to_string(), agent)]))])
+        (bar, vec![("t".to_string(), built, BTreeMap::from([("w1".to_string(), agent)]))], home)
+    }
+
+    /// Puts XDG_STATE_HOME back as it was when the test ends.
+    struct StateHome(Option<std::ffi::OsString>);
+    impl Drop for StateHome {
+        fn drop(&mut self) {
+            // SAFETY: the test holds testkit::ENV until it ends
+            unsafe {
+                match &self.0 {
+                    Some(v) => std::env::set_var("XDG_STATE_HOME", v),
+                    None => std::env::remove_var("XDG_STATE_HOME"),
+                }
+            }
+        }
     }
 
     fn now() -> Timestamp {
@@ -798,7 +813,7 @@ mod tests {
     fn a_tail_notifies_a_team_of_one_once() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
-        let (bar, teams) = bar(&tmp, "working");
+        let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         let st = json!({});
         let sent = poll(&bar, &teams, &st);
@@ -815,7 +830,7 @@ mod tests {
         assert_eq!(key, format!("tail|/logs/solo.jsonl|{}", &iso(now() - jiff::SignedDuration::from_secs(90))[..16]));
         assert!(poll(&bar, &teams, &st).is_empty(), "a second poll");
         // a restarted app, and the same alarm logged again
-        let (again, teams) = self::bar(&tmp, "working");
+        let (again, teams, _again_home) = self::bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 43);
         assert!(poll(&again, &teams, &st).is_empty(), "after a restart");
     }
@@ -824,7 +839,7 @@ mod tests {
     fn a_tail_for_an_agent_outside_assieme_is_skipped() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
-        let (bar, teams) = bar(&tmp, "working");
+        let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/other.jsonl", 42);
         assert!(poll(&bar, &teams, &json!({})).is_empty());
     }
@@ -833,7 +848,7 @@ mod tests {
     fn tails_respect_the_needs_you_switch() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
-        let (bar, teams) = bar(&tmp, "working");
+        let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         assert!(poll(&bar, &teams, &json!({"notify": {"needs_you": false}})).is_empty());
         assert_eq!(poll(&bar, &teams, &json!({"notify": {"needs_you": true}})).len(), 1);
@@ -843,9 +858,12 @@ mod tests {
     fn a_pane_already_stuck_gets_no_tail_notification() {
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
-        let (bar, teams) = bar(&tmp, "stuck");
+        let (bar, teams, _home) = bar(&tmp, "stuck");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         let sent = poll(&bar, &teams, &json!({}));
         assert!(sent.iter().all(|e| s(e, "kind") != "progress"), "{sent:?}");
+        // the same row notifies once the pane is working
+        let (bar, teams, _home) = self::bar(&tmp, "working");
+        assert_eq!(poll(&bar, &teams, &json!({})).iter().filter(|e| s(e, "kind") == "progress").count(), 1);
     }
 }
