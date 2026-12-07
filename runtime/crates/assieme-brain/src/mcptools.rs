@@ -353,10 +353,6 @@ impl Tools {
         };
         let address = row["address"].as_str().unwrap_or("");
         self.rt.kill(address)?;
-        // no saved folder to tidy when the team name isn't one: the agent itself has stopped
-        if let Ok(folder) = newteam::team_folder(&self.teams, team) {
-            let _ = newteam::forget_role(&folder, role);
-        }
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {
             action: "stop_agent",
@@ -570,4 +566,45 @@ impl Tools {
 
 fn base(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::testkit::{ENV, FakeCore, Temp};
+
+    #[test]
+    fn stop_agent_keeps_the_role_saved() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let project = tmp.git_repo("proj");
+        let teams = tmp.0.join("teams");
+        let roles = [
+            json!({"name": "a", "agent": "claude", "job": "plans"}),
+            json!({"name": "b", "agent": "claude", "job": "builds"}),
+        ];
+        newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
+        let live = json!({"terminals": [{"address": "t2", "state": "live",
+            "labels": {"assieme.team": "crew", "assieme.role": "b"}}]});
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(&sock, [("terminal.list", live), ("terminal.kill", json!({}))].into());
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
+        let brain = Brain::new(
+            tmp.0.join("claude"),
+            tmp.0.join("codex"),
+            rt.clone(),
+            starter.clone(),
+            Arc::new(Answers::new()),
+        );
+        let tools = Tools { rt, brain: Arc::new(brain), starter, scheduler: None, teams: teams.clone() };
+
+        tools.stop_agent("crew", "b").unwrap();
+
+        assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t2"})]);
+        let saved = newteam::roster("crew", Some(&teams));
+        assert!(saved.contains_key("a") && saved.contains_key("b"), "{saved:?}");
+    }
 }
