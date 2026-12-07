@@ -496,6 +496,9 @@ mod tests {
             same_input_run: 13.0,
             tokens_per_step_last10: 14.0,
             codex: 15.0,
+            unproductive_tail: 16.0,
+            edits_last10: 17.0,
+            failing_repeats_last10: 18.0,
         };
         let v = serde_json::to_value(&f).unwrap();
         for (i, name) in Features::NAMES.iter().enumerate() {

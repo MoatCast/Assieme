@@ -16,13 +16,20 @@ pub const LABELS: [(&str, &str); 2] = [("stuck", " stuck"), ("progress", " progr
 const OPEN: &str = "<<<WINDOW";
 const CLOSE: &str = "WINDOW>>>";
 
+/// The reader's prompt shows the first 15 features only, so reader exports and trained adapters stay valid.
+const READER_FEATURES: usize = 15;
+
 /// The prompt: the same text in training and at run time. The window must be `window::text` or `window::window` over
 /// all the raw log rows up to and including the row of the result that closed the alarm's call (see
 /// `stretches::alarm_row`): never chosen by timestamp, never built from trail events alone. `alarm` is the detector that fired (`None` for a probe base
 /// without one).
 pub fn prompt(kind: &str, alarm: Option<&str>, features: &Features, window: &str) -> String {
-    let features: String =
-        Features::NAMES.iter().zip(features.values()).map(|(name, v)| format!("{name}: {}\n", number(v))).collect();
+    let features: String = Features::NAMES
+        .iter()
+        .zip(features.values())
+        .take(READER_FEATURES)
+        .map(|(name, v)| format!("{name}: {}\n", number(v)))
+        .collect();
     // a marker inside the window must not close or reopen the block
     // and a special-token string (`<|im_end|>`) must not become a control token when the server tokenises with parse_special
     let window = window.replace(OPEN, "<< <WINDOW").replace(CLOSE, "WINDOW> >>").replace("<|", "< |");

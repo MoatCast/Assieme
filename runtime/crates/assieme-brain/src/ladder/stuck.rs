@@ -218,7 +218,7 @@ mod tests {
     }
 
     /// A folder with a log, a shadow log path, and the stuck model's weights (`coef`) and thresholds, if given.
-    fn setup(coef: Option<[f64; 15]>, threshold: Option<Value>) -> (tempfile::TempDir, Log, Runner, PathBuf) {
+    fn setup(coef: Option<[f64; 18]>, threshold: Option<Value>) -> (tempfile::TempDir, Log, Runner, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("stuck");
         std::fs::create_dir(&dir).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn each_loop_alarm_gets_one_stuck_model_decision() {
         use std::os::unix::fs::PermissionsExt;
-        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), Some(json!({"claude": 0.4, "codex": null})));
         let step2 = loop_once_with(&mut t, &r, &shadow, true);
         let got = stuck_log(&shadow);
         assert_eq!(got.len(), step2.len());
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_polling_alarm_is_logged_but_never_acted_on() {
-        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), Some(json!({"claude": 0.4, "codex": null})));
         loop_once(&mut t, &r, &shadow);
         let got = stuck_log(&shadow);
         assert_eq!(got.len(), 1);
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_threshold_certified_for_other_weights_is_ignored() {
-        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4, "codex": null})));
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), Some(json!({"claude": 0.4, "codex": null})));
         let dir = r.stuck.dir.clone();
         let mut th: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("threshold.json")).unwrap()).unwrap();
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn a_null_threshold_logs_act_false() {
         for threshold in [Some(json!({"claude": null, "codex": null})), None] {
-            let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), threshold);
+            let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), threshold);
             loop_once_with(&mut t, &r, &shadow, true);
             let got = stuck_log(&shadow);
             assert!(!got.is_empty());
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn stuck_decisions_never_enter_shadow_jsonl() {
-        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4})));
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), Some(json!({"claude": 0.4})));
         let step2 = loop_once(&mut t, &r, &shadow);
         assert!(step2.iter().all(|d| d.step == 2));
         assert!(shadow::read(Some(&shadow)).iter().all(|d| d.step == 2 && d.detector != "stuck_model"));
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn a_first_sight_history_makes_no_stuck_decision() {
-        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 15]), Some(json!({"claude": 0.4})));
+        let (_tmp, mut t, r, shadow) = setup(Some([0.0; 18]), Some(json!({"claude": 0.4})));
         t.prompt();
         (0..6).for_each(|_| t.call("ls"));
         r.tick(&agents(&t), at(100), Some(&shadow));
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn live_features_equal_replay_features() {
         // coefficients that tell every feature apart
-        let coef: [f64; 15] = std::array::from_fn(|i| (i + 1) as f64 / 10.0);
+        let coef: [f64; 18] = std::array::from_fn(|i| (i + 1) as f64 / 10.0);
         let (_tmp, mut t, r, shadow) = setup(Some(coef), Some(json!({"claude": null})));
         t.prompt();
         r.tick(&agents(&t), at(100), Some(&shadow));

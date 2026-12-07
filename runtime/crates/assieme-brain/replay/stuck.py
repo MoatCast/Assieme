@@ -19,7 +19,8 @@ TEST_PUBLIC = os.path.join(_STATE_HOME, 'assieme/ladder/testset/test-public.json
 SALT = 'assieme-stuck-groups-1'
 NAMES = ['repeat_same', 'repeat_error', 'alternating', 'cusum_failures', 'alarm_ratio', 'steps_in_turn',
          'secs_in_turn', 'steps_since_new_edit', 'secs_since_new_edit', 'secs_since_pass', 'fails_last10',
-         'distinct_inputs_last10', 'same_input_run', 'tokens_per_step_last10', 'codex']
+         'distinct_inputs_last10', 'same_input_run', 'tokens_per_step_last10', 'codex', 'unproductive_tail', 'edits_last10',
+         'failing_repeats_last10']
 
 
 def _h(session):

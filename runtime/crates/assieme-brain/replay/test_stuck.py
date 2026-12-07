@@ -163,9 +163,9 @@ def test_the_cli_writes_private_oof_weights_and_parity_and_prints_no_text(tmp_pa
     for name in ['oof.jsonl', 'weights.json', 'parity.json']:
         assert stat.S_IMODE(os.stat(state / name).st_mode) == 0o600
     w = json.loads((state / 'weights.json').read_text())
-    assert w['names'] == stuck.NAMES and len(w['coef']) == 15 and w['C'] == 1
+    assert w['names'] == stuck.NAMES and len(w['coef']) == 18 and w['C'] == 1
     par = json.loads((state / 'parity.json').read_text())
-    assert len(par['p']) == 50 and len(par['features'][0]) == 15
+    assert len(par['p']) == 50 and len(par['features'][0]) == 18
     oof = [json.loads(l) for l in (state / 'oof.jsonl').read_text().splitlines()]
     assert {'stage', 'nolabel'}.isdisjoint(r['session'] for r in oof)
     assert 'AUROC' in capsys.readouterr().out
