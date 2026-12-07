@@ -1242,7 +1242,15 @@ fn keep_awake(rt: &Runtime, held: &Mutex<Option<std::process::Child>>) {
 /// One round of the serve tick: plain notifications (only when the app isn't showing its own) and held quiet notes.
 fn notify_and_deliver(claude: &Path, codex: &Path, announcing: bool) {
     let now = status::now_utc();
-    let agents = status::collect(claude, codex, now, 12.0, false, status::running_cwds().as_ref(), None);
+    let agents = crate::ladder::not_staged(status::collect(
+        claude,
+        codex,
+        now,
+        12.0,
+        false,
+        status::running_cwds().as_ref(),
+        None,
+    ));
     let st = settings::load(None);
     let paused = crate::model::parse_ts(&st["notify_paused_until"]).is_some_and(|p| p > now);
     if announcing && !paused {

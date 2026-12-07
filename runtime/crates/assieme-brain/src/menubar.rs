@@ -589,7 +589,8 @@ impl Menubar {
         let now = status::now_utc();
         *self.polled.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
         let st = settings::load(None);
-        let (teams, agents) = self.brain.one_view(|| (self.teams(now), self.brain.collect(now)));
+        let (teams, agents) =
+            self.brain.one_view(|| (self.teams(now), crate::ladder::not_staged(self.brain.collect(now))));
         let stalls = status::stalls(&agents, now);
         // The brain's plain notifications take over if the app quits: they mustn't repeat what's been shown.
         live::announce(
