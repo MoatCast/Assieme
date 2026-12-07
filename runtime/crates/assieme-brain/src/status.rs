@@ -940,7 +940,11 @@ pub fn running_cwds() -> Option<BTreeSet<String>> {
     use std::process::Command;
     static AGENT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)").unwrap());
-    let ps = Command::new("ps").args(["-axo", "pid=,command="]).output().ok()?;
+    // A listing that hangs counts as "can't be told".
+    let run = |cmd: Command| crate::setup::run(cmd, None, std::time::Duration::from_secs(10)).ok().flatten();
+    let mut cmd = Command::new("ps");
+    cmd.args(["-axo", "pid=,command="]);
+    let ps = run(cmd)?;
     let ps = String::from_utf8_lossy(&ps.stdout);
     let pids: Vec<&str> = util::lines(&ps)
         .into_iter()
@@ -959,7 +963,9 @@ pub fn running_cwds() -> Option<BTreeSet<String>> {
         return Some(pids.iter().filter_map(|p| cwd(p)).map(|p| p.to_string_lossy().into_owned()).collect());
     }
     // macOS: one lsof call for all of them
-    let lsof = Command::new("lsof").args(["-a", "-d", "cwd", "-p", &pids.join(","), "-Fn"]).output().ok()?;
+    let mut cmd = Command::new("lsof");
+    cmd.args(["-a", "-d", "cwd", "-p", &pids.join(","), "-Fn"]);
+    let lsof = run(cmd)?;
     let out = String::from_utf8_lossy(&lsof.stdout);
     Some(util::lines(&out).into_iter().filter_map(|l| l.strip_prefix('n')).map(String::from).collect())
 }
