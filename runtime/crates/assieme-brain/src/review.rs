@@ -16,6 +16,20 @@ use std::time::{Duration, SystemTime};
 const MAX_DIFF: usize = 2_000_000;
 const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
+const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[cfg(test)]
+thread_local! {
+    static GIT_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+fn git_limit() -> Duration {
+    #[cfg(test)]
+    if let Some(d) = GIT_LIMIT.with(|l| l.get()) {
+        return d;
+    }
+    REVIEW_GIT_TIMEOUT
+}
 const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
 const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
 const LOCAL_CHANGES: &str =
@@ -65,7 +79,7 @@ impl G {
 }
 
 fn git(cwd: &str, args: &[&str]) -> G {
-    match worktree::git(cwd, args) {
+    match worktree::git_within(cwd, args, git_limit()) {
         Ok(o) => G {
             code: o.status.code().unwrap_or(-1),
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -1629,6 +1643,25 @@ mod tests {
         let u = w.review.unsaved_view("views", "dev").unwrap();
         assert_eq!(u["files"], json!(["ça.txt", "loose"]), "a rename's old path is not a file");
         assert!(w.review.compare_view("views", "dev", "nobody").is_err());
+    }
+
+    /// A git that hangs (a slow hook, a prompt) is stopped, so the merge lock is let go.
+    #[test]
+    fn a_hanging_git_does_not_hold_the_merge_lock() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = world("hang", false);
+        commit(&w.dev, "a", "a\n");
+        let hooks = tempfile::tempdir().unwrap();
+        let hook = hooks.path().join("pre-merge-commit");
+        std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&w.project, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]);
+        GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(2))));
+        let start = std::time::Instant::now();
+        let e = w.merge().unwrap_err();
+        GIT_LIMIT.with(|l| l.set(None));
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?} {}", start.elapsed(), e.message);
+        assert!(w.review.get(&w.team, "dev", false, false).is_ok());
     }
 
     /// A commit added after the person looked is never merged unseen.
