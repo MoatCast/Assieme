@@ -503,7 +503,9 @@ export type ReviewData = {
 /** The brain's evidence note on a finished agent (runtime/crates/assieme-brain/src/reviewer/note.rs). `state` and the
  *  facts' `state` are fixed keys the panel maps to its copy; `step` and `at` are filled where `row` is. */
 export type Mark = "matches" | "mismatch" | "cannot_tell";
-export type Cite = { row: number | null; file: string | null; line: number | null; step?: number; at?: string | null };
+/** `command`: the first word of the cited call's command ("pytest"), null when the row is not a call. */
+export type Cite = { row: number | null; file: string | null; line: number | null; step?: number; at?: string | null;
+  command?: string | null };
 export type Fact = { kind: "tests" | "outside_edits" | "skip_markers"; mark: Mark; state: string; more: number;
   text: { files: string[] }; cites: Cite[] };
 export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed";

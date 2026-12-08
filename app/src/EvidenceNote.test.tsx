@@ -11,7 +11,8 @@ vi.mock("./bridge", () => b);
 import { EvidenceNote } from "./EvidenceNote";
 
 const FACTS: ReviewerNote["facts"] = [
-  { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [{ row: 80, file: null, line: null, step: 38, at: "14:27" }] },
+  { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] },
+    cites: [{ row: 80, file: null, line: null, step: 38, at: "14:27", command: "pytest" }] },
   { kind: "outside_edits", mark: "mismatch", state: "outside", more: 0, text: { files: ["tests/conftest.py"] },
     cites: [{ row: 41, file: "tests/conftest.py", line: null, step: 22, at: "14:11" }] },
   { kind: "skip_markers", mark: "cannot_tell", state: "too_big", more: 0, text: { files: [] }, cites: [] },
@@ -66,6 +67,10 @@ test("shows three facts in order with their marks", async () => {
 
 test("cites steps and opens them", async () => {
   await show();
+  // Paper: "Step 38 · 14:27 · pytest", the command name in the code face
+  const first = document.querySelector(".evidence-fact .evidence-cite")!;
+  expect(first.textContent).toBe("Step 38 · 14:27 · pytest");
+  expect(first.querySelector("code")!.textContent).toBe("pytest");
   fireEvent.click(screen.getAllByRole("button", { name: "Step 38" })[0]);
   expect(onShowStep).toHaveBeenCalledWith(80, 38, "14:27");
   fireEvent.click(screen.getByRole("button", { name: "Step 22" }));
@@ -121,6 +126,8 @@ test("offers the choice once with the default source selected", async () => {
   expect(screen.getByText("qwen3-32b · no cost")).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: /Your Claude plan/ })).toHaveAttribute("aria-checked", "false");
   expect(screen.getByText("One call per review opened, up to 50 a day")).toBeInTheDocument();
+  // Paper draws Check claims as the secondary small key
+  expect(screen.getByRole("button", { name: "Check claims" })).toHaveClass("ui-key-secondary", "ui-key-sm");
   fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
   await flush();
   expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" });
@@ -137,6 +144,17 @@ test("Not now calls reviewerLater", async () => {
   expect(b.reviewerLater).toHaveBeenCalled();
   expect(screen.queryByText("Check what agents say against what they did?")).toBeNull();
   expect(screen.queryByText(/said$/)).toBeNull();
+});
+
+test("the reopened choice selects the source in use", async () => {
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "your Claude plan" }));
+  await flush();
+  expect(screen.getByRole("radio", { name: /Your Claude plan/ })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("radio", { name: /LM Studio on this Mac/ })).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "claude" });
 });
 
 test("the source link reopens the choice", async () => {
@@ -214,6 +232,18 @@ test("wrong link records once and reads Marked wrong", async () => {
   fireEvent.click(screen.getAllByRole("button", { name: "Wrong" })[2]); // the first claim: the marked line no longer reads Wrong
   await flush();
   expect(b.reviewerWrong).toHaveBeenLastCalledWith("shop", "tester", "abc", "tests_pass", "matches", 80);
+});
+
+test("a working note asks again until the agent finishes", async () => {
+  const working = { ...NOTE, state: "working" as const, facts: [], claims_state: "off" as const, source: null };
+  b.reviewerNote.mockResolvedValueOnce(working).mockResolvedValue(READY);
+  await show();
+  expect(screen.getByText("The agent is still working")).toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(document.querySelectorAll(".evidence-fact")).toHaveLength(3);
+  // ready: the polling stops
+  await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+  expect(b.reviewerNote).toHaveBeenCalledTimes(2);
 });
 
 test("still working shows no facts", async () => {

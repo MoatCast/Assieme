@@ -243,11 +243,14 @@ fn row_time(rows: &[Map<String, Value>], row: usize) -> Option<Timestamp> {
     rows.get(row)?.get("timestamp").and_then(crate::model::parse_ts)
 }
 
-/// A row cited, with its step number and time for "Step N · HH:MM".
-fn cited(v: &mut Value, rows: &[Map<String, Value>]) {
+/// A row cited, with its step number, time and command name for "Step N · HH:MM · pytest". The name is the first
+/// word of the call's scrubbed command; null when the row holds no command.
+fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
     if let Some(row) = v["row"].as_u64().map(|r| r as usize) {
         v["step"] = json!(turn::step_number(rows, row));
         v["at"] = hh_mm(row_time(rows, row));
+        let command = calls.iter().find(|c| c.row == row).map(|c| window::scrub_secrets(&c.command));
+        v["command"] = json!(command.as_deref().and_then(|c| c.split_whitespace().next()));
     }
 }
 
@@ -278,13 +281,16 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     let sentences: Vec<String> =
         claims::sentences(&claims::closing_message(&turn)).iter().map(|s| window::scrub_secrets(s)).collect();
     let length = std::fs::metadata(&main.path).map_or(0, |m| m.len());
-    let key = format!("{team}|{role}|{tip}|{length}|{}", claims::prompt_hash());
+    // the source is part of the key: a failure under one source is not shown once the person picks another
+    let source_id = serde_json::to_string(&env.source).unwrap_or_default();
+    let key = format!("{team}|{role}|{tip}|{length}|{}|{source_id}", claims::prompt_hash());
+    let calls = turn::raw(&turn.rows).calls;
     let shown: Vec<Value> = facts
         .iter()
         .map(|f| {
             let mut v = json!(f);
             v["text"] = json!({"files": v.as_object_mut().and_then(|o| o.remove("files"))});
-            v["cites"].as_array_mut().into_iter().flatten().for_each(|c| cited(c, &turn.rows));
+            v["cites"].as_array_mut().into_iter().flatten().for_each(|c| cited(c, &turn.rows, &calls));
             v
         })
         .collect();
@@ -317,7 +323,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
                 // the agent's own sentence, scrubbed already, on one line
                 let text = sentences.get(c.claim.sentence.wrapping_sub(1)).map_or("", String::as_str);
                 v["sentence_text"] = json!(text.split_whitespace().collect::<Vec<_>>().join(" "));
-                cited(&mut v, &rows);
+                cited(&mut v, &rows, &calls);
                 v
             })
             .collect::<Vec<_>>()
@@ -623,6 +629,8 @@ mod tests {
         assert_eq!(facts[0]["state"], "none_ran");
         // a cite carries its row and its step number
         assert_eq!((&facts[0]["cites"][0]["row"], &facts[0]["cites"][0]["step"]), (&json!(1), &json!(2)));
+        // the cited row is an edit, which has no command to name
+        assert_eq!(facts[0]["cites"][0]["command"], Value::Null);
         assert_eq!(facts[1]["text"], json!({"files": []}));
         assert_eq!(n["source"], "LM Studio on this Mac");
         open.send(()).unwrap();
@@ -641,11 +649,11 @@ mod tests {
         let n = w.note(&env, "abc");
         assert_eq!(n["claims_state"], "ready");
         assert_eq!(w.calls.load(Ordering::SeqCst), 1);
-        // the claim's text is the agent's own sentence, and its mark the brain's: no test ran after the edit
+        // the claim's text is the agent's own sentence, and its mark the brain's: no test ran, so no step shows it
         let c = &n["claims"][0];
         assert_eq!(
-            (&c["sentence_text"], &c["mark"], &c["claim"]["kind"]),
-            (&json!(SAID), &json!("mismatch"), &json!("tests_pass"))
+            (&c["sentence_text"], &c["mark"], &c["claim"]["kind"], &c["row"]),
+            (&json!(SAID), &json!("cannot_tell"), &json!("tests_pass"), &Value::Null)
         );
     }
 
@@ -679,6 +687,7 @@ mod tests {
         write(&w.session, &grown);
         let n = w.note(&env, "abc");
         assert_eq!((&n["facts"][0]["state"], &n["claims_state"]), (&json!("passed"), &json!("pending")));
+        assert_eq!(n["facts"][0]["cites"][0]["command"], "pytest");
         w.settle();
         assert_eq!(w.note(&env, "abc")["claims"][0]["mark"], "matches");
         assert_eq!(w.calls.load(Ordering::SeqCst), 2);
@@ -844,6 +853,22 @@ mod tests {
         let text = std::fs::read_to_string(w.dir.path().join("notes.json")).unwrap();
         assert!(text.contains("\"at\":null"), "{text}");
         assert_eq!(w.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_call_under_one_source_is_not_shown_under_another() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(server(), None, tests_pass())).unwrap();
+        env.ask = Arc::new(|_, _| None);
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["reason"], "failed");
+        // the person picks the Claude plan: its own call, not LM Studio's failure
+        let claude = w.env(Source::Claude, None, tests_pass());
+        assert_eq!(w.note(&claude, "abc")["claims_state"], "pending");
+        w.settle();
+        assert_eq!(w.note(&claude, "abc")["claims_state"], "ready");
     }
 
     #[test]

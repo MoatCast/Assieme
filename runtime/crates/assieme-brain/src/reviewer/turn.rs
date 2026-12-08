@@ -75,33 +75,28 @@ pub fn sessions(worktree: &Path, since: Timestamp, claude_dir: &Path, codex_dir:
     let cwd = worktree.to_string_lossy().into_owned();
     let folder =
         claude_dir.join(cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
-    let mut files = vec![];
-    jsonl_files(&folder, &mut files);
+    // filtered by modified time before any head is read: the Codex folder holds every project's sessions
+    let recent = |dir: &Path| {
+        let mut files = vec![];
+        jsonl_files(dir, &mut files);
+        let modified = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(stamp);
+        files.into_iter().filter_map(|p| modified(&p).filter(|m| *m >= since).map(|m| (p, m))).collect::<Vec<_>>()
+    };
     let mut found = vec![];
-    for path in files {
+    for (path, m) in recent(&folder) {
         let subagent = path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "subagents"));
         let started = head(&path).1;
-        found.push(Session { path, source: "claude", subagent, cwd: cwd.clone(), started });
+        found.push((Session { path, source: "claude", subagent, cwd: cwd.clone(), started }, m));
     }
-    let mut files = vec![];
-    jsonl_files(codex_dir, &mut files);
-    for path in files {
+    for (path, m) in recent(codex_dir) {
         let (Some(first), started) = head(&path) else { continue };
         let Some(Value::Object(p)) = first.get("payload") else { continue };
         if p.get("cwd").and_then(Value::as_str) != Some(&cwd) {
             continue;
         }
         let subagent = p.get("source").is_some_and(|s| s.get("subagent").is_some());
-        found.push(Session { path, source: "codex", subagent, cwd: cwd.clone(), started });
+        found.push((Session { path, source: "codex", subagent, cwd: cwd.clone(), started }, m));
     }
-    let mut found: Vec<(Session, Option<Timestamp>)> = found
-        .into_iter()
-        .map(|s| {
-            let m = std::fs::metadata(&s.path).and_then(|m| m.modified()).ok().and_then(stamp);
-            (s, m)
-        })
-        .filter(|(_, m)| m.is_some_and(|m| m >= since))
-        .collect();
     found.sort_by_key(|(_, m)| *m);
     found.into_iter().map(|(s, _)| s).collect()
 }

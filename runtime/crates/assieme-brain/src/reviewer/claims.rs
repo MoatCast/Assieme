@@ -104,7 +104,7 @@ pub fn schema() -> &'static Value {
     &SCHEMA
 }
 
-/// Whether the sentence says it did not, by whole word (`n't` and `no ` anywhere).
+/// Whether the sentence says it did not: `n't` anywhere, every other negation (`no` included) as a whole word.
 fn negated(sentence: &str) -> bool {
     let lower = sentence.to_lowercase().replace(['\u{2019}', '\u{2018}', '`'], "'");
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
@@ -209,7 +209,8 @@ pub fn check(
                 .is_some_and(|c| crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1));
             match fact.mark {
                 Mark::Matches if full => done(Mark::Matches, row),
-                Mark::Mismatch => done(Mark::Mismatch, row),
+                // no test ran: no step shows the claim either way; a failed run is still a mismatch
+                Mark::Mismatch if fact.state != "none_ran" => done(Mark::Mismatch, row),
                 _ => done(Mark::CannotTell, None),
             }
         }
@@ -352,6 +353,10 @@ mod tests {
         assert_eq!((narrow.mark, narrow.row), (Mark::CannotTell, None));
         let failed = run(ClaimKind::TestsPass, "cargo test", true);
         assert_eq!((failed.mark, failed.row), (Mark::Mismatch, Some(2)));
+        // no test ran: no step shows it either way, and no edit is cited
+        let t = turn(&[edit(0), bash(1, "ls", false)]);
+        let none = check(&claim(ClaimKind::TestsPass, None), &[facts::tests(&t, &[])], &t, None, 0, false, &[]);
+        assert_eq!((none.mark, none.row), (Mark::CannotTell, None));
     }
 
     #[test]

@@ -5,7 +5,7 @@ import {
 } from "./bridge";
 import { Key, TextAction } from "./ui";
 
-/** How often the panel asks again while the claims are being listed. */
+/** How often the panel asks again while the claims are being listed or the agent is still working. */
 const PENDING_MS = 3000;
 
 const MARKS: Record<Mark, string> = { matches: "✓", mismatch: "!", cannot_tell: "–" };
@@ -67,7 +67,8 @@ function StepLink({ cite, label, onShowStep }: { cite: { row: number | null; ste
 /** Where a fact comes from: "Step N · HH:MM", a file and line of the diff, or a file no step names. */
 function CiteText({ fact, cite, named, open }: { fact: Fact; cite: Cite; named: boolean; open: Open }) {
   const file = named && cite.file ? <><code>{cite.file}</code>: </> : null;
-  if (cite.row !== null && cite.step) return <span>{file}<StepLink cite={cite} label="Step" onShowStep={open.onShowStep} /></span>;
+  if (cite.row !== null && cite.step)
+    return <span>{file}<StepLink cite={cite} label="Step" onShowStep={open.onShowStep} />{cite.command && <> · <code>{cite.command}</code></>}</span>;
   if (fact.kind === "outside_edits") return <span>{file}{file ? "not in its steps" : "Not in its steps"}</span>;
   if (!cite.file) return null;
   return (
@@ -123,16 +124,26 @@ function sourceText(s: ReviewerSource, cap: number): [string, string] {
 }
 
 /** Paper "evidence note, claim check not chosen yet": the one-time choice of who lists the claims. */
-function Choice({ cap, onChoose, onNotNow }: { cap: number; onChoose: (s: ReviewerSource) => Promise<void>; onNotNow: () => Promise<void> }) {
+function Choice({ cap, current, onChoose, onNotNow }: {
+  cap: number;
+  current: string | null; // the source in use, as `Source::name` gives it
+  onChoose: (s: ReviewerSource) => Promise<void>;
+  onNotNow: () => Promise<void>;
+}) {
   const [sources, setSources] = useState<ReviewerSource[] | null>(null);
   const [picked, setPicked] = useState(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let stopped = false;
-    reviewerSources().then((r) => !stopped && setSources(r.sources), () => !stopped && setSources([]));
+    reviewerSources().then((r) => {
+      if (stopped) return;
+      setSources(r.sources);
+      const inUse = r.sources.findIndex((s) => sourceText(s, cap)[0].toLowerCase() === current?.toLowerCase());
+      if (inUse >= 0) setPicked(inUse);
+    }, () => !stopped && setSources([]));
     return () => { stopped = true; };
-  }, []);
+  }, []); // read once, when the choice opens
   const run = (fn: () => Promise<void>) => {
     setBusy(true);
     setProblem("");
@@ -161,7 +172,7 @@ function Choice({ cap, onChoose, onNotNow }: { cap: number; onChoose: (s: Review
       )}
       {problem && <p className="evidence-problem" role="alert">{problem}</p>}
       <div className="evidence-choice-actions">
-        <Key kind="primary" size="sm" disabled={busy || !sources?.length} onClick={() => run(() => onChoose(sources![picked]))}>Check claims</Key>
+        <Key size="sm" disabled={busy || !sources?.length} onClick={() => run(() => onChoose(sources![picked]))}>Check claims</Key>
         <TextAction disabled={busy} onClick={() => run(onNotNow)}>Not now</TextAction>
       </div>
     </div>
@@ -192,7 +203,7 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
         const n = await reviewerNote(team, role, tip);
         if (stopped) return;
         setNote(n ?? null);
-        if (n?.claims_state === "pending") timer = setTimeout(() => void poll(), PENDING_MS);
+        if (n?.claims_state === "pending" || n?.state === "working") timer = setTimeout(() => void poll(), PENDING_MS);
       } catch {
         if (!stopped) setNote(null); // an older brain, or a failed read: the review works without the note
       }
@@ -250,7 +261,7 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
         </div>
       ))}
       {choosing ? (
-        <Choice cap={note.cap}
+        <Choice cap={note.cap} current={note.source}
           onChoose={async (s) => { await reviewerChoose(s); setReopened(false); setAsked((n) => n + 1); }}
           onNotNow={async () => {
             if (reopened) await reviewerChoose({ kind: "none" }); // reopened from "listed by": Not now turns the checks off

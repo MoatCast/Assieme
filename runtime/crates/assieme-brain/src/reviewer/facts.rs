@@ -287,7 +287,8 @@ pub fn skip_markers(diff: Option<&str>) -> Fact {
     } else {
         "none_added"
     };
-    let cites: Vec<Cite> = marked.into_iter().chain(deleted).collect();
+    // `added` names only the marked files: a deleted test file is not one with a skip marker
+    let cites: Vec<Cite> = if marked.is_empty() { deleted } else { marked };
     if cites.is_empty() {
         return fact(FactKind::SkipMarkers, Mark::Matches, state);
     }
@@ -556,6 +557,14 @@ mod tests {
         let d = "diff --git a/tests/old_test.py b/tests/old_test.py\ndeleted file mode 100644\n--- a/tests/old_test.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n";
         let f = skip_markers(Some(d));
         assert_eq!((f.mark, f.files), (Mark::Mismatch, vec!["tests/old_test.py".to_string()]));
+    }
+    #[test]
+    fn a_marker_and_a_deleted_test_name_only_the_marked_file() {
+        let gone = "diff --git a/tests/old_test.py b/tests/old_test.py\ndeleted file mode 100644\n--- a/tests/old_test.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n";
+        let f = skip_markers(Some(&format!("{}{gone}", added("tests/retry.rs", "#[ignore]"))));
+        assert_eq!((f.mark, f.state.as_str()), (Mark::Mismatch, "added"));
+        assert_eq!(f.files, ["tests/retry.rs"]);
+        assert!(f.cites.iter().all(|c| c.file.as_deref() == Some("tests/retry.rs")), "{:?}", f.cites);
     }
     #[test]
     fn skip_markers_too_big() {
