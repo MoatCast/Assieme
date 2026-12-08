@@ -254,6 +254,11 @@ pub fn read(url: &str, key: &str, prompt: &str, ids: [i64; 2], timeout: Duration
 /// the read failed). Prints nothing; returns counts and latency in milliseconds.
 pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value, String> {
     let rows = jsonl(examples)?;
+    // lines that are not JSON objects are skipped; the count shows it
+    let lines = std::fs::read(examples).map_err(|e| e.to_string())?;
+    let skipped =
+        adapters::text_lines(&adapters::decode_ignore(&lines)).iter().filter(|l| !l.trim().is_empty()).count()
+            - rows.len();
     let first = rows.iter().find_map(|r| r["prompt"].as_str()).ok_or("no prompts in the examples file")?;
     let ids = codes(url, key, first)?;
     let mut w = private_file(out).map_err(|e| e.to_string())?;
@@ -263,7 +268,9 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
         let started = Instant::now();
         let p = read(url, key, prompt.as_str().unwrap_or(""), ids, Duration::from_secs(120));
         let ms = started.elapsed().as_secs_f64() * 1000.0;
-        row.as_object_mut().ok_or("a row is not an object")?.remove("prompt");
+        if let Some(o) = row.as_object_mut() {
+            o.remove("prompt");
+        }
         row["p"] = p.as_ref().map_or(Value::Null, |p| json!(p));
         match &p {
             Ok(_) => times.push(ms),
@@ -281,7 +288,7 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
     }
     times.sort_by(f64::total_cmp);
     let at = |q: f64| times[((times.len() as f64 * q).ceil() as usize).saturating_sub(1)];
-    Ok(json!({"scored": times.len(), "missing": missing, "missing_by_kind": kinds,
+    Ok(json!({"scored": times.len(), "missing": missing, "skipped": skipped, "missing_by_kind": kinds,
         "latency_ms_median": at(0.5), "latency_ms_p95": at(0.95)}))
 }
 
@@ -396,14 +403,27 @@ mod tests {
     fn jsonl_reads_past_a_bad_line() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rows.jsonl");
-        std::fs::write(&path, b"{\"a\":1}\n{\"a\":\"\xff\"}\n{\"a\":3}\n").unwrap();
+        // the invalid byte is dropped, so the middle row is kept as {"a":""}; the text and array lines are skipped
+        std::fs::write(&path, b"{\"a\":1}\nnot json\n{\"a\":\"\xff\"}\n[1,2]\n{\"a\":3}\n").unwrap();
         let rows = jsonl(&path).unwrap();
         assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["a"], "");
         assert_eq!(rows[0]["a"], 1);
         assert_eq!(rows[2]["a"], 3);
         let missing = dir.path().join("none.jsonl");
         let e = jsonl(&missing).unwrap_err();
         assert!(e.starts_with(&missing.display().to_string()), "{e}");
+    }
+
+    #[test]
+    fn score_counts_the_lines_it_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ex.jsonl");
+        std::fs::write(&path, "{\"prompt\":\"p\",\"n\":1}\n[1]\n\n").unwrap();
+        let top = json!([{"id": 7, "logprob": -1.0}, {"id": 9, "logprob": -1.0}]);
+        let (port, _) = serve(vec![toks(&[1]), toks(&[1, 7]), toks(&[1, 9]), completion(top)]);
+        let r = score(&format!("http://127.0.0.1:{port}"), "", &path, &dir.path().join("out.jsonl")).unwrap();
+        assert_eq!((r["scored"].as_u64(), r["skipped"].as_u64()), (Some(1), Some(1)));
     }
 
     #[test]
