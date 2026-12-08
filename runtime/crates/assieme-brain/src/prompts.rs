@@ -129,7 +129,8 @@ pub fn menu_context(screen: &str) -> String {
     }
     let above: Vec<&str> = lines[..first]
         .iter()
-        .map(|l| strip(l))
+        // Claude Code blinks a waiting tool call's "⏺": with it, the context (part of every button's id) would change
+        .map(|l| strip(strip(l).trim_start_matches('⏺')))
         .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌-".contains(c)))
         .collect();
     above[above.len().saturating_sub(8)..].join("\n")
@@ -181,6 +182,17 @@ pub fn asked_in(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menus_context_is_the_same_while_its_tool_marker_blinks() {
+        // Claude Code blinks the "⏺" of a tool call waiting on a permission menu; the context is part of every
+        // button's id, so a blink would refuse every answer as "its question changed".
+        let menu = "\n────\n Bash command\n │ ls\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let on = format!("⏺ Listing the folder\n  ⎿  $ ls{menu}");
+        let off = format!("  Listing the folder\n  ⎿  $ ls{menu}");
+        assert!(menu_context(&on).starts_with("Listing the folder\n"), "{:?}", menu_context(&on));
+        assert_eq!(menu_context(&on), menu_context(&off));
+    }
 
     #[test]
     fn a_question_set_apart_counts_even_with_options_after_it() {
