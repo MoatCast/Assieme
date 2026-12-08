@@ -681,6 +681,7 @@ mod tests {
         assert_eq!(p("FOO=1 BAR=2 pytest tests/").as_deref(), Some("pytest"));
         assert_eq!(p("cd /wt/app && npm test").as_deref(), Some("npm"));
         assert_eq!(p("uv run python -m pytest").as_deref(), Some("pytest"));
+        assert_eq!(p(".venv/bin/python3 -m pytest -q replay").as_deref(), Some("pytest"));
         assert_eq!(p("timeout 60 /usr/bin/cargo test").as_deref(), Some("cargo"));
         assert_eq!(p("").as_deref(), None);
     }
