@@ -320,6 +320,66 @@ fn kept(
     Ok((agent, meta))
 }
 
+fn claude_log(
+    path: &Path,
+    show_text: bool,
+    keep: bool,
+    rules_for: &impl Fn(&str) -> Stamped,
+) -> Read<(Agent, Option<Value>)> {
+    kept(path, show_text, keep, |stamp| {
+        let mut a = Agent::new("", "claude-code", path);
+        let rules = recording(rules_for, stamp);
+        read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
+        Ok((a, None))
+    })
+}
+
+fn codex_log(path: &Path, show_text: bool, keep: bool) -> Read<(Agent, Option<Value>)> {
+    kept(path, show_text, keep, |stamp| {
+        let mut a = Agent::new("", "codex", path);
+        let first = first_row(path).map_err(|_| Bad)?;
+        let Value::Object(first_map) = &first else { return Err(Bad) };
+        let meta = or_obj(first_map.get("payload"))?.cloned().map(Value::Object).unwrap_or_else(|| json!({}));
+        let mut rows = vec![first_map.clone()];
+        rows.extend(tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?);
+        read_codex(&mut a, &rows, show_text, stamp)?;
+        Ok((a, Some(meta)))
+    })
+}
+
+/// Every main transcript modified within `hours` that has a last time, as (path, source, cwd): what the ladder
+/// watches. Subagent logs and Codex logs of an internal kind (guardian and the like) stay out, as in `collect`.
+pub fn transcripts(
+    claude_dir: &Path,
+    codex_dir: &Path,
+    now: Timestamp,
+    hours: f64,
+) -> Vec<(PathBuf, String, Option<String>)> {
+    let cutoff = crate::adapters::seconds(now) - hours * 3600.0;
+    let user = crate::adapters::home().join(".claude/settings.json");
+    let rules = |cwd: &str| rules_stamped(cwd, &user);
+    let recent = |p: &PathBuf| crate::adapters::mtime_or_zero(p) >= cutoff;
+    let mut out = vec![];
+    for p in util::glob(&claude_dir.join("*/*.jsonl")).into_iter().filter(recent) {
+        if let Ok((a, _)) = claude_log(&p, false, true, &rules)
+            && a.last.is_some()
+        {
+            out.push((p, a.source, a.cwd));
+        }
+    }
+    for p in crate::adapters::glob_deep(codex_dir).into_iter().filter(recent) {
+        let Ok((a, Some(meta))) = codex_log(&p, false, true) else { continue };
+        let first = Map::from_iter([("payload".to_string(), meta.clone())]);
+        let sub = meta.pointer("/source/subagent").and_then(Value::as_object);
+        let internal = sub.and_then(|s| s.get("other")).is_some_and(util::is_set);
+        if a.last.is_some() && !internal && !crate::ladder::subagent_log(&p, &[first]) {
+            let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
+            out.push((p, a.source, cwd));
+        }
+    }
+    out
+}
+
 fn read_claude(
     agent: &mut Agent,
     rows: &[Map<String, Value>],
@@ -713,14 +773,7 @@ pub fn collect(
     let mut folders: Vec<String> = latest.iter().map(|(d, _)| d.clone()).collect();
     folders.sort();
     let names = crate::adapters::strip_common_prefix(&folders);
-    let claude = |path: &Path| {
-        kept(path, show_text, keep, |stamp| {
-            let mut a = Agent::new("", "claude-code", path);
-            let rules = recording(&rules_for, stamp);
-            read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
-            Ok((a, None))
-        })
-    };
+    let claude = |path: &Path| claude_log(path, show_text, keep, &rules_for);
     for (d, path) in &latest {
         let read = || -> Read<Vec<Agent>> {
             let mut children = vec![];
@@ -758,16 +811,7 @@ pub fn collect(
         if mtime(&path) < cutoff {
             continue;
         }
-        let read = kept(&path, show_text, keep, |stamp| {
-            let mut a = Agent::new("", "codex", &path);
-            let first = first_row(&path).map_err(|_| Bad)?;
-            let Value::Object(first_map) = &first else { return Err(Bad) };
-            let meta = or_obj(first_map.get("payload"))?.cloned().map(Value::Object).unwrap_or_else(|| json!({}));
-            let mut rows = vec![first_map.clone()];
-            rows.extend(tail_rows(&path, TAIL_BYTES).map_err(|_| Bad)?);
-            read_codex(&mut a, &rows, show_text, stamp)?;
-            Ok((a, Some(meta)))
-        });
+        let read = codex_log(&path, show_text, keep);
         let Ok((mut a, Some(meta))) = read else { continue }; // one damaged log loses that agent, never the whole view
         if a.last.is_none() {
             continue;
@@ -1472,5 +1516,38 @@ mod collect_cache_tests {
         run(d.path(), Some(&none));
         run(d.path(), Some(&none));
         assert_eq!(reads() - before, 12);
+    }
+
+    #[test]
+    fn transcripts_lists_two_sessions_in_one_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cwd = root.join("work");
+        let one = claude(root, "-a-one", &cwd);
+        let two = root.join("claude/-a-one/s2.jsonl");
+        write(&two, &[user(&cwd), done()]);
+        let mut got: Vec<_> = transcripts(&root.join("claude"), &root.join("codex"), now_utc(), 1.0)
+            .into_iter()
+            .map(|(p, s, c)| (p, s, c.unwrap()))
+            .collect();
+        got.sort();
+        let cwd = cwd.to_string_lossy().into_owned();
+        assert_eq!(got, vec![(one, "claude-code".into(), cwd.clone()), (two, "claude-code".into(), cwd)]);
+        assert_eq!(run(root, None).len(), 1);
+    }
+
+    #[test]
+    fn transcripts_skips_subagents_and_internal_codex_kinds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cwd = root.join("work");
+        let main = claude(root, "-a-one", &cwd); // also writes a subagents/ log
+        let cli = codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        codex(root, "rollout-2.jsonl", &cwd, "th2", json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}}));
+        codex(root, "rollout-3.jsonl", &cwd, "th3", json!({"subagent": {"other": "guardian"}}));
+        let mut got: Vec<_> =
+            transcripts(&root.join("claude"), &root.join("codex"), now_utc(), 1.0).into_iter().map(|t| t.0).collect();
+        got.sort();
+        assert_eq!(got, vec![main, cli]);
     }
 }

@@ -137,12 +137,15 @@ pub fn read(file: Option<&Path>) -> Vec<Decision> {
 
 const FORGET_AFTER: i64 = 12 * 3600; // an agent not seen for this long is dropped
 
-/// The agents the brain watches, as (transcript, source). Only Claude Code and Codex have one.
+const LISTED_HOURS: f64 = 1.0; // a quiet session keeps its state (`FORGET_AFTER`) for when it resumes
+
+/// The transcripts the brain watches, as (transcript, source): every active main one, not only each folder's newest.
+/// Only Claude Code and Codex have one.
 pub fn agents_now(claude: &Path, codex: &Path, now: Timestamp) -> Vec<(PathBuf, String)> {
-    super::not_staged(status::collect(claude, codex, now, 12.0, false, status::running_cwds().as_ref(), None))
+    status::transcripts(claude, codex, now, LISTED_HOURS)
         .into_iter()
-        .filter(|a| !teammap::is_own_session(a))
-        .map(|a| (a.path, a.source))
+        .filter(|(.., cwd)| !cwd.as_deref().is_some_and(super::staged) && !teammap::is_own_cwd(cwd.as_deref()))
+        .map(|(p, s, _)| (p, s))
         .collect()
 }
 
@@ -914,5 +917,40 @@ mod tests {
                 Tail { agent: "/b".into(), alarm: at(95), calls: 42 }
             ]
         );
+    }
+
+    fn log(path: &Path, cwd: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let at = |m: i64| (status::now_utc() - jiff::SignedDuration::from_mins(m)).to_string();
+        let rows = [
+            json!({"type": "user", "timestamp": at(10), "cwd": cwd, "message": {"role": "user", "content": "go"}}),
+            json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+                   "stop_reason": "end_turn"}}),
+        ];
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    #[test]
+    fn agents_now_lists_only_the_last_hour() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, old) = (tmp.path().join("claude/-p/new.jsonl"), tmp.path().join("claude/-p/old.jsonl"));
+        log(&new, "/tmp/p");
+        log(&old, "/tmp/p");
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(ago).unwrap();
+        let got = agents_now(&tmp.path().join("claude"), &tmp.path().join("codex"), status::now_utc());
+        assert_eq!(got, vec![(new, "claude-code".to_string())]);
+    }
+
+    #[test]
+    fn agents_now_skips_staged_and_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("claude");
+        log(&root.join("-a/s.jsonl"), &format!("{}run1", super::super::staged_root()));
+        log(&root.join("-b/s.jsonl"), crate::answers::default_workdir().to_str().unwrap());
+        let keep = root.join("-c/s.jsonl");
+        log(&keep, "/tmp/p");
+        let got = agents_now(&root, &tmp.path().join("codex"), status::now_utc());
+        assert_eq!(got, vec![(keep, "claude-code".to_string())]);
     }
 }

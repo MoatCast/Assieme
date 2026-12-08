@@ -811,7 +811,11 @@ fn repository(cwd: &str) -> String {
 
 /// Suggested answers run the person's own agent in a folder of ours: that session isn't one of their agents.
 pub fn is_own_session(a: &Agent) -> bool {
-    real(a.cwd.as_deref()) == real(crate::answers::default_workdir().to_str())
+    is_own_cwd(a.cwd.as_deref())
+}
+
+pub fn is_own_cwd(cwd: Option<&str>) -> bool {
+    real(cwd) == real(crate::answers::default_workdir().to_str())
 }
 
 /// The folders Assieme's own agents work in: running terminals', and those of terminals that ended within the time
