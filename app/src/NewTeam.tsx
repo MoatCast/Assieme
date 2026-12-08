@@ -64,9 +64,11 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
   return `${kind}-${n}`;
 };
 
-export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted }: {
+export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
+  /** The project already has a running team: add an agent to it instead (New team closes). */
+  onAddAgent?: (team: string) => void;
 }) {
   const [machine, setMachine] = useState<string | null>(null); // null: this Mac
   const [machines, setMachines] = useState<string[]>([]);
@@ -530,7 +532,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   );
   else if (page === "task") body = (
     <TaskStep first={!last} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
-      canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && without))}
+      canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && !check.running_team && without))}
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {
           if (m === machine) return;
@@ -541,7 +543,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(message(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(message(e))),
-        onSaved: () => void verify(project, true), onContinueWithout: () => { setWithout(true); setPage("team"); } } : null}
+        onSaved: () => void verify(project, true), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
   );

@@ -208,9 +208,10 @@ pub fn presets(teams: Option<&Path>) -> Value {
     let mut recent: Vec<String> = vec![];
     for f in &saved {
         let project = read_toml(&f.join("team.toml")).and_then(|d| d.get("project")?.as_str().map(String::from));
-        recent.extend(project.filter(|p| !p.is_empty() && !recent.contains(p)));
+        // a project folder since deleted would be the default and push out projects whose teams still work
+        recent.extend(project.filter(|p| !p.is_empty() && !recent.contains(p) && Path::new(p).is_dir()));
     }
-    recent.truncate(3);
+    recent.truncate(8);
     let kinds: Map<String, Value> = KINDS
         .iter()
         .map(|(k, (_, c))| (k.to_string(), json!({"brief": kind_brief(k), "job": kind_job(k), "checkout": c})))
@@ -743,6 +744,19 @@ impl Starter {
     pub fn project_of(&self, name: &str) -> Option<String> {
         // None: started from the command line, or the folder is gone
         read_toml(&team_folder(&self.teams, name).ok()?.join("team.toml"))?.get("project")?.as_str().map(String::from)
+    }
+
+    /// The running team in `project` that New team would refuse to start beside (a scheduled run's team aside), so the
+    /// first screen can say so before the form is filled in. Start itself still checks, with the roles' names too.
+    pub fn running_in(&self, project: &str) -> Option<String> {
+        let project = preset::absolute(Path::new(&expanduser(project))).to_string_lossy().into_owned();
+        let sched = (self.scheduled)();
+        let rows = team::status(&self.rt, None).unwrap_or_default();
+        rows.iter()
+            .filter(|r| r["state"] == "live")
+            .filter_map(|r| r["team"].as_str())
+            .find(|n| !sched.contains(*n) && self.project_of(n).as_deref() == Some(project.as_str()))
+            .map(String::from)
     }
 
     /// `allow_scripts`: the brought-over scripts the person said yes to in New team, for this team's name.
@@ -1383,6 +1397,62 @@ mod edit_tests {
                 assert!(kind.is_some_and(|k| kind_checkout(k).is_some()), "{path}: {} has no known kind", role["name"]);
             }
         }
+    }
+
+    /// New team's first screen learns of a running team in the chosen project (bug 5); a scheduled run's team and a
+    /// team in another project don't count.
+    #[test]
+    fn running_in_names_the_live_team_of_that_project_only() {
+        use crate::review::testkit::{ENV, FakeCore, Temp};
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let (project, other) = (tmp.git_repo("proj"), tmp.git_repo("other"));
+        let teams = tmp.0.join("teams");
+        let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
+        save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
+        save(other.to_str().unwrap(), &roles, &Map::new(), "elsewhere", &teams, None).unwrap();
+        let row = |addr: &str, team: &str| json!({"address": addr, "state": "live", "labels": {"assieme.team": team, "assieme.role": "b"}});
+        let sock = tmp.0.join("core.sock");
+        let _core = FakeCore::start(
+            &sock,
+            [("terminal.list", json!({"terminals": [row("t1", "elsewhere"), row("t2", "crew")]}))].into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Starter::new(rt.clone(), teams.clone(), Box::new(BTreeSet::new));
+        assert_eq!(starter.running_in(project.to_str().unwrap()).as_deref(), Some("crew"));
+        assert_eq!(starter.running_in(tmp.0.join("third").to_str().unwrap()), None);
+        let scheduled = Starter::new(rt, teams, Box::new(|| BTreeSet::from(["crew".to_string()])));
+        assert_eq!(scheduled.running_in(project.to_str().unwrap()), None);
+    }
+
+    /// New team's recent projects leave out folders that no longer exist, and list more than the three newest teams.
+    #[test]
+    fn recent_projects_are_folders_that_exist_with_every_team_listed() {
+        let root = std::env::temp_dir().join(format!("recent-projects-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let teams = root.join("teams");
+        let mut want = vec![];
+        for (i, name) in ["gone", "a", "b", "c", "d"].iter().enumerate() {
+            let project = root.join(name);
+            if *name != "gone" {
+                std::fs::create_dir_all(&project).unwrap();
+                want.push(project.to_string_lossy().into_owned());
+            }
+            let team = teams.join(format!("t{i}"));
+            std::fs::create_dir_all(&team).unwrap();
+            std::fs::write(team.join("team.toml"), format!("project = {:?}\n", project.to_string_lossy())).unwrap();
+        }
+        let mut got: Vec<String> = presets(Some(&teams))["recent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        got.sort();
+        assert_eq!(got, want);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Start again rewrites the saved folder: its scripts and its label stay.

@@ -155,7 +155,9 @@ export const snapshot = () => brain<Snapshot>("brain.snapshot");
 /** Hands over the draft and removes it from the brain: it opens once. */
 export const takeDraft = (id: string) => brain<TeamDraft | null>("draft.take", { id });
 /** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts what Save them first would commit. */
-export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number };
+/** running_team: a team already running in this project; New team can't start another beside it. */
+export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
+  running_team?: string | null };
 export const checkProject = (path: string) => brain<ProjectCheck>("project.check", { path });
 export const teamPresets = () =>
   brain<{ presets: Preset[]; practices: Practices; last: Preset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;

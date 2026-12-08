@@ -46,6 +46,8 @@ export function useFolderSetup(project: string, machine?: string, load = true): 
 export type FolderNoteProps = {
   name: string; check: ProjectCheck | null; error: string; setup: FolderSetupState;
   onChoose: () => void; onInstallTools: () => void; onSaved: () => void; onContinueWithout: () => void;
+  /** Opens Add agent for the team already running in this project. */
+  onAddAgent?: (team: string) => void;
 };
 
 /** Which note a folder needs, or none (the folder can be used as it is). */
@@ -56,6 +58,7 @@ export function folderState(check: ProjectCheck | null, setup: FolderSetupState,
   if (check.too_large) return "large";
   if (check.setup) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.empty ? "empty" : "first";
   if (!check.ok) return "other";
+  if (check.running_team) return "running";
   if (check.uncommitted) return setup.error ? "failed" : "uncommitted";
   return null;
 }
@@ -73,7 +76,7 @@ function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: stri
 }
 
 /** One note under the task field for a folder that needs something (Paper 4b), with its one action. */
-export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, onContinueWithout }: FolderNoteProps) {
+export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, onContinueWithout, onAddAgent }: FolderNoteProps) {
   const [all, setAll] = useState(false);
   const state = folderState(check, setup, error);
   const saveThen = () => void setup.save().then((ok) => ok && onSaved());
@@ -91,6 +94,12 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
     case "failed": return <Note warm lead="Setting up the folder didn’t work." rest=" Your files stay as they are." detail={setup.error}
       action={small("Try again", setup.preview || check?.uncommitted ? saveThen : setup.retry)} />;
     case "other": return <Note warm lead={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
+    case "running": {
+      const t = check!.running_team!;
+      return <Note warm lead={`This project already has a running team: ${t}.`}
+        rest={onAddAgent ? " Add an agent to it, or stop it first from the team menu." : " Stop it first from the team menu."}
+        action={onAddAgent ? small(`Add an agent to ${t}`, () => onAddAgent(t)) : small("Choose another folder", onChoose)} />;
+    }
     case "uncommitted": return (
       <div className="folder-note warm large" role="alert">
         <div className="folder-note-text">

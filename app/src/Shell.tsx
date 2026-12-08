@@ -279,7 +279,8 @@ export default function Shell() {
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
         <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft}
-          onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }} />
+          onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }}
+          onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
       )}
       {bringing && (
         <BringOver onClose={() => setBringing(false)} onImported={(d) => { setBringing(false); setDraft(d); setCreating(true); }} />

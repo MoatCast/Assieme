@@ -975,9 +975,17 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         }
     };
     table.push(("brain.snapshot", Box::new(snapshot)));
+    let running = starter.clone();
     table.push((
         "project.check",
-        typed(|p: BTreeMap<String, String>| Ok(newteam::project_check(p.get("path").map_or("", String::as_str)))),
+        typed(move |p: BTreeMap<String, String>| {
+            let path = p.get("path").map_or("", String::as_str);
+            let mut out = newteam::project_check(path);
+            if out["ok"] == true {
+                out["running_team"] = json!(running.running_in(path));
+            }
+            Ok(out)
+        }),
     ));
     table.push(("team.presets", Box::new(|_, _| Ok(newteam::presets(None)))));
     let start_team = {
