@@ -158,6 +158,16 @@ test("••• menu: Stop agent asks first in a sheet, and only Stop calls agen
   expect(props.onChanged).toHaveBeenCalled();
 });
 
+test("••• menu: each action is one line, its note under it (the item is a column)", () => {
+  menu();
+  const lines = [...document.querySelectorAll(".more-item")].map((item) => [...item.children].map((c) => c.textContent));
+  expect(lines).toEqual([
+    ["Restart builder-3", "Stops the current task, then resumes with its memory"],
+    ["Stop builder-3…", "Its copy and changes stay, ready to review"],
+    ["Remove builder-3 from the team…", "Its copy and changes stay"],
+  ]);
+});
+
 test("••• menu: a refused stop says why", async () => {
   b.agentStop.mockRejectedValue(new Error("Not available yet."));
   const props = menu();

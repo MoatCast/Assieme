@@ -201,13 +201,13 @@ export function AgentMoreMenu({ team, role, full, question, onDetails, onFullSiz
         <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>
         <MenuDivider />
         <MenuItem onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
-          <span className="more-item">Restart <code>{role}</code><small>Stops the current task, then resumes with its memory</small></span>
+          <span className="more-item"><span>Restart <code>{role}</code></span><small>Stops the current task, then resumes with its memory</small></span>
         </MenuItem>
         <MenuItem onSelect={() => setAsking("stop")}>
-          <span className="more-item">Stop <code>{role}</code>…<small>Its copy and changes stay, ready to review</small></span>
+          <span className="more-item"><span>Stop <code>{role}</code>…</span><small>Its copy and changes stay, ready to review</small></span>
         </MenuItem>
         <MenuItem onSelect={() => setAsking("remove")}>
-          <span className="more-item">Remove <code>{role}</code> from the team…<small>Its copy and changes stay</small></span>
+          <span className="more-item"><span>Remove <code>{role}</code> from the team…</span><small>Its copy and changes stay</small></span>
         </MenuItem>
       </MenuButton>
       {asking === "stop" && (
