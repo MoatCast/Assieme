@@ -215,7 +215,8 @@ def test_compare_reports_a_paired_difference(tmp_path, capsys):
             stretches.append(r)
             old.append({**o, 'p': float(rng.random())})
             new.append({**o, 'p': 0.9 if lab == 'stuck' else 0.1})
-    new.append({**new[0], 'session': 'fin', 'group': 'final'})  # final rows never join
+    new.append({**new[0], 'group': 'final'})  # a final row with a matching session and time is excluded
+    old.append({**old[0], 'group': 'final'})
     paths = {}
     for name, rows in [('s', stretches), ('old', old), ('new', new), ('same', old)]:
         paths[name] = tmp_path / f'{name}.jsonl'
@@ -226,8 +227,35 @@ def test_compare_reports_a_paired_difference(tmp_path, capsys):
         return json.loads(capsys.readouterr().out)
 
     better = run('old', 'new')
-    assert better['rows'] == 120 and better['new_auroc'] == 1.0 and better['tail_auroc'] == 1.0
+    assert better['rows'] == 120 and better['old_rows'] == better['new_rows'] == 120
+    assert better['dropped_no_old'] == better['dropped_no_stretch'] == better['label_disagreements'] == 0
+    assert better['draws_used'] == 2000
+    assert better['new_auroc'] == 1.0 and better['tail_auroc'] == 1.0
     assert better['difference'] > 0 and better['lower_90'] > 0 and better['lower_90'] <= better['upper_90']
-    assert set(better) == {'rows', 'old_auroc', 'new_auroc', 'difference', 'lower_90', 'upper_90', 'tail_auroc'}
+    assert list(better)[:7] == ['rows', 'old_auroc', 'new_auroc', 'difference', 'lower_90', 'upper_90', 'tail_auroc']
     same = run('old', 'same')
     assert same['difference'] == 0 and same['lower_90'] == 0 and same['upper_90'] == 0
+
+
+def test_compare_refuses_inputs_that_cannot_be_paired(tmp_path, capsys):
+    def write(name, rows):
+        p = tmp_path / name
+        p.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        return str(p)
+
+    st = [frow(f's{i}', 'stuck' if i % 2 else 'false alarm', 0.0, at=float(i)) for i in range(6)]
+    oof = [{'session': r['session'], 'kind': 'claude', 'at': r['at'], 'hours': 1.0, 'label': r['label'],
+            'group': '0', 'p': 0.5 + i / 20} for i, r in enumerate(st)]
+    s = write('s', st)
+
+    def run(a, b, stretches=s):
+        code = stuck.main(['compare', write('a', a), write('b', b), '--stretches', stretches])
+        return code, capsys.readouterr()
+
+    assert run(oof, oof)[0] == 0
+    code, out = run(oof, [{**r, 'label': 'stuck'} for r in oof])
+    assert code == 1 and 'label the same row differently' in out.err and out.out == ''
+    assert run(oof, [{**r, 'at': r['at'] + 100} for r in oof])[1].err.startswith('no rows joined')
+    assert 'duplicate rows' in run(oof + oof[:1], oof)[1].err
+    assert 'duplicate rows' in run(oof, oof, write('d', st + st[:1]))[1].err
+    assert 'one class' in run([{**r, 'label': 'stuck'} for r in oof], [{**r, 'label': 'stuck'} for r in oof])[1].err

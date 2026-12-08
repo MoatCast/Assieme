@@ -218,19 +218,41 @@ def compare(old, new, rows):
     present in both files; tail_auroc scores the unfitted unproductive_tail on the same rows."""
     import numpy as np
     key = lambda r: (r['session'], round(r['at'] * 1e6))
-    old = {key(r): r for r in old if r['group'] != 'final'}
+    fail = lambda msg: print(msg, file=sys.stderr) or 1
+    old_live = [r for r in old if r['group'] != 'final']
+    new_live = [r for r in new if r['group'] != 'final']
+    for name, rs in [('the old file', old_live), ('the new file', new_live), ('the stretches file', rows)]:
+        if len({key(r) for r in rs}) < len(rs):
+            return fail(f'duplicate rows for one session and time in {name}')
+    old = {key(r): r for r in old_live}
     tail = {key(r): r['features']['unproductive_tail'] for r in rows}
-    joined = [(old[key(r)], r) for r in new if r['group'] != 'final' and key(r) in old and key(r) in tail]
+    joined = [(old[key(r)], r) for r in new_live if key(r) in old and key(r) in tail]
+    if not joined:
+        return fail('no rows joined')
+    if any(o['label'] != n['label'] for o, n in joined):
+        return fail('old and new label the same row differently; they are not from the same snapshot')
     by = {}
     for o, n in joined:
         by.setdefault(n['session'], []).append((n['label'] == 'stuck', n['p'], o['p'], tail[key(n)]))
     by = {k: tuple(np.array(c, dtype=float) for c in zip(*v)) for k, v in by.items()}
     y, new_s, old_s, tail_s = (np.concatenate([b[j] for b in by.values()]) for j in range(4))
-    diff = lambda y, n, o: (lambda a, b: None if a is None or b is None else a - b)(_auroc(y, n), _auroc(y, o))
+    if len(set(y)) < 2:
+        return fail('the joined rows hold one class')
+    draws = []
+    def diff(y, n, o):
+        a, b = _auroc(y, n), _auroc(y, o)
+        if a is not None and b is not None:
+            draws.append(1)
+            return a - b
+    d = diff(y, new_s, old_s)
+    draws.clear()
     lo, hi = _interval({k: v[:3] for k, v in by.items()}, diff, draws=2000, seed=7, level=0.90)
     print(json.dumps({'rows': len(y), 'old_auroc': _auroc(y, old_s), 'new_auroc': _auroc(y, new_s),
-                      'difference': diff(y, new_s, old_s), 'lower_90': lo, 'upper_90': hi,
-                      'tail_auroc': _auroc(y, tail_s)}))
+                      'difference': d, 'lower_90': lo, 'upper_90': hi, 'tail_auroc': _auroc(y, tail_s),
+                      'old_rows': len(old_live), 'new_rows': len(new_live),
+                      'dropped_no_old': sum(key(r) not in old for r in new_live),
+                      'dropped_no_stretch': sum(key(r) not in tail for r in new_live if key(r) in old),
+                      'label_disagreements': 0, 'draws_used': len(draws)}))
     return 0
 
 
