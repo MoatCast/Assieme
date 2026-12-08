@@ -27,12 +27,13 @@ thread_local! {
     static GIT_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
-fn git_limit() -> Duration {
+/// `limit`, or in tests the override, which applies to every limit.
+fn git_limit(limit: Duration) -> Duration {
     #[cfg(test)]
     if let Some(d) = GIT_LIMIT.with(|l| l.get()) {
         return d;
     }
-    REVIEW_GIT_TIMEOUT
+    limit
 }
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").expect("a fixed pattern"));
@@ -79,7 +80,12 @@ impl G {
 }
 
 fn git(cwd: &str, args: &[&str]) -> G {
-    match worktree::git_within(cwd, args, git_limit()) {
+    git_for(cwd, args, REVIEW_GIT_TIMEOUT)
+}
+
+/// [`git`] with its own limit: writes to the person's checkout and the test checkout get the tests' limit.
+fn git_for(cwd: &str, args: &[&str], limit: Duration) -> G {
+    match worktree::git_within(cwd, args, git_limit(limit)) {
         Ok(o) => G {
             code: o.status.code().unwrap_or(-1),
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -733,12 +739,11 @@ impl Review {
             if dirty(path) && !force {
                 return Some("Its copy has uncommitted changes, so it was left in place.".into());
             }
-            let head = worktree::git(path, &["rev-parse", "HEAD"]);
-            let head = head.as_ref().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout));
-            let safe = head.as_ref().is_some_and(|h| {
-                let (h, to) = (h.trim(), if late.is_empty() { tip } else { &late });
+            let head = git(path, &["rev-parse", "HEAD"]);
+            let safe = head.ok() && {
+                let (h, to) = (head.out.trim(), if late.is_empty() { tip } else { &late });
                 h.is_empty() || git(project, &["merge-base", "--is-ancestor", h, to]).ok()
-            });
+            };
             if !safe {
                 return Some("Its copy has commits Assieme couldn't bring back, so it was left in place.".into());
             }
@@ -806,14 +811,40 @@ impl Review {
                     "Your {base} checkout is in the middle of a merge. Finish it, then merge again."
                 )));
             }
-            let r = git(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit]);
+            let clean = !dirty(&checkout);
+            let r = git_for(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit], TESTS_TIMEOUT);
             if !r.ok() {
                 let said = format!("{}{}", r.err, r.out);
-                if merging(&checkout) {
-                    git(&checkout, &["merge", "--abort"]);
+                let new = tip(project, base);
+                if new != old && git(project, &["merge-base", "--is-ancestor", commit, &new]).ok() {
+                    return Ok((old, new)); // stopped after the merge commit was made (a slow post-merge hook): it stands
+                }
+                // a hook that failed or was stopped before the commit leaves the merge's files staged and no MERGE_HEAD;
+                // `reset --merge` clears them, and only a checkout that was clean has none of the person's own to lose
+                let cleared = if merging(&checkout) {
+                    Some(git(&checkout, &["merge", "--abort"]))
+                } else {
+                    clean.then(|| git(&checkout, &["reset", "--merge"]))
+                };
+                if let Some(c) = cleared.as_ref().filter(|c| !c.ok()) {
+                    let why = if c.err.contains("index.lock") {
+                        "git left .git/index.lock behind. If no git command is running there, delete that file, then run git reset --merge.".to_string()
+                    } else {
+                        format!("{} Run git reset --merge there.", c.err.trim())
+                    };
+                    return Err(err(format!(
+                        "Couldn't merge: {} The stopped merge couldn't be cleared from your {base} checkout: {why}",
+                        said.trim()
+                    )));
                 }
                 if said.contains("local changes") || said.contains("untracked working tree files") {
                     return Err(err(LOCAL_CHANGES));
+                }
+                if cleared.is_none() {
+                    return Err(err(format!(
+                        "Couldn't merge: {} Check git status in your {base} checkout: the stopped merge may have left files staged there.",
+                        said.trim()
+                    )));
                 }
                 return Err(err(format!("Couldn't merge: {}", said.trim())));
             }
@@ -1248,7 +1279,7 @@ fn set_aside(
         return Err(err(format!("Your {base} checkout is in the middle of a merge. Finish it, then merge again.")));
     }
     let message = format!("Set aside by Assieme before merging {role}");
-    let stashed = git(&checkout, &["stash", "push", "--include-untracked", "-m", &message]);
+    let stashed = git_for(&checkout, &["stash", "push", "--include-untracked", "-m", &message], TESTS_TIMEOUT);
     if !stashed.ok() {
         return Err(err(format!("Couldn't set your changes aside: {}", stashed.err.trim())));
     }
@@ -1258,7 +1289,7 @@ fn set_aside(
             Ok(out)
         }
         Err(e) => {
-            if git(&checkout, &["stash", "pop"]).ok() {
+            if git_for(&checkout, &["stash", "pop"], TESTS_TIMEOUT).ok() {
                 return Err(e);
             }
             Err(err(format!(
@@ -1311,7 +1342,7 @@ fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[
     git(project, &["worktree", "remove", "--force", &checkout]); // left behind if the brain stopped mid-run
     let cant =
         || check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it.");
-    let result = if !git(project, &["worktree", "add", "--detach", &checkout, tip]).ok() {
+    let result = if !git_for(project, &["worktree", "add", "--detach", &checkout, tip], TESTS_TIMEOUT).ok() {
         cant()
     } else {
         for name in DEPENDENCIES {
@@ -1662,6 +1693,7 @@ mod tests {
     fn a_hanging_git_does_not_hold_the_merge_lock() {
         use std::os::unix::fs::PermissionsExt;
         let w = world("hang", false);
+        std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
         commit(&w.dev, "a", "a\n");
         let hooks = tempfile::tempdir().unwrap();
         let hook = hooks.path().join("pre-merge-commit");
@@ -1677,6 +1709,31 @@ mod tests {
         assert!(w.review.get(&w.team, "dev", false, false).is_ok());
         assert_eq!(w.main(), main, "the killed merge moved the base branch");
         assert!(!w.project.join(".git/MERGE_HEAD").exists(), "a killed merge left MERGE_HEAD");
+        assert_eq!(sh(&w.project, &["status", "--porcelain"]), "", "a killed merge left files staged");
+    }
+
+    /// A merge stopped in a slow `post-merge` hook was already made: it counts as merged, with its Undo.
+    #[test]
+    fn a_merge_killed_in_post_merge_still_counts_as_merged() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = world("post", false);
+        std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+        commit(&w.dev, "a", "a\n");
+        let hooks = tempfile::tempdir().unwrap();
+        let hook = hooks.path().join("post-merge");
+        std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh(&w.project, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]);
+        let main = w.main();
+        GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(2))));
+        let done = w.merge();
+        GIT_LIMIT.with(|l| l.set(None));
+        let done = done.unwrap();
+        assert_ne!(w.main(), main, "the base branch did not move");
+        let uid = done["undo"].as_str().unwrap();
+        assert!(lock(&w.review.state).undos.contains_key(uid), "no Undo record");
+        let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+        assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
     }
 
     /// A commit added after the person looked is never merged unseen.
