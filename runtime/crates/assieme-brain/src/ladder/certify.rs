@@ -470,14 +470,14 @@ mod tests {
         let mut x: Vec<Value> = vec![json!(0.0); n];
         x[1] = Value::Null; // a NaN feature
         std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [0.5]}).to_string()).unwrap();
-        assert!(check_parity(d.path()).is_err());
+        assert!(check_parity(d.path()).unwrap_err().contains("not a finite number"));
         // an infinite feature, written as the text a Python dump would produce
         let row =
             vec!["0.0"; n].into_iter().enumerate().map(|(i, v)| if i == 1 { "1e400" } else { v }).collect::<Vec<_>>();
         std::fs::write(d.path().join("parity.json"), format!(r#"{{"features": [[{}]], "p": [0.5]}}"#, row.join(",")))
             .unwrap();
         let err = check_parity(d.path()).unwrap_err();
-        assert!(err.contains("not a finite number"), "{err}");
+        assert!(err.contains("number out of range"), "{err}"); // refused at parse, before any check of finiteness
         std::fs::write(d.path().join("parity.json"), json!({"features": [], "p": []}).to_string()).unwrap();
         assert!(check_parity(d.path()).unwrap_err().contains("no rows"));
         let mut scale = vec![1.0; n];
