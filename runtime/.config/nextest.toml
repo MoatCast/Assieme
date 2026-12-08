@@ -4,13 +4,6 @@
 # instead of holding the run. The slowest test takes about 25 s on a busy Mac (9 Dec 2026), so none needs longer.
 slow-timeout = { period = "60s", terminate-after = 3 }
 
-# The hook's timing tests start 20-50 shells each and hold the hook to its 20 ms budget. Next to 19 other tests they
-# measure the machine's load, not the hook (alone: 8 ms best, 11 ms slowest), so each runs with no other test. Every
-# test is its own process here, so the TIMED lock in hook.rs only holds under cargo test.
-[[profile.default.overrides]]
-filter = 'package(asm) & binary(hook)'
-threads-required = 'num-test-threads'
-
 # NEXTEST_PROFILE=light just test: four tests at a time (and four build jobs), for agents and sessions that test
 # beside other work. Seven sessions building and testing at full width at once froze the Mac (8 Dec 2026).
 [profile.light]

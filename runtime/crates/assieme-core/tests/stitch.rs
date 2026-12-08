@@ -131,8 +131,7 @@ fn a_very_slow_app_is_never_called_complete_early_and_is_put_back() {
     if r["complete"] == true {
         assert!(whole(r["text"].as_str().unwrap(), 20), "complete means all of it: {r}");
     }
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    assert!(screen(&s, &t).contains("line 020"), "left scrolled up:\n{}", screen(&s, &t));
+    wait_until("put back", || screen(&s, &t).contains("line 020"));
 }
 
 #[test]

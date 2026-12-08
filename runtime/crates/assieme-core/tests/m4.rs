@@ -435,7 +435,7 @@ fn interrupt_reports_what_it_observed() {
     // No status reports: a shell that gets its prompt back has stopped its job.
     let shell = s.json(&["run", "--bg", "sh", "-i"])["address"].as_str().unwrap().to_string();
     s.json(&["send", &shell, "sleep 100"]);
-    std::thread::sleep(Duration::from_millis(300));
+    wait_until("the job in front", || get(&s, &shell)["foreground"]["argv"][0] == "sleep");
     let r = interrupt(&shell);
     assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some("ctrl+c")));
     let deaf = s.json(&["run", "--bg", "sh", "-c", "trap '' INT; echo deaf; while :; do sleep 0.1; done"])["address"]
