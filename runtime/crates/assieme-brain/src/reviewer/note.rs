@@ -268,7 +268,8 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     }
     let mains: Vec<&Session> = work.sessions.iter().filter(|s| !s.subagent).collect();
     let Some(main) = mains.last() else { return empty("not_found") };
-    let turn = match turn::read(main, env.now, work.pane_alive) {
+    let changed = work.diff.as_deref().map(facts::changed_files).unwrap_or_default();
+    let turn = match turn::read(main, env.now, work.pane_alive, &changed) {
         Read::Turn(t) => t,
         Read::Working => return empty("working"),
         Read::NotFound => return empty("not_found"),
