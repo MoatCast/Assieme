@@ -44,7 +44,8 @@ fn stamp(t: SystemTime) -> Option<Timestamp> {
 fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.is_dir() {
+        // file_type does not follow links, so a symlink loop ends
+        if e.file_type().is_ok_and(|f| f.is_dir()) {
             jsonl_files(&p, out);
         } else if p.extension().is_some_and(|x| x == "jsonl") {
             out.push(p);
@@ -52,36 +53,45 @@ fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A file's first line as an object; one line is read, not the file.
-fn first_line(path: &Path) -> Option<Map<String, Value>> {
+/// The first of a file's first 50 lines that is an object with a timestamp, and the first line's object; the file is
+/// never read whole.
+fn head(path: &Path) -> (Option<Map<String, Value>>, Option<Timestamp>) {
     use std::io::BufRead;
-    let mut line = String::new();
-    std::io::BufReader::new(std::fs::File::open(path).ok()?).read_line(&mut line).ok()?;
-    adapters::into_object(serde_json::from_str(&line).ok()?)
+    let Ok(file) = std::fs::File::open(path) else { return (None, None) };
+    let mut first = None;
+    for line in std::io::BufReader::new(file).lines().take(50).map_while(Result::ok) {
+        let Some(row) = serde_json::from_str(&line).ok().and_then(adapters::into_object) else { continue };
+        let at = row.get("timestamp").and_then(crate::model::parse_ts);
+        let first = first.get_or_insert(row.clone());
+        if at.is_some() {
+            return (Some(first.clone()), at);
+        }
+    }
+    (first, None)
 }
 
 /// The agent's sessions modified at or after `since`, oldest first.
 pub fn sessions(worktree: &Path, since: Timestamp, claude_dir: &Path, codex_dir: &Path) -> Vec<Session> {
     let cwd = worktree.to_string_lossy().into_owned();
-    let folder = claude_dir.join(cwd.replace(['/', '.'], "-"));
+    let folder =
+        claude_dir.join(cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
     let mut files = vec![];
     jsonl_files(&folder, &mut files);
     let mut found = vec![];
     for path in files {
         let subagent = path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "subagents"));
-        let started = first_line(&path).and_then(|r| r.get("timestamp").and_then(crate::model::parse_ts));
+        let started = head(&path).1;
         found.push(Session { path, source: "claude", subagent, cwd: cwd.clone(), started });
     }
     let mut files = vec![];
     jsonl_files(codex_dir, &mut files);
     for path in files {
-        let Some(first) = first_line(&path) else { continue };
+        let (Some(first), started) = head(&path) else { continue };
         let Some(Value::Object(p)) = first.get("payload") else { continue };
         if p.get("cwd").and_then(Value::as_str) != Some(&cwd) {
             continue;
         }
         let subagent = p.get("source").is_some_and(|s| s.get("subagent").is_some());
-        let started = first.get("timestamp").and_then(crate::model::parse_ts);
         found.push(Session { path, source: "codex", subagent, cwd: cwd.clone(), started });
     }
     let mut found: Vec<(Session, Option<Timestamp>)> = found
@@ -469,5 +479,46 @@ mod tests {
         assert_eq!(steps[0].row, 1, "the first row is no step");
         assert_eq!(step_number(&rows, steps[2].row), Some(3));
         assert_eq!(step_number(&rows, 0), None);
+    }
+
+    #[test]
+    fn folder_name_turns_every_non_alphanumeric_into_a_dash() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("-tmp-my-wt-a/s1.jsonl"), &[claude_prompt("u", "hand written")]);
+        let found = sessions(Path::new("/tmp/my wt_a"), old(), d.path(), &d.path().join("none"));
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_symlink_loop_ends() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("-tmp-wt-a");
+        write(&dir.join("s1.jsonl"), &[claude_prompt("u", "hand written")]);
+        std::os::unix::fs::symlink(&dir, dir.join("loop")).unwrap();
+        assert_eq!(sessions(Path::new("/tmp/wt/a"), old(), d.path(), &d.path().join("none")).len(), 1);
+    }
+
+    #[test]
+    fn started_comes_from_the_first_row_with_a_timestamp() {
+        let d = tempfile::tempdir().unwrap();
+        let rows = [json!({"type": "file-history-snapshot"}), claude_prompt("u", "hand written")];
+        write(&d.path().join("-tmp-wt-a/s1.jsonl"), &rows);
+        let found = sessions(Path::new("/tmp/wt/a"), old(), d.path(), &d.path().join("none"));
+        assert_eq!(found[0].started, Some("2026-12-01T10:00:00Z".parse().unwrap()));
+    }
+
+    #[test]
+    fn branch_born_is_the_last_reflog_entry() {
+        let d = tempfile::tempdir().unwrap();
+        let p = std::fs::canonicalize(d.path()).unwrap().to_string_lossy().into_owned();
+        let git = |args: &[&str]| assert!(crate::worktree::git_env(&p, args, &[]).unwrap().status.success());
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "T"]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&["branch", "work"]);
+        let born = branch_born(&p, "work").unwrap();
+        assert!((Timestamp::now().as_second() - born.as_second()).abs() < 60);
+        assert_eq!(branch_born(&p, "missing"), None);
     }
 }
