@@ -267,8 +267,6 @@ pub struct Review {
     on_archive: Mutex<Box<OnArchive>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
-    /// The reviewer's shadow log; None is the brain's own.
-    pub shadow_log: Option<PathBuf>,
 }
 
 impl Review {
@@ -280,7 +278,6 @@ impl Review {
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
             log: None,
-            shadow_log: None,
         }
     }
 
@@ -587,7 +584,6 @@ impl Review {
             json!({"team": team, "role": role, "project": base_name(&project), "base": base, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
-                  "note": crate::reviewer::shadow::note(self.shadow_log.as_deref(), self.log.as_deref(), team, role, &tip).map(|(a, source)| json!({"answer": a, "source": source})),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
     }
@@ -1243,12 +1239,38 @@ fn branch_diff(project: &str, base: &str, branch: &str) -> String {
     git(project, &[&plain[..], &[&format!("{base}...{branch}")]].concat()).out
 }
 
+/// What the reviewer's note reads of an agent's branch, as `get` reads it.
+pub(crate) struct NoteBranch {
+    pub project: String,
+    pub branch: String,
+    pub path: String,
+    pub tip: String,
+    /// None over `MAX_DIFF`.
+    pub diff: Option<String>,
+    pub ahead: usize,
+    /// The "Has uncommitted changes" check.
+    pub uncommitted: bool,
+    /// Whether the agent's pane is live; true when the runtime does not answer.
+    pub live: bool,
+}
+
 impl Review {
-    /// The branch tip and its diff, as `get` reads them, with None for a diff over `MAX_DIFF`. Starts no test run.
-    pub(crate) fn tip_and_diff(&self, team: &str, role: &str) -> Result<(String, Option<String>), ReviewError> {
-        let (project, base, branch, _) = self.worktree(team, role)?;
+    /// The branch, its tip, diff and counts as `get` reads them. Starts no test run.
+    pub(crate) fn note_branch(&self, team: &str, role: &str) -> Result<NoteBranch, ReviewError> {
+        let (project, base, branch, path) = self.worktree(team, role)?;
         let diff = branch_diff(&project, &base, &branch);
-        Ok((tip(&project, &branch), (diff.len() <= MAX_DIFF).then_some(diff)))
+        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), dirty(&path));
+        let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
+        Ok(NoteBranch {
+            diff: (diff.len() <= MAX_DIFF).then_some(diff),
+            project,
+            branch,
+            path,
+            tip,
+            ahead,
+            uncommitted,
+            live,
+        })
     }
 }
 
@@ -1584,7 +1606,6 @@ mod tests {
         sh(&project, &["config", "user.email", "t@t"]);
         let mut review = Review::new(Runtime::new("t", Some(sock)), teams);
         review.log = Some(tmp.0.join("actions.jsonl"));
-        review.shadow_log = Some(tmp.0.join("reviewer-shadow.jsonl"));
         World { _tmp: tmp, core, review, project, dev, team: team.into() }
     }
 

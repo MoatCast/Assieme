@@ -66,6 +66,8 @@ pub struct BlockedCall {
 /// A call with its text, for a nudge's evidence. Kept apart from `Event`, which holds none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallText {
+    /// The row that starts the call.
+    pub row: usize,
     pub at: Timestamp,
     pub tool: String,
     /// The shell command; "" for any other tool.
@@ -118,6 +120,8 @@ fn collapse(text: &str) -> String {
 
 /// A call waiting for its result.
 struct Open {
+    /// The row that starts the call; `Builder::open` sets it.
+    row: usize,
     tool: String,
     input: u64,
     command: String,
@@ -157,7 +161,7 @@ impl Builder {
 
     fn open(&mut self, id: String, call: Open) {
         if !self.closed.contains(&id) {
-            self.open.insert(id, call);
+            self.open.insert(id, Open { row: self.row, ..call });
         }
     }
 
@@ -189,7 +193,7 @@ impl Builder {
         }
         if self.keep {
             let (tool, command, output) = (call.tool.clone(), call.command.clone(), output.to_string());
-            self.calls.push(CallText { at, tool, command, output, failed });
+            self.calls.push(CallText { row: call.row, at, tool, command, output, failed });
         }
         let edits = if failed { vec![] } else { call.edits };
         self.edited.extend(edits.iter().cloned());
@@ -280,7 +284,7 @@ fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
                     _ => "",
                 };
                 let edits = get_str(input, field).map(String::from).into_iter().collect();
-                let call = Open { input: hash64(&normal), command: command.into(), edits, tool };
+                let call = Open { row: 0, input: hash64(&normal), command: command.into(), edits, tool };
                 b.open(id_of(block.get("id")), call);
             }
             if said && !called {
@@ -372,7 +376,7 @@ fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
                     }
                     command => hash64(&collapse(command)),
                 };
-                let call = Open { input, command, edits, tool };
+                let call = Open { row: 0, input, command, edits, tool };
                 b.open(id_of(p.get("call_id")), call);
             }
             Some("function_call_output" | "custom_tool_call_output") => {
@@ -418,7 +422,7 @@ pub fn call_texts(rows: &[Map<String, Value>], source: &str) -> Vec<CallText> {
 }
 
 /// The files an `apply_patch` call writes.
-fn patched(patch: &str) -> Vec<String> {
+pub(crate) fn patched(patch: &str) -> Vec<String> {
     const MARKS: [&str; 3] = ["*** Add File: ", "*** Update File: ", "*** Delete File: "];
     util::lines(patch)
         .into_iter()

@@ -6,10 +6,11 @@ import {
 import "react-diff-view/style/index.css";
 import {
   agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
-  reviewSetAsideAndMerge, reviewUnsaved,
-  type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewView,
+  reviewSetAsideAndMerge, reviewUnsaved, reviewerStep,
+  type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
+import { EvidenceNote } from "./EvidenceNote";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
@@ -103,9 +104,14 @@ const samePath = (a: string, b: string) => a.trimEnd() === b;
 const fileIn = (files: ReturnType<typeof parseDiff>, path: string) =>
   files.find((f) => samePath(f.newPath, path)) ?? files.find((f) => samePath(f.oldPath, path));
 
-function DiffTable({ file, hunks, widgets }: { file: ReturnType<typeof parseDiff>[number]; hunks: HunkData[]; widgets: Record<string, ReactNode> }) {
+function DiffTable({ file, hunks, widgets, selected = [] }: {
+  file: ReturnType<typeof parseDiff>[number];
+  hunks: HunkData[];
+  widgets: Record<string, ReactNode>;
+  selected?: string[];
+}) {
   return (
-    <Diff viewType="unified" diffType={file.type} hunks={hunks} widgets={widgets} renderGutter={gutter}
+    <Diff viewType="unified" diffType={file.type} hunks={hunks} widgets={widgets} renderGutter={gutter} selectedChanges={selected}
           className="review-diff">
           {(hs) => hs.flatMap((h, i) => {
             const hidden = i ? getCollapsedLinesCountBetween(hs[i - 1], h) : 0;
@@ -148,12 +154,58 @@ function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => void }) {
   );
 }
 
-function FileDiff({ data, path, busy, onNote }: {
+/** A step a note's citation opened: its number and time, what it did, and the end of its output. */
+type OpenStep = ReviewerStep & { n: number; when: string | null };
+const RAN = ["Bash", "exec_command"];
+const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
+
+/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
+function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void }) {
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // a sheet or menu open over the review owns Esc
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      back.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const title = step.title === undefined ? null
+    : RAN.includes(step.title) ? "Ran a command" : EDITED.includes(step.title) ? "Edited a file" : step.title;
+  return (
+    <>
+      <div className="step-head">
+        <button type="button" className="step-back" onClick={onBack}>‹ Changes</button>
+        <span className="crumb-sep">/</span>
+        <strong>Step {step.n}</strong>
+        {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
+      </div>
+      <div className="step-area">
+        {title === null ? <p className="step-missing">Assieme could not find this step</p> : (
+          <>
+            <div className="step-title">
+              <h2>{title}</h2>
+              {step.command && <code>{step.command}</code>}
+            </div>
+            {step.output && <pre className="step-output">{step.output}</pre>}
+          </>
+        )}
+        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.</p>
+      </div>
+    </>
+  );
+}
+
+function FileDiff({ data, path, line, busy, onNote }: {
   data: ReviewData;
   path: string;
+  line?: number; // a citation's line: marked and scrolled to
   busy: boolean;
   onNote: (id: string, action: "fix" | "ignore") => void;
 }) {
+  const area = useRef<HTMLDivElement>(null);
   const parsed = useMemo(() => {
     try {
       return parseDiff(data.diff);
@@ -176,15 +228,22 @@ function FileDiff({ data, path, busy, onNote }: {
     if (here.length)
       widgets[getChangeKey(change)] = here.map((n) => <NoteCard key={n.id} note={n} role={data.role} away={false} busy={busy} onAct={onNote} />);
   }
+  // a new line first; a deleted file has only old lines
+  const cited = !line ? undefined : changes.find((c) => !isDelete(c) && computeNewLineNumber(c) === line)
+    ?? changes.find((c) => isDelete(c) && computeOldLineNumber(c) === line);
+  const selected = cited ? [getChangeKey(cited)] : [];
+  useEffect(() => {
+    area.current?.querySelector(".diff-code-selected")?.scrollIntoView?.({ block: "center" });
+  }, [path, line]);
   const info = data.files.find((f) => f.path === path);
   const message = !parsed ? "This diff couldn't be read. Open the file in your editor."
     : info?.binary ? "This is a binary file, so its changes can’t be shown here."
     : !hunks.length ? "No lines changed in this file." : null;
   return (
-    <div className="diff-area">
+    <div className="diff-area" ref={area}>
       {away.map((n) => <NoteCard key={n.id} note={n} role={data.role} away busy={busy} onAct={onNote} />)}
       {message ? <p className="diff-message">{message}</p> : file && (
-        <DiffTable file={file} hunks={hunks} widgets={widgets} />
+        <DiffTable file={file} hunks={hunks} widgets={widgets} selected={selected} />
       )}
     </div>
   );
@@ -215,7 +274,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
   const [checkedAt, setCheckedAt] = useState("");
-  const [view, setView] = useState<ReviewView | null>(null);
+  const [view, setView] = useState<ReviewView | OpenStep | null>(null);
+  const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
   const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
@@ -306,7 +366,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent(open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
     refresh.current();
   });
-  const show = (get: () => Promise<ReviewView>) => act(async () => setView(await get()));
+  const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
+  const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
   const pullRequest = () => act(async () => {
     const pr = await reviewPullRequest(team, role);
     if (pr.url) await openLink(pr.url);
@@ -365,22 +426,19 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               <div className="check check-warn">
                 <span className="check-mark">!</span>
                 <div className="check-body"><span>{open === 1 ? "1 reviewer comment open" : `${open} reviewer comments open`}</span>
-                  {link("Show ›", () => { setView(null); setPicked(data.notes[0].file); })}</div>
-              </div>
-            )}
-            {data.note && (data.note.answer === "likely_wrong" || data.note.answer === "likely_unfinished") && (
-              <div className="reviewer-note">
-                <div className="reviewer-note-title">{data.note.answer === "likely_wrong" ? "Likely wrong" : "Likely unfinished"}</div>
-                <div className="reviewer-note-text">From a review by {data.note.source} of the tests, task and changes. It does not block merging.</div>
+                  {link("Show ›", () => pick(data.notes[0].file))}</div>
               </div>
             )}
           </div>
+          <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
+            onShowStep={(row, n, when) => void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }))}
+            onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }} />
           <PreviewGroup team={team} role={role} pv={pv} />
           <div className="side-group files">
             <h2>Files</h2>
             {data.files.map((f) => (
               <button key={f.path} type="button" className={`file${f === file ? " on" : ""}`} aria-current={f === file}
-                onClick={() => { setView(null); setPicked(f.path); }}>
+                onClick={() => pick(f.path)}>
                 <span className="file-path">{f.path}</span>
                 <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
               </button>
@@ -389,7 +447,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           </div>
         </aside>
         <main className="review-main">
-          {view ? <ViewPane view={view} onBack={() => setView(null)} /> : (
+          {view ? ("diff" in view ? <ViewPane view={view} onBack={() => setView(null)} /> : <StepPane step={view} onBack={() => setView(null)} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
               {file && (
@@ -403,7 +461,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                       return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
                     })}>Open in editor</button>
                   </div>
-                  {!data.too_big && <FileDiff data={data} path={file.path} busy={busy} onNote={note} />}
+                  {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>
               )}
             </>

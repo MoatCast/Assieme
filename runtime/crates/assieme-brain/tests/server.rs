@@ -157,3 +157,17 @@ fn a_failing_step_does_not_stop_the_loop() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn reviewer_note_needs_the_key() {
+    let path = start(assieme_brain::methods());
+    let mut c = Client::new(&path);
+    for method in ["reviewer.note", "reviewer.step", "reviewer.wrong", "reviewer.later"] {
+        let request = json!({"id": 1, "method": method, "params": {"team": "t", "role": "builder", "tip": "abc"}});
+        let refused = c.raw(&request.to_string());
+        assert_eq!(refused["error"]["code"], -32003, "{method}: {refused}");
+        // with the key it reaches the method
+        let reached = c.call(request);
+        assert_eq!(reached["error"]["message"], format!("Not ported yet: {method}."), "{method}");
+    }
+}

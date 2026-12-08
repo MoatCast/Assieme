@@ -7,7 +7,8 @@ const b = vi.hoisted(() => ({
   agentWork: vi.fn(), reviewGet: vi.fn(), reviewMerge: vi.fn(), reviewDiscard: vi.fn(), reviewAsk: vi.fn(), reviewNote: vi.fn(),
   reviewEditor: vi.fn(), reviewPullRequest: vi.fn(), openLink: vi.fn(),
   reviewSetAsideAndMerge: vi.fn(), reviewConflicts: vi.fn(), reviewCompare: vi.fn(), reviewUnsaved: vi.fn(),
-  previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), 
+  previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(),
+  reviewerNote: vi.fn(), reviewerStep: vi.fn(), reviewerWrong: vi.fn(), reviewerSources: vi.fn(), reviewerChoose: vi.fn(), reviewerLater: vi.fn(),
 }));
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 
@@ -81,6 +82,7 @@ beforeEach(() => {
   b.reviewEditor.mockResolvedValue({ ok: true });
   b.reviewPullRequest.mockResolvedValue({ url: "https://example.test/pull/7" });
   b.openLink.mockResolvedValue(undefined);
+  b.reviewerNote.mockRejectedValue(new Error("no method reviewer.note")); // the note's own tests are in EvidenceNote.test.tsx
 });
 afterEach(() => {
   cleanup();
@@ -458,24 +460,44 @@ test("without a task the heading and the breadcrumb name the agent and the proje
   expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
 
-test("the review panel shows the note as drawn and nothing for likely done", async () => {
-  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_wrong", source: "LM Studio on this Mac" } }));
+test("a note's citations open the step, or the diff at the cited line", async () => {
+  b.reviewerNote.mockResolvedValue({
+    state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, cap: 50, facts: [
+      { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [{ row: 9, file: null, line: null, step: 4, at: "14:27" }] },
+      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [{ row: 5, file: null, line: null, step: 2, at: "14:20" }] },
+      { kind: "skip_markers", mark: "mismatch", state: "added", more: 0, text: { files: ["config.py"] }, cites: [{ row: null, file: "config.py", line: 1 }] },
+    ],
+  });
+  b.reviewerStep.mockResolvedValue({ title: "Bash", command: "pytest -q", at: "14:27", output: "212 passed" });
   await open();
-  screen.getByText("Likely wrong");
-  screen.getByText("From a review by LM Studio on this Mac of the tests, task and changes. It does not block merging.");
-  cleanup();
-  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_unfinished", source: "your Claude plan" } }));
-  await open();
-  screen.getByText("Likely unfinished");
-  cleanup();
-  b.reviewGet.mockResolvedValue(withChecks({ note: null }));
-  await open();
-  expect(screen.queryByText(/Likely (wrong|unfinished)/)).toBeNull();
-  expect(screen.queryByText(/From a review by/)).toBeNull();
-  cleanup();
-  // an answer the app does not know shows no note
-  b.reviewGet.mockResolvedValue(withChecks({ note: { answer: "likely_done", source: "your Claude plan" } as never }));
-  await open();
-  expect(screen.queryByText(/Likely (wrong|unfinished)/)).toBeNull();
-  expect(screen.queryByText(/From a review by/)).toBeNull();
+  await click("Step 4");
+  expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 9);
+  // Paper "a step opened from the evidence note": ‹ Changes / Step N  HH:MM, the title, the command, the output
+  expect(document.querySelector(".step-head")!.textContent).toBe("‹ Changes/Step 414:27");
+  expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
+  expect(screen.getByText("pytest -q")).toBeInTheDocument();
+  expect(screen.getByText("212 passed")).toBeInTheDocument();
+  expect(screen.getByText(/^The step as the agent's session recorded it/)).toBeInTheDocument();
+  expect(screen.getByText("Tests ran after its last edit and passed").closest(".evidence-line")).toHaveClass("cited");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await flush();
+  expect(screen.queryByText("pytest -q")).toBeNull();
+  expect(document.querySelectorAll(".evidence-line.cited")).toHaveLength(0);
+  b.reviewerStep.mockResolvedValue({ title: "apply_patch", command: "", at: "14:20", output: "" });
+  await click("Step 2");
+  expect(screen.getByRole("heading", { name: "Edited a file" })).toBeInTheDocument();
+  await click("‹ Changes");
+  b.reviewerStep.mockResolvedValue({ title: "WebFetch", command: "", at: "14:20", output: "page" });
+  await click("Step 2");
+  expect(screen.getByRole("heading", { name: "WebFetch" })).toBeInTheDocument();
+  await click("‹ Changes");
+  b.reviewerStep.mockResolvedValue({});
+  await click("Step 4");
+  expect(screen.getByText("Assieme could not find this step")).toBeInTheDocument();
+  b.reviewerStep.mockRejectedValue(new Error("This agent's branch changed after the review opened. Open the review again to see its steps."));
+  await click("‹ Changes");
+  await click("Step 4");
+  expect(screen.getByText(/branch changed after the review opened/)).toBeInTheDocument();
+  await click("config.py, line 1");
+  expect(screen.getByText("a = 2").closest("td")).toHaveClass("diff-code-selected");
 });
