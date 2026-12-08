@@ -25,6 +25,7 @@ const LOCAL_CHANGES: &str =
 #[cfg(test)]
 thread_local! {
     static GIT_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    static GIT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `limit`, or in tests the override, which applies to every limit.
@@ -85,6 +86,8 @@ fn git(cwd: &str, args: &[&str]) -> G {
 
 /// [`git`] with its own limit: writes to the person's checkout and the test checkout get the tests' limit.
 fn git_for(cwd: &str, args: &[&str], limit: Duration) -> G {
+    #[cfg(test)]
+    GIT_CALLS.with(|c| c.set(c.get() + 1));
     match worktree::git_within(cwd, args, git_limit(limit)) {
         Ok(o) => G {
             code: o.status.code().unwrap_or(-1),
@@ -253,6 +256,8 @@ struct State {
     test_locks: BTreeMap<String, Arc<Mutex<()>>>,
     undos: BTreeMap<String, Undo>,
     transcripts: BTreeMap<PathBuf, (SystemTime, Box<dyn Any + Send>)>,
+    /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
+    waiting: BTreeMap<String, (String, Vec<Value>)>,
 }
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
@@ -395,21 +400,47 @@ impl Review {
 
     /// Every agent's branch with commits main doesn't have, including those of stopped teams.
     pub fn waiting(&self) -> Vec<Value> {
-        let mut out = vec![];
-        for (name, project) in self.known_teams() {
-            self.sync(&name);
-            let Ok(base) = self.base(&project) else { continue }; // not a repository any more, or no commits yet
-            for (role, branch) in self.team_branches(&project, &name) {
-                let ahead = self.ahead(&project, &base, &branch);
-                let last = git(&project, &["log", "-1", "--format=%H%n%ct%n%s", &format!("refs/heads/{branch}")]).out;
+        let (mut out, teams) = (vec![], self.known_teams());
+        for (name, project) in &teams {
+            let name = name.as_str();
+            self.sync(name);
+            // every input below is a ref (branches, origin's HEAD, the current branch) or the kept worktrees: one
+            // git call tells whether any moved since the last answer
+            let refs = git(
+                project,
+                &[
+                    "for-each-ref",
+                    "--format=%(HEAD)%(refname) %(objectname) %(symref)",
+                    "refs/heads",
+                    "refs/remotes/origin/HEAD",
+                ],
+            );
+            let key = refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(name), refs.out));
+            if let Some(key) = &key
+                && let Some((seen, rows)) = lock(&self.state).waiting.get(name)
+                && seen == key
+            {
+                out.extend(rows.iter().cloned());
+                continue;
+            }
+            let mut mine = vec![];
+            let Ok(base) = self.base(project) else { continue }; // not a repository any more, or no commits yet
+            for (role, branch) in self.team_branches(project, name) {
+                let ahead = self.ahead(project, &base, &branch);
+                let last = git(project, &["log", "-1", "--format=%H%n%ct%n%s", &format!("refs/heads/{branch}")]).out;
                 let mut f = last.lines();
                 let (tip, at, subject) = (f.next().unwrap_or(""), f.next().unwrap_or("0"), f.next().unwrap_or(""));
                 if ahead > 0 {
-                    out.push(json!({"team": name, "project": base_name(&project), "role": role, "branch": branch,
+                    mine.push(json!({"team": name, "project": base_name(project), "role": role, "branch": branch,
                                     "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject}));
                 }
             }
+            if let Some(key) = key {
+                lock(&self.state).waiting.insert(name.to_string(), (key, mine.clone()));
+            }
+            out.extend(mine);
         }
+        lock(&self.state).waiting.retain(|name, _| teams.contains_key(name));
         out.sort_by_key(|w| (w["team"].to_string(), w["role"].to_string()));
         out
     }
@@ -1624,6 +1655,23 @@ mod tests {
         fn branch_exists(&self) -> bool {
             has_branch(self.project.to_str().unwrap(), &format!("assieme/{}/dev", self.team))
         }
+    }
+
+    /// The app asks every 3 seconds: while no ref moves, one git call answers; a new commit or a merged branch shows.
+    #[test]
+    fn waiting_reuses_its_answer_until_a_ref_moves() {
+        let w = world("t1", false);
+        let calls = || GIT_CALLS.with(|c| c.replace(0));
+        commit(&w.dev, "a.txt", "a\n");
+        let first = w.review.waiting();
+        assert_eq!((first.len(), &first[0]["ahead"]), (1, &json!(1)));
+        calls();
+        assert_eq!(w.review.waiting(), first);
+        assert_eq!(calls(), 1);
+        commit(&w.dev, "b.txt", "b\n");
+        assert_eq!(w.review.waiting()[0]["ahead"], 2);
+        sh(&w.project, &["merge", "-q", "--ff-only", &format!("assieme/{}/dev", w.team)]);
+        assert_eq!(w.review.waiting(), Vec::<Value>::new());
     }
 
     /// A merge that cannot go through is refused with a sentence, and leaves main, the branch and the folder as they were.
