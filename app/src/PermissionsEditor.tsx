@@ -145,7 +145,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
           </div>
         </div>
         <div className="editor-foot">
-          <span className="grow editor-small">Codex gets these as a sandbox and program rules; Claude Code as allow and deny settings.</span>
+          <span className="grow editor-small">Codex gets these as program rules, and Read only as its sandbox; Claude Code as allow and deny settings.</span>
           <button type="button" className="btn-quiet" onClick={onCancel}>Cancel</button>
           <button type="button" className="btn-primary" onClick={() => onSave({ level, rules })}>Save</button>
         </div>

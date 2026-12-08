@@ -316,6 +316,11 @@ pub fn codex_args(role: &Role) -> Vec<String> {
     if level == "read-only" || role.checkout == "read-only" {
         return prog(&["--sandbox", "read-only"]);
     }
+    // A team agent runs like Claude Code's auto mode: outside the sandbox, which kept builds from writing their
+    // caches and temporary files. Its rules still forbid, and anything they send for approval goes to the auto reviewer.
+    if !role.ask {
+        return prog(&["--sandbox", "danger-full-access"]);
+    }
     let mut a = prog(&["--sandbox", "workspace-write"]);
     if level == "trusted" {
         a.extend(prog(&["-c", "sandbox_workspace_write.network_access=true"]));
@@ -606,8 +611,13 @@ mod tests {
         ] {
             assert!(text.contains(line), "{line}");
         }
+        // a team agent runs as the Codex app does: no sandbox, its rules and Codex's auto reviewer still apply
+        for level in ["safe", "trusted"] {
+            assert_eq!(codex_args(&role(level)), prog(&["--sandbox", "danger-full-access"]), "{level}");
+        }
+        let asking = Role { ask: true, ..a.clone() };
         assert_eq!(
-            codex_args(&a),
+            codex_args(&asking),
             prog(&["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"])
         );
         assert_eq!(codex_args(&role("read-only")), prog(&["--sandbox", "read-only"]));
