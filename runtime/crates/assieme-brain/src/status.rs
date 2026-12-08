@@ -12,6 +12,9 @@ use crate::prelude::*;
 use crate::util;
 use regex::Regex;
 use serde_json::json;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Instant, SystemTime};
 
 pub use crate::model::parse_ts;
 
@@ -164,7 +167,8 @@ pub(crate) fn hc_targets(command: &str, verb: &str) -> Vec<String> {
     out
 }
 
-fn note_heavy(agent: &mut Agent, command: &str, ts: Timestamp, call_id: &str) {
+fn note_heavy(agent: &mut Agent, command: &str, ts: Timestamp, call_id: &str, stamp: &RefCell<Stamp>) {
+    note(stamp, detect::heavy_file(agent.cwd.as_deref()));
     let extra = detect::project_heavy(agent.cwd.as_deref());
     for c in detect::commands_of(Some(command)) {
         for (kind, full, label) in detect::heavy_runs(&c, &extra) {
@@ -204,7 +208,105 @@ fn shown(v: Option<&str>) -> String {
 /// The deny rules that apply in a folder.
 type Rules<'a> = &'a dyn Fn(&str) -> Vec<(String, String)>;
 
-fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, rules_for: Rules) -> Read<()> {
+/// The files a reading consulted besides its log, with their mtimes then.
+pub(crate) type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
+
+fn stat(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Notes `path` in `stamp`, statted before it is read.
+fn note(stamp: &RefCell<Stamp>, path: PathBuf) {
+    let mut stamp = stamp.borrow_mut();
+    if !stamp.iter().any(|(p, _)| *p == path) {
+        let t = stat(&path);
+        stamp.push((path, t));
+    }
+}
+
+/// `rules_for`, noting in `stamp` the files `rules::load` reads for each folder it is asked about.
+pub(crate) fn recording<'a>(
+    rules_for: Rules<'a>,
+    user: &'a Path,
+    stamp: &'a RefCell<Stamp>,
+) -> impl Fn(&str) -> Vec<(String, String)> + 'a {
+    move |cwd| {
+        if !cwd.is_empty() {
+            for n in ["settings.local.json", "settings.json"] {
+                note(stamp, Path::new(cwd).join(".claude").join(n));
+            }
+        }
+        note(stamp, user.to_path_buf());
+        rules_for(cwd)
+    }
+}
+
+/// A log's reading, kept while the log and every file in its stamp are unchanged.
+struct Kept {
+    mtime: SystemTime,
+    len: u64,
+    ino: u64,
+    stamp: Stamp,
+    /// Before naming, children, `finish` and the running check, which run on every call.
+    agent: Agent,
+    /// A Codex log's `session_meta` payload.
+    meta: Option<Value>,
+    used: Instant,
+}
+
+static READ: LazyLock<Mutex<HashMap<(PathBuf, bool), Kept>>> = LazyLock::new(Mutex::default);
+#[cfg(test)]
+thread_local!(static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// `parse(stamp)`, or the kept result when `path` and its stamp are unchanged since. Only a good reading is kept.
+fn kept(
+    path: &Path,
+    show_text: bool,
+    cache: bool,
+    parse: impl FnOnce(&RefCell<Stamp>) -> Read<(Agent, Option<Value>)>,
+) -> Read<(Agent, Option<Value>)> {
+    let m = std::fs::metadata(path).map_err(|_| Bad)?; // taken before the read: a write during it misses next time
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = 0;
+    let key = (path.to_path_buf(), show_text);
+    let mtime = m.modified().ok().filter(|_| cache);
+    if let Some(mtime) = mtime
+        && let Some(k) =
+            READ.lock().unwrap().get_mut(&key).filter(|k| {
+                (k.mtime, k.len, k.ino) == (mtime, m.len(), ino) && k.stamp.iter().all(|(p, t)| stat(p) == *t)
+            })
+    {
+        k.used = Instant::now();
+        return Ok((k.agent.clone(), k.meta.clone()));
+    }
+    #[cfg(test)]
+    READS.with(|c| c.set(c.get() + 1));
+    let stamp = RefCell::default();
+    let (agent, meta) = parse(&stamp)?;
+    if let Some(mtime) = mtime {
+        let k = Kept {
+            mtime,
+            len: m.len(),
+            ino,
+            stamp: stamp.into_inner(),
+            agent: agent.clone(),
+            meta: meta.clone(),
+            used: Instant::now(),
+        };
+        READ.lock().unwrap().insert(key, k);
+    }
+    Ok((agent, meta))
+}
+
+fn read_claude(
+    agent: &mut Agent,
+    rows: &[Map<String, Value>],
+    show_text: bool,
+    rules_for: Rules,
+    stamp: &RefCell<Stamp>,
+) -> Read<()> {
     for o in rows {
         let kind = o.get("type").and_then(Value::as_str);
         if kind == Some("system") && o.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
@@ -266,7 +368,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
                     agent.cmds.push(cmd.into());
                     let targets = hc_targets(cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
-                    note_heavy(agent, cmd, ts, &id);
+                    note_heavy(agent, cmd, ts, &id, stamp);
                 }
             }
             match get(msg, "stop_reason") {
@@ -313,7 +415,7 @@ fn read_claude(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, 
     Ok(())
 }
 
-fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -> Read<()> {
+fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, stamp: &RefCell<Stamp>) -> Read<()> {
     for o in rows {
         let payload = or_obj(o.get("payload")); // a payload that isn't an object makes the row bad where it is first read
         let row_type = o.get("type").and_then(Value::as_str);
@@ -379,7 +481,7 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool) -
                     agent.cmds.push(cmd.clone());
                     let targets = hc_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
-                    note_heavy(agent, &cmd, ts, &id);
+                    note_heavy(agent, &cmd, ts, &id, stamp);
                 }
             }
             Some("function_call_output" | "custom_tool_call_output") => {
@@ -564,6 +666,7 @@ pub fn collect(
     rules_for: Option<&RulesFor>,
 ) -> Vec<Agent> {
     let cutoff = crate::adapters::seconds(now) - hours * 3600.0;
+    let keep = rules_for.is_none(); // rules given by the caller may differ from call to call
     let user = crate::adapters::home().join(".claude/settings.json");
     let cache: Mutex<BTreeMap<String, Vec<(String, String)>>> = Mutex::default();
     let own = |cwd: &str| -> Vec<(String, String)> {
@@ -593,8 +696,15 @@ pub fn collect(
     let mut folders: Vec<String> = latest.iter().map(|(d, _)| d.clone()).collect();
     folders.sort();
     let names = crate::adapters::strip_common_prefix(&folders);
+    let claude = |path: &Path| {
+        kept(path, show_text, keep, |stamp| {
+            let mut a = Agent::new("", "claude-code", path);
+            let rules = recording(rules_for, &user, stamp);
+            read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
+            Ok((a, None))
+        })
+    };
     for (d, path) in &latest {
-        let mut a = Agent::new(&names[d], "claude-code", path);
         let read = || -> Read<Vec<Agent>> {
             let mut children = vec![];
             let base = path.to_string_lossy();
@@ -606,18 +716,16 @@ pub fn collect(
             }
             let mut out = vec![];
             for sp in children {
-                let mut child = Agent::new(&format!("{}/sub", names[d]), "claude-code", &sp);
-                read_claude(&mut child, &tail_rows(&sp, TAIL_BYTES).map_err(|_| Bad)?, show_text, rules_for)?;
+                let (mut child, _) = claude(&sp)?;
+                child.name = format!("{}/sub", names[d]);
                 if child.last.is_some() {
                     out.push(child);
                 }
             }
             Ok(out)
         };
-        let Ok(rows) = tail_rows(path, TAIL_BYTES) else { continue };
-        if read_claude(&mut a, &rows, show_text, rules_for).is_err() {
-            continue; // one damaged log loses that agent, never the whole view
-        }
+        let Ok((mut a, _)) = claude(path) else { continue }; // one damaged log loses that agent, never the whole view
+        a.name = names[d].clone();
         let Ok(children) = read() else { continue };
         a.children = children;
         if a.last.is_some() {
@@ -633,17 +741,17 @@ pub fn collect(
         if mtime(&path) < cutoff {
             continue;
         }
-        let mut a = Agent::new("", "codex", &path);
-        let read = |a: &mut Agent| -> Read<Value> {
+        let read = kept(&path, show_text, keep, |stamp| {
+            let mut a = Agent::new("", "codex", &path);
             let first = first_row(&path).map_err(|_| Bad)?;
             let Value::Object(first_map) = &first else { return Err(Bad) };
             let meta = or_obj(first_map.get("payload"))?.cloned().map(Value::Object).unwrap_or_else(|| json!({}));
             let mut rows = vec![first_map.clone()];
             rows.extend(tail_rows(&path, TAIL_BYTES).map_err(|_| Bad)?);
-            read_codex(a, &rows, show_text)?;
-            Ok(meta)
-        };
-        let Ok(meta) = read(&mut a) else { continue }; // one damaged log loses that agent, never the whole view
+            read_codex(&mut a, &rows, show_text, stamp)?;
+            Ok((a, Some(meta)))
+        });
+        let Ok((mut a, Some(meta))) = read else { continue }; // one damaged log loses that agent, never the whole view
         if a.last.is_none() {
             continue;
         }
@@ -744,6 +852,7 @@ pub fn collect(
     wait_edges(&mut agents, &alias);
     let rank = |s: &str| ORDER.iter().position(|o| *o == s).unwrap_or(ORDER.len());
     agents.sort_by(|a, b| (rank(&a.state), &a.name).cmp(&(rank(&b.state), &b.name)));
+    READ.lock().unwrap().retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
     agents
 }
 
@@ -1131,5 +1240,166 @@ mod first_row_tests {
         let want = loads(crate::adapters::text_lines(&text)[0]).unwrap();
         assert_eq!(first_row(&p).unwrap(), want);
         assert_eq!(want, json!({"a":"xy"}));
+    }
+}
+
+#[cfg(test)]
+mod collect_cache_tests {
+    use super::*;
+
+    fn at(min_ago: i64) -> String {
+        (now_utc() - jiff::SignedDuration::from_mins(min_ago)).to_string()
+    }
+
+    fn write(path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    fn append(path: &Path, row: Value) {
+        use std::io::Write;
+        writeln!(std::fs::File::options().append(true).open(path).unwrap(), "{row}").unwrap();
+    }
+
+    fn user(cwd: &Path) -> Value {
+        json!({"type": "user", "timestamp": at(10), "cwd": cwd, "message": {"role": "user", "content": "go"}})
+    }
+
+    fn done() -> Value {
+        json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+               "stop_reason": "end_turn"}})
+    }
+
+    fn bash(cmd: &str) -> Value {
+        json!({"type": "assistant", "timestamp": at(8), "message": {"content": [{"type": "tool_use", "id": "t1",
+               "name": "Bash", "input": {"command": cmd}}], "stop_reason": "tool_use"}})
+    }
+
+    fn claude(root: &Path, project: &str, cwd: &Path) -> PathBuf {
+        let p = root.join("claude").join(project).join("s1.jsonl");
+        write(&p, &[user(cwd), done()]);
+        write(&root.join("claude").join(project).join("s1/subagents/agent-a.jsonl"), &[user(cwd), bash("ls")]);
+        p
+    }
+
+    fn codex(root: &Path, file: &str, cwd: &Path, id: &str, source: Value) -> PathBuf {
+        let p = root.join("codex/2026/12/08").join(file);
+        let meta = json!({"type": "session_meta", "payload": {"id": id, "cwd": cwd, "source": source}});
+        let row = |m, t: &str| json!({"timestamp": at(m), "type": "event_msg", "payload": {"type": t}});
+        write(&p, &[meta, row(7, "task_started"), row(6, "task_complete")]);
+        p
+    }
+
+    fn run(root: &Path, rules: Option<&RulesFor>) -> Vec<Agent> {
+        collect(&root.join("claude"), &root.join("codex"), now_utc(), 12.0, false, None, rules)
+    }
+
+    fn view(agents: &[Agent]) -> Value {
+        Value::Array(
+            agents
+                .iter()
+                .map(|a| {
+                    json!([
+                        a.name,
+                        a.source,
+                        a.state,
+                        a.detail,
+                        a.last.map(|t| t.to_string()),
+                        a.cwd,
+                        view(&a.children)
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn reads() -> usize {
+        READS.with(|c| c.get())
+    }
+
+    /// Two Claude projects with a subagent each and two Codex threads, one the other's subagent.
+    fn six(root: &Path) {
+        let cwd = root.join("work");
+        claude(root, "-a-one", &cwd);
+        claude(root, "-a-two", &cwd);
+        codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        let spawn = json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}});
+        codex(root, "rollout-2.jsonl", &cwd, "th2", spawn);
+    }
+
+    #[test]
+    fn collect_twice_is_identical() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        codex(d.path(), "rollout-3.jsonl", &d.path().join("work"), "th3", json!({"subagent": {"other": "review"}}));
+        let first = view(&run(d.path(), None));
+        assert_eq!(first.as_array().unwrap().len(), 4);
+        assert_eq!(first, view(&run(d.path(), None)));
+    }
+
+    #[test]
+    fn collect_reads_an_unchanged_file_once() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let before = reads();
+        run(d.path(), None);
+        run(d.path(), None);
+        assert_eq!(reads() - before, 6);
+    }
+
+    #[test]
+    fn collect_rereads_a_grown_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        write(&p, &[user(&d.path().join("work")), done()]);
+        assert_eq!(run(d.path(), None)[0].state, "idle");
+        append(&p, json!({"type": "user", "timestamp": at(1), "message": {"role": "user", "content": "more"}}));
+        assert_eq!(run(d.path(), None)[0].state, "working");
+    }
+
+    #[test]
+    fn collect_rereads_after_a_rule_change() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let settings = cwd.join(".claude/settings.json");
+        write(&settings, &[json!({"permissions": {"deny": ["Bash(zzqx-frob:*)"]}})]);
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let refusal = json!({"type": "user", "timestamp": at(7), "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "t1", "is_error": true,
+            "content": "Permission to use Bash with command zzqx-frob x has been denied."}]}});
+        write(&p, &[user(&cwd), bash("zzqx-frob x"), refusal]);
+        codex(d.path(), "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        let why = |agents: Vec<Agent>| {
+            agents.iter().find(|a| a.source == "claude-code").unwrap().refused.iter().map(|r| r.2.clone()).collect()
+        };
+        let first: Vec<String> = why(run(d.path(), None));
+        assert!(first[0].starts_with("deny rule `Bash(zzqx-frob:*)`"), "{first:?}");
+        std::fs::write(&settings, "{}").unwrap();
+        let before = reads();
+        let second: Vec<String> = why(run(d.path(), None));
+        assert_eq!(second, ["deny rule (not found in readable settings)"]);
+        assert_eq!(reads() - before, 1, "only the Claude log is read again");
+    }
+
+    #[test]
+    fn collect_rereads_after_heavy_txt_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&cwd), bash("zzqx-build all")]);
+        assert!(run(d.path(), None)[0].heavy.is_empty());
+        std::fs::create_dir_all(cwd.join(".assieme")).unwrap();
+        std::fs::write(cwd.join(".assieme/heavy.txt"), "zzqx-build\n").unwrap();
+        assert_eq!(run(d.path(), None)[0].heavy.len(), 1);
+    }
+
+    #[test]
+    fn collect_with_own_rules_bypasses_the_cache() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let none = |_: &str| -> Vec<(String, String)> { vec![] };
+        let before = reads();
+        run(d.path(), Some(&none));
+        run(d.path(), Some(&none));
+        assert_eq!(reads() - before, 12);
     }
 }

@@ -510,10 +510,14 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
     out
 }
 
+/// Where a project lists its own heavy commands.
+pub(crate) fn heavy_file(cwd: Option<&str>) -> PathBuf {
+    Path::new(cwd.unwrap_or("")).join(".assieme/heavy.txt")
+}
+
 /// A project's own heavy commands: `.assieme/heavy.txt`, one command prefix per line.
 pub fn project_heavy(cwd: Option<&str>) -> Vec<String> {
-    let path = Path::new(cwd.unwrap_or("")).join(".assieme/heavy.txt");
-    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    let Ok(bytes) = std::fs::read(heavy_file(cwd)) else { return vec![] };
     let text = String::from_utf8_lossy(&bytes);
     crate::adapters::text_lines(&text)
         .into_iter()
