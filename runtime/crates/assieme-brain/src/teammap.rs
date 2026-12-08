@@ -2009,12 +2009,17 @@ mod today_tests {
     fn one_adapter_does_not_evict_the_other() {
         let d = fixture();
         let today = Today::new(&d.path().join("claude"), &d.path().join("codex"));
-        let now = Timestamp::now();
+        // local midday of the fixture's second day: both refreshes share one midnight, and its rows are that day's
+        let at = jiff::civil::date(2026, 12, 2).at(12, 0, 0, 0);
+        let now = at.to_zoned_datetime(TimeZone::system()).unwrap().timestamp();
         PARSES.with(|c| c.set(0));
         today.refresh(now);
         assert_eq!(PARSES.with(|c| c.replace(0)), 6, "four Claude Code logs and two Codex logs");
+        let first = today.sessions();
+        assert!(first.iter().filter(|s| s.calls > 0).count() >= 6, "{first:?}");
         today.refresh(now + std::time::Duration::from_secs(REFRESH_S as u64 + 1));
         assert_eq!(PARSES.with(|c| c.get()), 0, "neither adapter's call dropped the other's sessions");
+        assert_eq!(today.sessions(), first);
     }
 
     #[test]
