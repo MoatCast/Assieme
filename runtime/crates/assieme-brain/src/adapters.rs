@@ -114,15 +114,17 @@ pub(crate) fn rows_iter(path: &Path) -> std::io::Result<impl Iterator<Item = Map
     use std::io::BufRead;
     let mut f = std::io::BufReader::new(std::fs::File::open(path)?);
     let mut buf = vec![];
-    // A newline-ended chunk can hold several lines (lone `\r` splits), so each chunk yields a batch.
     Ok(std::iter::from_fn(move || {
         buf.clear();
-        (f.read_until(b'\n', &mut buf).ok()? > 0).then(|| {
-            let text = decode_ignore(&buf);
-            text_lines(&text).into_iter().filter_map(loads).filter_map(into_object).collect::<Vec<_>>()
-        })
+        (f.read_until(b'\n', &mut buf).ok()? > 0).then(|| chunk_rows(&buf))
     })
     .flatten())
+}
+
+/// The JSON objects of one newline-ended chunk, which can hold several lines (lone `\r` splits).
+pub(crate) fn chunk_rows(buf: &[u8]) -> Vec<Map<String, Value>> {
+    let text = decode_ignore(buf);
+    text_lines(&text).into_iter().filter_map(loads).filter_map(into_object).collect()
 }
 
 pub(crate) fn into_object(v: Value) -> Option<Map<String, Value>> {

@@ -125,6 +125,39 @@ pub(crate) fn tail_rows(path: &Path, size: u64) -> std::io::Result<Vec<Map<Strin
     Ok(lines.into_iter().filter_map(|l| util::parse_json(l).ok()).filter_map(crate::adapters::into_object).collect())
 }
 
+#[cfg(test)]
+thread_local!(pub(crate) static BETWEEN_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+
+/// The JSON objects from byte `start` to the log's last `\n`, and the offset just past it. The first line is dropped
+/// when `start > 0`: it is cut. A last line without its `\n` is left for the next read.
+pub(crate) fn rows_between(path: &Path, start: u64) -> std::io::Result<(Vec<Map<String, Value>>, u64)> {
+    use std::io::{BufRead, Seek, SeekFrom};
+    let mut f = std::io::BufReader::new(std::fs::File::open(path)?);
+    f.seek(SeekFrom::Start(start))?;
+    let (mut rows, mut buf, mut end) = (vec![], vec![], start);
+    loop {
+        buf.clear();
+        let n = f.read_until(b'\n', &mut buf)?;
+        #[cfg(test)]
+        BETWEEN_BYTES.with(|c| c.set(c.get() + n as u64));
+        if buf.last() != Some(&b'\n') {
+            return Ok((rows, end));
+        }
+        if start == 0 || end > start {
+            rows.extend(crate::adapters::chunk_rows(&buf));
+        }
+        end += n as u64;
+    }
+}
+
+/// A file's inode; 0 off unix.
+pub(crate) fn ino(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::ino(m);
+    #[cfg(not(unix))]
+    0
+}
+
 const FIRST_ROW_MAX: u64 = 8 * 1024 * 1024;
 #[cfg(test)]
 thread_local!(static FIRST_ROW_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -286,10 +319,7 @@ fn kept(
     parse: impl FnOnce(&RefCell<Stamp>) -> Read<(Agent, Option<Value>)>,
 ) -> Read<(Agent, Option<Value>)> {
     let m = std::fs::metadata(path).map_err(|_| Bad)?; // taken before the read: a write during it misses next time
-    #[cfg(unix)]
-    let ino = std::os::unix::fs::MetadataExt::ino(&m);
-    #[cfg(not(unix))]
-    let ino = 0;
+    let ino = ino(&m);
     let key = (path.to_path_buf(), show_text);
     let mtime = m.modified().ok().filter(|_| cache);
     if let Some(mtime) = mtime
