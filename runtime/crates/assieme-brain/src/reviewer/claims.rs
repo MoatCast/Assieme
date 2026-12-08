@@ -146,9 +146,13 @@ pub fn read(answer: &Value, sentences: &[String]) -> Vec<Claim> {
         .collect()
 }
 
-/// A diff path is the claimed path, or ends with it after a `/`.
+/// A diff path is the claimed path, or ends with it after a `/`; a claimed absolute path (Codex writes
+/// `/…/worktrees/codex-3/src/a.rs:208`) ends with the diff path. A `:line` or `:line:column` after it is dropped.
 fn is_path(file: &str, path: &str) -> bool {
-    file == path || file.strip_suffix(path).is_some_and(|h| h.ends_with('/'))
+    static LINE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?::\d+)+$").unwrap());
+    let path = LINE.replace(path, "");
+    let tail = |long: &str, short: &str| long == short || long.strip_suffix(short).is_some_and(|h| h.ends_with('/'));
+    tail(file, &path) || (path.starts_with('/') && tail(&path, file))
 }
 
 /// The files of a diff by `deleted file mode`, and whether an added line defines a test (or a new test file starts).
@@ -365,6 +369,16 @@ mod tests {
         assert_eq!(on(&c, &diff(&["src/retry.py"])).mark, Mark::Matches);
         assert_eq!(on(&c, &diff(&["src/other.py"])).mark, Mark::Mismatch);
         assert_eq!(check(&c, &[], &turn(&[edit(0)]), None, 0, false, &[]).mark, Mark::CannotTell);
+    }
+
+    #[test]
+    fn an_absolute_worktree_path_with_a_line_matches_the_diff() {
+        let d = diff(&["runtime/crates/x/src/certify.rs"]);
+        let at = |p: &str| on(&claim(ClaimKind::FileChanged, Some(p)), &d).mark;
+        assert_eq!(at("/Users/me/p/.assieme/worktrees/codex-3/runtime/crates/x/src/certify.rs:208"), Mark::Matches);
+        assert_eq!(at("crates/x/src/certify.rs:208:4"), Mark::Matches);
+        assert_eq!(at("/Users/me/p/.assieme/worktrees/codex-3/runtime/crates/x/src/other.rs:208"), Mark::Mismatch);
+        assert_eq!(at("x/src/certify.rs.bak"), Mark::Mismatch);
     }
 
     #[test]
