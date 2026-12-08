@@ -211,16 +211,109 @@ pub(crate) fn change(tool: &str, input: &Value) -> String {
     out
 }
 
+/// Codex code mode: one `exec` call runs a JavaScript program whose commands go through `tools.exec_command({cmd})`
+/// and whose edits go through `tools.apply_patch`. Its string literals -> (commands, patches): a command is a literal
+/// after `cmd:`, or any literal with a space when the script passes `cmd` from a variable.
+fn code_mode(js: &str) -> (Vec<String>, Vec<String>) {
+    static FROM_VARIABLE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\{\s*cmd\s*[,}]").unwrap());
+    let from_variable = FROM_VARIABLE.is_match(js);
+    let after_cmd = |before: &str| {
+        let key = before.trim_end().strip_suffix(':').map(|b| b.trim_end().trim_end_matches(['"', '\'']));
+        key.and_then(|k| k.strip_suffix("cmd"))
+            .is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || "_$".contains(c)))
+    };
+    let (mut commands, mut patches) = (vec![], vec![]);
+    for (start, text) in js_strings(js) {
+        if text.trim_start().starts_with("*** Begin Patch") {
+            patches.push(text);
+        } else if after_cmd(&js[..start]) || from_variable && text.trim().contains(' ') {
+            commands.push(text);
+        }
+    }
+    (commands, patches)
+}
+
+/// A JavaScript program's string literals, decoded, each with its byte offset; comments skipped.
+// shortcut: a regex literal or a nested template inside `${}` can misread the rest of the script; parse it if one shows up
+fn js_strings(js: &str) -> Vec<(usize, String)> {
+    let (mut out, mut it) = (vec![], js.char_indices().peekable());
+    while let Some((i, c)) = it.next() {
+        let next = it.peek().map(|p| p.1);
+        match c {
+            '/' if next == Some('/') => {
+                it.by_ref().find(|p| p.1 == '\n');
+            }
+            '/' if next == Some('*') => {
+                it.next();
+                let mut star = false;
+                it.by_ref().find(|p| std::mem::replace(&mut star, p.1 == '*') && p.1 == '/');
+            }
+            '"' | '\'' | '`' => {
+                let mut s = String::new();
+                while let Some((_, d)) = it.next() {
+                    if d == c {
+                        break;
+                    }
+                    if d != '\\' {
+                        s.push(d);
+                        continue;
+                    }
+                    match it.next().map(|p| p.1) {
+                        Some('n') => s.push('\n'),
+                        Some('t') => s.push('\t'),
+                        Some('r') => s.push('\r'),
+                        Some('u') => {
+                            let hex: String =
+                                (0..4).filter_map(|_| it.next_if(|p| p.1.is_ascii_hexdigit())).map(|p| p.1).collect();
+                            s.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+                        }
+                        Some('\n') | None => {}
+                        Some(e) => s.push(e),
+                    }
+                }
+                out.push((i, s));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A code-mode script's output as Codex's header for one of its commands. Each `exec_command` result is a JSON line
+/// with its `exit_code`, or a `session_id` while it still runs; which line belongs to which command is not known.
+fn code_header(out: &str, commands: usize) -> String {
+    static EXIT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#""exit_code"\s*:\s*(-?\d+)"#).unwrap());
+    let codes: Vec<&str> = EXIT.captures_iter(out).map(|c| c.get(1).unwrap().as_str()).collect();
+    if out.contains("\"session_id\"") {
+        "Process running with session ID".into()
+    } else if commands == 1 && codes.len() == 1 {
+        format!("Process exited with code {}", codes[0])
+    } else if codes.len() >= commands && codes.iter().all(|c| *c == "0") {
+        "Process exited with code 0".into()
+    } else {
+        "Script completed".into()
+    }
+}
+
 pub(crate) fn raw(rows: &[Map<String, Value>]) -> Raw {
-    let (mut r, mut open, mut seen) = (Raw::default(), BTreeMap::<String, usize>::new(), BTreeSet::new());
+    type Open = BTreeMap<String, (std::ops::Range<usize>, bool)>;
+    let (mut r, mut open, mut seen) = (Raw::default(), Open::new(), BTreeSet::new());
     for (i, o) in rows.iter().enumerate() {
         // a resumed Claude Code session repeats its earlier rows
         if o.get("uuid").and_then(Value::as_str).is_some_and(|u| !seen.insert(u)) {
             continue;
         }
         let mut result = |id: String, out: String, failed: bool| {
-            if let Some(&c) = open.get(&id) {
-                r.calls[c].result = Some((out, failed));
+            let Some((calls, code)) = open.get(&id).cloned() else { return };
+            let commands = calls.clone().filter(|&c| r.calls[c].change.is_none()).count();
+            let header = code.then(|| code_header(&out, commands));
+            for c in calls {
+                r.calls[c].result = Some(match &header {
+                    Some(h) if r.calls[c].change.is_none() => {
+                        (format!("{h}\nOutput:\n{out}"), crate::detect::codex_failed(h))
+                    }
+                    _ => (out.clone(), failed),
+                });
             }
         };
         if let Some(Value::Object(p)) = o.get("payload") {
@@ -235,10 +328,20 @@ pub(crate) fn raw(rows: &[Map<String, Value>]) -> Raw {
                     }
                 }
                 Some("function_call" | "custom_tool_call") => {
-                    let command = p.and_then(|p| adapters::codex_command(p).ok()).unwrap_or_default();
-                    let patch = get_str(p, "name") == Some("apply_patch") || command.contains("apply_patch");
-                    open.insert(id_of(get(p, "call_id")), r.calls.len());
-                    r.calls.push(Call { row: i, change: patch.then(|| command.clone()), command, result: None });
+                    let first = r.calls.len();
+                    let script = get_str(p, "input").filter(|_| get_str(p, "name") == Some("exec"));
+                    let (commands, patches) = script.map(code_mode).unwrap_or_default();
+                    let code = !commands.is_empty() || !patches.is_empty();
+                    if code {
+                        let parts = commands.into_iter().map(|command| (None, command));
+                        let parts = parts.chain(patches.into_iter().map(|patch| (Some(patch), String::new())));
+                        r.calls.extend(parts.map(|(change, command)| Call { row: i, change, command, result: None }));
+                    } else {
+                        let command = p.and_then(|p| adapters::codex_command(p).ok()).unwrap_or_default();
+                        let patch = get_str(p, "name") == Some("apply_patch") || command.contains("apply_patch");
+                        r.calls.push(Call { row: i, change: patch.then(|| command.clone()), command, result: None });
+                    }
+                    open.insert(id_of(get(p, "call_id")), (first..r.calls.len(), code));
                 }
                 Some("function_call_output" | "custom_tool_call_output") => {
                     let out = adapters::output_text(get(p, "output")).unwrap_or_default();
@@ -263,7 +366,7 @@ pub(crate) fn raw(rows: &[Map<String, Value>]) -> Raw {
                             let input = get(b, "input").cloned().unwrap_or_default();
                             let edit = matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit");
                             let command = if tool == "Bash" { input["command"].as_str().unwrap_or("") } else { "" };
-                            open.insert(id_of(get(b, "id")), r.calls.len());
+                            open.insert(id_of(get(b, "id")), (r.calls.len()..r.calls.len() + 1, false));
                             let change = edit.then(|| change(tool, &input));
                             r.calls.push(Call { row: i, change, command: command.into(), result: None });
                         }

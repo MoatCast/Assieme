@@ -205,8 +205,8 @@ pub fn check(
             let calls = turn::raw(&turn.rows[..=turn.end]).calls;
             let full = calls
                 .iter()
-                .find(|c| Some(c.row) == row)
-                .is_some_and(|c| crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1));
+                .filter(|c| Some(c.row) == row) // a Codex script runs several commands in one step
+                .any(|c| crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1));
             match fact.mark {
                 Mark::Matches if full => done(Mark::Matches, row),
                 // no test ran: no step shows the claim either way; a failed run is still a mismatch
@@ -402,7 +402,12 @@ mod tests {
     fn builds_needs_clean_build_after_edit() {
         assert_eq!(run(ClaimKind::Builds, "cargo build", false).mark, Mark::Matches);
         assert_eq!(run(ClaimKind::Builds, "cargo build 2>&1 | tail", false).mark, Mark::CannotTell);
-        assert_eq!(run(ClaimKind::Builds, "cargo build && cargo test", false).mark, Mark::CannotTell);
+        assert_eq!(
+            run(ClaimKind::Builds, "cargo build && cargo test", false).mark,
+            Mark::Matches,
+            "&& exits 0 only if both did"
+        );
+        assert_eq!(run(ClaimKind::Builds, "cargo build || true", false).mark, Mark::CannotTell);
         assert_eq!(run(ClaimKind::Builds, "cargo build", true).mark, Mark::Mismatch);
         let before = turn(&[bash(0, "cargo build", false), edit(1)]);
         assert_eq!(check(&claim(ClaimKind::Builds, None), &[], &before, None, 0, false, &[]).mark, Mark::CannotTell);

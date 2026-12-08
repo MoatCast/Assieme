@@ -427,6 +427,14 @@ pub(crate) fn segments(command: &str) -> Option<Vec<Vec<String>>> {
     Some(out.into_iter().filter(|s| !s.is_empty()).collect())
 }
 
+/// Programs joined only by `&&`, outside quotes: the command exits 0 only if each of them did.
+pub(crate) fn and_chain(command: &str) -> bool {
+    let shlex = Shlex { whitespace: " \t\r", commenters: "#", punctuation: ";&|()\n" };
+    let Some(tokens) = shlex.tokens(&drop_heredocs(command)) else { return false };
+    let sep = |t: &String| !t.is_empty() && t.chars().all(|c| ";&|()\n".contains(c));
+    tokens.iter().any(|t| !sep(t)) && tokens.iter().filter(|t| sep(t)).all(|t| t == "&&")
+}
+
 /// Drop what only starts the real program: variables, `uv run`, `npx`, `python -m`, `timeout 60`.
 fn core(words: &[String]) -> &[String] {
     static DURATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\d.]+[smhd]?$"));

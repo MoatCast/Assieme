@@ -66,11 +66,10 @@ fn row_cite(row: usize) -> Cite {
     Cite { row: Some(row), file: None, line: None }
 }
 
-/// One plain command: a single segment, no pipe, `;`, `&&`, `||` or redirect, and not sent to the background. Its exit
-/// status is then the program's own (`npm test | tail` reports tail's).
-pub fn single_segment(command: &str) -> bool {
-    let plain = !["|", ";", "&&", ">"].iter().any(|s| command.contains(s)) && !command.trim_end().ends_with('&');
-    plain && crate::detect::segments(command).is_some_and(|s| s.len() == 1)
+/// One program, or programs joined by `&&` (`cd sub && pytest`), with no pipe, `;`, `||`, redirect or background `&`.
+/// Its exit status is then 0 only if the test program's was (`npm test | tail` reports tail's).
+pub fn plain_chain(command: &str) -> bool {
+    !command.contains('>') && crate::detect::and_chain(command)
 }
 
 /// Whether the Claude Code call on `row` for `command` asked to run in the background.
@@ -104,7 +103,7 @@ pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
         return Run::Failed;
     }
     let ran_nothing = call.command.split_whitespace().any(|w| NO_RUN.contains(&w));
-    let clean = single_segment(&call.command) && !ran_nothing && !background(&turn.rows[call.row], &call.command);
+    let clean = plain_chain(&call.command) && !ran_nothing && !background(&turn.rows[call.row], &call.command);
     let finished = if codex {
         CODEX_EXIT_0.is_match(header)
             && !header.contains("Process running with session ID")
@@ -363,6 +362,55 @@ mod tests {
         let f = run("cargo test", false, false);
         assert_eq!((f.mark, f.state.as_str()), (Mark::Matches, "passed"));
         assert_eq!(f.cites[0].row, Some(2));
+    }
+    #[test]
+    fn and_chain_test_passes() {
+        assert_eq!(state(&run("cd sub && uv run pytest -q", false, false)), (Mark::Matches, "passed"));
+        for command in ["cd sub && pytest || true", "pytest; true", "cd sub && pytest &", "pytest\necho done"] {
+            assert_eq!(state(&run(command, false, false)), (Mark::CannotTell, "unclean_run"), "{command}");
+        }
+    }
+    #[test]
+    fn codex_code_mode_test_and_patch() {
+        let item = |p: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": p});
+        let out = |items: &[&str]| {
+            let mut v =
+                vec![json!({"type": "input_text", "text": "Script completed\nWall time 1.0 seconds\nOutput:\n"})];
+            v.extend(items.iter().map(|t| json!({"type": "input_text", "text": t})));
+            json!(v)
+        };
+        let script = |js: &str, id: &str, items: &[&str]| {
+            [
+                item(json!({"type": "custom_tool_call", "name": "exec", "call_id": id, "input": js})),
+                item(json!({"type": "custom_tool_call_output", "call_id": id, "output": out(items)})),
+            ]
+        };
+        let patch =
+            r#"text(await tools.apply_patch("*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** End Patch"));"#;
+        let one = r#"// don't skip
+const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield_time_ms: 1000}); text(r);"#;
+        let many = "const cmds = [[\"t\", 'cargo test'], [\"l\", `git log -1`]];\n\
+            await Promise.all(cmds.map(async ([name, cmd]) => text({name, ...await tools.exec_command({cmd})})));";
+        let codex = |steps: &[[Value; 2]]| {
+            let rows: Vec<Map<String, Value>> =
+                steps.iter().flatten().map(|v| v.as_object().unwrap().clone()).collect();
+            let last_edit = turn::raw(&rows).calls.iter().filter(|c| c.edited()).map(|c| c.row).max().unwrap();
+            Turn { end: rows.len() - 1, rows, source: "codex", start: 0, last_edit }
+        };
+        let passed = codex(&[script(patch, "p", &["{}"]), script(one, "t", &[r#"{"exit_code":0,"output":"ok"}"#])]);
+        assert_eq!(passed.last_edit, 0, "the patch inside the script is an edit");
+        assert_eq!(state(&tests(&passed, &[])), (Mark::Matches, "passed"));
+        let failed =
+            codex(&[script(patch, "p", &["{}"]), script(one, "t", &[r#"{"exit_code":1,"output":"1 failed"}"#])]);
+        assert_eq!(state(&tests(&failed, &[])), (Mark::Mismatch, "failed"));
+        let running = codex(&[script(patch, "p", &["{}"]), script(one, "t", &[r#"{"session_id":3,"output":""}"#])]);
+        assert_eq!(state(&tests(&running, &[])), (Mark::CannotTell, "unclean_run"));
+        let both_ok = [r#"{"name":"t","exit_code":0}"#, r#"{"name":"l","exit_code":0}"#];
+        let all = codex(&[script(patch, "p", &["{}"]), script(many, "m", &both_ok)]);
+        assert_eq!(state(&tests(&all, &[])), (Mark::Matches, "passed"), "every command in the script exited 0");
+        let one_failed = [r#"{"name":"t","exit_code":1}"#, r#"{"name":"l","exit_code":0}"#];
+        let unknown = codex(&[script(patch, "p", &["{}"]), script(many, "m", &one_failed)]);
+        assert_eq!(state(&tests(&unknown, &[])), (Mark::CannotTell, "unclean_run"), "which command failed is unknown");
     }
     #[test]
     fn piped_test_cannot_tell() {
