@@ -1045,7 +1045,8 @@ impl Brain {
     }
 
     /// Within this, on this thread, logs and terminals are read once: a poll asks about every team, and each would read
-    /// them all again. Outside it, every call is fresh, so a press always acts on what is true now.
+    /// them all again; the logs' reading may be up to 5 s old. Outside it, every call is fresh, so a press always acts
+    /// on what is true now.
     pub fn one_view<T>(&self, f: impl FnOnce() -> T) -> T {
         SEEN.with(|s| *s.borrow_mut() = Some(Seen::new()));
         let _end = EndView;
@@ -1061,11 +1062,13 @@ impl Brain {
             .collect()
     }
 
-    /// Every agent the logs show, read once per view.
+    /// Every agent the logs show, read once per view. A view (a poll) shares the brain's reading of the last 5 s.
     pub fn collect(&self, now: Timestamp) -> Vec<Agent> {
         once("agents", || {
-            let running = once("running", status::running_cwds);
-            status::collect(&self.claude_dir, &self.codex_dir, now, 12.0, false, running.as_ref(), None)
+            if SEEN.with(|s| s.borrow().is_some()) {
+                return status::LIVE.get(&self.claude_dir, &self.codex_dir, now, std::time::Instant::now()).to_vec();
+            }
+            status::collect(&self.claude_dir, &self.codex_dir, now, 12.0, false, status::running_cwds().as_ref(), None)
         })
     }
 
@@ -1976,6 +1979,46 @@ mod found_tests {
         let watched = [json!({"state": "live"})]; // no start Assieme knows: only today's rows
         assert!(last_row(std::slice::from_ref(&old), &watched, false, today).is_none());
         assert!(last_row(std::slice::from_ref(&now), &watched, false, today).is_some());
+    }
+}
+
+#[cfg(test)]
+mod press_tests {
+    use super::*;
+    use crate::review::testkit::{ENV, FakeCore, Temp};
+
+    /// A poll reuses the shared reading for 5 s; a press right after it reads the logs again.
+    #[test]
+    fn a_press_reads_fresh() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let _core = FakeCore::start(&sock, [("terminal.list", json!({"terminals": []}))].into());
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        let now = status::now_utc();
+        let at = |min: i64| (now - jiff::SignedDuration::from_mins(min)).to_string();
+        let log = tmp.0.join("claude/-p/s1.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let rows = [
+            json!({"type": "user", "timestamp": at(10), "cwd": tmp.0.join("work"), "message": {"role": "user", "content": "go"}}),
+            json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+                   "stop_reason": "end_turn"}}),
+        ];
+        std::fs::write(&log, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        // `last`, not the state: the state also depends on which agents run on this machine
+        let last = |agents: Vec<Agent>| agents[0].last.map(|t| t.as_second());
+        assert_eq!(
+            last(brain.one_view(|| brain.collect(now))),
+            Some((now - jiff::SignedDuration::from_mins(9)).as_second())
+        );
+        let more = json!({"type": "user", "timestamp": at(0), "message": {"role": "user", "content": "more"}});
+        std::fs::write(&log, std::fs::read_to_string(&log).unwrap() + &format!("{more}\n")).unwrap();
+        let (_, agents, _) = brain.resolve("crew", now + std::time::Duration::from_secs(1));
+        assert_eq!(last(agents), Some(now.as_second()));
     }
 }
 

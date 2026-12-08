@@ -39,8 +39,8 @@ pub fn snapshot(
     rt: &Runtime,
     starting: Vec<Value>,
 ) -> Result<Value, BrainError> {
-    let all = status::collect(claude_dir, codex_dir, now, 12.0, false, status::running_cwds().as_ref(), None);
-    let agents: Vec<Agent> = all.into_iter().filter(|a| !teammap::is_own_session(a)).collect();
+    let all = status::LIVE.get(claude_dir, codex_dir, now, std::time::Instant::now());
+    let agents: Vec<Agent> = all.iter().filter(|a| !teammap::is_own_session(a)).cloned().collect();
     let (_, alerts) = status::summary(&agents);
     let teams = team::status(rt, None).unwrap_or_default(); // the assieme core isn't running: no Assieme teams yet
     let st = settings::load(None);

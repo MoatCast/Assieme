@@ -1188,6 +1188,46 @@ pub fn running_cwds() -> Option<BTreeSet<String>> {
     Some(util::lines(&out).into_iter().filter_map(|l| l.strip_prefix('n')).map(String::from).collect())
 }
 
+/// One `collect` that polls and the brain's tick share: within `ttl` they get the same reading. Presses call `collect`.
+pub(crate) struct LiveCollect {
+    ttl: std::time::Duration,
+    slot: Mutex<Option<LiveReading>>,
+    #[cfg(test)]
+    collects: std::sync::atomic::AtomicUsize,
+}
+
+/// (claude dir, codex dir), when it was read, the agents.
+type LiveReading = ((PathBuf, PathBuf), Instant, Arc<Vec<Agent>>);
+
+pub(crate) static LIVE: LazyLock<LiveCollect> = LazyLock::new(|| LiveCollect::new(std::time::Duration::from_secs(5)));
+
+impl LiveCollect {
+    pub(crate) fn new(ttl: std::time::Duration) -> LiveCollect {
+        #[cfg(test)]
+        return LiveCollect { ttl, slot: Mutex::default(), collects: Default::default() };
+        #[cfg(not(test))]
+        LiveCollect { ttl, slot: Mutex::default() }
+    }
+
+    /// The kept reading of these dirs when it is younger than `ttl` at `at`, else a new one. The lock is held while
+    /// reading, so callers at the same moment wait for one reading instead of each running `ps` and `lsof`.
+    pub(crate) fn get(&self, claude: &Path, codex: &Path, now: Timestamp, at: Instant) -> Arc<Vec<Agent>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(((c, x), when, got)) = slot.as_ref()
+            && c == claude
+            && x == codex
+            && at.saturating_duration_since(*when) < self.ttl
+        {
+            return got.clone();
+        }
+        #[cfg(test)]
+        self.collects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let got = Arc::new(collect(claude, codex, now, 12.0, false, running_cwds().as_ref(), None));
+        *slot = Some(((claude.into(), codex.into()), at, got.clone()));
+        got
+    }
+}
+
 /// A UTC time as `2027-01-15T08:00:00.123456+00:00` (microseconds only when there are any).
 fn isoformat(t: Timestamp) -> String {
     let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
@@ -1552,6 +1592,40 @@ mod collect_cache_tests {
         run(d.path(), Some(&none));
         run(d.path(), Some(&none));
         assert_eq!(reads() - before, 12);
+    }
+
+    #[test]
+    fn live_collect_reuses_within_ttl() {
+        let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        six(d.path());
+        six(other.path());
+        let live = LiveCollect::new(std::time::Duration::from_secs(5));
+        let get = |root: &Path, at| live.get(&root.join("claude"), &root.join("codex"), now_utc(), at);
+        let t0 = Instant::now();
+        let first = get(d.path(), t0);
+        assert!(Arc::ptr_eq(&first, &get(d.path(), t0 + std::time::Duration::from_secs(4))));
+        let later = get(d.path(), t0 + std::time::Duration::from_secs(6));
+        assert!(!Arc::ptr_eq(&first, &later));
+        assert!(!Arc::ptr_eq(&later, &get(other.path(), t0 + std::time::Duration::from_secs(6))));
+        assert_eq!(live.collects.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn live_collect_is_single_flight() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let live = LiveCollect::new(std::time::Duration::from_secs(5));
+        let (start, t0) = (std::sync::Barrier::new(2), Instant::now());
+        let got: Vec<Arc<Vec<Agent>>> = std::thread::scope(|s| {
+            let one = || {
+                start.wait();
+                live.get(&d.path().join("claude"), &d.path().join("codex"), now_utc(), t0)
+            };
+            let threads = [s.spawn(one), s.spawn(one)];
+            threads.map(|t| t.join().unwrap()).into()
+        });
+        assert_eq!(live.collects.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(Arc::ptr_eq(&got[0], &got[1]));
     }
 
     #[test]
