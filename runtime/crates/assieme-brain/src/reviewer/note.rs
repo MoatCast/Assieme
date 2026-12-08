@@ -74,6 +74,30 @@ struct Entry {
     /// `cap`, `plan_limit`, `failed` or `invalid` when the call did not answer.
     skipped: Option<String>,
     claims: Vec<Checked>,
+    /// When a `cap` or `plan_limit` skip was made, in Unix seconds: it makes no call, so it holds only for that day or
+    /// that hour.
+    #[serde(default)]
+    at: Option<i64>,
+}
+
+/// How long a `plan_limit` skip holds before the plan's window is read again.
+const PLAN_LIMIT_HOLDS_S: i64 = 3600;
+
+impl Entry {
+    fn new(key: &str, skipped: Option<&str>, claims: Vec<Checked>) -> Entry {
+        Entry { key: key.into(), skipped: skipped.map(String::from), claims, at: None }
+    }
+
+    /// A skip that made no call and no longer holds: a cap from an earlier day, a plan window read over an hour ago.
+    fn expired(&self, now: Timestamp) -> bool {
+        match (self.skipped.as_deref(), self.at) {
+            (Some("cap"), Some(at)) => {
+                Timestamp::from_second(at).map_or(true, |at| crate::budget::day(at) != crate::budget::day(now))
+            }
+            (Some("plan_limit"), Some(at)) => now.as_second() - at >= PLAN_LIMIT_HOLDS_S,
+            _ => false,
+        }
+    }
 }
 
 /// One claim listing: what `claims::check` needs, taken from the answer that queued it.
@@ -108,7 +132,9 @@ impl Queue {
         if queued.contains(&job.key) {
             return None;
         }
-        if let Some(e) = load(&job.env.cache).into_iter().rfind(|e| e.key == job.key) {
+        if let Some(e) = load(&job.env.cache).into_iter().rfind(|e| e.key == job.key)
+            && !e.expired(job.env.now)
+        {
             return Some(e);
         }
         queued.insert(job.key.clone());
@@ -118,8 +144,11 @@ impl Queue {
             let queued = self.queued.clone();
             std::thread::spawn(move || {
                 for job in rx {
-                    let key = job.key.clone();
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job)));
+                    let (key, cache) = (job.key.clone(), job.env.cache.clone());
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job))).is_err() {
+                        // stored as failed, so the next poll does not call the model again
+                        store(&cache, Entry::new(&key, Some("failed"), vec![]));
+                    }
                     queued.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
                 }
             });
@@ -142,20 +171,28 @@ impl Queue {
 fn run(job: Job) {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(entry) = list(&job) {
-        let mut all = load(&job.env.cache);
-        all.retain(|e| e.key != entry.key);
-        all.push(entry);
-        let from = all.len().saturating_sub(NOTES_KEPT);
-        if let Ok(text) = serde_json::to_string(&all[from..]) {
-            let _ = admission::write_private(&job.env.cache, &text);
-        }
+        store(&job.env.cache, entry);
+    }
+}
+
+fn store(cache: &Path, entry: Entry) {
+    let mut all = load(cache);
+    all.retain(|e| e.key != entry.key);
+    all.push(entry);
+    let from = all.len().saturating_sub(NOTES_KEPT);
+    if let Ok(text) = serde_json::to_string(&all[from..]) {
+        let _ = admission::write_private(cache, &text);
     }
 }
 
 fn list(job: &Job) -> Option<Entry> {
     let env = &job.env;
-    let entry =
-        |skipped: Option<&str>, claims| Entry { key: job.key.clone(), skipped: skipped.map(String::from), claims };
+    let entry = |skipped: Option<&str>, claims| Entry::new(&job.key, skipped, claims);
+    let no_call = |why: &str| Some(Entry { at: Some(env.now.as_second()), ..entry(Some(why), vec![]) });
+    // a job queued for a tip that has moved since spends no call
+    if (env.tip_now)() != job.tip {
+        return None;
+    }
     if job.sentences.is_empty() {
         return Some(entry(None, vec![])); // no closing message: no call
     }
@@ -163,12 +200,12 @@ fn list(job: &Job) -> Option<Entry> {
         let day = crate::budget::day(env.now);
         let sent = sent_today(&env.caps, &day);
         if sent >= env.cap {
-            return Some(entry(Some("cap"), vec![]));
+            return no_call("cap");
         }
         // Claude Code currently logs no percentage, only a reached limit, so this acts at the limit itself
         let c = (env.plan)();
         if c["reached"] == true || c["used"].as_f64().is_some_and(|u| u >= PLAN_NEAR_LIMIT) {
-            return Some(entry(Some("plan_limit"), vec![]));
+            return no_call("plan_limit");
         }
         // counted once sent, whatever comes back; a failed write still sends: the cap is a courtesy, not a guard
         let _ = admission::write_private(&env.caps, &json!({"day": day, "plan": sent + 1}).to_string());
@@ -328,8 +365,18 @@ pub(crate) fn wrong_at(file: &Path, p: &Value, staged: bool, now: Timestamp) -> 
     }
     let mut line = line;
     line["at"] = json!(now.to_string());
-    crate::ladder::shadow::append(file, &line);
+    let max = crate::ladder::shadow::SHADOW_MAX_BYTES;
+    if !crate::ladder::shadow::append_capped(file, &line.to_string(), max, true) {
+        return Err(BrainError::new("Assieme could not save the Wrong mark. Try again."));
+    }
     Ok(())
+}
+
+const MOVED: &str = "This agent's branch changed after the review opened. Open the review again to see its steps.";
+
+/// `reviewer.step` reads only the tip the panel shows, as `reviewer.note` does.
+fn same_tip(asked: &str, now: &str) -> Result<(), BrainError> {
+    if asked == now { Ok(()) } else { Err(BrainError::new(MOVED)) }
 }
 
 /// `reviewer.step`: the call at `row`, its time and the end of its output, scrubbed; `{}` when no call starts there.
@@ -391,8 +438,9 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str) -> Result<Valu
 }
 
 /// The newest main session of (team, role).
-fn newest(reviews: &Review, team: &str, role: &str) -> Result<Session, BrainError> {
+fn newest(reviews: &Review, team: &str, role: &str, tip: &str) -> Result<Session, BrainError> {
     let (project, _, branch, path) = reviews.worktree(team, role)?;
+    same_tip(tip, &crate::review::tip(&project, &branch))?;
     let home = PathBuf::from(crate::rules::home());
     let since = turn::branch_born(&project, &branch).unwrap_or(Timestamp::UNIX_EPOCH);
     let found = turn::sessions(Path::new(&path), since, &home.join(".claude/projects"), &home.join(".codex/sessions"));
@@ -421,7 +469,7 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
     let step: Handler = Box::new(move |p, _| {
         let p = read(&p)?;
         let row = p.row.ok_or_else(|| BrainError::new("Which step? The row is missing."))?;
-        let main = newest(&r, &p.team, &p.role)?;
+        let main = newest(&r, &p.team, &p.role, &p.tip)?;
         Ok(self::step(&turn::rows(&[&main]), main.source, row))
     });
     let r = reviews;
@@ -722,6 +770,118 @@ mod tests {
         let bad = json!({"team": "t", "role": "builder", "tip": "abc", "line": "the tests pass", "mark": "matches", "row": 1});
         assert!(wrong_at(&file, &bad, false, Timestamp::now()).is_err());
         assert_eq!(crate::adapters::rows(&file).len(), 2);
+    }
+
+    /// `w`'s one cached entry, made at `at`.
+    fn backdate(w: &World, at: Timestamp) {
+        let file = w.dir.path().join("notes.json");
+        let mut all: Vec<Value> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(all.len(), 1);
+        all[0]["at"] = json!(at.as_second());
+        std::fs::write(&file, serde_json::to_string(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_cap_skip_from_yesterday_is_asked_again() {
+        let w = world();
+        let yesterday = Timestamp::now() - jiff::SignedDuration::from_hours(24);
+        let day = crate::budget::day(Timestamp::now());
+        std::fs::write(w.dir.path().join("caps.json"), json!({"day": day, "plan": 50}).to_string()).unwrap();
+        let env = w.env(Source::Claude, None, tests_pass());
+        w.note(&env, "abc");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["reason"], "cap");
+        // still today: the skip holds, and polling queues nothing
+        assert_eq!(w.note(&env, "abc")["reason"], "cap");
+        // made yesterday, and today's count is fresh: asked again
+        backdate(&w, yesterday);
+        std::fs::remove_file(w.dir.path().join("caps.json")).unwrap();
+        assert_eq!(w.note(&env, "abc")["claims_state"], "pending");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["claims_state"], "ready");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_plan_limit_skip_holds_for_an_hour() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(Source::Claude, None, tests_pass())).unwrap();
+        env.plan = Arc::new(|| json!({"used": 85.0, "reached": false}));
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        backdate(&w, Timestamp::now() - jiff::SignedDuration::from_mins(30));
+        assert_eq!(w.note(&env, "abc")["reason"], "plan_limit");
+        backdate(&w, Timestamp::now() - jiff::SignedDuration::from_mins(61));
+        assert_eq!(w.note(&env, "abc")["claims_state"], "pending");
+        w.settle();
+    }
+
+    #[test]
+    fn a_failed_call_is_kept_without_a_date() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(server(), None, tests_pass())).unwrap();
+        let calls = w.calls.clone();
+        env.ask = Arc::new(move |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            None
+        });
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["reason"], "failed");
+        let text = std::fs::read_to_string(w.dir.path().join("notes.json")).unwrap();
+        assert!(text.contains("\"at\":null"), "{text}");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panicking_call_is_stored_as_failed() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(server(), None, tests_pass())).unwrap();
+        let calls = w.calls.clone();
+        env.ask = Arc::new(move |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            panic!("the model call broke")
+        });
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        for _ in 0..2 {
+            let n = w.note(&env, "abc");
+            assert_eq!((&n["claims_state"], &n["reason"]), (&json!("skipped"), &json!("failed")));
+        }
+        assert_eq!(w.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_moved_tip_spends_no_call() {
+        let w = world();
+        let env = w.env(Source::Claude, None, tests_pass());
+        *w.tip.lock().unwrap() = "def".into();
+        assert_eq!(w.note(&env, "abc")["claims_state"], "pending");
+        w.settle();
+        assert_eq!(w.calls.load(Ordering::SeqCst), 0);
+        assert!(!w.dir.path().join("caps.json").exists(), "the plan's count went up");
+        assert!(!w.dir.path().join("notes.json").exists());
+    }
+
+    #[test]
+    fn a_step_of_a_moved_tip_is_refused() {
+        assert!(same_tip("abc", "abc").is_ok());
+        assert_eq!(same_tip("abc", "def").unwrap_err().message, MOVED);
+    }
+
+    #[test]
+    fn the_wrong_log_is_private_and_a_failed_write_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("wrong.jsonl");
+        let p = json!({"team": "t", "role": "builder", "tip": "abc", "line": "tests", "mark": "matches", "row": 1});
+        wrong_at(&file, &p, false, Timestamp::now()).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // a folder where the file's folder should be cannot take it
+        std::fs::write(dir.path().join("blocked"), "").unwrap();
+        assert!(wrong_at(&dir.path().join("blocked/wrong.jsonl"), &p, false, Timestamp::now()).is_err());
     }
 
     #[test]
