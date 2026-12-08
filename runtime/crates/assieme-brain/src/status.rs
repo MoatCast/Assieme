@@ -122,9 +122,21 @@ pub(crate) fn tail_rows(path: &Path, size: u64) -> std::io::Result<Vec<Map<Strin
     Ok(lines.into_iter().filter_map(|l| util::parse_json(l).ok()).filter_map(crate::adapters::into_object).collect())
 }
 
-/// The log's first line as JSON; `{}` when it isn't JSON.
+const FIRST_ROW_MAX: u64 = 8 * 1024 * 1024;
+#[cfg(test)]
+thread_local!(static FIRST_ROW_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+
+/// The log's first line as JSON; `{}` when it isn't JSON or is longer than `FIRST_ROW_MAX`. Reads only that line.
 pub(crate) fn first_row(path: &Path) -> std::io::Result<Value> {
-    let text = decode_ignore(&std::fs::read(path)?);
+    use std::io::{BufRead, BufReader, Read as _};
+    let mut buf = vec![];
+    BufReader::new(std::fs::File::open(path)?).take(FIRST_ROW_MAX).read_until(b'\n', &mut buf)?;
+    #[cfg(test)]
+    FIRST_ROW_BYTES.with(|c| c.set(buf.len() as u64));
+    if buf.len() as u64 == FIRST_ROW_MAX && buf.last() != Some(&b'\n') {
+        return Ok(json!({}));
+    }
+    let text = decode_ignore(&buf);
     let line = crate::adapters::text_lines(&text).into_iter().next().unwrap_or("");
     Ok(loads(line).unwrap_or_else(|| json!({})))
 }
@@ -1072,4 +1084,52 @@ pub fn table(agents: &[Agent], now: Timestamp) -> Vec<String> {
             format!("{}  {}", cells.join("  "), r[3])
         })
         .collect()
+}
+
+#[cfg(test)]
+mod first_row_tests {
+    use super::*;
+
+    fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("log.jsonl");
+        std::fs::write(&p, bytes).unwrap();
+        (d, p)
+    }
+
+    #[test]
+    fn first_row_reads_only_the_first_line() {
+        let mut b = br#"{"type":"session_meta","payload":{"cwd":"/x"}}"#.to_vec();
+        b.push(b'\n');
+        b.extend(std::iter::repeat_n(b'x', 5 * 1024 * 1024));
+        let (_d, p) = write(&b);
+        FIRST_ROW_BYTES.with(|c| c.set(u64::MAX));
+        assert_eq!(first_row(&p).unwrap(), json!({"type":"session_meta","payload":{"cwd":"/x"}}));
+        assert!(FIRST_ROW_BYTES.with(|c| c.get()) < 64 * 1024);
+    }
+
+    #[test]
+    fn first_row_without_line_end_is_parsed() {
+        let (_d, p) = write(br#"{"a":1}"#);
+        assert_eq!(first_row(&p).unwrap(), json!({"a":1}));
+    }
+
+    #[test]
+    fn first_row_over_the_cap_is_empty_object() {
+        let mut b = b"{\"a\":\"".to_vec();
+        b.extend(std::iter::repeat_n(b'x', FIRST_ROW_MAX as usize));
+        b.extend(b"\"}");
+        let (_d, p) = write(&b);
+        assert_eq!(first_row(&p).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn first_row_keeps_today_s_decoding() {
+        let b = b"{\"a\":\"x\xffy\"}\r\n{\"b\":2}\n".to_vec();
+        let (_d, p) = write(&b);
+        let text = decode_ignore(&b);
+        let want = loads(crate::adapters::text_lines(&text)[0]).unwrap();
+        assert_eq!(first_row(&p).unwrap(), want);
+        assert_eq!(want, json!({"a":"xy"}));
+    }
 }
