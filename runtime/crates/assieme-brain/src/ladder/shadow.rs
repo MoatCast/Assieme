@@ -349,7 +349,6 @@ impl Runner {
             Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t, first))),
             None => w.closed.clear(),
         };
-        let mut read_now: BTreeMap<&Path, super::nudge::Rows> = BTreeMap::new(); // the rows each read agent gave
         for (path, source) in agents {
             if let Some(w) = watched.get_mut(path) {
                 w.seen = now;
@@ -371,8 +370,7 @@ impl Runner {
             // the old offset's 512 KiB of context and every byte since; at first sight, today's tail
             let offset = watched.get(path).map_or(len, |w| w.offset);
             let Ok((rows, end)) = rows_from(path, source, offset.saturating_sub(status::TAIL_BYTES)) else { continue };
-            let rows = &*read_now.entry(path).or_insert(rows);
-            let stream = stream_of(source, rows);
+            let stream = stream_of(source, &rows);
             if let Some(w) = watched.get_mut(path) {
                 (w.offset, w.len, w.ino) = (end, len, ino);
             }
@@ -484,7 +482,7 @@ impl Runner {
                     // the blocked command, for the card: read only when Keeps acting fires after a blocked call
                     if let Some(b) = detail["blocker"].as_str().and_then(super::blockers::Blocker::of_name) {
                         let kind = if source == "codex" { "codex" } else { "claude-code" };
-                        detail["command"] = super::nudge::evidence(rows, kind, b.detector(), at).command.into();
+                        detail["command"] = super::nudge::evidence(&rows, kind, b.detector(), at).command.into();
                     }
                     let f = super::pauserules::Fired {
                         rule,
@@ -525,10 +523,7 @@ impl Runner {
             normals.save(&normals_file);
         }
         watched.retain(|_, w| now.as_second() - w.seen.as_second() <= FORGET_AFTER);
-        let mut read = |p: &Path, source: &str| match read_now.get(p) {
-            Some(rows) => rows.clone(),
-            None => events::tail_rows(p, source, Some(status::TAIL_BYTES)),
-        };
+        let mut read = |p: &Path, source: &str| events::tail_rows(p, source, Some(status::TAIL_BYTES));
         if let Some(t) = tracker.as_mut() {
             t.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
         }
@@ -539,12 +534,14 @@ impl Runner {
         }
         // a blocked alarm's text goes to its ticket, never to the shadow log
         let tickets = ticket::tickets_path(file);
+        let mut read: BTreeMap<&str, Vec<_>> = BTreeMap::new();
         for d in &out {
             let (Some(blocker), Some(w)) = (ticket::blocker_of(&d.detector), watched.get(Path::new(&d.agent))) else {
                 continue;
             };
             let Some((path, source)) = agents.iter().find(|(p, _)| p.to_string_lossy() == d.agent) else { continue };
-            let Some(rows) = read_now.get(path.as_path()) else { continue }; // a decision comes only from a read agent
+            let rows =
+                read.entry(&d.agent).or_insert_with(|| events::tail_rows(path, source, Some(status::TAIL_BYTES)));
             let t = ticket::build(rows, source, blocker, d.at, &d.agent, w.repo.as_deref().unwrap_or(""));
             append_capped(&tickets, &t.to_string(), SHADOW_MAX_BYTES, true);
         }
@@ -1049,6 +1046,9 @@ mod tests {
         writeln!(f).unwrap();
         r.tick(&agents, at(100), Some(&log));
         assert_eq!(stops(&r), 1);
+        // a later row makes the next read cover the stop again: the cursor keeps it from counting twice
+        let pad = json!({"type": "response_item", "timestamp": at(4).to_string(), "payload": {"type": "reasoning"}});
+        writeln!(f, "{pad}").unwrap();
         r.tick(&agents, at(100), Some(&log));
         assert_eq!(stops(&r), 1);
     }
