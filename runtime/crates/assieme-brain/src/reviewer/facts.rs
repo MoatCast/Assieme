@@ -88,14 +88,14 @@ static CODEX_EXIT_0: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?exit_code"?\s*[:=]\s*0\b"#).unwrap());
 
 #[derive(PartialEq)]
-enum Run {
+pub(crate) enum Run {
     Passed,
     Failed,
     Unclean,
 }
 
 /// How a test call ended. `Passed` needs positive evidence that it ran in the foreground and exited with code 0.
-fn run_state(turn: &Turn, call: &turn::Call) -> Run {
+pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let Some((out, failed)) = &call.result else { return Run::Unclean };
     // only the header before the program's own `Output:` text is Codex's word
     let header = out.split_once("\nOutput:").map_or(out.as_str(), |(h, _)| h);
@@ -156,12 +156,12 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
 }
 
 /// A diff header with a quoted path (a `"`, `\`, tab or newline in a name): not read, so the facts cannot tell.
-fn quoted_header(diff: &str) -> bool {
+pub(crate) fn quoted_header(diff: &str) -> bool {
     diff.lines().any(|l| l.starts_with("diff --git ") && l.contains('"'))
 }
 
 /// Every repo path a unified diff touches (both sides of a rename).
-fn changed_files(diff: &str) -> Vec<String> {
+pub(crate) fn changed_files(diff: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for rest in diff.lines().filter_map(|l| l.strip_prefix("diff --git a/")) {
         let (old, new) = rest.split_once(" b/").unwrap_or((rest, rest));

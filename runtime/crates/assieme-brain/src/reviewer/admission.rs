@@ -217,12 +217,11 @@ pub fn run(source: &Source, examples: &[(Bundle, String)]) -> Admission {
 
 /// `run` with the source's model details already read.
 fn run_at(source: &Source, meta: &str, examples: &[(Bundle, String)]) -> Admission {
-    run_with(source, meta, &versions(), examples, |system, user| ask(source, system, user))
+    run_with(source, meta, &versions(), examples, |system, user| ask(source, system, user, closeout::schema()))
 }
 
 /// One closeout question to the source; None when it gives no answer.
-pub(crate) fn ask(source: &Source, system: &str, user: &str) -> Option<Value> {
-    let schema = closeout::schema();
+pub fn ask(source: &Source, system: &str, user: &str, schema: &Value) -> Option<Value> {
     match (source, endpoint(source)) {
         (Source::Claude, _) => claude::ask(system, user, schema).ok(),
         (Source::Server { .. } | Source::Paired { .. }, Some(e)) => {

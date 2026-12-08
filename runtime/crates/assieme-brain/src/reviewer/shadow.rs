@@ -111,7 +111,7 @@ pub fn on_finished(team: &str, role: &str, note: &str, terminal: &Value, rt: &Ru
                 // the tip alone: `Review::get` would start a test run of its own
                 found.map_or_else(String::new, |(project, _, branch, _)| crate::review::tip(&project, &branch))
             };
-            let ask = |system: &str, user: &str| admission::ask(&source, system, user);
+            let ask = |system: &str, user: &str| admission::ask(&source, system, user, closeout::schema());
             let env = Env {
                 admitted: source != Source::None && admission::admitted(&source),
                 source: source.clone(),
