@@ -1,7 +1,5 @@
-# `just test` runs the tests with cargo-nextest, every test as its own process across all cores.
-# Most tests wait on real timers, not the CPU, so twice the cores is safe; 40 made a timing test fail.
+# `just test` runs the tests with cargo-nextest, every test as its own process, one per core (nextest's default).
 [profile.default]
-test-threads = 20
 # A test still running after a minute is named as slow; after three it is ended and fails, so a hang has a name
 # instead of holding the run. The slowest test takes about 25 s on a busy Mac (9 Dec 2026), so none needs longer.
 slow-timeout = { period = "60s", terminate-after = 3 }
@@ -12,3 +10,8 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = 'package(asm) & binary(hook)'
 threads-required = 'num-test-threads'
+
+# NEXTEST_PROFILE=light just test: four tests at a time (and four build jobs), for agents and sessions that test
+# beside other work. Seven sessions building and testing at full width at once froze the Mac (8 Dec 2026).
+[profile.light]
+test-threads = 4

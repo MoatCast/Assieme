@@ -22,6 +22,7 @@ docs-check:
     Remove-Item Env:ASM_UPDATE_DOCS -ErrorAction SilentlyContinue; cargo test --locked -p assieme-core --test cli_docs
 
 # cargo-nextest (brew install cargo-nextest) runs every test in parallel; cargo test is the fallback.
+# NEXTEST_PROFILE=light runs four tests at a time with four build jobs: what agents and sessions use.
 # The tests never reach an Assieme running on this Mac: their own state, config and socket folders, no installed asm
 # on PATH (the app's asm-bin, the brain's stand-in folder), and none of an Assieme terminal's variables.
 [unix]
@@ -34,6 +35,7 @@ test:
     mkdir -p "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
     unset ASM_SESSION ASM_SOCKET ASM_TERMINAL_ID ASSIEME_BRIDGE
     PATH=$(printf %s "$PATH" | tr : '\n' | grep -v -e '/assieme/bin$' -e '\.app/Contents/Resources/asm-bin$' | paste -sd: -)
+    if [ "${NEXTEST_PROFILE:-}" = light ]; then export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_TEST_THREADS=4; fi
     if command -v cargo-nextest >/dev/null; then cargo nextest run --locked && cargo test --locked --doc; else cargo test --locked; fi
 
 # Windows' own ConPTY swallows answers to programs: asm's tests need the one it ships.
