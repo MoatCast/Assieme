@@ -356,7 +356,8 @@ impl Runner {
             if !matches!(source.as_str(), "claude-code" | "codex") {
                 continue;
             }
-            // stated before the read: a write during it shows next tick
+            // stated before the read: a write during it shows next tick; a same-length in-place rewrite goes
+            // unnoticed, as transcripts are only appended to
             let Ok(m) = std::fs::metadata(path) else { continue };
             let (len, ino) = (m.len(), status::ino(&m));
             if let Some(w) = watched.get(path) {

@@ -330,7 +330,7 @@ fn kept(
     if let Some(mtime) = mtime
         && let Some(k) = READ
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get_mut(&key)
             .filter(|k| (k.mtime, k.len, k.ino) == (mtime, m.len(), ino) && unchanged(&k.stamp))
     {
@@ -351,7 +351,7 @@ fn kept(
             meta: meta.clone(),
             used: Instant::now(),
         };
-        READ.lock().unwrap().insert(key, k);
+        READ.lock().unwrap_or_else(|e| e.into_inner()).insert(key, k);
     }
     Ok((agent, meta))
 }
@@ -949,7 +949,9 @@ pub fn collect(
     wait_edges(&mut agents, &alias);
     let rank = |s: &str| ORDER.iter().position(|o| *o == s).unwrap_or(ORDER.len());
     agents.sort_by(|a, b| (rank(&a.state), &a.name).cmp(&(rank(&b.state), &b.name)));
-    READ.lock().unwrap().retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
+    READ.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
     agents
 }
 
@@ -1512,6 +1514,8 @@ mod collect_cache_tests {
         let first: Vec<String> = why(run(d.path(), None));
         assert!(first[0].starts_with("deny rule `Bash(zzqx-frob:*)`"), "{first:?}");
         std::fs::write(&settings, "{}").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(later).unwrap();
         let before = reads();
         let second: Vec<String> = why(run(d.path(), None));
         assert_eq!(second, ["deny rule (not found in readable settings)"]);
@@ -1576,6 +1580,8 @@ mod collect_cache_tests {
             |cwd: &str| cache.lock().unwrap().entry(cwd.into()).or_insert_with(|| rules_stamped(cwd, &user)).clone();
         once(cwd.to_str().unwrap());
         std::fs::write(&settings, "{\"permissions\": {\"deny\": []}}").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(later).unwrap();
         // a later log asking within the same call gets the rules loaded before the write, and their mtime
         let stamp = RefCell::default();
         assert_eq!(recording(&once, &stamp)(cwd.to_str().unwrap()).len(), 1);

@@ -370,6 +370,7 @@ pub struct ClaudeKept {
 }
 
 /// [`claude_code`]'s sessions kept between calls. One caller's: it does not key on `show_text` or extra rules.
+/// Entries are bounded by the logs seen in a call (today's), not by idle time.
 #[derive(Default)]
 pub struct ClaudeReuse(Mutex<HashMap<PathBuf, ClaudeKept>>);
 
@@ -383,6 +384,7 @@ pub struct CodexKept {
 }
 
 /// [`codex`]'s readings kept between calls. One caller's: it does not key on `show_text`.
+/// Entries are bounded by the logs seen in a call (today's), not by idle time.
 #[derive(Default)]
 pub struct CodexReuse(Mutex<HashMap<PathBuf, CodexKept>>);
 

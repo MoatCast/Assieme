@@ -2081,10 +2081,10 @@ mod today_tests {
             while today.got.lock().unwrap().1.is_none() {
                 std::thread::yield_now();
             }
-            let start = std::time::Instant::now();
-            today.sessions();
-            assert!(start.elapsed() < std::time::Duration::from_millis(50), "{:?}", start.elapsed());
+            // while not ready the refresh is parsing; it must not hold the lock then
+            assert!(today.got.try_lock().is_ok(), "the lock is held during the parse");
             assert!(!today.ready(), "the refresh was still reading");
+            today.sessions();
         });
         assert!(today.ready());
     }
