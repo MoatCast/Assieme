@@ -107,10 +107,10 @@ test("the level's lists, with Safe recommended for a builder", () => {
   expect(screen.getByText("you merge in Review")).toBeTruthy();
 });
 
-test("an item's note says what it covers for this agent, and Always allow is this agent's own", () => {
+test("an item's note says what it covers for this agent, and anything else goes to its auto mode", () => {
   perms();
   expect(screen.getByText("claude note")).toBeTruthy();
-  expect(screen.getByText(/Allow once, Always allow for this agent and Block/)).toBeTruthy();
+  expect(screen.getByText(/Anything else is checked by the agent’s auto mode/)).toBeTruthy();
   cleanup();
   perms({ ...builder, agent: "codex" });
   expect(screen.getByText("codex note")).toBeTruthy();

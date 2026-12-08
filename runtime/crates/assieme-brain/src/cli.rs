@@ -410,8 +410,13 @@ fn ladder_argv(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<Vec<String>, crate::server::BrainError> {
-    let role =
-        crate::preset::Role { model, effort, level: Some("safe".into()), ..crate::preset::Role::new("staged", agent) };
+    let role = crate::preset::Role {
+        model,
+        effort,
+        level: Some("safe".into()),
+        ask: true,
+        ..crate::preset::Role::new("staged", agent)
+    };
     crate::launch::argv(&role, true, Some(&cwd.to_string_lossy()), None, None, true)
 }
 

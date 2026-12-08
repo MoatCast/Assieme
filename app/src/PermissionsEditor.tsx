@@ -140,7 +140,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
             {error && <p className="editor-error">{error}</p>}
             <div className="perm-else">
               <span className="dot" aria-hidden="true" />
-              <span><b>Anything else asks you first.</b> <span className="soft">It shows up in “Needs you” with Allow once, Always allow for this agent and Block.</span></span>
+              <span><b>Anything else is checked by the agent’s auto mode.</b> <span className="soft">Claude Code’s auto mode and Codex’s reviewer allow routine actions and refuse risky ones, so the agent doesn’t stop to ask you about each command.</span></span>
             </div>
           </div>
         </div>

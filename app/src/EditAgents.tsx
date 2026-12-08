@@ -21,7 +21,7 @@ const ROLES: [string, string][] = [
 ];
 const LEVELS: { id: Level; title: string; lines: string }[] = [
   { id: "read-only", title: "Read only", lines: "✓ Reads the project and runs read-only commands\n× Can’t edit files" },
-  { id: "safe", title: "Safe", lines: "✓ Edits files in its own copy and runs tests\n× Other actions ask you first" },
+  { id: "safe", title: "Safe", lines: "✓ Edits files in its own copy and runs tests\n× Other actions are checked by the agent’s auto mode" },
   { id: "trusted", title: "Trusted", lines: "✓ Also installs packages and uses the network\n× Pushing stays blocked" },
 ];
 const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };

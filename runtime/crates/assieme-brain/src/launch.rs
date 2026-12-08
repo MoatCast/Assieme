@@ -189,10 +189,9 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
     if let Some(e) = &role.effort {
         a.extend(["--effort".into(), e.clone()]);
     }
-    if role.level.is_some() {
-        // "anything else asks you first": not the person's auto mode or a skip-prompts default
-        a.extend(strings(&["--permission-mode", "default"]));
-    }
+    // auto: its classifier answers what the allow and deny rules leave open (deny rules hold in every mode), so a
+    // team doesn't stop at a question per command; an asking role sends each one to the person
+    a.extend(strings(&["--permission-mode", if role.ask { "default" } else { "auto" }]));
     if role.checkout == "read-only" || role.level.as_deref() == Some("read-only") {
         a.extend(strings(&["--disallowedTools", "Edit", "Write", "NotebookEdit"]));
     }
@@ -257,9 +256,10 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     }
     let mut c = |v: String| a.extend(["-c".to_string(), v]);
     c("check_for_update_on_startup=false".into()); // its update screen would stop the start-up
-    // Its sandbox keeps .git read-only, so each commit is a request to step outside it: the person answers, in Assieme.
+    // Its sandbox keeps .git read-only, so each commit is a request to step outside it: Codex's own reviewer answers
+    // (auto_review needs on-request), or the person, in Assieme, for an asking role.
     c("approval_policy=\"on-request\"".into());
-    c("approvals_reviewer=\"user\"".into());
+    c(format!("approvals_reviewer=\"{}\"", if role.ask { "user" } else { "auto_review" }));
     let mut trust = vec![];
     for (e, s, label) in CODEX_EVENTS {
         // A JSON string is a valid TOML basic string.
@@ -851,6 +851,22 @@ mod tests {
         assert_eq!(codex_hook_hash("session_start", "true"), want);
         let a = codex(&Role::default(), None, None).join(" ");
         assert!(a.contains("\"/<session-flags>/config.toml:session_start:0:0\"={trusted_hash="), "{a}");
+    }
+
+    #[test]
+    fn team_agents_start_in_auto_mode_and_only_asking_ones_send_permissions_to_the_person() {
+        for level in [None, Some("safe"), Some("trusted"), Some("read-only")] {
+            let role = Role { level: level.map(String::from), ..Role::new("b", "claude") };
+            let a = claude(&role, None, Some("asm")).join(" ");
+            assert!(a.contains("--permission-mode auto") && !a.contains("--permission-mode default"), "{level:?}: {a}");
+            let role = Role { level: level.map(String::from), ..Role::new("b", "codex") };
+            let c = codex(&role, Some("asm"), None).join(" ");
+            assert!(c.contains("approvals_reviewer=\"auto_review\"") && c.contains("approval_policy=\"on-request\""));
+        }
+        let asks = Role { level: Some("safe".into()), ask: true, ..Role::new("b", "claude") };
+        assert!(claude(&asks, None, Some("asm")).join(" ").contains("--permission-mode default"));
+        let asks = Role { ask: true, ..Role::new("b", "codex") };
+        assert!(codex(&asks, Some("asm"), None).join(" ").contains("approvals_reviewer=\"user\""));
     }
 
     #[test]
