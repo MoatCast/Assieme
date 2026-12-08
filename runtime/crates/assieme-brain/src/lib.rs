@@ -105,8 +105,15 @@ pub fn run(args: Vec<OsString>) -> i32 {
         eprintln!("asm brain: can't create {}: {e}", dir.display());
         return 1;
     }
-    // Held for the whole run: dropped only when the process ends.
-    let lock = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("brain.lock")) {
+    // Held for the whole run: dropped only when the process ends. In the state folder, not beside the socket: a brain
+    // on another socket would still share this folder, and its fresh brain.key would lock callers out of the first.
+    let state = quiet::state_dir();
+    if let Err(e) = assieme_core::platform::private_dir(&state) {
+        eprintln!("asm brain: can't create {}: {e}", state.display());
+        return 1;
+    }
+    let lock = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(state.join("brain.lock"))
+    {
         Ok(f) => f,
         Err(e) => {
             eprintln!("asm brain: can't open brain.lock: {e}");
@@ -114,7 +121,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
         }
     };
     if !assieme_core::platform::try_lock(&lock) {
-        eprintln!("Another brain is already running here ({}).", dir.display());
+        eprintln!("Another brain is already running here ({}).", state.display());
         return 3;
     }
     if UnixStream::connect(&socket).is_ok() {
