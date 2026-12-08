@@ -1,7 +1,7 @@
 # Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
-# Format, clippy here and for Windows, the whole suite: what CI runs on Linux.
+# Format, clippy, the whole suite: what CI runs on Linux.
 check: lint test
 
 # Refresh or check the help reference and command examples (no core is started).
@@ -38,7 +38,6 @@ lint:
     cargo fmt --all -- --check
     cargo deny check
     cargo clippy --locked --all-targets -- -D warnings
-    ZIG="$PWD/scripts/zig-stub.sh" CARGO_TARGET_DIR=target/lint-windows cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
 [windows]
 lint:
