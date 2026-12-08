@@ -5,8 +5,12 @@
 use crate::detect;
 use crate::model::{HUMAN, parse_ts};
 use crate::prelude::*;
+use crate::status::{Stamp, Stamped};
 use crate::util;
 use regex::Regex;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::time::SystemTime;
 
 /// A row in a shape the reader cannot use (a field of the wrong type): the log it is in is skipped, never the whole read.
 #[derive(Debug)]
@@ -116,9 +120,23 @@ pub(crate) fn rows_iter(path: &Path) -> std::io::Result<impl Iterator<Item = Map
     let mut buf = vec![];
     Ok(std::iter::from_fn(move || {
         buf.clear();
-        (f.read_until(b'\n', &mut buf).ok()? > 0).then(|| chunk_rows(&buf))
+        match f.read_until(b'\n', &mut buf) {
+            Ok(n) => (n > 0).then(|| chunk_rows(&buf)),
+            Err(_) => {
+                READ_FAILED.set(true);
+                None
+            }
+        }
     })
     .flatten())
+}
+
+// Set when a stream on this thread ended on a read error: its partial reading must not be kept.
+thread_local!(static READ_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Whether a stream ended on a read error since the last call.
+fn read_failed() -> bool {
+    READ_FAILED.replace(false)
 }
 
 /// The JSON objects of one newline-ended chunk, which can hold several lines (lone `\r` splits).
@@ -330,10 +348,49 @@ pub(crate) fn glob_deep(root: &Path) -> Vec<PathBuf> {
     glob::glob_with(&pattern.to_string_lossy(), options).map(|p| p.flatten().collect()).unwrap_or_default()
 }
 
+/// A log's (mtime, length, inode), taken before it is read: a write during the read misses next time.
+fn file_key(path: &Path) -> Option<(SystemTime, u64, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len(), crate::status::ino(&m)))
+}
+
+#[cfg(test)]
+thread_local!(pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// A Claude Code log's session, kept while the log, `since`, its name and the rules files it consulted are unchanged.
+pub struct ClaudeKept {
+    mtime: SystemTime,
+    len: u64,
+    ino: u64,
+    since: Timestamp,
+    stamp: Stamp,
+    agent: String,
+    parent: Option<String>,
+    session: Session,
+}
+
+/// [`claude_code`]'s sessions kept between calls. One caller's: it does not key on `show_text` or extra rules.
+#[derive(Default)]
+pub struct ClaudeReuse(Mutex<HashMap<PathBuf, ClaudeKept>>);
+
+/// A Codex log's raw reading, kept while the log and `since` are unchanged.
+pub struct CodexKept {
+    mtime: SystemTime,
+    len: u64,
+    ino: u64,
+    since: Timestamp,
+    got: (Option<String>, Option<String>, Session),
+}
+
+/// [`codex`]'s readings kept between calls. One caller's: it does not key on `show_text`.
+#[derive(Default)]
+pub struct CodexReuse(Mutex<HashMap<PathBuf, CodexKept>>);
+
 /// `~/.claude/projects/<project>/<session>.jsonl`, plus `<session>/subagents/agent-*.jsonl`.
 ///
 /// Deny rules explain refusals. They come from each session's cwd (`.claude/settings*.json`), `user_settings`,
-/// `cwd_rules` (running agents' `--settings` files) and `extra_rules` (`--rules` files).
+/// `cwd_rules` (running agents' `--settings` files) and `extra_rules` (`--rules` files). `reuse` keeps unchanged
+/// logs' sessions between calls.
 pub fn claude_code(
     root: &Path,
     since: Timestamp,
@@ -341,26 +398,32 @@ pub fn claude_code(
     user_settings: Option<&Path>,
     cwd_rules: Option<&RulesFor>,
     extra_rules: &[(String, String)],
+    reuse: Option<&ClaudeReuse>,
 ) -> Vec<Session> {
     let user_settings = user_settings.map(PathBuf::from).unwrap_or_else(|| home().join(".claude/settings.json"));
-    let cache: Mutex<BTreeMap<Option<String>, Rules>> = Mutex::default();
-    let rules_for = |cwd: Option<&str>| -> Vec<(String, String)> {
+    let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
+    let rules_for = |cwd: &str| -> Stamped {
         let mut cache = cache.lock().unwrap();
         cache
-            .entry(cwd.map(String::from))
+            .entry(cwd.into())
             .or_insert_with(|| {
-                let mut rules = crate::rules::load(cwd, &user_settings);
-                if let (Some(more), Some(cwd)) = (cwd_rules, cwd) {
+                let (mut rules, stamp) = crate::status::rules_stamped(cwd, &user_settings);
+                if let Some(more) = cwd_rules.filter(|_| !cwd.is_empty()) {
                     rules.extend(more(cwd));
                 }
                 rules.extend(extra_rules.iter().cloned());
-                rules
+                (rules, stamp)
             })
             .clone()
     };
     let mut paths = util::glob(&root.join("*/*.jsonl"));
     paths.extend(util::glob(&root.join("*/*/subagents/*.jsonl")));
     let paths = recent(paths, since);
+    let mut kept = reuse.map(|r| r.0.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(kept) = kept.as_mut() {
+        let seen: HashSet<&PathBuf> = paths.iter().collect();
+        kept.retain(|p, _| !p.starts_with(root) || seen.contains(p));
+    }
     let relative = |p: &Path| -> Vec<String> {
         p.strip_prefix(root).unwrap_or(p).iter().map(|s| s.to_string_lossy().into_owned()).collect()
     };
@@ -380,7 +443,34 @@ pub fn claude_code(
             parent = Some(agent.clone());
             agent = format!("{agent}/{kind}");
         }
-        let Ok(s) = claude_session(path, &agent, parent.as_deref(), since, show_text, &rules_for) else { continue };
+        let key = kept.as_ref().and_then(|_| file_key(path));
+        let hit = kept.as_ref().and_then(|k| k.get(path)).filter(|k| {
+            key == Some((k.mtime, k.len, k.ino))
+                && (k.since, &k.agent, &k.parent) == (since, &agent, &parent)
+                && crate::status::unchanged(&k.stamp)
+        });
+        let s = match hit {
+            Some(k) => k.session.clone(),
+            None => {
+                #[cfg(test)]
+                PARSES.with(|c| c.set(c.get() + 1));
+                let stamp = RefCell::default();
+                let rules = crate::status::recording(&rules_for, &stamp);
+                read_failed();
+                let read = claude_session(path, &agent, parent.as_deref(), since, show_text, &rules);
+                drop(rules); // it borrows the stamp kept below
+                match (kept.as_mut(), &read, key.filter(|_| !read_failed())) {
+                    (Some(kept), Ok(s), Some((mtime, len, ino))) => {
+                        let (stamp, session) = (stamp.into_inner(), s.clone());
+                        kept.insert(path.clone(), ClaudeKept { mtime, len, ino, since, stamp, agent, parent, session });
+                    }
+                    (Some(kept), _, _) => _ = kept.remove(path),
+                    (None, _, _) => {}
+                }
+                let Ok(s) = read else { continue };
+                s
+            }
+        };
         if s.calls > 0 {
             out.push(s);
         }
@@ -397,7 +487,7 @@ fn claude_session(
     parent: Option<&str>,
     since: Timestamp,
     show_text: bool,
-    rules_for: &dyn Fn(Option<&str>) -> Rules,
+    rules_for: &dyn Fn(&str) -> Rules,
 ) -> Read<Session> {
     let mut s = Session { agent: agent.into(), source: "claude-code".into(), ..Session::default() };
     let rows = rows_iter(path).map_err(|_| Bad)?;
@@ -444,7 +534,7 @@ fn claude_session(
                         &out,
                         name.as_deref().unwrap_or("?"),
                         cmd.as_deref().unwrap_or(""),
-                        &rules_for(cwd.as_deref()),
+                        &rules_for(cwd.as_deref().unwrap_or("")),
                         fpath.as_deref(),
                     );
                     s.refusals.add((label, why.clone()), 1);
@@ -507,11 +597,41 @@ pub(crate) fn id_of(v: Option<&Value>) -> String {
     }
 }
 
-/// `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Spawned subagents name their parent thread.
-pub fn codex(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
+/// `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Spawned subagents name their parent thread. `reuse` keeps
+/// unchanged logs' readings between calls.
+pub fn codex(root: &Path, since: Timestamp, show_text: bool, reuse: Option<&CodexReuse>) -> Vec<Session> {
+    let paths = recent(glob_deep(root), since);
+    let mut kept = reuse.map(|r| r.0.lock().unwrap_or_else(|e| e.into_inner()));
+    if let Some(kept) = kept.as_mut() {
+        let seen: HashSet<&PathBuf> = paths.iter().collect();
+        kept.retain(|p, _| !p.starts_with(root) || seen.contains(p));
+    }
     let mut sessions: Vec<(String, Option<String>, Session)> = vec![];
-    for path in recent(glob_deep(root), since) {
-        let Ok((thread, parent, s)) = codex_session(&path, since, show_text) else { continue };
+    for path in paths {
+        let key = kept.as_ref().and_then(|_| file_key(&path));
+        let hit = kept
+            .as_ref()
+            .and_then(|k| k.get(&path))
+            .filter(|k| key == Some((k.mtime, k.len, k.ino)) && k.since == since);
+        let got = match hit {
+            Some(k) => k.got.clone(),
+            None => {
+                #[cfg(test)]
+                PARSES.with(|c| c.set(c.get() + 1));
+                read_failed();
+                let read = codex_session(&path, since, show_text);
+                match (kept.as_mut(), &read, key.filter(|_| !read_failed())) {
+                    (Some(kept), Ok(got), Some((mtime, len, ino))) => {
+                        kept.insert(path.clone(), CodexKept { mtime, len, ino, since, got: got.clone() });
+                    }
+                    (Some(kept), _, _) => _ = kept.remove(&path),
+                    (None, _, _) => {}
+                }
+                let Ok(got) = read else { continue };
+                got
+            }
+        };
+        let (thread, parent, s) = got;
         let key = thread.unwrap_or_else(|| path.to_string_lossy().into_owned());
         match sessions.iter_mut().find(|(k, _, _)| *k == key) {
             Some(slot) => *slot = (key, parent, s),
@@ -777,8 +897,10 @@ fn opencode_read(db: &Path, since: Timestamp, show_text: bool) -> rusqlite::Resu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use serde_json::json;
+    use std::io::Write as _;
 
     fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
         let d = tempfile::tempdir().unwrap();
@@ -834,5 +956,172 @@ mod tests {
             assert_eq!(read(&p), read(&q));
             assert!(read(&p).contains(if is_claude { "again" } else { "go" }), "{}", read(&p));
         }
+    }
+
+    fn parses() -> usize {
+        PARSES.with(|c| c.replace(0))
+    }
+
+    fn day(d: &str) -> Timestamp {
+        parse_ts(&Value::from(format!("{d}T00:00:00Z"))).unwrap()
+    }
+
+    fn jsonl(rows: impl IntoIterator<Item = Value>) -> String {
+        rows.into_iter().map(|v| v.to_string() + "\n").collect()
+    }
+
+    /// A Claude Code log: per day a wake, a Bash call to `cmd` and its refusal.
+    fn claude_log(cwd: &Path, cmd: &str, days: &[&str]) -> String {
+        jsonl(days.iter().flat_map(|d| {
+            let (t, m) = (format!("t{d}"), format!("m{d}"));
+            [
+                json!({"type": "user", "timestamp": format!("{d}T10:00:00Z"), "cwd": cwd, "message": {"content": "go"}}),
+                json!({"type": "assistant", "timestamp": format!("{d}T10:00:05Z"), "message": {"id": m,
+                    "usage": {"input_tokens": 3, "output_tokens": 2},
+                    "content": [{"type": "tool_use", "id": t, "name": "Bash", "input": {"command": cmd}}]}}),
+                json!({"type": "user", "timestamp": format!("{d}T10:00:09Z"), "message": {"content": [{"type": "tool_result",
+                    "tool_use_id": t, "is_error": true,
+                    "content": format!("Permission to use Bash with command {cmd} has been denied.")}]}}),
+            ]
+        }))
+    }
+
+    fn codex_log(id: &str, cwd: &Path, source: Value, days: &[&str]) -> String {
+        let meta = json!({"type": "session_meta", "payload": {"id": id, "cwd": cwd, "source": source}});
+        jsonl([meta].into_iter().chain(days.iter().enumerate().flat_map(|(i, d)| {
+            [
+                json!({"timestamp": format!("{d}T10:00:00Z"), "type": "response_item",
+                    "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}}),
+                json!({"timestamp": format!("{d}T10:00:09Z"), "type": "event_msg", "payload": {"type": "token_count",
+                    "info": {"total_token_usage": {"total_tokens": i + 1},
+                    "last_token_usage": {"input_tokens": 3, "output_tokens": 2}}}}),
+            ]
+        })))
+    }
+
+    fn put(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// `claude/` with three projects and a subagent, `codex/` with a thread and one it spawned, `user.json`, and
+    /// `work/<project>` folders whose `.claude/settings.json` deny `rm`.
+    pub(crate) fn fixture() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let days = ["2026-12-01", "2026-12-02"];
+        put(&d.path().join("user.json"), "{}");
+        for name in ["alpha", "beta", "gamma"] {
+            let cwd = d.path().join("work").join(name);
+            put(&cwd.join(".claude/settings.json"), r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#);
+            put(
+                &d.path().join(format!("claude/-Users-me-dev-{name}/s-{name}.jsonl")),
+                &claude_log(&cwd, "rm -rf x", &days),
+            );
+        }
+        let sub = d.path().join("claude/-Users-me-dev-alpha/s-alpha/subagents/agent-1");
+        put(&sub.with_extension("jsonl"), &claude_log(&d.path().join("work/delta"), "rm x", &days));
+        put(&sub.with_extension("meta.json"), r#"{"agentType": "explore"}"#);
+        let cwd = d.path().join("work/alpha");
+        put(&d.path().join("codex/2026/12/01/rollout-1.jsonl"), &codex_log("th1", &cwd, json!("cli"), &days));
+        let spawn = json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}});
+        put(&d.path().join("codex/2026/12/01/rollout-2.jsonl"), &codex_log("th2", &cwd, spawn, &days));
+        d
+    }
+
+    fn claude(d: &Path, since: Timestamp, reuse: Option<&ClaudeReuse>) -> Vec<Session> {
+        claude_code(&d.join("claude"), since, false, Some(&d.join("user.json")), None, &[], reuse)
+    }
+
+    #[test]
+    fn claude_code_with_reuse_is_identical() {
+        let (d, since, reuse) = (fixture(), day("2026-12-01"), ClaudeReuse::default());
+        let fresh = claude(d.path(), since, None);
+        assert_eq!(fresh.len(), 4);
+        assert!(fresh.iter().any(|s| s.agent == "alpha/explore"), "{fresh:?}");
+        let alpha = fresh.iter().find(|s| s.agent == "alpha").unwrap();
+        assert!(alpha.refusals.0[0].0.1.contains("Bash(rm:*)"), "{alpha:?}");
+        parses();
+        assert_eq!(claude(d.path(), since, Some(&reuse)), fresh);
+        assert_eq!(parses(), 4);
+        assert_eq!(claude(d.path(), since, Some(&reuse)), fresh);
+        assert_eq!(parses(), 0);
+    }
+
+    #[test]
+    fn codex_with_reuse_is_identical() {
+        let (d, since, reuse) = (fixture(), day("2026-12-01"), CodexReuse::default());
+        let root = d.path().join("codex");
+        let fresh = codex(&root, since, false, None);
+        assert_eq!(fresh.len(), 2);
+        let spawned = fresh.iter().find(|s| s.agent == "codex:alpha/subagent").unwrap();
+        assert_eq!(spawned.turns[0].sender, "codex:alpha", "named after its parent");
+        parses();
+        assert_eq!(codex(&root, since, false, Some(&reuse)), fresh);
+        assert_eq!(parses(), 2);
+        assert_eq!(codex(&root, since, false, Some(&reuse)), fresh);
+        assert_eq!(parses(), 0);
+    }
+
+    #[test]
+    fn reuse_rereads_grown_rule_changed_and_replaced_files() {
+        let (d, since, reuse) = (fixture(), day("2026-12-01"), ClaudeReuse::default());
+        let before = claude(d.path(), since, Some(&reuse));
+        let log = |name: &str| d.path().join(format!("claude/-Users-me-dev-{name}/s-{name}.jsonl"));
+        // grown
+        let more = claude_log(&d.path().join("work/beta"), "rm -rf x", &["2026-12-03"]);
+        std::fs::OpenOptions::new().append(true).open(log("beta")).unwrap().write_all(more.as_bytes()).unwrap();
+        // a consulted rules file changed
+        let settings = d.path().join("work/alpha/.claude/settings.json");
+        std::fs::write(&settings, r#"{"permissions": {"deny": ["Bash(rm -rf:*)"]}}"#).unwrap();
+        let later = SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(later).unwrap();
+        // replaced by a file of the same length and mtime: only its inode tells
+        let old = std::fs::metadata(log("gamma")).unwrap().modified().unwrap();
+        let text = std::fs::read_to_string(log("gamma")).unwrap().replace("rm -rf x", "ls -la x");
+        let tmp = d.path().join("gamma.tmp");
+        std::fs::write(&tmp, text).unwrap();
+        #[cfg(unix)]
+        std::fs::File::options().write(true).open(&tmp).unwrap().set_modified(old).unwrap();
+        std::fs::rename(&tmp, log("gamma")).unwrap();
+        parses();
+        let after = claude(d.path(), since, Some(&reuse));
+        assert_eq!(parses(), 3, "only the three changed sessions are read again");
+        assert_eq!(after, claude(d.path(), since, None));
+        let changed: Vec<&str> =
+            after.iter().zip(&before).filter(|(a, b)| a != b).map(|(a, _)| a.agent.as_str()).collect();
+        assert_eq!(changed, ["alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn reuse_rereads_after_midnight() {
+        let (d, reuse) = (fixture(), ClaudeReuse::default());
+        let (first, next) = (day("2026-12-01"), day("2026-12-02"));
+        let (codex_root, codex_reuse) = (d.path().join("codex"), CodexReuse::default());
+        let before = claude(d.path(), first, Some(&reuse));
+        let codex_before = codex(&codex_root, first, false, Some(&codex_reuse));
+        let after = claude(d.path(), next, Some(&reuse));
+        assert_eq!(after, claude(d.path(), next, None));
+        assert_ne!(after, before);
+        let codex_after = codex(&codex_root, next, false, Some(&codex_reuse));
+        assert_eq!(codex_after, codex(&codex_root, next, false, None));
+        assert_ne!(codex_after, codex_before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_read_is_not_kept() {
+        // a folder opens but cannot be read: the stream ends on a read error
+        let (d, since) = (fixture(), day("2026-12-01"));
+        std::fs::create_dir_all(d.path().join("claude/-Users-me-dev-alpha/broken.jsonl")).unwrap();
+        std::fs::create_dir_all(d.path().join("codex/2026/12/01/rollout-9.jsonl")).unwrap();
+        let (reuse, codex_reuse, root) = (ClaudeReuse::default(), CodexReuse::default(), d.path().join("codex"));
+        for _ in 0..2 {
+            claude(d.path(), since, Some(&reuse));
+            codex(&root, since, false, Some(&codex_reuse));
+        }
+        parses();
+        claude(d.path(), since, Some(&reuse));
+        codex(&root, since, false, Some(&codex_reuse));
+        assert_eq!(parses(), 2, "only the two unreadable logs are read again");
     }
 }

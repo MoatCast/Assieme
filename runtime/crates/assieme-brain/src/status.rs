@@ -250,6 +250,11 @@ fn stat(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Whether every file in `stamp` still has the mtime it was stamped with.
+pub(crate) fn unchanged(stamp: &Stamp) -> bool {
+    stamp.iter().all(|(p, t)| stat(p) == *t)
+}
+
 /// Adds `files` to `stamp`; a file already there keeps its first mtime.
 fn add(stamp: &RefCell<Stamp>, files: Stamp) {
     let mut stamp = stamp.borrow_mut();
@@ -323,10 +328,11 @@ fn kept(
     let key = (path.to_path_buf(), show_text);
     let mtime = m.modified().ok().filter(|_| cache);
     if let Some(mtime) = mtime
-        && let Some(k) =
-            READ.lock().unwrap().get_mut(&key).filter(|k| {
-                (k.mtime, k.len, k.ino) == (mtime, m.len(), ino) && k.stamp.iter().all(|(p, t)| stat(p) == *t)
-            })
+        && let Some(k) = READ
+            .lock()
+            .unwrap()
+            .get_mut(&key)
+            .filter(|k| (k.mtime, k.len, k.ino) == (mtime, m.len(), ino) && unchanged(&k.stamp))
     {
         k.used = Instant::now();
         return Ok((k.agent.clone(), k.meta.clone()));
