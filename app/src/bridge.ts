@@ -498,10 +498,38 @@ export type ReviewData = {
   too_big: boolean;
   checks: ReviewCheck[];
   notes: ReviewNote[];
-  /** The reviewer's closeout answer for this tip, only when it is a flag and its flags pass the precision floor. */
-  note?: { answer: "likely_unfinished" | "likely_wrong"; source: string } | null;
   agent: { live: boolean; working: boolean; address: string | null };
 };
+/** The brain's evidence note on a finished agent (runtime/crates/assieme-brain/src/reviewer/note.rs). `state` and the
+ *  facts' `state` are fixed keys the panel maps to its copy; `step` and `at` are filled where `row` is. */
+export type Mark = "matches" | "mismatch" | "cannot_tell";
+export type Cite = { row: number | null; file: string | null; line: number | null; step?: number; at?: string | null };
+export type Fact = { kind: "tests" | "outside_edits" | "skip_markers"; mark: Mark; state: string; more: number;
+  text: { files: string[] }; cites: Cite[] };
+export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed";
+export type CheckedClaim = { claim: { kind: ClaimKind; sentence: number; path?: string | null }; mark: Mark; row: number | null;
+  step?: number; at?: string | null; sentence_text: string };
+export type ReviewerNote = {
+  state: "ready" | "working" | "not_found" | "in_container" | "moved";
+  session: { started: string | null } | null;
+  facts: Fact[];
+  claims: CheckedClaim[] | null;
+  claims_state: "pending" | "ready" | "off" | "choose" | "skipped";
+  reason: "cap" | "plan_limit" | "failed" | "invalid" | null;
+  source: string | null;
+};
+export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
+/** `{}` when the row is not a call. */
+export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
+export const reviewerNote = (team: string, role: string, tip: string) => brain<ReviewerNote>("reviewer.note", { team, role, tip });
+export const reviewerStep = (team: string, role: string, tip: string, row: number) =>
+  brain<ReviewerStep>("reviewer.step", { team, role, tip, row });
+export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null) =>
+  brain<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
+/** Probes model servers on this Mac and the paired computer, so it can take a few seconds. */
+export const reviewerSources = () => slow<{ sources: ReviewerSource[] }>("reviewer.sources", {}, 30);
+export const reviewerChoose = (source: ReviewerSource) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
+export const reviewerLater = () => brain<Record<string, never>>("reviewer.later", {});
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number };
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
   /** "Set them aside and merge": the git stash that holds the person's own changes. */

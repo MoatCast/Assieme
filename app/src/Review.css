@@ -100,13 +100,53 @@
 .review-diff .unchanged { background: var(--color-raised); color: var(--color-text-mute); }
 .review-diff .unchanged td { padding: 0; font: var(--text-xs)/26px var(--font-ui); }
 .review-diff .unchanged .diff-decoration-gutter:first-child { display: none; }
+/* the line a note's citation opened */
+.review-diff td.diff-code-selected, .review-diff td.diff-gutter-selected { background: var(--color-note-tint); }
 .review .unchanged-mark { display: inline-block; width: 40px; padding-left: var(--spacing-5); }
 
-/* The reviewer's note under Checks: likely unfinished or likely wrong, never blocking. */
-.review .reviewer-note { margin-top: var(--spacing-3); display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3_5) var(--spacing-4);
-  border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }
-.review .reviewer-note-title { color: var(--color-note-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.review .reviewer-note-text { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+/* The evidence note under Checks, from Paper "review with an evidence note (row D, 7 Dec)" and "claim check not chosen
+   yet": what the agent did and said, each line with its mark, its step and a Wrong link on hover and focus. */
+.review .evidence { display: flex; flex-direction: column; gap: var(--spacing-2); padding-top: var(--spacing-4); border-top: 1px solid var(--color-border); }
+.review .evidence-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2);
+  color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .evidence-head + .evidence-head, .review .evidence-fact + .evidence-head { padding-top: var(--spacing-2); }
+.review .evidence-heading { font-weight: 600; }
+.review .evidence-line { display: flex; gap: var(--spacing-2); margin: 0 calc(-1 * var(--spacing-1_5)); padding: var(--spacing-1) var(--spacing-1_5); border-radius: var(--radius-row); }
+.review .evidence-line:hover, .review .evidence-line:focus-within { background: var(--color-raised); }
+.review .evidence-mark { flex-shrink: 0; width: 16px; font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); color: var(--color-text-soft); }
+.review .evidence-matches .evidence-mark { color: var(--color-working); }
+.review .evidence-mismatch .evidence-mark { color: var(--color-note-text); font-weight: 700; }
+.review .evidence-body { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: var(--spacing-0_5); }
+.review .evidence-text { color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .evidence-mismatch .evidence-text { color: var(--color-note-text); }
+.review .evidence-foot { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-2);
+  color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .evidence-link, .review .evidence-wrong { padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit;
+  text-decoration: underline 1px; text-underline-position: from-font; }
+.review .evidence-link:focus-visible, .review .evidence-wrong:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* opacity, not visibility: the link stays reachable with Tab, and focus shows it */
+.review .evidence-wrong { flex-shrink: 0; color: var(--color-text-soft); opacity: 0; }
+.review .evidence-line:hover .evidence-wrong, .review .evidence-line:focus-within .evidence-wrong, .review .evidence-wrong.marked { opacity: 1; }
+.review .evidence-wrong.marked { cursor: default; text-decoration: none; color: var(--color-text-mute); }
+.review .evidence-quiet { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .evidence-choice { display: flex; flex-direction: column; gap: var(--spacing-2_5); margin-top: var(--spacing-2); padding: var(--spacing-3);
+  border-radius: var(--radius-row); background: var(--color-assieme-tint); box-shadow: inset 0 0 0 1px var(--color-assieme-border); }
+.review .evidence-choice-head { display: flex; flex-direction: column; gap: var(--spacing-1); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .evidence-choice-head strong { font-weight: 600; }
+.review .evidence-choice-head p { margin: 0; color: var(--color-text-soft); line-height: var(--leading-code); }
+.review .evidence-sources { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.review .evidence-source { display: flex; align-items: flex-start; gap: var(--spacing-2); padding: var(--spacing-1_5) var(--spacing-2); border: 0; border-radius: var(--radius-xs);
+  background: none; color: var(--color-text); text-align: left; cursor: pointer; font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .evidence-source.on { background: var(--color-raised); }
+.review .evidence-source:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.review .evidence-source > span { display: flex; flex-direction: column; }
+.review .evidence-source-cost { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .evidence-radio { flex-shrink: 0; width: 14px; height: 14px; margin-top: var(--spacing-0_5); box-sizing: border-box; border-radius: var(--radius-key-sm); /* half of 14 px: a circle, as .cm-radio */
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.review .evidence-source.on .evidence-radio { box-shadow: var(--color-assieme) 0 0 0 4px inset; }
+.review .evidence-choice-actions { display: flex; align-items: center; gap: var(--spacing-3); }
+.review .evidence-choice-actions .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); color: var(--color-text-soft); }
+.review .evidence-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
 
 /* A reviewer's comment under its line. */
 .review .note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-1_5) var(--spacing-5) var(--spacing-1_5) 60px; padding: var(--spacing-3_5) var(--spacing-4);
@@ -121,6 +161,12 @@
 /* A view a check links to: conflicts, a comparison, unsaved changes. */
 .review .view-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3_5) var(--spacing-5); border-bottom: 1px solid var(--color-border); }
 .review .view-head strong { font-weight: 600; }
+.review .view-at { color: var(--color-text-mute); font-size: var(--text-sm); }
+/* A step a citation opened: the call, then the end of its output. */
+.review .step-area { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-5); }
+.review .step-command, .review .step-output { margin: 0; padding: var(--spacing-2); border-radius: var(--radius-row); background: var(--color-terminal);
+  font: var(--text-xs)/var(--leading-code) var(--font-code); color: var(--color-terminal-text); white-space: pre-wrap; }
+.review .step-area .diff-message { padding: 0; }
 .review .view-files { margin: 0; padding: var(--spacing-2_5) var(--spacing-5) 0; color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
 /* A sheet's field. */
