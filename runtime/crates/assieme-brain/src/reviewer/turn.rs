@@ -1,0 +1,473 @@
+//! An agent's sessions, found from its worktree, and the last turn of its newest session that edited files.
+use crate::adapters::{self, get, get_str, get_true, id_of};
+use crate::ladder::events;
+use crate::ladder::window::{self, What};
+use crate::prelude::*;
+use std::time::SystemTime;
+
+/// A session file's quiet time after which its agent counts as done.
+pub const QUIET_S: i64 = 120;
+
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub path: PathBuf,
+    /// `"claude"` or `"codex"`.
+    pub source: &'static str,
+    pub subagent: bool,
+    pub cwd: String,
+    pub started: Option<Timestamp>,
+}
+
+#[derive(Debug)]
+pub struct Turn {
+    pub rows: Vec<Map<String, Value>>,
+    pub source: &'static str,
+    /// The prompt row opening the last turn with a successful edit.
+    pub start: usize,
+    pub last_edit: usize,
+    /// The session's last row.
+    pub end: usize,
+}
+
+#[derive(Debug)]
+pub enum Read {
+    Turn(Turn),
+    Working,
+    NotFound,
+}
+
+fn stamp(t: SystemTime) -> Option<Timestamp> {
+    Timestamp::try_from(t).ok()
+}
+
+/// Every `.jsonl` file under `dir`, recursively.
+fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            jsonl_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            out.push(p);
+        }
+    }
+}
+
+/// A file's first line as an object; one line is read, not the file.
+fn first_line(path: &Path) -> Option<Map<String, Value>> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(path).ok()?).read_line(&mut line).ok()?;
+    adapters::into_object(serde_json::from_str(&line).ok()?)
+}
+
+/// The agent's sessions modified at or after `since`, oldest first.
+pub fn sessions(worktree: &Path, since: Timestamp, claude_dir: &Path, codex_dir: &Path) -> Vec<Session> {
+    let cwd = worktree.to_string_lossy().into_owned();
+    let folder = claude_dir.join(cwd.replace(['/', '.'], "-"));
+    let mut files = vec![];
+    jsonl_files(&folder, &mut files);
+    let mut found = vec![];
+    for path in files {
+        let subagent = path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "subagents"));
+        let started = first_line(&path).and_then(|r| r.get("timestamp").and_then(crate::model::parse_ts));
+        found.push(Session { path, source: "claude", subagent, cwd: cwd.clone(), started });
+    }
+    let mut files = vec![];
+    jsonl_files(codex_dir, &mut files);
+    for path in files {
+        let Some(first) = first_line(&path) else { continue };
+        let Some(Value::Object(p)) = first.get("payload") else { continue };
+        if p.get("cwd").and_then(Value::as_str) != Some(&cwd) {
+            continue;
+        }
+        let subagent = p.get("source").is_some_and(|s| s.get("subagent").is_some());
+        let started = first.get("timestamp").and_then(crate::model::parse_ts);
+        found.push(Session { path, source: "codex", subagent, cwd: cwd.clone(), started });
+    }
+    let mut found: Vec<(Session, Option<Timestamp>)> = found
+        .into_iter()
+        .map(|s| {
+            let m = std::fs::metadata(&s.path).and_then(|m| m.modified()).ok().and_then(stamp);
+            (s, m)
+        })
+        .filter(|(_, m)| m.is_some_and(|m| m >= since))
+        .collect();
+    found.sort_by_key(|(_, m)| *m);
+    found.into_iter().map(|(s, _)| s).collect()
+}
+
+/// When the branch was created: the last entry of its reflog.
+pub fn branch_born(project: &str, branch: &str) -> Option<Timestamp> {
+    let out =
+        crate::worktree::git_env(project, &["reflog", "show", "--date=unix", "--format=%gd", branch], &[]).ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let secs = last.split_once("@{")?.1.strip_suffix('}')?.parse().ok()?;
+    Timestamp::from_second(secs).ok()
+}
+
+/// The rows of the files in order; a resumed Claude Code session repeats earlier rows, which are dropped by `uuid`.
+pub fn rows(sessions: &[&Session]) -> Vec<Map<String, Value>> {
+    let mut seen = BTreeSet::new();
+    let all = sessions.iter().flat_map(|s| adapters::rows(&s.path));
+    all.filter(|r| r.get("uuid").and_then(Value::as_str).is_none_or(|u| seen.insert(u.to_string()))).collect()
+}
+
+/// The session's last turn with a successful edit, with the turns after it. `Working` while that turn has not ended.
+pub fn read(main: &Session, now: Timestamp, pane_alive: bool) -> Read {
+    let rows = rows(&[main]);
+    let Some(last_edit) = raw(&rows).calls.iter().filter(|c| c.edited()).map(|c| c.row).max() else {
+        return Read::NotFound;
+    };
+    let steps = window::steps(&rows);
+    let start = steps.iter().filter(|s| s.what == What::Prompt && s.row <= last_edit).map(|s| s.row).next_back();
+    let quiet = std::fs::metadata(&main.path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(stamp)
+        .is_some_and(|m| now.as_second() - m.as_second() >= QUIET_S);
+    let ended = !pane_alive || quiet || steps.iter().any(|s| s.what == What::End && s.row > last_edit);
+    if !ended {
+        return Read::Working;
+    }
+    let end = rows.len() - 1;
+    Read::Turn(Turn { rows, source: main.source, start: start.unwrap_or(0), last_edit, end })
+}
+
+/// The 1-based position of `row` among the steps of the file.
+pub fn step_number(rows: &[Map<String, Value>], row: usize) -> Option<usize> {
+    window::steps(rows).iter().position(|s| s.row == row).map(|i| i + 1)
+}
+
+/// Repo-relative paths written by successful edit calls, with their rows. A path outside the worktree is dropped.
+pub fn edits(rows: &[Map<String, Value>], cwd: &str, worktree: &str) -> Vec<(String, usize)> {
+    let mut out = vec![];
+    for call in raw(rows).calls.iter().filter(|c| c.edited()) {
+        let change = call.change.as_deref().unwrap_or("");
+        let files = if rows[call.row].contains_key("payload") {
+            events::patched(change)
+        } else {
+            // the first line is "*** <tool> <file>"
+            change
+                .lines()
+                .next()
+                .and_then(|l| l.strip_prefix("*** ")?.split_once(' '))
+                .map(|(_, f)| f.to_string())
+                .into_iter()
+                .collect()
+        };
+        for file in files {
+            let full = Path::new(cwd).join(&file); // an absolute path stays as it is
+            let Ok(rel) = full.strip_prefix(worktree) else { continue };
+            if !rel.as_os_str().is_empty() && !rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                out.push((rel.to_string_lossy().into_owned(), call.row));
+            }
+        }
+    }
+    out
+}
+
+/// The text a bundle takes from a transcript, by row: prompts, the agent's messages, and calls with their results.
+#[derive(Default)]
+pub(crate) struct Raw {
+    pub(crate) prompts: BTreeMap<usize, String>,
+    pub(crate) says: Vec<(usize, String)>,
+    pub(crate) calls: Vec<Call>,
+}
+
+pub(crate) struct Call {
+    pub(crate) row: usize,
+    /// What an edit call changes; None for any other call.
+    pub(crate) change: Option<String>,
+    pub(crate) command: String,
+    /// The output, and whether the call failed.
+    pub(crate) result: Option<(String, bool)>,
+}
+
+impl Call {
+    pub(crate) fn edited(&self) -> bool {
+        self.change.is_some() && self.result.as_ref().is_some_and(|(_, failed)| !failed)
+    }
+}
+
+/// A Claude Code edit's input as changed lines under the file's name.
+pub(crate) fn change(tool: &str, input: &Value) -> String {
+    let file = input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or("");
+    let mut out = format!("*** {tool} {file}\n");
+    let mut lines = |v: &Value| {
+        for (key, mark) in [("old_string", '-'), ("new_string", '+'), ("content", '+'), ("new_source", '+')] {
+            for line in v[key].as_str().unwrap_or("").lines() {
+                out.extend([mark.to_string(), line.into(), "\n".into()]);
+            }
+        }
+    };
+    lines(input);
+    input["edits"].as_array().into_iter().flatten().for_each(lines);
+    out
+}
+
+pub(crate) fn raw(rows: &[Map<String, Value>]) -> Raw {
+    let (mut r, mut open, mut seen) = (Raw::default(), BTreeMap::<String, usize>::new(), BTreeSet::new());
+    for (i, o) in rows.iter().enumerate() {
+        // a resumed Claude Code session repeats its earlier rows
+        if o.get("uuid").and_then(Value::as_str).is_some_and(|u| !seen.insert(u)) {
+            continue;
+        }
+        let mut result = |id: String, out: String, failed: bool| {
+            if let Some(&c) = open.get(&id) {
+                r.calls[c].result = Some((out, failed));
+            }
+        };
+        if let Some(Value::Object(p)) = o.get("payload") {
+            let p = Some(p);
+            match get_str(p, "type") {
+                Some("message") => {
+                    let text = adapters::joined(get(p, "content"), "\n").unwrap_or_default();
+                    match get_str(p, "role") {
+                        Some("user") => drop(r.prompts.insert(i, text)),
+                        Some("assistant") => r.says.push((i, text)),
+                        _ => {}
+                    }
+                }
+                Some("function_call" | "custom_tool_call") => {
+                    let command = p.and_then(|p| adapters::codex_command(p).ok()).unwrap_or_default();
+                    let patch = get_str(p, "name") == Some("apply_patch") || command.contains("apply_patch");
+                    open.insert(id_of(get(p, "call_id")), r.calls.len());
+                    r.calls.push(Call { row: i, change: patch.then(|| command.clone()), command, result: None });
+                }
+                Some("function_call_output" | "custom_tool_call_output") => {
+                    let out = adapters::output_text(get(p, "output")).unwrap_or_default();
+                    let failed = crate::detect::codex_failed(&out);
+                    result(id_of(get(p, "call_id")), out, failed);
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let msg = o.get("message").and_then(Value::as_object);
+        let content = get(msg, "content");
+        let blocks = content.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object);
+        match get_str(Some(o), "type") {
+            Some("assistant") => {
+                for b in blocks {
+                    let b = Some(b);
+                    match get_str(b, "type") {
+                        Some("text") => r.says.push((i, get_str(b, "text").unwrap_or("").into())),
+                        Some("tool_use") => {
+                            let tool = get_str(b, "name").unwrap_or("");
+                            let input = get(b, "input").cloned().unwrap_or_default();
+                            let edit = matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit");
+                            let command = if tool == "Bash" { input["command"].as_str().unwrap_or("") } else { "" };
+                            open.insert(id_of(get(b, "id")), r.calls.len());
+                            let change = edit.then(|| change(tool, &input));
+                            r.calls.push(Call { row: i, change, command: command.into(), result: None });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("user") => {
+                if let Some(text) = content.and_then(adapters::text_of) {
+                    r.prompts.insert(i, text);
+                }
+                for b in blocks.filter(|b| get_str(Some(b), "type") == Some("tool_result")) {
+                    let out = match b.get("content") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(a)) => adapters::texts(a, "\n", false).ok().flatten().unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    result(id_of(b.get("tool_use_id")), out, get_true(Some(b), "is_error"));
+                }
+            }
+            _ => {}
+        }
+    }
+    r
+}
+
+pub(crate) fn runs_tests(command: &str) -> bool {
+    let commands = crate::detect::commands_of(Some(command));
+    commands.iter().any(|c| crate::detect::heavy_runs(c, &[]).iter().any(|run| run.0 == "test"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs::File;
+
+    fn write(path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|r| r.to_string() + "\n").collect::<String>()).unwrap();
+    }
+    fn old() -> Timestamp {
+        "2026-01-01T00:00:00Z".parse().unwrap()
+    }
+    fn set_mtime(path: &Path, at: Timestamp) {
+        File::options().write(true).open(path).unwrap().set_modified(SystemTime::try_from(at).unwrap()).unwrap();
+    }
+    fn claude_prompt(uuid: &str, text: &str) -> Value {
+        json!({"type": "user", "uuid": uuid, "timestamp": "2026-12-01T10:00:00Z", "message": {"role": "user", "content": text}})
+    }
+    fn claude_edit(uuid: &str, id: &str, file: &str) -> [Value; 2] {
+        [
+            json!({"type": "assistant", "uuid": uuid, "timestamp": "2026-12-01T10:00:01Z", "message": {"id": uuid, "content": [
+                {"type": "tool_use", "id": id, "name": "Edit", "input": {"file_path": file, "old_string": "a", "new_string": "b"}}]}}),
+            json!({"type": "user", "uuid": format!("{uuid}r"), "timestamp": "2026-12-01T10:00:02Z", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}),
+        ]
+    }
+    fn claude_test(uuid: &str, id: &str) -> [Value; 2] {
+        [
+            json!({"type": "assistant", "uuid": uuid, "timestamp": "2026-12-01T10:00:03Z", "message": {"id": uuid, "content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "pytest"}}]}}),
+            json!({"type": "user", "uuid": format!("{uuid}r"), "timestamp": "2026-12-01T10:00:04Z", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": "3 passed"}]}}),
+        ]
+    }
+    fn claude_end(uuid: &str) -> Value {
+        json!({"type": "assistant", "uuid": uuid, "timestamp": "2026-12-01T10:00:05Z", "message": {"id": uuid,
+            "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}})
+    }
+    fn session(path: &Path, rows: &[Value]) -> Session {
+        write(path, rows);
+        Session { path: path.into(), source: "claude", subagent: false, cwd: "/tmp/wt/a".into(), started: None }
+    }
+    fn as_rows(values: &[Value]) -> Vec<Map<String, Value>> {
+        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
+    }
+
+    #[test]
+    fn finds_claude_sessions_and_subagents_by_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let p = claude_prompt("u", "hand written");
+        write(&d.path().join("-tmp-wt-a/s1.jsonl"), std::slice::from_ref(&p));
+        write(&d.path().join("-tmp-wt-a/s1/subagents/x.jsonl"), std::slice::from_ref(&p));
+        write(&d.path().join("-tmp-wt-b/s2.jsonl"), &[p]);
+        let found = sessions(Path::new("/tmp/wt/a"), old(), d.path(), &d.path().join("none"));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found.iter().filter(|s| s.subagent).count(), 1);
+        assert!(found.iter().all(|s| s.source == "claude" && s.cwd == "/tmp/wt/a"));
+    }
+
+    #[test]
+    fn finds_codex_sessions_by_first_line_cwd() {
+        let d = tempfile::tempdir().unwrap();
+        let meta =
+            |cwd: &str| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"cwd": cwd}});
+        write(&d.path().join("2026/12/01/a.jsonl"), &[meta("/tmp/wt/a")]);
+        write(&d.path().join("2026/12/01/b.jsonl"), &[meta("/tmp/wt/b")]);
+        let found = sessions(Path::new("/tmp/wt/a"), old(), &d.path().join("none"), d.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].source, "codex");
+        assert_eq!(found[0].cwd, "/tmp/wt/a");
+        assert!(found[0].started.is_some());
+    }
+
+    #[test]
+    fn skips_sessions_older_than_the_branch() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("-tmp-wt-a/s1.jsonl");
+        write(&path, &[claude_prompt("u", "hand written")]);
+        set_mtime(&path, "2026-06-01T00:00:00Z".parse().unwrap());
+        let since: Timestamp = "2026-07-01T00:00:00Z".parse().unwrap();
+        assert!(sessions(Path::new("/tmp/wt/a"), since, d.path(), d.path()).is_empty());
+        assert_eq!(sessions(Path::new("/tmp/wt/a"), old(), d.path(), d.path()).len(), 1);
+    }
+
+    #[test]
+    fn dedupes_resumed_rows_by_uuid() {
+        let d = tempfile::tempdir().unwrap();
+        let shared: Vec<Value> = (1..=3).map(|i| claude_prompt(&format!("s{i}"), "hand written")).collect();
+        let mut second = shared.clone();
+        second.push(claude_prompt("own", "hand written"));
+        let a = session(&d.path().join("a.jsonl"), &shared);
+        let b = session(&d.path().join("b.jsonl"), &second);
+        assert_eq!(rows(&[&a, &b]).len(), 4);
+    }
+
+    #[test]
+    fn last_edit_turn_includes_later_test_only_turns() {
+        let d = tempfile::tempdir().unwrap();
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs"));
+        v.push(claude_end("end1"));
+        v.push(claude_prompt("p2", "second"));
+        v.extend(claude_test("b1", "t2"));
+        v.push(claude_end("end2"));
+        let s = session(&d.path().join("s.jsonl"), &v);
+        let Read::Turn(t) = read(&s, "2026-12-01T10:00:06Z".parse().unwrap(), true) else { panic!("no turn") };
+        assert_eq!((t.start, t.last_edit, t.end), (0, 1, 7));
+        assert_eq!(t.source, "claude");
+    }
+
+    #[test]
+    fn turn_without_end_is_working_until_quiet() {
+        let d = tempfile::tempdir().unwrap();
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs"));
+        let s = session(&d.path().join("s.jsonl"), &v);
+        let now = Timestamp::now();
+        set_mtime(&s.path, now);
+        assert!(matches!(read(&s, now, true), Read::Working));
+        let later = now + jiff::SignedDuration::from_secs(QUIET_S + 1);
+        assert!(matches!(read(&s, later, true), Read::Turn(_)));
+    }
+
+    #[test]
+    fn pane_gone_counts_as_ended() {
+        let d = tempfile::tempdir().unwrap();
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs"));
+        let s = session(&d.path().join("s.jsonl"), &v);
+        let now = Timestamp::now();
+        set_mtime(&s.path, now);
+        assert!(matches!(read(&s, now, false), Read::Turn(_)));
+    }
+
+    #[test]
+    fn no_edit_anywhere_is_not_found() {
+        let d = tempfile::tempdir().unwrap();
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(claude_test("b1", "t2"));
+        v.push(claude_end("end1"));
+        let s = session(&d.path().join("s.jsonl"), &v);
+        assert!(matches!(read(&s, Timestamp::now(), false), Read::NotFound));
+    }
+
+    #[test]
+    fn edits_are_repo_relative() {
+        let claude = as_rows(&[
+            claude_prompt("p", "first"),
+            claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs")[0].clone(),
+            claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs")[1].clone(),
+            claude_edit("e2", "t2", "/elsewhere/z.rs")[0].clone(),
+            claude_edit("e2", "t2", "/elsewhere/z.rs")[1].clone(),
+        ]);
+        assert_eq!(edits(&claude, "/tmp/wt/a", "/tmp/wt/a"), vec![("src/x.rs".to_string(), 1)]);
+        let patch = "*** Begin Patch\n*** Update File: src/y.rs\n@@\n-a\n+b\n*** End Patch";
+        let item =
+            |payload: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": payload});
+        let codex = as_rows(&[
+            json!({"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"cwd": "/tmp/wt/a"}}),
+            item(json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "c1", "input": patch})),
+            item(
+                json!({"type": "custom_tool_call_output", "call_id": "c1", "output": "Success. Updated the following files:\nM src/y.rs"}),
+            ),
+        ]);
+        assert_eq!(edits(&codex, "/tmp/wt/a", "/tmp/wt/a"), vec![("src/y.rs".to_string(), 1)]);
+    }
+
+    #[test]
+    fn step_numbers_count_from_the_file_start() {
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(claude_edit("e1", "t1", "/tmp/wt/a/src/x.rs"));
+        v.insert(0, json!({"type": "file-history-snapshot"}));
+        v.push(claude_end("end1"));
+        let rows = as_rows(&v);
+        let steps = window::steps(&rows);
+        assert_eq!(steps[0].row, 1, "the first row is no step");
+        assert_eq!(step_number(&rows, steps[2].row), Some(3));
+        assert_eq!(step_number(&rows, 0), None);
+    }
+}

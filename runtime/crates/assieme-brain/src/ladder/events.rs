@@ -418,7 +418,7 @@ pub fn call_texts(rows: &[Map<String, Value>], source: &str) -> Vec<CallText> {
 }
 
 /// The files an `apply_patch` call writes.
-fn patched(patch: &str) -> Vec<String> {
+pub(crate) fn patched(patch: &str) -> Vec<String> {
     const MARKS: [&str; 3] = ["*** Add File: ", "*** Update File: ", "*** Delete File: "];
     util::lines(patch)
         .into_iter()

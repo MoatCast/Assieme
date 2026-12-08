@@ -3,8 +3,9 @@
 //! precision of its flags against the commit record is stored for the floor; it never admits or refuses a source.
 use super::closeout::{self, Answer, Bundle, Plan};
 use super::sources::{self, Source};
+use super::turn::{Call, raw, runs_tests};
 use super::{claude, net};
-use crate::adapters::{self, get, get_str, get_true, id_of};
+use crate::adapters::{self};
 use crate::ladder::window::{self, What};
 use crate::ladder::{events, evidence};
 use crate::prelude::*;
@@ -60,129 +61,6 @@ mod timestamp {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Timestamp, D::Error> {
         String::deserialize(d)?.parse().map_err(D::Error::custom)
     }
-}
-
-/// The text a bundle takes from a transcript, by row: prompts, the agent's messages, and calls with their results.
-#[derive(Default)]
-struct Raw {
-    prompts: BTreeMap<usize, String>,
-    says: Vec<(usize, String)>,
-    calls: Vec<Call>,
-}
-
-struct Call {
-    row: usize,
-    /// What an edit call changes; None for any other call.
-    change: Option<String>,
-    command: String,
-    /// The output, and whether the call failed.
-    result: Option<(String, bool)>,
-}
-
-impl Call {
-    fn edited(&self) -> bool {
-        self.change.is_some() && self.result.as_ref().is_some_and(|(_, failed)| !failed)
-    }
-}
-
-/// A Claude Code edit's input as changed lines under the file's name.
-fn change(tool: &str, input: &Value) -> String {
-    let file = input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or("");
-    let mut out = format!("*** {tool} {file}\n");
-    let mut lines = |v: &Value| {
-        for (key, mark) in [("old_string", '-'), ("new_string", '+'), ("content", '+'), ("new_source", '+')] {
-            for line in v[key].as_str().unwrap_or("").lines() {
-                out.extend([mark.to_string(), line.into(), "\n".into()]);
-            }
-        }
-    };
-    lines(input);
-    input["edits"].as_array().into_iter().flatten().for_each(lines);
-    out
-}
-
-fn raw(rows: &[Map<String, Value>]) -> Raw {
-    let (mut r, mut open, mut seen) = (Raw::default(), BTreeMap::<String, usize>::new(), BTreeSet::new());
-    for (i, o) in rows.iter().enumerate() {
-        // a resumed Claude Code session repeats its earlier rows
-        if o.get("uuid").and_then(Value::as_str).is_some_and(|u| !seen.insert(u)) {
-            continue;
-        }
-        let mut result = |id: String, out: String, failed: bool| {
-            if let Some(&c) = open.get(&id) {
-                r.calls[c].result = Some((out, failed));
-            }
-        };
-        if let Some(Value::Object(p)) = o.get("payload") {
-            let p = Some(p);
-            match get_str(p, "type") {
-                Some("message") => {
-                    let text = adapters::joined(get(p, "content"), "\n").unwrap_or_default();
-                    match get_str(p, "role") {
-                        Some("user") => drop(r.prompts.insert(i, text)),
-                        Some("assistant") => r.says.push((i, text)),
-                        _ => {}
-                    }
-                }
-                Some("function_call" | "custom_tool_call") => {
-                    let command = p.and_then(|p| adapters::codex_command(p).ok()).unwrap_or_default();
-                    let patch = get_str(p, "name") == Some("apply_patch") || command.contains("apply_patch");
-                    open.insert(id_of(get(p, "call_id")), r.calls.len());
-                    r.calls.push(Call { row: i, change: patch.then(|| command.clone()), command, result: None });
-                }
-                Some("function_call_output" | "custom_tool_call_output") => {
-                    let out = adapters::output_text(get(p, "output")).unwrap_or_default();
-                    let failed = crate::detect::codex_failed(&out);
-                    result(id_of(get(p, "call_id")), out, failed);
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let msg = o.get("message").and_then(Value::as_object);
-        let content = get(msg, "content");
-        let blocks = content.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object);
-        match get_str(Some(o), "type") {
-            Some("assistant") => {
-                for b in blocks {
-                    let b = Some(b);
-                    match get_str(b, "type") {
-                        Some("text") => r.says.push((i, get_str(b, "text").unwrap_or("").into())),
-                        Some("tool_use") => {
-                            let tool = get_str(b, "name").unwrap_or("");
-                            let input = get(b, "input").cloned().unwrap_or_default();
-                            let edit = matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit");
-                            let command = if tool == "Bash" { input["command"].as_str().unwrap_or("") } else { "" };
-                            open.insert(id_of(get(b, "id")), r.calls.len());
-                            let change = edit.then(|| change(tool, &input));
-                            r.calls.push(Call { row: i, change, command: command.into(), result: None });
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Some("user") => {
-                if let Some(text) = content.and_then(adapters::text_of) {
-                    r.prompts.insert(i, text);
-                }
-                for b in blocks.filter(|b| get_str(Some(b), "type") == Some("tool_result")) {
-                    let out = match b.get("content") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(Value::Array(a)) => adapters::texts(a, "\n", false).ok().flatten().unwrap_or_default(),
-                        _ => String::new(),
-                    };
-                    result(id_of(b.get("tool_use_id")), out, get_true(Some(b), "is_error"));
-                }
-            }
-            _ => {}
-        }
-    }
-    r
-}
-
-fn runs_tests(command: &str) -> bool {
-    let commands = crate::detect::commands_of(Some(command));
-    commands.iter().any(|c| crate::detect::heavy_runs(c, &[]).iter().any(|run| run.0 == "test"))
 }
 
 /// The session's last turn that edited files and ended: its evidence, its last test after the last edit, its task
