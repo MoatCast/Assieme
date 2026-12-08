@@ -1,7 +1,8 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 //! Builds libghostty-vt from the pinned Ghostty submodule with Zig.
 
-use std::path::PathBuf;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -48,21 +49,39 @@ fn main() {
     if target != host || windows {
         build.arg(format!("-Dtarget={}", zig_target(&target)));
     }
-    let status = build
-        .arg("--prefix")
-        .arg(out.join("zig-out"))
-        .arg("--cache-dir")
-        .arg(out.join("zig-cache"))
-        .status()
-        .unwrap_or_else(|e| panic!("cannot run {zig:?} (Zig 0.16 required): {e}"));
-    assert!(status.success(), "zig build of libghostty-vt failed: {status}");
-
     // Keep only the static archive in the search path so the linker can't pick
     // the shared one. On Windows (MSVC) the static one has its own name.
     let lib = out.join("lib");
     std::fs::create_dir_all(&lib).unwrap();
     let name = if windows { "ghostty-vt-static.lib" } else { "libghostty-vt.a" };
-    std::fs::copy(out.join("zig-out/lib").join(name), lib.join(name)).unwrap();
+    // Built once per machine: Zig's global cache serves other target folders of this checkout, but Zig keys it by the
+    // sources' full paths, so other checkouts and worktrees take the finished library kept beside it, one per Ghostty
+    // commit, Zig version and build options. A build publishes its copy by a rename: builds running at the same time
+    // never read half a file.
+    let zig_cache = zig_env(&zig, "global_cache_dir").map(PathBuf::from);
+    let shared =
+        zig_cache.as_ref().zip(shared_key(&src, &zig, &build)).map(|(c, k)| c.join("assieme-ghostty-vt").join(k));
+    if let Some(dir) = shared.as_ref().filter(|d| d.join(name).is_file()) {
+        std::fs::copy(dir.join(name), lib.join(name)).unwrap();
+    } else {
+        let status = build
+            .arg("--prefix")
+            .arg(out.join("zig-out"))
+            .arg("--cache-dir")
+            .arg(zig_cache.unwrap_or_else(|| out.join("zig-cache")))
+            .status()
+            .unwrap_or_else(|e| panic!("cannot run {zig:?} (Zig 0.16 required): {e}"));
+        assert!(status.success(), "zig build of libghostty-vt failed: {status}");
+        std::fs::copy(out.join("zig-out/lib").join(name), lib.join(name)).unwrap();
+        if let Some(dir) = shared {
+            let tmp = dir.with_extension(format!("tmp{}", std::process::id()));
+            let copied = std::fs::create_dir_all(&tmp).and_then(|()| std::fs::copy(lib.join(name), tmp.join(name)));
+            // a build that loses the race leaves the first copy in place
+            if copied.and_then(|_| std::fs::rename(&tmp, &dir)).is_err() {
+                let _ = std::fs::remove_dir_all(&tmp);
+            }
+        }
+    }
     println!("cargo:rustc-link-search=native={}", lib.display());
     println!("cargo:rustc-link-lib=static={}", if windows { "ghostty-vt-static" } else { "ghostty-vt" });
 }
@@ -81,6 +100,29 @@ fn zig_target(triple: &str) -> String {
     };
     let abi = ["musl", "gnu", "msvc"].into_iter().find(|abi| triple.ends_with(abi));
     abi.map_or(format!("{arch}-{os}"), |abi| format!("{arch}-{os}-{abi}"))
+}
+
+/// A field of `zig env` (ZON: a string has its backslashes escaped, as in Windows paths).
+fn zig_env(zig: &Path, field: &str) -> Option<String> {
+    let env = String::from_utf8(Command::new(zig).arg("env").output().ok()?.stdout).ok()?;
+    let value = env.lines().find_map(|l| l.trim().strip_prefix(&format!(".{field} = ")))?;
+    Some(value.trim_end_matches(',').trim_matches('"').replace("\\\\", "\\"))
+}
+
+/// The shared library's folder name: a hash of the Ghostty commit, the Zig version and the build's arguments. None
+/// when the sources have changes of their own, which are built here only, or git cannot tell.
+fn shared_key(src: &Path, zig: &Path, build: &Command) -> Option<String> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(src).args(args).output().ok()?;
+        out.status.success().then_some(out.stdout)
+    };
+    let commit = git(&["rev-parse", "HEAD"])?;
+    if !git(&["status", "--porcelain"])?.is_empty() {
+        return None;
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    (commit, zig_env(zig, "version"), build.get_args().collect::<Vec<_>>()).hash(&mut hash);
+    Some(format!("{:016x}", hash.finish()))
 }
 
 /// A program's full path, as the shell would find it.
