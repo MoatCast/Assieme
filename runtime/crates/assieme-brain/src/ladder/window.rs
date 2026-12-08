@@ -41,8 +41,11 @@ pub(crate) enum What {
     Limit,
     /// The turn's end: Claude Code's `end_turn`, Codex's task complete.
     End,
-    /// The person stopped the turn.
-    Aborted,
+    /// The person stopped the turn; `at_tool` when at a tool call, which the log writes the same for a no at a
+    /// permission prompt and for Esc on a running command.
+    Aborted {
+        at_tool: bool,
+    },
     /// A line that changes no turn.
     Note,
 }
@@ -183,7 +186,10 @@ impl Builder {
 
     fn prompt(&mut self, text: &str, from_agent: bool) {
         let person = !from_agent && adapters::wake_sender(text).0 == crate::model::HUMAN;
-        let what = if text.starts_with("[Request interrupted") { What::Aborted } else { What::Prompt };
+        let what = match text.strip_prefix("[Request interrupted") {
+            Some(rest) => What::Aborted { at_tool: rest.starts_with(" by user for tool use]") },
+            None => What::Prompt,
+        };
         self.said(what, if person { "person" } else { "team" }, text);
     }
 
@@ -335,7 +341,17 @@ impl Builder {
             }
             Some("task_started") => self.push(What::Prompt, String::new()),
             Some("task_complete") => self.push(What::End, TURN_ENDS.into()),
-            Some("turn_aborted") => self.push(What::Aborted, String::new()),
+            Some("turn_aborted") => {
+                // stopped at a tool call when the turn's last call was refused
+                let at_tool = (self.steps.iter().rev())
+                    .take_while(|s| s.what != What::Prompt)
+                    .find_map(|s| match s.what {
+                        What::Call { refused, .. } => Some(refused),
+                        _ => None,
+                    })
+                    .unwrap_or(false);
+                self.push(What::Aborted { at_tool }, String::new())
+            }
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(adapters::Bad)?;
                 let tool = get_str(Some(p), "name").unwrap_or("?");

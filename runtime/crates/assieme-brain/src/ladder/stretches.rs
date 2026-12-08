@@ -552,7 +552,7 @@ mod tests {
     fn an_interrupted_stretch_split_in_three_exports_one_stuck_row() {
         use crate::ladder::window::What;
         let events = loop_then(vec![call(40, 9, false)]);
-        let abort = Step { row: 0, at: Some(at(2000)), what: What::Aborted, line: String::new() };
+        let abort = Step { row: 0, at: Some(at(2000)), what: What::Aborted { at_tool: false }, line: String::new() };
         let event_rows: Vec<usize> = (0..events.len()).collect();
         let got = rows_of(&events, &event_rows, &[abort], adapters::seconds(at(2000)), false, &base());
         assert_eq!(got.len(), 1);

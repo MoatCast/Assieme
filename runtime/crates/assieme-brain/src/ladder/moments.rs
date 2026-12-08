@@ -266,7 +266,7 @@ pub(crate) fn settle(
     }
     let interrupted = steps
         .iter()
-        .filter(|s| s.what == What::Aborted)
+        .filter(|s| s.what == What::Aborted { at_tool: false })
         .filter_map(|s| s.at.map(adapters::seconds))
         .find(|a| (from..=to).contains(a));
     let seen = flagged + SETTLE_WITHIN_S;
@@ -318,15 +318,15 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
                     found.push((0, i, "at a limit"));
                     continue;
                 }
-                let ends = |w: &What| agent(w) || matches!(w, What::Prompt | What::Aborted | What::Error { .. });
-                if next(i, &ends).map_or(settled(at), |n| matches!(n.what, What::Prompt | What::Aborted)) {
+                let ends = |w: &What| agent(w) || matches!(w, What::Prompt | What::Aborted { .. } | What::Error { .. });
+                if next(i, &ends).map_or(settled(at), |n| matches!(n.what, What::Prompt | What::Aborted { .. })) {
                     found.push((2, i, "failed"));
                 }
             }
             What::Limit => {
                 stalled = true;
                 // a full window the agent works through has not stopped it
-                let ends = |w: &What| agent(w) || matches!(w, What::Prompt | What::Aborted);
+                let ends = |w: &What| agent(w) || matches!(w, What::Prompt | What::Aborted { .. });
                 if next(i, &ends).map_or(settled(at), |n| !agent(&n.what)) {
                     found.push((0, i, "at a limit"));
                 }
@@ -339,7 +339,7 @@ fn labels(steps: &[Step], now: f64) -> Vec<(u8, usize, &'static str)> {
                     found.push((3, i, "idle"));
                 }
             }
-            What::Aborted => in_turn = false,
+            What::Aborted { .. } => in_turn = false,
             What::Result | What::Note => {}
         }
     }
@@ -1484,6 +1484,63 @@ mod tests {
             ] // after it: the next turn
         );
         assert!(found.iter().all(|m| m.source == "log" && !m.staged));
+    }
+
+    /// `real_loop` with a refused call and then `marker` 120 s after the alarm (91), and a new prompt after it.
+    fn stopped_loop(marker: &str) -> Vec<Moment> {
+        real_loop(vec![
+            bash(200, "r"),
+            result(210, "r", true, REFUSAL),
+            user(211, json!(marker)),
+            user(220, json!("do it another way")),
+        ])
+    }
+    fn any_stuck(found: &[Moment]) -> bool {
+        found.iter().any(|m| m.label.as_deref() == Some(STUCK))
+    }
+
+    #[test]
+    fn a_stop_at_a_tool_call_does_not_settle_stuck() {
+        // a no at a permission prompt, or Esc on a running command: neither says the loop was stuck
+        let found = stopped_loop("[Request interrupted by user for tool use]");
+        assert!(!any_stuck(&found), "{:?}", states(&found));
+    }
+
+    #[test]
+    fn a_plain_interruption_still_settles_stuck() {
+        let found = stopped_loop("[Request interrupted by user]");
+        assert!(any_stuck(&found), "{:?}", states(&found));
+    }
+
+    /// A Codex loop of the same failing command (the alarm fires on the third, at 91), then `more`, `turn_aborted` at
+    /// 211 and a new prompt.
+    fn codex_aborted(more: Vec<Value>) -> Vec<Moment> {
+        let mut rows = vec![meta(json!("cli"), "codex_cli", "/Users/me/project"), codex_says(0, "user", "fix it")];
+        for k in 0..crate::ladder::counting::REPEAT_ERROR as i64 {
+            let (s, id) = (10 + 40 * k, format!("t{k}"));
+            let arguments = json!({"cmd": "cargo test parser"}).to_string();
+            rows.push(codex(
+                s,
+                json!({"type": "function_call", "name": "exec_command", "call_id": id, "arguments": arguments}),
+            ));
+            rows.push(output(s + 1, &id, "Process exited with code 1\ntest parser ... FAILED"));
+            rows.push(codex_says(s + 20, "assistant", &format!("trying again {}", "x".repeat(k as usize))));
+        }
+        rows.extend(more);
+        rows.extend([codex(211, json!({"type": "turn_aborted"})), codex_says(220, "user", "do it another way")]);
+        read("codex", &rows)
+    }
+
+    #[test]
+    fn codex_turn_aborted_after_a_rejection_does_not_settle_stuck() {
+        let found = codex_aborted(vec![exec(200, "r"), output(210, "r", "exec command rejected by user")]);
+        assert!(!any_stuck(&found), "{:?}", states(&found));
+    }
+
+    #[test]
+    fn codex_turn_aborted_still_settles_stuck() {
+        let found = codex_aborted(vec![]);
+        assert!(any_stuck(&found), "{:?}", states(&found));
     }
 
     #[test]
