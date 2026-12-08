@@ -23,6 +23,8 @@ cd runtime && ZIG=/path/to/zig-0.16.0/zig cargo build
 cd runtime && ZIG=/path/to/zig-0.16.0/zig cargo test --locked
 ```
 
+`just test` runs them with cargo-nextest, away from any Assieme running on the machine; `just test-brain`, `just test-core` and `just test-asm` run one crate's, and `NEXTEST_PROFILE=light` runs four at a time.
+
 To type-check without Zig (nothing links):
 
 ```bash

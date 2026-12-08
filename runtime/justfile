@@ -26,7 +26,22 @@ docs-check:
 # The tests never reach an Assieme running on this Mac: their own state, config and socket folders, no installed asm
 # on PATH (the app's asm-bin, the brain's stand-in folder), and none of an Assieme terminal's variables.
 [unix]
-test:
+test: (_test "")
+
+# The brain's tests alone, with the same isolation.
+[unix]
+test-brain: (_test "-p assieme-brain")
+
+# The core's tests alone, with the same isolation.
+[unix]
+test-core: (_test "-p assieme-core")
+
+# asm's tests alone, with the same isolation (a program only: it has no documentation tests).
+[unix]
+test-asm: (_test "-p asm" "")
+
+[unix]
+_test packages doc="--doc":
     #!/usr/bin/env bash
     set -euo pipefail
     scratch=$(mktemp -d /var/tmp/asm-test.XXXXXX)
@@ -36,7 +51,12 @@ test:
     unset ASM_SESSION ASM_SOCKET ASM_TERMINAL_ID ASSIEME_BRIDGE
     PATH=$(printf %s "$PATH" | tr : '\n' | grep -v -e '/assieme/bin$' -e '\.app/Contents/Resources/asm-bin$' | paste -sd: -)
     if [ "${NEXTEST_PROFILE:-}" = light ]; then export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_TEST_THREADS=4; fi
-    if command -v cargo-nextest >/dev/null; then cargo nextest run --locked && cargo test --locked --doc; else cargo test --locked; fi
+    if command -v cargo-nextest >/dev/null; then
+        cargo nextest run --locked {{packages}}
+        [ -z "{{doc}}" ] || cargo test --locked --doc {{packages}}
+    else
+        cargo test --locked {{packages}}
+    fi
 
 # Windows' own ConPTY swallows answers to programs: asm's tests need the one it ships.
 [windows]
