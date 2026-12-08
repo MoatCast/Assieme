@@ -106,8 +106,23 @@ pub fn rows(path: &Path) -> Vec<Map<String, Value>> {
 }
 
 pub(crate) fn try_rows(path: &Path) -> std::io::Result<Vec<Map<String, Value>>> {
-    let text = decode_ignore(&std::fs::read(path)?);
-    Ok(text_lines(&text).into_iter().filter_map(loads).filter_map(into_object).collect())
+    Ok(rows_iter(path)?.collect())
+}
+
+/// [`try_rows`] one line at a time; a read error part-way ends the stream.
+pub(crate) fn rows_iter(path: &Path) -> std::io::Result<impl Iterator<Item = Map<String, Value>>> {
+    use std::io::BufRead;
+    let mut f = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut buf = vec![];
+    // A newline-ended chunk can hold several lines (lone `\r` splits), so each chunk yields a batch.
+    Ok(std::iter::from_fn(move || {
+        buf.clear();
+        (f.read_until(b'\n', &mut buf).ok()? > 0).then(|| {
+            let text = decode_ignore(&buf);
+            text_lines(&text).into_iter().filter_map(loads).filter_map(into_object).collect::<Vec<_>>()
+        })
+    })
+    .flatten())
 }
 
 pub(crate) fn into_object(v: Value) -> Option<Map<String, Value>> {
@@ -383,10 +398,10 @@ fn claude_session(
     rules_for: &dyn Fn(Option<&str>) -> Rules,
 ) -> Read<Session> {
     let mut s = Session { agent: agent.into(), source: "claude-code".into(), ..Session::default() };
-    let rows = try_rows(path).map_err(|_| Bad)?;
+    let rows = rows_iter(path).map_err(|_| Bad)?;
     let (mut seen, mut tools) = (BTreeSet::<String>::new(), BTreeMap::<String, ClaudeTool>::new());
     let (mut cwd, mut jobs, mut refused_at) = (None::<String>, BTreeMap::<String, usize>::new(), None);
-    for o in &rows {
+    for o in rows {
         if let Some(c) = o.get("cwd").filter(|v| util::is_set(v)) {
             cwd = Some(as_text(c));
         }
@@ -547,7 +562,7 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
     let mut s = Session { agent: "codex:?".into(), source: "codex".into(), ..Session::default() };
     let (mut thread, mut parent, mut branch) = (None, None, None::<String>);
     let (mut last_total, mut labels, mut jobs) = (None::<Value>, BTreeMap::<String, String>::new(), BTreeMap::new());
-    for o in try_rows(path).map_err(|_| Bad)? {
+    for o in rows_iter(path).map_err(|_| Bad)? {
         let payload = or_obj(o.get("payload")); // a payload that isn't an object makes the row bad where it is first read
         if o.get("type").and_then(Value::as_str) == Some("session_meta") {
             let p = payload?;
@@ -757,4 +772,65 @@ fn opencode_read(db: &Path, since: Timestamp, show_text: bool) -> rusqlite::Resu
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("log.jsonl");
+        std::fs::write(&p, bytes).unwrap();
+        (d, p)
+    }
+
+    /// The whole-file read the stream replaced.
+    fn try_rows_whole(path: &Path) -> std::io::Result<Vec<Map<String, Value>>> {
+        let text = decode_ignore(&std::fs::read(path)?);
+        Ok(text_lines(&text).into_iter().filter_map(loads).filter_map(into_object).collect())
+    }
+
+    #[test]
+    fn rows_iter_matches_whole_file_read() {
+        let b = b"{\"a\":1}\r\n{\"b\":\"x\xffy\"}\r{\"c\":3}\n\n[1,2]\nnot json\n{\"d\":4}\r\n\r\n{\"e\":5}";
+        let (_d, p) = write(b);
+        let want = try_rows_whole(&p).unwrap();
+        assert_eq!(want.len(), 5);
+        assert_eq!(rows_iter(&p).unwrap().collect::<Vec<_>>(), want);
+        assert_eq!(try_rows(&p).unwrap(), want);
+        assert!(rows_iter(&p.with_file_name("missing")).is_err());
+    }
+
+    #[test]
+    fn sessions_from_the_stream_are_identical() {
+        let claude = [
+            r#"{"type":"user","timestamp":"2026-12-01T10:00:00Z","cwd":"/x","gitBranch":"b","message":{"content":"hello"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-01T10:00:05Z","message":{"content":[{"type":"text","text":"hi é"}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-01T10:01:00Z","message":{"content":"again"}}"#,
+        ];
+        let codex = [
+            r#"{"type":"session_meta","payload":{"id":"t1","cwd":"/y","git":{"branch":"b"}}}"#,
+            r#"{"timestamp":"2026-12-01T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}"#,
+            r#"{"timestamp":"2026-12-01T10:00:09Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":5},"last_token_usage":{"input_tokens":3,"output_tokens":2}}}}"#,
+        ];
+        for (rows, is_claude) in [(claude, true), (codex, false)] {
+            // Mixed line ends, a blank line and no final newline: the stream must see the same rows.
+            let mixed = format!("{}\r\n{}\r{}\n\n{}", rows[0], rows[1], "[1]", rows[2]);
+            let (_d, p) = write(mixed.as_bytes());
+            let whole = try_rows_whole(&p).unwrap();
+            let clean: String = whole.iter().map(|o| Value::Object(o.clone()).to_string() + "\n").collect();
+            let (_d2, q) = write(clean.as_bytes());
+            let since = parse_ts(&Value::from("2026-01-01T00:00:00Z")).unwrap();
+            let read = |f: &Path| {
+                if is_claude {
+                    format!("{:?}", claude_session(f, "a", None, since, true, &|_| vec![]).ok())
+                } else {
+                    format!("{:?}", codex_session(f, since, true).ok())
+                }
+            };
+            assert_eq!(read(&p), read(&q));
+            assert!(read(&p).contains(if is_claude { "again" } else { "go" }), "{}", read(&p));
+        }
+    }
 }
