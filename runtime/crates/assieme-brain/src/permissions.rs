@@ -615,7 +615,7 @@ mod tests {
         for level in ["safe", "trusted"] {
             assert_eq!(codex_args(&role(level)), prog(&["--sandbox", "danger-full-access"]), "{level}");
         }
-        let asking = Role { ask: true, ..a.clone() };
+        let asking = Role { ask: true, ..a };
         assert_eq!(
             codex_args(&asking),
             prog(&["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"])
