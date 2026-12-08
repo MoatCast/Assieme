@@ -46,6 +46,7 @@ fn no_alarm(at: Timestamp) -> Alarm {
 /// A turn runs from a prompt (or the first event) to the earliest of the next prompt or stop, the first plain
 /// interruption after its start, and the log's last row; each one is settled over its own events and steps only.
 pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize)> {
+    assert!(every > 0, "every must be positive");
     let events = &log.stream.events;
     let at = |i: usize| adapters::seconds(events[i].at);
     let starts: Vec<usize> =
@@ -57,13 +58,14 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
         let start_row = log.event_rows[s];
         let end_row = log.event_rows.get(next).copied().unwrap_or(usize::MAX);
         let steps = {
-            let from = log.steps.partition_point(|st| st.row < start_row);
+            // after the opening row: an interruption that opens the turn ends the one before, not this one
+            let from = log.steps.partition_point(|st| st.row <= start_row);
             let to = log.steps.partition_point(|st| st.row <= end_row);
             &log.steps[from..to.max(from)]
         };
         // Codex's `turn_aborted` is a step, not an event; Claude's interruption is a prompt event and a step at once
         let interrupt = (steps.iter())
-            .filter(|st| st.row > start_row && st.what == What::Aborted { at_tool: false })
+            .filter(|st| st.what == What::Aborted { at_tool: false })
             .find_map(|st| st.at.map(adapters::seconds));
         let ended = (s + 1..next)
             .find(|&i| events[i].kind == Kind::Stop)
@@ -74,6 +76,8 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
             (_, Some(e)) => e,
             _ => (log.last, "log_end"),
         };
+        // as `moments::stretches_in` does for a stretch still open at the log's end, so its last row is read
+        let to = if how_ended == "log_end" { f64::INFINITY } else { end };
         let calls = (s..next).filter(|&i| events[i].kind == Kind::Call);
         let mut previous = None;
         for (k, i) in calls.enumerate() {
@@ -84,8 +88,6 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
             if (k + 1) % every != 0 || t >= end {
                 continue;
             }
-            // as `moments::stretches_in` does for a stretch still open at the log's end, so its last row is read
-            let to = if how_ended == "log_end" { f64::INFINITY } else { end };
             let pieces = moments::settle(turn, steps, at(s), (i - s, t, polling), to, log.last);
             let progress = pieces.iter().find(|p| p.2 == Settled::FalseAlarm).map(|p| p.1);
             let stuck = pieces.iter().any(|p| p.2 == Settled::Stuck);
@@ -122,6 +124,7 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
 pub fn export(logs: &[(PathBuf, &str, bool)], every: usize, out: &Path) -> std::io::Result<Value> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    assert!(every > 0, "every must be positive");
     let folder = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     // the owner's sessions are in it: readable by the owner alone
@@ -250,6 +253,23 @@ mod tests {
         let p = only(&got(&rows)).clone();
         assert_eq!((p.label.as_deref(), p.how.as_str(), p.observed), (Some("stuck"), "interrupted", 150.0));
         assert_eq!(p.end, "interrupt");
+    }
+
+    #[test]
+    fn the_interruption_that_opens_a_turn_does_not_settle_it() {
+        let mut rows = five_fails(2);
+        rows.push(said_by_person(200, "[Request interrupted by user]"));
+        (3..=7).for_each(|i| rows.extend(fail(200 + 10 * (i as i64 - 2), i)));
+        rows.extend(new_file(300, 8));
+        let p = only(&got(&rows)).clone();
+        assert_eq!((p.at, p.end.as_str()), (secs(250), "log_end"));
+        assert_eq!((p.label.as_deref(), p.how.as_str(), p.observed), (Some("progress"), "progress", 50.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "every")]
+    fn every_must_be_positive() {
+        points(&log_of(&five_fails(6), "claude-code").unwrap(), 0, false);
     }
 
     #[test]
