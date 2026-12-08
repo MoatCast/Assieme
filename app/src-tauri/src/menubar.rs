@@ -34,6 +34,7 @@ pub struct LastHidden(Mutex<Option<Instant>>);
 enum Press {
     Open,
     Button(String),
+    Mark(bool),
 }
 
 /// What a press on a notification means: "tap" is the notification itself, anything else a button's id.
@@ -45,6 +46,8 @@ fn press_for(action: &str, event: &Value) -> Option<Press> {
     let b = buttons.iter().find(|b| b["id"] == action)?;
     Some(match b["id"].as_str()? {
         "open" => Press::Open,
+        "mark:useful" => Press::Mark(true),
+        "mark:not_useful" => Press::Mark(false),
         id => Press::Button(id.to_string()),
     })
 }
@@ -126,6 +129,14 @@ fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
             if !reply.is_ok_and(|r| r["ok"] == true) {
                 open_window(app, team, role, view);
             }
+        }
+        // An answer to a judgment notification: kept by the brain, and no window opens.
+        Some(Press::Mark(useful)) => {
+            let _ = bridge::call_at(
+                &bridge::brain_socket(),
+                "menu.mark",
+                json!({"key": event["key"], "kind": event["kind"], "useful": useful}),
+            );
         }
         None => {}
     }
@@ -361,6 +372,13 @@ mod tests {
     fn buttons_are_told_apart_by_id() {
         assert_eq!(press_for("open", &event()), Some(Press::Open));
         assert_eq!(press_for("b1", &event()), Some(Press::Button("b1".into())));
+    }
+
+    #[test]
+    fn mark_buttons_map_to_a_mark_press() {
+        let ev = json!({"buttons": [{"id": "mark:useful"}, {"id": "mark:not_useful"}]});
+        assert_eq!(press_for("mark:useful", &ev), Some(Press::Mark(true)));
+        assert_eq!(press_for("mark:not_useful", &ev), Some(Press::Mark(false)));
     }
 
     #[test]

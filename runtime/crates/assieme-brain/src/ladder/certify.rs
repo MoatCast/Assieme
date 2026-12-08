@@ -402,6 +402,8 @@ pub fn report(dir: &Path) -> Result<Value, String> {
             }),
         );
     }
+    // the owner's Useful / Not useful answers, kept beside the stuck folder
+    out.insert("marks".into(), crate::menubar::mark_counts(&dir.with_file_name("marks.jsonl")));
     Ok(Value::Object(out))
 }
 
@@ -637,5 +639,21 @@ mod tests {
         assert_eq!(r["claude"]["lambda_note"], APPROX);
         assert_eq!(r["codex"]["lambda_note"], "none certified");
         assert_eq!(r["codex"]["cross_fitted"]["acted"], 0);
+    }
+
+    #[test]
+    fn report_counts_marks() {
+        let d = tempfile::tempdir().unwrap();
+        let (stuck, now) = (d.path().join("ladder/stuck"), jiff::Timestamp::now());
+        std::fs::create_dir_all(&stuck).unwrap();
+        std::fs::write(stuck.join("threshold.json"), json!({"claude": null, "codex": null}).to_string()).unwrap();
+        std::fs::write(stuck.join("oof.jsonl"), "").unwrap();
+        let file = d.path().join("ladder/marks.jsonl");
+        for useful in [true, true, false] {
+            let p = json!({"key": "k", "kind": "progress", "useful": useful});
+            crate::menubar::log_mark(&file, &p, now);
+        }
+        let r = report(&stuck).unwrap();
+        assert_eq!(r["marks"], json!({"progress": {"useful": 2, "not_useful": 1}}));
     }
 }

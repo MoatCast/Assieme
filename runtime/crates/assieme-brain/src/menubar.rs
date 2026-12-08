@@ -145,6 +145,46 @@ fn event(
     json!({"kind": kind, "team": team, "role": role, "view": view, "fix": fix, "title": title, "body": short(body, MAX_BODY), "buttons": buttons})
 }
 
+/// The two marks a judgment notification (stalls, progress) asks the owner for.
+fn mark_buttons(mut buttons: Vec<Value>) -> Vec<Value> {
+    buttons.push(json!({"id": "mark:useful", "label": "Useful"}));
+    buttons.push(json!({"id": "mark:not_useful", "label": "Not useful"}));
+    buttons
+}
+
+/// `menu.mark`: the owner's answer to a judgment notification, kept in `file` for `ladder-stuck report`. It changes no
+/// team state.
+pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), s(p, "kind"), p["useful"].as_bool());
+    if key.is_empty() || key.len() > 512 || !["stalls", "progress"].contains(&kind) || useful.is_none() {
+        return json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
+    }
+    let line = format!("{}\n", json!({"at": iso(now), "key": key, "kind": kind, "useful": useful}));
+    let kept = file
+        .parent()
+        .is_none_or(|d| std::fs::create_dir_all(d).is_ok())
+        .then(|| std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file))
+        .and_then(Result::ok)
+        .is_some_and(|mut f| f.write_all(line.as_bytes()).is_ok());
+    if kept { json!({"ok": true}) } else { json!({"ok": false, "detail": "This mark could not be saved."}) }
+}
+
+/// `{kind: {useful, not_useful}}` over the marks kept in `file`.
+pub fn mark_counts(file: &Path) -> Value {
+    let mut out = Map::new();
+    for row in
+        std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        let (Some(kind), Some(useful)) = (row["kind"].as_str(), row["useful"].as_bool()) else { continue };
+        let n = out.entry(kind).or_insert_with(|| json!({"useful": 0, "not_useful": 0}));
+        let which = if useful { "useful" } else { "not_useful" };
+        n[which] = json!(n[which].as_u64().unwrap_or(0) + 1);
+    }
+    Value::Object(out)
+}
+
 /// Notification buttons. The first is always Open, so a slip on the Options menu can never answer an agent.
 fn labels(buttons: &[Value]) -> Vec<Value> {
     let mut out = vec![json!({"id": "open", "label": "Open"})];
@@ -540,7 +580,7 @@ impl Menubar {
                         &Value::Null,
                         &format!("{role} is not making progress"),
                         &body,
-                        labels(&[]),
+                        mark_buttons(labels(&[])),
                     ),
                 ));
             }
@@ -558,7 +598,16 @@ impl Menubar {
                 roots.sort();
                 (
                     format!("stall|{}", roots.join("|")),
-                    event("stalls", None, None, None, &Value::Null, "Team stalled", s(st, "text"), vec![]),
+                    event(
+                        "stalls",
+                        None,
+                        None,
+                        None,
+                        &Value::Null,
+                        "Team stalled",
+                        s(st, "text"),
+                        mark_buttons(vec![]),
+                    ),
                 )
             })
             .collect()
@@ -662,6 +711,7 @@ impl Menubar {
     }
 
     pub fn handlers(this: Arc<Menubar>) -> Handlers {
+        let marks = this.store.parent().unwrap_or(Path::new(".")).join("ladder/marks.jsonl");
         let on = |name: &'static str, f: fn(&Menubar) -> Value| -> (&'static str, crate::server::Handler) {
             let m = this.clone();
             (name, Box::new(move |_, _| Ok(f(&m))))
@@ -669,6 +719,7 @@ impl Menubar {
         vec![
             on("menu.state", Menubar::state),
             on("menu.poll", Menubar::poll),
+            ("menu.mark", Box::new(move |p, _| Ok(log_mark(&marks, &p, status::now_utc())))),
             on("notifications.pause", Menubar::pause),
             on("notifications.resume", Menubar::resume),
         ]
@@ -865,5 +916,55 @@ mod tests {
         // the same row notifies once the pane is working
         let (bar, teams, _home) = self::bar(&tmp, "working");
         assert_eq!(poll(&bar, &teams, &json!({})).iter().filter(|e| s(e, "kind") == "progress").count(), 1);
+    }
+
+    fn marks() -> Value {
+        json!([{"id": "mark:useful", "label": "Useful"}, {"id": "mark:not_useful", "label": "Not useful"}])
+    }
+
+    #[test]
+    fn judgment_notifications_carry_the_mark_buttons() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let sent = poll(&bar, &teams, &json!({}));
+        let tail = sent.iter().find(|e| s(e, "kind") == "progress").unwrap();
+        assert_eq!(tail["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
+        assert!(tail["key"].as_str().is_some_and(|k| k.starts_with("tail|")));
+        let stall = json!({"quiet_seconds": 0, "text": "Team stalled.", "roots": [{"agent": "a"}]});
+        let sent = Menubar::stalls(&[stall]);
+        assert_eq!(sent[0].1["buttons"], marks());
+        let other = event("ready", None, None, None, &Value::Null, "Ready to review", "", vec![]);
+        assert_eq!(other["buttons"], json!([]));
+    }
+
+    #[test]
+    fn menu_mark_logs_a_label() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ladder/marks.jsonl");
+        let p = json!({"key": "tail|/logs/solo.jsonl|2026-12-08T10:00", "kind": "progress", "useful": true});
+        assert_eq!(log_mark(&file, &p, now()), json!({"ok": true}));
+        let line: Value = serde_json::from_str(std::fs::read_to_string(&file).unwrap().trim()).unwrap();
+        assert_eq!(line, json!({"at": iso(now()), "key": p["key"], "kind": "progress", "useful": true}));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn menu_mark_refuses_an_unknown_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        let refused = json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
+        for p in [
+            json!({"key": "k", "kind": "review", "useful": true}),
+            json!({"key": "", "kind": "stalls", "useful": true}),
+            json!({"key": "k".repeat(513), "kind": "stalls", "useful": true}),
+            json!({"key": "k", "kind": "stalls", "useful": "yes"}),
+            json!({"kind": "stalls", "useful": true}),
+        ] {
+            assert_eq!(log_mark(&file, &p, now()), refused, "{p}");
+        }
+        assert!(!file.exists());
     }
 }
