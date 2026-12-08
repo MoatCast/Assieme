@@ -38,10 +38,16 @@ pub struct Features {
     pub tokens_per_step_last10: f64,
     /// 1.0 for a Codex session.
     pub codex: f64,
+    /// Calls since the last successful edit or passing test in the turn (`steps_in_turn` when none).
+    pub unproductive_tail: f64,
+    /// Successful edits among the last 10 calls.
+    pub edits_last10: f64,
+    /// Failed calls among the last 10 with the signature of the most recent failed call that has one.
+    pub failing_repeats_last10: f64,
 }
 
 impl Features {
-    pub const NAMES: [&'static str; 15] = [
+    pub const NAMES: [&'static str; 18] = [
         "repeat_same",
         "repeat_error",
         "alternating",
@@ -57,10 +63,13 @@ impl Features {
         "same_input_run",
         "tokens_per_step_last10",
         "codex",
+        "unproductive_tail",
+        "edits_last10",
+        "failing_repeats_last10",
     ];
 
     /// The values in `NAMES` order (a renamed or added field breaks this build, not the model).
-    pub fn values(&self) -> [f64; 15] {
+    pub fn values(&self) -> [f64; 18] {
         let f = self;
         [
             f.repeat_same,
@@ -78,8 +87,27 @@ impl Features {
             f.same_input_run,
             f.tokens_per_step_last10,
             f.codex,
+            f.unproductive_tail,
+            f.edits_last10,
+            f.failing_repeats_last10,
         ]
     }
+}
+
+/// Calls since the last successful edit or passing test, counted back from `upto` within the current turn (the whole
+/// turn when there is none). Looser than `settle`'s progress rule: any edit and any passing test count.
+pub(crate) fn unproductive_tail(events: &[Event], upto: usize) -> usize {
+    let mut n = 0;
+    for e in events[..=upto].iter().rev().take_while(|e| !matches!(e.kind, Kind::Prompt { .. })) {
+        if e.kind != Kind::Call {
+            continue;
+        }
+        if !e.edits.is_empty() || e.test.as_ref().is_some_and(|t| t.passed) {
+            break;
+        }
+        n += 1;
+    }
+    n
 }
 
 /// The features at event `upto`, from the events up to and including it: nothing after the alarm is read.
@@ -106,6 +134,12 @@ pub fn features(events: &[Event], upto: usize, alarm: &Alarm, codex: bool) -> Fe
     let distinct = recent.iter().map(|&i| key(&events[i])).collect::<HashSet<_>>().len() as f64;
     let same_input_run = recent.iter().take_while(|&&i| key(&events[i]) == key(&events[recent[0]])).count() as f64;
     let fails = recent.iter().filter(|&&i| events[i].outcome == Outcome::Error).count() as f64;
+    let edits = recent.iter().filter(|&&i| !events[i].edits.is_empty()).count() as f64;
+    let failed_sig =
+        recent.iter().find_map(|&i| events[i].sig.as_ref().filter(|_| events[i].outcome == Outcome::Error));
+    let repeats = failed_sig.map_or(0, |s| {
+        recent.iter().filter(|&&i| events[i].outcome == Outcome::Error && events[i].sig.as_ref() == Some(s)).count()
+    });
     let tokens: i64 = window.iter().map(|e| e.tokens).sum();
     let on = |d: &str| f64::from(alarm.detector == d);
     Features {
@@ -124,6 +158,9 @@ pub fn features(events: &[Event], upto: usize, alarm: &Alarm, codex: bool) -> Fe
         same_input_run: if recent.is_empty() { 0.0 } else { same_input_run },
         tokens_per_step_last10: if recent.is_empty() { 0.0 } else { tokens as f64 / recent.len() as f64 },
         codex: f64::from(codex),
+        unproductive_tail: unproductive_tail(events, upto) as f64,
+        edits_last10: edits,
+        failing_repeats_last10: repeats as f64,
     }
 }
 
@@ -346,6 +383,22 @@ mod tests {
             .into_iter()
             .map(|r| r.0)
             .collect()
+    }
+
+    #[test]
+    fn progress_checks_count_from_the_last_progress() {
+        let mut v = vec![prompt(0)];
+        v.extend((0..14).map(|i| match i {
+            3 => edit(10 + i, "a.rs"),
+            6 => Event { test: Some(TestRun { passed: true, touches_edited: false }), ..call(10 + i, 60, true) },
+            9.. => Event { sig: Some("boom".into()), ..call(10 + i, 90, false) },
+            _ => call(10 + i, i as u64, true),
+        }));
+        let f = features(&v, 14, &alarm("repeat_error"), false);
+        assert_eq!((f.unproductive_tail, f.edits_last10, f.failing_repeats_last10), (7.0, 0.0, 5.0));
+        let none: Vec<Event> = std::iter::once(prompt(0)).chain((0..4).map(|i| call(10 + i, i as u64, true))).collect();
+        let f = features(&none, 4, &alarm("repeat_error"), false);
+        assert_eq!((f.unproductive_tail, f.edits_last10, f.failing_repeats_last10), (f.steps_in_turn, 0.0, 0.0));
     }
 
     #[test]

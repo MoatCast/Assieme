@@ -15,7 +15,8 @@ pub fn default_dir() -> PathBuf {
     crate::quiet::state_dir().join("ladder/stuck")
 }
 
-/// The logistic regression `weights.json` holds: p = sigmoid(((x - mean) / scale) . coef + intercept).
+/// The logistic regression `weights.json` holds: p = sigmoid(((t(x) - mean) / scale) . coef + intercept),
+/// with t(x) = ln(1 + max(x, 0)) and a non-finite x taken as 0.
 #[derive(Debug)]
 pub struct Weights {
     mean: Vec<f64>,
@@ -36,6 +37,12 @@ impl Weights {
             v["names"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         if names != Features::NAMES {
             return Err(format!("{}: feature names differ from this build's", path.display()));
+        }
+        if v["transform"].as_str() != Some("log1p") {
+            return Err(format!(
+                "{}: these weights were trained without the log transform; retrain them",
+                path.display()
+            ));
         }
         let w = Weights {
             mean: floats(&v, "mean")?,
@@ -58,8 +65,9 @@ impl Weights {
     }
 
     fn p_of(&self, x: &[f64]) -> f64 {
+        let t = |v: f64| if v.is_finite() { v.max(0.0).ln_1p() } else { 0.0 };
         let z =
-            self.intercept + (0..x.len()).map(|i| (x[i] - self.mean[i]) / self.scale[i] * self.coef[i]).sum::<f64>();
+            self.intercept + (0..x.len()).map(|i| (t(x[i]) - self.mean[i]) / self.scale[i] * self.coef[i]).sum::<f64>();
         1.0 / (1.0 + (-z).exp())
     }
 
@@ -243,6 +251,9 @@ fn check_parity(dir: &Path) -> Result<f64, String> {
         if x.len() != Features::NAMES.len() {
             return Err("parity.json: a row has the wrong length".into());
         }
+        if x.iter().any(|v| !v.is_finite()) {
+            return Err("parity.json: a feature is not a finite number: not certifying".into());
+        }
         let d = (w.p_of(&x) - p).abs();
         if !d.is_finite() {
             return Err("parity.json: a probability is not a finite number: not certifying".into());
@@ -391,6 +402,8 @@ pub fn report(dir: &Path) -> Result<Value, String> {
             }),
         );
     }
+    // the owner's Useful / Not useful answers, kept beside the stuck folder
+    out.insert("marks".into(), crate::menubar::mark_counts(&dir.with_file_name("marks.jsonl")));
     Ok(Value::Object(out))
 }
 
@@ -457,12 +470,19 @@ mod tests {
         let mut x: Vec<Value> = vec![json!(0.0); n];
         x[1] = Value::Null; // a NaN feature
         std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [0.5]}).to_string()).unwrap();
-        assert!(check_parity(d.path()).is_err());
+        assert!(check_parity(d.path()).unwrap_err().contains("not a finite number"));
+        // an infinite feature, written as the text a Python dump would produce
+        let row =
+            vec!["0.0"; n].into_iter().enumerate().map(|(i, v)| if i == 1 { "1e400" } else { v }).collect::<Vec<_>>();
+        std::fs::write(d.path().join("parity.json"), format!(r#"{{"features": [[{}]], "p": [0.5]}}"#, row.join(",")))
+            .unwrap();
+        let err = check_parity(d.path()).unwrap_err();
+        assert!(err.contains("number out of range"), "{err}"); // refused at parse, before any check of finiteness
         std::fs::write(d.path().join("parity.json"), json!({"features": [], "p": []}).to_string()).unwrap();
         assert!(check_parity(d.path()).unwrap_err().contains("no rows"));
         let mut scale = vec![1.0; n];
         scale[3] = 0.0;
-        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": vec![0.0; n], "intercept": 0.0});
+        let w = json!({"names": Features::NAMES, "transform": "log1p", "mean": vec![0.0; n], "scale": scale, "coef": vec![0.0; n], "intercept": 0.0});
         std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
         assert!(Weights::load(&d.path().join("weights.json")).unwrap_err().contains("zero"));
     }
@@ -485,6 +505,9 @@ mod tests {
             same_input_run: 13.0,
             tokens_per_step_last10: 14.0,
             codex: 15.0,
+            unproductive_tail: 16.0,
+            edits_last10: 17.0,
+            failing_repeats_last10: 18.0,
         };
         let v = serde_json::to_value(&f).unwrap();
         for (i, name) in Features::NAMES.iter().enumerate() {
@@ -499,10 +522,10 @@ mod tests {
         coef[0] = 1.0;
         let mut scale = vec![1.0; n];
         scale[0] = 2.0;
-        let w = json!({"names": Features::NAMES, "mean": vec![0.0; n], "scale": scale, "coef": coef, "intercept": 0.0});
+        let w = json!({"names": Features::NAMES, "transform": "log1p", "mean": vec![0.0; n], "scale": scale, "coef": coef, "intercept": 0.0});
         std::fs::write(d.path().join("weights.json"), w.to_string()).unwrap();
         let mut x = vec![0.0; n];
-        x[0] = 2.0; // z = 1
+        x[0] = std::f64::consts::E.powi(2) - 1.0; // ln(1 + x) = 2, z = 1
         std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [weights_p]}).to_string()).unwrap();
         d
     }
@@ -514,8 +537,34 @@ mod tests {
         let d = dir_with(SIGMOID_1);
         assert!(check_parity(d.path()).unwrap() < 1e-12);
         let w = Weights::load(&d.path().join("weights.json")).unwrap();
-        let f = Features { repeat_same: 2.0, ..Default::default() };
+        let f = Features { repeat_same: std::f64::consts::E.powi(2) - 1.0, ..Default::default() };
         assert!((w.p(&f) - SIGMOID_1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn weights_without_the_transform_are_refused() {
+        let d = dir_with(SIGMOID_1);
+        let path = d.path().join("weights.json");
+        let mut w: Value = read_json(&path).unwrap();
+        w.as_object_mut().unwrap().remove("transform");
+        std::fs::write(&path, w.to_string()).unwrap();
+        let e = Weights::load(&path).unwrap_err();
+        assert!(e.ends_with("these weights were trained without the log transform; retrain them"), "{e}");
+        w["transform"] = json!("none");
+        std::fs::write(&path, w.to_string()).unwrap();
+        assert!(Weights::load(&path).is_err());
+    }
+
+    #[test]
+    fn negative_and_large_features_stay_finite() {
+        let d = dir_with(SIGMOID_1);
+        let w = Weights::load(&d.path().join("weights.json")).unwrap();
+        // only feature 0 has weight (coef 1, scale 2): -3 -> 0, 1e12 -> ln(1e12 + 1), NaN -> 0
+        let p = |v: f64| w.p(&Features { repeat_same: v, ..Default::default() });
+        assert_eq!(p(-3.0), 0.5);
+        assert_eq!(p(f64::NAN), 0.5);
+        let want = 1.0 / (1.0 + (-(1e12_f64.ln_1p() / 2.0)).exp());
+        assert!(p(1e12).is_finite() && (p(1e12) - want).abs() < 1e-12);
     }
 
     #[test]
@@ -524,7 +573,8 @@ mod tests {
         let e = calibrate(d.path()).unwrap_err();
         assert!(e.contains("1e-6"), "{e}");
         assert!(!d.path().join("threshold.json").exists());
-        let names = json!({"names": ["x"], "mean": [0], "scale": [1], "coef": [0], "intercept": 0});
+        let names =
+            json!({"names": ["x"], "transform": "log1p", "mean": [0], "scale": [1], "coef": [0], "intercept": 0});
         std::fs::write(d.path().join("weights.json"), names.to_string()).unwrap();
         assert!(Weights::load(&d.path().join("weights.json")).is_err());
     }
@@ -596,5 +646,21 @@ mod tests {
         assert_eq!(r["claude"]["lambda_note"], APPROX);
         assert_eq!(r["codex"]["lambda_note"], "none certified");
         assert_eq!(r["codex"]["cross_fitted"]["acted"], 0);
+    }
+
+    #[test]
+    fn report_counts_marks() {
+        let d = tempfile::tempdir().unwrap();
+        let (stuck, now) = (d.path().join("ladder/stuck"), jiff::Timestamp::now());
+        std::fs::create_dir_all(&stuck).unwrap();
+        std::fs::write(stuck.join("threshold.json"), json!({"claude": null, "codex": null}).to_string()).unwrap();
+        std::fs::write(stuck.join("oof.jsonl"), "").unwrap();
+        let file = d.path().join("ladder/marks.jsonl");
+        for (key, useful) in [("a", true), ("b", true), ("c", false)] {
+            let p = json!({"key": key, "kind": "progress", "useful": useful});
+            crate::menubar::log_mark(&file, &p, now);
+        }
+        let r = report(&stuck).unwrap();
+        assert_eq!(r["marks"], json!({"progress": {"useful": 2, "not_useful": 1}}));
     }
 }

@@ -95,15 +95,33 @@ def test_weights_round_trip_to_the_same_probabilities():
     rows = fitted_rows()
     pipe = stuck.fit(rows)
     scaler, lr = pipe.named_steps['standardscaler'], pipe.named_steps['logisticregression']
-    x = stuck.matrix(rows[:20])
+    x = stuck.log1p_clipped(stuck.matrix(rows[:20]))
     z = ((x - scaler.mean_) / scaler.scale_) @ lr.coef_[0] + lr.intercept_[0]
-    assert np.allclose(1 / (1 + np.exp(-z)), pipe.predict_proba(x)[:, 1], atol=1e-9)
+    assert np.allclose(1 / (1 + np.exp(-z)), pipe.predict_proba(stuck.matrix(rows[:20]))[:, 1], atol=1e-9)
+
+
+def test_log_transform_matches_rust_formula():
+    first = stuck.pipeline().steps[0][1]
+    got = first.transform(np.array([[-5, 0, 1, 1e6, np.nan]]))
+    assert np.allclose(got, [[0, 0, math.log(2), math.log(1e6 + 1), 0]], atol=1e-12)
+
+
+def test_c_is_fixed_at_one():
+    assert stuck.fit(fitted_rows()).named_steps['logisticregression'].C == 1
+    assert not hasattr(stuck, 'CS') and not hasattr(stuck, 'choose_c')
+
+
+def test_export_names_the_transform(tmp_path):
+    rows = fitted_rows()
+    stuck.export(stuck.fit(rows), str(tmp_path), rows, stuck.parity_sample(rows))
+    w = json.loads((tmp_path / 'weights.json').read_text())
+    assert w['transform'] == 'log1p' and w['C'] == 1
 
 
 def test_unlabelled_rows_are_never_trained_on():
     rows = fitted_rows()
     extra = [frow(f'u{i}', None, 50.0, at=float(i)) for i in range(10)]
-    a, b = stuck.fit(rows, C=1), stuck.fit(rows + extra, C=1)
+    a, b = stuck.fit(rows), stuck.fit(rows + extra)
     assert np.allclose(a.predict_proba(stuck.matrix(rows)), b.predict_proba(stuck.matrix(rows)))
 
 
@@ -123,7 +141,7 @@ def test_final_sessions_are_never_trained_on_and_get_the_shipped_model():
     grp = stuck.groups(rows + fin, {'fin'})
     oof = stuck.crossfit(rows + fin, grp)
     assert {r['group'] for r in oof if r['session'] == 'fin'} == {'final'}
-    shipped = stuck.fit([r for r in rows if grp[r['session']] != 'final'], C=None)
+    shipped = stuck.fit([r for r in rows if grp[r['session']] != 'final'])
     got = [r['p'] for r in oof if r['session'] == 'fin']
     assert np.allclose(got, shipped.predict_proba(stuck.matrix(fin))[:, 1])
     assert all(set(r) == {'session', 'kind', 'at', 'hours', 'label', 'group', 'p'} for r in oof)
@@ -145,9 +163,9 @@ def test_the_cli_writes_private_oof_weights_and_parity_and_prints_no_text(tmp_pa
     for name in ['oof.jsonl', 'weights.json', 'parity.json']:
         assert stat.S_IMODE(os.stat(state / name).st_mode) == 0o600
     w = json.loads((state / 'weights.json').read_text())
-    assert w['names'] == stuck.NAMES and len(w['coef']) == 15 and w['C'] in [0.01, 0.1, 1, 10]
+    assert w['names'] == stuck.NAMES and len(w['coef']) == 18 and w['C'] == 1
     par = json.loads((state / 'parity.json').read_text())
-    assert len(par['p']) == 50 and len(par['features'][0]) == 15
+    assert len(par['p']) == 50 and len(par['features'][0]) == 18
     oof = [json.loads(l) for l in (state / 'oof.jsonl').read_text().splitlines()]
     assert {'stage', 'nolabel'}.isdisjoint(r['session'] for r in oof)
     assert 'AUROC' in capsys.readouterr().out
@@ -163,17 +181,17 @@ def test_recall_at_the_alarm_share_ignores_row_order_among_ties():
 
 def test_the_exported_files_replay_to_the_same_probabilities(tmp_path):
     rows = fitted_rows()
-    stuck.export(stuck.fit(rows, C=1), str(tmp_path), 1, rows, stuck.parity_sample(rows))
+    stuck.export(stuck.fit(rows), str(tmp_path), rows, stuck.parity_sample(rows))
     w = json.loads((tmp_path / 'weights.json').read_text())
     par = json.loads((tmp_path / 'parity.json').read_text())
-    z = ((np.array(par['features']) - w['mean']) / w['scale']) @ w['coef'] + w['intercept']
+    z = ((stuck.log1p_clipped(np.array(par['features'])) - w['mean']) / w['scale']) @ w['coef'] + w['intercept']
     assert np.allclose(1 / (1 + np.exp(-z)), par['p'], atol=1e-9)
 
 
 def test_one_class_training_fails_with_a_clear_message():
     import pytest
     with pytest.raises(ValueError, match='only one class'):
-        stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)], C=1)
+        stuck.fit([frow(f's{i}', 'stuck', 1.0) for i in range(5)])
 
 
 def test_interval_level():
@@ -182,3 +200,62 @@ def test_interval_level():
     lo90, hi90 = stuck._interval(by, f, level=0.90)
     lo95, hi95 = stuck._interval(by, f)
     assert lo95 <= lo90 <= hi90 <= hi95 and (lo90, hi90) != (lo95, hi95)
+
+
+def test_compare_reports_a_paired_difference(tmp_path, capsys):
+    rng = np.random.default_rng(3)
+    stretches, old, new = [], [], []
+    for i in range(40):
+        for j in range(3):
+            lab = 'stuck' if (i + j) % 2 else 'false alarm'
+            at = i * 10 + j + 0.1234567
+            r = frow(f's{i}', lab, 0.0, at=at)
+            r['features']['unproductive_tail'] = float(lab == 'stuck')
+            o = {'session': f's{i}', 'kind': 'claude', 'at': at, 'hours': 1.0, 'label': lab, 'group': str(i % 5)}
+            stretches.append(r)
+            old.append({**o, 'p': float(rng.random())})
+            new.append({**o, 'p': 0.9 if lab == 'stuck' else 0.1})
+    new.append({**new[0], 'group': 'final'})  # a final row with a matching session and time is excluded
+    old.append({**old[0], 'group': 'final'})
+    paths = {}
+    for name, rows in [('s', stretches), ('old', old), ('new', new), ('same', old)]:
+        paths[name] = tmp_path / f'{name}.jsonl'
+        paths[name].write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    def run(a, b):
+        assert stuck.main(['compare', str(paths[a]), str(paths[b]), '--stretches', str(paths['s'])]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    better = run('old', 'new')
+    assert better['rows'] == 120 and better['old_rows'] == better['new_rows'] == 120
+    assert better['dropped_no_old'] == better['dropped_no_stretch'] == 0
+    assert better['draws_used'] == 2000
+    assert better['new_auroc'] == 1.0 and better['tail_auroc'] == 1.0
+    assert better['difference'] > 0 and better['lower_90'] > 0 and better['lower_90'] <= better['upper_90']
+    assert list(better)[:7] == ['rows', 'old_auroc', 'new_auroc', 'difference', 'lower_90', 'upper_90', 'tail_auroc']
+    same = run('old', 'same')
+    assert same['difference'] == 0 and same['lower_90'] == 0 and same['upper_90'] == 0
+
+
+def test_compare_refuses_inputs_that_cannot_be_paired(tmp_path, capsys):
+    def write(name, rows):
+        p = tmp_path / name
+        p.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        return str(p)
+
+    st = [frow(f's{i}', 'stuck' if i % 2 else 'false alarm', 0.0, at=float(i)) for i in range(6)]
+    oof = [{'session': r['session'], 'kind': 'claude', 'at': r['at'], 'hours': 1.0, 'label': r['label'],
+            'group': '0', 'p': 0.5 + i / 20} for i, r in enumerate(st)]
+    s = write('s', st)
+
+    def run(a, b, stretches=s):
+        code = stuck.main(['compare', write('a', a), write('b', b), '--stretches', stretches])
+        return code, capsys.readouterr()
+
+    assert run(oof, oof)[0] == 0
+    code, out = run(oof, [{**r, 'label': 'stuck'} for r in oof])
+    assert code == 1 and 'label the same row differently' in out.err and out.out == ''
+    assert run(oof, [{**r, 'at': r['at'] + 100} for r in oof])[1].err.startswith('no rows joined')
+    assert 'duplicate rows' in run(oof + oof[:1], oof)[1].err
+    assert 'duplicate rows' in run(oof, oof, write('d', st + st[:1]))[1].err
+    assert 'one class' in run([{**r, 'label': 'stuck'} for r in oof], [{**r, 'label': 'stuck'} for r in oof])[1].err

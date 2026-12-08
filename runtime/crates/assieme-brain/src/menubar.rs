@@ -3,6 +3,7 @@
 //! Nothing is detected here. Teams and buttons come from `Brain` (the same cards as the Team tab), finished work
 //! from `Review::waiting`, stalls from `status`. The app only draws what this returns.
 use crate::attention::{self, Choice, Policy};
+use crate::ladder::shadow::{Tail, tails};
 use crate::prelude::*;
 use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
 use crate::{live, panes, quiet, review, settings, status};
@@ -117,7 +118,7 @@ impl<'a> Ladder<'a> {
 }
 
 /// The last `max` bytes of `file`, from a whole line; empty when it can't be read.
-fn tail(file: &Path, max: u64) -> String {
+pub(crate) fn tail(file: &Path, max: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(file) else { return String::new() };
     let len = f.metadata().map_or(0, |m| m.len());
@@ -142,6 +143,57 @@ fn event(
     buttons: Vec<Value>,
 ) -> Value {
     json!({"kind": kind, "team": team, "role": role, "view": view, "fix": fix, "title": title, "body": short(body, MAX_BODY), "buttons": buttons})
+}
+
+/// The two marks a judgment notification (stalls, progress) asks the owner for.
+fn mark_buttons(mut buttons: Vec<Value>) -> Vec<Value> {
+    buttons.push(json!({"id": "mark:useful", "label": "Useful"}));
+    buttons.push(json!({"id": "mark:not_useful", "label": "Not useful"}));
+    buttons
+}
+
+/// `menu.mark`: the owner's answer to a judgment notification, kept in `file` for `ladder-stuck report`. It changes no
+/// team state.
+pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), s(p, "kind"), p["useful"].as_bool());
+    if key.is_empty() || key.len() > 512 || !["stalls", "progress"].contains(&kind) || useful.is_none() {
+        return json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
+    }
+    let line = format!("{}\n", json!({"at": iso(now), "key": key, "kind": kind, "useful": useful}));
+    let kept = file
+        .parent()
+        .is_none_or(|d| std::fs::create_dir_all(d).is_ok())
+        .then(|| std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file))
+        .and_then(Result::ok)
+        // `mode` applies only to a new file; an older one may have been created wider
+        .is_some_and(|mut f| {
+            f.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok() && f.write_all(line.as_bytes()).is_ok()
+        });
+    if kept { json!({"ok": true}) } else { json!({"ok": false, "detail": "This mark could not be saved."}) }
+}
+
+/// `{kind: {useful, not_useful}}` over the marks kept in `file`: each key counts once, by its last mark.
+pub fn mark_counts(file: &Path) -> Value {
+    let mut last = BTreeMap::new();
+    for row in
+        std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        let (Some(key), Some(kind), Some(useful)) =
+            (row["key"].as_str(), row["kind"].as_str(), row["useful"].as_bool())
+        else {
+            continue;
+        };
+        last.insert(key.to_string(), (kind.to_string(), useful));
+    }
+    let mut out = Map::new();
+    for (kind, useful) in last.into_values() {
+        let n = out.entry(kind).or_insert_with(|| json!({"useful": 0, "not_useful": 0}));
+        let which = if useful { "useful" } else { "not_useful" };
+        n[which] = json!(n[which].as_u64().unwrap_or(0) + 1);
+    }
+    Value::Object(out)
 }
 
 /// Notification buttons. The first is always Open, so a slip on the Options menu can never answer an agent.
@@ -515,6 +567,38 @@ impl Menubar {
         out
     }
 
+    /// "Not making progress": each working agent's tail row, once per alarm. An agent shown as stuck gets its stuck
+    /// notification alone, and one that has recovered gets none.
+    fn progress(teams: &Teams, tails: &[Tail]) -> Events {
+        let mut out = vec![];
+        for (name, built, matched) in teams {
+            for p in panes_of(built).filter(|p| p["state"] == "working") {
+                let Some(a) = matched.get(s(p, "address")) else { continue };
+                let path = a.path.to_string_lossy();
+                let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
+                let role = s(p, "role");
+                let body = format!(
+                    "{role} in {name} has made {} calls since its last successful edit or passing test.",
+                    t.calls
+                );
+                out.push((
+                    format!("tail|{path}|{}", &iso(t.alarm)[..16]),
+                    event(
+                        "progress",
+                        Some(name),
+                        Some(role),
+                        Some("terminals"),
+                        &Value::Null,
+                        &format!("{role} is not making progress"),
+                        &body,
+                        mark_buttons(labels(&[])),
+                    ),
+                ));
+            }
+        }
+        out
+    }
+
     fn stalls(stalls: &[Value]) -> Events {
         stalls
             .iter()
@@ -525,7 +609,16 @@ impl Menubar {
                 roots.sort();
                 (
                     format!("stall|{}", roots.join("|")),
-                    event("stalls", None, None, None, &Value::Null, "Team stalled", s(st, "text"), vec![]),
+                    event(
+                        "stalls",
+                        None,
+                        None,
+                        None,
+                        &Value::Null,
+                        "Team stalled",
+                        s(st, "text"),
+                        mark_buttons(labels(&[])),
+                    ),
                 )
             })
             .collect()
@@ -551,6 +644,10 @@ impl Menubar {
         found.extend(self.stops(teams, &ready_roles));
         found.extend(self.ready(waiting, teams, now, &self.load(), showing));
         found.extend(Self::stalls(stalls));
+        if st["notify"]["needs_you"] != false {
+            let dir = self.store.parent().unwrap_or(Path::new("."));
+            found.extend(Self::progress(teams, &tails(&dir.join("shadow.jsonl"), now)));
+        }
         found.extend(Self::limits(teams, plan_limits));
         let _lock = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = self.load();
@@ -625,6 +722,7 @@ impl Menubar {
     }
 
     pub fn handlers(this: Arc<Menubar>) -> Handlers {
+        let marks = this.store.parent().unwrap_or(Path::new(".")).join("ladder/marks.jsonl");
         let on = |name: &'static str, f: fn(&Menubar) -> Value| -> (&'static str, crate::server::Handler) {
             let m = this.clone();
             (name, Box::new(move |_, _| Ok(f(&m))))
@@ -632,6 +730,7 @@ impl Menubar {
         vec![
             on("menu.state", Menubar::state),
             on("menu.poll", Menubar::poll),
+            ("menu.mark", Box::new(move |p, _| Ok(log_mark(&marks, &p, status::now_utc())))),
             on("notifications.pause", Menubar::pause),
             on("notifications.resume", Menubar::resume),
         ]
@@ -708,5 +807,218 @@ mod tests {
         ];
         assert_eq!(to_review("flow-demo", &w), 3);
         assert_eq!(to_review("shop", &w), 0);
+    }
+
+    use crate::ladder::shadow::{Decision, record};
+    use crate::review::testkit::{ENV, Temp};
+
+    /// A menu bar whose state folder is `tmp`'s, over one team `t` with agent `solo` (a transcript path) in `state`.
+    fn bar(tmp: &Temp, state: &str) -> (Menubar, Teams, StateHome) {
+        let dir = tmp.state().join("assieme");
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = StateHome(std::env::var_os("XDG_STATE_HOME"));
+        // SAFETY: the caller holds testkit::ENV
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let rt = Runtime::new("t", Some(tmp.0.join("core.sock")));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Arc::new(Brain::new(
+            tmp.0.join("claude"),
+            tmp.0.join("codex"),
+            rt.clone(),
+            starter,
+            Arc::new(Answers::new()),
+        ));
+        let reviews = Arc::new(Review::new(rt, tmp.0.join("teams")));
+        let bar = Menubar::new(brain, reviews);
+        let built = json!({"panes": [{"role": "solo", "state": state, "address": "w1"}]});
+        let agent = Agent { path: "/logs/solo.jsonl".into(), ..Default::default() };
+        (bar, vec![("t".to_string(), built, BTreeMap::from([("w1".to_string(), agent)]))], home)
+    }
+
+    /// Puts XDG_STATE_HOME back as it was when the test ends.
+    struct StateHome(Option<std::ffi::OsString>);
+    impl Drop for StateHome {
+        fn drop(&mut self) {
+            // SAFETY: the test holds testkit::ENV until it ends
+            unsafe {
+                match &self.0 {
+                    Some(v) => std::env::set_var("XDG_STATE_HOME", v),
+                    None => std::env::remove_var("XDG_STATE_HOME"),
+                }
+            }
+        }
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::from_second(1_795_600_800).unwrap()
+    }
+
+    /// A "No progress" row for `agent`, as the runner logs it.
+    fn tail_row(tmp: &Temp, agent: &str, calls: u64) {
+        let d = Decision {
+            at: now() - jiff::SignedDuration::from_secs(90),
+            logged: now(),
+            agent: agent.into(),
+            step: 2,
+            detector: "unproductive_tail".into(),
+            since: now() - jiff::SignedDuration::from_secs(600),
+            evidence: json!({"value": calls, "threshold": 40}),
+        };
+        assert!(record(&d, Some(&tmp.state().join("assieme/shadow.jsonl"))));
+    }
+
+    fn poll(bar: &Menubar, teams: &Teams, st: &Value) -> Vec<Value> {
+        bar.events(teams, &[], &[], now(), st, &Value::Null)
+    }
+
+    #[test]
+    fn a_tail_notifies_a_team_of_one_once() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let st = json!({});
+        let sent = poll(&bar, &teams, &st);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let (e, key) = (&sent[0], sent[0]["key"].as_str().unwrap());
+        assert_eq!(
+            (s(e, "kind"), s(e, "title"), s(e, "body")),
+            (
+                "progress",
+                "solo is not making progress",
+                "solo in t has made 42 calls since its last successful edit or passing test."
+            )
+        );
+        assert_eq!(key, format!("tail|/logs/solo.jsonl|{}", &iso(now() - jiff::SignedDuration::from_secs(90))[..16]));
+        assert!(poll(&bar, &teams, &st).is_empty(), "a second poll");
+        // a restarted app, and the same alarm logged again
+        let (again, teams, _again_home) = self::bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 43);
+        assert!(poll(&again, &teams, &st).is_empty(), "after a restart");
+    }
+
+    #[test]
+    fn a_tail_for_an_agent_outside_assieme_is_skipped() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/other.jsonl", 42);
+        assert!(poll(&bar, &teams, &json!({})).is_empty());
+    }
+
+    #[test]
+    fn tails_respect_the_needs_you_switch() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        assert!(poll(&bar, &teams, &json!({"notify": {"needs_you": false}})).is_empty());
+        assert_eq!(poll(&bar, &teams, &json!({"notify": {"needs_you": true}})).len(), 1);
+    }
+
+    #[test]
+    fn a_pane_already_stuck_gets_no_tail_notification() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "stuck");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let sent = poll(&bar, &teams, &json!({}));
+        assert!(sent.iter().all(|e| s(e, "kind") != "progress"), "{sent:?}");
+        // the same row notifies while the pane is working and the alarm is recent
+        let (bar, teams, _home) = self::bar(&tmp, "working");
+        let n = |at| {
+            bar.events(&teams, &[], &[], at, &json!({}), &Value::Null)
+                .iter()
+                .filter(|e| s(e, "kind") == "progress")
+                .count()
+        };
+        assert_eq!(n(now()), 1);
+        // and not once the agent has recovered, whose row is more than 5 minutes old
+        assert_eq!(n(now() + jiff::SignedDuration::from_secs(301)), 0);
+    }
+
+    #[test]
+    fn a_tail_older_than_five_minutes_does_not_notify() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let later = now() + jiff::SignedDuration::from_secs(301);
+        assert!(bar.events(&teams, &[], &[], later, &json!({}), &Value::Null).is_empty());
+    }
+
+    fn marks() -> Value {
+        json!([{"id": "mark:useful", "label": "Useful"}, {"id": "mark:not_useful", "label": "Not useful"}])
+    }
+
+    #[test]
+    fn judgment_notifications_carry_the_mark_buttons() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let sent = poll(&bar, &teams, &json!({}));
+        let tail = sent.iter().find(|e| s(e, "kind") == "progress").unwrap();
+        assert_eq!(tail["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
+        assert!(tail["key"].as_str().is_some_and(|k| k.starts_with("tail|")));
+        let stall = json!({"quiet_seconds": 0, "text": "Team stalled.", "roots": [{"agent": "a"}]});
+        let sent = Menubar::stalls(&[stall]);
+        assert_eq!(sent[0].1["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
+        assert_eq!(sent[0].1["buttons"][0]["label"], "Open");
+        let other = event("ready", None, None, None, &Value::Null, "Ready to review", "", vec![]);
+        assert_eq!(other["buttons"], json!([]));
+    }
+
+    #[test]
+    fn menu_mark_logs_a_label() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ladder/marks.jsonl");
+        let p = json!({"key": "tail|/logs/solo.jsonl|2026-12-08T10:00", "kind": "progress", "useful": true});
+        assert_eq!(log_mark(&file, &p, now()), json!({"ok": true}));
+        let line: Value = serde_json::from_str(std::fs::read_to_string(&file).unwrap().trim()).unwrap();
+        assert_eq!(line, json!({"at": iso(now()), "key": p["key"], "kind": "progress", "useful": true}));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn mark_counts_take_the_last_mark_for_each_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        for (key, useful) in [("a", true), ("a", false), ("b", true), ("a", true)] {
+            log_mark(&file, &json!({"key": key, "kind": "progress", "useful": useful}), now());
+        }
+        assert_eq!(mark_counts(&file), json!({"progress": {"useful": 2, "not_useful": 0}}));
+    }
+
+    #[test]
+    fn menu_mark_narrows_an_existing_file_to_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            log_mark(&file, &json!({"key": "k", "kind": "stalls", "useful": false}), now()),
+            json!({"ok": true})
+        );
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn menu_mark_refuses_an_unknown_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        let refused = json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
+        for p in [
+            json!({"key": "k", "kind": "review", "useful": true}),
+            json!({"key": "", "kind": "stalls", "useful": true}),
+            json!({"key": "k".repeat(513), "kind": "stalls", "useful": true}),
+            json!({"key": "k", "kind": "stalls", "useful": "yes"}),
+            json!({"kind": "stalls", "useful": true}),
+        ] {
+            assert_eq!(log_mark(&file, &p, now()), refused, "{p}");
+        }
+        assert!(!file.exists());
     }
 }

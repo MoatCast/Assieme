@@ -32,7 +32,7 @@ pub fn cost(kind: &str) -> f64 {
     match kind {
         "asking" | "paused" => 1.0,
         "blocked" => 0.9,
-        "stuck" => 0.6,
+        "stuck" | "progress" => 0.6,
         "waiting" => 0.5,
         "finished" | "stall" => 0.4,
         "limit" => 0.3,
@@ -58,11 +58,13 @@ pub fn kind_of(key: &str) -> &'static str {
         (Some("budget-told" | "limit"), _) => "limit",
         (Some("stop" | "ready"), _) => "finished",
         (Some("stall"), _) => "stall",
+        (Some("tail"), _) => "progress",
         _ => "finished",
     }
 }
 
-/// How sure the item's state is: hook truth, or the stuck model's p for a stuck agent when it logged one.
+/// How sure the item's state is: hook truth (a rule that fired included), or the stuck model's p for a stuck agent
+/// when it logged one.
 pub fn sureness(kind: &str, stuck_p: Option<f64>) -> f64 {
     match kind {
         "stuck" => stuck_p.unwrap_or(0.5),
@@ -549,5 +551,12 @@ mod tests {
         assert!(pass_target(&rows, &[acted], b"salt").unwrap_err().contains("mattered"));
         rows.push(mk("asking", Choice::Quiet, "a/c"));
         assert!(pass_target(&rows, &[], b"salt").unwrap_err().contains("never-suppressed"));
+    }
+
+    #[test]
+    fn tail_keys_are_progress_and_notify() {
+        assert_eq!(kind_of("tail|a|2026-12-08T10:00"), "progress");
+        assert!(score("progress", sureness("progress", None)) >= BAR);
+        assert_eq!(cost("progress"), cost("stuck"));
     }
 }

@@ -71,6 +71,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "mcp.task_set",
     "mcp.tasks",
     "mcp.teammates",
+    "menu.mark",
     "menu.poll",
     "menu.state",
     "notifications.pause",
