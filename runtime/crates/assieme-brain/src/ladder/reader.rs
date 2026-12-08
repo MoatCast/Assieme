@@ -253,12 +253,7 @@ pub fn read(url: &str, key: &str, prompt: &str, ids: [i64; 2], timeout: Duration
 /// Scores each row of `examples` (rows `{..., prompt}`) into `out` as the row without `prompt` plus `p` (null when
 /// the read failed). Prints nothing; returns counts and latency in milliseconds.
 pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value, String> {
-    let file = std::fs::File::open(examples).map_err(|e| format!("{}: {e}", examples.display()))?;
-    let rows: Vec<Value> = std::io::BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|l| serde_json::from_str(&l).ok())
-        .collect();
+    let rows = jsonl(examples)?;
     let first = rows.iter().find_map(|r| r["prompt"].as_str()).ok_or("no prompts in the examples file")?;
     let ids = codes(url, key, first)?;
     let mut w = private_file(out).map_err(|e| e.to_string())?;
@@ -291,12 +286,8 @@ pub fn score(url: &str, key: &str, examples: &Path, out: &Path) -> Result<Value,
 }
 
 fn jsonl(path: &Path) -> Result<Vec<Value>, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(std::io::BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|l| serde_json::from_str(&l).ok())
-        .collect())
+    let rows = adapters::try_rows(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(rows.into_iter().map(Value::Object).collect())
 }
 
 /// `ladder-reader certify`: per kind, the threshold certified on the out-of-fold `scores`, as `certify::calibrate`
@@ -399,6 +390,20 @@ mod tests {
 
     fn features() -> Features {
         Features { repeat_error: 1.0, alarm_ratio: 1.5, steps_in_turn: 7.0, ..Features::default() }
+    }
+
+    #[test]
+    fn jsonl_reads_past_a_bad_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rows.jsonl");
+        std::fs::write(&path, b"{\"a\":1}\n{\"a\":\"\xff\"}\n{\"a\":3}\n").unwrap();
+        let rows = jsonl(&path).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["a"], 1);
+        assert_eq!(rows[2]["a"], 3);
+        let missing = dir.path().join("none.jsonl");
+        let e = jsonl(&missing).unwrap_err();
+        assert!(e.starts_with(&missing.display().to_string()), "{e}");
     }
 
     #[test]
