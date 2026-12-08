@@ -42,9 +42,10 @@ impl Source {
     }
 }
 
-/// The reviewer's RPC methods; later steps add what the reviews themselves need.
-#[derive(Debug, Default)]
-pub struct Reviewer;
+/// The reviewer's RPC methods; the note reads the agents' branches through `reviews`.
+pub struct Reviewer {
+    pub reviews: Arc<crate::review::Review>,
+}
 
 /// A computer on the network: longer than a port on this Mac, short enough for a settings screen.
 pub(crate) const NETWORK_MS: u64 = 2000;
@@ -160,8 +161,19 @@ fn words(e: NetError) -> String {
     }
 }
 
-/// `reviewer.sources`, `reviewer.pair`, `reviewer.choose` and `reviewer.status`. None of them returns the key.
-pub fn handlers(_this: Arc<Reviewer>) -> Handlers {
+/// Whether the source answers now: a server or paired computer lists its models within `PROBE_MS`; the Claude plan
+/// always does.
+fn answers(source: &Source) -> bool {
+    match source {
+        Source::Claude => true,
+        Source::None => false,
+        _ => super::admission::endpoint(source).is_some_and(|e| net::models(&e, PROBE_MS).is_ok()),
+    }
+}
+
+/// `reviewer.sources`, `reviewer.pair`, `reviewer.choose`, `reviewer.status` and the note's methods. None of them
+/// returns the key.
+pub fn handlers(this: Arc<Reviewer>) -> Handlers {
     let sources: Handler = Box::new(|_, _| Ok(json!({"sources": discover()})));
     let pair: Handler = Box::new(|p, _| {
         let served = self::pair(p["address"].as_str().unwrap_or(""), p["key"].as_str().unwrap_or(""));
@@ -179,14 +191,18 @@ pub fn handlers(_this: Arc<Reviewer>) -> Handlers {
         let settings = crate::settings::set_value("reviewer.source", &p["source"], None)?;
         Ok(json!({"source": chosen(&settings)}))
     });
-    // the admission result and, when it failed, is stale or the pairing is missing, the reason
-    let status: Handler = Box::new(|_, _| Ok(super::admission::status(&chosen(&crate::settings::load(None)))));
-    vec![
+    let status: Handler = Box::new(|_, _| {
+        let source = chosen(&crate::settings::load(None));
+        Ok(json!({"source": source, "answers": answers(&source)}))
+    });
+    let mut all: Handlers = vec![
         ("reviewer.sources", sources),
         ("reviewer.pair", pair),
         ("reviewer.choose", choose),
         ("reviewer.status", status),
-    ]
+    ];
+    all.extend(super::note::handlers(this.reviews.clone()));
+    all
 }
 
 #[cfg(test)]

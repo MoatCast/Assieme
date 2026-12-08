@@ -38,11 +38,17 @@ fn plan_cap_ok(v: &Value) -> bool {
     v.as_u64().is_some_and(|n| n <= PLAN_CAP)
 }
 
-/// {source, plan_cap}, each optional.
+/// When Not now on the claim check ends: a time, or null.
+fn not_now_ok(v: &Value) -> bool {
+    v.is_null() || v.as_str().is_some_and(|t| t.parse::<jiff::Timestamp>().is_ok())
+}
+
+/// {source, plan_cap, not_now_until}, each optional.
 fn reviewer_ok(v: &Value) -> bool {
-    v.as_object().is_some_and(|o| o.keys().all(|k| k == "source" || k == "plan_cap"))
+    v.as_object().is_some_and(|o| o.keys().all(|k| ["source", "plan_cap", "not_now_until"].contains(&k.as_str())))
         && v.get("source").is_none_or(|s| review_source(s).is_some())
         && v.get("plan_cap").is_none_or(plan_cap_ok)
+        && v.get("not_now_until").is_none_or(not_now_ok)
 }
 
 /// The ladder's rules that have a switch back to today's: `"ladder"` (default) or `"today"`.
@@ -132,6 +138,10 @@ fn clean(raw: &Map<String, Value>) -> Value {
     if let Some(cap) = reviewer.get("plan_cap").filter(|v| plan_cap_ok(v)) {
         s["reviewer"]["plan_cap"] = cap.clone();
     }
+    // only once set, so older files read as before
+    if let Some(until) = reviewer.get("not_now_until").filter(|v| v.is_string() && not_now_ok(v)) {
+        s["reviewer"]["not_now_until"] = until.clone();
+    }
     // the pause rules are off until switched on
     let pause_rules = dict(raw, "pause_rules");
     for k in PAUSE_RULES {
@@ -212,6 +222,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
             "" => reviewer_ok(value),
             "source" => review_source(value).is_some(),
             "plan_cap" => plan_cap_ok(value),
+            "not_now_until" => not_now_ok(value),
             _ => false,
         },
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),

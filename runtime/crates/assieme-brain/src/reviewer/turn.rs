@@ -295,11 +295,6 @@ pub(crate) fn raw(rows: &[Map<String, Value>]) -> Raw {
     r
 }
 
-pub(crate) fn runs_tests(command: &str) -> bool {
-    let commands = crate::detect::commands_of(Some(command));
-    commands.iter().any(|c| crate::detect::heavy_runs(c, &[]).iter().any(|run| run.0 == "test"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

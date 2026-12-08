@@ -195,32 +195,6 @@ enum Cmd {
         #[arg(long)]
         effort: Option<String>,
     },
-    /// Bundles of public finished work, labelled by its commit record, for the reviewer's admission test: written to
-    /// the state folder's `reviewer-examples.jsonl`. Prints counts only.
-    #[command(hide = true)]
-    ReviewerExamples {
-        /// SWE-chat's Claude Code transcripts.
-        #[arg(long)]
-        claude_dir: Option<PathBuf>,
-        /// SWE-chat's Codex transcripts.
-        #[arg(long)]
-        codex_dir: Option<PathBuf>,
-        /// `ladder.py swe-chat-outcomes` output.
-        #[arg(long, value_name = "FILE")]
-        labels: Option<PathBuf>,
-        /// The frozen set's `pools.json`.
-        #[arg(long, value_name = "FILE")]
-        pools: Option<PathBuf>,
-        #[arg(long, default_value_t = 1)]
-        seed: u64,
-    },
-    /// The reviewer's admission test: the chosen source answers on the examples, one call at a time; the result goes
-    /// to the state folder's `reviewer-admission.json`. Prints counts only.
-    #[command(hide = true)]
-    ReviewerTest,
-    /// The shadow review's flags against what the person did with the work; prints counts only.
-    #[command(hide = true)]
-    ReviewerScore,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -741,35 +715,6 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Cmd::ReviewerExamples { claude_dir, codex_dir, labels, pools, seed } => {
-            let public = home.join(".local/share/assieme-dev/public/swe-chat");
-            let result = crate::reviewer::admission::examples_command(
-                &claude_dir.unwrap_or(public.join("claude")),
-                &codex_dir.unwrap_or(public.join("codex")),
-                &labels.unwrap_or(home.join(".local/share/assieme-dev/ladder/swe-chat-outcomes.jsonl")),
-                &pools.unwrap_or(crate::quiet::state_dir().join("ladder/pools.json")),
-                seed,
-            );
-            match result {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("assieme: {e}");
-                    1
-                }
-            }
-        }
-        Cmd::ReviewerTest => match crate::reviewer::admission::test_command() {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("assieme: {e}");
-                1
-            }
-        },
-        Cmd::ReviewerScore => {
-            let s = crate::reviewer::shadow::score(&crate::reviewer::shadow::log_path(), &crate::live::log_path());
-            println!("{s}");
-            0
-        }
     }
 }
 
@@ -1132,6 +1077,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         }),
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
+    let note_reviews = reviews.clone();
     table.extend(review::Review::handlers(reviews));
     table.extend(crate::mcptools::Tools::handlers(tools));
     table.extend(tasks::Board::handlers(board));
@@ -1149,7 +1095,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(crate::signals::Signals::handlers(signals));
     // the gate hook, before each tool call: in memory only, and never routed either
     table.extend(crate::gate::Gate::handlers(gate.clone()));
-    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer)));
+    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
+        reviews: note_reviews,
+    })));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
     let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();

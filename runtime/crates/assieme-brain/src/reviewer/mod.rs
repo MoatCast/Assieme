@@ -1,11 +1,11 @@
-//! The ladder's reviewer: asks a model for an enum verdict on finished work, in shadow mode only.
+//! The ladder's reviewer: an evidence note on each finished work the person opens, facts from its steps and the
+//! agent's claims checked against them. It never judges the work.
 
 pub mod admission;
 pub mod claims;
 pub mod claude;
-pub mod closeout;
 pub mod facts;
 pub mod net;
-pub mod shadow;
+pub mod note;
 pub mod sources;
 pub mod turn;
