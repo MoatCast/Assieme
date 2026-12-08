@@ -255,7 +255,7 @@ fn cited(v: &mut Value, rows: &[Map<String, Value>]) {
 pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work) -> Value {
     let empty = |state: &str| {
         json!({"state": state, "session": null, "facts": [], "claims": null, "claims_state": "off", "reason": null,
-               "source": null})
+               "source": null, "cap": env.cap})
     };
     if work.tip != tip {
         return empty("moved");
@@ -325,8 +325,9 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     // the session read is named when another main session could be the one the person means
     let session = (mains.len() > 1).then(|| json!({"started": hh_mm(main.started)}));
     let source = (env.source != Source::None).then(|| env.source.name());
+    // `cap`: the plan's daily limit, for the copy that names it
     json!({"state": "ready", "session": session, "facts": shown, "claims": claims, "claims_state": claims_state,
-           "reason": reason, "source": source})
+           "reason": reason, "source": source, "cap": env.cap})
 }
 
 /// `reviewer.later`: Not now, for a week.
@@ -695,6 +696,16 @@ mod tests {
         assert!(!w.dir.path().join("notes.json").exists(), "an answer for a moved tip was stored");
         let n = w.note(&env, "def");
         assert_eq!((&n["state"], &n["facts"], &n["claims"]), (&json!("moved"), &json!([]), &Value::Null));
+    }
+
+    #[test]
+    fn the_note_names_the_plans_daily_cap() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(Source::Claude, None, tests_pass())).unwrap();
+        env.cap = 20;
+        let env = Arc::new(env);
+        assert_eq!(w.note(&env, "abc")["cap"], 20);
+        assert_eq!(w.note(&env, "another tip")["cap"], 20, "a short state names it too");
     }
 
     #[test]

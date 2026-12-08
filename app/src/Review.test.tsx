@@ -462,9 +462,9 @@ test("without a task the heading and the breadcrumb name the agent and the proje
 
 test("a note's citations open the step, or the diff at the cited line", async () => {
   b.reviewerNote.mockResolvedValue({
-    state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, facts: [
+    state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, cap: 50, facts: [
       { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [{ row: 9, file: null, line: null, step: 4, at: "14:27" }] },
-      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [] },
+      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [{ row: 5, file: null, line: null, step: 2, at: "14:20" }] },
       { kind: "skip_markers", mark: "mismatch", state: "added", more: 0, text: { files: ["config.py"] }, cites: [{ row: null, file: "config.py", line: 1 }] },
     ],
   });
@@ -472,14 +472,30 @@ test("a note's citations open the step, or the diff at the cited line", async ()
   await open();
   await click("Step 4");
   expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 9);
+  // Paper "a step opened from the evidence note": ‹ Changes / Step N  HH:MM, the title, the command, the output
+  expect(document.querySelector(".step-head")!.textContent).toBe("‹ Changes/Step 414:27");
+  expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
   expect(screen.getByText("pytest -q")).toBeInTheDocument();
   expect(screen.getByText("212 passed")).toBeInTheDocument();
-  await click("Back to the changes");
+  expect(screen.getByText(/^The step as the agent's session recorded it/)).toBeInTheDocument();
+  expect(screen.getByText("Tests ran after its last edit and passed").closest(".evidence-line")).toHaveClass("cited");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await flush();
+  expect(screen.queryByText("pytest -q")).toBeNull();
+  expect(document.querySelectorAll(".evidence-line.cited")).toHaveLength(0);
+  b.reviewerStep.mockResolvedValue({ title: "apply_patch", command: "", at: "14:20", output: "" });
+  await click("Step 2");
+  expect(screen.getByRole("heading", { name: "Edited a file" })).toBeInTheDocument();
+  await click("‹ Changes");
+  b.reviewerStep.mockResolvedValue({ title: "WebFetch", command: "", at: "14:20", output: "page" });
+  await click("Step 2");
+  expect(screen.getByRole("heading", { name: "WebFetch" })).toBeInTheDocument();
+  await click("‹ Changes");
   b.reviewerStep.mockResolvedValue({});
   await click("Step 4");
   expect(screen.getByText("Assieme could not find this step")).toBeInTheDocument();
   b.reviewerStep.mockRejectedValue(new Error("This agent's branch changed after the review opened. Open the review again to see its steps."));
-  await click("Back to the changes");
+  await click("‹ Changes");
   await click("Step 4");
   expect(screen.getByText(/branch changed after the review opened/)).toBeInTheDocument();
   await click("config.py, line 1");

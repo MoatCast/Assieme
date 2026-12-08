@@ -517,6 +517,8 @@ export type ReviewerNote = {
   claims_state: "pending" | "ready" | "off" | "choose" | "skipped";
   reason: "cap" | "plan_limit" | "failed" | "invalid" | null;
   source: string | null;
+  /** The Claude plan's daily limit of checks. */
+  cap: number;
 };
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** `{}` when the row is not a call. */
@@ -528,7 +530,8 @@ export const reviewerWrong = (team: string, role: string, tip: string, line: Fac
   brain<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
 /** Probes model servers on this Mac and the paired computer, so it can take a few seconds. */
 export const reviewerSources = () => slow<{ sources: ReviewerSource[] }>("reviewer.sources", {}, 30);
-export const reviewerChoose = (source: ReviewerSource) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
+/** `{kind: "none"}` turns claim checks off. */
+export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
 export const reviewerLater = () => brain<Record<string, never>>("reviewer.later", {});
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number };
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;

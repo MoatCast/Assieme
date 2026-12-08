@@ -154,19 +154,45 @@ function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => void }) {
   );
 }
 
-/** A step a citation opens, in the shape of a check's view: the call, its time and the end of its output. */
-function StepPane({ step, onBack }: { step: ReviewerStep; onBack: () => void }) {
+/** A step a note's citation opened: its number and time, what it did, and the end of its output. */
+type OpenStep = ReviewerStep & { n: number; when: string | null };
+const RAN = ["Bash", "exec_command"];
+const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
+
+/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
+function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void }) {
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // a sheet or menu open over the review owns Esc
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      back.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const title = step.title === undefined ? null
+    : RAN.includes(step.title) ? "Ran a command" : EDITED.includes(step.title) ? "Edited a file" : step.title;
   return (
     <>
-      <div className="view-head"><strong>{step.title ?? "Step"}</strong>{step.at && <span className="view-at">{step.at}</span>}
-        <span className="grow" /><TextAction onClick={onBack}>Back to the changes</TextAction></div>
-      <div className="diff-area step-area">
-        {step.title === undefined ? <p className="diff-message">Assieme could not find this step</p> : (
+      <div className="step-head">
+        <button type="button" className="step-back" onClick={onBack}>‹ Changes</button>
+        <span className="crumb-sep">/</span>
+        <strong>Step {step.n}</strong>
+        {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
+      </div>
+      <div className="step-area">
+        {title === null ? <p className="step-missing">Assieme could not find this step</p> : (
           <>
-            {step.command && <pre className="step-command">{step.command}</pre>}
-            {step.output ? <pre className="step-output">{step.output}</pre> : <p className="diff-message">This step printed no output.</p>}
+            <div className="step-title">
+              <h2>{title}</h2>
+              {step.command && <code>{step.command}</code>}
+            </div>
+            {step.output && <pre className="step-output">{step.output}</pre>}
           </>
         )}
+        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.</p>
       </div>
     </>
   );
@@ -248,7 +274,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
   const [checkedAt, setCheckedAt] = useState("");
-  const [view, setView] = useState<ReviewView | ReviewerStep | null>(null);
+  const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
@@ -340,7 +366,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent(open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
     refresh.current();
   });
-  const show = (get: () => Promise<ReviewView | ReviewerStep>) => act(async () => setView(await get()));
+  const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
   const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
   const pullRequest = () => act(async () => {
     const pr = await reviewPullRequest(team, role);
@@ -404,8 +430,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               </div>
             )}
           </div>
-          <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip}
-            onShowStep={(row) => void show(() => reviewerStep(team, role, data.tip, row))}
+          <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
+            onShowStep={(row, n, when) => void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }))}
             onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }} />
           <PreviewGroup team={team} role={role} pv={pv} />
           <div className="side-group files">

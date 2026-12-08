@@ -17,7 +17,7 @@ const FACTS: ReviewerNote["facts"] = [
   { kind: "skip_markers", mark: "cannot_tell", state: "too_big", more: 0, text: { files: [] }, cites: [] },
 ];
 const NOTE: ReviewerNote = {
-  state: "ready", session: null, facts: FACTS, claims: null, claims_state: "pending", reason: null, source: "your Claude plan",
+  state: "ready", session: null, facts: FACTS, claims: null, claims_state: "pending", reason: null, source: "your Claude plan", cap: 50,
 };
 const READY: ReviewerNote = {
   ...NOTE, claims_state: "ready",
@@ -29,8 +29,8 @@ const READY: ReviewerNote = {
 const flush = () => act(async () => {});
 const onShowStep = vi.fn();
 const onShowDiff = vi.fn();
-const show = async () => {
-  render(<EvidenceNote team="shop" role="tester" tip="abc" onShowStep={onShowStep} onShowDiff={onShowDiff} />);
+const show = async (stepOpen = false) => {
+  render(<EvidenceNote team="shop" role="tester" tip="abc" stepOpen={stepOpen} onShowStep={onShowStep} onShowDiff={onShowDiff} />);
   await flush();
 };
 
@@ -67,9 +67,22 @@ test("shows three facts in order with their marks", async () => {
 test("cites steps and opens them", async () => {
   await show();
   fireEvent.click(screen.getAllByRole("button", { name: "Step 38" })[0]);
-  expect(onShowStep).toHaveBeenCalledWith(80);
+  expect(onShowStep).toHaveBeenCalledWith(80, 38, "14:27");
   fireEvent.click(screen.getByRole("button", { name: "Step 22" }));
-  expect(onShowStep).toHaveBeenLastCalledWith(41);
+  expect(onShowStep).toHaveBeenLastCalledWith(41, 22, "14:11");
+});
+
+test("the line whose step is open is marked while the step shows", async () => {
+  await show(true);
+  fireEvent.click(screen.getByRole("button", { name: "Step 22" }));
+  await flush();
+  expect([...document.querySelectorAll(".evidence-line.cited")].map((l) => l.querySelector(".evidence-text")!.textContent))
+    .toEqual(["tests/conftest.py changed outside its edit calls"]);
+  cleanup();
+  await show(false); // the step closed: no line is marked
+  fireEvent.click(screen.getByRole("button", { name: "Step 22" }));
+  await flush();
+  expect(document.querySelectorAll(".evidence-line.cited")).toHaveLength(0);
 });
 
 test("a diff citation opens the diff at its file and line", async () => {
@@ -85,7 +98,8 @@ test("a diff citation opens the diff at its file and line", async () => {
 test("shows pending claims then fills them", async () => {
   b.reviewerNote.mockResolvedValueOnce(NOTE).mockResolvedValue(READY);
   await show();
-  expect(screen.getByText("Listing the claims in its last message")).toBeInTheDocument();
+  expect(document.querySelector(".evidence-said-line")!.textContent).toBe("Checking what tester said…");
+  expect(document.querySelectorAll(".evidence-fact")).toHaveLength(3); // the facts show at once
   expect(screen.queryByText("“All tests pass”")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(screen.getByText("“All tests pass”")).toBeInTheDocument();
@@ -111,7 +125,7 @@ test("offers the choice once with the default source selected", async () => {
   await flush();
   expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" });
   expect(screen.queryByText("Check what agents say against what they did?")).toBeNull();
-  expect(screen.getByText("Listing the claims in its last message")).toBeInTheDocument();
+  expect(document.querySelector(".evidence-said-line")!.textContent).toBe("Checking what tester said…");
 });
 
 test("Not now calls reviewerLater", async () => {
@@ -137,10 +151,53 @@ test("the source link reopens the choice", async () => {
   expect(b.reviewerLater).not.toHaveBeenCalled();
 });
 
-test("skipped claims say why", async () => {
-  b.reviewerNote.mockResolvedValue({ ...NOTE, claims_state: "skipped", reason: "cap" });
+test("Not now on the reopened choice turns claim checks off", async () => {
+  b.reviewerNote.mockResolvedValueOnce(READY).mockResolvedValue({ ...NOTE, claims_state: "off", source: null });
   await show();
-  expect(screen.getByText("Claims were not checked: the daily limit of 50 was reached")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "your Claude plan" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "none" });
+  expect(b.reviewerLater).toHaveBeenCalled();
+  expect(document.querySelector(".evidence-heading.said")).toBeNull();
+});
+
+test("skipped claims say why, with the plan's own cap", async () => {
+  const said = async (reason: ReviewerNote["reason"], cap = 50) => {
+    cleanup();
+    b.reviewerNote.mockResolvedValue({ ...NOTE, claims_state: "skipped", reason, cap });
+    await show();
+    expect(document.querySelector(".evidence-heading.said")!.textContent).toBe("What tester said");
+    expect(screen.getByText("listed by", { exact: false }).textContent).toBe("listed by your Claude plan");
+    return document.querySelector(".evidence-said-line")!.textContent;
+  };
+  expect(await said("cap", 20)).toBe("Not checked: the 20 checks for today are used. Checking starts again tomorrow.");
+  expect(await said("plan_limit")).toBe("Not checked: your Claude plan is close to its limit. Open the review again in an hour to check.");
+  expect(await said("failed")).toBe("Not checked: the model did not answer.");
+  expect(await said("invalid")).toBe("Not checked: the model's answer could not be read.");
+});
+
+test("the plan's source line names its cap", async () => {
+  b.reviewerNote.mockResolvedValue({ ...NOTE, claims_state: "choose", source: null, cap: 20 });
+  await show();
+  expect(screen.getByText("One call per review opened, up to 20 a day")).toBeInTheDocument();
+});
+
+test("another main session is named in the heading", async () => {
+  b.reviewerNote.mockResolvedValue({ ...READY, session: { started: "13:02" } });
+  await show();
+  expect(screen.getByText("Read: the 13:02 session")).toBeInTheDocument();
+  expect(screen.queryByText("from its steps")).toBeNull();
+});
+
+test("cannot tell about skip markers names what it looked for", async () => {
+  b.reviewerNote.mockResolvedValue({ ...READY, facts: [FACTS[0], FACTS[1],
+    { kind: "skip_markers", mark: "cannot_tell", state: "unreadable_path", more: 0, text: { files: [] }, cites: [] }] });
+  await show();
+  const last = [...document.querySelectorAll(".evidence-fact")][2];
+  expect(last.querySelector(".evidence-text")!.textContent).toBe("Cannot tell: a changed file's name could not be read");
+  expect(last.querySelector(".evidence-cite")!.textContent).toBe("Skip markers and deleted tests");
 });
 
 test("wrong link records once and reads Marked wrong", async () => {
@@ -164,6 +221,8 @@ test("still working shows no facts", async () => {
   await show();
   expect(screen.getByText("The agent is still working")).toBeInTheDocument();
   expect(document.querySelectorAll(".evidence-fact")).toHaveLength(0);
+  expect(screen.queryByText("from its steps")).toBeNull();
+  expect(document.querySelector(".evidence-heading.said")).toBeNull();
   cleanup();
   b.reviewerNote.mockResolvedValue({ ...NOTE, state: "in_container", facts: [], claims_state: "off", source: null });
   await show();
