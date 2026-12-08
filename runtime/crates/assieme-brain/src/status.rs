@@ -210,34 +210,54 @@ type Rules<'a> = &'a dyn Fn(&str) -> Vec<(String, String)>;
 
 /// The files a reading consulted besides its log, with their mtimes then.
 pub(crate) type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
+/// Deny rules with the stamp of the files they came from.
+pub(crate) type Stamped = (Vec<(String, String)>, Stamp);
 
 fn stat(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Notes `path` in `stamp`, statted before it is read.
-fn note(stamp: &RefCell<Stamp>, path: PathBuf) {
+/// Adds `files` to `stamp`; a file already there keeps its first mtime.
+fn add(stamp: &RefCell<Stamp>, files: Stamp) {
     let mut stamp = stamp.borrow_mut();
-    if !stamp.iter().any(|(p, _)| *p == path) {
-        let t = stat(&path);
-        stamp.push((path, t));
+    for (path, t) in files {
+        if !stamp.iter().any(|(p, _)| *p == path) {
+            stamp.push((path, t));
+        }
     }
 }
 
-/// `rules_for`, noting in `stamp` the files `rules::load` reads for each folder it is asked about.
+/// Notes `path` in `stamp`, statted before it is read.
+fn note(stamp: &RefCell<Stamp>, path: PathBuf) {
+    let t = stat(&path);
+    add(stamp, vec![(path, t)]);
+}
+
+/// A folder's deny rules (`rules::load`) with the files it reads, statted before it reads them.
+pub(crate) fn rules_stamped(cwd: &str, user: &Path) -> Stamped {
+    let project = (!cwd.is_empty())
+        .then(|| ["settings.local.json", "settings.json"].map(|n| Path::new(cwd).join(".claude").join(n)));
+    let stamp = project
+        .into_iter()
+        .flatten()
+        .chain([user.to_path_buf()])
+        .map(|p| {
+            let t = stat(&p);
+            (p, t)
+        })
+        .collect();
+    (crate::rules::load((!cwd.is_empty()).then_some(cwd), user), stamp)
+}
+
+/// The rules of `rules_for`, adding the files they came from to `stamp`.
 pub(crate) fn recording<'a>(
-    rules_for: Rules<'a>,
-    user: &'a Path,
+    rules_for: &'a dyn Fn(&str) -> Stamped,
     stamp: &'a RefCell<Stamp>,
 ) -> impl Fn(&str) -> Vec<(String, String)> + 'a {
     move |cwd| {
-        if !cwd.is_empty() {
-            for n in ["settings.local.json", "settings.json"] {
-                note(stamp, Path::new(cwd).join(".claude").join(n));
-            }
-        }
-        note(stamp, user.to_path_buf());
-        rules_for(cwd)
+        let (rules, files) = rules_for(cwd);
+        add(stamp, files);
+        rules
     }
 }
 
@@ -668,15 +688,12 @@ pub fn collect(
     let cutoff = crate::adapters::seconds(now) - hours * 3600.0;
     let keep = rules_for.is_none(); // rules given by the caller may differ from call to call
     let user = crate::adapters::home().join(".claude/settings.json");
-    let cache: Mutex<BTreeMap<String, Vec<(String, String)>>> = Mutex::default();
-    let own = |cwd: &str| -> Vec<(String, String)> {
-        let mut cache = cache.lock().unwrap();
-        let cwd_opt = (!cwd.is_empty()).then_some(cwd);
-        cache.entry(cwd.into()).or_insert_with(|| crate::rules::load(cwd_opt, &user)).clone()
-    };
-    let rules_for: Rules = match rules_for {
-        Some(r) => r,
-        None => &own,
+    let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
+    let rules_for = |cwd: &str| -> Stamped {
+        if let Some(r) = rules_for {
+            return (r(cwd), vec![]); // not kept: nothing to stamp
+        }
+        cache.lock().unwrap().entry(cwd.into()).or_insert_with(|| rules_stamped(cwd, &user)).clone()
     };
     let mtime = crate::adapters::mtime_or_zero;
     let mut agents: Vec<Agent> = vec![];
@@ -699,7 +716,7 @@ pub fn collect(
     let claude = |path: &Path| {
         kept(path, show_text, keep, |stamp| {
             let mut a = Agent::new("", "claude-code", path);
-            let rules = recording(rules_for, &user, stamp);
+            let rules = recording(&rules_for, stamp);
             read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
             Ok((a, None))
         })
@@ -1390,6 +1407,60 @@ mod collect_cache_tests {
         std::fs::create_dir_all(cwd.join(".assieme")).unwrap();
         std::fs::write(cwd.join(".assieme/heavy.txt"), "zzqx-build\n").unwrap();
         assert_eq!(run(d.path(), None)[0].heavy.len(), 1);
+    }
+
+    /// The log at `p` rewritten by `change`, keeping its mtime, so only the size or the inode can tell.
+    fn rewritten(root: &Path, p: &Path, change: impl FnOnce()) {
+        let t = std::fs::metadata(p).unwrap().modified().unwrap();
+        assert_eq!(run(root, None)[0].state, "idle");
+        change();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+        let none = |_: &str| -> Vec<(String, String)> { vec![] };
+        let got = run(root, None);
+        assert_eq!(got[0].state, "working");
+        assert_eq!(view(&got), view(&run(root, Some(&none))));
+    }
+
+    #[test]
+    fn collect_rereads_a_file_replaced_by_another() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, cwd) = (d.path().join("claude/-a-one/s1.jsonl"), d.path().join("work"));
+        write(&p, &[user(&cwd), done()]);
+        rewritten(d.path(), &p, || {
+            let other = std::fs::read_to_string(&p).unwrap().replace("end_turn", "tool_use"); // the same length
+            let tmp = d.path().join("new.jsonl");
+            std::fs::write(&tmp, other).unwrap();
+            assert_eq!(std::fs::metadata(&tmp).unwrap().len(), std::fs::metadata(&p).unwrap().len());
+            std::fs::rename(&tmp, &p).unwrap();
+        });
+    }
+
+    #[test]
+    fn collect_rereads_a_file_rewritten_shorter() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, cwd) = (d.path().join("claude/-a-one/s1.jsonl"), d.path().join("work"));
+        write(&p, &[user(&cwd), done()]);
+        rewritten(d.path(), &p, || std::fs::write(&p, format!("{}\n", user(&cwd))).unwrap());
+    }
+
+    #[test]
+    fn rules_are_stamped_before_they_are_loaded() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let settings = cwd.join(".claude/settings.json");
+        write(&settings, &[json!({"permissions": {"deny": ["Bash(zzqx-frob:*)"]}})]);
+        let before = stat(&settings);
+        let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
+        let user = d.path().join("user.json");
+        let once =
+            |cwd: &str| cache.lock().unwrap().entry(cwd.into()).or_insert_with(|| rules_stamped(cwd, &user)).clone();
+        once(cwd.to_str().unwrap());
+        std::fs::write(&settings, "{\"permissions\": {\"deny\": []}}").unwrap();
+        // a later log asking within the same call gets the rules loaded before the write, and their mtime
+        let stamp = RefCell::default();
+        assert_eq!(recording(&once, &stamp)(cwd.to_str().unwrap()).len(), 1);
+        assert!(stamp.borrow().contains(&(settings.clone(), before)));
+        assert_ne!(stat(&settings), before);
     }
 
     #[test]
