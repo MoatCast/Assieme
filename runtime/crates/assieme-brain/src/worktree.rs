@@ -468,8 +468,8 @@ fn fill_submodules(project: &str, path: &str) {
         let Some((key, sub)) = line.split_once(' ') else { continue };
         let Some(name) = key.strip_prefix("submodule.").and_then(|k| k.strip_suffix(".path")) else { continue };
         let own = format!("{project}/{sub}");
-        if !Path::new(&own).join(".git").exists() {
-            continue; // the project hasn't checked it out either
+        if !Path::new(&own).join(".git").exists() || Path::new(path).join(sub).join(".git").exists() {
+            continue; // the project hasn't checked it out either, or this copy already has it
         }
         let url = format!("submodule.{name}.url={own}");
         let args = ["-c", "protocol.file.allow=always", "-c", &url, "submodule", "update", "--init", "--", sub];
