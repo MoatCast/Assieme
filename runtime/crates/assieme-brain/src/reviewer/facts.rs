@@ -97,13 +97,18 @@ enum Run {
 /// How a test call ended. `Passed` needs positive evidence that it ran in the foreground and exited with code 0.
 fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let Some((out, failed)) = &call.result else { return Run::Unclean };
-    if *failed {
+    // only the header before the program's own `Output:` text is Codex's word
+    let header = out.split_once("\nOutput:").map_or(out.as_str(), |(h, _)| h);
+    let codex = turn.source == "codex";
+    if if codex { crate::detect::codex_failed(header) } else { *failed } {
         return Run::Failed;
     }
     let ran_nothing = call.command.split_whitespace().any(|w| NO_RUN.contains(&w));
     let clean = single_segment(&call.command) && !ran_nothing && !background(&turn.rows[call.row], &call.command);
-    let finished = if turn.source == "codex" {
-        CODEX_EXIT_0.is_match(out) && !crate::adapters::CODEX_REFUSED.is_match(out)
+    let finished = if codex {
+        CODEX_EXIT_0.is_match(header)
+            && !header.contains("Process running with session ID")
+            && !crate::adapters::CODEX_REFUSED.is_match(out)
     } else {
         !out.contains("running in background with ID") && !out.contains("backgrounded")
     };
@@ -404,6 +409,14 @@ mod tests {
         for out in ["Process running with session ID 7", "rejected by policy", "all good"] {
             assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"), "{out}");
         }
+    }
+    #[test]
+    fn codex_program_text_is_not_an_exit_code() {
+        let running =
+            "Chunk ID: 1\nWall time: 30.0 seconds\nProcess running with session ID 7\nOutput:\ntest_x[exit_code=0]";
+        assert_eq!(state(&tests(&codex_turn(running, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"));
+        let done = "Chunk ID: 1\nProcess exited with code 0\nOutput:\nexit_code=1 is handled";
+        assert_eq!(state(&tests(&codex_turn(done, "cargo test"), &[])), (Mark::Matches, "passed"));
     }
     #[test]
     fn narrow_pass_does_not_hide_a_failure() {
