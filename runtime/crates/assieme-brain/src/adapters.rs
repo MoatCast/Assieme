@@ -209,9 +209,7 @@ pub(crate) fn joined(content: Option<&Value>, sep: &str) -> Read<String> {
 
 /// F10: where a metrics source writes, one row per reading.
 pub fn box_path() -> PathBuf {
-    let base = std::env::var("XDG_STATE_HOME").ok().filter(|s| !s.is_empty());
-    let base = base.map(PathBuf::from).unwrap_or_else(|| home().join(".local/state"));
-    base.join("assieme/boxes.jsonl")
+    crate::quiet::state_dir().join("boxes.jsonl")
 }
 
 pub(crate) fn home() -> PathBuf {

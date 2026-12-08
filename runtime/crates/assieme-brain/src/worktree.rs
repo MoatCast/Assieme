@@ -74,16 +74,35 @@ pub fn git(cwd: &str, args: &[&str]) -> std::io::Result<Output> {
 
 /// [`git`] with these variables set.
 pub fn git_env(cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
+    let (mut cmd, _shadow) = git_command(cwd, args, env)?;
+    cmd.output()
+}
+
+/// [`git`] stopped, with its whole process group, when it runs past `limit` (a hook or a prompt can hang for ever).
+pub fn git_within(cwd: &str, args: &[&str], limit: std::time::Duration) -> std::io::Result<Output> {
+    within(cwd, args, &[], limit)
+}
+
+fn within(cwd: &str, args: &[&str], env: &[(&str, &OsStr)], limit: std::time::Duration) -> std::io::Result<Output> {
+    let (cmd, _shadow) = git_command(cwd, args, env)?;
+    crate::setup::run(cmd, None, limit)?.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("git took longer than {} seconds and was stopped.", limit.as_secs()),
+        )
+    })
+}
+
+/// The command, and for a container copy the throwaway git folder it uses, which must live until the command ends.
+type Prepared = (std::process::Command, Option<tempfile::TempDir>);
+
+fn git_command(cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Prepared> {
     if let Some(root) = clone_root(cwd) {
         return clone_git(&root, cwd, args, env);
     }
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .envs(env.iter().copied())
-        .stdin(std::process::Stdio::null())
-        .output()
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(cwd).args(args).envs(env.iter().copied()).stdin(std::process::Stdio::null());
+    Ok((cmd, None))
 }
 
 /// What review, launch and herdr run in an agent's folder; `checkout` only with `--`.
@@ -108,7 +127,7 @@ const NOT_OURS: &str = "This agent's copy isn't one Assieme made, so Assieme won
 /// Git in a container agent's copy, reading none of its settings: a throwaway git folder (`shadow`) holds the brain's
 /// own config and points at the copy's objects, index and work tree. A `.git` swapped for a link after the checks can
 /// redirect index writes but never runs a command: config and hooks live only in the throwaway folder.
-fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
+fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Prepared> {
     let command = args.first().copied().unwrap_or("");
     if !IN_CLONE.contains(&command) || (command == "checkout" && !args.contains(&"--")) {
         return Err(std::io::Error::other(format!("Assieme doesn't run git {command} in a container agent's copy.")));
@@ -125,8 +144,8 @@ fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> s
         all.push("--ignore-submodules=all");
     }
     all.extend(&args[1..]);
-    std::process::Command::new("git")
-        .arg("-C")
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(cwd)
         .arg(format!("--git-dir={}", tmp.path().display()))
         .arg(format!("--work-tree={}", root.display()))
@@ -136,8 +155,8 @@ fn clone_git(root: &Path, cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> s
         .env("GIT_INDEX_FILE", root.join(".git").join("index"))
         // the caller's env is applied last and may override GIT_INDEX_FILE (ladder evidence does so by design)
         .envs(env.iter().copied())
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null());
+    Ok((cmd, Some(tmp)))
 }
 
 fn real_dir(p: &Path) -> bool {
@@ -519,6 +538,42 @@ mod tests {
         assert!(run(&p, &["add", "."]).ok);
         assert!(run(&p, &["commit", "-q", "-m", "first"]).ok);
         (dir, p)
+    }
+
+    #[test]
+    fn git_within_stops_a_hanging_git() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, p) = repo();
+        let hooks = tempfile::tempdir().unwrap();
+        let hook = hooks.path().join("pre-commit");
+        // a child that keeps the pipes open, as a stuck prompt or a slow hook would
+        std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(run(&p, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]).ok);
+        let start = std::time::Instant::now();
+        let e = git_within(&p, &["commit", "--allow-empty", "-m", "x"], std::time::Duration::from_secs(2)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(e.to_string(), "git took longer than 2 seconds and was stopped.");
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn git_within_in_a_container_copy_is_limited_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, p) = repo();
+        let clone = ensure(&team(&p), &Role { container: true, ..role("builder") }).unwrap();
+        // a `git` that hangs and keeps the pipes open, found first on the PATH of the copy's git only
+        let stub = tempfile::tempdir().unwrap();
+        let git = stub.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", stub.path().display(), std::env::var("PATH").unwrap_or_default());
+        let start = std::time::Instant::now();
+        let e = within(&clone, &["status"], &[("PATH", path.as_ref())], std::time::Duration::from_secs(2)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+        let ok = git_within(&clone, &["status"], std::time::Duration::from_secs(30)).unwrap();
+        assert!(ok.status.success());
     }
 
     fn team(project: &str) -> Team {
