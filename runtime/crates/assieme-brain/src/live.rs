@@ -1,7 +1,7 @@
 //! What the live view was built on: suggestions for each alert, the Activity log, and notifications. The terminal
 //! view itself and `assieme watch` are not here.
 #![allow(clippy::todo, unused_variables)]
-use crate::adapters::{home, secs};
+use crate::adapters::secs;
 use crate::prelude::*;
 use crate::status::ago;
 use serde_json::json;
@@ -92,8 +92,7 @@ fn isoformat(t: Timestamp) -> String {
 }
 
 pub fn log_path() -> PathBuf {
-    let base = std::env::var("XDG_STATE_HOME").ok().filter(|s| !s.is_empty());
-    base.map(PathBuf::from).unwrap_or_else(|| home().join(".local/state")).join("assieme/actions.jsonl")
+    crate::quiet::state_dir().join("actions.jsonl")
 }
 
 /// A desktop notification: macOS Notification Centre, notify-send on Linux, else the terminal bell.
@@ -479,5 +478,42 @@ mod tests {
         let later = now + jiff::SignedDuration::from_hours(3);
         assert_eq!(sent(stall(600), later), 1);
         assert_eq!(sent(stall(660), later + jiff::SignedDuration::from_secs(60)), 0);
+    }
+
+    #[test]
+    fn state_files_share_the_state_folder() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_STATE_HOME"));
+        let home_dir = format!("{}/home/", tmp.state().display());
+        for value in [None, Some(""), Some(home_dir.as_str())] {
+            // SAFETY: the test holds testkit::ENV until it ends
+            unsafe {
+                std::env::remove_var("XDG_STATE_HOME");
+                match value {
+                    Some(v) => std::env::set_var("HOME", v),
+                    None => std::env::remove_var("HOME"),
+                }
+            }
+            let dir = crate::quiet::state_dir();
+            let paths = [
+                (crate::adapters::box_path(), "boxes.jsonl"),
+                (crate::live::log_path(), "actions.jsonl"),
+                (crate::scripts::state_file(), "scripts-ok.json"),
+            ];
+            for (path, name) in paths {
+                assert_eq!(path, dir.join(name), "HOME {value:?}");
+                assert!(path.is_absolute(), "HOME {value:?}: {path:?}");
+            }
+        }
+        // SAFETY: as above
+        unsafe {
+            for (k, v) in [("HOME", home), ("XDG_STATE_HOME", xdg)] {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
     }
 }

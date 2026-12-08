@@ -39,12 +39,8 @@ pub fn rewrite(line: &str) -> (String, Vec<String>) {
     (out.into_owned(), unknown)
 }
 
-fn state_file() -> PathBuf {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local").join("state"));
-    base.join("assieme").join("scripts-ok.json")
+pub(crate) fn state_file() -> PathBuf {
+    crate::quiet::state_dir().join("scripts-ok.json")
 }
 
 fn load(file: &Path) -> Map<String, Value> {
