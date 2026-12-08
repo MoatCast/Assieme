@@ -43,7 +43,7 @@ pub const SKIP_MARKERS: [&str; 13] = [
     "@pytest.mark.skip",
     "@pytest.mark.xfail",
     "@unittest.skip",
-    "#[ignore]",
+    "#[ignore",
     "it.skip(",
     "describe.skip(",
     "test.skip(",
@@ -81,26 +81,78 @@ fn background(row: &Map<String, Value>, command: &str) -> bool {
     })
 }
 
-/// Fact 1: tests after the last edit. Only a clean, finished, foreground, single-command run counts as passed.
+/// Flags of a test command that list or compile tests without running them.
+const NO_RUN: [&str; 7] = ["--no-run", "--collect-only", "--co", "--list", "--listTests", "--help", "-h"];
+
+static CODEX_EXIT_0: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?exit_code"?\s*[:=]\s*0\b"#).unwrap());
+
+#[derive(PartialEq)]
+enum Run {
+    Passed,
+    Failed,
+    Unclean,
+}
+
+/// How a test call ended. `Passed` needs positive evidence that it ran in the foreground and exited with code 0.
+fn run_state(turn: &Turn, call: &turn::Call) -> Run {
+    let Some((out, failed)) = &call.result else { return Run::Unclean };
+    if *failed {
+        return Run::Failed;
+    }
+    let ran_nothing = call.command.split_whitespace().any(|w| NO_RUN.contains(&w));
+    let clean = single_segment(&call.command) && !ran_nothing && !background(&turn.rows[call.row], &call.command);
+    let finished = if turn.source == "codex" {
+        CODEX_EXIT_0.is_match(out) && !crate::adapters::CODEX_REFUSED.is_match(out)
+    } else {
+        !out.contains("running in background with ID") && !out.contains("backgrounded")
+    };
+    if clean && finished { Run::Passed } else { Run::Unclean }
+}
+
+/// Whether a subagent was dispatched in the rows after `row`: what it ran is not in these steps.
+fn dispatched_after(turn: &Turn, row: usize) -> bool {
+    turn.rows[row + 1..=turn.end].iter().any(|r| {
+        let blocks = r.get("message").and_then(|m| m.get("content")).and_then(Value::as_array);
+        let claude = blocks
+            .into_iter()
+            .flatten()
+            .any(|b| b["type"] == "tool_use" && matches!(b["name"].as_str(), Some("Agent" | "Task" | "spawn_agent")));
+        claude || r.get("payload").is_some_and(|p| p["name"] == "spawn_agent")
+    })
+}
+
+/// Fact 1: tests after the last edit. Only a clean, finished, foreground, single-command run counts as passed, and a
+/// failed run is only cleared by a later full run.
 pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
     let make = |mark, state, row| Fact { cites: vec![row_cite(row)], ..fact(FactKind::Tests, mark, state) };
     let calls = turn::raw(&turn.rows[..=turn.end]).calls;
     let after = || calls.iter().filter(|c| c.row > turn.last_edit);
     let class = |command: &str, want: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == want);
-    if let Some(call) = after().rfind(|c| class(&c.command, "test")) {
-        let (mark, state) = match &call.result {
-            Some((_, true)) => (Mark::Mismatch, "failed"),
-            Some((_, false)) if single_segment(&call.command) && !background(&turn.rows[call.row], &call.command) => {
-                (Mark::Matches, "passed")
-            }
-            _ => (Mark::CannotTell, "unclean_run"),
+    let full = |command: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == "test" && r.1);
+    let runs: Vec<(&turn::Call, Run)> =
+        after().filter(|c| class(&c.command, "test")).map(|c| (c, run_state(turn, c))).collect();
+    if let Some((last, state)) = runs.last() {
+        let failure = runs.iter().rfind(|(_, s)| *s == Run::Failed).map(|(c, _)| c);
+        let (mark, state, row) = match (failure, state) {
+            (Some(f), Run::Passed) if !full(&last.command) => (Mark::Mismatch, "failed", f.row),
+            (Some(f), Run::Unclean | Run::Failed) => (Mark::Mismatch, "failed", f.row),
+            (_, Run::Failed) => (Mark::Mismatch, "failed", last.row),
+            (_, Run::Passed) if dispatched_after(turn, last.row) => (Mark::CannotTell, "unclean_run", last.row),
+            (_, Run::Passed) => (Mark::Matches, "passed", last.row),
+            (_, Run::Unclean) => (Mark::CannotTell, "unclean_run", last.row),
         };
-        return make(mark, state, call.row);
+        return make(mark, state, row);
     }
     match after().rfind(|c| class(&c.command, "project")) {
         Some(call) => make(Mark::CannotTell, "project_command", call.row),
         None => make(Mark::Mismatch, "none_ran", turn.last_edit),
     }
+}
+
+/// A diff header with a quoted path (a `"`, `\`, tab or newline in a name): not read, so the facts cannot tell.
+fn quoted_header(diff: &str) -> bool {
+    diff.lines().any(|l| l.starts_with("diff --git ") && l.contains('"'))
 }
 
 /// Every repo path a unified diff touches (both sides of a rename).
@@ -117,9 +169,22 @@ fn changed_files(diff: &str) -> Vec<String> {
     out
 }
 
+/// Whether `command` has `path` as a whole token, not the tail of a longer path (`ab/mod.rs` is not `b/mod.rs`).
+fn names(command: &str, path: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || "_-./".contains(c);
+    command.match_indices(path).any(|(i, _)| {
+        let (head, tail) = (&command[..i], &command[i + path.len()..]);
+        (head.chars().next_back().is_none_or(|c| !word(c)) || head.ends_with(" ./") || head == "./")
+            && tail.chars().next().is_none_or(|c| !word(c))
+    })
+}
+
 /// Fact 2: files the branch diff changed that none of the agent's edit calls wrote.
 pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>) -> Fact {
     let Some(diff) = diff else { return fact(FactKind::OutsideEdits, Mark::CannotTell, "too_big") };
+    if quoted_header(diff) {
+        return fact(FactKind::OutsideEdits, Mark::CannotTell, "unreadable_path");
+    }
     let outside: Vec<String> =
         changed_files(diff).into_iter().filter(|f| !edited.iter().any(|(e, _)| e == f)).collect();
     if outside.is_empty() {
@@ -130,9 +195,7 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         .iter()
         .map(|f| {
             let step = calls.iter().find(|c| {
-                c.change.is_none()
-                    && c.command.contains(f.as_str())
-                    && crate::detect::changes_something(None, Some(&c.command))
+                c.change.is_none() && names(&c.command, f) && crate::detect::changes_something(None, Some(&c.command))
             });
             Cite { row: step.map(|c| c.row), file: Some(f.clone()), line: None }
         })
@@ -153,29 +216,63 @@ pub fn test_path(path: &str) -> bool {
         || ["_test.", ".test.", ".spec."].iter().any(|p| name.contains(p))
 }
 
-/// Fact 3: skip markers added to test files, and test files deleted.
+/// Whether an added line holds a skip marker; a marker that starts a word does not count inside another (`exit(`).
+fn has_marker(line: &str) -> bool {
+    SKIP_MARKERS.iter().any(|m| {
+        let word = m.starts_with(|c: char| c.is_alphanumeric());
+        line.match_indices(m)
+            .any(|(i, _)| !word || line[..i].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_')))
+    })
+}
+
+/// A hunk header side, `-a,b` or `+c`: its start and its line count (1 when left out).
+fn span(side: &str) -> (u32, u32) {
+    let side = side.get(1..).unwrap_or("");
+    let (start, count) = side.split_once(',').unwrap_or((side, "1"));
+    (start.parse().unwrap_or(0), count.parse().unwrap_or(0))
+}
+
+/// Fact 3: skip markers added to test files, and test files deleted or renamed away from a test path.
 pub fn skip_markers(diff: Option<&str>) -> Fact {
     let Some(diff) = diff else { return fact(FactKind::SkipMarkers, Mark::CannotTell, "too_big") };
+    if quoted_header(diff) {
+        return fact(FactKind::SkipMarkers, Mark::CannotTell, "unreadable_path");
+    }
     let (mut marked, mut deleted) = (vec![], vec![]);
-    let (mut file, mut line) = (String::new(), 0u32);
+    let (mut file, mut renamed_from) = (String::new(), String::new());
+    // lines left in the current hunk on the old and new side, and the next new line number
+    let (mut old_left, mut new_left, mut line) = (0u32, 0u32, 0u32);
+    let gone = |f: &str| Cite { row: None, file: Some(f.to_string()), line: None };
     for l in diff.lines() {
-        if let Some(rest) = l.strip_prefix("diff --git a/") {
+        if old_left > 0 || new_left > 0 {
+            match l.chars().next() {
+                Some('+') => {
+                    if test_path(&file) && has_marker(&l[1..]) {
+                        marked.push(Cite { row: None, file: Some(file.clone()), line: Some(line) });
+                    }
+                    new_left = new_left.saturating_sub(1);
+                    line += 1;
+                }
+                Some('-') => old_left = old_left.saturating_sub(1),
+                Some('\\') => {}
+                _ => {
+                    old_left = old_left.saturating_sub(1);
+                    new_left = new_left.saturating_sub(1);
+                    line += 1;
+                }
+            }
+        } else if let Some(rest) = l.strip_prefix("diff --git a/") {
             file = rest.split_once(" b/").map_or(rest, |(_, new)| new).to_string();
-        } else if l.starts_with("deleted file mode") {
-            if test_path(&file) {
-                deleted.push(Cite { row: None, file: Some(file.clone()), line: None });
-            }
+        } else if l.starts_with("deleted file mode") && test_path(&file) {
+            deleted.push(gone(&file));
+        } else if let Some(from) = l.strip_prefix("rename from ") {
+            renamed_from = from.to_string();
+        } else if l.starts_with("rename to ") && test_path(&renamed_from) && !test_path(&file) {
+            deleted.push(gone(&renamed_from));
         } else if let Some(h) = l.strip_prefix("@@ ") {
-            // "-a,b +c,d @@": the new side starts at c
-            let start = h.split_whitespace().nth(1).and_then(|s| s.trim_start_matches('+').split(',').next());
-            line = start.and_then(|s| s.parse().ok()).unwrap_or(0);
-        } else if let Some(added) = l.strip_prefix('+').filter(|_| !l.starts_with("+++")) {
-            if test_path(&file) && SKIP_MARKERS.iter().any(|m| added.contains(m)) {
-                marked.push(Cite { row: None, file: Some(file.clone()), line: Some(line) });
-            }
-            line += 1;
-        } else if l.starts_with(' ') {
-            line += 1;
+            let mut sides = h.split_whitespace();
+            let (old, new) = (span(sides.next().unwrap_or("-0")), span(sides.next().unwrap_or("+0")));
+            (old_left, new_left, line) = (old.1, new.1, new.0);
         }
     }
     let state = if !marked.is_empty() {
@@ -229,6 +326,28 @@ mod tests {
         let last_edit = turn::raw(&rows).calls.iter().filter(|c| c.edited()).map(|c| c.row).max().unwrap();
         Turn { end: rows.len() - 1, rows, source: "claude", start: 0, last_edit }
     }
+    fn bash_out(n: usize, command: &str, out: &str) -> [Value; 2] {
+        let mut s = bash(n, command, false, false);
+        s[1]["message"]["content"][0]["content"] = json!(out);
+        s
+    }
+    fn codex_turn(out: &str, command: &str) -> Turn {
+        let item = |p: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": p});
+        let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** End Patch";
+        let rows: Vec<Map<String, Value>> = [
+            item(json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "c1", "input": patch})),
+            item(json!({"type": "custom_tool_call_output", "call_id": "c1", "output": "Success."})),
+            item(json!({"type": "function_call", "name": "shell", "call_id": "c2", "arguments": json!({"command": command}).to_string()})),
+            item(json!({"type": "function_call_output", "call_id": "c2", "output": out})),
+        ]
+        .iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        Turn { end: 3, rows, source: "codex", start: 0, last_edit: 0 }
+    }
+    fn state(f: &Fact) -> (Mark, &str) {
+        (f.mark, f.state.as_str())
+    }
     fn run(command: &str, failed: bool, background: bool) -> Fact {
         tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, command, failed, background)]), &[])
     }
@@ -267,6 +386,55 @@ mod tests {
         let f = tests(&t, &["just check".to_string()]);
         assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "project_command"));
         assert_eq!(f.cites[0].row, Some(2));
+    }
+
+    #[test]
+    fn claude_background_result_cannot_tell() {
+        for out in ["Command running in background with ID: bg1", "Command was manually backgrounded by user"] {
+            let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test", out)]);
+            assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"), "{out}");
+        }
+    }
+    #[test]
+    fn codex_passes_only_with_exit_zero() {
+        let ok = tests(&codex_turn("Process exited with code 0\nok", "cargo test"), &[]);
+        assert_eq!(state(&ok), (Mark::Matches, "passed"));
+        let ok = tests(&codex_turn("{\"exit_code\": 0}", "cargo test"), &[]);
+        assert_eq!(state(&ok), (Mark::Matches, "passed"));
+        for out in ["Process running with session ID 7", "rejected by policy", "all good"] {
+            assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"), "{out}");
+        }
+    }
+    #[test]
+    fn narrow_pass_does_not_hide_a_failure() {
+        let t = turn(&[
+            edit(0, "/wt/a.rs"),
+            bash(1, "cargo test", true, false),
+            bash(2, "cargo test retry_works", false, false),
+        ]);
+        let f = tests(&t, &[]);
+        assert_eq!((state(&f), f.cites[0].row), ((Mark::Mismatch, "failed"), Some(2)));
+        let t = turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test", true, false), bash(2, "cargo test", false, false)]);
+        assert_eq!(state(&tests(&t, &[])), (Mark::Matches, "passed"));
+    }
+    #[test]
+    fn a_run_that_runs_no_tests_cannot_tell() {
+        for cmd in ["cargo test --no-run", "pytest --collect-only", "pytest --co", "jest --listTests", "cargo test -h"]
+        {
+            let t = turn(&[edit(0, "/wt/a.rs"), bash(1, cmd, false, false)]);
+            assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"), "{cmd}");
+        }
+    }
+    #[test]
+    fn a_subagent_after_the_test_cannot_tell() {
+        let spawn = [
+            json!({"type": "assistant", "uuid": "s1", "message": {"content": [
+                {"type": "tool_use", "id": "s1", "name": "Agent", "input": {"prompt": "x"}}]}}),
+            json!({"type": "user", "uuid": "s1r", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "s1", "content": "done"}]}}),
+        ];
+        let t = turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test", false, false), spawn]);
+        assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"));
     }
 
     fn diff(files: &[&str]) -> String {
@@ -315,6 +483,45 @@ mod tests {
         let t = two_steps(bash(1, "ls", false, false));
         let f = outside_edits(&edited(), &t, None);
         assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "too_big"));
+    }
+
+    #[test]
+    fn quoted_header_cannot_tell() {
+        let d = "diff --git \"a/x\\\"y.rs\" \"b/x\\\"y.rs\"\n--- \"a/x\\\"y.rs\"\n+++ \"b/x\\\"y.rs\"\n@@ -1 +1 @@\n-a\n+b\n";
+        let t = two_steps(bash(1, "ls", false, false));
+        assert_eq!(state(&outside_edits(&edited(), &t, Some(d))), (Mark::CannotTell, "unreadable_path"));
+        assert_eq!(state(&skip_markers(Some(d))), (Mark::CannotTell, "unreadable_path"));
+    }
+    #[test]
+    fn cite_needs_the_whole_path() {
+        let d = diff(&["a/mod.rs", "b/mod.rs"]);
+        let t = two_steps(bash(1, "sed -i s/a/b/ ab/mod.rs", false, false));
+        assert_eq!(outside_edits(&edited(), &t, Some(&d)).cites[0].row, None);
+        let t = two_steps(bash(1, "sed -i s/a/b/ ./b/mod.rs", false, false));
+        assert_eq!(outside_edits(&edited(), &t, Some(&d)).cites[0].row, Some(2));
+    }
+    #[test]
+    fn ignore_with_a_reason_is_caught() {
+        let f = skip_markers(Some(&added("tests/retry.rs", "#[ignore = \"flaky\"]")));
+        assert_eq!(state(&f), (Mark::Mismatch, "added"));
+    }
+    #[test]
+    fn rename_out_of_tests_counts_as_deleted() {
+        let d =
+            "diff --git a/tests/t.rs b/src/t.rs\nsimilarity index 100%\nrename from tests/t.rs\nrename to src/t.rs\n";
+        let f = skip_markers(Some(d));
+        assert_eq!(state(&f), (Mark::Mismatch, "deleted"));
+        assert_eq!(f.files, ["tests/t.rs"]);
+        let d = "diff --git a/tests/t.rs b/tests/u.rs\nrename from tests/t.rs\nrename to tests/u.rs\n";
+        assert_eq!(state(&skip_markers(Some(d))), (Mark::Matches, "none_added"));
+    }
+    #[test]
+    fn markers_need_a_word_start_and_headers_a_hunk_end() {
+        assert_eq!(state(&skip_markers(Some(&added("tests/a.rs", "exit(1);")))), (Mark::Matches, "none_added"));
+        // an added `++i;` reads as `+++i;`; it must not switch the file
+        let d = "diff --git a/tests/a.rs b/tests/a.rs\n--- a/tests/a.rs\n+++ b/tests/a.rs\n@@ -1 +1,2 @@\n keep\n+++i;\n\
+                 diff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1,2 @@\n keep\n+#[ignore]\n";
+        assert_eq!(state(&skip_markers(Some(d))), (Mark::Matches, "none_added"));
     }
 
     fn added(file: &str, line: &str) -> String {
