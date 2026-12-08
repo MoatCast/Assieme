@@ -121,6 +121,24 @@ enum Cmd {
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
     },
+    /// Write a labelled point at every Nth call of every turn of past agent logs, settled by the ladder's own rule.
+    /// Prints counts only.
+    #[command(hide = true)]
+    LadderTurns {
+        #[arg(long)]
+        claude_dir: Option<PathBuf>,
+        /// Codex logs (default: its sessions and archived sessions).
+        #[arg(long)]
+        codex_dir: Option<PathBuf>,
+        /// A public set with `claude` and `codex` folders of logs (repeatable).
+        #[arg(long, value_name = "DIR")]
+        public_dir: Vec<PathBuf>,
+        /// A point at every Nth call of a turn.
+        #[arg(long, value_name = "N", default_value_t = crate::ladder::turns::EVERY)]
+        every: usize,
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
     /// Build the ladder's training log from past agent logs. Prints counts only.
     #[command(hide = true)]
     LadderTrainlog {
@@ -638,6 +656,27 @@ pub fn main(args: Vec<String>) -> i32 {
                 logs.push((d.join("codex"), "codex", true));
             }
             match stretches::export(&logs, &out) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("assieme: {e}");
+                    1
+                }
+            }
+        }
+        Cmd::LadderTurns { claude_dir, codex_dir, public_dir, every, out } => {
+            let codex = codex_dir
+                .map(|d| vec![d])
+                .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
+            let mut logs = vec![(claude_dir.unwrap_or(home.join(".claude/projects")), "claude-code", false)];
+            logs.extend(codex.into_iter().map(|d| (d, "codex", false)));
+            for d in public_dir {
+                logs.push((d.join("claude"), "claude-code", true));
+                logs.push((d.join("codex"), "codex", true));
+            }
+            match crate::ladder::turns::export(&logs, every.max(1), &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0

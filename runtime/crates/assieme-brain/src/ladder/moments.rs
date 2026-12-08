@@ -192,7 +192,7 @@ pub(crate) enum Settled {
     AfterProgress,
 }
 
-const SETTLE_WITHIN_S: f64 = 600.0;
+pub(crate) const SETTLE_WITHIN_S: f64 = 600.0;
 
 /// The stretches as (from, to, how it turned out).
 fn stuck_stretches(rows: &[Map<String, Value>], source: &str, steps: &[Step]) -> Vec<(f64, f64, Settled)> {
