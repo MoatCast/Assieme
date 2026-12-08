@@ -243,14 +243,14 @@ fn row_time(rows: &[Map<String, Value>], row: usize) -> Option<Timestamp> {
     rows.get(row)?.get("timestamp").and_then(crate::model::parse_ts)
 }
 
-/// A row cited, with its step number, time and command name for "Step N · HH:MM · pytest". The name is the first
-/// word of the call's scrubbed command; null when the row holds no command.
+/// A row cited, with its step number, time and command name for "Step N · HH:MM · pytest". The name is the program
+/// the call's scrubbed command runs (`detect::program`); null when the row holds no command.
 fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
     if let Some(row) = v["row"].as_u64().map(|r| r as usize) {
         v["step"] = json!(turn::step_number(rows, row));
         v["at"] = hh_mm(row_time(rows, row));
         let command = calls.iter().find(|c| c.row == row).map(|c| window::scrub_secrets(&c.command));
-        v["command"] = json!(command.as_deref().and_then(|c| c.split_whitespace().next()));
+        v["command"] = json!(command.as_deref().and_then(crate::detect::program));
     }
 }
 
@@ -672,6 +672,17 @@ mod tests {
             assert!(!text.contains(t), "the cache holds {t}: {text}");
         }
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_cite_names_the_program_not_its_prefix() {
+        let p = crate::detect::program;
+        assert_eq!(p("pytest -q").as_deref(), Some("pytest"));
+        assert_eq!(p("FOO=1 BAR=2 pytest tests/").as_deref(), Some("pytest"));
+        assert_eq!(p("cd /wt/app && npm test").as_deref(), Some("npm"));
+        assert_eq!(p("uv run python -m pytest").as_deref(), Some("pytest"));
+        assert_eq!(p("timeout 60 /usr/bin/cargo test").as_deref(), Some("cargo"));
+        assert_eq!(p("").as_deref(), None);
     }
 
     #[test]

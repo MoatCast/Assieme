@@ -483,6 +483,13 @@ fn is_full(rest: &[String]) -> bool {
     true
 }
 
+/// The program a command runs, for a cite's "Step N · HH:MM · pytest": the first segment's real program after
+/// variables and wrappers, skipping `cd`. Falls back to the first word when the command can't be read.
+pub(crate) fn program(command: &str) -> Option<String> {
+    let Some(segs) = segments(command) else { return command.split_whitespace().next().map(Into::into) };
+    segs.iter().map(|s| core(s)).find_map(|w| w.first().map(|p| basename(p)).filter(|p| *p != "cd")).map(Into::into)
+}
+
 /// A shell command -> [(kind, full suite?, label)]. Labels name the program, never its arguments.
 pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)> {
     let mut out = vec![];
