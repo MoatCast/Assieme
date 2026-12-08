@@ -452,7 +452,9 @@ impl Review {
         if let Some(cmd) = cmd {
             let (state, project, path, tip) =
                 (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
-            std::thread::spawn(move || run_tests(&state, &project, &path, &tip, &cmd));
+            std::thread::spawn(move || {
+                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &cmd))
+            });
         }
         first
     }
@@ -1290,6 +1292,16 @@ fn checkout_of(project: &str, branch: &str) -> Option<String> {
     None
 }
 
+/// Runs the tests; a crash stores a failed result (so it can be retested) and removes the checkout.
+fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, run: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+        let stopped =
+            check("bad", "Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
+        lock(state).tests.insert((project.to_string(), tip.to_string()), stopped);
+        git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{tip}")]);
+    }
+}
+
 /// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
 /// can't look like the agent's uncommitted work.
 fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[String]) {
@@ -1912,6 +1924,22 @@ mod tests {
         with_makefile(&w);
         let got = w.review.get(&w.team, "dev", false, true).unwrap();
         assert_eq!(got["checks"][0]["state"], "running");
+    }
+
+    #[test]
+    fn a_test_run_that_panics_ends_as_bad() {
+        let w = world("panics", false);
+        with_makefile(&w);
+        let (project, path) = (w.project.to_string_lossy().into_owned(), w.dev.to_string_lossy().into_owned());
+        let tip = sh(&w.dev, &["rev-parse", "HEAD"]);
+        let key = (project.clone(), tip.clone());
+        w.review.state.lock().unwrap().tests.insert(key.clone(), check("running", "Running the tests…", ""));
+        run_guarded(&w.review.state, &project, &tip, || panic!("boom"));
+        let got = w.review.state.lock().unwrap().tests[&key].clone();
+        assert_eq!(got["state"], "bad");
+        assert_eq!(got["text"], "Couldn't finish the tests");
+        assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
+        assert_eq!(w.review.tests_check(&project, &path, &tip, true, true)["state"], "running");
     }
 
     #[test]
