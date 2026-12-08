@@ -200,3 +200,34 @@ def test_interval_level():
     lo90, hi90 = stuck._interval(by, f, level=0.90)
     lo95, hi95 = stuck._interval(by, f)
     assert lo95 <= lo90 <= hi90 <= hi95 and (lo90, hi90) != (lo95, hi95)
+
+
+def test_compare_reports_a_paired_difference(tmp_path, capsys):
+    rng = np.random.default_rng(3)
+    stretches, old, new = [], [], []
+    for i in range(40):
+        for j in range(3):
+            lab = 'stuck' if (i + j) % 2 else 'false alarm'
+            at = i * 10 + j + 0.1234567
+            r = frow(f's{i}', lab, 0.0, at=at)
+            r['features']['unproductive_tail'] = float(lab == 'stuck')
+            o = {'session': f's{i}', 'kind': 'claude', 'at': at, 'hours': 1.0, 'label': lab, 'group': str(i % 5)}
+            stretches.append(r)
+            old.append({**o, 'p': float(rng.random())})
+            new.append({**o, 'p': 0.9 if lab == 'stuck' else 0.1})
+    new.append({**new[0], 'session': 'fin', 'group': 'final'})  # final rows never join
+    paths = {}
+    for name, rows in [('s', stretches), ('old', old), ('new', new), ('same', old)]:
+        paths[name] = tmp_path / f'{name}.jsonl'
+        paths[name].write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    def run(a, b):
+        assert stuck.main(['compare', str(paths[a]), str(paths[b]), '--stretches', str(paths['s'])]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    better = run('old', 'new')
+    assert better['rows'] == 120 and better['new_auroc'] == 1.0 and better['tail_auroc'] == 1.0
+    assert better['difference'] > 0 and better['lower_90'] > 0 and better['lower_90'] <= better['upper_90']
+    assert set(better) == {'rows', 'old_auroc', 'new_auroc', 'difference', 'lower_90', 'upper_90', 'tail_auroc'}
+    same = run('old', 'same')
+    assert same['difference'] == 0 and same['lower_90'] == 0 and same['upper_90'] == 0

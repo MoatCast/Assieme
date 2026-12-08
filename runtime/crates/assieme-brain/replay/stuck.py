@@ -213,6 +213,27 @@ def report(oof, rows):
     return lines
 
 
+def compare(old, new, rows):
+    """Paired by-session bootstrap (2000 draws, seed 7, 90%) of new AUROC minus old AUROC over non-final rows
+    present in both files; tail_auroc scores the unfitted unproductive_tail on the same rows."""
+    import numpy as np
+    key = lambda r: (r['session'], round(r['at'] * 1e6))
+    old = {key(r): r for r in old if r['group'] != 'final'}
+    tail = {key(r): r['features']['unproductive_tail'] for r in rows}
+    joined = [(old[key(r)], r) for r in new if r['group'] != 'final' and key(r) in old and key(r) in tail]
+    by = {}
+    for o, n in joined:
+        by.setdefault(n['session'], []).append((n['label'] == 'stuck', n['p'], o['p'], tail[key(n)]))
+    by = {k: tuple(np.array(c, dtype=float) for c in zip(*v)) for k, v in by.items()}
+    y, new_s, old_s, tail_s = (np.concatenate([b[j] for b in by.values()]) for j in range(4))
+    diff = lambda y, n, o: (lambda a, b: None if a is None or b is None else a - b)(_auroc(y, n), _auroc(y, o))
+    lo, hi = _interval({k: v[:3] for k, v in by.items()}, diff, draws=2000, seed=7, level=0.90)
+    print(json.dumps({'rows': len(y), 'old_auroc': _auroc(y, old_s), 'new_auroc': _auroc(y, new_s),
+                      'difference': diff(y, new_s, old_s), 'lower_90': lo, 'upper_90': hi,
+                      'tail_auroc': _auroc(y, tail_s)}))
+    return 0
+
+
 def train(rows, a):
     info = json.load(open(a.groups or os.path.join(a.state, 'groups.json')))
     grp = info['groups']
@@ -249,8 +270,14 @@ def main(argv):
     t.add_argument('stretches')
     t.add_argument('--groups')
     t.add_argument('--state', default=STATE)
+    c = sub.add_parser('compare')
+    c.add_argument('old_oof')
+    c.add_argument('new_oof')
+    c.add_argument('--stretches', required=True)
     a = p.parse_args(argv)
     rows = read_rows(a.stretches)
+    if a.cmd == 'compare':
+        return compare(read_rows(a.old_oof), read_rows(a.new_oof), rows)
     if a.cmd == 'train':
         return train(rows, a)
     grp = groups(rows, test_public_sessions(a.test_public))
