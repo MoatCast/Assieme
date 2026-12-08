@@ -82,6 +82,32 @@ test("Write a reply puts the cursor in this panel's terminal", async () => {
   expect(document.activeElement?.hasAttribute("data-terminal")).toBe(true);
 });
 
+test("Write a reply on a stuck card opens a focused field under it that sends the reply to the agent", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:36" });
+  const stuck = { id: "s1", text: "Seems stuck", buttons: [{ id: "r", label: "Reply", kind: "reply" as const }] };
+  const { props } = await show(pane("builder-3", { state: "stuck", fix: stuck }));
+  fireEvent.click(within(screen.getByTestId("card")).getByRole("button", { name: "Write a reply" }));
+  const field = screen.getByLabelText("A reply to builder-3");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Skip the flaky test" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+  expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the flaky test");
+  expect(props.onChanged).toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:36. builder-3 is working again");
+});
+
+test("Write a reply while Assieme fixes a stuck agent opens the same field", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:40" });
+  await show(pane("builder-3", { state: "stuck" }), { fixes: [fixRow("builder-3", "checking", "14:22")] });
+  fireEvent.click(within(screen.getByTestId("card")).getByRole("button", { name: "Write a reply" }));
+  const field = screen.getByLabelText("A reply to builder-3");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Run it alone" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run it alone");
+  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:40. builder-3 is working again");
+});
+
 test("after an answer the card says what was sent, until the agent moves on", async () => {
   const { rerender, props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
