@@ -9,6 +9,15 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+# Debug builds (and tests) keep line tables for Assieme's own crates, so backtraces still name file and line, and no
+# debug information for dependencies: a smaller target folder and faster links. For a debugger,
+# CARGO_PROFILE_DEV_DEBUG=true gives Assieme's crates full debug information.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Release builds strip symbols.
 # Fast local builds that use every core. app/scripts/release.sh overrides these for shipped builds
 # (fat LTO, one codegen unit: smaller and a little faster, but each binary's last step runs on one core).
