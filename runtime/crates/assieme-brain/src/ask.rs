@@ -57,6 +57,22 @@ pub fn ask_agent_as(
     let Some(agent) = here.iter().find(|a| Some(a.as_str()) == prefer).or(here.first()).cloned() else {
         return Err(AskError { message: "Install Claude Code or Codex, then reopen New team.".into(), missing: true });
     };
+    // by full path: the PATH this process has may not include where it was installed
+    let program = crate::setup::agent_path(&agent).ok_or_else(|| err(format!("{agent} is not installed.")))?;
+    ask_program(&program, &agent, prompt, cwd, timeout_s, timeout_label, tools)
+}
+
+/// [`ask_agent`] with `program`, the `agent` ("claude" or "codex") at a known path.
+pub fn ask_program(
+    program: &Path,
+    agent: &str,
+    prompt: &str,
+    cwd: &str,
+    timeout_s: f64,
+    timeout_label: Option<&str>,
+    tools: bool,
+) -> Result<String, AskError> {
+    let err = |message: String| AskError { message, missing: false };
     let mut args: Vec<&str> = if agent == "claude" {
         let mut a = vec!["-p", "--output-format", "json"];
         a.extend(if tools { None } else { Some("--strict-mcp-config") });
@@ -66,8 +82,6 @@ pub fn ask_agent_as(
     } else {
         vec!["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"]
     };
-    // by full path: the PATH this process has may not include where it was installed
-    let program = crate::setup::agent_path(&agent).ok_or_else(|| err(format!("{agent} is not installed.")))?;
     let mut cmd = Command::new(program);
     let env = crate::runtime::clean_env(&std::env::vars().collect());
     cmd.args(args.drain(..)).current_dir(cwd).env_clear().envs(env);

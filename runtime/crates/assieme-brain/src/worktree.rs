@@ -432,6 +432,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
                 path,
             ));
         }
+        fill_submodules(&team.project, &path); // a copy made before submodules were filled
         return Ok(path);
     }
     let read_only = role.checkout == "read-only";
@@ -455,7 +456,28 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     if !r.ok {
         return Err(failed(&role.name, &args, &r));
     }
+    fill_submodules(&team.project, &path);
     Ok(path)
+}
+
+/// Each submodule the project has checked out is filled from that copy, never downloaded: a new worktree has them
+/// empty, and a build that needs one fails. The project's own settings are left as they are.
+fn fill_submodules(project: &str, path: &str) {
+    let listed = run(path, &["config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]);
+    for line in listed.out.lines() {
+        let Some((key, sub)) = line.split_once(' ') else { continue };
+        let Some(name) = key.strip_prefix("submodule.").and_then(|k| k.strip_suffix(".path")) else { continue };
+        let own = format!("{project}/{sub}");
+        if !Path::new(&own).join(".git").exists() || Path::new(path).join(sub).join(".git").exists() {
+            continue; // the project hasn't checked it out either, or this copy already has it
+        }
+        let url = format!("submodule.{name}.url={own}");
+        let args = ["-c", "protocol.file.allow=always", "-c", &url, "submodule", "update", "--init", "--", sub];
+        let r = run(path, &args);
+        if !r.ok {
+            eprintln!("brain: {path}: git {} failed: {}", args.join(" "), r.err);
+        }
+    }
 }
 
 /// The container's copy: its own branch, made in the project first so Review knows it.
@@ -617,6 +639,24 @@ mod tests {
         assert!(Path::new(&path).join("a.txt").is_file());
         assert!(run(&p, &["status", "--porcelain"]).out.is_empty(), "the .assieme folder is excluded");
         assert_eq!(ensure(&tm, &r).unwrap(), path, "a clean copy is reused");
+    }
+
+    #[test]
+    fn a_new_copy_fills_its_submodules_from_the_projects_own_without_a_download() {
+        let (_d, p) = repo();
+        let (_s, sub) = repo();
+        let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", &sub, "vendor/sub"];
+        assert!(run(&p, &add).ok);
+        // the recorded address goes nowhere and the original is gone: only the project's own copy can fill it
+        assert!(
+            run(&p, &["config", "-f", ".gitmodules", "submodule.vendor/sub.url", "https://invalid.invalid/sub"]).ok
+        );
+        assert!(run(&p, &["commit", "-q", "-am", "sub"]).ok);
+        drop(_s);
+        let path = ensure(&team(&p), &role("builder")).unwrap();
+        assert!(Path::new(&path).join("vendor/sub/a.txt").is_file(), "the submodule is checked out");
+        let url = run(&p, &["config", "--get", "submodule.vendor/sub.url"]).out;
+        assert!(url != format!("{p}/vendor/sub"), "the project's own settings are untouched: {url}");
     }
 
     #[test]

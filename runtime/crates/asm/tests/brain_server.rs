@@ -70,6 +70,24 @@ fn a_second_brain_exits_three() {
     exit_within(&mut first, Duration::from_secs(5));
 }
 
+/// Bug 35: a brain on another socket but the same state folder rewrote brain.key, and the running brain refused every
+/// caller that read it.
+#[test]
+fn a_second_brain_on_another_socket_leaves_the_first_ones_key() {
+    let env = isolated();
+    let sock = env.root.join("run/brain.sock");
+    let mut first = brain(&env, &sock);
+    wait_answers(&sock);
+    let key = env.root.join("state/assieme/brain.key");
+    let before = std::fs::read_to_string(&key).unwrap();
+    let other = env.root.join("elsewhere/brain.sock");
+    let second = env.cmd().args(["brain", "--socket"]).arg(&other).stdin(Stdio::piped()).output().unwrap();
+    assert_eq!(second.status.code(), Some(3), "{}", String::from_utf8_lossy(&second.stderr));
+    assert_eq!(std::fs::read_to_string(&key).unwrap(), before, "the first brain's key is kept");
+    drop(first.stdin.take());
+    exit_within(&mut first, Duration::from_secs(5));
+}
+
 #[test]
 fn never_removes_a_socket_that_answers() {
     let env = isolated();
