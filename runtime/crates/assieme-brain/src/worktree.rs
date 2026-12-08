@@ -80,7 +80,11 @@ pub fn git_env(cwd: &str, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Res
 
 /// [`git`] stopped, with its whole process group, when it runs past `limit` (a hook or a prompt can hang for ever).
 pub fn git_within(cwd: &str, args: &[&str], limit: std::time::Duration) -> std::io::Result<Output> {
-    let (cmd, _shadow) = git_command(cwd, args, &[])?;
+    within(cwd, args, &[], limit)
+}
+
+fn within(cwd: &str, args: &[&str], env: &[(&str, &OsStr)], limit: std::time::Duration) -> std::io::Result<Output> {
+    let (cmd, _shadow) = git_command(cwd, args, env)?;
     crate::setup::run(cmd, None, limit)?.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::TimedOut,
@@ -555,13 +559,21 @@ mod tests {
 
     #[test]
     fn git_within_in_a_container_copy_is_limited_too() {
+        use std::os::unix::fs::PermissionsExt;
         let (_d, p) = repo();
         let clone = ensure(&team(&p), &Role { container: true, ..role("builder") }).unwrap();
+        // a `git` that hangs and keeps the pipes open, found first on the PATH of the copy's git only
+        let stub = tempfile::tempdir().unwrap();
+        let git = stub.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", stub.path().display(), std::env::var("PATH").unwrap_or_default());
+        let start = std::time::Instant::now();
+        let e = within(&clone, &["status"], &[("PATH", path.as_ref())], std::time::Duration::from_secs(2)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
         let ok = git_within(&clone, &["status"], std::time::Duration::from_secs(30)).unwrap();
         assert!(ok.status.success());
-        // no limit at all: the copy's git is stopped like any other
-        let e = git_within(&clone, &["status"], std::time::Duration::ZERO).unwrap_err();
-        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
     }
 
     fn team(project: &str) -> Team {

@@ -17,6 +17,10 @@ const MAX_DIFF: usize = 2_000_000;
 const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
 const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
+const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
+const LOCAL_CHANGES: &str =
+    "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
 
 #[cfg(test)]
 thread_local! {
@@ -30,10 +34,6 @@ fn git_limit() -> Duration {
     }
     REVIEW_GIT_TIMEOUT
 }
-const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
-const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
-const LOCAL_CHANGES: &str =
-    "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").expect("a fixed pattern"));
 static NOTE: LazyLock<Regex> =
@@ -1656,12 +1656,15 @@ mod tests {
         std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         sh(&w.project, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]);
+        let main = w.main();
         GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(2))));
         let start = std::time::Instant::now();
         let e = w.merge().unwrap_err();
         GIT_LIMIT.with(|l| l.set(None));
         assert!(start.elapsed() < Duration::from_secs(10), "{:?} {}", start.elapsed(), e.message);
         assert!(w.review.get(&w.team, "dev", false, false).is_ok());
+        assert_eq!(w.main(), main, "the killed merge moved the base branch");
+        assert!(!w.project.join(".git/MERGE_HEAD").exists(), "a killed merge left MERGE_HEAD");
     }
 
     /// A commit added after the person looked is never merged unseen.
