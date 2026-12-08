@@ -2,6 +2,9 @@
 # Most tests wait on real timers, not the CPU, so twice the cores is safe; 40 made a timing test fail.
 [profile.default]
 test-threads = 20
+# A test still running after a minute is named as slow; after three it is ended and fails, so a hang has a name
+# instead of holding the run. The slowest test takes about 25 s on a busy Mac (9 Dec 2026), so none needs longer.
+slow-timeout = { period = "60s", terminate-after = 3 }
 
 # The hook's timing tests start 20-50 shells each and hold the hook to its 20 ms budget. Next to 19 other tests they
 # measure the machine's load, not the hook (alone: 8 ms best, 11 ms slowest), so each runs with no other test. Every
