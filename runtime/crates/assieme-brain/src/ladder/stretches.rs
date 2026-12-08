@@ -234,32 +234,77 @@ pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
     with_alarm_rows(path, source, public).into_iter().map(|(s, _)| s).collect()
 }
 
-/// [`stretches`], each with the raw row of its opening alarm.
-pub(crate) fn with_alarm_rows(path: &Path, source: &str, public: bool) -> Vec<(Stretch, usize)> {
+/// One log, read once for every export. A new source adds a branch here that fills the same fields.
+pub(crate) struct Log {
+    pub facts: moments::Facts,
+    pub codex: bool,
+    #[allow(dead_code)] // read by the later exports built on this reader
+    pub rows: Vec<Map<String, Value>>,
+    pub stream: events::Stream,
+    pub event_rows: Vec<usize>,
+    pub steps: Vec<Step>,
+    /// Unix seconds of the last row with a timestamp, 0.0 when none.
+    pub last: f64,
+}
+
+/// A log's rows, facts, events and steps. `None` for a subagent log or a log `moments::facts` cannot read. A new
+/// source adds a branch here that fills the same fields.
+pub(crate) fn read_log(path: &Path, source: &str) -> Option<Log> {
     let rows = adapters::rows(path);
     if crate::ladder::subagent_log(path, &rows) {
-        return vec![];
+        return None;
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some(moments::Facts { kind, session, staged, .. }) = moments::facts(&rows, &stem, source) else {
-        return vec![];
-    };
-    let codex = kind == "codex";
+    let facts = moments::facts(&rows, &stem, source)?;
+    let codex = facts.kind == "codex";
     let stream = if codex { events::codex(&rows) } else { events::claude(&rows) };
     let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
+    let event_rows = events::event_rows(&rows, codex);
+    let steps = window::steps(&rows);
+    Some(Log { facts, codex, rows, stream, event_rows, steps, last: last.map_or(0.0, adapters::seconds) })
+}
+
+/// [`stretches`], each with the raw row of its opening alarm.
+pub(crate) fn with_alarm_rows(path: &Path, source: &str, public: bool) -> Vec<(Stretch, usize)> {
+    let Some(log) = read_log(path, source) else { return vec![] };
     let base = Stretch {
-        session,
-        kind: kind.into(),
+        session: log.facts.session,
+        kind: log.facts.kind.into(),
         public,
-        staged,
+        staged: log.facts.staged,
         at: 0.0,
         detector: String::new(),
         hours: 0.0,
         label: None,
         features: Features::default(),
     };
-    let event_rows = events::event_rows(&rows, codex);
-    rows_of(&stream.events, &event_rows, &window::steps(&rows), last.map_or(0.0, adapters::seconds), codex, &base)
+    rows_of(&log.stream.events, &log.event_rows, &log.steps, log.last, log.codex, &base)
+}
+
+/// `f` over every log, on one worker per core, results in input order. Each worker holds only the log it reads.
+/// `logs` is (path, `status::Agent::source`, public).
+pub(crate) fn par_logs<T: Send>(logs: &[(PathBuf, &str, bool)], f: impl Fn(&Path, &str, bool) -> T + Sync) -> Vec<T> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(logs.len().max(1));
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = vec![];
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((path, source, public)) = logs.get(i) else { break };
+                        mine.push((i, f(path, source, *public)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().expect("a log worker panicked")).collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, t)| t).collect()
 }
 
 /// Writes the stretches of every log under `logs` (folder, `status::Agent::source`, public) to `out`, one JSON line
@@ -273,21 +318,23 @@ pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Val
     let mut writer = std::io::BufWriter::new(file);
     let mut cells: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
     let mut read = 0;
-    for (root, source, public) in logs {
-        for path in adapters::glob_deep(root) {
-            read += 1;
-            for row in stretches(&path, source, *public) {
-                writeln!(writer, "{}", serde_json::to_string(&row)?)?;
-                let cell = format!(
-                    "{}|{}|{}",
-                    row.label.as_deref().unwrap_or("unsettled"),
-                    row.kind,
-                    if row.public { "public" } else { "owner" }
-                );
-                let (rows, sessions) = cells.entry(cell).or_default();
-                *rows += 1;
-                sessions.insert(row.session);
-            }
+    let files: Vec<_> = logs
+        .iter()
+        .flat_map(|(root, source, public)| adapters::glob_deep(root).into_iter().map(move |p| (p, *source, *public)))
+        .collect();
+    read += files.len();
+    for found in par_logs(&files, stretches) {
+        for row in found {
+            writeln!(writer, "{}", serde_json::to_string(&row)?)?;
+            let cell = format!(
+                "{}|{}|{}",
+                row.label.as_deref().unwrap_or("unsettled"),
+                row.kind,
+                if row.public { "public" } else { "owner" }
+            );
+            let (rows, sessions) = cells.entry(cell).or_default();
+            *rows += 1;
+            sessions.insert(row.session);
         }
     }
     writer.flush()?;
@@ -327,6 +374,36 @@ pub(crate) mod fixture {
         let mut rows = vec![person(0, "p0")];
         (1..=3).for_each(|n| rows.extend(failure(n as i64 * 10, n)));
         rows.extend(after);
+        rows
+    }
+    pub fn codex(t: i64, payload: Value) -> Value {
+        let kind = match payload["type"].as_str() {
+            Some("token_count" | "task_started" | "task_complete" | "error" | "turn_aborted") => "event_msg",
+            _ => "response_item",
+        };
+        json!({"type": kind, "timestamp": ts(t), "payload": payload})
+    }
+    pub fn codex_meta() -> Value {
+        json!({"type": "session_meta", "timestamp": ts(0),
+               "payload": {"cwd": "/w", "cli_version": "0.169.0", "source": "cli", "originator": "codex_cli"}})
+    }
+    /// A Codex log of `n` failing calls of one command after a prompt.
+    pub fn codex_loop(n: usize) -> Vec<Value> {
+        let mut rows = vec![
+            codex_meta(),
+            codex(0, json!({"type": "task_started"})),
+            codex(0, json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]})),
+        ];
+        for i in 0..n {
+            let id = format!("c{i}");
+            let t = 10 * (i as i64 + 1);
+            rows.push(codex(
+                t,
+                json!({"type": "function_call", "name": "exec_command", "call_id": id,
+                "arguments": "{\"cmd\": \"make\"}"}),
+            ));
+            rows.push(codex(t + 1, json!({"type": "function_call_output", "call_id": id, "output": "error: failed"})));
+        }
         rows
     }
     pub fn write(dir: &std::path::Path, name: &str, rows: &[Value]) -> std::path::PathBuf {
@@ -599,5 +676,84 @@ mod tests {
             }
         }
         assert_eq!((some, none), (2, 3));
+    }
+
+    /// The body `with_alarm_rows` had before `read_log`.
+    fn with_alarm_rows_old(path: &Path, source: &str, public: bool) -> Vec<(Stretch, usize)> {
+        let rows = adapters::rows(path);
+        if crate::ladder::subagent_log(path, &rows) {
+            return vec![];
+        }
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(moments::Facts { kind, session, staged, .. }) = moments::facts(&rows, &stem, source) else {
+            return vec![];
+        };
+        let codex = kind == "codex";
+        let stream = if codex { events::codex(&rows) } else { events::claude(&rows) };
+        let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
+        let base = Stretch {
+            session,
+            kind: kind.into(),
+            public,
+            staged,
+            at: 0.0,
+            detector: String::new(),
+            hours: 0.0,
+            label: None,
+            features: Features::default(),
+        };
+        let event_rows = events::event_rows(&rows, codex);
+        rows_of(&stream.events, &event_rows, &window::steps(&rows), last.map_or(0.0, adapters::seconds), codex, &base)
+    }
+
+    fn fixture_logs(dir: &Path) -> Vec<(PathBuf, &'static str)> {
+        use fixture::*;
+        let rows = |after| loop_log(after);
+        vec![
+            (write(dir, "a.jsonl", &rows(vec![])), "claude-code"),
+            (write(dir, "b.jsonl", &rows(vec![person(100, "p1"), say(110, "s1", "ok")])), "claude-code"),
+            (write(dir, "c.jsonl", &rows(failure(40, 4).to_vec())), "claude-code"),
+            (write(dir, "d.jsonl", &codex_loop(4)), "codex"),
+            (write(dir, "e.jsonl", &[person(0, "p0")]), "claude-code"),
+            (write(dir, "f.jsonl", &rows(vec![])), "other"),
+        ]
+    }
+
+    #[test]
+    fn read_log_feeds_stretches_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stretched = 0;
+        for (path, source) in fixture_logs(dir.path()) {
+            for public in [false, true] {
+                let (new, old) = (with_alarm_rows(&path, source, public), with_alarm_rows_old(&path, source, public));
+                assert_eq!(new, old, "{}", path.display());
+                stretched += new.len();
+            }
+        }
+        assert!(stretched > 0);
+        let log = read_log(&dir.path().join("d.jsonl"), "codex").unwrap();
+        assert!(log.codex && !log.rows.is_empty() && log.last > 0.0);
+        let log = read_log(&dir.path().join("a.jsonl"), "claude-code").unwrap();
+        assert!(!log.codex && log.event_rows.len() == log.stream.events.len());
+        std::fs::create_dir_all(dir.path().join("p/s/subagents")).unwrap();
+        let sub = fixture::write(&dir.path().join("p/s/subagents"), "agent-1.jsonl", &fixture::loop_log(vec![]));
+        assert!(read_log(&sub, "claude-code").is_none());
+        assert!(read_log(&dir.path().join("f.jsonl"), "other").is_none());
+    }
+
+    #[test]
+    fn par_logs_keeps_input_order_and_matches_serial() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs: Vec<(PathBuf, &str, bool)> = fixture_logs(dir.path())
+            .into_iter()
+            .cycle()
+            .take(40)
+            .enumerate()
+            .map(|(i, (p, s))| (p, s, i % 2 == 0))
+            .collect();
+        let f = |p: &Path, s: &str, public: bool| (p.to_path_buf(), with_alarm_rows(p, s, public));
+        let serial: Vec<_> = logs.iter().map(|(p, s, b)| f(p, s, *b)).collect();
+        assert_eq!(par_logs(&logs, f), serial);
+        assert!(par_logs(&[], f).is_empty());
     }
 }
