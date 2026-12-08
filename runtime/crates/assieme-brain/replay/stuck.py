@@ -252,7 +252,7 @@ def compare(old, new, rows):
                       'old_rows': len(old_live), 'new_rows': len(new_live),
                       'dropped_no_old': sum(key(r) not in old for r in new_live),
                       'dropped_no_stretch': sum(key(r) not in tail for r in new_live if key(r) in old),
-                      'label_disagreements': 0, 'draws_used': len(draws)}))
+                      'draws_used': len(draws)}))
     return 0
 
 

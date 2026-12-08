@@ -228,7 +228,7 @@ def test_compare_reports_a_paired_difference(tmp_path, capsys):
 
     better = run('old', 'new')
     assert better['rows'] == 120 and better['old_rows'] == better['new_rows'] == 120
-    assert better['dropped_no_old'] == better['dropped_no_stretch'] == better['label_disagreements'] == 0
+    assert better['dropped_no_old'] == better['dropped_no_stretch'] == 0
     assert better['draws_used'] == 2000
     assert better['new_auroc'] == 1.0 and better['tail_auroc'] == 1.0
     assert better['difference'] > 0 and better['lower_90'] > 0 and better['lower_90'] <= better['upper_90']

@@ -132,11 +132,14 @@ fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
         }
         // An answer to a judgment notification: kept by the brain, and no window opens.
         Some(Press::Mark(useful)) => {
-            let _ = bridge::call_at(
+            let reply = bridge::call_at(
                 &bridge::brain_socket(),
                 "menu.mark",
                 json!({"key": event["key"], "kind": event["kind"], "useful": useful}),
             );
+            if !reply.is_ok_and(|r| r["ok"] == true) {
+                eprintln!("A usefulness mark could not be saved.");
+            }
         }
         None => {}
     }

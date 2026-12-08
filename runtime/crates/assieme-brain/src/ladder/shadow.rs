@@ -163,7 +163,7 @@ const TRAIL_MAX: usize = 20_000;
 
 /// Calls without a successful edit or a passing test, inside an open non-polling stretch, that raise "No progress".
 pub(crate) const TAIL_ALERT: usize = 40;
-const TAIL_FRESH_S: i64 = 30 * 60;
+const TAIL_FRESH_S: i64 = 5 * 60;
 
 /// An agent's latest "No progress" row: the alarm's time and the calls since its last edit or passing test.
 #[derive(Debug, Clone, PartialEq)]
@@ -173,7 +173,7 @@ pub(crate) struct Tail {
     pub calls: u64,
 }
 
-/// The "No progress" rows logged in the last 30 minutes, the latest per agent.
+/// The "No progress" rows logged in the last 5 minutes, the latest per agent.
 pub(crate) fn tails(log: &Path, now: Timestamp) -> Vec<Tail> {
     let mut latest: BTreeMap<String, (Timestamp, Tail)> = BTreeMap::new();
     // only the newest 64 KiB: this runs on every menu bar poll
@@ -905,7 +905,7 @@ mod tests {
         text.insert_str(0, &filler);
         std::fs::write(&log, text).unwrap();
         assert!(std::fs::metadata(&log).unwrap().len() > 64 * 1024);
-        let mut found = tails(&log, at(1850));
+        let mut found = tails(&log, at(399));
         found.sort_by(|x, y| x.agent.cmp(&y.agent));
         assert_eq!(
             found,

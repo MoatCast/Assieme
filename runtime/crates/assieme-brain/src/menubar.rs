@@ -156,7 +156,7 @@ fn mark_buttons(mut buttons: Vec<Value>) -> Vec<Value> {
 /// team state.
 pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), s(p, "kind"), p["useful"].as_bool());
     if key.is_empty() || key.len() > 512 || !["stalls", "progress"].contains(&kind) || useful.is_none() {
         return json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
@@ -167,17 +167,28 @@ pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
         .is_none_or(|d| std::fs::create_dir_all(d).is_ok())
         .then(|| std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(file))
         .and_then(Result::ok)
-        .is_some_and(|mut f| f.write_all(line.as_bytes()).is_ok());
+        // `mode` applies only to a new file; an older one may have been created wider
+        .is_some_and(|mut f| {
+            f.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok() && f.write_all(line.as_bytes()).is_ok()
+        });
     if kept { json!({"ok": true}) } else { json!({"ok": false, "detail": "This mark could not be saved."}) }
 }
 
-/// `{kind: {useful, not_useful}}` over the marks kept in `file`.
+/// `{kind: {useful, not_useful}}` over the marks kept in `file`: each key counts once, by its last mark.
 pub fn mark_counts(file: &Path) -> Value {
-    let mut out = Map::new();
+    let mut last = BTreeMap::new();
     for row in
         std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
     {
-        let (Some(kind), Some(useful)) = (row["kind"].as_str(), row["useful"].as_bool()) else { continue };
+        let (Some(key), Some(kind), Some(useful)) =
+            (row["key"].as_str(), row["kind"].as_str(), row["useful"].as_bool())
+        else {
+            continue;
+        };
+        last.insert(key.to_string(), (kind.to_string(), useful));
+    }
+    let mut out = Map::new();
+    for (kind, useful) in last.into_values() {
         let n = out.entry(kind).or_insert_with(|| json!({"useful": 0, "not_useful": 0}));
         let which = if useful { "useful" } else { "not_useful" };
         n[which] = json!(n[which].as_u64().unwrap_or(0) + 1);
@@ -556,12 +567,12 @@ impl Menubar {
         out
     }
 
-    /// "Not making progress": each agent's tail row, once per alarm. An agent already shown as stuck gets its stuck
-    /// notification alone.
+    /// "Not making progress": each working agent's tail row, once per alarm. An agent shown as stuck gets its stuck
+    /// notification alone, and one that has recovered gets none.
     fn progress(teams: &Teams, tails: &[Tail]) -> Events {
         let mut out = vec![];
         for (name, built, matched) in teams {
-            for p in panes_of(built).filter(|p| p["state"] != "stuck") {
+            for p in panes_of(built).filter(|p| p["state"] == "working") {
                 let Some(a) = matched.get(s(p, "address")) else { continue };
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
@@ -606,7 +617,7 @@ impl Menubar {
                         &Value::Null,
                         "Team stalled",
                         s(st, "text"),
-                        mark_buttons(vec![]),
+                        mark_buttons(labels(&[])),
                     ),
                 )
             })
@@ -913,9 +924,27 @@ mod tests {
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         let sent = poll(&bar, &teams, &json!({}));
         assert!(sent.iter().all(|e| s(e, "kind") != "progress"), "{sent:?}");
-        // the same row notifies once the pane is working
+        // the same row notifies while the pane is working and the alarm is recent
         let (bar, teams, _home) = self::bar(&tmp, "working");
-        assert_eq!(poll(&bar, &teams, &json!({})).iter().filter(|e| s(e, "kind") == "progress").count(), 1);
+        let n = |at| {
+            bar.events(&teams, &[], &[], at, &json!({}), &Value::Null)
+                .iter()
+                .filter(|e| s(e, "kind") == "progress")
+                .count()
+        };
+        assert_eq!(n(now()), 1);
+        // and not once the agent has recovered, whose row is more than 5 minutes old
+        assert_eq!(n(now() + jiff::SignedDuration::from_secs(301)), 0);
+    }
+
+    #[test]
+    fn a_tail_older_than_five_minutes_does_not_notify() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (bar, teams, _home) = bar(&tmp, "working");
+        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        let later = now() + jiff::SignedDuration::from_secs(301);
+        assert!(bar.events(&teams, &[], &[], later, &json!({}), &Value::Null).is_empty());
     }
 
     fn marks() -> Value {
@@ -934,7 +963,8 @@ mod tests {
         assert!(tail["key"].as_str().is_some_and(|k| k.starts_with("tail|")));
         let stall = json!({"quiet_seconds": 0, "text": "Team stalled.", "roots": [{"agent": "a"}]});
         let sent = Menubar::stalls(&[stall]);
-        assert_eq!(sent[0].1["buttons"], marks());
+        assert_eq!(sent[0].1["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
+        assert_eq!(sent[0].1["buttons"][0]["label"], "Open");
         let other = event("ready", None, None, None, &Value::Null, "Ready to review", "", vec![]);
         assert_eq!(other["buttons"], json!([]));
     }
@@ -948,6 +978,30 @@ mod tests {
         let line: Value = serde_json::from_str(std::fs::read_to_string(&file).unwrap().trim()).unwrap();
         assert_eq!(line, json!({"at": iso(now()), "key": p["key"], "kind": "progress", "useful": true}));
         use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn mark_counts_take_the_last_mark_for_each_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        for (key, useful) in [("a", true), ("a", false), ("b", true), ("a", true)] {
+            log_mark(&file, &json!({"key": key, "kind": "progress", "useful": useful}), now());
+        }
+        assert_eq!(mark_counts(&file), json!({"progress": {"useful": 2, "not_useful": 0}}));
+    }
+
+    #[test]
+    fn menu_mark_narrows_an_existing_file_to_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            log_mark(&file, &json!({"key": "k", "kind": "stalls", "useful": false}), now()),
+            json!({"ok": true})
+        );
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     }
 

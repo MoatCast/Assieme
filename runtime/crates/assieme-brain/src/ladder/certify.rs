@@ -471,6 +471,13 @@ mod tests {
         x[1] = Value::Null; // a NaN feature
         std::fs::write(d.path().join("parity.json"), json!({"features": [x], "p": [0.5]}).to_string()).unwrap();
         assert!(check_parity(d.path()).is_err());
+        // an infinite feature, written as the text a Python dump would produce
+        let row =
+            vec!["0.0"; n].into_iter().enumerate().map(|(i, v)| if i == 1 { "1e400" } else { v }).collect::<Vec<_>>();
+        std::fs::write(d.path().join("parity.json"), format!(r#"{{"features": [[{}]], "p": [0.5]}}"#, row.join(",")))
+            .unwrap();
+        let err = check_parity(d.path()).unwrap_err();
+        assert!(err.contains("not a finite number"), "{err}");
         std::fs::write(d.path().join("parity.json"), json!({"features": [], "p": []}).to_string()).unwrap();
         assert!(check_parity(d.path()).unwrap_err().contains("no rows"));
         let mut scale = vec![1.0; n];
@@ -649,8 +656,8 @@ mod tests {
         std::fs::write(stuck.join("threshold.json"), json!({"claude": null, "codex": null}).to_string()).unwrap();
         std::fs::write(stuck.join("oof.jsonl"), "").unwrap();
         let file = d.path().join("ladder/marks.jsonl");
-        for useful in [true, true, false] {
-            let p = json!({"key": "k", "kind": "progress", "useful": useful});
+        for (key, useful) in [("a", true), ("b", true), ("c", false)] {
+            let p = json!({"key": key, "kind": "progress", "useful": useful});
             crate::menubar::log_mark(&file, &p, now);
         }
         let r = report(&stuck).unwrap();
