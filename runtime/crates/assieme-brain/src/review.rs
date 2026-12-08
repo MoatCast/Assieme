@@ -817,6 +817,9 @@ impl Review {
                 let said = format!("{}{}", r.err, r.out);
                 let new = tip(project, base);
                 if new != old && git(project, &["merge-base", "--is-ancestor", commit, &new]).ok() {
+                    if merging(&checkout) {
+                        git(&checkout, &["merge", "--quit"]); // the commit is made; its MERGE_HEAD would block the next merge
+                    }
                     return Ok((old, new)); // stopped after the merge commit was made (a slow post-merge hook): it stands
                 }
                 // a hook that failed or was stopped before the commit leaves the merge's files staged and no MERGE_HEAD;
@@ -1734,6 +1737,8 @@ mod tests {
         assert!(lock(&w.review.state).undos.contains_key(uid), "no Undo record");
         let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
         assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
+        assert!(!w.project.join(".git/MERGE_HEAD").exists(), "the stopped merge left MERGE_HEAD");
+        assert_eq!(sh(&w.project, &["status", "--porcelain"]), "", "the stopped merge left changes");
     }
 
     /// A commit added after the person looked is never merged unseen.
