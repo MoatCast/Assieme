@@ -76,8 +76,10 @@ fn hook_with(env: &Env, state: &str, stdin: &[u8], vars: &[(&str, &str)]) -> Ran
     Ran { out: reader.join().unwrap(), wall, cpu: time(usage.ru_utime) + time(usage.ru_stime) }
 }
 
-/// The middle value.
-fn median(mut d: Vec<Duration>) -> Duration {
+/// How much longer, in the middle run, each hook took than the control run beside it: a wait costs no CPU, so only
+/// this shows it, and the machine's load falls on both runs alike.
+fn waited(runs: &[(Ran, Ran)]) -> Duration {
+    let mut d: Vec<_> = runs.iter().map(|(r, control)| r.wall.saturating_sub(control.wall)).collect();
     d.sort();
     d[d.len() / 2]
 }
@@ -167,17 +169,20 @@ fn no_terminal_id_sends_nothing() {
 
 #[test]
 fn no_brain_still_reports_state_fast() {
-    let env = isolated();
+    let (env, control) = (isolated(), isolated());
     let dir = env.root.join("state/assieme");
     std::fs::create_dir_all(&dir).unwrap();
     for stale in [false, true] {
         if stale {
             std::fs::write(dir.join("brain.sock"), b"").unwrap();
         }
-        let runs: Vec<_> = (0..20).map(|_| hook_with(&env, "idle", STOP, &T3)).collect();
-        assert!(runs.iter().all(|r| r.out == IDLE), "stale file: {stale}");
-        let best = runs.iter().map(|r| r.cpu).min().unwrap();
+        let runs: Vec<_> =
+            (0..20).map(|_| (hook_with(&env, "idle", STOP, &T3), hook_with(&control, "idle", STOP, &[]))).collect();
+        assert!(runs.iter().all(|(r, _)| r.out == IDLE), "stale file: {stale}");
+        let best = runs.iter().map(|(r, _)| r.cpu).min().unwrap();
         assert!(best < Duration::from_millis(20), "stale file: {stale}, {best:?}");
+        // a wait on the stale file costs no CPU: it shows only against a control run that sends nothing
+        assert!(waited(&runs) < Duration::from_millis(10), "stale file: {stale}, {:?}", waited(&runs));
     }
 }
 
@@ -198,7 +203,7 @@ fn a_stalled_brain_never_holds_the_hook() {
         (0..50).map(|_| (hook_with(&env, "idle", done, &T3), hook_with(&no_brain, "idle", done, &T3))).collect();
     assert!(runs.iter().all(|(r, _)| r.out == IDLE));
     let slowest = runs.iter().map(|(r, _)| r.cpu).max().unwrap();
-    let waited = median(runs.iter().map(|(r, control)| r.wall.saturating_sub(control.wall)).collect());
+    let waited = waited(&runs);
     eprintln!("hook slowest of 50 with a stalled brain, with its shell: {slowest:?} CPU; waited {waited:?} more");
     assert!(slowest < Duration::from_millis(20), "{slowest:?}");
     // a hold shows here as the time it holds; half the budget leaves room for the noise a busy machine adds
@@ -212,16 +217,19 @@ fn a_megabyte_payload_stays_in_budget() {
     let big = serde_json::json!({"hook_event_name": "PostToolUse", "tool_name": "shell",
         "tool_input": {"command": "cat big"}, "tool_response": "x".repeat(1 << 20)})
     .to_string();
-    let mut best = Duration::MAX;
+    let (control, mut runs) = (isolated(), vec![]);
     for _ in 0..20 {
         let r = hook_with(&env, "idle", big.as_bytes(), &T3);
         assert_eq!(r.out, IDLE);
-        best = best.min(r.cpu);
+        runs.push((r, hook_with(&control, "idle", STOP, &[])));
         let line = next_line(&l, Duration::from_secs(2)).expect("a connection");
         assert!(line.trim_end().len() <= HOOK_PAYLOAD_MAX, "{}", line.len());
         assert_eq!(signal(&line)["event"]["type"], "tool_done");
     }
+    let best = runs.iter().map(|(r, _)| r.cpu).min().unwrap();
     assert!(best < Duration::from_millis(20), "{best:?}");
+    // sending a megabyte must not wait on the brain: against a run that sends nothing
+    assert!(waited(&runs) < Duration::from_millis(10), "{:?}", waited(&runs));
 }
 
 #[test]
