@@ -35,12 +35,12 @@ fn adapters_text_of_4() {
 
 /// From teammap.
 fn adapters_claude_code_5() {
-    let _ = adapters::claude_code(any(), any(), any(), None, None, any());
+    let _ = adapters::claude_code(any(), any(), any(), None, None, any(), None);
 }
 
 /// From teammap.
 fn adapters_codex_6() {
-    let _ = adapters::codex(any(), any(), any());
+    let _ = adapters::codex(any(), any(), any(), None);
 }
 
 /// From teammap.

@@ -137,12 +137,15 @@ pub fn read(file: Option<&Path>) -> Vec<Decision> {
 
 const FORGET_AFTER: i64 = 12 * 3600; // an agent not seen for this long is dropped
 
-/// The agents the brain watches, as (transcript, source). Only Claude Code and Codex have one.
+const LISTED_HOURS: f64 = 1.0; // a quiet session keeps its state (`FORGET_AFTER`) for when it resumes
+
+/// The transcripts the brain watches, as (transcript, source): every active main one, not only each folder's newest.
+/// Only Claude Code and Codex have one.
 pub fn agents_now(claude: &Path, codex: &Path, now: Timestamp) -> Vec<(PathBuf, String)> {
-    super::not_staged(status::collect(claude, codex, now, 12.0, false, status::running_cwds().as_ref(), None))
+    status::transcripts(claude, codex, now, LISTED_HOURS)
         .into_iter()
-        .filter(|a| !teammap::is_own_session(a))
-        .map(|a| (a.path, a.source))
+        .filter(|(.., cwd)| !cwd.as_deref().is_some_and(super::staged) && !teammap::is_own_cwd(cwd.as_deref()))
+        .map(|(p, s, _)| (p, s))
         .collect()
 }
 
@@ -194,6 +197,10 @@ pub(crate) fn tails(log: &Path, now: Timestamp) -> Vec<Tail> {
 
 struct Watched {
     cursor: Cursor,
+    /// Just past the last whole line read, and the log's length and inode as stated before that read.
+    offset: u64,
+    len: u64,
+    ino: u64,
     counting: Counting,
     /// The events since the last prompt, for the turn-end check.
     turn: Vec<Event>,
@@ -279,6 +286,23 @@ pub struct Runner {
     pauses: Mutex<super::pauserules::Pauses>,
 }
 
+/// The rows from byte `start` and the offset just past the last whole line, as `events::tail_rows` gives them: a
+/// Codex read starts with the log's first row.
+fn rows_from(path: &Path, source: &str, start: u64) -> std::io::Result<(super::nudge::Rows, u64)> {
+    let (mut rows, end) = status::rows_between(path, start)?;
+    if source == "codex"
+        && let Some(first) = crate::adapters::into_object(status::first_row(path)?)
+    {
+        rows.insert(0, first);
+    }
+    Ok((rows, end))
+}
+
+/// The stream `events::read` builds from these rows.
+fn stream_of(source: &str, rows: &[Map<String, Value>]) -> events::Stream {
+    if source == "codex" { events::codex(rows) } else { events::claude(rows) }
+}
+
 /// The session id a transcript's path names: a Claude Code transcript's file name, a Codex rollout's trailing id.
 // shortcut: Codex's id is read from its file name, which ends in the `session_meta` id; read the row if that changes
 fn session_of(path: &Path, source: &str) -> String {
@@ -326,17 +350,40 @@ impl Runner {
             None => w.closed.clear(),
         };
         for (path, source) in agents {
-            // shortcut: every tick reads each log's whole tail again; keep a file offset if the step shows up in profiles
-            let stream = events::read(path, source, Some(status::TAIL_BYTES));
             if let Some(w) = watched.get_mut(path) {
                 w.seen = now;
             }
-            let Some(last) = cursors(&stream.events).max() else { continue }; // unreadable or damaged: try again later
+            if !matches!(source.as_str(), "claude-code" | "codex") {
+                continue;
+            }
+            // stated before the read: a write during it shows next tick; a same-length in-place rewrite goes
+            // unnoticed, as transcripts are only appended to
+            let Ok(m) = std::fs::metadata(path) else { continue };
+            let (len, ino) = (m.len(), status::ino(&m));
+            if let Some(w) = watched.get(path) {
+                if (w.len, w.ino) == (len, ino) {
+                    continue; // unchanged
+                }
+                if len < w.offset || w.ino != ino {
+                    watched.remove(path); // replaced or truncated: seen afresh
+                }
+            }
+            // the old offset's 512 KiB of context and every byte since; at first sight, today's tail
+            let offset = watched.get(path).map_or(len, |w| w.offset);
+            let Ok((rows, end)) = rows_from(path, source, offset.saturating_sub(status::TAIL_BYTES)) else { continue };
+            let stream = stream_of(source, &rows);
+            if let Some(w) = watched.get_mut(path) {
+                (w.offset, w.len, w.ino) = (end, len, ino);
+            }
+            let Some(last) = cursors(&stream.events).max() else { continue }; // damaged: try again later
             let Some(w) = watched.get_mut(path) else {
                 let salt = salted.get_or_insert_with(|| salt(&dir));
                 let repo = stream.cwd.as_deref().map(|c| repo_id(&root(c), salt));
                 let mut w = Watched {
                     cursor: last,
+                    offset: end,
+                    len,
+                    ino,
                     counting: Counting::new(self.th),
                     turn: vec![],
                     trail: vec![],
@@ -360,8 +407,8 @@ impl Runner {
             };
             // the normal stays as at first sight, as replay judges a session against the steps before it: folding the
             // agent's own steps in would let a costly session raise its own baseline
-            // shortcut: a row written with a time before the cursor is not counted (18 of 7,008 recorded rows run
-            // backwards); keep a file offset if that matters
+            // the cursor decides what is new, as the read overlaps rows already counted; a row written with a time
+            // before it is not counted (18 of 7,008 recorded rows run backwards)
             let new: Vec<bool> = cursors(&stream.events).map(|c| c > w.cursor).collect();
             w.cursor = w.cursor.max(last);
             let agent = path.to_string_lossy();
@@ -415,7 +462,7 @@ impl Runner {
                         };
                         let stages = stages.get_or_insert_with(|| super::nudge::load_stages(&dir));
                         let salt = salted.get_or_insert_with(|| salt(&dir)).clone();
-                        let mut rows = || events::tail_rows(path, source, Some(status::TAIL_BYTES));
+                        let mut rows = || rows.clone();
                         t.alarm(&seen, stages, &salt, &mut rows, now, &dir);
                     }
                 }
@@ -435,7 +482,6 @@ impl Runner {
                     let since = w.turn.first().map_or(at, |e| e.at);
                     // the blocked command, for the card: read only when Keeps acting fires after a blocked call
                     if let Some(b) = detail["blocker"].as_str().and_then(super::blockers::Blocker::of_name) {
-                        let rows = events::tail_rows(path, source, Some(status::TAIL_BYTES));
                         let kind = if source == "codex" { "codex" } else { "claude-code" };
                         detail["command"] = super::nudge::evidence(&rows, kind, b.detector(), at).command.into();
                     }
@@ -914,5 +960,173 @@ mod tests {
                 Tail { agent: "/b".into(), alarm: at(95), calls: 42 }
             ]
         );
+    }
+
+    fn log(path: &Path, cwd: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let at = |m: i64| (status::now_utc() - jiff::SignedDuration::from_mins(m)).to_string();
+        let rows = [
+            json!({"type": "user", "timestamp": at(10), "cwd": cwd, "message": {"role": "user", "content": "go"}}),
+            json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+                   "stop_reason": "end_turn"}}),
+        ];
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    #[test]
+    fn agents_now_lists_only_the_last_hour() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, old) = (tmp.path().join("claude/-p/new.jsonl"), tmp.path().join("claude/-p/old.jsonl"));
+        log(&new, "/tmp/p");
+        log(&old, "/tmp/p");
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(ago).unwrap();
+        let got = agents_now(&tmp.path().join("claude"), &tmp.path().join("codex"), status::now_utc());
+        assert_eq!(got, vec![(new, "claude-code".to_string())]);
+    }
+
+    #[test]
+    fn agents_now_skips_staged_and_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("claude");
+        log(&root.join("-a/s.jsonl"), &format!("{}run1", super::super::staged_root()));
+        log(&root.join("-b/s.jsonl"), crate::answers::default_workdir().to_str().unwrap());
+        let keep = root.join("-c/s.jsonl");
+        log(&keep, "/tmp/p");
+        let got = agents_now(&root, &tmp.path().join("codex"), status::now_utc());
+        assert_eq!(got, vec![(keep, "claude-code".to_string())]);
+    }
+
+    /// Rows that build no event, `kib` KiB in all.
+    fn filler(t: &mut Log, kib: usize) {
+        (0..kib / 10).for_each(|_| t.add(json!({"type": "progress", "data": "x".repeat(10 * 1024)})));
+    }
+    fn watched<T>(r: &Runner, path: &Path, f: impl FnOnce(&Watched) -> T) -> T {
+        f(&r.agents.lock().unwrap()[path])
+    }
+
+    #[test]
+    fn a_burst_larger_than_the_tail_is_not_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        (0..3).for_each(|_| t.call("Bash", json!({"command": "cargo test"})));
+        filler(&mut t, 700);
+        r.tick(&agents, at(100), Some(&log));
+        let runs = watched(&r, &t.path, |w| w.turn.iter().filter(|e| e.test.is_some()).count());
+        assert_eq!(runs, 3);
+    }
+
+    /// A Codex rollout with its `session_meta` and a prompt.
+    fn codex_log(tmp: &tempfile::TempDir) -> (PathBuf, Vec<(PathBuf, String)>) {
+        let path = tmp.path().join("rollout-2026-12-08T00-00-00-0193a2b4-0000-7000-8000-000000000000.jsonl");
+        let rows = [
+            json!({"type": "session_meta", "timestamp": at(1).to_string(), "payload": {"id": "s", "cwd": "/no/such"}}),
+            json!({"type": "response_item", "timestamp": at(2).to_string(), "payload":
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go on"}]}}),
+        ];
+        std::fs::write(&path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        (path.clone(), vec![(path, "codex".to_string())])
+    }
+
+    #[test]
+    fn a_partial_line_waits_for_its_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, agents) = codex_log(&tmp);
+        let log = tmp.path().join("shadow.jsonl");
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        let stop = json!({"type": "event_msg", "timestamp": at(3).to_string(), "payload": {"type": "task_complete"}});
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        write!(f, "{stop}").unwrap();
+        let stops = |r: &Runner| watched(r, &path, |w| w.trail.iter().filter(|e| e.kind == Kind::Stop).count());
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(stops(&r), 0);
+        writeln!(f).unwrap();
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(stops(&r), 1);
+        // a later row makes the next read cover the stop again: the cursor keeps it from counting twice
+        let pad = json!({"type": "response_item", "timestamp": at(4).to_string(), "payload": {"type": "reasoning"}});
+        writeln!(f, "{pad}").unwrap();
+        r.tick(&agents, at(100), Some(&log));
+        assert_eq!(stops(&r), 1);
+    }
+
+    #[test]
+    fn an_idle_transcript_costs_a_stat() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        filler(&mut t, 1024);
+        t.call("Bash", json!({"command": "ls"}));
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        let read = |r: &Runner| {
+            status::BETWEEN_BYTES.with(|c| c.set(0));
+            r.tick(&agents, at(100), Some(&log));
+            status::BETWEEN_BYTES.with(|c| c.get())
+        };
+        assert_eq!(read(&r), 0);
+        filler(&mut t, 10);
+        assert!(read(&r) < 600 * 1024);
+    }
+
+    #[test]
+    fn a_replaced_or_truncated_log_starts_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, agents, log) = setup(&tmp);
+        t.prompt();
+        let r = Runner::new(Thresholds::default());
+        r.tick(&agents, at(100), Some(&log));
+        let short = std::fs::read(&t.path).unwrap();
+        t.prompt();
+        (0..4).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        assert_eq!(r.tick(&agents, at(100), Some(&log)).len(), 1); // repeat_same
+        let len = |p: &Path| std::fs::metadata(p).unwrap().len();
+        // the same bytes under a new inode: seen afresh, nothing counted again
+        let copy = tmp.path().join("copy.jsonl");
+        std::fs::copy(&t.path, &copy).unwrap();
+        std::fs::rename(&copy, &t.path).unwrap();
+        assert!(r.tick(&agents, at(100), Some(&log)).is_empty());
+        assert_eq!(watched(&r, &t.path, |w| w.offset), len(&t.path));
+        // cut back to its first row: seen afresh, then new rows count
+        std::fs::write(&t.path, &short).unwrap();
+        assert!(r.tick(&agents, at(100), Some(&log)).is_empty());
+        assert_eq!(watched(&r, &t.path, |w| (w.offset, w.cursor)), (short.len() as u64, (at(1), 0)));
+        t.prompt();
+        (0..4).for_each(|_| t.call("Bash", json!({"command": "ls"})));
+        assert_eq!(r.tick(&agents, at(100), Some(&log)).len(), 1);
+        assert_eq!(read(Some(&log)).len(), 2);
+    }
+
+    #[test]
+    fn live_events_match_today_s_tail_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut t, _, _) = setup(&tmp);
+        for i in 0..40 {
+            t.prompt();
+            t.call("Bash", json!({"command": format!("cargo test step{i}")}));
+            filler(&mut t, 20);
+            t.stop();
+        }
+        let (codex, _) = codex_log(&tmp);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&codex).unwrap();
+        for i in 0..40 {
+            let row = |kind: &str, p: Value| json!({"type": kind, "timestamp": at(10 + i).to_string(), "payload": p});
+            let pad = json!({"type": "message", "role": "developer", "content": "x".repeat(20 * 1024)});
+            writeln!(f, "{}", row("response_item", pad)).unwrap();
+            writeln!(f, "{}", row("event_msg", json!({"type": "task_complete"}))).unwrap();
+        }
+        for (path, source) in [(&t.path, "claude-code"), (&codex, "codex")] {
+            let len = std::fs::metadata(path).unwrap().len();
+            assert!(len > status::TAIL_BYTES);
+            let (rows, end) = rows_from(path, source, len.saturating_sub(status::TAIL_BYTES)).unwrap();
+            assert_eq!(end, len);
+            let today = events::read(path, source, Some(status::TAIL_BYTES)).events;
+            assert!(today.len() > 20, "{source}");
+            assert_eq!(stream_of(source, &rows).events, today, "{source}");
+        }
     }
 }

@@ -64,28 +64,40 @@ pub struct Today {
     codex_dir: PathBuf,
     /// (sessions, when last read, whether any read finished)
     got: Mutex<(Arc<Vec<Session>>, Option<Timestamp>, bool)>,
+    claude_reuse: adapters::ClaudeReuse,
+    codex_reuse: adapters::CodexReuse,
 }
 
 impl Today {
     fn new(claude_dir: &Path, codex_dir: &Path) -> Today {
-        Today { claude_dir: claude_dir.into(), codex_dir: codex_dir.into(), got: Mutex::default() }
+        Today {
+            claude_dir: claude_dir.into(),
+            codex_dir: codex_dir.into(),
+            got: Mutex::default(),
+            claude_reuse: Default::default(),
+            codex_reuse: Default::default(),
+        }
     }
 
+    /// Reads outside the lock: readers keep the last sessions meanwhile, and the time set first stops a second refresh.
     fn refresh(&self, now: Timestamp) {
-        let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
-        if got.1.is_some_and(|at| (now - at).as_secs_f64() < REFRESH_S) {
-            return;
+        {
+            let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
+            if got.1.is_some_and(|at| (now - at).as_secs_f64() < REFRESH_S) {
+                return;
+            }
+            got.1 = Some(now);
         }
-        got.1 = Some(now);
         let since = midnight(now);
         let (gemini, opencode) =
             (adapters::home().join(".gemini"), adapters::home().join(".local/share/opencode/opencode.db"));
         let mut all = vec![];
         if self.claude_dir.is_dir() {
-            all.extend(adapters::claude_code(&self.claude_dir, since, false, None, None, &[]));
+            let reuse = Some(&self.claude_reuse);
+            all.extend(adapters::claude_code(&self.claude_dir, since, false, None, None, &[], reuse));
         }
         if self.codex_dir.is_dir() {
-            all.extend(adapters::codex(&self.codex_dir, since, false));
+            all.extend(adapters::codex(&self.codex_dir, since, false, Some(&self.codex_reuse)));
         }
         if gemini.join("tmp").is_dir() {
             all.extend(adapters::gemini(&gemini, since, false));
@@ -93,7 +105,7 @@ impl Today {
         if opencode.is_file() {
             all.extend(adapters::opencode(&opencode, since, false));
         }
-        (got.0, got.2) = (Arc::new(all), true);
+        *self.got.lock().unwrap_or_else(|e| e.into_inner()) = (Arc::new(all), Some(now), true);
     }
 
     fn sessions(&self) -> Arc<Vec<Session>> {
@@ -811,7 +823,11 @@ fn repository(cwd: &str) -> String {
 
 /// Suggested answers run the person's own agent in a folder of ours: that session isn't one of their agents.
 pub fn is_own_session(a: &Agent) -> bool {
-    real(a.cwd.as_deref()) == real(crate::answers::default_workdir().to_str())
+    is_own_cwd(a.cwd.as_deref())
+}
+
+pub fn is_own_cwd(cwd: Option<&str>) -> bool {
+    real(cwd) == real(crate::answers::default_workdir().to_str())
 }
 
 /// The folders Assieme's own agents work in: running terminals', and those of terminals that ended within the time
@@ -1029,7 +1045,8 @@ impl Brain {
     }
 
     /// Within this, on this thread, logs and terminals are read once: a poll asks about every team, and each would read
-    /// them all again. Outside it, every call is fresh, so a press always acts on what is true now.
+    /// them all again; the logs' reading may be up to 5 s old. Outside it, every call is fresh, so a press always acts
+    /// on what is true now.
     pub fn one_view<T>(&self, f: impl FnOnce() -> T) -> T {
         SEEN.with(|s| *s.borrow_mut() = Some(Seen::new()));
         let _end = EndView;
@@ -1045,11 +1062,13 @@ impl Brain {
             .collect()
     }
 
-    /// Every agent the logs show, read once per view.
+    /// Every agent the logs show, read once per view. A view (a poll) shares the brain's reading of the last 5 s.
     pub fn collect(&self, now: Timestamp) -> Vec<Agent> {
         once("agents", || {
-            let running = once("running", status::running_cwds);
-            status::collect(&self.claude_dir, &self.codex_dir, now, 12.0, false, running.as_ref(), None)
+            if SEEN.with(|s| s.borrow().is_some()) {
+                return status::LIVE.get(&self.claude_dir, &self.codex_dir, now, std::time::Instant::now()).to_vec();
+            }
+            status::collect(&self.claude_dir, &self.codex_dir, now, 12.0, false, status::running_cwds().as_ref(), None)
         })
     }
 
@@ -1964,6 +1983,46 @@ mod found_tests {
 }
 
 #[cfg(test)]
+mod press_tests {
+    use super::*;
+    use crate::review::testkit::{ENV, FakeCore, Temp};
+
+    /// A poll reuses the shared reading for 5 s; a press right after it reads the logs again.
+    #[test]
+    fn a_press_reads_fresh() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let _core = FakeCore::start(&sock, [("terminal.list", json!({"terminals": []}))].into());
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        let now = status::now_utc();
+        let at = |min: i64| (now - jiff::SignedDuration::from_mins(min)).to_string();
+        let log = tmp.0.join("claude/-p/s1.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let rows = [
+            json!({"type": "user", "timestamp": at(10), "cwd": tmp.0.join("work"), "message": {"role": "user", "content": "go"}}),
+            json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+                   "stop_reason": "end_turn"}}),
+        ];
+        std::fs::write(&log, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        // `last`, not the state: the state also depends on which agents run on this machine
+        let last = |agents: Vec<Agent>| agents[0].last.map(|t| t.as_second());
+        assert_eq!(
+            last(brain.one_view(|| brain.collect(now))),
+            Some((now - jiff::SignedDuration::from_mins(9)).as_second())
+        );
+        let more = json!({"type": "user", "timestamp": at(0), "message": {"role": "user", "content": "more"}});
+        std::fs::write(&log, std::fs::read_to_string(&log).unwrap() + &format!("{more}\n")).unwrap();
+        let (_, agents, _) = brain.resolve("crew", now + std::time::Duration::from_secs(1));
+        assert_eq!(last(agents), Some(now.as_second()));
+    }
+}
+
+#[cfg(test)]
 mod timeline_tests {
     use super::*;
     use crate::model::Turn;
@@ -1981,5 +2040,52 @@ mod timeline_tests {
         // 10:00-10:10 and 10:11-10:20 are a minute apart: one span; 11:00 has no later call
         assert_eq!(busy_spans(&[&x], t("00:00")), vec![(ms("10:00"), ms("10:20")), (ms("11:00"), ms("11:00"))]);
         assert_eq!(busy_spans(&[&x], t("10:30")), vec![(ms("11:00"), ms("11:00"))], "before `since` is left out");
+    }
+}
+
+#[cfg(test)]
+mod today_tests {
+    use super::*;
+    use crate::adapters::{PARSES, tests::fixture};
+
+    #[test]
+    fn one_adapter_does_not_evict_the_other() {
+        let d = fixture();
+        let today = Today::new(&d.path().join("claude"), &d.path().join("codex"));
+        // local midday of the fixture's second day: both refreshes share one midnight, and its rows are that day's
+        let at = jiff::civil::date(2026, 12, 2).at(12, 0, 0, 0);
+        let now = at.to_zoned_datetime(TimeZone::system()).unwrap().timestamp();
+        PARSES.with(|c| c.set(0));
+        today.refresh(now);
+        assert_eq!(PARSES.with(|c| c.replace(0)), 6, "four Claude Code logs and two Codex logs");
+        let first = today.sessions();
+        assert!(first.iter().filter(|s| s.calls > 0).count() >= 6, "{first:?}");
+        today.refresh(now + std::time::Duration::from_secs(REFRESH_S as u64 + 1));
+        assert_eq!(PARSES.with(|c| c.get()), 0, "neither adapter's call dropped the other's sessions");
+        assert_eq!(today.sessions(), first);
+    }
+
+    #[test]
+    fn refresh_releases_the_lock_while_parsing() {
+        let d = tempfile::tempdir().unwrap();
+        let row = json!({"type": "user", "timestamp": "2026-12-01T10:00:00Z", "message": {"content": "x".repeat(200)}});
+        let log = (row.to_string() + "\n").repeat(1 << 20 >> 8);
+        for i in 0..60 {
+            let p = d.path().join(format!("claude/-p{i}/s.jsonl"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, &log).unwrap();
+        }
+        let today = Today::new(&d.path().join("claude"), &d.path().join("codex"));
+        std::thread::scope(|scope| {
+            scope.spawn(|| today.refresh(Timestamp::now()));
+            while today.got.lock().unwrap().1.is_none() {
+                std::thread::yield_now();
+            }
+            // while not ready the refresh is parsing; it must not hold the lock then
+            assert!(today.got.try_lock().is_ok(), "the lock is held during the parse");
+            assert!(!today.ready(), "the refresh was still reading");
+            today.sessions();
+        });
+        assert!(today.ready());
     }
 }

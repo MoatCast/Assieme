@@ -161,9 +161,9 @@ fn call(root: &Path, f: &str, a: &Value) -> Value {
     match f {
         "limits.read" => limits::read(&p("claude"), &p("codex"), now()).unwrap(),
         "adapters.claude_code" => {
-            sessions(adapters::claude_code(&p("claude"), since(), show, Some(&p("none.json")), None, &[]))
+            sessions(adapters::claude_code(&p("claude"), since(), show, Some(&p("none.json")), None, &[], None))
         }
-        "adapters.codex" => sessions(adapters::codex(&p("codex"), since(), show)),
+        "adapters.codex" => sessions(adapters::codex(&p("codex"), since(), show, None)),
         "adapters.gemini" => sessions(adapters::gemini(&p("gemini"), since(), show)),
         "adapters.opencode" => sessions(adapters::opencode(&p("opencode.db"), since(), show)),
         "adapters.box_metrics" => Value::Array(adapters::box_metrics(&p("boxes.jsonl"), since())),
