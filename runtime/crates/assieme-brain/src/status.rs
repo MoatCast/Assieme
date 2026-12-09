@@ -384,7 +384,7 @@ fn codex_log(path: &Path, show_text: bool, keep: bool) -> Read<(Agent, Option<Va
 }
 
 /// Every main transcript modified within `hours` that has a last time, as (path, source, cwd): what the ladder
-/// watches. Subagent logs and Codex logs of an internal kind (guardian and the like) stay out, as in `collect`.
+/// watches. Subagent logs and an idle Codex guardian stay out, as in `collect`.
 pub fn transcripts(
     claude_dir: &Path,
     codex_dir: &Path,
@@ -406,9 +406,9 @@ pub fn transcripts(
     for p in crate::adapters::glob_deep(codex_dir).into_iter().filter(recent) {
         let Ok((a, Some(meta))) = codex_log(&p, false, true) else { continue };
         let first = Map::from_iter([("payload".to_string(), meta.clone())]);
-        let sub = meta.pointer("/source/subagent").and_then(Value::as_object);
-        let internal = sub.and_then(|s| s.get("other")).is_some_and(util::is_set);
-        if a.last.is_some() && !internal && !crate::ladder::subagent_log(&p, &[first]) {
+        let kind = meta.pointer("/source/subagent/other").and_then(Value::as_str);
+        let idle_guardian = kind == Some("guardian") && a.state != "working";
+        if a.last.is_some() && !idle_guardian && !crate::ladder::subagent_log(&p, &[first]) {
             let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
             out.push((p, a.source, cwd));
         }
@@ -1661,9 +1661,13 @@ mod collect_cache_tests {
         let cli = codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
         codex(root, "rollout-2.jsonl", &cwd, "th2", json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}}));
         codex(root, "rollout-3.jsonl", &cwd, "th3", json!({"subagent": {"other": "guardian"}}));
+        // another internal kind is an agent of its own in `collect`, so the ladder watches it too
+        let review = codex(root, "rollout-4.jsonl", &cwd, "th4", json!({"subagent": {"other": "review"}}));
         let mut got: Vec<_> =
             transcripts(&root.join("claude"), &root.join("codex"), now_utc(), 1.0).into_iter().map(|t| t.0).collect();
         got.sort();
-        assert_eq!(got, vec![main, cli]);
+        let mut want = vec![main, cli, review];
+        want.sort();
+        assert_eq!(got, want);
     }
 }
