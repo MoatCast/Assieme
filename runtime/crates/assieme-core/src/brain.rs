@@ -183,6 +183,9 @@ async fn supervise(core_socket: PathBuf) {
             continue;
         };
         set("starting", None);
+        // another program already answering there would pass for this brain: only an answer that wasn't there before
+        // it started means it runs
+        let taken = answers(&dir.join("brain.sock"));
         let started = Instant::now();
         let ended = match spawn(&path, &dir, &core_socket) {
             Err(e) => {
@@ -195,7 +198,7 @@ async fn supervise(core_socket: PathBuf) {
                 let _pipe = child.stdin.take();
                 set("starting", pid);
                 let sock = dir.join("brain.sock");
-                let mut answered = false;
+                let mut answered = taken;
                 loop {
                     tokio::select! {
                         exit = child.wait() => {
