@@ -110,7 +110,12 @@ pub fn rows(path: &Path) -> Vec<Map<String, Value>> {
 }
 
 pub(crate) fn try_rows(path: &Path) -> std::io::Result<Vec<Map<String, Value>>> {
-    Ok(rows_iter(path)?.collect())
+    read_failed();
+    let rows = rows_iter(path)?.collect();
+    if read_failed() {
+        return Err(std::io::Error::other("the read failed part-way"));
+    }
+    Ok(rows)
 }
 
 /// [`try_rows`] one line at a time; a read error part-way ends the stream.
@@ -461,7 +466,9 @@ pub fn claude_code(
                 read_failed();
                 let read = claude_session(path, &agent, parent.as_deref(), since, show_text, &rules);
                 drop(rules); // it borrows the stamp kept below
-                match (kept.as_mut(), &read, key.filter(|_| !read_failed())) {
+                // a log whose read failed part-way is dropped, as when it could not be read at all
+                let read = if read_failed() { Err(Bad) } else { read };
+                match (kept.as_mut(), &read, key) {
                     (Some(kept), Ok(s), Some((mtime, len, ino))) => {
                         let (stamp, session) = (stamp.into_inner(), s.clone());
                         kept.insert(path.clone(), ClaudeKept { mtime, len, ino, since, stamp, agent, parent, session });
@@ -622,7 +629,8 @@ pub fn codex(root: &Path, since: Timestamp, show_text: bool, reuse: Option<&Code
                 PARSES.with(|c| c.set(c.get() + 1));
                 read_failed();
                 let read = codex_session(&path, since, show_text);
-                match (kept.as_mut(), &read, key.filter(|_| !read_failed())) {
+                let read = if read_failed() { Err(Bad) } else { read };
+                match (kept.as_mut(), &read, key) {
                     (Some(kept), Ok(got), Some((mtime, len, ino))) => {
                         kept.insert(path.clone(), CodexKept { mtime, len, ino, since, got: got.clone() });
                     }
