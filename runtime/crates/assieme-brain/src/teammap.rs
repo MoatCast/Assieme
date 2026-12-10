@@ -354,8 +354,6 @@ fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
     json!({"minutes": ((end - start) / 60_000).max(0), "fixed": fixed, "tasks_done": finished, "stopped_at": stopped_at})
 }
 
-/// The window's data for one team.
-#[allow(clippy::too_many_arguments)]
 /// A role taken out of the saved team (Remove, or an added agent's Undo) leaves its finished terminal in the core's
 /// list: it isn't the team's to start again, so it isn't shown. A team with no saved folder keeps every row.
 fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
@@ -364,6 +362,8 @@ fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
     }
 }
 
+/// The window's data for one team.
+#[allow(clippy::too_many_arguments)]
 fn build(
     team_name: &str,
     rows: &[Value],
