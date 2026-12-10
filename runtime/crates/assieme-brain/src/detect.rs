@@ -436,7 +436,7 @@ pub(crate) fn and_chain(command: &str) -> bool {
 }
 
 /// Drop what only starts the real program: variables, `uv run`, `npx`, `python -m`, `timeout 60`.
-fn core(words: &[String]) -> &[String] {
+pub(crate) fn core(words: &[String]) -> &[String] {
     static DURATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\d.]+[smhd]?$"));
     static PYTHON: LazyLock<Regex> = LazyLock::new(|| re(r"^python[\d.]*$"));
     let mut w = words;
