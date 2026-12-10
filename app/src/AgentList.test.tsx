@@ -87,3 +87,11 @@ test("rows keep their places while the pointer moves over them, so a click opens
   expect(order()).toEqual(was); // leaving the list lets it through at once
   vi.useRealTimers();
 });
+
+test("another team's list shows at once, even while the pointer holds the rows", () => { // review of bug 20
+  const team = (roles: string[]) => listModel(MAP({ panes: roles.map((r) => pane(r)) }), [], [], {}, new Date(2026, 10, 20, 14, 26));
+  const { rerender } = render(<AgentList team="shop" model={team(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(<AgentList team="docs" model={team(["writer"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
+  expect(screen.getByRole("button", { name: /^writer/ })).toBeTruthy();
+});

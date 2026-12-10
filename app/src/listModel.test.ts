@@ -116,6 +116,11 @@ test("a stopped agent of a running team stays under Done, seated; empty sections
   expect(m.done).toEqual([expect.objectContaining({ role: "a", line: "Stopped", pose: "exited" })]); // c: an outside agent, not Assieme's to start
 });
 
+test("a stopped agent with commits to review keeps its review line", () => { // review of bug 18
+  const m = model(MAP({ panes: [pane("a", { state: "exited" })] }), [waitingFor("a", 2)], [], {});
+  expect(m.done[0]).toMatchObject({ role: "a", line: "2 changes to review ›", review: 2, pose: "exited" });
+});
+
 test("groups nest under Working and Done, leading with Assieme's work", () => {
   const groups = [
     { name: "frontend", roles: ["f1", "f2", "f3", "f4"], states: {}, need_you: 0, edges: [] },

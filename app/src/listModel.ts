@@ -119,7 +119,9 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     if (startingRoles.has(p.role)) continue;
     if (p.state === "exited") {
       // a stopped agent of a running team stays, seated, so it can be started again (bug 18); outside agents can't be
-      if (!map.stopped && p.reachable !== false) done.push(row(p.role, "done", "Stopped", "mute", "done", { pose: "exited" }));
+      const n = review.get(p.role) ?? null; // its commits still wait for review after it stops
+      if (!map.stopped && p.reachable !== false)
+        done.push(row(p.role, "done", n ? plural(n, "change") + " to review ›" : "Stopped", n ? "ink" : "mute", "done", { pose: "exited", review: n || null }));
       continue;
     }
     const fix = checking.get(p.role);

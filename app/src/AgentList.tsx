@@ -97,20 +97,26 @@ function Section({ team, label, cls, items, selected, onSelect, at }: {
 export const HOLD_MS = 1500;
 
 /** The rows as they were while the pointer moves over them: a re-sort between aiming and clicking opened another agent
- *  (bug 20). A pointer resting on the list lets changes through after HOLD_MS; leaving the list lets them through at once. */
-function useHeld(model: ListModel) {
-  const [shown, setShown] = useState(model);
+ *  (bug 20). A pointer resting on the list lets changes through after HOLD_MS; leaving the list, or another team, at once. */
+function useHeld(model: ListModel, team: string | null | undefined) {
   const until = useRef(0);
-  const [tick, setTick] = useState(0);
+  const [kept, setKept] = useState(model);
+  const [keptTeam, setKeptTeam] = useState(team);
+  const [, setTick] = useState(0);
+  if (team !== keptTeam) {
+    setKeptTeam(team);
+    until.current = 0;
+  }
+  const holding = team === keptTeam && until.current > Date.now();
+  if (!holding && kept !== model) setKept(model); // kept follows the list while nothing holds it
   useEffect(() => {
-    const wait = until.current - Date.now();
-    if (wait <= 0) return setShown(model);
-    const t = setTimeout(() => setTick((n) => n + 1), wait);
+    if (!holding) return;
+    const t = setTimeout(() => setTick((n) => n + 1), until.current - Date.now());
     return () => clearTimeout(t);
-  }, [model, tick]);
+  });
   const hold = () => { until.current = Date.now() + HOLD_MS; };
   const release = () => { until.current = 0; setTick((n) => n + 1); };
-  return { shown, hold, release };
+  return { shown: holding ? kept : model, hold, release };
 }
 
 /** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
@@ -138,7 +144,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
   const doneAt = useRef<HTMLDivElement>(null);
   const [doneHidden, setDoneHidden] = useState(false);
   const [keys, setKeys] = useState(false);
-  const { shown, hold, release } = useHeld(model);
+  const { shown, hold, release } = useHeld(model, team);
 
   // The Done section out of sight: a line under the list says what is there.
   useEffect(() => {
