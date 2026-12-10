@@ -43,6 +43,17 @@ fn why(e: &net::NetError) -> &'static str {
     }
 }
 
+/// A file only the person can read, replaced whole.
+pub(crate) fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
+    let tmp = file.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp); // `mode` applies only to a new file
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(text.as_bytes())?;
+    std::fs::rename(tmp, file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,15 +66,4 @@ mod tests {
         assert_eq!(why(&net::NetError::Timeout), "failed");
         assert_eq!(why(&net::NetError::Http(500)), "failed");
     }
-}
-
-/// A file only the person can read, replaced whole.
-pub(crate) fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
-    let tmp = file.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp); // `mode` applies only to a new file
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(text.as_bytes())?;
-    std::fs::rename(tmp, file)
 }
