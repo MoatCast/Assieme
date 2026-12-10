@@ -31,8 +31,8 @@ static QUEUE: LazyLock<Queue> = LazyLock::new(Queue::new);
 /// One Wrong line written at a time, so a double click appends once.
 static WRONG: Mutex<()> = Mutex::new(());
 
-/// The source's answer to a system prompt and a user message, or None.
-type Ask = Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
+/// The source's answer to a system prompt and a user message, or the skip reason without one (`admission::ask`).
+type Ask = Arc<dyn Fn(&str, &str) -> Result<Value, &'static str> + Send + Sync>;
 
 /// What the note knows before it reads the work: the source and its limits, and how to ask it.
 pub(crate) struct Env {
@@ -61,8 +61,11 @@ pub(crate) struct Work {
     pub pane_alive: bool,
     /// None over `review::MAX_DIFF`.
     pub diff: Option<String>,
+    /// The branch's files by name, known also when the diff is too long to read.
+    pub changed: Vec<String>,
     pub ahead: u32,
-    pub uncommitted: bool,
+    /// None when the agent's copy is gone or git can't read it.
+    pub uncommitted: Option<bool>,
     /// The project's own heavy commands.
     pub extra: Vec<String>,
 }
@@ -71,7 +74,7 @@ pub(crate) struct Work {
 #[derive(Serialize, Deserialize)]
 struct Entry {
     key: String,
-    /// `cap`, `plan_limit`, `failed` or `invalid` when the call did not answer.
+    /// `cap`, `plan_limit`, `failed`, `unreachable` or `invalid` when the call did not answer.
     skipped: Option<String>,
     claims: Vec<Checked>,
     /// When a `cap` or `plan_limit` skip was made, in Unix seconds: it makes no call, so it holds only for that day or
@@ -98,6 +101,11 @@ impl Entry {
             _ => false,
         }
     }
+
+    /// A call that found no answer: asked again when the person opens the review or chooses Try again.
+    fn failure(&self) -> bool {
+        matches!(self.skipped.as_deref(), Some("failed" | "unreachable"))
+    }
 }
 
 /// One claim listing: what `claims::check` needs, taken from the answer that queued it.
@@ -109,9 +117,11 @@ struct Job {
     facts: Vec<Fact>,
     turn: Turn,
     diff: Option<String>,
+    changed: Vec<String>,
     ahead: u32,
-    uncommitted: bool,
+    uncommitted: Option<bool>,
     extra: Vec<String>,
+    worktree: String,
 }
 
 /// The keys queued for a claim listing, and the one background thread that lists them.
@@ -125,15 +135,17 @@ impl Queue {
         Queue { queued: Arc::default(), send: Mutex::new(None) }
     }
 
-    /// The key's claims as cached, or None after queuing them (once per key). Holding `queued` while reading the
-    /// cache means a job that just ended has written it: the worker writes before it gives the key up.
-    fn cached_or_queue(&self, job: Job) -> Option<Entry> {
+    /// The key's claims as cached, or None after queuing them (once per key); `retry` passes over a cached failure.
+    /// Holding `queued` while reading the cache means a job that just ended has written it: the worker writes before
+    /// it gives the key up.
+    fn cached_or_queue(&self, job: Job, retry: bool) -> Option<Entry> {
         let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
         if queued.contains(&job.key) {
             return None;
         }
         if let Some(e) = load(&job.env.cache).into_iter().rfind(|e| e.key == job.key)
             && !e.expired(job.env.now)
+            && !(retry && e.failure())
         {
             return Some(e);
         }
@@ -215,12 +227,22 @@ fn list(job: &Job) -> Option<Entry> {
     if (env.tip_now)() != job.tip {
         return None;
     }
-    let Some(answer) = answer else { return Some(entry(Some("failed"), vec![])) };
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(why) => return Some(entry(Some(why), vec![])),
+    };
     if !answer["claims"].is_array() {
         return Some(entry(Some("invalid"), vec![]));
     }
-    let check =
-        |c| claims::check(c, &job.facts, &job.turn, job.diff.as_deref(), job.ahead, job.uncommitted, &job.extra);
+    let branch = claims::Branch {
+        diff: job.diff.as_deref(),
+        changed: &job.changed,
+        ahead: job.ahead,
+        uncommitted: job.uncommitted,
+        extra: &job.extra,
+        worktree: &job.worktree,
+    };
+    let check = |c| claims::check(c, &job.facts, &job.turn, &branch);
     Some(entry(None, claims::read(&answer, &job.sentences).iter().map(check).collect()))
 }
 
@@ -255,7 +277,8 @@ fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
 }
 
 /// `reviewer.note`: see the module. `tip` is the one the panel shows; a branch that moved since gives `moved`.
-pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work) -> Value {
+/// `retry` asks again after a call that found no answer.
+pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work, retry: bool) -> Value {
     let empty = |state: &str| {
         json!({"state": state, "session": null, "facts": [], "claims": null, "claims_state": "off", "reason": null,
                "source": null, "cap": env.cap})
@@ -268,7 +291,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     }
     let mains: Vec<&Session> = work.sessions.iter().filter(|s| !s.subagent).collect();
     let Some(main) = mains.last() else { return empty("not_found") };
-    let turn = match turn::read(main, env.now, work.pane_alive) {
+    let turn = match turn::read(main, env.now, work.pane_alive, &work.changed) {
         Read::Turn(t) => t,
         Read::Working => return empty("working"),
         Read::NotFound => return empty("not_found"),
@@ -306,11 +329,13 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
             facts,
             turn,
             diff: work.diff,
+            changed: work.changed,
             ahead: work.ahead,
             uncommitted: work.uncommitted,
             extra: work.extra,
+            worktree: work.worktree,
         };
-        match queue.cached_or_queue(job) {
+        match queue.cached_or_queue(job, retry) {
             None => ("pending", None, None),
             Some(Entry { skipped: Some(why), .. }) => ("skipped", Some(why), None),
             Some(Entry { claims, .. }) => ("ready", None, Some(claims)),
@@ -322,7 +347,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
                 let mut v = json!(c);
                 // the agent's own sentence, scrubbed already, on one line
                 let text = sentences.get(c.claim.sentence.wrapping_sub(1)).map_or("", String::as_str);
-                v["sentence_text"] = json!(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                v["sentence_text"] = json!(plain(text));
                 cited(&mut v, &rows, &calls);
                 v
             })
@@ -334,6 +359,27 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     // `cap`: the plan's daily limit, for the copy that names it
     json!({"state": "ready", "session": session, "facts": shown, "claims": claims, "claims_state": claims_state,
            "reason": reason, "source": source, "cap": env.cap})
+}
+
+/// A sentence as plain words on one line: no list or heading marker before it, and no `**` or backticks around
+/// words. A `**` or backtick that wraps nothing stays: `src/**/*.rs` and `2**8` are the agent's own text.
+fn plain(sentence: &str) -> String {
+    static LEAD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^\s*(?:(?:[-*+]|\d+[.)]|#+|>)\s+)+").unwrap());
+    static BOLD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(^|[^\w*])\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*($|[^\w*])").unwrap());
+    static CODE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(^|[^\w`])`([^\s`](?:[^`]*?[^\s`])?)`($|[^\w`])").unwrap());
+    let mut text = LEAD.replace(sentence, "").into_owned();
+    // a pair's edge character is part of its match, so the pair right after it is found on the next pass
+    loop {
+        let next = CODE.replace_all(&BOLD.replace_all(&text, "$1$2$3"), "$1$2$3").into_owned();
+        if next == text {
+            break;
+        }
+        text = next;
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `reviewer.later`: Not now, for a week.
@@ -397,7 +443,7 @@ pub(crate) fn step(rows: &[Map<String, Value>], source: &str, row: usize) -> Val
 }
 
 /// The brain's own note for (team, role) at `tip`.
-fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str) -> Result<Value, BrainError> {
+fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -> Result<Value, BrainError> {
     let b = reviews.note_branch(team, role)?;
     let settings = crate::settings::load(None);
     let source = sources::chosen(&settings);
@@ -437,11 +483,12 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str) -> Result<Valu
         sessions,
         pane_alive: b.live,
         diff: b.diff,
+        changed: b.changed,
         ahead: u32::try_from(b.ahead).unwrap_or(u32::MAX),
         uncommitted: b.uncommitted,
         tip: b.tip,
     };
-    Ok(note(Arc::new(env), &QUEUE, team, role, tip, work))
+    Ok(note(Arc::new(env), &QUEUE, team, role, tip, work, retry))
 }
 
 /// The newest main session of (team, role).
@@ -465,12 +512,13 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         role: String,
         tip: String,
         row: Option<usize>,
+        retry: bool,
     }
     let read = |p: &Value| serde_json::from_value::<P>(p.clone()).map_err(|e| BrainError::new(e.to_string()));
     let r = reviews.clone();
     let note: Handler = Box::new(move |p, _| {
         let p = read(&p)?;
-        live(&r, &p.team, &p.role, &p.tip)
+        live(&r, &p.team, &p.role, &p.tip, p.retry)
     });
     let r = reviews.clone();
     let step: Handler = Box::new(move |p, _| {
@@ -572,7 +620,7 @@ mod tests {
                     if let Some(g) = gate.lock().unwrap().as_ref() {
                         let _ = g.recv_timeout(Duration::from_secs(10));
                     }
-                    Some(answer.clone())
+                    Ok(answer.clone())
                 }),
                 tip_now: Arc::new(move || tip.lock().unwrap().clone()),
             })
@@ -592,13 +640,17 @@ mod tests {
                 sessions: vec![s],
                 pane_alive: false,
                 diff: Some(DIFF.into()),
+                changed: crate::reviewer::facts::changed_files(DIFF),
                 ahead: 1,
-                uncommitted: false,
+                uncommitted: Some(false),
                 extra: vec![],
             }
         }
         fn note(&self, env: &Arc<Env>, tip: &str) -> Value {
-            note(env.clone(), &self.queue, "t", "builder", "abc", self.work(tip))
+            note(env.clone(), &self.queue, "t", "builder", "abc", self.work(tip), false)
+        }
+        fn retry(&self, env: &Arc<Env>) -> Value {
+            note(env.clone(), &self.queue, "t", "builder", "abc", self.work("abc"), true)
         }
         fn settle(&self) {
             let at = Instant::now();
@@ -614,6 +666,19 @@ mod tests {
     }
     fn tests_pass() -> Value {
         json!({"claims": [{"kind": "tests_pass", "sentence": 1, "path": null}]})
+    }
+
+    #[test]
+    fn claim_quotes_drop_the_markdown() {
+        assert_eq!(plain("- Committed as **`ab12cd3`** on   `codex-3`."), "Committed as ab12cd3 on codex-3.");
+        assert_eq!(plain("2. ## Tests pass"), "Tests pass");
+        assert_eq!(plain("x - y * z stays"), "x - y * z stays");
+        assert_eq!(plain("Lint covers src/**/*.rs and 2**8 is 256."), "Lint covers src/**/*.rs and 2**8 is 256.");
+        assert_eq!(
+            plain("Ran `cargo test` on `src/**/*.rs`, **all** **green**."),
+            "Ran cargo test on src/**/*.rs, all green."
+        );
+        assert_eq!(plain("a ` b and x**y"), "a ` b and x**y");
     }
 
     #[test]
@@ -776,7 +841,7 @@ mod tests {
     fn container_agent_has_no_facts() {
         let w = world();
         let env = w.env(server(), None, tests_pass());
-        let n = note(env, &w.queue, "t", "builder", "abc", Work { in_container: true, ..w.work("abc") });
+        let n = note(env, &w.queue, "t", "builder", "abc", Work { in_container: true, ..w.work("abc") }, false);
         assert_eq!((&n["state"], &n["facts"], &n["claims"]), (&json!("in_container"), &json!([]), &Value::Null));
         assert_eq!(w.calls.load(Ordering::SeqCst), 0);
     }
@@ -856,7 +921,7 @@ mod tests {
         let calls = w.calls.clone();
         env.ask = Arc::new(move |_, _| {
             calls.fetch_add(1, Ordering::SeqCst);
-            None
+            Err("failed")
         });
         let env = Arc::new(env);
         w.note(&env, "abc");
@@ -868,10 +933,38 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_does_not_answer_says_so_and_is_asked_again_on_retry() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(Source::Paired { model: "m".into() }, None, tests_pass())).unwrap();
+        let (calls, up) = (w.calls.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let server_up = up.clone();
+        env.ask = Arc::new(move |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            if server_up.load(Ordering::SeqCst) { Ok(tests_pass()) } else { Err("unreachable") }
+        });
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        let n = w.note(&env, "abc");
+        assert_eq!((&n["claims_state"], &n["reason"]), (&json!("skipped"), &json!("unreachable")));
+        assert_eq!(w.calls.load(Ordering::SeqCst), 1, "polls read the failure, they do not ask again");
+        assert_eq!(w.retry(&env)["claims_state"], "pending", "Try again, or the review opened again");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["reason"], "unreachable");
+        up.store(true, Ordering::SeqCst);
+        w.retry(&env);
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["claims_state"], "ready");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(w.retry(&env)["claims_state"], "ready", "a retry does not ask again once it answered");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn a_failed_call_under_one_source_is_not_shown_under_another() {
         let w = world();
         let mut env = Arc::into_inner(w.env(server(), None, tests_pass())).unwrap();
-        env.ask = Arc::new(|_, _| None);
+        env.ask = Arc::new(|_, _| Err("failed"));
         let env = Arc::new(env);
         w.note(&env, "abc");
         w.settle();

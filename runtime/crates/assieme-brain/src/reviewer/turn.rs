@@ -119,9 +119,14 @@ pub fn rows(sessions: &[&Session]) -> Vec<Map<String, Value>> {
 }
 
 /// The session's last turn with a successful edit, with the turns after it. `Working` while that turn has not ended.
-pub fn read(main: &Session, now: Timestamp, pane_alive: bool) -> Read {
+/// A shell command that writes one of `changed` (the diff's files) in place counts as an edit here, so work done only
+/// with `perl -i` or a script still has a turn; `edits` keeps it out, and the outside-edits fact names it.
+pub fn read(main: &Session, now: Timestamp, pane_alive: bool, changed: &[String]) -> Read {
     let rows = rows(&[main]);
-    let Some(last_edit) = raw(&rows).calls.iter().filter(|c| c.edited()).map(|c| c.row).max() else {
+    // a write counts whatever the whole command's exit: `sed -i … && cargo build` writes even when the build fails
+    let shell = |c: &&Call| c.change.is_none() && changed.iter().any(|f| shell_edit(&c.command, f));
+    let calls = raw(&rows).calls;
+    let Some(last_edit) = calls.iter().filter(|c| c.edited() || shell(c)).map(|c| c.row).max() else {
         return Read::NotFound;
     };
     let steps = window::steps(&rows);
@@ -137,6 +142,36 @@ pub fn read(main: &Session, now: Timestamp, pane_alive: bool) -> Read {
     }
     let end = rows.len() - 1;
     Read::Turn(Turn { rows, source: main.source, start: start.unwrap_or(0), last_edit, end })
+}
+
+/// Whether `text` names repo path `file`: a path word of it is the file, or one ends with the other after a `/`
+/// (`crates/x.rs` after a `cd`, or an absolute path).
+// shortcut: a bare file name also matches a same-named file elsewhere (`mod.rs`); compare folders if that misleads
+fn names_file(text: &str, file: &str) -> bool {
+    let tail = |long: &str, short: &str| long == short || long.ends_with(&format!("/{short}"));
+    text.split(|c: char| !(c.is_alphanumeric() || "_-./".contains(c)))
+        .map(|w| w.trim_start_matches("./"))
+        .any(|w| !w.is_empty() && (tail(file, w) || tail(w, file)))
+}
+
+/// Whether a shell command writes `file` in place: `sed -i` or `perl -i` naming it, a redirect or `tee` into it,
+/// `cp`, `mv` or `install` onto it, or Python that writes files (`write_text`, `open(.., "w")`) naming it.
+pub(crate) fn shell_edit(command: &str, file: &str) -> bool {
+    static IN_PLACE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\b(?:sed|perl|ruby)\b[^\n;&|]*\s-[\w.]*i\b").unwrap());
+    static PYTHON: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"\.write_text\(|\.write_bytes\(|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][wa]"#).unwrap()
+    });
+    static TARGET: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let word = r#"['"]?([^\s'";&|<>()]+)"#;
+        let to = r#"(?:^|[^0-9&>-])>>?\s*"#; // `2>&1` and `->` are not writes
+        let copy = r#"\b(?:cp|mv|install)\s+[^;&|\n]*?\s"#;
+        let end = r#"['"]?\s*(?:$|[;&|\n)])"#;
+        regex::Regex::new(&format!(r#"{to}{word}|\btee\s+(?:-a\s+)?{word}|{copy}{word}{end}"#)).unwrap()
+    });
+    let anywhere = (IN_PLACE.is_match(command) || PYTHON.is_match(command)) && names_file(command, file);
+    anywhere
+        || TARGET.captures_iter(command).any(|c| (1..=3).filter_map(|i| c.get(i)).any(|t| names_file(t.as_str(), file)))
 }
 
 /// The 1-based position of `row` among the steps of the file.
@@ -499,7 +534,7 @@ mod tests {
         v.extend(claude_test("b1", "t2"));
         v.push(claude_end("end2"));
         let s = session(&d.path().join("s.jsonl"), &v);
-        let Read::Turn(t) = read(&s, "2026-12-01T10:00:06Z".parse().unwrap(), true) else { panic!("no turn") };
+        let Read::Turn(t) = read(&s, "2026-12-01T10:00:06Z".parse().unwrap(), true, &[]) else { panic!("no turn") };
         assert_eq!((t.start, t.last_edit, t.end), (0, 1, 7));
         assert_eq!(t.source, "claude");
     }
@@ -512,9 +547,9 @@ mod tests {
         let s = session(&d.path().join("s.jsonl"), &v);
         let now = Timestamp::now();
         set_mtime(&s.path, now);
-        assert!(matches!(read(&s, now, true), Read::Working));
+        assert!(matches!(read(&s, now, true, &[]), Read::Working));
         let later = now + jiff::SignedDuration::from_secs(QUIET_S + 1);
-        assert!(matches!(read(&s, later, true), Read::Turn(_)));
+        assert!(matches!(read(&s, later, true, &[]), Read::Turn(_)));
     }
 
     #[test]
@@ -525,7 +560,7 @@ mod tests {
         let s = session(&d.path().join("s.jsonl"), &v);
         let now = Timestamp::now();
         set_mtime(&s.path, now);
-        assert!(matches!(read(&s, now, false), Read::Turn(_)));
+        assert!(matches!(read(&s, now, false, &[]), Read::Turn(_)));
     }
 
     #[test]
@@ -535,7 +570,91 @@ mod tests {
         v.extend(claude_test("b1", "t2"));
         v.push(claude_end("end1"));
         let s = session(&d.path().join("s.jsonl"), &v);
-        assert!(matches!(read(&s, Timestamp::now(), false), Read::NotFound));
+        assert!(matches!(read(&s, Timestamp::now(), false, &["src/x.rs".into()]), Read::NotFound));
+    }
+
+    #[test]
+    fn a_shell_edit_of_a_changed_file_makes_a_turn() {
+        let d = tempfile::tempdir().unwrap();
+        let bash = |uuid: &str, id: &str, command: &str| {
+            let mut s = claude_test(uuid, id);
+            s[0]["message"]["content"][0]["input"]["command"] = json!(command);
+            s
+        };
+        let mut v = vec![claude_prompt("p1", "first")];
+        v.extend(bash("b1", "t1", "cd runtime && perl -0pi -e 's/a/b/' crates/x/src/newteam.rs"));
+        v.extend(claude_test("b2", "t2"));
+        v.push(claude_end("end1"));
+        let s = session(&d.path().join("s.jsonl"), &v);
+        let changed = ["runtime/crates/x/src/newteam.rs".to_string()];
+        let Read::Turn(t) = read(&s, Timestamp::now(), false, &changed) else { panic!("no turn") };
+        assert_eq!(t.last_edit, 1);
+        assert!(edits(&t.rows, "/tmp/wt/a", "/tmp/wt/a").is_empty(), "a shell edit is not an edit call");
+        // a write in a command that then fails still moves the last edit
+        let mut failed = bash("b3", "t3", "sed -i '' 's/a/b/' crates/x/src/newteam.rs && cargo build");
+        failed[1]["message"]["content"][0]["is_error"] = json!(true);
+        let mut later = v.clone();
+        later.pop();
+        later.extend(failed);
+        later.push(claude_end("end2"));
+        let s = session(&d.path().join("f.jsonl"), &later);
+        let Read::Turn(t) = read(&s, Timestamp::now(), false, &changed) else { panic!("no turn") };
+        assert_eq!(t.last_edit, later.len() - 3);
+        // a command that only reads the file is no edit
+        let read_only = session(&d.path().join("r.jsonl"), &bash("b1", "t1", "grep -n x crates/x/src/newteam.rs"));
+        assert!(matches!(read(&read_only, Timestamp::now(), false, &changed), Read::NotFound));
+    }
+
+    #[test]
+    fn shell_edits_are_writes_that_name_the_file() {
+        let f = "runtime/crates/x/src/newteam.rs";
+        for command in [
+            "sed -i '' 's/a/b/' runtime/crates/x/src/newteam.rs",
+            "cd runtime && perl -0pi -e 's/a/b/' crates/x/src/newteam.rs",
+            "cat > crates/x/src/newteam.rs <<'EOF'\nfn a() {}\nEOF",
+            "printf x >> /wt/runtime/crates/x/src/newteam.rs",
+            "echo x | tee -a newteam.rs",
+            "cp /tmp/newteam.rs runtime/crates/x/src/newteam.rs",
+            "mv runtime/crates/x/src/new.rs runtime/crates/x/src/newteam.rs && cargo test",
+            "python3 - <<'PY'\nfrom pathlib import Path\np = Path('runtime/crates/x/src/newteam.rs')\np.write_text(p.read_text().replace('a', 'b'))\nPY",
+            "python3 -c \"open('crates/x/src/newteam.rs', 'w').write('x')\"",
+        ] {
+            assert!(shell_edit(command, f), "{command}");
+        }
+        for command in [
+            "cat runtime/crates/x/src/newteam.rs",
+            "cargo test 2>&1 > /tmp/out.txt && grep newteam.rs /tmp/out.txt",
+            "cp runtime/crates/x/src/newteam.rs /tmp/backup.rs",
+            "sed -n 1,20p runtime/crates/x/src/newteam.rs",
+            "sed -i '' 's/a/b/' runtime/crates/x/src/other.rs",
+            "python3 -c \"print(open('newteam.rs').read())\"",
+        ] {
+            assert!(!shell_edit(command, f), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_codex_script_that_writes_with_python_makes_a_turn() {
+        let d = tempfile::tempdir().unwrap();
+        let item = |p: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": p});
+        let js = "const r = await tools.exec_command({cmd: `python3 - <<'PY'\nfrom pathlib import Path\nPath('src/trainlog.rs').write_text('x')\nPY`}); text(r);";
+        let rows = [
+            json!({"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"cwd": "/tmp/wt/a"}}),
+            item(json!({"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js})),
+            item(
+                json!({"type": "custom_tool_call_output", "call_id": "c1", "output": "Script completed\nOutput:\n{\"exit_code\":0}"}),
+            ),
+        ];
+        write(&d.path().join("c.jsonl"), &rows);
+        let s = Session {
+            path: d.path().join("c.jsonl"),
+            source: "codex",
+            subagent: false,
+            cwd: "/tmp/wt/a".into(),
+            started: None,
+        };
+        let Read::Turn(t) = read(&s, Timestamp::now(), false, &["src/trainlog.rs".into()]) else { panic!("no turn") };
+        assert_eq!(t.last_edit, 1);
     }
 
     #[test]

@@ -62,7 +62,7 @@ test("shows three facts in order with their marks", async () => {
     "tests/conftest.py changed outside its edit calls",
     "Cannot tell: the changes are too large to read",
   ]);
-  expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc");
+  expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc", true);
 });
 
 test("cites steps and opens them", async () => {
@@ -109,11 +109,12 @@ test("shows pending claims then fills them", async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(screen.getByText("“All tests pass”")).toBeInTheDocument();
   expect(screen.getByText("listed by", { exact: false }).textContent).toBe("listed by your Claude plan");
-  expect(screen.getByText("No step shows this")).toBeInTheDocument();
-  expect(screen.getByText("Matches", { exact: false, selector: ".evidence-cite" }).textContent).toBe("Matches step 38 · 14:27");
-  // ready: the polling stops
+  expect(screen.getByText("File changed · No step shows this")).toBeInTheDocument();
+  expect(screen.getByText("Matches", { exact: false, selector: ".evidence-cite" }).textContent).toBe("Tests pass · Matches step 38 · 14:27");
+  // ready: the polling stops, and only the first read after opening asked again
   await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
   expect(b.reviewerNote).toHaveBeenCalledTimes(2);
+  expect(b.reviewerNote.mock.calls.map((c) => c[3])).toEqual([true, false]);
 });
 
 test("offers the choice once with the default source selected", async () => {
@@ -192,8 +193,41 @@ test("skipped claims say why, with the plan's own cap", async () => {
   };
   expect(await said("cap", 20)).toBe("Not checked: the 20 checks for today are used. Checking starts again tomorrow.");
   expect(await said("plan_limit")).toBe("Not checked: your Claude plan is close to its limit. Open the review again in an hour to check.");
-  expect(await said("failed")).toBe("Not checked: the model did not answer.");
+  expect(await said("failed")).toBe("Not checked: the model did not answer. Try again");
   expect(await said("invalid")).toBe("Not checked: the model's answer could not be read.");
+});
+
+test("one sentence with two claims names the part each line checks", async () => {
+  const sentence = "Committed as abc1234 with all 708 tests passing";
+  b.reviewerNote.mockResolvedValue({ ...READY, claims: [
+    { claim: { kind: "committed", sentence: 1 }, mark: "matches", row: null, sentence_text: sentence },
+    { claim: { kind: "tests_pass", sentence: 1 }, mark: "cannot_tell", row: null, sentence_text: sentence },
+  ] });
+  await show();
+  const claims = [...document.querySelectorAll(".evidence-line")].slice(3);
+  expect(claims.map((l) => l.querySelector(".evidence-cite")!.textContent))
+    .toEqual(["Committed · Matches the changes", "Tests pass · No step shows this"]);
+});
+
+test("a model server that does not answer says so and offers Try again", async () => {
+  const at = { ...NOTE, claims_state: "skipped" as const, reason: "unreachable" as const };
+  b.reviewerNote.mockResolvedValue({ ...at, source: "your paired computer" });
+  await show();
+  expect(document.querySelector(".evidence-said-line")!.textContent).toBe(
+    "Not checked: the model server on your paired computer is not answering. Start it, then try again. Try again");
+  b.reviewerNote.mockResolvedValue(READY);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await flush();
+  expect(b.reviewerNote).toHaveBeenLastCalledWith("shop", "tester", "abc", true);
+  expect(screen.getByText("“All tests pass”")).toBeInTheDocument();
+  cleanup();
+  b.reviewerNote.mockResolvedValue({ ...at, source: "LM Studio on this Mac" });
+  await show();
+  expect(screen.getByText("Not checked: LM Studio on this Mac is not answering", { exact: false })).toBeInTheDocument();
+  cleanup();
+  b.reviewerNote.mockResolvedValue({ ...at, reason: "cap" });
+  await show();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // the cap is not a failure
 });
 
 test("the plan's source line names its cap", async () => {
@@ -263,7 +297,7 @@ test("copy never says thing, something, nothing or everything", async () => {
   const notes: ReviewerNote[] = [
     READY,
     { ...NOTE, claims_state: "choose", source: null },
-    ...(["cap", "plan_limit", "failed", "invalid"] as const).map((reason) => ({ ...NOTE, claims_state: "skipped" as const, reason })),
+    ...(["cap", "plan_limit", "failed", "unreachable", "invalid"] as const).map((reason) => ({ ...NOTE, claims_state: "skipped" as const, reason })),
     { ...READY, claims: [] },
     { ...NOTE, facts: [
       { kind: "tests", mark: "cannot_tell", state: "none_ran", more: 0, text: { files: [] }, cites: [] },

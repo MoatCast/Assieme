@@ -17,13 +17,23 @@ const SHORT: Record<Exclude<ReviewerNote["state"], "ready">, string> = {
   moved: "This agent's branch changed after the review opened. Open the review again to see its steps.",
 };
 
-/** Paper "Evidence note: states (row D, 8 Dec)": a skip says nothing about the agent, so it has no mark. */
-const skipped = (reason: ReviewerNote["reason"], cap: number) => ({
+/** Paper "Evidence note: states (row D, 8 Dec)": a skip says nothing about the agent, so it has no mark. `source` is
+ *  `Source::name`: "your paired computer" or "LM Studio on this Mac". */
+const skipped = (reason: ReviewerNote["reason"], cap: number, source: string | null) => ({
   cap: `Not checked: the ${cap} checks for today are used. Checking starts again tomorrow.`,
   plan_limit: "Not checked: your Claude plan is close to its limit. Open the review again in an hour to check.",
   failed: "Not checked: the model did not answer.",
+  unreachable: source === "your paired computer"
+    ? "Not checked: the model server on your paired computer is not answering. Start it, then try again."
+    : `Not checked: ${source ?? "the model server"} is not answering. Start it, then try again.`,
   invalid: "Not checked: the model's answer could not be read.",
 })[reason ?? "failed"];
+
+/** The part of its sentence a claim checks, named before its mark: one sentence can hold two claims. */
+const PART: Record<CheckedClaim["claim"]["kind"], string> = {
+  tests_pass: "Tests pass", tests_added: "Tests added", builds: "Builds", committed: "Committed",
+  file_changed: "File changed", removed: "File removed", lint_passes: "Lint passes", working_tree_clean: "Working tree clean",
+};
 
 const TOO_BIG = "Cannot tell: the changes are too large to read";
 const UNREADABLE = "Cannot tell: a changed file's name could not be read";
@@ -109,9 +119,10 @@ function Line({ mark, text, cite, cited, marked, onMark }: {
 }
 
 function claimCite(c: CheckedClaim, onShowStep: Open["onShowStep"]): ReactNode {
-  if (c.mark === "cannot_tell") return "No step shows this";
+  const part = `${PART[c.claim.kind] ?? "Claim"} · `;
+  if (c.mark === "cannot_tell") return `${part}No step shows this`;
   const verb = c.mark === "matches" ? "Matches" : "Does not match";
-  return c.row !== null && c.step ? <>{verb} <StepLink cite={c} label="step" onShowStep={onShowStep} /></> : `${verb} the changes`;
+  return c.row !== null && c.step ? <>{part}{verb} <StepLink cite={c} label="step" onShowStep={onShowStep} /></> : `${part}${verb} the changes`;
 }
 
 /** The port names `Source::name` gives (sources.rs). */
@@ -198,9 +209,12 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // the first read after opening asks again when the last check failed: a failure is not kept for the commit
+    let retry = true;
     const poll = async () => {
       try {
-        const n = await reviewerNote(team, role, tip);
+        const n = await reviewerNote(team, role, tip, retry);
+        retry = false;
         if (stopped) return;
         setNote(n ?? null);
         if (n?.claims_state === "pending" || n?.state === "working") timer = setTimeout(() => void poll(), PENDING_MS);
@@ -238,7 +252,15 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
   const choosing = note.claims_state === "choose" || reopened;
   const said = (): ReactNode => {
     if (note.claims_state === "pending") return <p className="evidence-said-line">Checking what <code>{role}</code> said…</p>;
-    if (note.claims_state === "skipped") return <p className="evidence-said-line">{skipped(note.reason, note.cap)}</p>;
+    if (note.claims_state === "skipped")
+      return (
+        <p className="evidence-said-line">
+          {skipped(note.reason, note.cap, note.source)}
+          {(note.reason === "failed" || note.reason === "unreachable") && (
+            <> <TextAction onClick={() => setAsked((n) => n + 1)}>Try again</TextAction></>
+          )}
+        </p>
+      );
     if (!note.claims?.length) return <p className="evidence-said-line">Its last message has no claims Assieme can check</p>;
     return note.claims.map((c, i) => (
       <Line key={`c${i}`} mark={c.mark} text={`“${c.sentence_text}”`} cite={claimCite(c, show(`c${i}`))} cited={cited(`c${i}`)}

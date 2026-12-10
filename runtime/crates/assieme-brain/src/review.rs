@@ -41,7 +41,13 @@ static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z
 static NOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[\s`>]*ASSIEME-NOTE\s+(\{.*\})").expect("a fixed pattern"));
 static CANT_START: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)No module named pytest|Failed to spawn|command not found").expect("a pattern"));
+    // a Tauri crate checked out without its built frontend (`frontendDist`, gitignored) can't compile
+    LazyLock::new(|| {
+        Regex::new(
+            r"(?i)No module named pytest|Failed to spawn|command not found|`frontendDist` configuration is set to",
+        )
+        .expect("a pattern")
+    });
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewError {
@@ -110,7 +116,10 @@ fn team_file(folder: &Path) -> Option<toml::Table> {
 pub fn test_command(path: &Path) -> Option<Vec<String>> {
     let has = |name: &str| path.join(name).is_file();
     let cmd = |words: &[&str]| Some(words.iter().map(|w| w.to_string()).collect());
-    if has("uv.lock") {
+    // the project's own recipe first: it holds the isolation and limits its tests need
+    if just_recipe(path, &["test"]).is_some() {
+        cmd(&["just", "test"])
+    } else if has("uv.lock") {
         cmd(&["uv", "run", "pytest", "-q"])
     } else if has("pytest.ini") || has("tox.ini") || has("pyproject.toml") || has("setup.py") {
         cmd(&["python3", "-m", "pytest", "-q"])
@@ -130,11 +139,125 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
     } else if has("Makefile") {
         let text = String::from_utf8_lossy(&std::fs::read(path.join("Makefile")).unwrap_or_default()).into_owned();
         text.lines().any(|l| l.starts_with("test:")).then(|| vec!["make".into(), "test".into()])
+    } else if just_recipe(path, &["check"]).is_some() {
+        cmd(&["just", "check"])
     } else if plain_pytest(path) {
         cmd(&["python3", "-m", "pytest", "-q"])
     } else {
         None
     }
+}
+
+/// The first of `names` that the folder's justfile has as a recipe.
+fn just_recipe(path: &Path, names: &[&'static str]) -> Option<&'static str> {
+    let file = ["justfile", "Justfile", ".justfile"].iter().map(|n| path.join(n)).find(|p| p.is_file())?;
+    let text = std::fs::read_to_string(file).ok()?;
+    // a recipe starts at the margin, `test:` or `test *args:`; `test := ...` is an assignment
+    let has = |name: &str| {
+        text.lines().any(|l| {
+            l.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with([':', ' ']) && rest.contains(':') && !rest.contains(":="))
+        })
+    };
+    names.iter().copied().find(|r| has(r))
+}
+
+/// The test commands that cover the changed files, each with its folder relative to `path`, and the folders whose
+/// package has tests Assieme can't run. A file's command is the nearest one in its folder or above it; a Cargo package
+/// inside a workspace whose root has its own recipe runs that recipe. A `package.json` with no runnable test script
+/// stops the climb: its tests are that package's, not a parent's. A file with no command above it is left out.
+pub(crate) fn nearest_test(path: &Path, changed: &[String]) -> (Vec<(PathBuf, Vec<String>)>, Vec<PathBuf>) {
+    let (mut runs, mut blocked) = (BTreeMap::new(), BTreeSet::new());
+    for file in changed {
+        let mut dir = Path::new(file).parent().unwrap_or(Path::new("")).to_path_buf();
+        // a `..` in a path would leave the agent's folder
+        if dir.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+            continue;
+        }
+        loop {
+            if let Some(cmd) = test_command(&path.join(&dir)) {
+                let (dir, cmd) =
+                    if cmd[0] == "cargo" { workspace_recipe(path, &dir).unwrap_or((dir, cmd)) } else { (dir, cmd) };
+                runs.insert(dir, cmd);
+                break;
+            }
+            if path.join(&dir).join("package.json").is_file() {
+                blocked.insert(dir);
+                break;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    (runs.into_iter().collect(), blocked.into_iter().collect())
+}
+
+/// The root of the Cargo workspace above `dir`, when its own command is not a bare `cargo test`.
+fn workspace_recipe(path: &Path, dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let root = dir.ancestors().skip(1).find(|a| {
+        let toml = std::fs::read_to_string(path.join(a).join("Cargo.toml")).unwrap_or_default();
+        toml.lines().any(|l| l.trim() == "[workspace]")
+    })?;
+    test_command(&path.join(root)).filter(|cmd| cmd[0] != "cargo").map(|cmd| (root.to_path_buf(), cmd))
+}
+
+/// A folder as the Checks list names it.
+fn place(dir: &Path) -> String {
+    if dir.as_os_str().is_empty() { "the top folder".into() } else { dir.display().to_string() }
+}
+
+fn places(dirs: &[&Path]) -> String {
+    dirs.iter().map(|d| place(d)).collect::<Vec<_>>().join(", ")
+}
+
+/// Folders whose package has tests that can't run here.
+fn blocked_check(blocked: &[PathBuf]) -> Value {
+    let dirs: Vec<&Path> = blocked.iter().map(PathBuf::as_path).collect();
+    let detail = format!(
+        "{} has a package.json without a test script Assieme can run, or without its node_modules installed. {AGAIN}",
+        places(&dirs)
+    );
+    check("none", "Couldn't run the tests", &detail)
+}
+
+/// One result from each folder's run: a failure first, then a run that couldn't finish, then the packages that
+/// couldn't run. A result names its folder when it is not the top folder's alone.
+fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
+    let named = |(dir, v): &(PathBuf, Value)| {
+        let mut v = v.clone();
+        if results.len() > 1 || !blocked.is_empty() || !dir.as_os_str().is_empty() {
+            v["text"] = json!(format!("{}: {}", place(dir), v["text"].as_str().unwrap_or("")));
+        }
+        v
+    };
+    if let Some(bad) = results.iter().find(|(_, v)| v["state"] == "bad") {
+        return named(bad);
+    }
+    if let Some(other) = results.iter().find(|(_, v)| v["state"] != "ok") {
+        return named(other);
+    }
+    let ran: Vec<&Path> = results.iter().map(|(d, _)| d.as_path()).collect();
+    if !blocked.is_empty() {
+        let mut v = blocked_check(blocked);
+        v["detail"] = json!(format!("Tests pass in {}. {}", places(&ran), v["detail"].as_str().unwrap_or("")));
+        return v;
+    }
+    match &results[..] {
+        [one] => named(one),
+        _ => check("ok", &format!("Tests pass in {}", places(&ran)), ""),
+    }
+}
+
+/// What a test run gets besides the person's own variables: four build jobs, and the light nextest profile where the
+/// project defines one.
+fn run_limits(dir: &Path) -> Vec<(&'static str, &'static str)> {
+    let nextest = std::fs::read_to_string(dir.join(".config/nextest.toml")).unwrap_or_default();
+    let mut out = vec![("CARGO_BUILD_JOBS", "4")];
+    if nextest.lines().any(|l| l.trim() == "[profile.light]") {
+        out.push(("NEXTEST_PROFILE", "light"));
+    }
+    out
 }
 
 /// Python tests with no project file: `test_*.py` at the top, or a `tests` folder of them.
@@ -155,8 +278,9 @@ const UNKNOWN: &str =
 const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
 /// No test command found: the files Assieme looks for.
 const CONTAINER_TESTS: &str = "Tests of a container agent's work don't run on this Mac. Run them in its container.";
-const NO_COMMAND: &str = "No test command was found: a package.json test script, Cargo.toml, a Makefile test target or \
-                          Python test_*.py files.";
+const NO_COMMAND: &str = "No test command was found in the changed files' folders or above them: a justfile test or \
+                          check recipe, a package.json test script, Cargo.toml, a Makefile test target, or Python \
+                          test_*.py files.";
 
 /// What a finished test run means, in words for the Checks list.
 fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
@@ -460,7 +584,16 @@ impl Review {
     }
 
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
-    fn tests_check(&self, project: &str, path: &str, tip: &str, retest: bool, start: bool) -> Value {
+    /// `changed`: the branch's files, whose nearest test command runs.
+    fn tests_check(
+        &self,
+        project: &str,
+        path: &str,
+        tip: &str,
+        changed: &[String],
+        retest: bool,
+        start: bool,
+    ) -> Value {
         let key = (project.to_string(), tip.to_string());
         let mut st = lock(&self.state);
         if retest && start && st.tests.get(&key).is_some_and(|t| matches!(t["state"].as_str(), Some("bad" | "none"))) {
@@ -477,17 +610,22 @@ impl Review {
         if !start {
             return check("none", "Not tested yet", "Open Review to run the tests.");
         }
-        let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
-        let first = cmd.as_ref().map_or_else(
-            || check("none", "Couldn't run the tests", NO_COMMAND),
-            |_| check("running", "Running the tests…", ""),
-        );
+        // no changed files: the top folder's command
+        let top = [String::new()];
+        let changed = if changed.is_empty() { &top[..] } else { changed };
+        let (runs, blocked) =
+            if Path::new(path).is_dir() { nearest_test(Path::new(path), changed) } else { (vec![], vec![]) };
+        let first = match (runs.is_empty(), blocked.is_empty()) {
+            (false, _) => check("running", "Running the tests…", ""),
+            (true, false) => blocked_check(&blocked),
+            (true, true) => check("none", "Couldn't run the tests", NO_COMMAND),
+        };
         st.tests.insert(key, first.clone());
-        if let Some(cmd) = cmd {
+        if !runs.is_empty() {
             let (state, project, path, tip) =
                 (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
             std::thread::spawn(move || {
-                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &cmd))
+                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &runs, &blocked))
             });
         }
         first
@@ -585,7 +723,8 @@ impl Review {
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
-        let mut tests = self.tests_check(&project, &path, &tip, retest, run_tests);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
+        let mut tests = self.tests_check(&project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
         let conflicts = match conflicts(&project, &base, &branch) {
@@ -694,7 +833,7 @@ impl Review {
             (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
-            .then(|| self.tests_check(&project, &path, &tip, false, false))
+            .then(|| self.tests_check(&project, &path, &tip, &[], false, false))
             .map(|t| json!({"state": t["state"], "text": t["text"]}));
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
@@ -1278,9 +1417,11 @@ pub(crate) struct NoteBranch {
     pub tip: String,
     /// None over `MAX_DIFF`.
     pub diff: Option<String>,
+    /// The branch's files by `git diff --numstat`, known also over `MAX_DIFF`.
+    pub changed: Vec<String>,
     pub ahead: usize,
-    /// The "Has uncommitted changes" check.
-    pub uncommitted: bool,
+    /// `git status` of the agent's copy; None when the copy is gone or git can't read it.
+    pub uncommitted: Option<bool>,
     /// Whether the agent's pane is live; true when the runtime does not answer.
     pub live: bool,
 }
@@ -1290,10 +1431,12 @@ impl Review {
     pub(crate) fn note_branch(&self, team: &str, role: &str) -> Result<NoteBranch, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
         let diff = branch_diff(&project, &base, &branch);
-        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), dirty(&path));
+        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
         let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
+        let files = self.files(&project, &base, &branch);
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
+            changed: files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect(),
             project,
             branch,
             path,
@@ -1313,10 +1456,16 @@ pub(crate) fn tip(project: &str, branch: &str) -> String {
 
 /// A copy git can't read counts as dirty: callers delete or reset a clean one.
 fn dirty(path: &str) -> bool {
-    Path::new(path).is_dir() && {
-        let r = git(path, &["status", "--porcelain"]);
-        !r.ok() || !r.out.trim().is_empty()
+    Path::new(path).is_dir() && status(path).unwrap_or(true)
+}
+
+/// Whether the copy has uncommitted changes; None when it is gone or git can't read it.
+pub(crate) fn status(path: &str) -> Option<bool> {
+    if !Path::new(path).is_dir() {
+        return None;
     }
+    let r = git(path, &["status", "--porcelain"]);
+    r.ok().then(|| !r.out.trim().is_empty())
 }
 
 /// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
@@ -1391,7 +1540,16 @@ fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, run: impl FnOnce(
 
 /// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
 /// can't look like the agent's uncommitted work.
-fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[String]) {
+/// `runs`: each folder, relative to the top, and the command run there, one after another; `blocked`: the packages
+/// whose tests can't run, named in the result.
+fn run_tests(
+    state: &Mutex<State>,
+    project: &str,
+    path: &str,
+    tip: &str,
+    runs: &[(PathBuf, Vec<String>)],
+    blocked: &[PathBuf],
+) {
     let gate = lock(state).test_locks.entry(project.to_string()).or_default().clone();
     let _one_suite_at_a_time = lock(&gate);
     let checkout = format!("{project}/.assieme/test-runs/{tip}");
@@ -1401,24 +1559,39 @@ fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[
     let result = if !git_for(project, &["worktree", "add", "--detach", &checkout, tip], TESTS_TIMEOUT).ok() {
         cant()
     } else {
-        for name in DEPENDENCIES {
-            // installed in the agent's worktree, and not part of the commit
-            let (from, to) = (Path::new(path).join(name), Path::new(&checkout).join(name));
-            if from.is_dir() && !to.exists() {
-                let _ = std::os::unix::fs::symlink(from, to);
+        let mut results = vec![];
+        for (dir, cmd) in runs {
+            for name in DEPENDENCIES {
+                // installed in the agent's worktree, and not part of the commit: at the top and in the command's folder
+                for at in [Path::new(""), dir.as_path()] {
+                    let (from, to) = (Path::new(path).join(at).join(name), Path::new(&checkout).join(at).join(name));
+                    if from.is_dir() && !to.exists() {
+                        let _ = std::os::unix::fs::symlink(from, to);
+                    }
+                }
             }
+            let at = Path::new(&checkout).join(dir);
+            let env = crate::runtime::clean_env(&std::env::vars().collect()); // no watch mode, no colour codes
+            let mut run = Command::new(&cmd[0]);
+            run.args(&cmd[1..])
+                .current_dir(&at)
+                .env_clear()
+                .envs(env)
+                .envs(run_limits(&at))
+                .env("CI", "1")
+                .env("NO_COLOR", "1");
+            let one = match setup::run(run, None, TESTS_TIMEOUT) {
+                Ok(Some(o)) => {
+                    let output =
+                        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                    test_result(cmd, o.status.code().unwrap_or(-1), &output)
+                }
+                Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
+                Err(_) => cant(),
+            };
+            results.push((dir.clone(), one));
         }
-        let env = crate::runtime::clean_env(&std::env::vars().collect()); // no watch mode, no colour codes
-        let mut run = Command::new(&cmd[0]);
-        run.args(&cmd[1..]).current_dir(&checkout).env_clear().envs(env).env("CI", "1").env("NO_COLOR", "1");
-        match setup::run(run, None, TESTS_TIMEOUT) {
-            Ok(Some(o)) => {
-                let output = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                test_result(cmd, o.status.code().unwrap_or(-1), &output)
-            }
-            Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
-            Err(_) => cant(),
-        }
+        combine(results, blocked)
     };
     lock(state).tests.insert((project.to_string(), tip.to_string()), result);
     git(project, &["worktree", "remove", "--force", &checkout]);
@@ -1476,7 +1649,7 @@ mod tests {
         let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
         std::fs::write(format!("{clone}/package.json"), script).unwrap();
         std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
-        let got = w.review.tests_check(&tm.project, &clone, "tip", false, true);
+        let got = w.review.tests_check(&tm.project, &clone, "tip", &[], false, true);
         assert_eq!(got["state"], "none");
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!marker.exists());
@@ -1578,6 +1751,119 @@ mod tests {
         std::fs::write(d.join("test_calc.py"), "").unwrap();
         assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_missing_copy_has_no_status() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(status(&d.path().join("gone").to_string_lossy()), None);
+        sh(d.path(), &["init", "-q"]);
+        assert_eq!(status(&d.path().to_string_lossy()), Some(false));
+        std::fs::write(d.path().join("a"), "x").unwrap();
+        assert_eq!(status(&d.path().to_string_lossy()), Some(true));
+        assert!(dirty(&d.path().to_string_lossy()));
+    }
+
+    #[test]
+    fn the_test_command_nearest_the_changed_files_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let write = |f: &str, text: &str| {
+            std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            std::fs::write(p.join(f), text).unwrap();
+        };
+        write("runtime/Cargo.toml", "[workspace]\n");
+        write("runtime/crates/brain/replay/labelling.py", "");
+        write("runtime/crates/brain/replay/test_labelling.py", "");
+        write("runtime/crates/brain/src/a.rs", "");
+        write("tools/justfile", "set shell := [\"sh\"]\ncheck: lint\n\techo ok\n");
+        write("tools/x.sh", "");
+        let near = |files: &[&str]| {
+            let (runs, blocked) = nearest_test(p, &files.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+            let runs: Vec<(String, String)> =
+                runs.into_iter().map(|(dir, cmd)| (dir.to_string_lossy().into_owned(), cmd.join(" "))).collect();
+            (runs, blocked.iter().map(|b| b.to_string_lossy().into_owned()).collect::<Vec<_>>())
+        };
+        let run = |dir: &str, cmd: &str| (dir.to_string(), cmd.to_string());
+        let pytest = run("runtime/crates/brain/replay", "python3 -m pytest -q");
+        assert_eq!(near(&["runtime/crates/brain/replay/labelling.py"]), (vec![pytest.clone()], vec![]));
+        let both = near(&["runtime/crates/brain/replay/labelling.py", "runtime/crates/brain/src/a.rs"]);
+        assert_eq!(both, (vec![run("runtime", "cargo test"), pytest], vec![]), "each file's own command runs");
+        assert_eq!(near(&["tools/x.sh"]), (vec![run("tools", "just check")], vec![]));
+        assert_eq!(near(&["README.md", "../elsewhere/a.rs"]), (vec![], vec![]));
+        write("justfile", "test := \"x\"\n");
+        assert_eq!(near(&["README.md"]), (vec![], vec![]), "an assignment is not a recipe");
+        write("justfile", "[unix]\ntest *args:\n\tcargo test\ncheck: test\n");
+        assert_eq!(near(&["README.md"]), (vec![run("", "just test")], vec![]));
+    }
+
+    #[test]
+    fn the_projects_own_test_recipe_runs_with_build_limits() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let write = |f: &str, text: &str| {
+            std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            std::fs::write(p.join(f), text).unwrap();
+        };
+        write("runtime/Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+        write("runtime/justfile", "[unix]\ntest: (_test \"\")\n\n_test packages:\n\tcargo nextest run\n");
+        write("runtime/.config/nextest.toml", "[profile.light]\ntest-threads = 4\n");
+        write("runtime/crates/brain/Cargo.toml", "[package]\nname = \"brain\"\n");
+        let (runs, _) = nearest_test(p, &["runtime/crates/brain/src/a.rs".to_string()]);
+        assert_eq!(runs, [(PathBuf::from("runtime"), vec!["just".to_string(), "test".to_string()])]);
+        assert_eq!(test_command(&p.join("runtime")), Some(vec!["just".to_string(), "test".to_string()]));
+        assert_eq!(run_limits(&p.join("runtime")), [("CARGO_BUILD_JOBS", "4"), ("NEXTEST_PROFILE", "light")]);
+        assert_eq!(run_limits(&p.join("runtime/crates/brain")), [("CARGO_BUILD_JOBS", "4")]);
+        // a Tauri crate checked out without its built frontend didn't run, it didn't fail
+        let tauri = "error: proc macro panicked\n  = help: message: The `frontendDist` configuration is set to \
+                     `\"../dist\"` but this path doesn't exist\nerror: could not compile `app`";
+        let r = test_result(&["cargo".into(), "test".into()], 101, tauri);
+        assert_eq!((r["state"].as_str(), r["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
+    }
+
+    #[test]
+    fn each_changed_package_is_tested_or_named() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let write = |f: &str, text: &str| {
+            std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            std::fs::write(p.join(f), text).unwrap();
+        };
+        write("Cargo.toml", "[package]\nname = \"top\"\n");
+        write("app/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
+        std::fs::create_dir_all(p.join("app/node_modules")).unwrap();
+        write("app/src-tauri/Cargo.toml", "[package]\nname = \"app\"\n");
+        write("web/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
+        let files = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let (runs, blocked) = nearest_test(p, &files(&["app/src/x.tsx", "app/src-tauri/src/lib.rs"]));
+        let dirs: Vec<&Path> = runs.iter().map(|(d, _)| d.as_path()).collect();
+        assert_eq!(dirs, [Path::new("app"), Path::new("app/src-tauri")]);
+        assert!(blocked.is_empty());
+        // web's tests can't run without node_modules: the top folder's cargo test doesn't stand in for them
+        let (runs, blocked) = nearest_test(p, &files(&["web/src/y.ts"]));
+        assert!(runs.is_empty());
+        assert_eq!(blocked, [PathBuf::from("web")]);
+        let ok = |text: &str| check("ok", text, "");
+        let both = combine(
+            vec![(PathBuf::from("app"), ok("Tests pass, 3 of 3")), ("app/src-tauri".into(), ok("Tests pass"))],
+            &[],
+        );
+        assert_eq!(both["text"], "Tests pass in app, app/src-tauri");
+        let failed = combine(
+            vec![
+                (PathBuf::from("app"), ok("Tests pass")),
+                ("app/src-tauri".into(), check("bad", "Tests fail, 1 of 4", "")),
+            ],
+            &[],
+        );
+        assert_eq!(
+            (failed["state"].as_str(), failed["text"].as_str()),
+            (Some("bad"), Some("app/src-tauri: Tests fail, 1 of 4"))
+        );
+        let partly = combine(vec![(PathBuf::new(), ok("Tests pass"))], &[PathBuf::from("web")]);
+        assert_eq!((partly["state"].as_str(), partly["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
+        assert!(partly["detail"].as_str().unwrap().starts_with("Tests pass in the top folder. web has a package.json"));
+        assert_eq!(combine(vec![(PathBuf::new(), ok("Tests pass"))], &[])["text"], "Tests pass");
     }
 
     fn sh(dir: &Path, args: &[&str]) -> String {
@@ -2070,7 +2356,7 @@ mod tests {
         assert_eq!(got["state"], "bad");
         assert_eq!(got["text"], "Couldn't finish the tests");
         assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-        assert_eq!(w.review.tests_check(&project, &path, &tip, true, true)["state"], "running");
+        assert_eq!(w.review.tests_check(&project, &path, &tip, &[], true, true)["state"], "running");
     }
 
     #[test]

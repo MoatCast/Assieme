@@ -86,7 +86,7 @@ const NO_RUN: [&str; 7] = ["--no-run", "--collect-only", "--co", "--list", "--li
 static CODEX_EXIT_0: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?exit_code"?\s*[:=]\s*0\b"#).unwrap());
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub(crate) enum Run {
     Passed,
     Failed,
@@ -198,8 +198,14 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
     let cites = outside[..outside.len().min(LISTED)]
         .iter()
         .map(|f| {
-            let step = calls.iter().find(|c| {
-                c.change.is_none() && names(&c.command, f) && crate::detect::changes_something(None, Some(&c.command))
+            // the shell step that wrote it, else one that names it and changes files
+            let shell = calls.iter().find(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
+            let step = shell.or_else(|| {
+                calls.iter().find(|c| {
+                    c.change.is_none()
+                        && names(&c.command, f)
+                        && crate::detect::changes_something(None, Some(&c.command))
+                })
             });
             Cite { row: step.map(|c| c.row), file: Some(f.clone()), line: None }
         })
@@ -526,6 +532,17 @@ const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield
         assert_eq!(outside_edits(&edited(), &named, Some(&d)).cites[0].row, Some(2));
         let read_only = two_steps(bash(1, "ls b/mod.rs", false, false));
         assert_eq!(outside_edits(&edited(), &read_only, Some(&d)).cites[0].row, None);
+    }
+    #[test]
+    fn outside_edits_cites_the_shell_step_that_wrote_it() {
+        let d = diff(&["a/mod.rs", "runtime/b/new.rs"]);
+        let t = turn(&[
+            edit(0, "/wt/a/mod.rs"),
+            bash(1, "cat runtime/b/new.rs", false, false),
+            bash(2, "cd runtime && perl -0pi -e 's/a/b/' b/new.rs", false, false),
+        ]);
+        let f = outside_edits(&edited(), &t, Some(&d));
+        assert_eq!((state(&f), f.cites[0].row), ((Mark::Mismatch, "outside"), Some(4)));
     }
     #[test]
     fn outside_edits_caps_at_three() {

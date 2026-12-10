@@ -508,7 +508,8 @@ export type Cite = { row: number | null; file: string | null; line: number | nul
   command?: string | null };
 export type Fact = { kind: "tests" | "outside_edits" | "skip_markers"; mark: Mark; state: string; more: number;
   text: { files: string[] }; cites: Cite[] };
-export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed";
+export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed" | "lint_passes"
+  | "working_tree_clean";
 export type CheckedClaim = { claim: { kind: ClaimKind; sentence: number; path?: string | null }; mark: Mark; row: number | null;
   step?: number; at?: string | null; sentence_text: string };
 export type ReviewerNote = {
@@ -517,7 +518,7 @@ export type ReviewerNote = {
   facts: Fact[];
   claims: CheckedClaim[] | null;
   claims_state: "pending" | "ready" | "off" | "choose" | "skipped";
-  reason: "cap" | "plan_limit" | "failed" | "invalid" | null;
+  reason: "cap" | "plan_limit" | "failed" | "unreachable" | "invalid" | null;
   source: string | null;
   /** The Claude plan's daily limit of checks. */
   cap: number;
@@ -525,7 +526,9 @@ export type ReviewerNote = {
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** `{}` when the row is not a call. */
 export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
-export const reviewerNote = (team: string, role: string, tip: string) => brain<ReviewerNote>("reviewer.note", { team, role, tip });
+/** `retry` asks again after a check that failed or found the model server not answering. */
+export const reviewerNote = (team: string, role: string, tip: string, retry = false) =>
+  brain<ReviewerNote>("reviewer.note", { team, role, tip, retry });
 export const reviewerStep = (team: string, role: string, tip: string, row: number) =>
   brain<ReviewerStep>("reviewer.step", { team, role, tip, row });
 export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null) =>
