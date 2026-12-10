@@ -1330,9 +1330,11 @@ pub(crate) struct NoteBranch {
     pub tip: String,
     /// None over `MAX_DIFF`.
     pub diff: Option<String>,
+    /// The branch's files by `git diff --numstat`, known also over `MAX_DIFF`.
+    pub changed: Vec<String>,
     pub ahead: usize,
-    /// The "Has uncommitted changes" check.
-    pub uncommitted: bool,
+    /// `git status` of the agent's copy; None when the copy is gone or git can't read it.
+    pub uncommitted: Option<bool>,
     /// Whether the agent's pane is live; true when the runtime does not answer.
     pub live: bool,
 }
@@ -1342,10 +1344,12 @@ impl Review {
     pub(crate) fn note_branch(&self, team: &str, role: &str) -> Result<NoteBranch, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
         let diff = branch_diff(&project, &base, &branch);
-        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), dirty(&path));
+        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
         let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
+        let files = self.files(&project, &base, &branch);
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
+            changed: files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect(),
             project,
             branch,
             path,
@@ -1365,10 +1369,16 @@ pub(crate) fn tip(project: &str, branch: &str) -> String {
 
 /// A copy git can't read counts as dirty: callers delete or reset a clean one.
 fn dirty(path: &str) -> bool {
-    Path::new(path).is_dir() && {
-        let r = git(path, &["status", "--porcelain"]);
-        !r.ok() || !r.out.trim().is_empty()
+    Path::new(path).is_dir() && status(path).unwrap_or(true)
+}
+
+/// Whether the copy has uncommitted changes; None when it is gone or git can't read it.
+pub(crate) fn status(path: &str) -> Option<bool> {
+    if !Path::new(path).is_dir() {
+        return None;
     }
+    let r = git(path, &["status", "--porcelain"]);
+    r.ok().then(|| !r.out.trim().is_empty())
 }
 
 /// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
@@ -1638,6 +1648,17 @@ mod tests {
         std::fs::write(d.join("test_calc.py"), "").unwrap();
         assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_missing_copy_has_no_status() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(status(&d.path().join("gone").to_string_lossy()), None);
+        sh(d.path(), &["init", "-q"]);
+        assert_eq!(status(&d.path().to_string_lossy()), Some(false));
+        std::fs::write(d.path().join("a"), "x").unwrap();
+        assert_eq!(status(&d.path().to_string_lossy()), Some(true));
+        assert!(dirty(&d.path().to_string_lossy()));
     }
 
     #[test]

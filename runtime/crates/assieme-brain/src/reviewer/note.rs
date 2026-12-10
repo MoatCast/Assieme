@@ -61,8 +61,11 @@ pub(crate) struct Work {
     pub pane_alive: bool,
     /// None over `review::MAX_DIFF`.
     pub diff: Option<String>,
+    /// The branch's files by name, known also when the diff is too long to read.
+    pub changed: Vec<String>,
     pub ahead: u32,
-    pub uncommitted: bool,
+    /// None when the agent's copy is gone or git can't read it.
+    pub uncommitted: Option<bool>,
     /// The project's own heavy commands.
     pub extra: Vec<String>,
 }
@@ -114,9 +117,11 @@ struct Job {
     facts: Vec<Fact>,
     turn: Turn,
     diff: Option<String>,
+    changed: Vec<String>,
     ahead: u32,
-    uncommitted: bool,
+    uncommitted: Option<bool>,
     extra: Vec<String>,
+    worktree: String,
 }
 
 /// The keys queued for a claim listing, and the one background thread that lists them.
@@ -229,8 +234,15 @@ fn list(job: &Job) -> Option<Entry> {
     if !answer["claims"].is_array() {
         return Some(entry(Some("invalid"), vec![]));
     }
-    let check =
-        |c| claims::check(c, &job.facts, &job.turn, job.diff.as_deref(), job.ahead, job.uncommitted, &job.extra);
+    let branch = claims::Branch {
+        diff: job.diff.as_deref(),
+        changed: &job.changed,
+        ahead: job.ahead,
+        uncommitted: job.uncommitted,
+        extra: &job.extra,
+        worktree: &job.worktree,
+    };
+    let check = |c| claims::check(c, &job.facts, &job.turn, &branch);
     Some(entry(None, claims::read(&answer, &job.sentences).iter().map(check).collect()))
 }
 
@@ -279,8 +291,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     }
     let mains: Vec<&Session> = work.sessions.iter().filter(|s| !s.subagent).collect();
     let Some(main) = mains.last() else { return empty("not_found") };
-    let changed = work.diff.as_deref().map(facts::changed_files).unwrap_or_default();
-    let turn = match turn::read(main, env.now, work.pane_alive, &changed) {
+    let turn = match turn::read(main, env.now, work.pane_alive, &work.changed) {
         Read::Turn(t) => t,
         Read::Working => return empty("working"),
         Read::NotFound => return empty("not_found"),
@@ -318,9 +329,11 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
             facts,
             turn,
             diff: work.diff,
+            changed: work.changed,
             ahead: work.ahead,
             uncommitted: work.uncommitted,
             extra: work.extra,
+            worktree: work.worktree,
         };
         match queue.cached_or_queue(job, retry) {
             None => ("pending", None, None),
@@ -457,6 +470,7 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
         sessions,
         pane_alive: b.live,
         diff: b.diff,
+        changed: b.changed,
         ahead: u32::try_from(b.ahead).unwrap_or(u32::MAX),
         uncommitted: b.uncommitted,
         tip: b.tip,
@@ -613,8 +627,9 @@ mod tests {
                 sessions: vec![s],
                 pane_alive: false,
                 diff: Some(DIFF.into()),
+                changed: crate::reviewer::facts::changed_files(DIFF),
                 ahead: 1,
-                uncommitted: false,
+                uncommitted: Some(false),
                 extra: vec![],
             }
         }

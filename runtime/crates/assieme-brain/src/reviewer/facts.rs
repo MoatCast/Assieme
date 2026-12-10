@@ -86,7 +86,7 @@ const NO_RUN: [&str; 7] = ["--no-run", "--collect-only", "--co", "--list", "--li
 static CODEX_EXIT_0: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?exit_code"?\s*[:=]\s*0\b"#).unwrap());
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub(crate) enum Run {
     Passed,
     Failed,

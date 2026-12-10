@@ -123,10 +123,10 @@ pub fn rows(sessions: &[&Session]) -> Vec<Map<String, Value>> {
 /// with `perl -i` or a script still has a turn; `edits` keeps it out, and the outside-edits fact names it.
 pub fn read(main: &Session, now: Timestamp, pane_alive: bool, changed: &[String]) -> Read {
     let rows = rows(&[main]);
-    let succeeded = |c: &&Call| c.result.as_ref().is_some_and(|(_, failed)| !failed);
+    // a write counts whatever the whole command's exit: `sed -i … && cargo build` writes even when the build fails
     let shell = |c: &&Call| c.change.is_none() && changed.iter().any(|f| shell_edit(&c.command, f));
     let calls = raw(&rows).calls;
-    let Some(last_edit) = calls.iter().filter(|c| c.edited() || (succeeded(c) && shell(c))).map(|c| c.row).max() else {
+    let Some(last_edit) = calls.iter().filter(|c| c.edited() || shell(c)).map(|c| c.row).max() else {
         return Read::NotFound;
     };
     let steps = window::steps(&rows);
@@ -590,6 +590,16 @@ mod tests {
         let Read::Turn(t) = read(&s, Timestamp::now(), false, &changed) else { panic!("no turn") };
         assert_eq!(t.last_edit, 1);
         assert!(edits(&t.rows, "/tmp/wt/a", "/tmp/wt/a").is_empty(), "a shell edit is not an edit call");
+        // a write in a command that then fails still moves the last edit
+        let mut failed = bash("b3", "t3", "sed -i '' 's/a/b/' crates/x/src/newteam.rs && cargo build");
+        failed[1]["message"]["content"][0]["is_error"] = json!(true);
+        let mut later = v.clone();
+        later.pop();
+        later.extend(failed);
+        later.push(claude_end("end2"));
+        let s = session(&d.path().join("f.jsonl"), &later);
+        let Read::Turn(t) = read(&s, Timestamp::now(), false, &changed) else { panic!("no turn") };
+        assert_eq!(t.last_edit, later.len() - 3);
         // a command that only reads the file is no edit
         let read_only = session(&d.path().join("r.jsonl"), &bash("b1", "t1", "grep -n x crates/x/src/newteam.rs"));
         assert!(matches!(read(&read_only, Timestamp::now(), false, &changed), Read::NotFound));
