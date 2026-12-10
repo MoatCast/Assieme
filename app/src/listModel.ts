@@ -116,7 +116,12 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const p of map.panes) {
-    if (p.state === "exited" || startingRoles.has(p.role)) continue;
+    if (startingRoles.has(p.role)) continue;
+    if (p.state === "exited") {
+      // a stopped agent of a running team stays, seated, so it can be started again (bug 18); outside agents can't be
+      if (!map.stopped && p.reachable !== false) done.push(row(p.role, "done", "Stopped", "mute", "done", { pose: "exited" }));
+      continue;
+    }
     const fix = checking.get(p.role);
     if (p.state === "stuck" && fix && !p.paused_by_fix) {
       working.push(row(p.role, "assieme", `Assieme: ${askedTo(fix, p.role)}`, "assieme", "working", { spinner: true }));

@@ -196,6 +196,13 @@ test("a failed start: the reason, then Try again and Remove agent", async () => 
   expect(props.onChanged).toHaveBeenCalled();
 });
 
+test("a stopped agent says so, with Start again", async () => { // bug 18, Paper "After stopping planner"
+  await show(pane("builder-4", { state: "exited" }));
+  expect(screen.getByRole("status").textContent).toBe("builder-4 stopped. Start again");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-4");
+});
+
 test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
   await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
   const card = screen.getByTestId("card");
