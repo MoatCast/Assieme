@@ -130,10 +130,48 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
     } else if has("Makefile") {
         let text = String::from_utf8_lossy(&std::fs::read(path.join("Makefile")).unwrap_or_default()).into_owned();
         text.lines().any(|l| l.starts_with("test:")).then(|| vec!["make".into(), "test".into()])
+    } else if let Some(recipe) = just_recipe(path) {
+        cmd(&["just", recipe])
     } else if plain_pytest(path) {
         cmd(&["python3", "-m", "pytest", "-q"])
     } else {
         None
+    }
+}
+
+/// A justfile's `test` recipe, else its `check` recipe.
+fn just_recipe(path: &Path) -> Option<&'static str> {
+    let file = ["justfile", "Justfile", ".justfile"].iter().map(|n| path.join(n)).find(|p| p.is_file())?;
+    let text = std::fs::read_to_string(file).ok()?;
+    // a recipe starts at the margin, `test:` or `test *args:`; `test := ...` is an assignment
+    let has = |name: &str| {
+        text.lines().any(|l| {
+            l.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with([':', ' ']) && rest.contains(':') && !rest.contains(":="))
+        })
+    };
+    ["test", "check"].into_iter().find(|r| has(r))
+}
+
+/// The test command nearest the changed files: in the deepest folder that holds them all, else the nearest folder
+/// above it, up to the top. That folder, relative to `path`, and its command.
+pub(crate) fn nearest_test(path: &Path, changed: &[String]) -> Option<(PathBuf, Vec<String>)> {
+    let folder = |f: &String| Path::new(f).parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut dir = changed
+        .iter()
+        .map(folder)
+        .reduce(|a, b| a.components().zip(b.components()).take_while(|(x, y)| x == y).map(|(x, _)| x).collect())?;
+    // a `..` in a path would leave the agent's folder
+    if dir.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        dir = PathBuf::new();
+    }
+    loop {
+        if let Some(cmd) = test_command(&path.join(&dir)) {
+            return Some((dir, cmd));
+        }
+        if !dir.pop() {
+            return None;
+        }
     }
 }
 
@@ -155,8 +193,9 @@ const UNKNOWN: &str =
 const AGAIN: &str = "Install what it needs, then open Review again to run the tests again.";
 /// No test command found: the files Assieme looks for.
 const CONTAINER_TESTS: &str = "Tests of a container agent's work don't run on this Mac. Run them in its container.";
-const NO_COMMAND: &str = "No test command was found: a package.json test script, Cargo.toml, a Makefile test target or \
-                          Python test_*.py files.";
+const NO_COMMAND: &str = "No test command was found in the changed files' folders or above them: a package.json test \
+                          script, Cargo.toml, a Makefile test target, a justfile test or check recipe, or Python \
+                          test_*.py files.";
 
 /// What a finished test run means, in words for the Checks list.
 fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
@@ -460,7 +499,16 @@ impl Review {
     }
 
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
-    fn tests_check(&self, project: &str, path: &str, tip: &str, retest: bool, start: bool) -> Value {
+    /// `changed`: the branch's files, whose nearest test command runs.
+    fn tests_check(
+        &self,
+        project: &str,
+        path: &str,
+        tip: &str,
+        changed: &[String],
+        retest: bool,
+        start: bool,
+    ) -> Value {
         let key = (project.to_string(), tip.to_string());
         let mut st = lock(&self.state);
         if retest && start && st.tests.get(&key).is_some_and(|t| matches!(t["state"].as_str(), Some("bad" | "none"))) {
@@ -477,17 +525,20 @@ impl Review {
         if !start {
             return check("none", "Not tested yet", "Open Review to run the tests.");
         }
-        let cmd = Path::new(path).is_dir().then(|| test_command(Path::new(path))).flatten();
+        // no changed files: the top folder's command
+        let top = [String::new()];
+        let changed = if changed.is_empty() { &top[..] } else { changed };
+        let cmd = Path::new(path).is_dir().then(|| nearest_test(Path::new(path), changed)).flatten();
         let first = cmd.as_ref().map_or_else(
             || check("none", "Couldn't run the tests", NO_COMMAND),
             |_| check("running", "Running the tests…", ""),
         );
         st.tests.insert(key, first.clone());
-        if let Some(cmd) = cmd {
+        if let Some((dir, cmd)) = cmd {
             let (state, project, path, tip) =
                 (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
             std::thread::spawn(move || {
-                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &cmd))
+                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &dir, &cmd))
             });
         }
         first
@@ -585,7 +636,8 @@ impl Review {
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
-        let mut tests = self.tests_check(&project, &path, &tip, retest, run_tests);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
+        let mut tests = self.tests_check(&project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
         let conflicts = match conflicts(&project, &base, &branch) {
@@ -694,7 +746,7 @@ impl Review {
             (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
-            .then(|| self.tests_check(&project, &path, &tip, false, false))
+            .then(|| self.tests_check(&project, &path, &tip, &[], false, false))
             .map(|t| json!({"state": t["state"], "text": t["text"]}));
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
@@ -1391,7 +1443,8 @@ fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, run: impl FnOnce(
 
 /// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
 /// can't look like the agent's uncommitted work.
-fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[String]) {
+/// `dir`: the folder the command runs in, relative to the top.
+fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, dir: &Path, cmd: &[String]) {
     let gate = lock(state).test_locks.entry(project.to_string()).or_default().clone();
     let _one_suite_at_a_time = lock(&gate);
     let checkout = format!("{project}/.assieme/test-runs/{tip}");
@@ -1402,15 +1455,22 @@ fn run_tests(state: &Mutex<State>, project: &str, path: &str, tip: &str, cmd: &[
         cant()
     } else {
         for name in DEPENDENCIES {
-            // installed in the agent's worktree, and not part of the commit
-            let (from, to) = (Path::new(path).join(name), Path::new(&checkout).join(name));
-            if from.is_dir() && !to.exists() {
-                let _ = std::os::unix::fs::symlink(from, to);
+            // installed in the agent's worktree, and not part of the commit: at the top and in the command's folder
+            for at in [Path::new(""), dir] {
+                let (from, to) = (Path::new(path).join(at).join(name), Path::new(&checkout).join(at).join(name));
+                if from.is_dir() && !to.exists() {
+                    let _ = std::os::unix::fs::symlink(from, to);
+                }
             }
         }
         let env = crate::runtime::clean_env(&std::env::vars().collect()); // no watch mode, no colour codes
         let mut run = Command::new(&cmd[0]);
-        run.args(&cmd[1..]).current_dir(&checkout).env_clear().envs(env).env("CI", "1").env("NO_COLOR", "1");
+        run.args(&cmd[1..])
+            .current_dir(Path::new(&checkout).join(dir))
+            .env_clear()
+            .envs(env)
+            .env("CI", "1")
+            .env("NO_COLOR", "1");
         match setup::run(run, None, TESTS_TIMEOUT) {
             Ok(Some(o)) => {
                 let output = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
@@ -1476,7 +1536,7 @@ mod tests {
         let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
         std::fs::write(format!("{clone}/package.json"), script).unwrap();
         std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
-        let got = w.review.tests_check(&tm.project, &clone, "tip", false, true);
+        let got = w.review.tests_check(&tm.project, &clone, "tip", &[], false, true);
         assert_eq!(got["state"], "none");
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!marker.exists());
@@ -1578,6 +1638,37 @@ mod tests {
         std::fs::write(d.join("test_calc.py"), "").unwrap();
         assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_test_command_nearest_the_changed_files_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let write = |f: &str, text: &str| {
+            std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            std::fs::write(p.join(f), text).unwrap();
+        };
+        write("runtime/Cargo.toml", "[workspace]\n");
+        write("runtime/crates/brain/replay/labelling.py", "");
+        write("runtime/crates/brain/replay/test_labelling.py", "");
+        write("runtime/crates/brain/src/a.rs", "");
+        write("tools/justfile", "set shell := [\"sh\"]\ncheck: lint\n\techo ok\n");
+        write("tools/x.sh", "");
+        let near = |files: &[&str]| {
+            nearest_test(p, &files.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+                .map(|(dir, cmd)| (dir.to_string_lossy().into_owned(), cmd.join(" ")))
+        };
+        let pytest = ("runtime/crates/brain/replay".to_string(), "python3 -m pytest -q".to_string());
+        assert_eq!(near(&["runtime/crates/brain/replay/labelling.py"]), Some(pytest));
+        let cargo = Some(("runtime".to_string(), "cargo test".to_string()));
+        assert_eq!(near(&["runtime/crates/brain/replay/labelling.py", "runtime/crates/brain/src/a.rs"]), cargo);
+        assert_eq!(near(&["tools/x.sh"]), Some(("tools".to_string(), "just check".to_string())));
+        assert_eq!(near(&["runtime/a.rs", "tools/x.sh"]), None, "the top folder has no test command");
+        assert_eq!(near(&["../elsewhere/a.rs"]), None);
+        write("justfile", "test := \"x\"\n");
+        assert_eq!(near(&["README.md"]), None, "an assignment is not a recipe");
+        write("justfile", "[unix]\ntest *args:\n\tcargo test\ncheck: test\n");
+        assert_eq!(near(&["README.md"]), Some((String::new(), "just test".to_string())));
     }
 
     fn sh(dir: &Path, args: &[&str]) -> String {
@@ -2070,7 +2161,7 @@ mod tests {
         assert_eq!(got["state"], "bad");
         assert_eq!(got["text"], "Couldn't finish the tests");
         assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-        assert_eq!(w.review.tests_check(&project, &path, &tip, true, true)["state"], "running");
+        assert_eq!(w.review.tests_check(&project, &path, &tip, &[], true, true)["state"], "running");
     }
 
     #[test]
