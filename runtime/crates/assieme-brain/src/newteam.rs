@@ -686,8 +686,9 @@ fn now() -> f64 {
 }
 
 /// Workers report to one agent: a second top agent got the whole task or none, and nobody sent it work. Every top
-/// agent after the first reports to the first; the steward waits for stops, not work, and stays on its own.
-fn one_lead(roles: &[Value]) -> Vec<Value> {
+/// agent after the first reports to the first; the steward waits for stops, not work, and stays on its own. New team
+/// only: an agent added later with Reports to "Nobody" has no parent, and Start again keeps it that way.
+pub fn one_lead(roles: &[Value]) -> Vec<Value> {
     let top = |r: &Value| str_of(r, "parent").is_none_or(str::is_empty) && str_of(r, "name") != Some(preset::STEWARD);
     let lead = roles.iter().find(|r| top(r)).and_then(|r| str_of(r, "name")).map(String::from);
     roles
@@ -758,7 +759,6 @@ impl Starter {
         allow_scripts: &[String],
     ) -> Result<Value, BrainError> {
         validate(roles)?;
-        let roles = &one_lead(roles);
         let project = expanduser(project);
         let check = project_check(&project);
         if check["ok"] != true {
@@ -862,7 +862,7 @@ impl Starter {
                 fill(&rec, &results);
                 Ok(())
             };
-            finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)), |_| {});
+            finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)));
         });
         Ok(json!({"team": name}))
     }
@@ -899,6 +899,9 @@ impl Starter {
         }
         let mut role = role.clone();
         let mut all: Vec<Value> = saved(&folder)?.1;
+        if let Some(n) = str_of(&role, "name").filter(|n| all.iter().any(|r| str_of(r, "name") == Some(n))) {
+            return Err(NewTeamError::new("name", format!("{n} is already in this team. Choose another name.")));
+        }
         all.push(role.clone());
         role["musician"] = json!(instruments(&all).pop()); // the next by the rule; nobody else's changes
         if let Some(checkout) = str_of(&role, "kind").and_then(kind_checkout) {
@@ -909,9 +912,7 @@ impl Starter {
             }
         }
         all.pop();
-        all.push(role.clone());
-        all = one_lead(&all); // added with no lead of its own, it reports to the team's
-        role = all.last().cloned().unwrap_or(role);
+        all.push(role.clone()); // Reports to "Nobody" stays no parent (bug 12)
         validate(&all)?;
         let new = Role {
             container: role["container"] == true,
@@ -959,10 +960,9 @@ impl Starter {
                     .next()
                     .ok_or_else(|| BrainError::new("no agent was started"))?;
                 fill(&rec, std::slice::from_ref(&s));
-                // it never ran: it doesn't stay in team.toml to start again on the next Start again
-                if matches!(s.state.as_str(), "exited" | "failed") {
-                    forget_role(&folder, &name)?;
-                } else {
+                // One that didn't start stays in team.toml, its terminal stopped: Try again (agent.restart) starts it,
+                // Remove takes it out.
+                if !matches!(s.state.as_str(), "exited" | "failed") {
                     crate::live::record(crate::live::Record {
                         action: "add_agent",
                         agent: &name,
@@ -974,9 +974,7 @@ impl Starter {
                 }
                 Ok(())
             };
-            finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)), |_| {
-                let _ = forget_role(&folder, &name);
-            });
+            finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)));
         });
         Ok(json!({"team": team_name}))
     }
@@ -1029,7 +1027,7 @@ fn fill(rec: &Shared, results: &[team::Started]) {
 }
 
 /// Marks a start done, with the error a failure or panic left; `on_error` runs first.
-fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>, on_error: impl FnOnce(&str)) {
+fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>) {
     let error = match outcome {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(team::plain_start_error(&e.message)),
@@ -1040,9 +1038,6 @@ fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), BrainError>>, on
                 .unwrap_or_else(|| "something went wrong".into()),
         ),
     };
-    if let Some(e) = &error {
-        on_error(e);
-    }
     let mut r = lock(rec);
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
 }

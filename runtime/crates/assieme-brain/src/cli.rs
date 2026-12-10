@@ -991,7 +991,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let mut got = starter.start(
                 &p.project,
                 &p.task,
-                &roles,
+                &newteam::one_lead(&roles),
                 &p.practices,
                 p.name.as_deref(),
                 Some(&scripts),

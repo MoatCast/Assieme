@@ -1812,7 +1812,7 @@ impl Brain {
                         .as_str()
                         .filter(|b| !b.trim().is_empty())
                         .map_or_else(|| newteam::kind_brief(role["kind"].as_str().unwrap_or("")), String::from);
-                    role["brief"] = json!(format!("{}\n\nYour first task: {task}", brief.trim_end()));
+                    role["brief"] = json!(format!("{}\n\n{}{task}", brief.trim_end(), team::FIRST_TASK));
                 }
                 let got = b.starter.add_agent(team_name, &role)?;
                 if !task.is_empty() {

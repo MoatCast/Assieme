@@ -411,7 +411,8 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             ));
         }
         let st = run(&path, &["status", "--porcelain"]);
-        if !st.ok || !st.out.is_empty() {
+        // resuming its own conversation, the agent picks up the changes it was making (bug 16)
+        if !st.ok || (!st.out.is_empty() && !role.cont) {
             return Err(WorktreeError::new(
                 format!(
                     "{}'s copy has changes that aren't saved yet. Save or remove them, then start again.",
