@@ -93,6 +93,26 @@ function Section({ team, label, cls, items, selected, onSelect, at }: {
   );
 }
 
+/** How long rows keep their places after the pointer last moved over them. */
+export const HOLD_MS = 1500;
+
+/** The rows as they were while the pointer moves over them: a re-sort between aiming and clicking opened another agent
+ *  (bug 20). A pointer resting on the list lets changes through after HOLD_MS; leaving the list lets them through at once. */
+function useHeld(model: ListModel) {
+  const [shown, setShown] = useState(model);
+  const until = useRef(0);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const wait = until.current - Date.now();
+    if (wait <= 0) return setShown(model);
+    const t = setTimeout(() => setTick((n) => n + 1), wait);
+    return () => clearTimeout(t);
+  }, [model, tick]);
+  const hold = () => { until.current = Date.now() + HOLD_MS; };
+  const release = () => { until.current = 0; setTick((n) => n + 1); };
+  return { shown, hold, release };
+}
+
 /** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
 function doneSummary(done: (Row | Group)[]) {
   const rows = done.flatMap((x) => (isGroup(x) ? x.rows : [x]));
@@ -118,6 +138,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
   const doneAt = useRef<HTMLDivElement>(null);
   const [doneHidden, setDoneHidden] = useState(false);
   const [keys, setKeys] = useState(false);
+  const { shown, hold, release } = useHeld(model);
 
   // The Done section out of sight: a line under the list says what is there.
   useEffect(() => {
@@ -126,7 +147,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
     const io = new IntersectionObserver(([e]) => setDoneHidden(!e.isIntersecting), { root: sections.current, threshold: 0 });
     io.observe(el);
     return () => io.disconnect();
-  }, [model.done.length]);
+  }, [shown.done.length]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => setKeys(e.metaKey && e.altKey);
@@ -137,7 +158,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
     return () => { window.removeEventListener("keydown", on); window.removeEventListener("keyup", on); window.removeEventListener("blur", off); };
   }, []);
 
-  const d = doneSummary(model.done);
+  const d = doneSummary(shown.done);
   return (
     <nav className={model.stale ? "agent-list stale" : "agent-list"} aria-label="Agents">
       <div className="list-heading">
@@ -157,10 +178,10 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
         {children}
       </div>
       {empty ?? (
-        <div className="agent-sections" ref={sections} data-testid="agent-sections">
-          <Section team={team} label="Needs you" cls="needs" items={model.needs} selected={selected} onSelect={onSelect} />
-          <Section team={team} label="Working" cls="" items={model.working} selected={selected} onSelect={onSelect} />
-          <Section team={team} label="Done" cls="" items={model.done} selected={selected} onSelect={onSelect} at={doneAt} />
+        <div className="agent-sections" ref={sections} data-testid="agent-sections" onPointerMove={hold} onPointerLeave={release}>
+          <Section team={team} label="Needs you" cls="needs" items={shown.needs} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Working" cls="" items={shown.working} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Done" cls="" items={shown.done} selected={selected} onSelect={onSelect} at={doneAt} />
         </div>
       )}
       {!empty && doneHidden && d.count > 0 && (
