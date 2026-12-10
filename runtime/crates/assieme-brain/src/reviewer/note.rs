@@ -31,8 +31,8 @@ static QUEUE: LazyLock<Queue> = LazyLock::new(Queue::new);
 /// One Wrong line written at a time, so a double click appends once.
 static WRONG: Mutex<()> = Mutex::new(());
 
-/// The source's answer to a system prompt and a user message, or None.
-type Ask = Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
+/// The source's answer to a system prompt and a user message, or the skip reason without one (`admission::ask`).
+type Ask = Arc<dyn Fn(&str, &str) -> Result<Value, &'static str> + Send + Sync>;
 
 /// What the note knows before it reads the work: the source and its limits, and how to ask it.
 pub(crate) struct Env {
@@ -71,7 +71,7 @@ pub(crate) struct Work {
 #[derive(Serialize, Deserialize)]
 struct Entry {
     key: String,
-    /// `cap`, `plan_limit`, `failed` or `invalid` when the call did not answer.
+    /// `cap`, `plan_limit`, `failed`, `unreachable` or `invalid` when the call did not answer.
     skipped: Option<String>,
     claims: Vec<Checked>,
     /// When a `cap` or `plan_limit` skip was made, in Unix seconds: it makes no call, so it holds only for that day or
@@ -97,6 +97,11 @@ impl Entry {
             (Some("plan_limit"), Some(at)) => now.as_second() - at >= PLAN_LIMIT_HOLDS_S,
             _ => false,
         }
+    }
+
+    /// A call that found no answer: asked again when the person opens the review or chooses Try again.
+    fn failure(&self) -> bool {
+        matches!(self.skipped.as_deref(), Some("failed" | "unreachable"))
     }
 }
 
@@ -125,15 +130,17 @@ impl Queue {
         Queue { queued: Arc::default(), send: Mutex::new(None) }
     }
 
-    /// The key's claims as cached, or None after queuing them (once per key). Holding `queued` while reading the
-    /// cache means a job that just ended has written it: the worker writes before it gives the key up.
-    fn cached_or_queue(&self, job: Job) -> Option<Entry> {
+    /// The key's claims as cached, or None after queuing them (once per key); `retry` passes over a cached failure.
+    /// Holding `queued` while reading the cache means a job that just ended has written it: the worker writes before
+    /// it gives the key up.
+    fn cached_or_queue(&self, job: Job, retry: bool) -> Option<Entry> {
         let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
         if queued.contains(&job.key) {
             return None;
         }
         if let Some(e) = load(&job.env.cache).into_iter().rfind(|e| e.key == job.key)
             && !e.expired(job.env.now)
+            && !(retry && e.failure())
         {
             return Some(e);
         }
@@ -215,7 +222,10 @@ fn list(job: &Job) -> Option<Entry> {
     if (env.tip_now)() != job.tip {
         return None;
     }
-    let Some(answer) = answer else { return Some(entry(Some("failed"), vec![])) };
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(why) => return Some(entry(Some(why), vec![])),
+    };
     if !answer["claims"].is_array() {
         return Some(entry(Some("invalid"), vec![]));
     }
@@ -255,7 +265,8 @@ fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
 }
 
 /// `reviewer.note`: see the module. `tip` is the one the panel shows; a branch that moved since gives `moved`.
-pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work) -> Value {
+/// `retry` asks again after a call that found no answer.
+pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work, retry: bool) -> Value {
     let empty = |state: &str| {
         json!({"state": state, "session": null, "facts": [], "claims": null, "claims_state": "off", "reason": null,
                "source": null, "cap": env.cap})
@@ -311,7 +322,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
             uncommitted: work.uncommitted,
             extra: work.extra,
         };
-        match queue.cached_or_queue(job) {
+        match queue.cached_or_queue(job, retry) {
             None => ("pending", None, None),
             Some(Entry { skipped: Some(why), .. }) => ("skipped", Some(why), None),
             Some(Entry { claims, .. }) => ("ready", None, Some(claims)),
@@ -406,7 +417,7 @@ pub(crate) fn step(rows: &[Map<String, Value>], source: &str, row: usize) -> Val
 }
 
 /// The brain's own note for (team, role) at `tip`.
-fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str) -> Result<Value, BrainError> {
+fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -> Result<Value, BrainError> {
     let b = reviews.note_branch(team, role)?;
     let settings = crate::settings::load(None);
     let source = sources::chosen(&settings);
@@ -450,7 +461,7 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str) -> Result<Valu
         uncommitted: b.uncommitted,
         tip: b.tip,
     };
-    Ok(note(Arc::new(env), &QUEUE, team, role, tip, work))
+    Ok(note(Arc::new(env), &QUEUE, team, role, tip, work, retry))
 }
 
 /// The newest main session of (team, role).
@@ -474,12 +485,13 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         role: String,
         tip: String,
         row: Option<usize>,
+        retry: bool,
     }
     let read = |p: &Value| serde_json::from_value::<P>(p.clone()).map_err(|e| BrainError::new(e.to_string()));
     let r = reviews.clone();
     let note: Handler = Box::new(move |p, _| {
         let p = read(&p)?;
-        live(&r, &p.team, &p.role, &p.tip)
+        live(&r, &p.team, &p.role, &p.tip, p.retry)
     });
     let r = reviews.clone();
     let step: Handler = Box::new(move |p, _| {
@@ -581,7 +593,7 @@ mod tests {
                     if let Some(g) = gate.lock().unwrap().as_ref() {
                         let _ = g.recv_timeout(Duration::from_secs(10));
                     }
-                    Some(answer.clone())
+                    Ok(answer.clone())
                 }),
                 tip_now: Arc::new(move || tip.lock().unwrap().clone()),
             })
@@ -607,7 +619,10 @@ mod tests {
             }
         }
         fn note(&self, env: &Arc<Env>, tip: &str) -> Value {
-            note(env.clone(), &self.queue, "t", "builder", "abc", self.work(tip))
+            note(env.clone(), &self.queue, "t", "builder", "abc", self.work(tip), false)
+        }
+        fn retry(&self, env: &Arc<Env>) -> Value {
+            note(env.clone(), &self.queue, "t", "builder", "abc", self.work("abc"), true)
         }
         fn settle(&self) {
             let at = Instant::now();
@@ -792,7 +807,7 @@ mod tests {
     fn container_agent_has_no_facts() {
         let w = world();
         let env = w.env(server(), None, tests_pass());
-        let n = note(env, &w.queue, "t", "builder", "abc", Work { in_container: true, ..w.work("abc") });
+        let n = note(env, &w.queue, "t", "builder", "abc", Work { in_container: true, ..w.work("abc") }, false);
         assert_eq!((&n["state"], &n["facts"], &n["claims"]), (&json!("in_container"), &json!([]), &Value::Null));
         assert_eq!(w.calls.load(Ordering::SeqCst), 0);
     }
@@ -872,7 +887,7 @@ mod tests {
         let calls = w.calls.clone();
         env.ask = Arc::new(move |_, _| {
             calls.fetch_add(1, Ordering::SeqCst);
-            None
+            Err("failed")
         });
         let env = Arc::new(env);
         w.note(&env, "abc");
@@ -884,10 +899,38 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_does_not_answer_says_so_and_is_asked_again_on_retry() {
+        let w = world();
+        let mut env = Arc::into_inner(w.env(Source::Paired { model: "m".into() }, None, tests_pass())).unwrap();
+        let (calls, up) = (w.calls.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let server_up = up.clone();
+        env.ask = Arc::new(move |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            if server_up.load(Ordering::SeqCst) { Ok(tests_pass()) } else { Err("unreachable") }
+        });
+        let env = Arc::new(env);
+        w.note(&env, "abc");
+        w.settle();
+        let n = w.note(&env, "abc");
+        assert_eq!((&n["claims_state"], &n["reason"]), (&json!("skipped"), &json!("unreachable")));
+        assert_eq!(w.calls.load(Ordering::SeqCst), 1, "polls read the failure, they do not ask again");
+        assert_eq!(w.retry(&env)["claims_state"], "pending", "Try again, or the review opened again");
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["reason"], "unreachable");
+        up.store(true, Ordering::SeqCst);
+        w.retry(&env);
+        w.settle();
+        assert_eq!(w.note(&env, "abc")["claims_state"], "ready");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(w.retry(&env)["claims_state"], "ready", "a retry does not ask again once it answered");
+        assert_eq!(w.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn a_failed_call_under_one_source_is_not_shown_under_another() {
         let w = world();
         let mut env = Arc::into_inner(w.env(server(), None, tests_pass())).unwrap();
-        env.ask = Arc::new(|_, _| None);
+        env.ask = Arc::new(|_, _| Err("failed"));
         let env = Arc::new(env);
         w.note(&env, "abc");
         w.settle();

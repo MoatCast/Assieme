@@ -19,14 +19,41 @@ pub(crate) fn endpoint(source: &Source) -> Option<net::Endpoint> {
     }
 }
 
-/// One question to the source, answered in `schema`; None when it gives no answer.
-pub fn ask(source: &Source, system: &str, user: &str, schema: &Value) -> Option<Value> {
+/// One question to the source, answered in `schema`. Without an answer, why: `unreachable` when no model server
+/// listens there or its computer cannot be reached, else `failed`.
+pub fn ask(source: &Source, system: &str, user: &str, schema: &Value) -> Result<Value, &'static str> {
     match (source, endpoint(source)) {
-        (Source::Claude, _) => claude::ask(system, user, schema).ok(),
+        (Source::Claude, _) => claude::ask(system, user, schema).map_err(|_| "failed"),
         (Source::Server { .. } | Source::Paired { .. }, Some(e)) => {
-            net::ask(&e, &model_of(source), system, user, schema).ok()
+            net::ask(&e, &model_of(source), system, user, schema).map_err(|e| why(&e))
         }
-        _ => None,
+        _ => Err("failed"),
+    }
+}
+
+/// A connection refused or a computer not reached is `unreachable`; a timeout is a server that is there but slow.
+fn why(e: &net::NetError) -> &'static str {
+    let unreached = |s: &str| {
+        let s = s.to_lowercase();
+        ["refused", "unreachable", "no route to host", "host is down"].iter().any(|w| s.contains(w))
+    };
+    match e {
+        net::NetError::Bad(s) if unreached(s) => "unreachable",
+        _ => "failed",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_port_is_unreachable() {
+        // Port 9 (discard) has no listener on a test machine: the connection is refused
+        let closed = Source::Server { base: "http://127.0.0.1:9".into(), model: "m".into() };
+        assert_eq!(ask(&closed, "s", "u", &serde_json::json!({})), Err("unreachable"));
+        assert_eq!(why(&net::NetError::Timeout), "failed");
+        assert_eq!(why(&net::NetError::Http(500)), "failed");
     }
 }
 
