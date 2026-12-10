@@ -8,7 +8,7 @@ import InstallSheet from "./InstallSheet";
 import { effortLabel } from "./ModelMenu";
 import ToolPicker from "./ToolPicker";
 import { useSetupStatus } from "./useSetupStatus";
-import { forgetBand, guessSeat } from "./band";
+import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { PLAIN_TEXT, Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
 import "./Sheets.css";
@@ -27,6 +27,13 @@ export function nextName(kind: string, taken: string[]) {
   return `${kind}-${n}`;
 }
 
+/** The last agent added to a team: its coding agent, model, thinking and who it reports to, offered again next time. */
+type Last = { agent: AgentKind; model: string; effort: string; parent: string };
+const lastKey = (team: string) => `assieme.add-agent.${team}`;
+function lastOf(team: string): Partial<Last> {
+  try { return JSON.parse(localStorage.getItem(lastKey(team)) ?? "{}") as Partial<Last>; } catch { return {}; }
+}
+
 const Caret = () => <span className="caret" aria-hidden="true">▾</span>;
 const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
 
@@ -38,10 +45,14 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   onClose: () => void;
 }) {
   const installed = AGENT_KINDS.filter((k) => clis?.[k.id]);
+  const [last] = useState(() => lastOf(team));
+  // every name the team holds, stopped agents' too (its saved roles), not only the running ones
+  const band = useBand(team);
+  const taken = [...new Set([...roles, ...Object.keys(band)])];
   const [kind, setKind] = useState<Kind>("builder");
-  const [name, setName] = useState(nextName("builder", roles));
+  const [name, setName] = useState(nextName("builder", taken));
   const [named, setNamed] = useState(false);
-  const [agent, setAgent] = useState<AgentKind>(installed[0]?.id ?? "claude");
+  const [agent, setAgent] = useState<AgentKind>(last.agent && clis?.[last.agent] ? last.agent : installed[0]?.id ?? "claude");
   const [inContainer, setInContainer] = useState(false);
   const [shareSignin, setShareSignin] = useState(false);
   const [containerReady, setContainerReady] = useState(false);
@@ -50,19 +61,21 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const [models, setModels] = useState<ModelOptions | null>(null);
   const [kinds, setKinds] = useState<Record<string, KindInfo>>({});
   const [table, setTable] = useState<PermissionTable | null>(null);
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+  const [model, setModel] = useState(agent === last.agent ? last.model ?? "" : "");
+  const [effort, setEffort] = useState(agent === last.agent ? last.effort ?? "" : "");
   const [level, setLevel] = useState<Level | null>(null);
   const [items, setItems] = useState<ToolItem[]>([]);
   const [tools, setTools] = useState<ToolChoice>({ tools_off: [], tools_new: true });
   const [suggested, setSuggested] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
-  const [parent, setParent] = useState(roles[0] ?? "");
+  const [parent, setParent] = useState(last.parent !== undefined && (!last.parent || roles.includes(last.parent)) ? last.parent : roles[0] ?? "");
   const [task, setTask] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const adding = useRef(false); // a second click before React re-renders must not add a second agent
 
+  const takenKey = taken.join(" ");
+  useEffect(() => { if (!named) setName(nextName(kind, taken)); }, [takenKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void teamPresets().then((p) => { setModels(p.models); setKinds(p.kinds ?? {}); setTable(p.permissions ?? null); })
       .catch(() => {}); // Default still works without the lists
@@ -88,7 +101,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const pick = (k: Kind) => {
     setKind(k);
     setLevel(null);
-    if (!named) setName(nextName(k, roles));
+    if (!named) setName(nextName(k, taken));
   };
   const switchCli = (a: AgentKind) => {
     setAgent(a);
@@ -107,6 +120,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       await addAgentWith(team, { name: name.trim(), agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
         container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
+      try { localStorage.setItem(lastKey(team), JSON.stringify({ agent, model, effort, parent } satisfies Last)); } catch { /* not remembered */ }
       onClose();
     } catch (e) {
       setError(isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message);

@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
+const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), teamBand: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
   containerOpen: vi.fn(), terminalState: vi.fn(), openLink: vi.fn(), setupStatus: vi.fn(), fieldOf: (e: unknown) => ({ field: "start", message: String((e as Error).message).replace(/^\w+:\d* ?: ?/, "") }) }));
 vi.mock("./bridge", () => b);
 
 import AddAgent, { nextName } from "./AddAgent";
+import { forgetBand } from "./band";
 
 const MODELS = { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }], efforts: ["low"] }, codex: { models: [], efforts: [] } };
 const open = async (clis: Record<string, boolean> = { claude: true, codex: true }) => {
@@ -21,6 +22,9 @@ beforeEach(() => {
   b.addAgentWith.mockResolvedValue({ team: "shop" });
   b.toolsFind.mockResolvedValue({ items: [], notices: [] });
   b.toolsSuggest.mockResolvedValue([]);
+  b.teamBand.mockResolvedValue({});
+  forgetBand();
+  localStorage.clear();
 });
 afterEach(cleanup);
 
@@ -159,4 +163,30 @@ test("a reviewer starts read-only, its tools are sent, and a service without the
   await act(async () => {});
   expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ kind: "reviewer", level: "read-only" }), null, { tools_off: ["s2"], tools_new: true });
   screen.getByText("This action isn't available yet. Update Assieme to use it.");
+});
+
+test("the suggested name skips the team's stopped agents too, not only the running ones", async () => { // bugs 8 and 18
+  b.teamBand.mockResolvedValue({ "builder-4": { musician: "violin", palette: 0, chosen_for: null } });
+  await open(); // running: planner, builder-1 to 3; builder-4 is saved in the team and stopped
+  await act(async () => {});
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("builder-5");
+});
+
+test("the next Add agent in this team offers the last coding agent, model, thinking and Reports to", async () => { // bug 9
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Opus" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reports to" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Nobody" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  cleanup();
+  await open();
+  expect(screen.getByRole("button", { name: "Agent: Claude Code" }).textContent).toContain("Claude Code, Opus, High");
+  expect(screen.getByRole("button", { name: "Reports to" }).textContent).toContain("Nobody");
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(b.addAgentWith).toHaveBeenLastCalledWith("shop", expect.objectContaining({ model: "opus", effort: "high", parent: null }), null, null);
 });
