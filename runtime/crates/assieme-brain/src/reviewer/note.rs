@@ -323,7 +323,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
                 let mut v = json!(c);
                 // the agent's own sentence, scrubbed already, on one line
                 let text = sentences.get(c.claim.sentence.wrapping_sub(1)).map_or("", String::as_str);
-                v["sentence_text"] = json!(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                v["sentence_text"] = json!(plain(text));
                 cited(&mut v, &rows, &calls);
                 v
             })
@@ -335,6 +335,14 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     // `cap`: the plan's daily limit, for the copy that names it
     json!({"state": "ready", "session": session, "facts": shown, "claims": claims, "claims_state": claims_state,
            "reason": reason, "source": source, "cap": env.cap})
+}
+
+/// A sentence as plain words on one line: no list or heading marker before it, no `**` or backticks in it.
+fn plain(sentence: &str) -> String {
+    static LEAD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^\s*(?:(?:[-*+]|\d+[.)]|#+|>)\s+)+").unwrap());
+    let text = LEAD.replace(sentence, "").replace("**", "").replace('`', "");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `reviewer.later`: Not now, for a week.
@@ -615,6 +623,13 @@ mod tests {
     }
     fn tests_pass() -> Value {
         json!({"claims": [{"kind": "tests_pass", "sentence": 1, "path": null}]})
+    }
+
+    #[test]
+    fn claim_quotes_drop_the_markdown() {
+        assert_eq!(plain("- Committed as **`ab12cd3`** on   `codex-3`."), "Committed as ab12cd3 on codex-3.");
+        assert_eq!(plain("2. ## Tests pass"), "Tests pass");
+        assert_eq!(plain("x - y * z stays"), "x - y * z stays");
     }
 
     #[test]
