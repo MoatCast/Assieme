@@ -76,6 +76,11 @@ pub mod d2 {
     pub use crate::tools::{extension_servers, off as tools_off, skill_paths};
 }
 
+/// The kinds whose agents pick up their last conversation when started again (`--continue`, `resume --last`).
+pub fn resumes(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex")
+}
+
 /// Programs that must be on this Mac: a container brings its own agent.
 pub fn missing_clis(roles: &[Role]) -> Vec<String> {
     let set: BTreeSet<&str> = roles

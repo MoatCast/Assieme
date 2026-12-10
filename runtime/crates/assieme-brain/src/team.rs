@@ -21,6 +21,15 @@ fn has_own_task(role: &Role) -> bool {
     role.brief.contains(FIRST_TASK)
 }
 
+/// The first task is given once: after the brief that carries it, the saved brief drops it, so Start again and
+/// Restart don't hand it out again (its card on the Board keeps it).
+fn forget_first_task(role: &Role) {
+    let Ok(text) = std::fs::read_to_string(&role.brief_path) else { return };
+    if let Some(at) = text.find(FIRST_TASK) {
+        let _ = std::fs::write(&role.brief_path, format!("{}\n", text[..at].trim_end()));
+    }
+}
+
 /// After start, and again after answering a trust prompt; and for a screen still settling when the first status arrives.
 const WAIT: Duration = Duration::from_secs(60);
 const TAIL_LINES: usize = 8;
@@ -157,6 +166,9 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
         }
     }
     rt.label(t, &BTreeMap::from([(BRIEFED.to_string(), json!("1"))]))?;
+    if has_own_task(role) {
+        forget_first_task(role);
+    }
     Ok(())
 }
 
@@ -351,8 +363,14 @@ fn bring_up(
             // its own setup or terms: the person's to answer, not ours
             Step::Blocked => return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role))),
             Step::Brief => {
-                send_brief(rt, &t, role, task, tm)?;
-                return Ok(started(&role.name, Some(&t), "running", ""));
+                return match send_brief(rt, &t, role, task, tm) {
+                    Ok(()) => Ok(started(&role.name, Some(&t), "running", "")),
+                    // it began asking before its brief arrived: the question is the person's, so it keeps running
+                    Err(e) if e.message.contains(" is blocked (") => {
+                        Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
+                    }
+                    Err(e) => Err(e),
+                };
             }
             Step::Wait => {}
         }
@@ -426,7 +444,7 @@ pub fn start(
                 // one agent that can't start doesn't stop the rest: its row says why
                 let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name], &run)
                     .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
-                let waits = task.is_none() && !has_own_task(role);
+                let waits = task.is_none() && !has_own_task(role) && !role.cont;
                 if let (Some(p), true) = (parent, only.is_some() && waits && s.state == "running") {
                     // an agent added to a running team: its parent's first message is long gone. The parent may
                     // have gone: the new agent still started.

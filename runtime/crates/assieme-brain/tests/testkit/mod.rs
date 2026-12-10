@@ -78,6 +78,16 @@ impl FakeCore {
 
     /// Like `start`, but a request whose params contain `bad` (when not empty) gets an error.
     pub fn start_failing(sock: &Path, answers: HashMap<&'static str, Value>, bad: &'static str) -> FakeCore {
+        FakeCore::start_refusing(sock, answers, bad, "no method")
+    }
+
+    /// Like `start_failing`, with `message` as the error's text (as the core's own "t3 is blocked (permission)").
+    pub fn start_refusing(
+        sock: &Path,
+        answers: HashMap<&'static str, Value>,
+        bad: &'static str,
+        message: &'static str,
+    ) -> FakeCore {
         let listener = UnixListener::bind(sock).unwrap();
         let log = Arc::new(Mutex::new(vec![]));
         let kept = log.clone();
@@ -91,7 +101,10 @@ impl FakeCore {
                     let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
                     let reply = match answers.get(req["method"].as_str().unwrap_or_default()) {
                         Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
-                        _ => {
+                        Some(_) => {
+                            json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": message}})
+                        }
+                        None => {
                             json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "no method"}})
                         }
                     };

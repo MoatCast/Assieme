@@ -16,15 +16,18 @@ struct Kit {
     teams: PathBuf,
 }
 
-/// A team "shop" in a fresh repository, its roles as `roles` (TOML), and a `claude` on PATH that does nothing.
+/// A team "shop" in a fresh repository, its roles as `roles` (TOML), and a `claude` and a `gemini` on PATH that do
+/// nothing (no `codex`).
 fn kit(roles: &str, briefs: &[(&str, &str)]) -> Kit {
     let env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let t = testkit::Temp::new();
     t.set_env();
     let bin = t.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(bin.join("claude"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    for cli in ["claude", "gemini"] {
+        std::fs::write(bin.join(cli), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(cli), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
     unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display())) };
     let repo = t.git_repo("proj");
     let teams = t.0.join("teams");
@@ -178,6 +181,18 @@ fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
     assert!(worktree::ensure(&tm, &role).is_ok(), "a resuming agent's copy is used as it is");
     assert_eq!(agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap()["ok"], true);
     assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old"})]);
+    restarted(&core);
+}
+
+/// The restart's own thread has listed the team's terminals: past that it only decides, so the test may end.
+fn restarted(core: &testkit::FakeCore) {
+    for _ in 0..200 {
+        if core.calls("terminal.list").len() >= 2 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    panic!("the restart never started the agent again");
 }
 
 /// Row 16: one that can't start in its copy (never briefed, so it starts fresh) is refused before it is stopped.
@@ -211,4 +226,71 @@ fn an_added_agent_joins_the_running_teams_run() {
     let fresh = runs(&second);
     assert_eq!(fresh.len(), 2);
     assert!(fresh.iter().all(|r| r == &fresh[0] && r.as_str().is_some_and(|s| s.parse::<i64>().is_ok())), "{fresh:?}");
+}
+
+/// Review: a brief the core refuses because the agent began asking leaves it running, as the person's question.
+#[test]
+fn an_agent_that_asks_before_its_brief_keeps_running_for_the_person() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let sock = k.t.0.join("core.sock");
+    let core = testkit::FakeCore::start_refusing(
+        &sock,
+        answers(vec![live("builder", "t-lead", true)]),
+        "Your assieme tools",
+        "t-new is blocked (permission)",
+    );
+    let got = team::start(&load(&k.teams), None, &Runtime::new("t", Some(sock)), &|_| true, Some("builder-2")).unwrap();
+    assert_eq!(got[0].state, "needs-you", "{got:?}");
+    assert!(got[0].note.contains("is asking something before it starts"), "{got:?}");
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new(), "its question was stopped with it");
+}
+
+/// Review: the first task is given once; the next start of that agent waits for its lead's work.
+#[test]
+fn the_first_task_is_given_once() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.\n\nYour first task: fix the login")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    let saved = std::fs::read_to_string(k.teams.join("shop/builder-2.md")).unwrap();
+    assert_eq!(saved, "Build.\n");
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap(); // Start again
+    let again = texts_to(&core, "t-new").pop().unwrap();
+    assert!(!again.contains("fix the login") && again.contains("wait and do nothing"), "{again}");
+}
+
+/// Review: a worker restarted into its own conversation goes on with its work: its lead isn't told it waits.
+#[test]
+fn a_resumed_worker_is_not_announced_to_its_lead() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let mut tm = load(&k.teams);
+    tm.roles.iter_mut().filter(|r| r.name == "builder-2").for_each(|r| r.cont = true);
+    assert_eq!(team::start(&tm, None, &rt, &|_| true, Some("builder-2")).unwrap()[0].state, "running");
+    assert_eq!(texts_to(&core, "t-lead"), Vec::<String>::new());
+}
+
+const GEMINI_WORKER: &str = "[[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\n\n\
+                             [[role]]\nname = \"builder-2\"\nagent = \"gemini\"\njob = \"builds\"\nparent = \"builder\"\n";
+
+/// Review: only Claude Code and Codex pick up their conversation, so only they restart in a copy with unsaved changes.
+#[test]
+fn restart_resumes_only_the_kinds_that_can() {
+    let k = kit(GEMINI_WORKER, &[("builder", "Build."), ("builder-2", "Build.")]);
+    dirty_copy(&k);
+    let (core, rt) = core(&k, vec![live("builder-2", "t-old", true)], "");
+    let err = agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap_err();
+    assert!(err.message.contains("has changes that aren't saved yet"), "{err:?}");
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
+}
+
+/// Review: a coding agent no longer on this Mac is refused before the agent stops.
+#[test]
+fn restart_refuses_a_missing_coding_agent_before_stopping() {
+    let roles =
+        LEAD_AND_ADDED.replace("name = \"builder-2\"\nagent = \"claude\"", "name = \"builder-2\"\nagent = \"codex\"");
+    let k = kit(&roles, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder-2", "t-old", true)], "");
+    let err = agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap_err();
+    assert!(err.message.starts_with("not installed: codex."), "{err:?}");
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
 }
