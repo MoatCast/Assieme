@@ -361,11 +361,24 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
            "reason": reason, "source": source, "cap": env.cap})
 }
 
-/// A sentence as plain words on one line: no list or heading marker before it, no `**` or backticks in it.
+/// A sentence as plain words on one line: no list or heading marker before it, and no `**` or backticks around
+/// words. A `**` or backtick that wraps nothing stays: `src/**/*.rs` and `2**8` are the agent's own text.
 fn plain(sentence: &str) -> String {
     static LEAD: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^\s*(?:(?:[-*+]|\d+[.)]|#+|>)\s+)+").unwrap());
-    let text = LEAD.replace(sentence, "").replace("**", "").replace('`', "");
+    static BOLD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(^|[^\w*])\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*($|[^\w*])").unwrap());
+    static CODE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(^|[^\w`])`([^\s`](?:[^`]*?[^\s`])?)`($|[^\w`])").unwrap());
+    let mut text = LEAD.replace(sentence, "").into_owned();
+    // a pair's edge character is part of its match, so the pair right after it is found on the next pass
+    loop {
+        let next = CODE.replace_all(&BOLD.replace_all(&text, "$1$2$3"), "$1$2$3").into_owned();
+        if next == text {
+            break;
+        }
+        text = next;
+    }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -660,6 +673,12 @@ mod tests {
         assert_eq!(plain("- Committed as **`ab12cd3`** on   `codex-3`."), "Committed as ab12cd3 on codex-3.");
         assert_eq!(plain("2. ## Tests pass"), "Tests pass");
         assert_eq!(plain("x - y * z stays"), "x - y * z stays");
+        assert_eq!(plain("Lint covers src/**/*.rs and 2**8 is 256."), "Lint covers src/**/*.rs and 2**8 is 256.");
+        assert_eq!(
+            plain("Ran `cargo test` on `src/**/*.rs`, **all** **green**."),
+            "Ran cargo test on src/**/*.rs, all green."
+        );
+        assert_eq!(plain("a ` b and x**y"), "a ` b and x**y");
     }
 
     #[test]
