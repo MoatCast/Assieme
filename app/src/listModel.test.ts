@@ -109,11 +109,16 @@ test("an agent paused at the daily limit needs you", () => {
   expect(m.needs[0]).toMatchObject({ role: "a", line: "Paused at the daily limit" });
 });
 
-test("exited agents and empty sections are left out", () => {
-  const m = model(MAP({ panes: [pane("a", { state: "exited" }), pane("b")] }), [], [], {});
+test("a stopped agent of a running team stays under Done, seated; empty sections are left out", () => { // bug 18
+  const m = model(MAP({ panes: [pane("a", { state: "exited" }), pane("b"), pane("c", { state: "exited", reachable: false })] }), [], [], {});
   expect(m.working.map((r) => (r as Row).role)).toEqual(["b"]);
   expect(m.needs).toEqual([]);
-  expect(m.done).toEqual([]);
+  expect(m.done).toEqual([expect.objectContaining({ role: "a", line: "Stopped", pose: "exited" })]); // c: an outside agent, not Assieme's to start
+});
+
+test("a stopped agent with commits to review keeps its review line", () => { // review of bug 18
+  const m = model(MAP({ panes: [pane("a", { state: "exited" })] }), [waitingFor("a", 2)], [], {});
+  expect(m.done[0]).toMatchObject({ role: "a", line: "2 changes to review ›", review: 2, pose: "exited" });
 });
 
 test("groups nest under Working and Done, leading with Assieme's work", () => {

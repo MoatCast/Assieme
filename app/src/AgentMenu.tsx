@@ -51,7 +51,7 @@ export default function AgentMenu({ value, installed, look, container, team, lab
 
   return (
     <>
-      <MenuButton className={`sp-pick ${look === "field" ? "field" : "pill"}`} width={look === "field" ? 352 : undefined}
+      <MenuButton className={`sp-pick ${look === "field" ? "sp-field" : "pill"}`} width={look === "field" ? 352 : undefined}
         ariaLabel={`Agent: ${kindName(value)}${container ? ", in a container" : ""}`}
         label={<><span className="name">{text}</span>{look === "pill" && container && <Box />}<span className="caret" aria-hidden="true">▾</span></>}>
         <MenuHeading>Coding agent</MenuHeading>

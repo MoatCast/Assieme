@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import AgentList, { type Selection } from "./AgentList";
+import AgentList, { HOLD_MS, type Selection } from "./AgentList";
 import { listModel } from "./listModel";
 import { MAP, Q, fixRow, pane, waitingFor } from "./windowFixtures";
 
@@ -64,4 +64,34 @@ test("a group opens to its agents", () => {
   expect(screen.queryByRole("button", { name: /f1, working/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /frontend/ }));
   expect(screen.getByRole("button", { name: /f1, working/ })).toBeTruthy();
+});
+
+test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
+  vi.useFakeTimers();
+  const at = (working: string[]) => listModel(MAP({ panes: [...working.map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),
+    [], [], {}, new Date(2026, 10, 20, 14, 26));
+  const onSelect = vi.fn();
+  const before = at(["builder-1", "builder-4"]);
+  const { rerender } = render(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
+  const order = () => screen.getAllByRole("button", { name: /^builder/ }).map((b) => b.getAttribute("data-entry"));
+  const was = order();
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(<AgentList model={at(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />); // builder-4 now asks
+  expect(order()).toEqual(was);
+  act(() => { vi.advanceTimersByTime(HOLD_MS + 10); });
+  expect(order()).not.toEqual(was); // a resting pointer lets the change through
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
+  expect(order()).not.toEqual(was);
+  fireEvent.pointerLeave(screen.getByTestId("agent-sections"));
+  expect(order()).toEqual(was); // leaving the list lets it through at once
+  vi.useRealTimers();
+});
+
+test("another team's list shows at once, even while the pointer holds the rows", () => { // review of bug 20
+  const team = (roles: string[]) => listModel(MAP({ panes: roles.map((r) => pane(r)) }), [], [], {}, new Date(2026, 10, 20, 14, 26));
+  const { rerender } = render(<AgentList team="shop" model={team(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(<AgentList team="docs" model={team(["writer"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
+  expect(screen.getByRole("button", { name: /^writer/ })).toBeTruthy();
 });

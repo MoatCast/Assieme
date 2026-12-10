@@ -68,10 +68,14 @@ test("clicking a row shows its agent, and a view its panel", async () => {
   expect(screen.getByTestId("panel-board")).toBeTruthy();
 });
 
-test("selection moves to Team overview when the agent stops", async () => {
+test("an agent that stops stays selected, with Start again; one that leaves the team hands the panel to Team overview", async () => { // bug 18
   const { rerender, props } = await show(ASKING);
   b.teamMap.mockResolvedValue(MAP({ panes: [pane("planner", { state: "exited" }), pane("builder-1")] }));
   rerender(<Window {...props} pollMs={100001} />); // a new poll
+  await flush();
+  expect(screen.getByTestId("panel-agent").textContent).toContain("planner"); // its panel says it stopped, with Start again
+  b.teamMap.mockResolvedValue(MAP({ panes: [pane("builder-1")] }));
+  rerender(<Window {...props} pollMs={100002} />);
   await flush();
   expect(screen.getByTestId("panel-overview")).toBeTruthy();
 });

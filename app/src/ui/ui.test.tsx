@@ -223,3 +223,24 @@ test("a menu that would pass the window's bottom opens upward, or scrolls when n
   spy.mockRestore();
   vi.unstubAllGlobals();
 });
+
+test("a menu that would pass the window's right edge moves left to stay inside it", () => { // bug 7
+  const box = (left: number, width: number) => ({ top: 100, bottom: 124, height: 24, left, right: left + width, width, x: left, y: 100, toJSON: () => ({}) });
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  const open = (anchorLeft: number) => {
+    spy.mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute("role") === "menu" ? box(anchorLeft, 352) : box(anchorLeft, 120)) as DOMRect;
+    });
+    render(<MenuButton label="Coding agent"><MenuItem>Codex</MenuItem></MenuButton>);
+    fireEvent.click(screen.getByRole("button", { name: "Coding agent" }));
+    const left = screen.getByRole("menu").style.left;
+    cleanup();
+    return left;
+  };
+  vi.stubGlobal("innerWidth", 1000);
+  vi.stubGlobal("innerHeight", 800);
+  expect(open(100)).toBe(""); // fits
+  expect(open(800)).toBe("-160px"); // 800 + 352 ends at 1152: 160 px left, 8 px inside the edge
+  spy.mockRestore();
+  vi.unstubAllGlobals();
+});

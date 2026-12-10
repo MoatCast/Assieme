@@ -99,7 +99,7 @@ textarea.sp-input { resize: vertical; }
   border: 0; border-radius: var(--radius-key-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer;
   color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
 .sp-pick.mono { font-family: var(--font-code); }
-.sp-pick.field { border-radius: var(--radius-row); }
+.sp-pick.sp-field { border-radius: var(--radius-row); } /* not "field": Board.css stacks a .field in a column (bug 7) */
 .sp-pick[aria-expanded="true"] { box-shadow: var(--color-text) 0 0 0 1px inset; }
 .sp-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .sp-pick:disabled { color: var(--color-text-mute); cursor: default; }

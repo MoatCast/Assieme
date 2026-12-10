@@ -1,7 +1,7 @@
 //! Step 32: the brain methods for one agent's skills, plugins and MCP servers.
 use crate::live::Record;
 use crate::prelude::*;
-use crate::{newteam, preset, team, tools};
+use crate::{launch, newteam, preset, team, tools, worktree};
 use serde_json::json;
 
 pub fn find(kind: &str, project: Option<&str>, own_copy: bool) -> Value {
@@ -99,15 +99,26 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
     let rows = rt.list(&labels, true).unwrap_or_default(); // no core running: nothing of this team is
     let mine: Vec<&Value> = rows.iter().filter(|r| r["labels"][team::ROLE] == role_name).collect();
+    // Only a role that got its brief has a conversation to pick up: Try again after a start that failed before then
+    // starts it fresh, as `--continue` with nothing to continue ends the agent at once.
+    let ran = mine.iter().any(|r| r["labels"][team::BRIEFED] == "1");
+    // the other kinds start fresh: they keep the checks and the wait line of a fresh start
+    tm.roles.iter_mut().filter(|x| x.name == role_name).for_each(|x| x.cont = ran && launch::resumes(&x.agent));
+    // What can refuse the start is checked before it stops, so a refusal leaves the agent running.
+    if let Some(role) = tm.roles.iter().find(|x| x.name == role_name) {
+        if let Some(cli) = launch::missing_clis(std::slice::from_ref(role)).first() {
+            return Err(BrainError::new(format!("not installed: {cli}. Install it, then restart {role_name}.")));
+        }
+        if let Some(p) =
+            role.container.then(|| launch::d2::container_problem(&role.agent)).flatten().filter(|p| !p.is_empty())
+        {
+            return Err(BrainError::new(format!("{role_name} runs in a container. {p}")));
+        }
+        worktree::ensure(&tm, role)?;
+    }
     for row in mine.iter().filter(|r| r["state"] == "live") {
         let _ = rt.kill(row["address"].as_str().unwrap_or(""));
     }
-    // Only a role that ran has a conversation to pick up: Try again after a start that failed before it ran starts it
-    // fresh, as `--continue` with nothing to continue ends the agent at once.
-    // shortcut: "ran" means the core has a terminal for it, so one that ended before its first prompt (killed at
-    // Claude Code's folder-trust question) still resumes; ask the agent's own session folder if that shows up.
-    let ran = !mine.is_empty();
-    tm.roles.iter_mut().filter(|x| x.name == role_name).for_each(|x| x.cont = ran);
     let title = json!({"title": format!("Restarted {role_name}")});
     crate::live::record(Record {
         action: "restart",

@@ -354,6 +354,14 @@ fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
     json!({"minutes": ((end - start) / 60_000).max(0), "fixed": fixed, "tasks_done": finished, "stopped_at": stopped_at})
 }
 
+/// A role taken out of the saved team (Remove, or an added agent's Undo) leaves its finished terminal in the core's
+/// list: it isn't the team's to start again, so it isn't shown. A team with no saved folder keeps every row.
+fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
+    if !roster.is_empty() {
+        panes.retain(|p| p["state"] != "exited" || roster.contains_key(s(p, "role")));
+    }
+}
+
 /// The window's data for one team.
 #[allow(clippy::too_many_arguments)]
 fn build(
@@ -376,6 +384,7 @@ fn build(
     let log_name: BTreeMap<&str, &String> =
         log_of.iter().filter_map(|(t, a)| Some((a.name.as_str(), alias.get(t)?))).collect();
     let mut panes_ = objects(&v, "panes");
+    forget_removed(&mut panes_, roster);
     let mut strip = objects(&v, "strip");
     let mut nodes: Vec<Value> = vec![];
     for p in &mut panes_ {
@@ -1812,7 +1821,7 @@ impl Brain {
                         .as_str()
                         .filter(|b| !b.trim().is_empty())
                         .map_or_else(|| newteam::kind_brief(role["kind"].as_str().unwrap_or("")), String::from);
-                    role["brief"] = json!(format!("{}\n\nYour first task: {task}", brief.trim_end()));
+                    role["brief"] = json!(format!("{}\n\n{}{task}", brief.trim_end(), team::FIRST_TASK));
                 }
                 let got = b.starter.add_agent(team_name, &role)?;
                 if !task.is_empty() {
@@ -1904,6 +1913,18 @@ impl Brain {
 #[cfg(test)]
 mod found_tests {
     use super::*;
+
+    #[test]
+    fn a_removed_agents_finished_terminal_is_not_listed() {
+        let pane = |role: &str, state: &str| json!({"role": role, "state": state});
+        let roster = BTreeMap::from([("builder".to_string(), json!({}))]);
+        let mut panes = vec![pane("builder", "exited"), pane("gone", "exited"), pane("gone-live", "working")];
+        forget_removed(&mut panes, &roster);
+        assert_eq!(panes, vec![pane("builder", "exited"), pane("gone-live", "working")]);
+        let mut found = vec![pane("x", "exited")];
+        forget_removed(&mut found, &BTreeMap::new()); // no saved team: nothing to compare with
+        assert_eq!(found.len(), 1);
+    }
 
     /// Recent teams: a team with no terminal rows left still says when it stopped, with the day when not today.
 

@@ -299,6 +299,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           </div>
         </div>
       );
+    if (pane.state === "exited" && !said?.startAgain) // Paper "After stopping planner"
+      return <p className="panel-said" role="status"><code>{role}</code> stopped. <TextAction onClick={() => void act(() => agentRestart(team, role))}>Start again</TextAction></p>;
     if (pane.fix?.pause)
       return (
         <div className="panel-card needs" data-testid="card" data-card>

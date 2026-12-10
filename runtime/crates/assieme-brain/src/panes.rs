@@ -116,7 +116,13 @@ pub fn fix(role: &str, buttons: Vec<Value>, text: &str, question: Option<&str>) 
 }
 
 /// The rows of the team's latest start: the core keeps finished terminals of earlier runs under the same name.
+/// Every terminal carries its run's start ([`team::RUN`]), so an agent that stopped before the others restarted stays.
 pub fn current_run(rows: &[Value]) -> Vec<Value> {
+    let run = |r: &Value| r["labels"][team::RUN].as_str().and_then(|s| s.parse::<i64>().ok());
+    if let Some(newest) = rows.iter().filter_map(run).max() {
+        return rows.iter().filter(|r| r["state"] == "live" || run(r) == Some(newest)).cloned().collect();
+    }
+    // terminals started before runs were labelled: the run began at the earliest live one
     let live = rows.iter().filter(|r| r["state"] == "live").map(ms);
     let first = live.min().unwrap_or_else(|| rows.iter().map(ms).max().unwrap_or(0));
     rows.iter().filter(|r| r["state"] == "live" || ms(r) >= first - RUN_GAP_MS).cloned().collect()
@@ -479,6 +485,42 @@ mod hold_tests {
         fire(&id, move || s.store(true, Ordering::SeqCst));
         assert!(sent.load(Ordering::SeqCst));
         assert!(!unhold(&id), "too late: it has gone");
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+
+    fn row(role: &str, live: bool, run: i64, created: i64) -> Value {
+        json!({"address": format!("{role}-{created}"), "labels": {team::ROLE: role, team::RUN: run.to_string()},
+            "state": if live { "live" } else { "finished" }, "created_ms": created})
+    }
+
+    #[test]
+    fn an_agent_stopped_before_the_others_restarted_stays_in_the_run() {
+        let rows = [
+            row("old", false, 1_000, 1_000), // an earlier run
+            row("lead", false, 10_000, 10_000),
+            row("builder", false, 10_000, 10_001), // stopped in this run
+            row("lead", true, 10_000, 30_000),     // the lead restarted after the builder stopped
+        ];
+        let got: Vec<String> = latest(current_run(&rows))
+            .iter()
+            .map(|r| format!("{}:{}", role_of(r), r["state"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(got, ["lead:live", "builder:finished"]);
+    }
+
+    #[test]
+    fn a_stopped_team_shows_its_last_run_whole() {
+        let rows = [
+            row("lead", false, 1_000, 1_000),
+            row("lead", false, 10_000, 10_000),
+            row("builder", false, 10_000, 40_000),
+        ];
+        let got: Vec<i64> = current_run(&rows).iter().map(ms).collect();
+        assert_eq!(got, [10_000, 40_000]);
     }
 }
 

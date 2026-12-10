@@ -176,7 +176,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     }
   }, [model, team, open, waiting]);
 
-  // A team opens on its own rule; a selected agent that stops hands the panel to Team overview.
+  // A team opens on its own rule; a selected agent that leaves the list hands the panel to Team overview (one that
+  // stops stays, with Start again).
   useEffect(() => {
     if (!model || !team) return;
     if (!sel) return setChosen((prev) => (prev && prev.team === team ? prev : { team, sel: initialSelection(model) })); // a link may have chosen

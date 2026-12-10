@@ -11,6 +11,24 @@ pub const TEAM: &str = "assieme.team";
 pub const ROLE: &str = "assieme.role";
 pub const BRIEFED: &str = "assieme.briefed";
 pub const KIND: &str = "assieme.kind";
+/// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
+pub const RUN: &str = "assieme.run";
+
+/// How Add agent's First task begins in the agent's brief: an agent with one starts on it, it doesn't wait for work.
+pub const FIRST_TASK: &str = "Your first task: ";
+
+fn has_own_task(role: &Role) -> bool {
+    role.brief.contains(FIRST_TASK)
+}
+
+/// The first task is given once: after the brief that carries it, the saved brief drops it, so Start again and
+/// Restart don't hand it out again (its card on the Board keeps it).
+fn forget_first_task(role: &Role) {
+    let Ok(text) = std::fs::read_to_string(&role.brief_path) else { return };
+    if let Some(at) = text.find(FIRST_TASK) {
+        let _ = std::fs::write(&role.brief_path, format!("{}\n", text[..at].trim_end()));
+    }
+}
 
 /// After start, and again after answering a trust prompt; and for a screen still settling when the first status arrives.
 const WAIT: Duration = Duration::from_secs(60);
@@ -49,7 +67,7 @@ fn tail(rt: &Runtime, t: &str) -> String {
 pub fn row(x: &Value) -> Option<Value> {
     let (labels, team) = (&x["labels"], x["labels"][TEAM].as_str()?);
     Some(json!({"team": team, "role": labels[ROLE], "address": x["address"], "state": x["state"],
-                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"],
+                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"], "run": labels[RUN],
                 "finished_ms": x["finished_ms"]}))
 }
 
@@ -110,12 +128,16 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
     // instead of waiting for its share. It is in `team_brief` for any agent that looks.
     parts.extend(Some(brief::text(&tm.name, false)).filter(|s| !s.is_empty()));
     // it waits for stops, not work
-    let kids: Vec<String> = tm
+    let (busy, kids): (Vec<&Role>, Vec<&Role>) = tm
         .roles
         .iter()
         .filter(|r| r.parent.as_deref() == Some(&role.name) && r.name != preset::STEWARD)
-        .map(|r| format!("- {}", r.name))
-        .collect();
+        .partition(|r| has_own_task(r));
+    let kids: Vec<String> = kids.iter().map(|r| format!("- {}", r.name)).collect();
+    let busy: Vec<String> = busy.iter().map(|r| format!("- {}", r.name)).collect();
+    if !busy.is_empty() {
+        parts.push(format!("These agents report to you and work on a task of their own:\n{}", busy.join("\n")));
+    }
     if !kids.is_empty() {
         parts.push(format!(
             "These agents report to you and wait for you to send them work (with message_agent):\n{}\n\
@@ -126,8 +148,11 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
     }
     match (task.filter(|t| !t.is_empty()), &role.parent) {
         (Some(t), _) => parts.push(t.into()),
-        (None, Some(p)) => parts.push(format!("{p} will send you your work. Until then, wait and do nothing.")),
-        (None, None) => {}
+        // one resuming its conversation picks up its own work; one added with a first task starts on it
+        (None, Some(p)) if !role.cont && !has_own_task(role) => {
+            parts.push(format!("{p} will send you your work. Until then, wait and do nothing."))
+        }
+        (None, _) => {}
     }
     let (text, deadline) = (parts.join("\n\n"), Instant::now() + WAIT);
     loop {
@@ -141,6 +166,9 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
         }
     }
     rt.label(t, &BTreeMap::from([(BRIEFED.to_string(), json!("1"))]))?;
+    if has_own_task(role) {
+        forget_first_task(role);
+    }
     Ok(())
 }
 
@@ -242,6 +270,7 @@ fn start_role(
     trusted: &mut BTreeSet<String>,
     parent: Option<&str>,
     cwd: &str,
+    run: &str,
 ) -> Result<Started, BrainError> {
     let question = format!("Trust {} so {} agents can read, edit and run files there?", tm.project, role.agent);
     // they never ask on screen: Assieme asks first
@@ -279,11 +308,30 @@ fn start_role(
         (TEAM.into(), tm.name.clone()),
         (ROLE.into(), role.name.clone()),
         (KIND.into(), role.agent.clone()),
+        (RUN.into(), run.to_string()),
     ]);
     let t = rt.start(&argv, cwd, &labels, Some(&name), parent)?;
     if let Some(ticket) = &ticket {
         crate::bridge::bind(ticket, &t);
     }
+    // A start that fails once the terminal exists stops it: left running, it looked healthy and never got its work.
+    bring_up(tm, rt, ask, role, task, trusted, &t, &question).inspect_err(|_| {
+        let _ = rt.kill(&t);
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bring_up(
+    tm: &Team,
+    rt: &Runtime,
+    ask: &dyn Fn(&str) -> bool,
+    role: &Role,
+    task: Option<&str>,
+    trusted: &mut BTreeSet<String>,
+    t: &str,
+    question: &str,
+) -> Result<Started, BrainError> {
+    let t = t.to_string();
     let mut deadline = Instant::now() + WAIT;
     loop {
         let info = rt.get(&t)?;
@@ -300,7 +348,7 @@ fn start_role(
             }
             Step::Trust(keys) => {
                 if !trusted.contains(&tm.project) {
-                    if !ask(&question) {
+                    if !ask(question) {
                         rt.kill(&t)?;
                         return Ok(started(&role.name, Some(&t), "exited", "folder not trusted"));
                     }
@@ -315,8 +363,14 @@ fn start_role(
             // its own setup or terms: the person's to answer, not ours
             Step::Blocked => return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role))),
             Step::Brief => {
-                send_brief(rt, &t, role, task, tm)?;
-                return Ok(started(&role.name, Some(&t), "running", ""));
+                return match send_brief(rt, &t, role, task, tm) {
+                    Ok(()) => Ok(started(&role.name, Some(&t), "running", "")),
+                    // it began asking before its brief arrived: the question is the person's, so it keeps running
+                    Err(e) if e.message.contains(" is blocked (") => {
+                        Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
+                    }
+                    Err(e) => Err(e),
+                };
             }
             Step::Wait => {}
         }
@@ -370,20 +424,28 @@ pub fn start(
     for r in roles.iter().filter(|r| !live.contains_key(&r.name)) {
         cwds.insert(r.name.clone(), worktree::ensure(tm, r)?);
     }
+    let run = live
+        .values()
+        .find_map(|r| r["run"].as_str().map(String::from))
+        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond().to_string());
     let mut trusted = BTreeSet::new();
     let mut addresses: BTreeMap<String, Option<String>> =
         live.iter().map(|(n, r)| (n.clone(), r["address"].as_str().map(String::from))).collect();
     let mut out = vec![];
+    // An agent added later with Reports to "Nobody" is a top agent too: the team's task is the lead's, not its own.
+    let lead = tm.roles.iter().find(|r| r.parent.is_none() && r.name != preset::STEWARD).map(|r| r.name.as_str());
     for role in roles {
-        // asked of this one agent, or the team's top
-        let mine = if only.is_some() || role.parent.is_none() { task } else { None };
+        // asked of this one agent, or the team's lead (the steward has no parent and is told the task too)
+        let top = role.parent.is_none() && (lead == Some(role.name.as_str()) || role.name == preset::STEWARD);
+        let mine = if only.is_some() || top { task } else { None };
         let s = match live.get(&role.name) {
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);
                 // one agent that can't start doesn't stop the rest: its row says why
-                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name])
+                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name], &run)
                     .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
-                if let (Some(p), true) = (parent, only.is_some() && task.is_none() && s.state == "running") {
+                let waits = task.is_none() && !has_own_task(role) && !role.cont;
+                if let (Some(p), true) = (parent, only.is_some() && waits && s.state == "running") {
                     // an agent added to a running team: its parent's first message is long gone. The parent may
                     // have gone: the new agent still started.
                     let note = format!(

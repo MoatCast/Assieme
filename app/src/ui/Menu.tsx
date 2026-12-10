@@ -27,19 +27,22 @@ export function MenuButton({ label, children, className = "", align = "start", w
     return () => document.removeEventListener("mousedown", outside);
   }, [open]);
 
-  // A menu that would run past the window's bottom opens upward when that fits, else scrolls on the side with more room.
+  // A menu that would run past the window's bottom opens upward when that fits, else scrolls on the side with more room;
+  // one that would run past its right edge moves left to stay inside (bug 7: Add agent's Coding agent menu).
   const [place, setPlace] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!open || !menu.current || !anchor.current) return setPlace({});
     const MARGIN = 8;
     const box = menu.current.getBoundingClientRect(), at = anchor.current.getBoundingClientRect();
+    const past = box.right - (window.innerWidth - MARGIN);
+    const x: CSSProperties = align === "start" && past > 0 ? { left: -Math.min(past, box.left - MARGIN) } : {};
     const below = window.innerHeight - at.bottom - MARGIN, above = at.top - MARGIN;
-    if (box.height <= below) return setPlace({ maxHeight: below, overflowY: "auto" }); // room to grow, then it scrolls
     const up = { top: "auto", bottom: "calc(100% + var(--spacing-1_5))" };
-    if (box.height <= above) setPlace(up);
-    else if (above > below) setPlace({ ...up, maxHeight: above, overflowY: "auto" });
-    else setPlace({ maxHeight: Math.max(below, 160), overflowY: "auto" });
-  }, [open]);
+    if (box.height <= below) setPlace({ ...x, maxHeight: below, overflowY: "auto" }); // room to grow, then it scrolls
+    else if (box.height <= above) setPlace({ ...x, ...up });
+    else if (above > below) setPlace({ ...x, ...up, maxHeight: above, overflowY: "auto" });
+    else setPlace({ ...x, maxHeight: Math.max(below, 160), overflowY: "auto" });
+  }, [open, align]);
 
   const close = () => {
     setOpen(false);
