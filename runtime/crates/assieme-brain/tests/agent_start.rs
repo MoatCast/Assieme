@@ -190,3 +190,25 @@ fn restart_refuses_before_stopping_an_agent_it_could_not_start_again() {
     assert!(err.message.contains("builder-2's copy has changes that aren't saved yet"), "{err:?}");
     assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new(), "it was stopped before the refusal");
 }
+
+/// Row 18: an agent added to a running team joins its run, so the list keeps the team's stopped agents beside it;
+/// a start with no agent live begins a new run.
+#[test]
+fn an_added_agent_joins_the_running_teams_run() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let mut lead = live("builder", "t-lead", true);
+    lead["labels"][team::RUN] = json!("12345");
+    let (first, rt) = core(&k, vec![lead], "");
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    let runs = |c: &testkit::FakeCore| -> Vec<Value> {
+        c.calls("terminal.run").iter().map(|p| p["labels"][team::RUN].clone()).collect()
+    };
+    assert_eq!(runs(&first), [json!("12345")]);
+
+    std::fs::remove_file(k.t.0.join("core.sock")).unwrap(); // the second fake core listens there
+    let (second, rt) = core(&k, vec![], "");
+    team::start(&load(&k.teams), None, &rt, &|_| true, None).unwrap();
+    let fresh = runs(&second);
+    assert_eq!(fresh.len(), 2);
+    assert!(fresh.iter().all(|r| r == &fresh[0] && r.as_str().is_some_and(|s| s.parse::<i64>().is_ok())), "{fresh:?}");
+}

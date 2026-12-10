@@ -11,6 +11,8 @@ pub const TEAM: &str = "assieme.team";
 pub const ROLE: &str = "assieme.role";
 pub const BRIEFED: &str = "assieme.briefed";
 pub const KIND: &str = "assieme.kind";
+/// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
+pub const RUN: &str = "assieme.run";
 
 /// How Add agent's First task begins in the agent's brief: an agent with one starts on it, it doesn't wait for work.
 pub const FIRST_TASK: &str = "Your first task: ";
@@ -56,7 +58,7 @@ fn tail(rt: &Runtime, t: &str) -> String {
 pub fn row(x: &Value) -> Option<Value> {
     let (labels, team) = (&x["labels"], x["labels"][TEAM].as_str()?);
     Some(json!({"team": team, "role": labels[ROLE], "address": x["address"], "state": x["state"],
-                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"],
+                "status": x["status"]["state"], "briefed": labels[BRIEFED] == "1", "cwd": x["cwd"], "run": labels[RUN],
                 "finished_ms": x["finished_ms"]}))
 }
 
@@ -256,6 +258,7 @@ fn start_role(
     trusted: &mut BTreeSet<String>,
     parent: Option<&str>,
     cwd: &str,
+    run: &str,
 ) -> Result<Started, BrainError> {
     let question = format!("Trust {} so {} agents can read, edit and run files there?", tm.project, role.agent);
     // they never ask on screen: Assieme asks first
@@ -293,6 +296,7 @@ fn start_role(
         (TEAM.into(), tm.name.clone()),
         (ROLE.into(), role.name.clone()),
         (KIND.into(), role.agent.clone()),
+        (RUN.into(), run.to_string()),
     ]);
     let t = rt.start(&argv, cwd, &labels, Some(&name), parent)?;
     if let Some(ticket) = &ticket {
@@ -402,6 +406,10 @@ pub fn start(
     for r in roles.iter().filter(|r| !live.contains_key(&r.name)) {
         cwds.insert(r.name.clone(), worktree::ensure(tm, r)?);
     }
+    let run = live
+        .values()
+        .find_map(|r| r["run"].as_str().map(String::from))
+        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond().to_string());
     let mut trusted = BTreeSet::new();
     let mut addresses: BTreeMap<String, Option<String>> =
         live.iter().map(|(n, r)| (n.clone(), r["address"].as_str().map(String::from))).collect();
@@ -416,7 +424,7 @@ pub fn start(
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);
                 // one agent that can't start doesn't stop the rest: its row says why
-                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name])
+                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name], &run)
                     .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
                 let waits = task.is_none() && !has_own_task(role);
                 if let (Some(p), true) = (parent, only.is_some() && waits && s.state == "running") {
