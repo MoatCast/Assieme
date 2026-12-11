@@ -1,6 +1,5 @@
 //! `src/rules.rs` on the recorded answers in `tests/data/rules.json`. HOME is the fixture
 //! home in every test of this file.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::rules;
 use serde_json::{Value, json};

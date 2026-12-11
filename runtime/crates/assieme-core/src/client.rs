@@ -34,14 +34,7 @@ pub fn installed_by() -> Option<&'static str> {
 
 pub(crate) fn installed_by_path(exe: &std::path::Path) -> Option<&'static str> {
     let path = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
-    manager_of(&path.to_string_lossy()).or_else(|| (!platform::can_replace(&path)).then_some("system package manager"))
-}
-
-fn manager_of(path: &str) -> Option<&'static str> {
-    [("/Cellar/", "homebrew"), ("/nix/store/", "nix"), ("/mise/installs/", "mise")]
-        .into_iter()
-        .find(|(mark, _)| path.contains(mark))
-        .map(|(_, manager)| manager)
+    (!platform::can_replace(&path)).then_some("system package manager")
 }
 
 #[cfg(test)]
@@ -60,15 +53,6 @@ fn a_replaced_binary_is_a_new_build_on_disk() {
     assert_eq!(on_disk_build(&file), None, "a missing file is no build");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!outdated(), "the test binary itself has not been replaced");
-}
-
-#[cfg(test)]
-#[test]
-fn the_package_manager_is_read_from_the_path() {
-    assert_eq!(manager_of("/opt/homebrew/Cellar/assieme-core/0.2.0/bin/assieme-core"), Some("homebrew"));
-    assert_eq!(manager_of("/nix/store/abc-assieme-core/bin/assieme-core"), Some("nix"));
-    assert_eq!(manager_of("/home/me/.local/share/mise/installs/assieme-core/0.2.0/assieme-core"), Some("mise"));
-    assert_eq!(manager_of("/home/me/.local/bin/assieme-core"), None);
 }
 
 /// Which build this process runs: the linker's build id, so a copy of the same
@@ -119,26 +103,12 @@ pub fn connect_existing(paths: &Paths) -> Option<Stream> {
 
 /// Connects to this session's core, starting it if nobody is listening.
 pub fn connect_or_start(paths: &Paths) -> Result<Stream, RpcError> {
-    connect_starting(paths, false)
-}
-
-pub fn connect_or_start_explicit(paths: &Paths) -> Result<Stream, RpcError> {
-    connect_starting(paths, true)
-}
-
-fn connect_starting(paths: &Paths, explicit: bool) -> Result<Stream, RpcError> {
-    match platform::connect(&paths.socket) {
-        Ok(stream) => return Ok(stream),
-        Err(e) => {
-            if let Some(error) = platform::connect_error(&e, false) {
-                return Err(error);
-            }
-        }
+    if let Ok(stream) = platform::connect(&paths.socket) {
+        return Ok(stream);
     }
     if let Some(err) = listening_elsewhere(paths) {
         return Err(err);
     }
-    platform::may_autostart(explicit)?;
     paths.create_dirs().map_err(|e| unavailable(format!("cannot start core: {e}")))?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -164,11 +134,6 @@ fn connect_starting(paths: &Paths, explicit: bool) -> Result<Stream, RpcError> {
     drop(lock);
     spawn_core(paths)?;
     wait_for_socket(&paths.socket, "core").map_err(unavailable)
-}
-
-pub fn require_existing(paths: &Paths) -> Result<Stream, RpcError> {
-    platform::connect(&paths.socket)
-        .map_err(|e| platform::connect_error(&e, true).unwrap_or_else(|| unavailable(e.to_string())))
 }
 
 /// This session's core runs, but on a socket this env doesn't point at.

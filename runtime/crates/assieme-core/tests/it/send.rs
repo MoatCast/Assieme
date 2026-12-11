@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)] // Windows: windows.rs
+//! Sending to a terminal: waiting for a starting agent, refusals, and heavy traffic.
 
 use crate::common;
 

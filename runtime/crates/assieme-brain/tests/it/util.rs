@@ -1,5 +1,4 @@
 //! `src/util.rs` on the recorded cases in `tests/data/util.json`.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::util;
 use serde_json::{Value, json};
@@ -24,22 +23,22 @@ fn hex_encodes_lowercase_byte_pairs() {
 }
 
 #[test]
-fn timestamp() {
+fn timestamp_matches_the_recorded_cases() {
     check("timestamp", |c| json!(util::timestamp(c["in"].as_str().unwrap()).map(|t| t.as_nanosecond().to_string())));
 }
 
 #[test]
-fn parse_json() {
+fn parse_json_matches_the_recorded_cases() {
     check("parse_json", |c| json!(util::parse_json(c["in"].as_str().unwrap()).ok().map(|v| json!({"ok": v}))));
 }
 
 #[test]
-fn lines() {
+fn lines_matches_the_recorded_cases() {
     check("lines", |c| json!(util::lines(c["in"].as_str().unwrap())));
 }
 
 #[test]
-fn glob() {
+fn glob_matches_the_recorded_cases() {
     let tree = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/glob_tree/");
     check("glob", |c| {
         let found = util::glob(&std::path::Path::new(tree).join(c["in"].as_str().unwrap()));
@@ -48,6 +47,6 @@ fn glob() {
 }
 
 #[test]
-fn matches() {
+fn matches_matches_the_recorded_cases() {
     check("matches", |c| json!(util::matches(c["in"][0].as_str().unwrap(), c["in"][1].as_str().unwrap())));
 }

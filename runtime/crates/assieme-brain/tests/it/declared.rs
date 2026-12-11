@@ -1,5 +1,4 @@
 //! Every socket method is in the table, and a method with no handler answers "Not ported yet".
-#![cfg(unix)]
 use crate::testkit;
 
 use testkit::recorded as data;
@@ -12,7 +11,7 @@ fn every_method_is_in_the_table() {
 }
 
 #[test]
-fn every_method_answers_not_ported_yet() {
+fn a_method_without_a_handler_answers_not_ported() {
     let methods = assieme_brain::methods();
     assieme_brain::server::set_key("test-key".into());
     let reply = methods.reply(br#"{"id": 1, "method": "brain.snapshot", "key": "test-key"}"#);

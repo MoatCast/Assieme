@@ -3,7 +3,6 @@
 //! normal terminal ends. Inherited tokens find even detached descendants.
 //! A process that leaves the session and drops its environment escapes.
 
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 pub const VAR: &str = "ASM_SCOPE";
@@ -19,7 +18,6 @@ pub fn token() -> String {
 
 /// The oldest a process carrying one of `tokens` can be (`now()`'s clock); 0
 /// when one has no stamp (made by an older asm).
-#[cfg(unix)]
 fn oldest(tokens: &[String]) -> u64 {
     let stamp = |t: &String| t.split_once('-').and_then(|(s, _)| s.parse::<u64>().ok());
     tokens.iter().map(stamp).min().flatten().unwrap_or(0)
@@ -53,25 +51,9 @@ fn now() -> u64 {
     (ns(libc::CLOCK_MONOTONIC).min(ns(libc::CLOCK_BOOTTIME)) * ticks / 1_000_000_000) as u64
 }
 
-#[cfg(windows)]
-fn now() -> u64 {
-    0
-}
-
-/// On Windows each terminal's job object ends everything it started when the
-/// job closes (its program ended, or the holder died): nothing to hunt.
-#[cfg(windows)]
-pub fn sweep(_: &[String]) {}
-
-#[cfg(windows)]
-pub fn members(_: &[String]) -> Vec<i32> {
-    Vec::new()
-}
-
 /// Hang up, then terminate, then kill every process carrying one of
 /// `tokens`, looking again before each step (they may fork). Returns once none
 /// remain or KILL had its time.
-#[cfg(unix)]
 pub fn sweep(tokens: &[String]) {
     for (signal, wait) in [(libc::SIGHUP, 500), (libc::SIGTERM, 500), (libc::SIGKILL, 2000)] {
         let pids = members(tokens);
@@ -95,7 +77,6 @@ pub fn sweep(tokens: &[String]) {
 /// environment holds `ASM_SCOPE=<one of tokens>`, plus their descendants:
 /// macOS hides the environment of its own binaries (an agent's `/bin/bash`
 /// tool shell), but not their parents.
-#[cfg(unix)]
 pub fn members(tokens: &[String]) -> Vec<i32> {
     if tokens.is_empty() {
         return Vec::new();

@@ -23,7 +23,7 @@ impl Paths {
         let (state_home, config_home) = crate::platform::data_dirs();
         let state = xdg("XDG_STATE_HOME", state_home).join("assieme-core").join(&session);
         let config = xdg("XDG_CONFIG_HOME", config_home).join("assieme-core").join("config.toml");
-        // Where sockets go (Windows: the named pipe namespace), and their name prefix.
+        // Where sockets go, and their name prefix.
         let (run, prefix) = crate::platform::endpoints(&state);
         // ASM_SOCKET, else `socket` in config, else the runtime dir. The holder sits beside it.
         let chosen = std::env::var_os("ASM_SOCKET")
@@ -128,7 +128,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_private_atomic_write_replaces_a_stale_open_temp_file() {
         use std::os::unix::fs::PermissionsExt;

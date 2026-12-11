@@ -3,6 +3,7 @@ mod bridge;
 mod cli_install;
 mod frame;
 mod menubar;
+mod quit;
 
 use bridge::Stream;
 use serde_json::Value;
@@ -127,6 +128,12 @@ fn layout(app: &tauri::AppHandle) -> Result<assieme_service::Layout, String> {
     ))
 }
 
+/// The PATH a login shell gives, for the service and the command line tool.
+fn login_path() -> String {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    assieme_service::login_path(&shell, &std::env::var("PATH").unwrap_or_default())
+}
+
 /// Why the last install failed, for Show details and Copy diagnostics; cleared by one that works.
 static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -136,8 +143,7 @@ static SERVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
     let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let path = assieme_service::login_path(&shell, &std::env::var("PATH").unwrap_or_default());
+    let path = login_path();
     let got = assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok());
     *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = got.as_ref().err().cloned();
     got
@@ -250,8 +256,7 @@ async fn cli_status(app: tauri::AppHandle) -> Result<cli_install::CliStatus, Str
 #[tauri::command]
 async fn cli_install(app: tauri::AppHandle) -> Result<cli_install::CliStatus, String> {
     let (asm, home) = cli_paths(&app)?;
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let path = assieme_service::login_path(&shell, &std::env::var("PATH").unwrap_or_default());
+    let path = login_path();
     cli_install::install(&asm, &path, &home, "osascript")
 }
 
@@ -259,131 +264,6 @@ async fn cli_install(app: tauri::AppHandle) -> Result<cli_install::CliStatus, St
 async fn cli_remove(app: tauri::AppHandle) -> Result<cli_install::CliStatus, String> {
     let (asm, home) = cli_paths(&app)?;
     cli_install::remove(&asm, &home, "osascript")
-}
-
-/// The team of each agent running on this Mac: the core's live terminals that belong to a team. None when the core
-/// doesn't answer while a holder (which keeps agents' terminals alive without the core) is still there: can't tell.
-fn live_agents() -> Option<Vec<String>> {
-    let sock = bridge::core_socket("assieme");
-    let ask = |secs| {
-        bridge::call_at_with(
-            &sock,
-            "terminal.list",
-            serde_json::json!({}),
-            std::time::Duration::from_secs(secs),
-        )
-    };
-    let Ok(list) = ask(1).or_else(|_| ask(5)) else {
-        return (!holders_at(&sock)).then(Vec::new);
-    };
-    let rows = list["terminals"].as_array().cloned().unwrap_or_default();
-    Some(
-        rows.iter()
-            .filter(|t| t["state"] == "live")
-            .filter_map(|t| t["labels"]["assieme.team"].as_str().map(String::from))
-            .collect(),
-    )
-}
-
-/// Holders listen beside the core's socket, on `<name>.holder.sock` and `<name>.holder.<id>.sock`.
-fn holders_at(core: &std::path::Path) -> bool {
-    let (Some(dir), Some(stem)) = (core.parent(), core.file_stem().and_then(|s| s.to_str())) else {
-        return false;
-    };
-    let prefix = format!("{stem}.holder.");
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with(&prefix) && name.ends_with("sock")
-        })
-}
-
-#[tauri::command]
-async fn quit_check() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(live_agents)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Assieme's service isn't answering, so it can't tell whether agents are running. Try again in a moment.".into())
-}
-
-#[tauri::command]
-async fn quit_sheet(app: tauri::AppHandle, open: bool) -> Result<(), String> {
-    menubar::quit_sheet(&app, open)
-}
-
-/// A complete quit stops the service and removes its login start, so no part of Assieme runs until the app opens again.
-fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
-    let layout = layout(app)?;
-    let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    assieme_service::remove(&layout, "launchctl")
-}
-
-/// A quit macOS asks for (the Dock, the app switcher, AppleScript, logout). tao answers none of these itself, so the
-/// app quits at once and leaves the service and its agents running; this answers `applicationShouldTerminate:` instead.
-/// With no agents running the service stops and the app quits, as ⌘Q does; otherwise, or when it can't tell, the quit
-/// is cancelled and the panel asks first, as Quit Assieme… does. The app's own exits stop tao's loop and never come here.
-#[cfg(target_os = "macos")]
-mod quit_hook {
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-    use std::sync::OnceLock;
-    use tauri::{Emitter, Manager};
-
-    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
-    const CANCEL: usize = 0; // NSTerminateCancel
-    const NOW: usize = 1; // NSTerminateNow
-
-    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
-        let Some(app) = APP.get() else { return NOW };
-        if super::live_agents().is_some_and(|a| a.is_empty()) {
-            if let Err(e) = super::stop_service(app) {
-                eprintln!("assieme: stopping the service at quit failed: {e}");
-            }
-            return NOW;
-        }
-        if let Some(w) = app.get_webview_window("menu") {
-            let _ = w.show();
-            let _ = w.emit("quit-ask", ());
-        }
-        CANCEL
-    }
-
-    pub fn install(app: &tauri::AppHandle) {
-        let _ = APP.set(app.clone());
-        let Some(class) = AnyClass::get(c"TaoAppDelegateParent") else {
-            eprintln!("assieme: no app delegate to answer quit requests");
-            return;
-        };
-        let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
-        // SAFETY: the types string matches the function: NSUInteger return, self, _cmd, sender
-        let added = unsafe {
-            let imp: Imp = std::mem::transmute(f);
-            objc2::ffi::class_addMethod(
-                class as *const AnyClass as *mut AnyClass,
-                objc2::sel!(applicationShouldTerminate:),
-                imp,
-                c"Q@:@".as_ptr(),
-            )
-        };
-        if !added.as_bool() {
-            eprintln!("assieme: the app delegate already answers quit requests");
-        }
-    }
-}
-
-/// Quit Assieme… in the menu bar panel. `stop`: no agents run, or the person chose to stop them: the service stops too.
-#[tauri::command]
-async fn quit(app: tauri::AppHandle, stop: bool) -> Result<(), String> {
-    if stop {
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || stop_service(&handle))
-            .await
-            .map_err(|e| e.to_string())??;
-    }
-    app.exit(0);
-    Ok(())
 }
 
 #[tauri::command]
@@ -476,7 +356,6 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -487,32 +366,29 @@ pub fn run() {
         .manage(menubar::LastHidden::default())
         .setup(|app| {
             app_menu(app.handle())?;
-            // The app moved or updated: the job or brain.json names another Resources folder.
-            if let Ok(layout) = layout(app.handle())
-                && !assieme_service::misplaced(&layout.resources) // First run offers Move to Applications first
-                && assieme_service::needs_install(&layout)
-            {
-                INSTALLING.store(true, Ordering::Relaxed);
-                std::thread::spawn(move || {
-                    let _ = install_service(&layout);
-                    INSTALLING.store(false, Ordering::Relaxed);
-                });
-            }
-            // Updated in place: the job is right, but the core still running is the old build.
-            else if let Ok(layout) = layout(app.handle()) {
-                std::thread::spawn(move || {
-                    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-                    let path = assieme_service::login_path(
-                        &shell,
-                        &std::env::var("PATH").unwrap_or_default(),
-                    );
-                    let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Err(e) = assieme_service::restart_if_outdated(&layout, &path, |n| {
-                        std::env::var(n).ok()
-                    }) {
-                        eprintln!("assieme: restarting the updated service failed: {e}");
-                    }
-                });
+            if let Ok(layout) = layout(app.handle()) {
+                // The app moved or updated: the job or brain.json names another Resources folder.
+                if !assieme_service::misplaced(&layout.resources) // First run offers Move to Applications first
+                    && assieme_service::needs_install(&layout)
+                {
+                    INSTALLING.store(true, Ordering::Relaxed);
+                    std::thread::spawn(move || {
+                        let _ = install_service(&layout);
+                        INSTALLING.store(false, Ordering::Relaxed);
+                    });
+                }
+                // Updated in place: the job is right, but the core still running is the old build.
+                else {
+                    std::thread::spawn(move || {
+                        let path = login_path();
+                        let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Err(e) = assieme_service::restart_if_outdated(&layout, &path, |n| {
+                            std::env::var(n).ok()
+                        }) {
+                            eprintln!("assieme: restarting the updated service failed: {e}");
+                        }
+                    });
+                }
             }
             // Scheduled runs start only while Assieme is open: tell the brain now and every minute. After the Mac
             // wakes, the next beat starts a run it slept through, once.
@@ -527,17 +403,16 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(60));
                 }
             });
-            #[cfg(target_os = "macos")]
-            quit_hook::install(app.handle());
+            quit::quit_hook::install(app.handle());
             Ok(menubar::setup(app.handle())?)
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "quit" {
                 // ⌘Q while agents run, or when it can't tell: Assieme stays in the menu bar, so it never runs out of sight
-                if live_agents().is_some_and(|a| a.is_empty()) {
+                if quit::live_agents().is_some_and(|a| a.is_empty()) {
                     let app = app.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = stop_service(&app) {
+                        if let Err(e) = quit::stop_service(&app) {
                             eprintln!("assieme: stopping the service at quit failed: {e}");
                         }
                         app.exit(0);
@@ -588,9 +463,9 @@ pub fn run() {
             cli_status,
             cli_install,
             cli_remove,
-            quit_check,
-            quit_sheet,
-            quit
+            quit::quit_check,
+            quit::quit_sheet,
+            quit::quit
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

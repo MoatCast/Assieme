@@ -1,6 +1,6 @@
 //! A built view with no panes means the view could not be built, not that every agent left: pauses stay.
 //! One test: it sets the process environment.
-#![cfg(unix)]
+use crate::testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;
 use serde_json::json;
@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 #[test]
 fn check_keeps_pauses_when_panes_are_empty() {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-budget-empty-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     unsafe { std::env::set_var("XDG_STATE_HOME", &dir) };
     let (log, now) = (dir.join("actions.jsonl"), Timestamp::now());
     let rt = Runtime::new("t", Some(dir.join("no-core.sock")));

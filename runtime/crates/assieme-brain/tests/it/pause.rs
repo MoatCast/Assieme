@@ -1,6 +1,5 @@
 //! One pause mechanism: every pause is queued with a reason and pressed at the agent's tool boundary, at most two
 //! minutes later. The tests share the process environment (`XDG_STATE_HOME`), so they run one at a time.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::fixes::{self, Reason};
 use assieme_brain::{answers::Answers, newteam::Starter, runtime::Runtime, teammap::Brain};

@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)] // Windows: windows.rs
+//! Delivering a terminal's first task and telling when it is done.
 
 use crate::common;
 

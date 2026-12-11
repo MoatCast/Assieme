@@ -100,8 +100,7 @@ children finish:
 
 Sends and parent notes wait for an unfinished draft, up to 60 seconds since
 the person's last key. Set `draft_wait = 5` (seconds) in
-`~/.config/assieme-core/config.toml` (Windows: `%APPDATA%\assieme-core\config.toml`)
-to change that limit; `0` keeps only the quiet pause. Like `notes_quiet`,
+`~/.config/assieme-core/config.toml` to change that limit; `0` keeps only the quiet pause. Like `notes_quiet`,
 it is read for each delivery and takes precedence over the test environment
 fallback (`ASM_DRAFT_MS`). Both settings require finite, non-negative seconds
 that fit in a duration. If the config is invalid, delivery uses defaults and
@@ -197,12 +196,6 @@ or looks like a terminal id (`t14` becomes `t14-2`).
 A machine whose SSH login fails shows `needs_login` and retries slowly (up to
 every 10 minutes); `asm machine login <name>` in a terminal reconnects now.
 
-On Windows, `asm server status` never starts a core. If elevated SSH startup
-would block the same user's desktop session, open Assieme on that Windows
-machine or run `asm server start` in a normal desktop terminal, then reconnect.
-Headless Windows machines can still start their core over SSH.
-New Windows terminals refresh user/system environment settings, including PATH.
-
 ```sh
 asm run --on vps --cwd /srv/app cargo test    # returns vps/t3; use that full address
 asm run --bg --on vps --cwd /srv/app cargo build
@@ -228,13 +221,13 @@ paths start at your current folder. Prefer explicit paths for remote work.
   On Unix, status clears when the root interactive shell returns to the foreground.
   Direct programs and shell command/script wrappers keep status while their tools run.
   Returning to a nested shell is not detected; a shell's own status and a backgrounded
-  agent's status clear. Windows and Unix PowerShell do not clear on shell return yet.
+  agent's status clear. PowerShell does not clear on shell return yet.
 - `blocked` means a person is needed (permission or a question): read the
   screen and ask your user. `send` refuses unless `--force`; don't use it to
   bypass a permission decision. `error`: read why, then send or kill.
 - A new Linux core started over SSH loads the account shell's non-interactive
   login environment once, so remote terminals and commands can find programs
-  from login PATH settings. Local Linux starts, macOS and Windows are unchanged.
+  from login PATH settings. Local Linux starts and macOS are unchanged.
   Reconnecting and crash recovery keep the loaded environment. Profiles have five
   seconds and a combined 1 MiB output limit; remaining profile jobs are ended after
   capture. A failed or blocked profile falls back to the incoming environment and records
@@ -243,8 +236,7 @@ paths start at your current folder. Prefer explicit paths for remote work.
 - `asm run` without a command starts this machine's own shell. On macOS,
   this is a login shell so it loads the login environment; explicit commands
   are unchanged. Recovery shells use the same rule.
-- `shell = ["nu"]` in `~/.config/assieme-core/config.toml` (Windows:
-  `%APPDATA%\assieme-core\config.toml`) overrides the shell for new terminals
+- `shell = ["nu"]` in `~/.config/assieme-core/config.toml` overrides the shell for new terminals
   and recovery. Each list item is one argument. Changes apply on the next
   launch; running programs stay running. A missing executable reports
   `spawn_failed`; recovery retries and logs launch errors in `holder.log`.
@@ -262,10 +254,8 @@ paths start at your current folder. Prefer explicit paths for remote work.
   preserve kept programs even if they catch a signal and exit with a code;
   on Linux, systemd stops the core before its holders. Ordinary exits and
   explicit kills remain final. Set `restore_screen = true` in
-  `~/.config/assieme-core/config.toml` (Windows: `%APPDATA%\assieme-core\config.toml`)
-  to show the lost program's last saved screen above the new shell, separated
-  by a divider. It defaults to false and applies at the next recovery. On Windows,
-  the old screen is in history. `asm read` includes restored text, so scripts
+  `~/.config/assieme-core/config.toml` to show the lost program's last saved screen above the new shell, separated
+  by a divider. It defaults to false and applies at the next recovery. `asm read` includes restored text, so scripts
   reading it can match old output. Saved screens are consumed or discarded once; a power cut
   that saves nothing starts blank. Streams end on loss; reattach after the
   restarted event. Pending input/attach may be unavailable: retry after recovery.
@@ -305,13 +295,11 @@ paths start at your current folder. Prefer explicit paths for remote work.
   environment for new terminals without ending running programs. Existing
   programs keep their environment; kept terminals use the fresh one after
   recovery. Stopping and starting also takes a fresh environment. Per-terminal
-  API `env` overrides still apply, as do Linux session and Windows registry
-  refreshes. On macOS, a saved SSH agent socket that no longer answers is replaced
+  API `env` overrides still apply, as do Linux session refreshes. On macOS, a saved SSH agent socket that no longer answers is replaced
   by the launcher's value. SIGTERM hands over terminals/screens but does not save an environment.
   Preservation is best effort: a failed save never blocks a restart.
   The private handoff expires after three
-  minutes and cannot cross a Linux/macOS boot. Windows checks age, not the boot:
-  a requested restart interrupted by a fast reboot can reuse it once. Session
+  minutes and cannot cross a boot. Session
   paths (HOME, XDG, ASM_SESSION, ASM_SOCKET) and service bookkeeping stay with the
   new launcher. On macOS, SSH versus launchd is still chosen by that launcher,
   not by the saved environment. The update from an older core to 0.1.19 takes the
@@ -321,7 +309,7 @@ paths start at your current folder. Prefer explicit paths for remote work.
   job; deliberately detached programs can survive (background server ports may
   stay busy). Child terminals still end with their parent unless
   `--outlive-parent`. Unexpected holder loss still sweeps inherited cleanup
-  tokens, including detached programs; Windows keeps job-object cleanup.
+  tokens, including detached programs.
   Terminals kept alive through an update retain their old holder's behavior
   until recreated.
 - Routine notes can wait: `asm send <t> "..." --deliver next_turn` holds a note and

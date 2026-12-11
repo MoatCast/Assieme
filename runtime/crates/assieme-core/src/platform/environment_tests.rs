@@ -66,7 +66,7 @@ fn a_fresh_ssh_environment_uses_normal_service_filtering_but_direct_keeps_its_se
         saved,
         [
             ("INVOCATION_ID".into(), "service".into()),
-            ("XDG_RUNTIME_DIR".into(), super::systemd::runtime_dir().into_os_string()),
+            ("XDG_RUNTIME_DIR".into(), crate::platform::systemd::runtime_dir().into_os_string()),
             ("SSH_AUTH_SOCK".into(), "/manager-agent".into()),
         ],
         true,
@@ -79,25 +79,11 @@ fn a_fresh_ssh_environment_uses_normal_service_filtering_but_direct_keeps_its_se
     }
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_path_keys_are_matched_without_case() {
-    let env = super::restored_environment(
-        [("home".into(), "old".into()), ("asm_scope".into(), "old".into()), ("Path".into(), "saved".into())],
-        [("HOME".into(), "new".into()), ("Path".into(), "caller".into())],
-        false,
-    );
-    assert!(!env.contains_key(std::ffi::OsStr::new("home")));
-    assert!(!env.contains_key(std::ffi::OsStr::new("asm_scope")));
-    assert_eq!(env.get(std::ffi::OsStr::new("HOME")), Some(&std::ffi::OsString::from("new")));
-    assert_eq!(env.get(std::ffi::OsStr::new("Path")), Some(&std::ffi::OsString::from("saved")));
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn a_restart_refreshes_only_a_dead_saved_ssh_agent_socket() {
     use std::ffi::OsStr;
-    let path = crate::test_tmp().join(format!("asm-agent-{}", super::random_hex()));
+    let path = crate::test_tmp().join(format!("asm-agent-{}", crate::platform::random_hex()));
     let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let restore = |current| {
         super::restored_environment([("SSH_AUTH_SOCK".into(), path.clone().into_os_string())], current, false)

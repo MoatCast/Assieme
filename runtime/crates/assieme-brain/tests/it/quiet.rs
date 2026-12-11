@@ -1,5 +1,4 @@
 //! quiet's state files on the recorded answers in `tests/data/quiet.json`, and the lock. One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::quiet;
 use serde_json::json;
@@ -24,8 +23,8 @@ fn state_files_as_recorded() {
     }
 
     // write_json makes its folder, replaces the file whole, and leaves no temporary file.
-    let root = std::path::PathBuf::from(format!("/var/tmp/brain-quiet-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let t = testkit::Temp::new();
+    let root = t.0.clone();
     let file = root.join("deep/er/held.json");
     quiet::write_json(&file, &json!([{"to": "é"}])).unwrap();
     quiet::write_json(&file, &json!([1, 2])).unwrap();
@@ -39,5 +38,4 @@ fn state_files_as_recorded() {
     assert!(!assieme_core::platform::try_lock(&other), "the lock is held");
     drop(lock);
     assert!(assieme_core::platform::try_lock(&other), "dropping releases it");
-    let _ = std::fs::remove_dir_all(&root);
 }

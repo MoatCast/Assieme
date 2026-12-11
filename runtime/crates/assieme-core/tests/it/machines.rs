@@ -1,5 +1,4 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)] // Windows: windows.rs
 
 use crate::common;
 
@@ -92,77 +91,7 @@ fn concurrent_machine_adds_allocate_names_from_the_registered_machines() {
 }
 
 #[test]
-fn a_windows_shell_with_sh_on_path_retries_the_native_line() {
-    let rohan = Session::new();
-    let mut s = Session::new();
-    let (_, ssh) = fake_ssh(&s, &[("rohan", &rohan)]);
-    let wrapper = s.root.join("msys-ssh");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\ncase \"$2\" in sh\\ *) exit 0;; esac\nexec {ssh} rohan '{} connect'\n",
-            rohan.bin.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
-    let peer = rohan.json(&["server", "status"])["core"]["id"].clone();
-    let added = s.json(&["machine", "add", "windows-msys"]);
-    assert_eq!(added["id"], peer, "{added}");
-    s.json(&["machine", "rm", "windows-msys"]);
-}
-
-#[test]
-fn powershell_with_git_sh_retries_after_a_mangled_script() {
-    let rohan = Session::new();
-    let mut s = Session::new();
-    let (_, ssh) = fake_ssh(&s, &[("rohan", &rohan)]);
-    let wrapper = s.root.join("powershell-ssh");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\ncase \"$2\" in sh\\ *) echo \"is: -c: line 2: syntax error: unexpected end of file from '{{' command on line 1\" >&2; exit 2;; esac\nexec {ssh} rohan '{} connect'\n",
-            rohan.bin.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
-    let added = s.json(&["machine", "add", "windows-powershell"]);
-    assert_eq!(added["id"], rohan.json(&["server", "status"])["core"]["id"], "{added}");
-    s.json(&["machine", "rm", "windows-powershell"]);
-}
-
-#[test]
-fn localized_windows_shells_connect_to_an_installed_core() {
-    for (error, code) in [
-        ("'sh' 不是內部或外部命令、可執行的程式或批次檔。", 9009),
-        ("sh : 無法辨識 'sh' 詞彙是否為 Cmdlet、函數、指令檔或可執行程式的名稱。", 1),
-        ("Der Befehl 'sh' ist entweder falsch geschrieben oder konnte nicht gefunden werden.", 9009),
-    ] {
-        let rohan = Session::new();
-        let mut s = Session::new();
-        let (_, ssh) = fake_ssh(&s, &[("rohan", &rohan)]);
-        let wrapper = s.root.join("localized-ssh");
-        std::fs::write(
-            &wrapper,
-            format!(
-                "#!/bin/sh\ncase \"$2\" in sh\\ *) cat >&2 <<'ERROR'\n{error}\nERROR\nexit {code};; esac\nexec {ssh} rohan '{} connect'\n",
-                rohan.bin.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
-        let added = s.json(&["machine", "add", "localized-windows"]);
-        assert_eq!(added["id"], rohan.json(&["server", "status"])["core"]["id"], "{added}");
-        s.json(&["machine", "rm", "localized-windows"]);
-    }
-}
-
-#[test]
-fn a_missing_unix_core_does_not_try_the_windows_line() {
+fn a_missing_core_is_dialed_once() {
     let mut s = Session::new();
     let wrapper = s.root.join("missing-unix-ssh");
     let calls = s.root.join("calls");
@@ -182,7 +111,7 @@ fn a_missing_unix_core_does_not_try_the_windows_line() {
 }
 
 #[test]
-fn an_ssh_connection_failure_does_not_try_the_windows_line() {
+fn an_ssh_connection_failure_is_dialed_once() {
     for via in [false, true] {
         let mut s = Session::new();
         let wrapper = s.root.join("offline-ssh");
@@ -208,128 +137,39 @@ fn an_ssh_connection_failure_does_not_try_the_windows_line() {
 }
 
 #[test]
-fn a_windows_probe_keeps_a_native_protocol_mismatch() {
-    let mut s = Session::new();
-    let wrapper = s.root.join("incompatible-ssh");
-    std::fs::write(&wrapper, "#!/bin/sh\ncase \"$2\" in sh\\ *) exit 0;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"data\":{\"kind\":\"unsupported_generation\"}}}'\n").unwrap();
-    std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
-    let (_, error) = s.err(&["--json", "machine", "add", "old-windows"]);
-    assert_eq!(error["error"]["kind"], "incompatible", "{error}");
-}
-
-#[test]
-fn a_windows_probe_keeps_native_core_errors() {
-    let mut s = Session::new();
-    let wrapper = s.root.join("unavailable-ssh");
-    std::fs::write(&wrapper, "#!/bin/sh\ncase \"$2\" in sh\\ *) exit 0;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"native startup failed\",\"data\":{\"kind\":\"unavailable\"}}}'\n").unwrap();
-    std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
-    let (_, error) = s.err(&["--json", "machine", "add", "unavailable-windows"]);
-    assert_eq!(error["error"]["kind"], "unavailable", "{error}");
-    assert_eq!(error["error"]["message"], "native startup failed", "{error}");
-}
-
-#[test]
-fn a_windows_machine_with_git_sh_is_told_to_install_it_there() {
-    for (uname, sh_error, sh_code, missing_error) in [
-        ("MINGW64_NT-10.0 x86_64", "", 0, "is not recognized"),
-        ("MSYS_NT-10.0 x86_64", "", 0, "is not recognized"),
-        ("", "'sh' 不是內部或外部命令、可執行的程式或批次檔。", 9009, "系統找不到指定的路徑。"),
-        ("", "sh : 無法辨識 'sh' 詞彙是否為 Cmdlet、函數、指令檔或可執行程式的名稱。", 1, "系統找不到指定的路徑。"),
-        (
-            "",
-            "Der Befehl 'sh' konnte nicht gefunden werden.",
-            9009,
-            "Das System kann den angegebenen Pfad nicht finden.",
-        ),
-    ] {
-        let rohan = Session::new();
+fn a_windows_machine_is_told_to_install_it_there() {
+    for uname in ["MINGW64_NT-10.0 x86_64", "MSYS_NT-10.0 x86_64"] {
         let mut s = Session::new();
-        let (_, ssh) = fake_ssh(&s, &[("rohan", &rohan)]);
-        let bin = s.root.join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let releases = s.root.join(format!("releases/core/{}", env!("CARGO_PKG_VERSION")));
-        std::fs::create_dir_all(&releases).unwrap();
-        std::fs::write(releases.join("windows.zip"), b"windows test build").unwrap();
+        let wrapper = s.root.join("windows-ssh");
         std::fs::write(
-            releases.join("manifest.json"),
-            json!({
-                "version": env!("CARGO_PKG_VERSION"), "generation": 1,
-                "targets": {"windows-x86_64": {
-                    "url": format!("file://{}/windows.zip", releases.display()),
-                    "sha256": "2ab258378fc8f9fb3de76603fe051843b98403eb35246087e05a6912ab85b88d"
-                }}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let wrapper = bin.join("ssh");
-        std::fs::write(&wrapper, format!(r#"#!/bin/sh
-case "$2" in
-  sh\ *) cat >&2 <<'ERROR'
-{sh_error}
-ERROR
-    exit {sh_code};;
-  'uname -sm') [ -n '{uname}' ] || {{ echo '無法辨識 uname' >&2; exit 1; }}; echo '{uname}'; exit 0;;
-  'cmd /d /c "echo assieme-core-windows"') echo assieme-core-windows; exit 0;;
-  powershell\ *) [ -f '{root}/copied' ] || exit 1; touch '{root}/installed'; exit 0;;
-  *--version) echo 'assieme-core test'; exit 0;;
-esac
-if [ ! -f '{root}/installed' ]; then
-  case "$2" in
-    'cmd /d /c '*"if exist "*"assieme-core is not installed here"*"exit /b 127"*) echo 'assieme-core is not installed here' >&2; exit 127;;
-  esac
-  echo '{missing_error}' >&2
-  exit 1
-fi
-exec {ssh} rohan '{core} connect'
-"#, root = s.root.display(), core = rohan.bin.display())).unwrap();
-        let scp = bin.join("scp");
-        std::fs::write(
-            &scp,
+            &wrapper,
             format!(
-                r#"#!/bin/sh
-for arg do
-  case "$arg" in
-    */asm-install.zip) [ "$(cat "$arg")" = 'windows test build' ] || exit 1; zip=yes;;
-    */asm-install.ps1) [ -s "$arg" ] || exit 1; script=yes;;
-  esac
-done
-[ "$zip:$script" = yes:yes ] || exit 1
-touch '{root}/copied'
-"#,
-                root = s.root.display()
+                "#!/bin/sh\ncase \"$2\" in 'uname -sm') echo '{uname}'; exit 0;; esac\necho 'assieme-core is not installed here' >&2\nexit 127\n"
             ),
         )
         .unwrap();
-        for file in [&wrapper, &scp] {
-            std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        }
-        s.env.push(("PATH".into(), format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())));
+        std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
         let (_, missing) = s.err(&["--json", "machine", "add", "windows-msys"]);
         assert_eq!(missing["error"]["kind"], "asm_missing", "{missing}");
         let (_, refused) = s.err(&["--json", "machine", "add", "windows-msys", "--install"]);
         assert_eq!(refused["error"]["kind"], "install_failed", "{refused}");
+        assert_eq!(refused["error"]["message"], "windows-msys runs Windows", "{refused}");
     }
 }
 
 #[test]
-fn a_failed_windows_probe_keeps_the_original_posix_error() {
+fn a_line_that_closes_without_a_reply_says_so() {
     let mut s = Session::new();
     let wrapper = s.root.join("closed-ssh");
-    std::fs::write(
-        &wrapper,
-        "#!/bin/sh\ncase \"$2\" in sh\\ *) exit 0;; esac\necho 'Windows retry error' >&2; exit 1\n",
-    )
-    .unwrap();
+    std::fs::write(&wrapper, "#!/bin/sh\ncase \"$2\" in sh\\ *) exit 0;; esac\necho 'second line error' >&2; exit 1\n")
+        .unwrap();
     std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
     let (_, error) = s.err(&["--json", "machine", "add", "posix"]);
     assert_eq!(error["error"]["kind"], "unreachable", "{error}");
     assert!(error["error"]["message"].as_str().unwrap().ends_with("the connection closed"), "{error}");
-    assert!(!error.to_string().contains("Windows retry error"), "{error}");
+    assert!(!error.to_string().contains("second line error"), "{error}");
 }
 
 #[test]

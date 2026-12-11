@@ -37,7 +37,7 @@ impl Session {
         // A hung test should fail in seconds, not stall the suite.
         WATCHDOG.call_once(|| {
             std::thread::spawn(|| {
-                // Allow slower hosts the same budget as CI; keep an override for hang diagnosis.
+                // ASM_TEST_WATCHDOG_S changes the limit, to look into a hang.
                 let limit = std::env::var("ASM_TEST_WATCHDOG_S").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
                 std::thread::sleep(Duration::from_secs(limit));
                 eprintln!("test binary still running after {limit} s: cleaning up and aborting");
@@ -152,7 +152,8 @@ impl Drop for Session {
         // Never panic here: a panic during cleanup aborts every other test's cleanup.
         let _ = self.try_asm(&["server", "status"]);
         let _ = self.try_asm(&["server", "stop"]);
-        // Anything still running from this session is a bug; never leave it behind.
+        // Anything still running from this session is a bug; never leave it behind. Linux only: on macOS procs_with
+        // finds nothing, so this check passes there whatever runs; ghosts.rs covers leftovers on macOS.
         let mut leaks = Vec::new();
         let ours = format!("XDG_STATE_HOME={}\0", self.root.join("state").display());
         // A process in the act of exiting is not a leak: give stragglers a moment.
@@ -260,11 +261,6 @@ pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String)
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     ("ASM_SSH".into(), path.display().to_string())
-}
-
-/// On a runner too loaded to keep fixed timings (CI): timing-only checks skip.
-pub fn slow_runner() -> bool {
-    std::env::var_os("ASM_TEST_SLOW_RUNNER").is_some()
 }
 
 /// `asm run --bg <args>`: started, not waited on; returns the address.

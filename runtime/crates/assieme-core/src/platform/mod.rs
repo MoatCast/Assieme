@@ -1,15 +1,15 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-//! What differs between Unix (Linux, macOS) and Windows, behind one small
-//! surface: connections, terminals, process trees, the console, files.
-//! Everything above it is shared.
+//! What differs between macOS and Linux, behind one small surface: connections,
+//! terminals, process trees, the console, files. Everything above it is shared.
 
 mod session;
 pub use session::{LoginSession, holder_current};
 
-#[cfg(unix)]
 mod unix;
-#[cfg(unix)]
 pub use unix::*;
+
+mod environment;
+pub use environment::*;
 
 #[cfg(target_os = "linux")]
 mod linux_login;
@@ -53,11 +53,6 @@ pub fn logout_linger() -> (Option<bool>, Option<String>) {
 pub fn start_logout_linger() {
     #[cfg(target_os = "linux")]
     systemd::start_logout_linger();
-}
-
-/// Whether foreground observations can distinguish a shell from its jobs.
-pub fn foreground_tracks_jobs() -> bool {
-    cfg!(unix)
 }
 
 /// Run before threads or runtime setup: a launchd launcher forks the core here.
@@ -121,7 +116,6 @@ pub fn holder_can_start_core(session: Option<LoginSession>) -> bool {
 
 /// Daemons must not keep launchd's 256-fd or systemd's 1024-fd soft limit.
 pub(crate) fn raise_nofile_limit() {
-    #[cfg(unix)]
     if let Err(error) = unix::raise_nofile_limit() {
         eprintln!("cannot raise open file limit; using inherited limit: {error}");
     }
@@ -134,15 +128,6 @@ pub fn core_executable(exe: &std::path::Path) -> std::path::PathBuf {
     }
     #[cfg(not(target_os = "macos"))]
     exe.to_path_buf()
-}
-
-pub fn prefer_release_bundle() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        std::env::current_exe().is_ok_and(|exe| macos_bundle::bundle_destination(&exe))
-    }
-    #[cfg(not(target_os = "macos"))]
-    true
 }
 
 pub fn needs_bundle_update() -> bool {
@@ -158,15 +143,6 @@ pub fn needs_bundle_update() -> bool {
 pub fn legacy_bundle_notice(state: &std::path::Path) {
     #[cfg(target_os = "macos")]
     macos_bundle::legacy_notice(state);
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    if macos_bundle::source_is_bundle(path) {
-        macos_bundle::verify(path.parent().unwrap().parent().unwrap().parent().unwrap(), true)?;
-    }
-    Ok(())
 }
 
 /// `argv`, but unable to run the `denied` programs, however they are called.
@@ -254,157 +230,16 @@ pub fn monitor_host_shutdown() -> impl Sized {
     }
 }
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use windows::*;
-#[cfg(windows)]
-mod windows_exec;
-#[cfg(windows)]
-pub use windows_exec::*;
-#[cfg(windows)]
-mod windows_env;
-#[cfg(windows)]
-mod windows_session;
-
-/// Whether the host is shutting down (Windows also includes logout).
+/// Whether the host is shutting down.
 pub fn host_shutdown_in_progress() -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
-        // Keep USER32 statically linked: first loading it during shutdown can interrupt exit recording.
-        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
-    }
     #[cfg(target_os = "macos")]
     {
         macos_shutdown::in_progress()
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     {
         false
     }
-}
-
-/// What marks a process as an ssh login's.
-pub const SSH_LOGIN: &[&str] = &["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
-
-/// This process's environment, without what isn't UTF-8.
-pub fn utf8_vars() -> impl Iterator<Item = (String, String)> {
-    std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-}
-
-pub(crate) fn environment_key_eq(key: &std::ffi::OsStr, name: &str) -> bool {
-    if cfg!(windows) { key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) } else { key == name }
-}
-
-/// Application settings survive a restart; session paths and lifecycle marks do not move.
-pub(crate) fn restored_environment(
-    saved: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-    current: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-    fresh: bool,
-) -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
-    use std::ffi::OsStr;
-    let current: std::collections::BTreeMap<_, _> = current.into_iter().collect();
-    #[allow(unused_mut)]
-    let mut saved: Vec<_> = saved.into_iter().collect();
-    #[cfg(target_os = "linux")]
-    let service = fresh
-        && current.contains_key(OsStr::new("INVOCATION_ID"))
-        && current.get(OsStr::new("XDG_RUNTIME_DIR")).is_some_and(|dir| dir == systemd::runtime_dir().as_os_str());
-    #[cfg(target_os = "linux")]
-    let ssh = service && saved.iter().any(|(k, _)| SSH_LOGIN.iter().any(|name| k == name));
-    #[cfg(target_os = "linux")]
-    if service {
-        let utf8 =
-            saved.into_iter().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
-        saved = systemd::service_env(utf8).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = fresh;
-    #[cfg(target_os = "macos")]
-    // A logged-out login leaves its agent socket on disk with nobody listening.
-    let stale_agent = saved
-        .iter()
-        .any(|(key, value)| key == "SSH_AUTH_SOCK" && std::os::unix::net::UnixStream::connect(value).is_err());
-    // An SSH launcher's agent is forwarded: it ends with that connection.
-    #[cfg(target_os = "macos")]
-    let forwarded = SSH_LOGIN.iter().any(|name| current.contains_key(OsStr::new(name)));
-    let named = environment_key_eq;
-    let local = |key: &OsStr| {
-        let paths = [
-            "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "XDG_STATE_HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_RUNTIME_DIR",
-            "ASM_SESSION",
-            "ASM_SOCKET",
-        ];
-        #[allow(unused_mut)]
-        let mut keep = paths.iter().any(|name| named(key, name));
-        #[cfg(target_os = "linux")]
-        {
-            keep |= systemd::SERVICE.iter().any(|name| named(key, name));
-            keep |= ssh && systemd::SESSION.iter().any(|name| named(key, name));
-        }
-        #[cfg(target_os = "macos")]
-        {
-            keep |= named(key, "XPC_SERVICE_NAME");
-            keep |= stale_agent && named(key, "SSH_AUTH_SOCK");
-        }
-        keep
-    };
-    let discarded = |key: &OsStr| {
-        #[cfg(target_os = "macos")]
-        if named(key, "XPC_FLAGS") {
-            return true;
-        }
-        [crate::sweep::VAR, crate::sweep::RUNTIME, "ASM_LAUNCHD_DIRECT", "ASM_LAUNCHD_DETACH", "_HC_RESPONSIBLE_PID"]
-            .iter()
-            .any(|name| named(key, name))
-    };
-    let mut env: std::collections::BTreeMap<_, _> =
-        saved.into_iter().filter(|(key, _)| !local(key) && !discarded(key)).collect();
-    env.extend(current.into_iter().filter(|(key, _)| local(key) && !discarded(key)));
-    #[cfg(target_os = "macos")]
-    if stale_agent && forwarded {
-        env.remove(OsStr::new("SSH_AUTH_SOCK"));
-    }
-    env.insert(crate::sweep::RUNTIME.into(), "1".into());
-    env
-}
-
-/// The core's environment as programs get it: never an ssh login's marks,
-/// and on Linux the login session as the user manager has it now.
-pub async fn program_env() -> std::collections::BTreeMap<String, String> {
-    #[allow(unused_mut)]
-    let mut env: std::collections::BTreeMap<String, String> = utf8_vars().collect();
-    #[cfg(target_os = "linux")]
-    {
-        env.retain(|k, _| !systemd::SERVICE.contains(&k.as_str()));
-        if let Ok(Some(manager)) = tokio::task::spawn_blocking(systemd::manager_env).await {
-            systemd::apply_session(&mut env, &manager);
-        }
-    }
-    #[cfg(windows)]
-    {
-        env = tokio::task::spawn_blocking(move || {
-            if let Err(error) = windows_env::refresh(&mut env) {
-                eprintln!("cannot refresh Windows environment; using inherited settings: {error}");
-            }
-            env
-        })
-        .await
-        .expect("environment reader panicked");
-    }
-    #[cfg(target_os = "macos")]
-    env.remove("XPC_FLAGS");
-    env.retain(|k, _| !SSH_LOGIN.contains(&k.as_str()));
-    drop_unreachable_displays(&mut env);
-    env
 }
 
 /// 32 random hex digits (ids, socket and folder names).
@@ -414,15 +249,10 @@ pub fn random_hex() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Signal numbers as the holder protocol carries them (the Unix ones; the
-/// Windows holder maps them onto its own means).
+/// Signal numbers as the holder protocol carries them.
 pub mod signal {
     pub const HUP: i32 = 1;
     pub const INT: i32 = 2;
     pub const KILL: i32 = 9;
     pub const TERM: i32 = 15;
 }
-
-#[cfg(test)]
-#[path = "environment_tests.rs"]
-mod environment_tests;

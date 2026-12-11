@@ -1,6 +1,5 @@
 //! `setup::agent_path` on the recorded answers in `tests/data/agent_path.json`.
 //! One test: it sets PATH and HOME.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::setup;
 use serde_json::{Value, json};

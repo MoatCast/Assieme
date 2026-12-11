@@ -1,7 +1,6 @@
 //! The brain acts on the ladder's nudges: each act reaches only its own session's terminal, a found agent is never
 //! nudged, a failed nudge is kept for good and pauses, and the settings switch returns to today's rule. The tests share
 //! the process environment (`XDG_STATE_HOME`), so they run one at a time.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::gate::Gate;
 use assieme_brain::ladder::nudge::{Act, Arm, Outbox};

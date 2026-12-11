@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)] // Windows: windows.rs
+//! Parent and child terminals: which child events become a note to the parent, and when it is delivered.
 
 use crate::common;
 
@@ -32,6 +32,13 @@ fn run(s: &Session, extra: &[&str], body: &str) -> String {
     s.json(&args)["address"].as_str().unwrap().to_string()
 }
 
+/// Ends a new child of `p` and waits for its note: notes are built when typed, so any other note `p` was due by then
+/// came with it or before it.
+fn marker_note(s: &Session, p: &str) {
+    let m = run(s, &["--parent", p], "exit 0");
+    wait_until("the marker's note", || text(s, p).contains(&format!("<asm>{m} exited (exit 0)")));
+}
+
 /// `asm` as if typed inside terminal `t` (its ASM_TERMINAL_ID).
 fn asm_in(s: &Session, t: &str, args: &[&str]) -> Value {
     let out = s.cmd().env("ASM_TERMINAL_ID", t).args(args).output().unwrap();
@@ -58,7 +65,7 @@ fn invalid_config_keeps_pending_parent_notes_responsive_and_uses_the_default_hol
         let mut conn = s.connect();
         conn.reader.get_ref().set_read_timeout(Some(Duration::from_millis(1000))).unwrap();
         use std::io::{BufRead, Write};
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(400)); // lets the note's hold begin: nothing shows when it has
         writeln!(
             conn.writer,
             "{}",
@@ -97,12 +104,13 @@ fn a_parent_note_waits_for_a_draft_and_survives_a_dialog_while_waiting() {
     let kid = run(&s, &["--parent", &p], "r state=working; w news; r state=blocked; sleep 100");
     touch(&s, "news");
     wait_until("child blocked", || get(&s, &kid)["status"]["state"] == "blocked");
+    // past the 300 ms quiet with the draft held: nothing to wait for, as the note must not come
     std::thread::sleep(Duration::from_millis(700));
     assert!(!text(&s, &p).contains("parent-got:"), "note submitted the draft");
     touch(&s, "busy");
     wait_until("parent dialog", || get(&s, &p)["status"]["state"] == "blocked");
     person.typed(b"\r");
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(Duration::from_millis(400)); // past the quiet while the dialog is up: no event comes
     assert!(!text(&s, &p).contains("<asm>"), "note answered the dialog");
     touch(&s, "free");
     wait_until("note after the dialog", || text(&s, &p).contains(&format!("parent-got:<asm>{kid} is blocked")));
@@ -175,8 +183,8 @@ fn only_a_blocked_errored_or_exited_child_is_a_note() {
     );
     touch(&s, "a");
     wait_until("done", || get(&s, &kid)["status"]["state"] == "done");
-    std::thread::sleep(Duration::from_millis(800));
-    assert!(!text(&s, &p).contains("<asm>"), "a finished turn is the child's to report");
+    marker_note(&s, &p);
+    assert!(!text(&s, &p).contains(&format!("<asm>{kid} ")), "a finished turn is the child's to report");
     touch(&s, "b");
     wait_until("blocked note", || {
         text(&s, &p)
@@ -201,7 +209,7 @@ fn by_default_a_blocked_child_is_no_note_but_its_end_is() {
     let kid = run(&s, &["--parent", &p], "r state=working; w b; r state=blocked:kind=permission; w c; exit 3");
     touch(&s, "b");
     wait_until("blocked", || get(&s, &kid)["status"]["state"] == "blocked");
-    std::thread::sleep(Duration::from_millis(800));
+    marker_note(&s, &p);
     assert!(!text(&s, &p).contains("is blocked"), "{}", text(&s, &p));
     touch(&s, "c");
     wait_until("exit note", || text(&s, &p).contains(&format!("parent-got:<asm>{kid} exited (exit 3)")));
@@ -231,7 +239,7 @@ fn a_plain_programs_end_is_a_note_with_its_last_lines_unless_the_parent_saw_it()
     });
     // A program it waited for is no note: it has the result already.
     asm_in(&s, &p, &["--json", "run", "sh", "-c", "echo waited-for"]);
-    std::thread::sleep(Duration::from_millis(1500));
+    marker_note(&s, &p);
     assert!(!text(&s, &p).contains("parent-got:waited-for"), "{}", text(&s, &p));
 }
 
@@ -248,6 +256,7 @@ fn notes_reach_a_working_parent_but_never_a_blocked_one() {
     let b = run(&s, &["--parent", &p], "r state=working; w b; r state=blocked:kind=permission; sleep 100");
     touch(&s, "a");
     touch(&s, "b");
+    // a blocked parent takes no note, the marker's included: only time passing shows none is typed
     std::thread::sleep(Duration::from_millis(800));
     assert!(!text(&s, &p).contains("<asm>"), "never typed into a blocked parent");
     touch(&s, "free");
@@ -277,7 +286,7 @@ fn only_news_the_parent_has_not_seen_becomes_a_note() {
         cmd.env("ASM_TERMINAL_ID", &p).args(["wait", &waited, "--timeout", "10"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     touch(&s, "b");
     let out = waiting.join().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("\"blocked\""));
@@ -285,8 +294,9 @@ fn only_news_the_parent_has_not_seen_becomes_a_note() {
     wait_until("quiet child blocked", || get(&s, &quiet)["status"]["state"] == "blocked");
 
     touch(&s, "free");
-    std::thread::sleep(Duration::from_millis(1500));
-    assert!(!text(&s, &p).contains("<asm>"), "nothing new to tell: {}", text(&s, &p));
+    marker_note(&s, &p);
+    let got = text(&s, &p);
+    assert_eq!(got.matches("<asm>").count(), 1, "nothing new to tell but the marker: {got}");
 }
 
 #[test]
@@ -297,7 +307,7 @@ fn wait_for_any_child_also_wakes_when_someone_messages_you() {
     wait_until("working", || get(&s, &kid)["status"]["state"] == "working" && get(&s, &p)["reported"] == true);
 
     let any = wait_children(&s, &p, "any");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     asm_in(&s, &kid, &["send", &p, "found it"]);
     let r = any.join().unwrap();
     assert_eq!(
@@ -336,14 +346,14 @@ fn every_wait_wakes_when_someone_messages_the_waiter() {
         cmd.env("ASM_TERMINAL_ID", &p).args(["wait", &kid, "--timeout", "10"]);
         std::thread::spawn(move || serde_json::from_slice::<Value>(&cmd.output().unwrap().stdout).unwrap())
     };
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     asm_in(&s, &kid, &["send", &p, "picked option a, continuing"]);
     let r = one.join().unwrap();
     assert_eq!((r["reason"].as_str(), r["from"].as_str()), (Some("message"), Some(kid.as_str())), "{r}");
     assert_eq!((r["ended"].as_bool(), r["status"].as_str()), (Some(false), Some("working")), "it still runs: {r}");
 
     let all = wait_children(&s, &p, "all");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     asm_in(&s, &kid, &["send", &p, "still going"]);
     let r = all.join().unwrap();
     assert_eq!((r["reason"].as_str(), r["from"].as_str()), (Some("message"), Some(kid.as_str())), "{r}");
@@ -406,7 +416,7 @@ fn notes_off_means_plain_messages_too() {
     let kid = run(&s, &["--parent", &sender], "r state=working; w a; r state=blocked; sleep 100");
     touch(&s, "a");
     wait_until("blocked", || get(&s, &kid)["status"]["state"] == "blocked");
-    std::thread::sleep(Duration::from_millis(1000));
+    std::thread::sleep(Duration::from_millis(1000)); // notes are off, the marker's too: only time shows none
     assert!(!text(&s, &sender).contains("<asm>"), "{}", text(&s, &sender));
 }
 
@@ -417,7 +427,7 @@ fn no_notes_into_programs_that_are_not_agents() {
     let kid = run(&s, &["--parent", &p], "r state=working; w a; r state=blocked; sleep 100");
     touch(&s, "a");
     wait_until("blocked", || get(&s, &kid)["status"]["state"] == "blocked");
-    std::thread::sleep(Duration::from_millis(1000));
+    std::thread::sleep(Duration::from_millis(1000)); // a program that isn't an agent takes no note, the marker's too
     assert!(!text(&s, &p).contains("<asm>"));
 }
 
@@ -445,9 +455,9 @@ fn wait_for_all_children_means_every_one_of_them() {
     });
 
     let all = wait_children(&s, &p, "all");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     touch(&s, "a");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500)); // a wait that must not end: no event comes
     assert!(!all.is_finished(), "a child that hasn't reported yet is still starting");
     touch(&s, "b");
     let r = all.join().unwrap();
@@ -467,11 +477,11 @@ fn all_children_means_none_working_at_the_end_and_lists_the_finished_too() {
     });
     wait_until("gone", || get(&s, &gone)["state"] == "finished");
     let all = wait_children(&s, &p, "all");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     touch(&s, "a"); // the idle one starts working while we wait
     wait_until("late working", || get(&s, &late)["status"]["state"] == "working");
     touch(&s, "c");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500)); // a wait that must not end: no event comes
     assert!(!all.is_finished(), "one is still working");
     touch(&s, "b");
     let r = all.join().unwrap();
@@ -486,7 +496,7 @@ fn any_child_waits_even_when_all_are_idle() {
     let kid = run(&s, &["--parent", &p], "r state=idle; w a; r state=working; r state=done; sleep 100");
     wait_until("idle", || get(&s, &kid)["status"]["state"] == "idle");
     let any = wait_children(&s, &p, "any");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500)); // a wait that must not end: no event comes
     assert!(!any.is_finished(), "nothing happened yet");
     touch(&s, "a");
     assert_eq!(ended(&any.join().unwrap()), [kid]);
@@ -507,7 +517,7 @@ fn wait_for_any_child_returns_news_not_yet_seen() {
     let r = asm_in(&s, &p, &["wait", "--children", "any", "--timeout", "10"]);
     assert_eq!(ended(&r), std::slice::from_ref(&a), "news from before the wait counts");
     let any = wait_children(&s, &p, "any");
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500)); // a wait that must not end: no event comes
     assert!(!any.is_finished(), "a's news was seen");
     touch(&s, "b");
     assert_eq!(ended(&any.join().unwrap()), [b]);
@@ -526,7 +536,7 @@ fn rm_children_go_once_a_waiting_parent_has_the_exit_code() {
         cmd.env("ASM_TERMINAL_ID", &p).args(["wait", &kid, "--timeout", "10"]);
         std::thread::spawn(move || serde_json::from_slice::<Value>(&cmd.output().unwrap().stdout).unwrap())
     };
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     touch(&s, "a");
     assert_eq!(waiting.join().unwrap()["exit_code"], 5);
     wait_until("removed after the wait", || s.asm(&["get", &kid]).status.code() == Some(3));

@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)]
+//! A template's first message is sent again until the program takes it.
 use crate::common;
 use common::*;
 use std::time::Instant;

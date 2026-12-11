@@ -95,7 +95,6 @@ pub fn open_window<R: Runtime>(
     role: Option<&str>,
     view: Option<&str>,
 ) {
-    #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular); // the Dock icon is back with the window
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -299,7 +298,6 @@ pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
             let _ = w.hide();
         }
     }
-    #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 

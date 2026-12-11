@@ -327,7 +327,7 @@ Usage: asm machine [OPTIONS] <COMMAND>
 Commands:
   add     Add a machine you reach with ssh: asm machine add vps
   ls      List the machines added here
-  login   Log in again (a password or code) after the machine says it needs one. On Windows: reconnect once its SSH keys work
+  login   Log in again (a password or code) after the machine says it needs one
   update  Copy this asm there and restart asm there (its terminals keep running)
   rename  Give a machine a new name here
   rm      Forget a machine (its terminals keep running there)
@@ -361,7 +361,7 @@ Options:
 ## asm machine login
 
 ```text
-Log in again (a password or code) after the machine says it needs one. On Windows: reconnect once its SSH keys work
+Log in again (a password or code) after the machine says it needs one
 
 Usage: asm machine login [OPTIONS] <MACHINE>
 

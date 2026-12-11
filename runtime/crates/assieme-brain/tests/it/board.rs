@@ -1,11 +1,11 @@
 //! The person's board changes: Edit…, Remove and their Undo. One test: it sets the process environment.
-#![cfg(unix)]
+use crate::testkit;
 use assieme_brain::tasks;
 
 #[test]
 fn edit_and_remove_can_be_undone_once() {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-board-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     unsafe { std::env::set_var("XDG_STATE_HOME", &dir) };
     let c = tasks::add("t", "Retry backoff", None, "you", None).unwrap();
     let id = c["id"].as_str().unwrap();
@@ -42,5 +42,4 @@ fn edit_and_remove_can_be_undone_once() {
     assert_eq!((&first["role"], &first["status"]), (&"builder".into(), &"todo".into()));
     assert_eq!(tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap()["id"], first["id"]);
     assert_eq!(tasks::board("new")["cards"].as_array().unwrap().len(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }

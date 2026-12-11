@@ -1,8 +1,8 @@
-//! The log readers on the recorded answers in `tests/data/readers_a.json`: plan
+//! The log readers on the recorded answers in `tests/data/log_readers.json`: plan
 //! limits, the log adapters, status's log reading, recent actions and detect's command readers. Each case's folder
 //! tree is rebuilt in a scratch folder with the same file times, and every call uses paths relative to it, as the
 //! recording did. One test: it changes the process's folder and environment.
-#![cfg(unix)]
+use crate::testkit;
 use assieme_brain::model::Session;
 use assieme_brain::status::Agent;
 use assieme_brain::{adapters, detect, limits, live, status, util};
@@ -245,12 +245,12 @@ fn strings(data: &Value) -> Vec<String> {
 
 #[test]
 fn readers_match_the_recorded_answers() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/readers_a.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/log_readers.json");
     let data = util::parse_json(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let scratch = std::env::temp_dir().join(format!("readers-a-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let t = testkit::Temp::new();
+    let scratch = t.0.clone();
     std::fs::create_dir_all(scratch.join("state")).unwrap();
-    // SAFETY: this test binary has one test, so nothing else reads the environment meanwhile.
+    // SAFETY: nextest runs each test in a process of its own, so nothing else reads the environment meanwhile.
     unsafe {
         std::env::set_var("HOME", "/home/fx");
         std::env::set_var("XDG_STATE_HOME", scratch.join("state"));
@@ -278,6 +278,5 @@ fn readers_match_the_recorded_answers() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&scratch);
     assert!(wrong.is_empty(), "{} differ ({cases} cases, {calls} calls):\n{}", wrong.len(), wrong.join("\n"));
 }

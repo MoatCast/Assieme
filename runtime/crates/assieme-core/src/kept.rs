@@ -121,11 +121,6 @@ impl Core {
                 if restore_screen && let Some(old) = self.take_saved_screen(id) {
                     screen.write(&old.replay());
                     screen.write(RESTORED);
-                    // ConPTY paints a new console from the top left: move what was there into history.
-                    if cfg!(windows) {
-                        screen.write(&b"\n".repeat(spawn.rows as usize));
-                        screen.write(b"\x1b[H");
-                    }
                 }
                 screen
             });

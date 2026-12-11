@@ -1,6 +1,5 @@
 //! Carrying on sends first: an agent whose message failed stays paused, with its held messages. One test: it sets
 //! the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;

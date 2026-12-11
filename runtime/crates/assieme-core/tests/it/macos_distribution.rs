@@ -1,6 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 //! macOS release orchestration, without production identities or credentials.
-#![cfg(unix)]
 
 use crate::common;
 

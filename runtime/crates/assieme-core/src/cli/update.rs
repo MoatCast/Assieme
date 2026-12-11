@@ -27,19 +27,11 @@ pub(super) fn update(paths: &Paths, from: &std::path::Path, force: bool) -> Resu
     let refused = |why: String, hint: &str| RpcError::new("refused", why, hint);
     let dest = std::env::current_exe().and_then(|e| e.canonicalize()).map_err(|e| RpcError::internal(e.to_string()))?;
     let shown = dest.display().to_string();
-    if let Some(manager) = client::installed_by() {
-        let how = match manager {
-            "homebrew" => "brew upgrade assieme-core",
-            "nix" => "update it in your Nix configuration",
-            "mise" => "mise upgrade assieme-core",
-            _ => {
-                return Err(refused(
-                    format!("{} isn't writable by you", dest.parent().unwrap().display()),
-                    "update assieme-core the way it was installed (package manager, or sudo)",
-                ));
-            }
-        };
-        return Err(refused(format!("{shown} belongs to {manager}"), how));
+    if client::installed_by().is_some() {
+        return Err(refused(
+            format!("{} isn't writable by you", dest.parent().unwrap().display()),
+            "update assieme-core the way it was installed (package manager, or sudo)",
+        ));
     }
     let was = format!("asm {}", env!("CARGO_PKG_VERSION"));
     let now = version_of(from).ok_or_else(|| refused(format!("{} is not a working asm", from.display()), ""))?;

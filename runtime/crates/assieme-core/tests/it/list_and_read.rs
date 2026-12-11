@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)] // Windows: windows.rs
+//! Listing terminals, reading their screens, and the environment programs start with.
 
 use crate::common;
 

@@ -4,8 +4,6 @@
 //! different releases keep talking. Needs the previous release's binary in
 //! ASM_OLD_BIN (scripts/upgrade-test.sh builds it); skipped without one.
 
-#![cfg(unix)] // Windows: windows.rs
-
 use crate::common;
 
 use common::*;

@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use crate::common;
 use common::{asm, isolated};
 

@@ -161,9 +161,8 @@ pub struct StatusResult {
     pub holders: Vec<HolderInfo>,
     pub live: usize,
     pub finished: usize,
-    /// The package manager this asm came from (homebrew, nix, mise, or
-    /// system package manager): it updates asm, `asm update` won't.
-    /// Null for a replaceable plain install.
+    /// "system package manager" when asm's folder isn't writable by you: it
+    /// updates asm, `asm update` won't. Null for a replaceable plain install.
     pub installed_by: Option<String>,
     /// True: systemd lingering is enabled; false: programs stop at last logout.
     /// Null: unsupported, not applicable or unknown. Checked on every request.
@@ -241,9 +240,8 @@ pub struct RunParams {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     #[serde(default)]
     pub argv: Vec<String>,
-    /// A shell line instead of argv, run by that machine's shell (`sh -c`;
-    /// Windows `%COMSPEC% /d /s /c`). The CLI sends one string with spaces or
-    /// shell signs as a line.
+    /// A shell line instead of argv, run by that machine's shell (`sh -c`).
+    /// The CLI sends one string with spaces or shell signs as a line.
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
@@ -648,9 +646,8 @@ pub struct ExecParams {
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub argv: Vec<String>,
-    /// A shell line instead of argv, run by that machine's shell (`sh -c`;
-    /// Windows `%COMSPEC% /d /s /c`). The CLI sends one string with spaces or
-    /// shell signs as a line.
+    /// A shell line instead of argv, run by that machine's shell (`sh -c`).
+    /// The CLI sends one string with spaces or shell signs as a line.
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,

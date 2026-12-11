@@ -252,7 +252,7 @@ pub(crate) fn child_env(base: BTreeMap<String, String>, extra: BTreeMap<String, 
     env.insert("TERM".into(), "xterm-256color".into());
     env.insert("COLORTERM".into(), "truecolor".into());
     env.insert("TERM_PROGRAM".into(), "ghostty".into());
-    crate::platform::merge_env(&mut env, extra);
+    env.extend(extra);
     if let Ok(session) = std::env::var("ASM_SESSION") {
         env.insert("ASM_SESSION".into(), session);
     }

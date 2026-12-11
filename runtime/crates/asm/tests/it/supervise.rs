@@ -1,5 +1,4 @@
 //! The `assieme` core starting and keeping its brain, in an isolated environment.
-#![cfg(unix)]
 use crate::common;
 use common::{Env, isolated};
 use serde_json::{Value, json};

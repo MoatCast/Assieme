@@ -1,5 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)]
+//! Key-value documents: versions, saving, events, and access through another core.
 
 use crate::common;
 

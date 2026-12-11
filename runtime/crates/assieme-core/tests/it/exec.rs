@@ -2,8 +2,6 @@
 //! exec: one program without a terminal, exactly what it wrote, here or on a
 //! machine; nothing it started outlives it.
 
-#![cfg(unix)] // Windows: windows.rs
-
 use crate::common;
 
 use common::*;

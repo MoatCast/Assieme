@@ -3,8 +3,6 @@
 //! working (it exits, or says it is idle, done, blocked or error) and hands
 //! back the output, the exit code as its own. A timeout leaves it running.
 
-#![cfg(unix)] // Windows: windows.rs
-
 use crate::common;
 
 use common::*;

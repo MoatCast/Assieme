@@ -1,6 +1,5 @@
 //! An agent that restarts while paused is carried on at its new terminal address. One test: it sets the process
 //! environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;

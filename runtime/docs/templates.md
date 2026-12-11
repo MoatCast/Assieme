@@ -22,8 +22,7 @@ If a parent assigned the review, report back with asm send.
 ```
 
 Use an installed interactive agent command. Put model choices and other agent options in that command.
-On Windows, templates live under `%APPDATA%\assieme-core\templates` by default.
-Setting `XDG_CONFIG_HOME` changes the config home on either platform.
+Setting `XDG_CONFIG_HOME` changes the config home.
 
 ```sh
 asm templates
@@ -58,7 +57,7 @@ Values are literal text after the first colon, trimmed at each end.
 Do not add YAML quotes around them or use multiline YAML values.
 Unknown fields are ignored.
 The body is the agent's opening instructions. Core appends your task after a blank line.
-The command runs through `sh`, which must be on PATH on Windows too.
+The command runs through `sh`.
 
 ## Readiness and input
 

@@ -1,5 +1,4 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-#![cfg(unix)]
 use crate::common;
 
 use assieme_core::holder_proto as proto;

@@ -1,6 +1,5 @@
 //! `tools::find_in` on the recorded answers in `tests/data/tools.json`: the skills, plugins
 //! and servers each agent kind has installed, read from a home folder and project rebuilt in a scratch folder.
-#![cfg(unix)]
 use serde_json::Value;
 
 #[test]

@@ -164,7 +164,6 @@ fn swap_in(path: &Path, bytes: &[u8]) -> Result<FileResult, RpcError> {
     let mut new = std::fs::OpenOptions::new();
     new.write(true).create_new(true);
     // Others never see the new content before it has the old file's mode.
-    #[cfg(unix)]
     if mode.is_some() {
         std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
     }
