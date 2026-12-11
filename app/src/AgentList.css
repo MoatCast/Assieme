@@ -41,8 +41,8 @@
 .row-right.needs { align-self: center; width: 48px; flex-shrink: 0; text-align: right; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
 .row-mark { display: flex; justify-content: flex-end; align-self: center; width: 16px; flex-shrink: 0; }
 
-.list-group { display: flex; align-items: center; gap: var(--spacing-2_5); width: 100%; height: 26px; flex-shrink: 0; padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5);
-  font-family: var(--font-ui); }
+.list-group { display: flex; align-items: center; gap: var(--spacing-2_5); box-sizing: border-box; width: 100%; height: 26px; flex-shrink: 0;
+  padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5); font-family: var(--font-ui); }
 .group-chevron { display: flex; align-items: center; justify-content: center; width: 40px; height: 26px; flex-shrink: 0; padding: 0;
   border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; }
 .group-chevron:hover { background: var(--color-raised); }
