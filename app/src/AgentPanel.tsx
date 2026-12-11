@@ -195,7 +195,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   /** An answer sent from the command palette, with its hold. */
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
 }) {
-  const [d, setD] = useState<Detail | null>(null);
+  const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
@@ -215,11 +215,13 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
-      const [got, w] = await Promise.all([agentDetail(team, role).catch(() => undefined), agentWork(team, role).catch(() => null)]);
-      if (stopped) return;
-      if (got !== undefined) setD(got ?? null); // a failed poll leaves the last answer; the list says when the brain is away
-      setWork(w);
-      timer = setTimeout(poll, 5000);
+      // each shows as soon as it answers: a slow agent.work held the list back for seconds (bug 49)
+      await Promise.all([
+        // a failed poll leaves the last answer; the list says when the brain is away
+        agentDetail(team, role).then((got) => { if (!stopped) setD(got ?? null); }, () => { if (!stopped) setD((was) => was ?? null); }),
+        agentWork(team, role).catch(() => null).then((w) => { if (!stopped) setWork(w); }),
+      ]);
+      if (!stopped) timer = setTimeout(poll, 5000);
     };
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
@@ -392,6 +394,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
             <section data-testid="agent-did">
               <h3>What {role} did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
+              {d === undefined && <p className="fine">Loading…</p>}
               {d && !d.recent.length && <p className="fine">No actions yet.</p>}
             </section>
             {fixes.length > 0 && (

@@ -336,6 +336,18 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   expect(within(assieme).getByText("✓ Fixed")).toBeTruthy();
 });
 
+test("what the agent did fills in before agent.work answers, and says it is loading until then (bug 49)", async () => {
+  let detail: (d: AgentDetail) => void = () => {};
+  b.agentDetail.mockReturnValue(new Promise<AgentDetail>((r) => { detail = r; }));
+  b.agentWork.mockReturnValue(new Promise(() => {})); // never answers
+  await show(pane("builder-3"));
+  const did = screen.getByTestId("agent-did");
+  expect(within(did).getByText("Loading…")).toBeTruthy();
+  await act(async () => detail(DETAIL()));
+  expect(within(did).getByText("test_retry.py")).toBeTruthy();
+  expect(within(did).queryByText("Loading…")).toBeNull();
+});
+
 test("••• › Agent details opens the agent's settings only", async () => {
   await show(pane("builder-3"));
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
