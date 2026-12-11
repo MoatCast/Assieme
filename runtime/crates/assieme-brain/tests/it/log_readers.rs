@@ -5,7 +5,7 @@
 use crate::testkit;
 use assieme_brain::model::Session;
 use assieme_brain::status::Agent;
-use assieme_brain::{adapters, detect, limits, live, status, util};
+use assieme_brain::{adapters, detect, limits, live, shell, status, util};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -216,7 +216,7 @@ fn strings(data: &Value) -> Vec<String> {
         check("changes_something", c, json!(got));
     }
     for c in s["commands_of"].as_array().unwrap() {
-        check("commands_of", c, json!(detect::commands_of(c["in"].as_str())));
+        check("commands_of", c, json!(shell::commands_of(c["in"].as_str())));
     }
     for c in s["is_fix_commit"].as_array().unwrap() {
         check("is_fix_commit", c, json!(detect::is_fix_commit(&text(c))));

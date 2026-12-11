@@ -1,4 +1,4 @@
-//! Shared test helpers: `use crate::testkit;` in a test module, `review::testkit` in unit tests. A temporary HOME and
+//! Shared test helpers: `use crate::testkit;` in unit tests (mounted in lib.rs). A temporary HOME and
 //! state folder, a temporary git repository with one commit, and a fake core that logs every request and answers from
 //! a table.
 #![allow(dead_code)]

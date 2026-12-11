@@ -35,8 +35,7 @@ pub const BOX_LOW_CPU: f64 = 30.0;
 pub const BOX_MIN_HOURS: f64 = 1.0;
 pub const BOX_LIVE_HOURS: i64 = 3;
 
-// tests/it/readers_a.rs reads it here
-pub use crate::shell::commands_of;
+use crate::shell::commands_of;
 
 fn is_main(branch: Option<&str>) -> bool {
     matches!(branch, None | Some("" | "main" | "master" | "HEAD"))
