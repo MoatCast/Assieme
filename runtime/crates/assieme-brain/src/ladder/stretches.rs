@@ -291,8 +291,12 @@ pub(crate) const CHUNK_LOGS: usize = 64;
 /// until its file fits `BUDGET_BYTES` beside the logs in flight (a log over the budget runs alone).
 /// `logs` is (path, `status::Agent::source`, public).
 pub(crate) fn par_logs<T: Send>(logs: &[(PathBuf, &str, bool)], f: impl Fn(&Path, &str, bool) -> T + Sync) -> Vec<T> {
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_WORKERS);
+    let workers = worker_count(std::thread::available_parallelism().map_or(1, |n| n.get()));
     par_logs_with(logs, f, workers, BUDGET_BYTES)
+}
+
+fn worker_count(cores: usize) -> usize {
+    cores.min(MAX_WORKERS)
 }
 
 fn par_logs_with<T: Send>(
@@ -351,7 +355,7 @@ pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Val
     export_chunked(logs, out, CHUNK_LOGS)
 }
 
-// Records the largest batch of results an export holds at once (tests only).
+// Records the largest batch of results an export holds at once (tests only); it counts logs per batch, not memory.
 #[cfg(test)]
 thread_local!(pub(crate) static MOST_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 pub(crate) fn held(_batch: usize) {
@@ -839,6 +843,11 @@ mod tests {
         };
         assert_eq!(par_logs_with(&logs, f, 4, 100), sizes);
         assert!(peak.load(Ordering::SeqCst) > 40, "logs never overlapped");
+    }
+
+    #[test]
+    fn worker_count_caps_at_four() {
+        assert_eq!((worker_count(10), worker_count(2), worker_count(1)), (4, 2, 1));
     }
 
     #[test]

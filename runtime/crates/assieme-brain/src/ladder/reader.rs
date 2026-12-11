@@ -89,6 +89,16 @@ impl Counts {
 /// into `out`, each line `{..., prompt}`. `logs` is (folder, `status::Agent::source`, public); `trainlog` is a build's
 /// folder; `probes` the frozen `probes.jsonl` (a missing file gives none).
 pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, out: &Path) -> std::io::Result<Value> {
+    export_chunked(logs, trainlog, probes, out, stretches::CHUNK_LOGS)
+}
+
+fn export_chunked(
+    logs: &[(PathBuf, &str, bool)],
+    trainlog: &Path,
+    probes: &Path,
+    out: &Path,
+    chunk_logs: usize,
+) -> std::io::Result<Value> {
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(out)?;
@@ -102,7 +112,7 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
         .collect();
     read += files.len() as u64;
     // each chunk's labelled public stretches with their raw windows; scrubbing and counting stay serial, in input order
-    for chunk in files.chunks(stretches::CHUNK_LOGS) {
+    for chunk in files.chunks(chunk_logs) {
         let windows = stretches::par_logs(chunk, |path, source, public| {
             let found: Vec<_> = stretches::with_alarm_rows(path, source, public)
                 .into_iter()
@@ -111,6 +121,7 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
             let steps = if found.is_empty() { vec![] } else { window::steps(&adapters::rows(path)) };
             found.into_iter().map(|(s, row)| (s, window::text(&steps, row))).collect::<Vec<_>>()
         });
+        stretches::held(windows.len());
         for (s, raw) in windows.into_iter().flatten() {
             let label = if s.label.as_deref() == Some("stuck") { "stuck" } else { "progress" };
             let text = counts.scrub(&raw);
@@ -578,6 +589,30 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(w.path("out/eval.jsonl")).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn export_in_small_chunks_matches_one_chunk_and_holds_at_most_a_chunk() {
+        let w = World::new();
+        let logs = w.public_log();
+        for name in ["s2.jsonl", "s3.jsonl"] {
+            std::fs::copy(w.path("pub/s1.jsonl"), w.path("pub").join(name)).unwrap();
+        }
+        let build = w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))]);
+        let run = |chunk| {
+            stretches::MOST_HELD.with(|m| m.set(0));
+            let report = export_chunked(&logs, &build, &w.path("none"), &w.path("out"), chunk).unwrap();
+            let eval = std::fs::read(w.path("out/eval.jsonl")).unwrap();
+            (report, eval, stretches::MOST_HELD.with(|m| m.get()))
+        };
+        let (whole, whole_eval, held_whole) = run(100);
+        let (small, small_eval, held_small) = run(2);
+        let (one, one_eval, held_one) = run(1);
+        assert_eq!(whole_eval.iter().filter(|b| **b == b'\n').count(), 3);
+        assert!(whole["scrubbed"].as_u64().unwrap() >= 1);
+        assert_eq!((&whole, &whole_eval), (&small, &small_eval));
+        assert_eq!((&whole, &whole_eval), (&one, &one_eval));
+        assert_eq!((held_whole, held_small, held_one), (3, 2, 1));
     }
 
     #[test]
