@@ -191,7 +191,7 @@ use crate::quiet::expanduser;
 /// Shell words (POSIX quoting, split at whitespace): `comments` makes `#` start a comment, `punct` makes `;&|<>()` words of
 /// their own. Returns the words read and whether it stopped on an error.
 fn lex(text: &str, comments: bool, punct: bool) -> (Vec<String>, bool) {
-    crate::detect::Shlex {
+    crate::shell::Shlex {
         whitespace: " \t\r\n",
         commenters: if comments { "#" } else { "" },
         punctuation: if punct { ";&|<>()" } else { "" },

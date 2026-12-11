@@ -72,7 +72,7 @@ pub(crate) fn message_targets(command: &str, verb: &str) -> Vec<String> {
     let mut out = vec![];
     for seg in SEPARATORS.split(command) {
         let words =
-            detect::shlex_split(seg).unwrap_or_else(|| util::words(seg).into_iter().map(String::from).collect());
+            crate::shell::shlex_split(seg).unwrap_or_else(|| util::words(seg).into_iter().map(String::from).collect());
         for i in 0..words.len().saturating_sub(1) {
             if matches!(util::base_name(&words[i]), "asm" | "hc") && words[i + 1] == verb {
                 let mut rest = &words[i + 2..];
@@ -92,7 +92,7 @@ pub(crate) fn message_targets(command: &str, verb: &str) -> Vec<String> {
 pub(super) fn note_heavy(agent: &mut Agent, command: &str, ts: Timestamp, call_id: &str, stamp: &RefCell<Stamp>) {
     note(stamp, detect::heavy_file(agent.cwd.as_deref()));
     let extra = detect::project_heavy(agent.cwd.as_deref());
-    for c in detect::commands_of(Some(command)) {
+    for c in crate::shell::commands_of(Some(command)) {
         for (kind, full, label) in detect::heavy_runs(&c, &extra) {
             agent.heavy.push((ts, kind, full, label, call_id.into()));
         }
@@ -524,7 +524,8 @@ pub(super) fn read_codex(
                 agent.pending = vec![(id.clone(), (tool_name, label, cmd.clone()))];
                 if !cmd.is_empty() {
                     // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
-                    let inner = if name.as_deref() == Some("exec") { detect::commands_of(Some(&cmd)) } else { vec![] };
+                    let inner =
+                        if name.as_deref() == Some("exec") { crate::shell::commands_of(Some(&cmd)) } else { vec![] };
                     agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
                     let targets = message_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
@@ -540,7 +541,7 @@ pub(super) fn read_codex(
                 if crate::adapters::CODEX_REFUSED.is_match(&out) {
                     agent.refused.push((ts, label, "Codex sandbox or approval".into(), String::new()));
                 } else if detect::codex_failed(&out) {
-                    let inner = detect::commands_of(Some(&cmd));
+                    let inner = crate::shell::commands_of(Some(&cmd));
                     let label = inner.first().map_or(label, |c| command_label("Bash", c, show_text));
                     note_failure(agent, &out, ts, &label);
                 }

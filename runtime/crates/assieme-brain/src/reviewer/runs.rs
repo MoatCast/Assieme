@@ -1,8 +1,9 @@
 //! A test call read as a command: what it ran, where its output went, and the later call that read that output.
 //! Used by the tests fact (§21), "Run the tests now" and the team's test command (§15).
 use super::turn::{self, Turn};
-use crate::detect::{self, Shlex};
+use crate::detect;
 use crate::prelude::*;
+use crate::shell::Shlex;
 use serde::{Deserialize, Serialize};
 
 /// A test command Assieme can run itself: its words, no shell, in `dir` (relative to the agent's copy, "" for its top).
@@ -21,7 +22,7 @@ impl Command {
 
     /// The program whose summary line is read (`uv run pytest` is pytest).
     pub fn program(&self) -> String {
-        detect::core(&self.argv).first().map_or_else(String::new, |p| crate::util::base_name(p).to_string())
+        crate::shell::core(&self.argv).first().map_or_else(String::new, |p| crate::util::base_name(p).to_string())
     }
 }
 
@@ -68,7 +69,7 @@ fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
 
 /// A test run: `detect::heavy_runs` says so, or a justfile's `test` or `check` recipe (`just check`).
 fn is_test(words: &[String], extra: &[String]) -> bool {
-    let core = detect::core(words);
+    let core = crate::shell::core(words);
     let just = core.first().is_some_and(|p| crate::util::base_name(p) == "just")
         && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")

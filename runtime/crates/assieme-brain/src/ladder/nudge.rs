@@ -212,14 +212,14 @@ pub fn clean(slot: &str, max: usize) -> String {
 }
 
 /// The form both an alarm's evidence command and the gate's `tool_input.command` pass through, so a deny matches the
-/// command it names: the shell commands in it (`detect::commands_of`), whitespace collapsed, then [`clean`] to 120.
+/// command it names: the shell commands in it (`crate::shell::commands_of`), whitespace collapsed, then [`clean`] to 120.
 pub fn normalise(command: &str) -> String {
     clean(&whole(command), 120)
 }
 
 /// The command with its words rejoined, uncut.
 fn whole(command: &str) -> String {
-    let commands = crate::detect::commands_of(Some(command));
+    let commands = crate::shell::commands_of(Some(command));
     commands.iter().map(|c| crate::util::words(c).join(" ")).collect::<Vec<_>>().join(" && ")
 }
 

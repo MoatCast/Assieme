@@ -746,7 +746,7 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(Bad)?;
                 let cmd = codex_command(p)?;
-                let inner = detect::commands_of(Some(&cmd));
+                let inner = crate::shell::commands_of(Some(&cmd));
                 let name = p.get("name").filter(|v| util::is_set(v)).map_or("?".into(), as_text);
                 let id = id_of(p.get("call_id"));
                 labels.insert(id.clone(), command_label(&name, inner.first().unwrap_or(&cmd), show_text));

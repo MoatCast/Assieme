@@ -115,7 +115,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                     out.push((ts, "Edited files".into()));
                 } else if let (Some("exec"), Some(Value::String(js))) = (name, raw) {
                     // Codex code mode: one JavaScript script per call; the commands it runs are what it did
-                    let ran = if js.contains("tools.") { detect::commands_of(Some(js)) } else { vec![] };
+                    let ran = if js.contains("tools.") { crate::shell::commands_of(Some(js)) } else { vec![] };
                     out.extend(ran.into_iter().map(|c| (ts, step(&Value::String(c), show_text))));
                 }
             } else if let (Some("function_call_output"), Some(p)) = (kind, p)
