@@ -306,6 +306,7 @@ pub fn too_broad(project: &str) -> bool {
 }
 
 /// Runs git; returns (stdout bytes, stderr text). Optional locks off, so a read never refreshes the index.
+/// Not `worktree::git`: these reads keep locks off and may pass input on stdin, which that runner does not offer.
 fn git(cwd: &str, args: &[&str], timeout: Duration, stdin: Option<Vec<u8>>) -> Result<(Vec<u8>, String), SetupError> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0");
