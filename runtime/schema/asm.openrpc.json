@@ -3156,6 +3156,16 @@
             "description": "When that word last changed, ms since the epoch; null if it never said.",
             "default": null
           },
+          "report_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When the program last sent that word, even the same one again (a new turn's \"working\"); null if it never did.",
+            "default": null
+          },
           "records": {
             "type": "object",
             "additionalProperties": {
@@ -3708,6 +3718,16 @@
             "format": "uint64",
             "minimum": 0,
             "description": "When that word last changed, ms since the epoch; null if it never said.",
+            "default": null
+          },
+          "report_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When the program last sent that word, even the same one again (a new turn's \"working\"); null if it never did.",
             "default": null
           },
           "records": {

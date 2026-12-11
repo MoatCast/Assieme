@@ -64,6 +64,9 @@ pub struct Agent {
     pub samples: Vec<(Timestamp, i64)>,
     /// Claude Code's shells still running in the background: (task id, when it went there, command, output file).
     pub background: Vec<(String, Timestamp, String, String)>,
+    /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
+    /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
+    pub ended: Option<Timestamp>,
 }
 
 /// The hooks' `session_id` of an agent's log: Claude Code names its log after it, Codex writes it as the thread id.
@@ -521,17 +524,17 @@ fn read_claude(
                 }
             }
             match get(msg, "stop_reason") {
-                Some(Value::String(r)) if r == "end_turn" => agent.state = "idle".into(),
-                Some(r) if util::is_set(r) => agent.state = "working".into(),
+                Some(Value::String(r)) if r == "end_turn" => (agent.state, agent.ended) = ("idle".into(), Some(ts)),
+                Some(r) if util::is_set(r) => (agent.state, agent.ended) = ("working".into(), None),
                 _ => {}
             }
         } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             agent.last = Some(ts);
-            agent.state = "working".into();
+            (agent.state, agent.ended) = ("working".into(), None);
             let text = user_text(content)?;
             if text.starts_with("[Request interrupted") {
                 // the person pressed Esc: the turn is over
-                agent.state = "idle".into();
+                (agent.state, agent.ended) = ("idle".into(), Some(ts));
                 agent.pending.clear();
                 continue;
             }
@@ -610,17 +613,17 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, s
                 }
             }
             Some("task_started") => {
-                agent.state = "working".into();
+                (agent.state, agent.ended) = ("working".into(), None);
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
                 agent.pending.clear();
             }
             Some("task_complete" | "turn_aborted") => {
-                agent.state = "idle".into();
+                (agent.state, agent.ended) = ("idle".into(), Some(ts));
                 agent.pending.clear();
             }
             Some(k) if k.contains("approval_request") || k.contains("request_user_input") => {
-                agent.state = "working".into();
+                (agent.state, agent.ended) = ("working".into(), None);
                 agent.pending = vec![("ask".into(), (k.into(), "approval".into(), String::new()))];
                 agent.ask_since = Some(ts);
             }
