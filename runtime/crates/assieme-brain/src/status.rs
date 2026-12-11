@@ -418,6 +418,13 @@ pub fn transcripts(
     out
 }
 
+/// Claude Code's notes that background shells ended (`<task-id>…</task-id>`, one or more) close them.
+fn shells_ended(agent: &mut Agent, text: &str) {
+    for id in text.split("<task-id>").skip(1).filter_map(|t| t.split_once("</task-id>")).map(|t| t.0) {
+        agent.background.retain(|t| t.0 != id);
+    }
+}
+
 fn read_claude(
     agent: &mut Agent,
     rows: &[Map<String, Value>],
@@ -429,6 +436,12 @@ fn read_claude(
         let kind = o.get("type").and_then(Value::as_str);
         if kind == Some("system") && o.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
             agent.context = 0; // history was summarised, and no usage row may follow until its next call
+            continue;
+        }
+        // a shell that ends mid-turn: Claude Code queues its note as an attachment, not as a user row
+        let queued = o.get("attachment").filter(|a| a["type"] == "queued_command");
+        if let Some(prompt) = queued.map(|a| &a["prompt"]) {
+            shells_ended(agent, &prompt.as_str().map_or_else(|| prompt.to_string(), String::from));
             continue;
         }
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
@@ -509,9 +522,7 @@ fn read_claude(
                 agent.pending.clear();
                 continue;
             }
-            if let Some(task) = text.split_once("<task-id>").and_then(|(_, t)| t.split_once("</task-id>")) {
-                agent.background.retain(|t| t.0 != task.0); // Claude Code's note that a background shell ended
-            }
+            shells_ended(agent, &text);
             if !text.is_empty() {
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
@@ -609,9 +620,8 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, s
                 let tool_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                 agent.pending = vec![(id.clone(), (tool_name, label, cmd.clone()))];
                 if !cmd.is_empty() {
-                    // Codex code mode: one exec call is a JavaScript program; its commands are what ran
-                    let inner =
-                        if name.as_deref() == Some("exec") { crate::reviewer::turn::code_mode(&cmd).0 } else { vec![] };
+                    // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
+                    let inner = if name.as_deref() == Some("exec") { detect::commands_of(Some(&cmd)) } else { vec![] };
                     agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
                     let targets = hc_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
@@ -1726,6 +1736,18 @@ mod reader_tests {
             "message": {"content": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>"}});
         assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[done]].concat()).background, vec![]);
 
+        // mid-turn, Claude Code queues the notes as an attachment (with queue-operation rows); one note can name two shells
+        let queued = [
+            json!({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-08T22:18:54.604Z",
+                "content": "<task-notification>\n<task-id>bjg</task-id>"}),
+            json!({"type": "attachment", "timestamp": "2026-12-08T22:18:54.736Z", "attachment": {"type": "queued_command",
+                "prompt": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>\n</task-notification>\n\
+                    <task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n</task-notification>"}}),
+        ];
+        let two =
+            [moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &moved("2026-12-08T21:41:49Z", "b2"), &queued].concat();
+        assert_eq!(claude(&two).background, vec![]);
+
         let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
             "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
         assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
@@ -1739,5 +1761,11 @@ mod reader_tests {
             "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
         read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
         assert_eq!(a.cmds, ["cargo test -p brain"]);
+        let js = "const cmd = 'cargo test';\nconst note = 'run the tests now';\nawait tools.exec_command({cmd});";
+        let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+        let row = json!({"type": "response_item", "timestamp": "2026-12-08T21:00:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
+        read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
+        assert_eq!(a.cmds, [js], "a string that is not passed as cmd is no command");
     }
 }
