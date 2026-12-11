@@ -66,6 +66,58 @@ fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
     Some(out.into_iter().filter(|(s, _)| !s.is_empty()).collect())
 }
 
+/// A test run: `detect::heavy_runs` says so, or a justfile's `test` or `check` recipe (`just check`).
+fn is_test(words: &[String], extra: &[String]) -> bool {
+    let core = detect::core(words);
+    let just = core.first().is_some_and(|p| crate::adapters::basename(p) == "just")
+        && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
+    just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
+}
+
+/// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.
+/// None for a pipe, redirect, `;`, background or a word a shell would expand.
+pub fn plain(command: &str) -> Option<Command> {
+    let parts = parts(command.trim())?;
+    let (cd, run) = match &parts[..] {
+        [(run, end)] if end.is_empty() => (None, run),
+        [(cd, and), (run, end)] if and == "&&" && end.is_empty() && cd.len() == 2 && cd[0] == "cd" => {
+            (Some(&cd[1]), run)
+        }
+        _ => return None,
+    };
+    let dir = cd.map_or_else(PathBuf::new, PathBuf::from);
+    let normal = dir.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    let bad = |w: &String| needs_shell(w) || REDIRECT.is_match(w) || ASSIGNMENT.is_match(w);
+    (normal && !run.iter().any(bad)).then(|| Command { dir: dir.to_string_lossy().into_owned(), argv: run.clone() })
+}
+
+/// The test command the agents in `copies` ran most since `since`, and how many times: what the Review offers when a
+/// team has no test command (§15). Commands that need a shell are not counted, as they can't be offered.
+pub fn most_run(
+    copies: &[PathBuf],
+    since: Timestamp,
+    claude_dir: &Path,
+    codex_dir: &Path,
+    extra: &[String],
+) -> Option<(Command, usize)> {
+    let mut counted: Vec<(Command, usize)> = vec![];
+    for copy in copies {
+        for s in turn::sessions(copy, since, claude_dir, codex_dir) {
+            let rows = turn::rows(&[&s]);
+            for c in turn::raw(&rows).calls {
+                let today = rows[c.row].get("timestamp").and_then(crate::model::parse_ts).is_some_and(|t| t >= since);
+                let Some(cmd) = test_run(&c.command, extra).and_then(|r| r.command).filter(|_| today) else { continue };
+                match counted.iter_mut().find(|(k, _)| *k == cmd) {
+                    Some((_, n)) => *n += 1,
+                    None => counted.push((cmd, 1)),
+                }
+            }
+        }
+    }
+    // the first of the most run wins a tie
+    counted.into_iter().rev().max_by_key(|(_, n)| *n)
+}
+
 /// Words that a shell would expand: running them without one would not run what the agent ran.
 fn needs_shell(word: &str) -> bool {
     word.contains(['$', '`', '*', '?', '[']) || word.starts_with('~')
@@ -74,9 +126,7 @@ fn needs_shell(word: &str) -> bool {
 /// The first test segment of `command` (`detect::heavy_runs`), or None when it runs no test.
 pub fn test_run(command: &str, extra: &[String]) -> Option<TestRun> {
     let parts = parts(command)?;
-    let at = parts
-        .iter()
-        .position(|(words, _)| detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test"))?;
+    let at = parts.iter().position(|(words, _)| is_test(words, extra))?;
     // a `cd` joined by `&&` before it moves the folder; any other `cd` leaves it unknown
     let mut dir = Some(PathBuf::new());
     for (words, sep) in &parts[..at] {
@@ -211,6 +261,53 @@ mod tests {
         steps.extend(call("b", "Bash", json!({"command": "tail -n 30 ./test.log"}), "1 failed"));
         let t = turn_of(steps);
         assert_eq!(reads(&t, &turn::raw(&t.rows).calls, 0, "test.log").map(|c| c.row), Some(2));
+    }
+
+    #[test]
+    fn a_typed_command_runs_only_when_plain() {
+        assert_eq!(plain("just check"), cmd("", &["just", "check"]));
+        assert_eq!(plain("cd app && npm test"), cmd("app", &["npm", "test"]));
+        for refused in [
+            "npm test | tail",
+            "cargo test > log",
+            "make test; true",
+            "cargo test $X",
+            "cd .. && make test",
+            "A=1 make test",
+            "",
+        ] {
+            assert_eq!(plain(refused), None, "{refused}");
+        }
+        assert!(test_run("just check", &[]).is_some(), "a justfile check recipe is a test run");
+    }
+
+    #[test]
+    fn the_command_run_most_today_is_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("wt");
+        let claude = dir.path().join("claude");
+        let slug: String =
+            copy.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        std::fs::create_dir_all(claude.join(&slug)).unwrap();
+        let line = |n: u32, at: &str, command: &str| {
+            json!({"type": "assistant", "uuid": format!("u{n}"), "timestamp": at, "message": {"content": [
+                {"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": command}}]}})
+            .to_string()
+        };
+        let rows = [
+            line(1, "2026-12-01T08:00:00Z", "cargo test"),
+            line(2, "2026-12-11T08:00:00Z", "just check 2>&1 | tail -3"),
+            line(3, "2026-12-11T09:00:00Z", "just check"),
+            line(4, "2026-12-11T09:30:00Z", "cargo test"),
+            line(5, "2026-12-11T10:00:00Z", "cd app && npm test $X"),
+        ];
+        std::fs::write(claude.join(&slug).join("s.jsonl"), rows.join("\n")).unwrap();
+        let since: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
+        let all = most_run(&[copy.clone()], since, &claude, &dir.path().join("codex"), &[]);
+        assert_eq!(all, Some((cmd("", &["cargo", "test"]).unwrap(), 2)), "the first of the most run wins a tie");
+        let since: Timestamp = "2026-12-11T00:00:00Z".parse().unwrap();
+        let today = most_run(&[copy], since, &claude, &dir.path().join("codex"), &[]);
+        assert_eq!(today, Some((cmd("", &["just", "check"]).unwrap(), 2)), "only today's runs count, piped ones too");
     }
 
     #[test]

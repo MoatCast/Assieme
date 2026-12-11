@@ -208,8 +208,37 @@
   ]
  },
  {
+  "method": "review.run_tests",
+  "keys": [
+   "argv",
+   "dir",
+   "role",
+   "team"
+  ]
+ },
+ {
+  "method": "review.set_test_command",
+  "keys": [
+   "command",
+   "team"
+  ]
+ },
+ {
+  "method": "review.test_command",
+  "keys": [
+   "team"
+  ]
+ },
+ {
   "method": "review.waiting",
   "keys": []
+ },
+ {
+  "method": "reviewer.headline",
+  "keys": [
+   "role",
+   "team"
+  ]
  },
  {
   "method": "schedule.list",
