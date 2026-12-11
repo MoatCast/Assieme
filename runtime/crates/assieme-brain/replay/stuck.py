@@ -2,6 +2,7 @@
 
     stuck.py groups STRETCHES [--test-public PATH] [--state DIR]
     stuck.py train STRETCHES [--groups PATH] [--state DIR]
+    stuck.py broad POINTS STRETCHES [--groups PATH] [--test-public PATH] [--state DIR] [--splits 20]
 
 Prints counts, rates and intervals only. Exits 3 when no agent kind passes the volume gate.
 The model needs numpy and scikit-learn (imported only when training).
@@ -94,9 +95,9 @@ def usable(rows):
     return [r for r in rows if not r['staged'] and r['label'] in ('stuck', 'false alarm')]
 
 
-def matrix(rows):
+def matrix(rows, names=NAMES):
     import numpy as np
-    return np.array([[r['features'][n] for n in NAMES] for r in rows], dtype=float)
+    return np.array([[r['features'][n] for n in names] for r in rows], dtype=float)
 
 
 def labels(rows):
@@ -118,10 +119,24 @@ def pipeline():
                          LogisticRegression(C=1, class_weight='balanced', max_iter=1000))
 
 
-def fit(rows):
-    rows = usable(rows)
-    if len(set(labels(rows))) < 2:
+def fit(rows, names=NAMES, positive='stuck', negatives=('false alarm',), weights=None, model=None):
+    """Live rows labelled `positive` (1) or one of `negatives` (0); `weights` align with `rows`; `model` is a
+    Pipeline (default `pipeline()`). The defaults are today's model."""
+    import numpy as np
+    keep = [i for i, r in enumerate(rows) if not r['staged'] and r['label'] in (positive, *negatives)]
+    rows = [rows[i] for i in keep]
+    y = np.array([r['label'] == positive for r in rows], dtype=int)
+    if len(set(y)) < 2:
         raise ValueError(f'cannot train: {len(rows)} labelled rows hold only one class')
+    model = model or pipeline()
+    if weights is None:
+        return model.fit(matrix(rows, names), y)
+    return model.fit(matrix(rows, names), y, **{f'{model.steps[-1][0]}__sample_weight': np.asarray(weights, dtype=float)[keep]})
+
+
+def _fit_old(rows):
+    """The pre-broad `fit`, kept only so a test proves the defaults of `fit` still give today's model."""
+    rows = usable(rows)
     return pipeline().fit(matrix(rows), labels(rows))
 
 
@@ -256,6 +271,167 @@ def compare(old, new, rows):
     return 0
 
 
+BROAD_NAMES = [n for n in NAMES if n not in ('repeat_same', 'repeat_error', 'alternating', 'cusum_failures', 'alarm_ratio')]
+FOLDS = ['0', '1', '2', '3', '4']
+
+
+def group_of(session, groups, final_sessions):
+    """A test-public session is always final; one in neither file gets its hash group."""
+    if session in final_sessions:
+        return 'final'
+    return groups.get(session) or str(_h(session) % 5)
+
+
+def broad_usable(points):
+    return [p for p in points if not p['staged'] and p['label'] in ('stuck', 'progress')]
+
+
+def _gbm():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.pipeline import make_pipeline
+    return make_pipeline(HistGradientBoostingClassifier(random_state=0))
+
+
+def _oof_rows(test, model, names, g):
+    p = model.predict_proba(matrix(test, names))[:, 1]
+    return [{'session': r['session'], 'kind': r['kind'], 'at': r['at'], 'hours': r['hours'],
+             'label': r['label'], 'group': g, 'p': float(q)} for r, q in zip(test, p)]
+
+
+def broad_crossfit(points, stretches, groups, final_sessions, recipe):
+    """Out-of-fold scores of the usable alarm stretches of groups 0..4, each from a model that saw no point or
+    stretch of its group nor any final session."""
+    of = lambda r: group_of(r['session'], groups, final_sessions)
+    pts = broad_usable(points)
+    alarms = usable(stretches)
+    test_rows = [r for r in alarms if r['session'] in groups and of(r) in FOLDS]
+    out = []
+    for g in FOLDS:
+        test = [r for r in test_rows if of(r) == g]
+        if not test:
+            continue
+        train = [r for r in pts if of(r) not in (g, 'final')]
+        kw = {'names': BROAD_NAMES, 'negatives': ('progress', 'false alarm')}
+        if recipe == 'pooled':
+            extra = [r for r in alarms if of(r) not in (g, 'final')]
+            if not extra:
+                raise ValueError(f'cannot pool: no alarm stretch trains fold {g}')
+            # each alarm row weighs len(train)/len(extra): all alarm rows together weigh as much as all points
+            kw['weights'] = [1.0] * len(train) + [len(train) / len(extra)] * len(extra)
+            train = train + extra
+        elif recipe == 'broad-gbm':
+            kw['model'] = _gbm()
+        elif recipe != 'broad':
+            raise ValueError(f'unknown recipe {recipe}')
+        out += _oof_rows(test, fit(train, **kw), BROAD_NAMES, g)
+    return out
+
+
+def _by_kind_auroc(rows):
+    import numpy as np
+    out = {}
+    for kind in sorted({r['kind'] for r in rows}):
+        mine = [r for r in rows if r['kind'] == kind]
+        out[kind] = _auroc(np.array([r['label'] == 'stuck' for r in mine], dtype=int), np.array([r['p'] for r in mine]))
+    return out
+
+
+def repeated(points, stretches, final_sessions, splits=20):
+    """Per split r, sessions (not final) fall in groups _h(f"{r}:{session}") % 5; today's model (alarm stretches,
+    18 names) and "broad" (points, BROAD_NAMES) score every usable non-final alarm stretch out of fold."""
+    import numpy as np
+    pts = broad_usable(points)
+    alarms = [r for r in usable(stretches) if r['session'] not in final_sessions]
+    pts = [p for p in pts if p['session'] not in final_sessions]
+    got = {'baseline': {}, 'broad': {}}
+    for r in range(splits):
+        of = lambda x: str(_h(f"{r}:{x['session']}") % 5)
+        oof = {'baseline': [], 'broad': []}
+        for g in FOLDS:
+            test = [x for x in alarms if of(x) == g]
+            if not test:
+                continue
+            oof['baseline'] += _oof_rows(test, fit([x for x in alarms if of(x) != g]), NAMES, g)
+            oof['broad'] += _oof_rows(test, fit([x for x in pts if of(x) != g], names=BROAD_NAMES,
+                                                negatives=('progress', 'false alarm')), BROAD_NAMES, g)
+        for recipe, rows in oof.items():
+            for kind, a in _by_kind_auroc(rows).items():
+                got[recipe].setdefault(kind, []).append(a)
+    out = {'splits': splits, 'difference': {}}
+    for recipe, kinds in got.items():
+        out[recipe] = {k: {'mean': float(np.mean([a for a in v if a is not None])) if any(a is not None for a in v) else None,
+                           'min': min((a for a in v if a is not None), default=None),
+                           'max': max((a for a in v if a is not None), default=None)} for k, v in kinds.items()}
+    for kind in got['broad']:
+        d = [b - a for a, b in zip(got['baseline'].get(kind, []), got['broad'][kind]) if a is not None and b is not None]
+        out['difference'][kind] = float(np.mean(d)) if d else None
+    return out
+
+
+def validity(points, groups, final_sessions):
+    """Grouped out-of-fold on the points: AUROC of stuck against progress; and of a model trained on timeout and
+    progress points only, scoring interrupted against progress points."""
+    import numpy as np
+    of = lambda x: group_of(x['session'], groups, final_sessions)
+    pts = [p for p in broad_usable(points) if of(p) != 'final']
+    kw = {'names': BROAD_NAMES, 'negatives': ('progress',)}
+    ys, ss, yi, si = [], [], [], []
+    for g in FOLDS:
+        test = [p for p in pts if of(p) == g]
+        train = [p for p in pts if of(p) != g]
+        if not test:
+            continue
+        x = matrix(test, BROAD_NAMES)
+        ys += [p['label'] == 'stuck' for p in test]
+        ss += list(fit(train, **kw).predict_proba(x)[:, 1])
+        keep = [i for i, p in enumerate(test) if p['how'] in ('interrupted', 'progress')]
+        model = fit([p for p in train if p['how'] in ('timeout', 'progress')], **kw)
+        yi += [test[i]['how'] == 'interrupted' for i in keep]
+        si += list(model.predict_proba(x[keep])[:, 1]) if keep else []
+    return {'points': len(ys), 'auroc': _auroc(np.array(ys, dtype=int), np.array(ss)),
+            'interrupted_points': int(sum(yi)), 'interrupted_vs_progress_auroc': _auroc(np.array(yi, dtype=int), np.array(si))}
+
+
+def _recipe_summary(oof):
+    """Per kind: rows, sessions, out-of-fold AUROC and its 90% by-session interval."""
+    import numpy as np
+    out = {}
+    for kind in sorted({r['kind'] for r in oof}):
+        mine = [r for r in oof if r['kind'] == kind]
+        y = np.array([r['label'] == 'stuck' for r in mine], dtype=int)
+        s = np.array([r['p'] for r in mine])
+        by = {}
+        for i, r in enumerate(mine):
+            by.setdefault(r['session'], []).append(i)
+        by = {k: (y[v], s[v], s[v]) for k, v in by.items()}
+        ci = _interval(by, lambda y, s, a: _auroc(y, s), level=0.90)
+        out[kind] = {'rows': len(mine), 'sessions': len(by), 'auroc': _auroc(y, s),
+                     'lower_90': ci and ci[0], 'upper_90': ci and ci[1]}
+    return out
+
+
+def broad(a):
+    points, stretches = read_rows(a.points), read_rows(a.stretches)
+    grp = json.load(open(a.groups or os.path.join(a.state, 'groups.json')))['groups']
+    final = test_public_sessions(a.test_public)
+    counts = {}
+    for field in ('label', 'how', 'end', 'kind'):
+        c = {}
+        for p in points:
+            k = 'staged' if p['staged'] else str(p[field])
+            c[k] = c.get(k, 0) + 1
+        counts[field] = dict(sorted(c.items()))
+    summary = {'counts': counts, 'validity': validity(points, grp, final), 'recipes': {}}
+    for recipe in ('broad', 'pooled', 'broad-gbm'):
+        oof = broad_crossfit(points, stretches, grp, final, recipe)
+        write_private(a.state, f'oof-{recipe}.jsonl', oof, lines=True)
+        summary['recipes'][recipe] = _recipe_summary(oof)
+    summary['repeated'] = repeated(points, stretches, final, a.splits)
+    write_private(a.state, 'broad.json', summary)
+    print(json.dumps(summary))
+    return 0
+
+
 def train(rows, a):
     info = json.load(open(a.groups or os.path.join(a.state, 'groups.json')))
     grp = info['groups']
@@ -292,11 +468,20 @@ def main(argv):
     t.add_argument('stretches')
     t.add_argument('--groups')
     t.add_argument('--state', default=STATE)
+    b = sub.add_parser('broad')
+    b.add_argument('points')
+    b.add_argument('stretches')
+    b.add_argument('--groups')
+    b.add_argument('--test-public', default=TEST_PUBLIC)
+    b.add_argument('--state', default=STATE)
+    b.add_argument('--splits', type=int, default=20)
     c = sub.add_parser('compare')
     c.add_argument('old_oof')
     c.add_argument('new_oof')
     c.add_argument('--stretches', required=True)
     a = p.parse_args(argv)
+    if a.cmd == 'broad':
+        return broad(a)
     rows = read_rows(a.stretches)
     if a.cmd == 'compare':
         return compare(read_rows(a.old_oof), read_rows(a.new_oof), rows)

@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import os
 import stat
 
@@ -259,3 +260,165 @@ def test_compare_refuses_inputs_that_cannot_be_paired(tmp_path, capsys):
     assert 'duplicate rows' in run(oof + oof[:1], oof)[1].err
     assert 'duplicate rows' in run(oof, oof, write('d', st + st[:1]))[1].err
     assert 'one class' in run([{**r, 'label': 'stuck'} for r in oof], [{**r, 'label': 'stuck'} for r in oof])[1].err
+
+
+# --- broad: train on turn points, score the alarm stretches out of fold ---
+
+def point(session, label, x, how=None, staged=False, at=0.0):
+    f = {n: 0.0 for n in stuck.NAMES}
+    f['unproductive_tail'] = max(x, 0.0)
+    f['fails_last10'] = max(x + 1.0, 0.0)
+    how = how or ('censored' if label is None else 'timeout' if label == 'stuck' else 'progress')
+    return {'session': session, 'kind': 'claude', 'public': False, 'staged': staged, 'at': at, 'call': 5,
+            'label': label, 'how': how, 'end': 'stop', 'observed': 1.0, 'gap_after': 1.0, 'polling': False,
+            'features': f}
+
+
+def broad_world(n=30):
+    """n sessions, each with stuck/progress points and stuck/false-alarm stretches; groups from stuck.groups."""
+    rng = np.random.default_rng(5)
+    points, stretches = [], []
+    for i in range(n):
+        s = f'sess{i}'
+        for j in range(6):
+            lab = 'stuck' if j % 2 else 'progress'
+            how = 'interrupted' if lab == 'stuck' and j == 5 else None
+            points.append(point(s, lab, rng.normal(2.0 if lab == 'stuck' else 0.0), how=how, at=float(j)))
+        for j in range(2):
+            lab = 'stuck' if (i + j) % 2 else 'false alarm'
+            r = frow(s, lab, rng.normal(), at=100.0 + j)
+            r['features']['unproductive_tail'] = max(rng.normal(2.0 if lab == 'stuck' else 0.0), 0.0)
+            r['features']['fails_last10'] = r['features']['unproductive_tail'] + 1.0
+            stretches.append(r)
+    return points, stretches
+
+
+def record_fit(monkeypatch):
+    calls = []
+    real = stuck.fit
+
+    def spy(rows, *a, **k):
+        calls.append((list(rows), k.get('weights')))
+        return real(rows, *a, **k)
+    monkeypatch.setattr(stuck, 'fit', spy)
+    return calls
+
+
+def test_no_held_out_session_trains_its_scorer(monkeypatch):
+    points, stretches = broad_world()
+    grp = stuck.groups(stretches, set())
+    calls = record_fit(monkeypatch)
+    for recipe in ('broad', 'pooled', 'broad-gbm'):
+        calls.clear()
+        out = stuck.broad_crossfit(points, stretches, grp, set(), recipe)
+        held = sorted({r['group'] for r in out})
+        assert len(calls) == len(held) and len(held) >= 2
+        for g, (rows, _) in zip(held, calls):
+            assert all(stuck.group_of(r['session'], grp, set()) not in (g, 'final') for r in rows)
+
+
+def test_a_test_public_session_never_trains(monkeypatch):
+    points, stretches = broad_world()
+    grp = stuck.groups(stretches, set())
+    points += [point('pub', 'stuck', 5.0, at=1.0), point('pub', 'progress', 0.0, at=2.0)]
+    stretches += [frow('pub', 'stuck', 1.0, at=1.0)]
+    assert 'pub' not in grp and stuck.group_of('pub', grp, {'pub'}) == 'final'
+    calls = record_fit(monkeypatch)
+    for recipe in ('broad', 'pooled'):
+        out = stuck.broad_crossfit(points, stretches, grp, {'pub'}, recipe)
+        assert 'pub' not in {r['session'] for r in out}
+    stuck.repeated(points, stretches, {'pub'}, splits=2)
+    stuck.validity(points, grp, {'pub'})
+    assert calls and all('pub' not in {r['session'] for r in rows} for rows, _ in calls)
+
+
+def test_unknown_sessions_get_the_hash_group():
+    assert stuck.group_of('zz', {}, set()) == str(stuck._h('zz') % 5)
+    assert stuck.group_of('zz', {'zz': '3'}, set()) == '3'
+    assert stuck.group_of('zz', {'zz': '3'}, {'zz'}) == 'final'
+
+
+def test_broad_rows_join_every_baseline_row(tmp_path, capsys):
+    points, stretches = broad_world()
+    stretches += [frow('nolab', None, 1.0, at=1.0), {**frow('stg', 'stuck', 1.0, at=1.0), 'staged': True}]
+    grp = stuck.groups(stretches, set())
+    oof = [r for r in stuck.crossfit(stretches, grp) if r['group'] != 'final']
+    want = [r for r in stuck.usable(stretches) if grp.get(r['session']) in list('01234')]
+    paths = {}
+    for name, rows in [('s', stretches), ('old', oof)]:
+        paths[name] = tmp_path / f'{name}.jsonl'
+        paths[name].write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    for recipe in ('broad', 'pooled', 'broad-gbm'):
+        out = stuck.broad_crossfit(points, stretches, grp, set(), recipe)
+        assert len(out) == len(want)
+        assert all(set(r) == {'session', 'kind', 'at', 'hours', 'label', 'group', 'p'} for r in out)
+        paths['new'] = tmp_path / 'new.jsonl'
+        paths['new'].write_text(''.join(json.dumps(r) + '\n' for r in out))
+        assert stuck.main(['compare', str(paths['old']), str(paths['new']), '--stretches', str(paths['s'])]) == 0
+        got = json.loads(capsys.readouterr().out)
+        assert got['dropped_no_old'] == 0 and got['rows'] == len(want)
+
+
+def test_staged_and_censored_points_never_train(monkeypatch):
+    points, stretches = broad_world()
+    points += [point('sess1', 'stuck', 9.0, staged=True, at=50.0), point('sess2', None, 9.0, at=51.0)]
+    assert len(stuck.broad_usable(points)) == len(points) - 2
+    grp = stuck.groups(stretches, set())
+    calls = record_fit(monkeypatch)
+    stuck.broad_crossfit(points, stretches, grp, set(), 'broad')
+    stuck.validity(points, grp, set())
+    stuck.repeated(points, stretches, set(), splits=2)
+    trained = [r for rows, _ in calls for r in rows]
+    assert trained and not any(r['staged'] or r['label'] is None for r in trained)
+
+
+def test_pooled_alarm_rows_weigh_as_much_as_points(monkeypatch):
+    points, stretches = broad_world()
+    grp = stuck.groups(stretches, set())
+    calls = record_fit(monkeypatch)
+    stuck.broad_crossfit(points, stretches, grp, set(), 'pooled')
+    assert calls
+    for rows, w in calls:
+        assert w is not None and len(w) == len(rows)
+        on_points = sum(x for r, x in zip(rows, w) if 'how' in r)
+        on_alarms = sum(x for r, x in zip(rows, w) if 'how' not in r)
+        assert any('how' not in r for r in rows) and math.isclose(on_points, on_alarms)
+
+
+def test_today_s_fit_is_unchanged():
+    rows = fitted_rows(80) + [frow('u', None, 3.0, at=1.0), {**frow('st', 'stuck', 3.0, at=2.0), 'staged': True}]
+    a, b = stuck.fit(rows), stuck._fit_old(rows)
+    la, lb = a.named_steps['logisticregression'], b.named_steps['logisticregression']
+    assert np.array_equal(la.coef_, lb.coef_) and np.array_equal(la.intercept_, lb.intercept_)
+    assert la.coef_.shape == (1, 18)
+
+
+def test_repeated_splits_are_deterministic_and_exclude_final(monkeypatch):
+    points, stretches = broad_world()
+    fin = {'sess0', 'sess1'}
+    a = stuck.repeated(points, stretches, fin, splits=3)
+    calls = record_fit(monkeypatch)
+    b = stuck.repeated(points, stretches, fin, splits=3)
+    assert a == b
+    assert calls and all(fin.isdisjoint(r['session'] for r in rows) for rows, _ in calls)
+    assert set(a) >= {'baseline', 'broad', 'difference'}
+    assert set(a['broad']['claude']) == {'mean', 'min', 'max'}
+
+
+def test_broad_prints_no_session_ids(tmp_path, capsys):
+    points, stretches = broad_world()
+    grp = stuck.groups(stretches, {'sess0'})
+    for name, rows in [('p', points), ('s', stretches)]:
+        (tmp_path / f'{name}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    (tmp_path / 'g.json').write_text(json.dumps({'groups': grp, 'gate': {}}))
+    (tmp_path / 'tp.jsonl').write_text(json.dumps({'session': 'sess0'}) + '\n')
+    state = tmp_path / 'state'
+    assert stuck.main(['broad', str(tmp_path / 'p.jsonl'), str(tmp_path / 's.jsonl'), '--groups', str(tmp_path / 'g.json'),
+                       '--test-public', str(tmp_path / 'tp.jsonl'), '--state', str(state), '--splits', '2']) == 0
+    out = capsys.readouterr().out
+    assert not re.search(r'sess\d', out) and 'auroc' in out  # ids are sess<n>; 'sessions' is a count key
+    for name in ['oof-broad.jsonl', 'oof-pooled.jsonl', 'oof-broad-gbm.jsonl', 'broad.json']:
+        assert stat.S_IMODE(os.stat(state / name).st_mode) == 0o600
+    b = json.loads((state / 'broad.json').read_text())
+    assert {'counts', 'validity', 'recipes', 'repeated'} <= set(b)
+    assert json.dumps(b) in out

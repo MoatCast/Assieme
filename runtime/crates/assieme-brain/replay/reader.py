@@ -1,7 +1,8 @@
 """Cross-fitted training files for the state reader (ladder part 8).
 
 folds <export dir> --groups <groups.json> --out <dir>: fold-<g>/train.jsonl and eval.jsonl for g in 0..4, and
-final/train.jsonl. Every training file leaves out the sessions of its held-out group. Prints counts only."""
+final/train.jsonl. Every training file leaves out the sessions of its held-out group and of test-public.jsonl.
+Prints counts only."""
 import argparse
 import hashlib
 import json
@@ -31,10 +32,11 @@ def _window(prompt):
     return prompt[a + 10:b] if 0 <= a < b else prompt
 
 
-def folds(export, groups_path, out):
+def folds(export, groups_path, out, test_public=stuck.TEST_PUBLIC):
     with open(groups_path) as f:
         meta = json.load(f)
     groups = meta['groups']
+    final = stuck.test_public_sessions(test_public)
     ev = stuck.read_rows(os.path.join(export, 'eval.jsonl'))
     tr = stuck.read_rows(os.path.join(export, 'train.jsonl'))
     ungrouped = sorted({r['session'] for r in ev if r['session'] not in groups})
@@ -43,7 +45,8 @@ def folds(export, groups_path, out):
     leaks = 0
     for g in ['0', '1', '2', '3', '4', 'final']:
         name = 'final' if g == 'final' else f'fold-{g}'
-        rows = downsample([r for r in tr if groups.get(r['session']) not in (g, 'final')])
+        # a test-public session never trains, as stuck.group_of; an ungrouped one trains every fold, as before
+        rows = downsample([r for r in tr if r['session'] not in final and groups.get(r['session']) not in (g, 'final')])
         stuck.write_private(os.path.join(out, name), 'train.jsonl',
                             [{'prompt': r['prompt'], 'completion': CODES[r['label']]} for r in rows], lines=True)
         counts = {(r['label'], r['kind']): 0 for r in rows}
@@ -123,11 +126,12 @@ def main(argv):
     p.add_argument('oof', nargs='?', help='compare: the baseline oof.jsonl')
     p.add_argument('--groups')
     p.add_argument('--out')
+    p.add_argument('--test-public', default=stuck.TEST_PUBLIC)
     a = p.parse_args(argv)
     if a.cmd == 'folds':
         if not (a.groups and a.out):
             p.error('folds needs --groups and --out')
-        return folds(a.export, a.groups, a.out)
+        return folds(a.export, a.groups, a.out, a.test_public)
     if not a.oof:
         p.error('compare needs <scores> <oof.jsonl>')
     lines, unmatched = compare(a.export, a.oof)
