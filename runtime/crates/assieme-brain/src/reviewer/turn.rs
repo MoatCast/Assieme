@@ -249,7 +249,7 @@ pub(crate) fn change(tool: &str, input: &Value) -> String {
 /// Codex code mode: one `exec` call runs a JavaScript program whose commands go through `tools.exec_command({cmd})`
 /// and whose edits go through `tools.apply_patch`. Its string literals -> (commands, patches): a command is a literal
 /// after `cmd:`, or any literal with a space when the script passes `cmd` from a variable.
-fn code_mode(js: &str) -> (Vec<String>, Vec<String>) {
+pub(crate) fn code_mode(js: &str) -> (Vec<String>, Vec<String>) {
     static FROM_VARIABLE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\{\s*cmd\s*[,}]").unwrap());
     let from_variable = FROM_VARIABLE.is_match(js);
     let after_cmd = |before: &str| {

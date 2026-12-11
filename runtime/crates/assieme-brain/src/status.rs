@@ -59,6 +59,8 @@ pub struct Agent {
     /// (time, fingerprint, when its turn began, label)
     pub failures: Vec<(Timestamp, String, Option<Timestamp>, String)>,
     pub samples: Vec<(Timestamp, i64)>,
+    /// Claude Code's shells still running in the background: (task id, when it went there, command, output file).
+    pub background: Vec<(String, Timestamp, String, String)>,
 }
 
 /// The hooks' `session_id` of an agent's log: Claude Code names its log after it, Codex writes it as the thread id.
@@ -479,6 +481,11 @@ fn read_claude(
                     (n, None) => shown(n),
                 };
                 let id = id_of(b.get("id"));
+                if matches!(name, Some("TaskStop" | "KillShell" | "KillBash")) {
+                    let input = or_obj(b.get("input"))?;
+                    let task = get_str(input, "task_id").or(get_str(input, "shell_id")).unwrap_or("");
+                    agent.background.retain(|t| t.0 != task);
+                }
                 agent.open(id.clone(), (name.unwrap_or("").into(), label, cmd.unwrap_or("").into()));
                 if let Some(cmd) = cmd.filter(|c| !c.is_empty()) {
                     agent.cmds.push(cmd.into());
@@ -502,6 +509,9 @@ fn read_claude(
                 agent.pending.clear();
                 continue;
             }
+            if let Some(task) = text.split_once("<task-id>").and_then(|(_, t)| t.split_once("</task-id>")) {
+                agent.background.retain(|t| t.0 != task.0); // Claude Code's note that a background shell ended
+            }
             if !text.is_empty() {
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
@@ -513,6 +523,11 @@ fn read_claude(
                 let id = id_of(b.get("tool_use_id"));
                 let tool = agent.pop(&id);
                 agent.heavy_end.insert(id, ts);
+                let result = or_obj(o.get("toolUseResult")).ok().flatten();
+                if let (Some(task), Some((_, _, cmd))) = (get_str(result, "backgroundTaskId"), &tool) {
+                    let out = get_str(result, "backgroundOutputPath").unwrap_or("");
+                    agent.background.push((task.into(), ts, cmd.clone(), out.into()));
+                }
                 let out = match b.get("content") {
                     Some(Value::String(t)) => t.clone(),
                     other => other.unwrap_or(&Value::Null).to_string(),
@@ -594,7 +609,10 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, s
                 let tool_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                 agent.pending = vec![(id.clone(), (tool_name, label, cmd.clone()))];
                 if !cmd.is_empty() {
-                    agent.cmds.push(cmd.clone());
+                    // Codex code mode: one exec call is a JavaScript program; its commands are what ran
+                    let inner =
+                        if name.as_deref() == Some("exec") { crate::reviewer::turn::code_mode(&cmd).0 } else { vec![] };
+                    agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
                     let targets = hc_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, &cmd, ts, &id, stamp);
@@ -1669,5 +1687,57 @@ mod collect_cache_tests {
         let mut want = vec![main, cli, review];
         want.sort();
         assert_eq!(got, want);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    fn rows(lines: &[Value]) -> Vec<Map<String, Value>> {
+        lines.iter().map(|l| l.as_object().unwrap().clone()).collect()
+    }
+
+    fn claude(lines: &[Value]) -> Agent {
+        let mut a = Agent::new("b", "claude", Path::new("/x.jsonl"));
+        read_claude(&mut a, &rows(lines), false, &|_: &str| vec![], &RefCell::new(vec![])).unwrap();
+        a
+    }
+
+    fn moved(ts: &str, task: &str) -> [Value; 3] {
+        [
+            json!({"type": "assistant", "timestamp": ts, "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "cargo test -p brain"}}]}}),
+            json!({"type": "user", "timestamp": ts, "toolUseResult": {"backgroundTaskId": task, "backgroundOutputPath": "/tmp/o"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "moved to the background"}]}}),
+            json!({"type": "assistant", "timestamp": ts, "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "I'll commit once it passes."}]}}),
+        ]
+    }
+
+    #[test]
+    fn a_shell_moved_to_the_background_stays_open_until_it_ends_or_is_stopped() {
+        let a = claude(&moved("2026-12-08T21:41:48Z", "bjg"));
+        assert_eq!(a.state, "idle");
+        assert_eq!(a.background.len(), 1, "{a:?}");
+        assert_eq!((a.background[0].0.as_str(), a.background[0].2.as_str()), ("bjg", "cargo test -p brain"));
+
+        let done = json!({"type": "user", "timestamp": "2026-12-08T22:18:54Z",
+            "message": {"content": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>"}});
+        assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[done]].concat()).background, vec![]);
+
+        let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
+        assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
+    }
+
+    #[test]
+    fn a_codex_code_mode_script_counts_the_commands_inside_it() {
+        let js = "const r = await tools.exec_command({cmd: \"cargo test -p brain\"});\ntext(await r.output);";
+        let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+        let row = json!({"type": "response_item", "timestamp": "2026-12-08T21:00:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
+        read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
+        assert_eq!(a.cmds, ["cargo test -p brain"]);
     }
 }

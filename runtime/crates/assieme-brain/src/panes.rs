@@ -75,6 +75,15 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'stati
     }
 }
 
+/// The newest background shell started in this terminal's run that is still open: (its command, seconds since its
+/// log or its output last moved).
+fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
+    let (_, at, cmd, out) = a.background.iter().rfind(|b| b.1.as_millisecond() >= start_ms)?;
+    let wrote = std::fs::metadata(out).and_then(|m| m.modified()).ok().and_then(|t| Timestamp::try_from(t).ok());
+    let moved = [Some(*at), a.last, wrote].into_iter().flatten().max()?;
+    Some((cmd, (now - moved).as_secs_f64().max(0.0)))
+}
+
 fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
     let when = a.and_then(|a| a.ask_since.filter(|_| state == "asking").or(a.last));
     if let Some(when) = when {
@@ -163,6 +172,7 @@ pub fn view(
     let mut rows = latest(current_run(rows));
     rows.sort_by_key(ms);
     let memory_full = settings::threshold("memory_full"); // Settings › Fixes; read once per view
+    let quiet = settings::threshold("quiet_minutes") * 60.0;
     let matched = matching(&rows, agents);
     let addr: BTreeMap<String, String> = matched.iter().map(|(t, a)| (a.name.clone(), t.clone())).collect();
     let stalls = status::stalls(agents, now);
@@ -185,8 +195,15 @@ pub fn view(
     for r in &rows {
         let role = role_of(r);
         let address = r["address"].as_str().unwrap_or("");
-        let a = matched.get(address);
+        // a log whose newest row is older than this terminal tells of an earlier run (the agent was started again)
+        let a = matched.get(address).filter(|a| a.last.is_none_or(|l| l.as_millisecond() >= ms(r)));
         let mut state = state_of(r, a, &roots);
+        // between turns with a shell still running in the background: working, or stuck once it has long been silent
+        let mut silent_shell = None;
+        if let (Some((cmd, silent)), "idle") = (a.and_then(|a| background(a, ms(r), now)), state) {
+            state = if silent > quiet { "stuck" } else { "working" };
+            silent_shell = (silent > quiet).then_some((cmd, silent));
+        }
         let kind = r["labels"][team::KIND].as_str().map(String::from).unwrap_or_else(|| {
             let argv0 = program(&r["argv"]); // a container runs `docker`
             launch::CLIS.iter().find(|c| c.1 == argv0).map_or("claude", |c| c.0).into()
@@ -296,9 +313,12 @@ pub fn view(
                 (Some(s), Some(a)) => s["text"].as_str().unwrap_or("").replace(&a.name, role), // the log's name for it is a long folder path
                 _ => String::new(),
             };
-            let detail = a.map_or("", |a| a.detail.as_str());
-            if let (Some(last), "stuck") = (a.and_then(|a| a.cmds.last()), state) {
-                p["command"] = json!(if show_commands { last.clone() } else { adapters::program(last) });
+            let shell = silent_shell
+                .map(|(cmd, s)| format!("silent {}, waiting on background {}", status::ago(s), adapters::program(cmd)));
+            let detail = shell.as_deref().unwrap_or_else(|| a.map_or("", |a| a.detail.as_str()));
+            let last = silent_shell.map(|b| b.0).or_else(|| a.and_then(|a| a.cmds.last().map(String::as_str)));
+            if let (Some(last), "stuck") = (last, state) {
+                p["command"] = json!(if show_commands { last.to_string() } else { adapters::program(last) });
             }
             if let Some(note) = note {
                 p["detail"] = json!(note);
@@ -582,6 +602,49 @@ mod trust_tests {
             ),
             "Bash command\nRun the tests\npython3 -m pytest"
         );
+    }
+
+    fn ago(now: Timestamp, s: i64) -> Timestamp {
+        Timestamp::from_second(now.as_second() - s).unwrap()
+    }
+
+    /// One Claude Code terminal started `started` seconds ago in a folder that exists, and its log agent there.
+    fn one(now: Timestamp, started: i64, a: Agent) -> Value {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, started).as_millisecond(),
+            "status": {"state": "idle"}, "cwd": cwd, "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
+        let a = Agent { cwd: Some(cwd), ..a };
+        view("shop", &[row], &[a], now, &|_: &str| String::new(), &Answers::new(), false)["panes"][0].clone()
+    }
+
+    #[test]
+    fn an_agent_started_again_is_not_stuck_by_its_silence_from_before() {
+        let now = status::now_utc();
+        let a = Agent {
+            state: "stuck".into(),
+            detail: "silent 25 min, last Bash: node".into(),
+            last: Some(ago(now, 1500)),
+            ..Agent::new("b", "claude", Path::new("/x.jsonl"))
+        };
+        assert_eq!(one(now, 3600, a.clone())["state"], "stuck", "before the start it still counts");
+        let p = one(now, 5, a);
+        assert_eq!(p["state"], "idle", "{p}");
+    }
+
+    #[test]
+    fn a_background_shell_keeps_an_agent_working_between_turns_and_stuck_once_long_silent() {
+        let now = status::now_utc();
+        let at = |s| Agent {
+            last: Some(ago(now, s)),
+            background: vec![("bjg".into(), ago(now, s), "cargo test -p assieme-brain".into(), String::new())],
+            ..Agent::new("b", "claude", Path::new("/x.jsonl"))
+        };
+        assert_eq!(one(now, 7200, at(60))["state"], "working");
+        let p = one(now, 7200, at(3600));
+        assert_eq!(p["state"], "stuck", "{p}");
+        assert_eq!(p["command"], "cargo", "{p}");
+        assert!(p["detail"].as_str().unwrap().contains("waiting on background cargo"), "{p}");
+        assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
     }
 
     #[test]
