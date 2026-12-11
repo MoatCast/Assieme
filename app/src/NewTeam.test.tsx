@@ -470,8 +470,9 @@ test("Same as last time stays with its own folder: another folder starts from th
   expect(sent.roles.map((x: RoleDraft) => x.brief)).toEqual(["You are builder.", "You are reviewer."]);
 });
 
-test("Same as last time is kept in its own folder", async () => {
-  const last: Preset & { project: string } = { id: "shop", label: "Same as last time", project: "/Users/me/shop",
+test("Same as last time is kept in its own folder, for the same task", async () => {
+  const last: Preset & { project: string; task: string } = { id: "shop", label: "Same as last time", project: "/Users/me/shop",
+    task: "Add rate limiting",
     roles: [r("builder", { kind: "builder", brief: "Mine." })] };
   b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE,
     recent: ["/Users/me/shop"] });
@@ -480,4 +481,16 @@ test("Same as last time is kept in its own folder", async () => {
   fireEvent.click(button(/^Start/));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.brief)).toEqual(["Mine."]);
+});
+
+test("Same as last time for another task starts each agent from its role's brief, not the last task's", async () => {
+  const last: Preset & { project: string; task: string } = { id: "shop", label: "Same as last time", project: "/Users/me/shop",
+    task: "Check agent states", roles: [r("builder", { kind: "builder", brief: "Your first task, step by step: create notes/a.txt" })] };
+  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE,
+    recent: ["/Users/me/shop"] });
+  await open();
+  await toTeam("Implement src/slugify.js");
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.brief)).toEqual(["Builder brief."]);
 });

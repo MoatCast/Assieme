@@ -220,6 +220,7 @@ pub fn presets(teams: Option<&Path>) -> Value {
     let last = saved.iter().find_map(|f| {
         let mut p = as_preset(f, &f.file_name()?.to_string_lossy(), Some("Same as last time")).ok()?;
         p["project"] = json!(read_toml(&f.join("team.toml"))?.get("project")?.as_str());
+        p["task"] = crate::brief::load(p["id"].as_str()?)["goal"].clone();
         Some(p)
     });
     // the Project step's recent folders: newest first, each once
@@ -574,11 +575,16 @@ mod edit_tests {
         );
     }
 
-    /// Row 50: Same as last time names the folder it worked in, so New team offers it only there.
+    /// Row 50: Same as last time names the folder it worked in and its task, so New team offers it only there, and
+    /// keeps its briefs only for that task.
     #[test]
-    fn the_last_team_names_its_project() {
+    fn the_last_team_names_its_project_and_task() {
+        let _env = crate::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("last-project-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", root.join("state")) };
+        crate::brief::save("proj", Some("Fix login"), None).unwrap();
         let project = root.join("proj");
         let save_at = root.join("teams");
         std::fs::create_dir_all(&project).unwrap();
@@ -586,6 +592,7 @@ mod edit_tests {
         save(p, &two_roles(), &Map::new(), "proj", &save_at, None).unwrap();
         let got = presets(Some(&save_at));
         assert_eq!(got["last"]["project"].as_str(), Some(preset::absolute(&project).to_str().unwrap()));
+        assert_eq!(got["last"]["task"], "Fix login");
         let _ = std::fs::remove_dir_all(&root);
     }
 

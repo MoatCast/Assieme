@@ -64,8 +64,8 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
   return `${kind}-${n}`;
 };
 
-/** The last team started, with the folder it worked in. */
-type LastTeam = Preset & { project?: string };
+/** The last team started, with the folder it worked in and its task. */
+type LastTeam = Preset & { project?: string; task?: string };
 const lastIn = (l: LastTeam | null, folder: string) => (l && l.project === folder ? l : null);
 
 export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent }: {
@@ -326,6 +326,15 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     const first = presets.find((x) => x.id === "builder-reviewer") ?? presets[0];
     if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); }
   };
+  /** Same as last time for another task: a brief it brought that nobody changed here can hold the last task's own
+   *  steps, which the screen doesn't show, so that agent starts from its role's brief (row 50). */
+  const ownBrief = (r: RoleDraft): RoleDraft => {
+    const from = lastIn(last, project);
+    const was = from?.roles.find((x) => x.name === r.name);
+    const standard = r.kind ? kinds[r.kind]?.brief : undefined;
+    const sameTask = task.trim() === (from?.task ?? "").trim();
+    return was && standard && !sameTask && r.brief === was.brief ? { ...r, brief: standard } : r;
+  };
   const discardKept = () => { clearDraft(); setKept(null); setAsking(false); };
 
   const cancel = () => (project && dirty ? setLeaving(true) : onClose());
@@ -475,7 +484,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [],
         origin: { tool: imported.tool ?? "", label: imported.label ?? "" },
       } : {};
-      const f = { ...form(), roles: startable, ...brought };
+      const f = { ...form(), roles: startable.map(ownBrief), ...brought };
       const started = await (machine ? startTeamOn(f, machine) : startTeam(f));
       if (!kept) clearDraft(); // a kept draft the person didn't continue stays for next time
       onStarted?.(started.team);

@@ -7,7 +7,7 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
     ["Activity", "Which agent, what was done and why. Not what your agents said or asked."],
     ["Messages that can wait", "Held as written until delivered, then removed."],
     ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],
-    ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it opens in New team."],
+    ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it starts or for 24 hours."],
     ["Your assistants", "Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work."],
   ];
   return (

@@ -186,6 +186,7 @@ impl Starter {
         if !notes.is_empty() {
             lock(&rec)["notes"] = json!(notes);
         }
+        crate::mcptools::forget_kept(&project); // an assistant's draft for this folder has started, or is replaced
         lock(&self.recs).0.push(rec.clone());
         let (rt, teams, task) = (self.rt.clone(), self.teams.clone(), task.to_string());
         std::thread::spawn(move || {
