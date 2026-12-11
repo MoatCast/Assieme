@@ -150,9 +150,29 @@ fn codex_skills(r: &mut Reader, home: &Path) -> (Value, Vec<(String, PathBuf)>) 
     (cfg, out)
 }
 
+/// A server whose settings name computer use (by key only: the values can hold secrets) controls the desktop.
+fn desktop(server: &Value) -> bool {
+    static CUA: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|_)(?:CUA|COMPUTER_USE)(?:_|$)").expect("a fixed pattern"));
+    let keys = server["env"].as_object().into_iter().flatten().map(|(k, _)| k.as_str());
+    let vars = server["env_vars"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    keys.chain(vars).any(|k| CUA.is_match(k))
+}
+
 fn codex(r: &mut Reader, _project: Option<&Path>, home: &Path, _own_copy: bool) -> Vec<Value> {
     let (cfg, found) = codex_skills(r, home);
-    let mut items = servers("server", names(&cfg["mcp_servers"]), "");
+    let all = &cfg["mcp_servers"];
+    let mut items: Vec<Value> = names(all)
+        .iter()
+        .map(|n| item("server", n, if desktop(&all[n.as_str()]) { DESKTOP_SERVER } else { "" }, ""))
+        .collect();
+    // its plugins bring servers of their own (computer use among them), so each can be turned off for one agent
+    for (pid, v) in cfg["plugins"].as_object().into_iter().flatten().filter(|(_, v)| v["enabled"] != false) {
+        let Some((name, market)) = pid.split_once('@').filter(|_| v.is_object()) else { continue };
+        let at = subdirs(&home.join(".codex/plugins/cache").join(market).join(name)).pop();
+        let manifest = at.map_or_else(|| json!({}), |p| r.json(&p.join(".codex-plugin/plugin.json")));
+        items.push(item("plugin", pid, text(&manifest["description"]), ""));
+    }
     items.extend(skill_items(&found, ""));
     items
 }
@@ -259,14 +279,17 @@ pub fn skill_paths(kind: &str, _cwd: &str) -> BTreeMap<String, String> {
 }
 
 const DEPLOY: [&str; 7] = ["deploy", "publish", "release", "vercel", "netlify", "runpod", "aws"];
-const BROWSER: [&str; 6] = ["browser", "chrome", "playwright", "puppeteer", "computer-use", "computer use"];
+const BROWSER: [&str; 4] = ["browser", "chrome", "playwright", "puppeteer"];
+/// Desktop control: off for every role, so it is only ever on where the person turned it on (row 55).
+const DESKTOP: [&str; 2] = ["computer-use", "computer use"];
+const DESKTOP_SERVER: &str = "Can control apps on this Mac (computer use).";
 
 /// Ids to turn off for a role (planner, builder, reviewer, tester; any other gets everything). Only words in an
 /// item's name or description move it off: anything the rules can't place stays on.
 pub fn suggest(role_kind: &str, items: &[Value]) -> Vec<String> {
     let words: Vec<&str> = match role_kind {
-        "reviewer" | "planner" => DEPLOY.iter().chain(&BROWSER).copied().collect(),
-        "builder" | "tester" => DEPLOY.to_vec(),
+        "reviewer" | "planner" => DEPLOY.iter().chain(&BROWSER).chain(&DESKTOP).copied().collect(),
+        "builder" | "tester" => DEPLOY.iter().chain(&DESKTOP).copied().collect(),
         _ => return vec![],
     };
     let any = words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|");
@@ -287,4 +310,28 @@ pub fn off(role: &Role, items: &[Value]) -> BTreeSet<String> {
         out.extend(ids.iter().filter(|i| !role.tools_known.contains(i)).cloned());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Row 55: an agent never gets desktop control unless the person turns it on: every kind of role has it off.
+    #[test]
+    fn desktop_control_is_suggested_off_for_every_role() {
+        let items = [
+            item("plugin", "unified-computer-use@openai-bundled", "App-managed browser automation runtime.", ""),
+            item("plugin", "browser@openai-bundled", "Browser automation.", ""),
+            item("server", "node_repl", DESKTOP_SERVER, ""),
+        ];
+        for kind in ["builder", "tester", "reviewer", "planner"] {
+            let off = suggest(kind, &items);
+            assert!(off.contains(&"plugin:unified-computer-use@openai-bundled".to_string()), "{kind}: {off:?}");
+            assert!(off.contains(&"server:node_repl".to_string()), "{kind}: {off:?}");
+        }
+        assert!(
+            !suggest("builder", &items).contains(&"plugin:browser@openai-bundled".to_string()),
+            "a builder's browser stays"
+        );
+    }
 }

@@ -38,7 +38,7 @@
   "home/.claude/skills/s1/SKILL.md": "---\nname: x\ndescription: \"Deploy things\"\n---\nbody\n",
   "proj/.claude/skills/s1/SKILL.md": "---\nname: x\ndescription: \"shadowed\"\n---\nbody\n",
   "proj/.claude/skills/s2/SKILL.md": "---\nname: x\ndescription: \"Plain skill\"\n---\nbody\n",
-  "home/.codex/config.toml": "[mcp_servers.cx]\ncommand = \"x\"\n[mcp_servers.cy]\nenabled = false\n[plugins.\"pl@mk\"]\nenabled = true\n",
+  "home/.codex/config.toml": "[mcp_servers.cx]\ncommand = \"x\"\n[mcp_servers.cu]\ncommand = \"y\"\nenv_vars = [\"BROWSER_USE_ACCESS_PIPE_PATH\"]\n[mcp_servers.cu.env]\nSKY_CUA_SERVICE_PATH = \"/secret/path\"\n[mcp_servers.cy]\nenabled = false\n[plugins.\"pl@mk\"]\nenabled = true\n",
   "home/.codex/skills/c1/SKILL.md": "---\nname: x\ndescription: \"Codex skill\"\n---\nbody\n",
   "home/.codex/plugins/cache/mk/pl/1.0/skills/z/SKILL.md": "---\nname: x\ndescription: \"From a plugin\"\n---\nbody\n",
   "home/.gemini/settings.json": {
@@ -77,7 +77,8 @@
    "mcpServers": {
     "cu2": {}
    }
-  }
+  },
+  "home/.codex/plugins/cache/mk/pl/1.0/.codex-plugin/plugin.json": "{\"name\": \"pl\", \"description\": \"Plugin words\", \"mcpServers\": \"./.mcp.json\"}"
  },
  "cases": [
   {
@@ -204,10 +205,26 @@
    "expect": {
     "items": [
      {
+      "id": "server:cu",
+      "type": "server",
+      "name": "cu",
+      "description": "Can control apps on this Mac (computer use).",
+      "locked": false,
+      "why": ""
+     },
+     {
       "id": "server:cx",
       "type": "server",
       "name": "cx",
       "description": "",
+      "locked": false,
+      "why": ""
+     },
+     {
+      "id": "plugin:pl@mk",
+      "type": "plugin",
+      "name": "pl@mk",
+      "description": "Plugin words",
       "locked": false,
       "why": ""
      },
@@ -237,10 +254,26 @@
    "expect": {
     "items": [
      {
+      "id": "server:cu",
+      "type": "server",
+      "name": "cu",
+      "description": "Can control apps on this Mac (computer use).",
+      "locked": false,
+      "why": ""
+     },
+     {
       "id": "server:cx",
       "type": "server",
       "name": "cx",
       "description": "",
+      "locked": false,
+      "why": ""
+     },
+     {
+      "id": "plugin:pl@mk",
+      "type": "plugin",
+      "name": "pl@mk",
+      "description": "Plugin words",
       "locked": false,
       "why": ""
      },
