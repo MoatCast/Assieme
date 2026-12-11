@@ -387,7 +387,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
             failed={failedStart(starting, team, selectedPane.role, map.panes)}
             review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
-            onChanged={refresh} onReview={onReview} answered={answered} />
+            onChanged={refresh} onReview={onReview} answered={answered}
+            queue={{ order: model.order, onSelect: (role) => select({ kind: "agent", role }) }} />
         )}
         {!reviewing && sel?.kind === "view" && sel.view === "overview" && model.stopped && (
           <div className="panel-empty">

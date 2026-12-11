@@ -1,0 +1,73 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const b = vi.hoisted(() => ({ reviewerHeadline: vi.fn() }));
+vi.mock("./bridge", () => b);
+
+import FinishedCard, { cut } from "./FinishedCard";
+
+const WORDS = "Moved the retry cap into config and added two tests for it. The one failing test was already failing on main. "
+  + "It also renamed the helper so the call sites read better, and updated the docs.";
+const flush = () => act(async () => {});
+const onReview = vi.fn();
+const show = async (over: Partial<Parameters<typeof FinishedCard>[0]> = {}) => {
+  render(<FinishedCard team="shop" role="builder-2" at="14:05" ahead={2} tip="7a43a7a9ff" summary={WORDS} preview="" keys={null}
+    onReview={onReview} {...over} />);
+  await flush();
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
+    tests: { by: "assieme", state: "failed", passed: 650, total: 651 } });
+});
+afterEach(cleanup);
+
+test("the agent's words are cut at a sentence end within two lines", () => {
+  expect(cut(WORDS)).toBe("Moved the retry cap into config and added two tests for it. The one failing test was already failing on main.");
+  expect(cut("Short.")).toBe("Short.");
+  expect(cut("word ".repeat(60).trim(), 20)).toBe("word word word word…");
+});
+
+test("the card leads with the note's headline, then the words at two lines with More", async () => {
+  await show();
+  expect(screen.getByText("builder-2 finished at 14:05")).toBeTruthy();
+  expect(document.querySelector(".finished-headline")!.textContent).toBe("Committed 7a43a7a9 · lint passed · 650 of 651 tests passed");
+  expect(b.reviewerHeadline).toHaveBeenCalledWith("shop", "builder-2");
+  const words = document.querySelector(".finished-words")!;
+  expect(words.textContent).toBe("“Moved the retry cap into config and added two tests for it. The one failing test was already failing on main.” More");
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(words.textContent).toContain("updated the docs.");
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(onReview).toHaveBeenCalled();
+});
+
+test("while the headline is read the card says so, in the same place", async () => {
+  b.reviewerHeadline.mockReturnValue(new Promise(() => {}));
+  await show();
+  expect(document.querySelector(".finished-headline")!.textContent).toBe("Reading builder-2’s message…");
+  expect(document.querySelector(".finished-words")).toBeTruthy();
+});
+
+test("an older brain without headlines keeps the agent's words alone", async () => {
+  b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline"));
+  await show({ summary: "Added backoff." });
+  expect(document.querySelector(".card-big")!.textContent).toBe("Added backoff.");
+});
+
+test("the queue walks the changes in merge order, the overlapping pair together with which to take first", async () => {
+  const onSelect = vi.fn();
+  const order = [
+    { roles: ["tester"], files: [], why: null }, { roles: ["codex-1"], files: [], why: null },
+    { roles: ["builder-2", "builder-4"], files: ["launch.rs"], why: "it finished first and is smaller" },
+  ];
+  await show({ queue: { order, onSelect } });
+  expect(screen.getByText("Review 3 of 4 in merge order")).toBeTruthy();
+  expect(document.querySelector(".queue-set p")!.textContent).toBe("Both change launch.rs: take builder-2 first, it finished first and is smaller");
+  expect(screen.getByRole("button", { name: "3 builder-2 ‹ now" }).getAttribute("aria-current")).toBe("step");
+  fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
+  expect(onSelect).toHaveBeenLastCalledWith("codex-1");
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  expect(onSelect).toHaveBeenLastCalledWith("builder-4");
+  expect(screen.getByText(/^A suggestion from shared files only/)).toBeTruthy();
+});

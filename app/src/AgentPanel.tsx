@@ -6,7 +6,9 @@ import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agen
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
 import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
 import FixButtons, { AgentReply, ReplySent, type Reply } from "./FixButtons";
+import FinishedCard from "./FinishedCard";
 import FixRow, { didText } from "./FixRow";
+import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
@@ -17,7 +19,6 @@ const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.g
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
 /** The pause card's label: Assieme's own pause after a suggestion, or the rule that paused it (Paper "pause card"). */
 const pausedBy = (p: { at: string; reason?: string }) => {
@@ -176,7 +177,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null }: {
+export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, queue }: {
   team: string;
   pane: Pane;
   /** Assieme's fix rows for this agent, newest first. */
@@ -194,6 +195,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   onFullSize: (full: boolean) => void;
   /** An answer sent from the command palette, with its hold. */
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
+  /** The team's changes to review in merge order, and how to open another of them. */
+  queue?: { order: Step[]; onSelect: (role: string) => void };
 }) {
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
@@ -342,19 +345,15 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     if ((review?.ahead || p) && pane.state !== "working") {
       const n = review?.ahead ?? 0;
       const at = work?.finished_at ?? (pane.since_s != null ? hhmm(new Date(Date.now() - pane.since_s * 1000)) : null);
-      const head = [at ? `Finished at ${at}.` : "Finished.", p?.state === "running" ? `Preview running at ${host(p)}` : ""].filter(Boolean).join(" ");
       return (
-        <div className="panel-card finished" data-testid="card" data-card>
-          <div className="card-who finished"><span>{head}</span></div>
-          <div className="card-big">{work?.summary ?? (n ? `${plural(n, "change")} ${n === 1 ? "is" : "are"} ready to review.` : "Its preview is ready.")}</div>
-          <div className="card-buttons">
-            {n > 0 && <Key kind="primary" onClick={() => onReview(team, role)}>Review changes</Key>}
+        <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
+          preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} queue={queue}
+          keys={<>
             {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
             {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
             {p?.state === "failed" && <Key onClick={() => onReview(team, role)}>See why</Key>}
             {p && p.state !== "failed" && <Key disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop preview</Key>}
-          </div>
-        </div>
+          </>} />
       );
     }
     return null;

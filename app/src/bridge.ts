@@ -563,7 +563,7 @@ export const reviewerSources = () => slow<{ sources: ReviewerSource[] }>("review
 export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
 export const reviewerLater = () => brain<Record<string, never>>("reviewer.later", {});
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
-export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; at?: number;
+export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
   /** "Set them aside and merge": the git stash that holds the person's own changes. */

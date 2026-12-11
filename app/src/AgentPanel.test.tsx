@@ -303,7 +303,7 @@ test("finished with work to review: Review changes and the preview controls", as
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: "Added backoff and its test.", finished_at: "14:20" });
   const { props } = await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Finished at 14:20. Preview running at localhost:5173")).toBeTruthy();
+  expect(within(card).getByText("tester finished at 14:20 · Preview running at localhost:5173")).toBeTruthy();
   expect(within(card).getByText("Added backoff and its test.")).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "Review changes" }));
   expect(props.onReview).toHaveBeenCalledWith("shop", "tester");
@@ -320,7 +320,7 @@ test("finished without the agent's own words says how many changes are ready", a
 
 test("finished with no preview yet offers one", async () => {
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 1) });
-  expect(screen.getByText("Finished at 14:20.")).toBeTruthy();
+  expect(screen.getByText("tester finished at 14:20")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   expect(pv.start).toHaveBeenCalledWith("shop", "tester");
 });
