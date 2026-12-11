@@ -3,8 +3,8 @@
 //! Nothing is detected here. Cards come from `panes::view` (so the same advice as the command line), counts from
 //! `report::aggregate` run on one team's sessions, and notes from `quiet`. Polling must stay cheap: only the brain's
 //! tick reads whole logs (`Today`); `build` uses the copy it left.
-use crate::prelude::*;
 use crate::panes::NEEDS_YOU;
+use crate::prelude::*;
 use crate::server::arg;
 use crate::util::{self, text};
 use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};

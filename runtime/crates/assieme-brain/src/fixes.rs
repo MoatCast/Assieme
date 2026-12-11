@@ -226,7 +226,9 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             }
             continue;
         };
-        let Some(q) = pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"]) else {
+        let Some(q) =
+            pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"])
+        else {
             drop_queued(&mut st, &k, &x, "agent_gone", now, log);
             continue;
         };
@@ -577,7 +579,8 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 continue; // not looked at this tick
             }
             let x = p[&k].clone();
-            match pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"]) {
+            match pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"])
+            {
                 None => {
                     p.remove(&k); // it exited, or a new agent has its name
                     let n = x["notes"].as_array().map_or(0, Vec::len);

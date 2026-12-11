@@ -4,9 +4,9 @@
 //! from `Review::waiting`, stalls from `status`. The app only draws what this returns.
 use crate::attention::{self, Choice, Policy};
 use crate::ladder::shadow::{Tail, tails};
+use crate::panes::NEEDS_YOU;
 use crate::prelude::*;
 use crate::server::on;
-use crate::panes::NEEDS_YOU;
 use crate::teammap::{KIND_NAMES, needs_you};
 use crate::util::text;
 use crate::{live, panes, quiet, review, settings, status};
@@ -467,7 +467,8 @@ impl Menubar {
                     continue; // no age: an old terminal this app has never seen, not news; a paused agent isn't done
                 }
                 let (role, address) = (text(p, "role"), text(p, "address"));
-                let said = (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
+                let said =
+                    (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
                 let said = said.as_deref().and_then(|w| STOPPED.captures(w)).map(|c| c[1].to_string());
                 let (key, body) = if let Some(said) = said {
                     (

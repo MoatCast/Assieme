@@ -1234,12 +1234,11 @@ pub fn stalls(agents: &[Agent], now: Timestamp) -> Vec<Value> {
         if team.len() < 2 {
             continue;
         }
-        let moving = team
+        let moving =
+            team.iter().any(|a| matches!(a.state.as_str(), WORKING | WAITING_ON_SUBAGENTS) && a.waits_on.is_empty());
+        let blocked = team
             .iter()
-            .any(|a| matches!(a.state.as_str(), WORKING | WAITING_ON_SUBAGENTS) && a.waits_on.is_empty());
-        let blocked = team.iter().any(|a| {
-            !a.waits_on.is_empty() || matches!(a.state.as_str(), STUCK | WORK_WAITING | WAITING_ON_YOU)
-        });
+            .any(|a| !a.waits_on.is_empty() || matches!(a.state.as_str(), STUCK | WORK_WAITING | WAITING_ON_YOU));
         let quiet = team.iter().map(|a| a.last.map_or(0.0, |l| secs(now, l))).fold(f64::INFINITY, f64::min);
         if moving || !blocked || quiet < GRACE {
             continue;

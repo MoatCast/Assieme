@@ -245,7 +245,8 @@ pub fn deliver(
     let mut sent = vec![];
     for (to_cwd, all_notes) in held() {
         let a = by_cwd.get(&to_cwd);
-        let busy = a.is_some_and(|a| a.state == crate::status::WORKING || a.state == crate::status::WAITING_ON_SUBAGENTS);
+        let busy =
+            a.is_some_and(|a| a.state == crate::status::WORKING || a.state == crate::status::WAITING_ON_SUBAGENTS);
         let gone = a.is_some_and(|a| a.state == crate::status::EXITED);
         let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new(); // agents sharing a folder each get theirs
         for n in all_notes {

@@ -277,7 +277,9 @@ pub fn check(
                 continue; // a real question from its CLI is the person's to answer first
             }
             // an agent that seems stuck is often still mid-turn
-            if (crate::util::is_set(&p["busy"]) || p["state"] == crate::panes::WORKING) && rt.interrupt(&x.address, 3.0).is_err() {
+            if (crate::util::is_set(&p["busy"]) || p["state"] == crate::panes::WORKING)
+                && rt.interrupt(&x.address, 3.0).is_err()
+            {
                 continue; // tried again at the next tick
             }
             x.stopped = true;
