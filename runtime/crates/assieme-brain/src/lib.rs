@@ -6,6 +6,11 @@ mod prelude;
 pub mod server;
 pub mod util;
 
+/// The test helpers every module's tests share.
+#[cfg(test)]
+#[path = "../tests/testkit/mod.rs"]
+pub(crate) mod testkit;
+
 pub mod actions;
 pub mod activity;
 pub mod adapters;

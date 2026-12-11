@@ -581,7 +581,7 @@ fn base(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::testkit::{ENV, FakeCore, Temp};
+    use crate::testkit::{ENV, FakeCore, Temp};
 
     #[test]
     fn stop_agent_keeps_the_role_saved() {

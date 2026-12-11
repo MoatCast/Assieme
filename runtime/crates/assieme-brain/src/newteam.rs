@@ -1408,7 +1408,7 @@ mod edit_tests {
     /// team in another project don't count.
     #[test]
     fn running_in_names_the_live_team_of_that_project_only() {
-        use crate::review::testkit::{ENV, FakeCore, Temp};
+        use crate::testkit::{ENV, FakeCore, Temp};
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it

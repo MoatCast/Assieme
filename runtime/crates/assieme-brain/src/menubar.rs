@@ -821,7 +821,7 @@ mod tests {
     }
 
     use crate::ladder::shadow::{Decision, record};
-    use crate::review::testkit::{ENV, Temp};
+    use crate::testkit::{ENV, Temp};
 
     /// A menu bar whose state folder is `tmp`'s, over one team `t` with agent `solo` (a transcript path) in `state`.
     fn bar(tmp: &Temp, state: &str) -> (Menubar, Teams, StateHome) {

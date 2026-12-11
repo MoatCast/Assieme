@@ -456,7 +456,7 @@ pub fn record_given_up(notes: &[Value], now: Option<Timestamp>) -> Option<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::testkit::{ENV, Temp};
+    use crate::testkit::{ENV, Temp};
 
     #[test]
     fn a_new_stall_of_the_same_agents_is_announced() {

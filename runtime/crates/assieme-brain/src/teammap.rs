@@ -2027,7 +2027,7 @@ mod found_tests {
 #[cfg(test)]
 mod press_tests {
     use super::*;
-    use crate::review::testkit::{ENV, FakeCore, Temp};
+    use crate::testkit::{ENV, FakeCore, Temp};
 
     /// A poll reuses the shared reading for 5 s; a press right after it reads the logs again.
     #[test]
@@ -2067,7 +2067,7 @@ mod press_tests {
 #[cfg(test)]
 mod briefed_tests {
     use super::*;
-    use crate::review::testkit::{ENV, FakeCore, Temp};
+    use crate::testkit::{ENV, FakeCore, Temp};
 
     /// Row 44: the window can tell an agent that never had its brief from one that waits for its parent.
     #[test]
