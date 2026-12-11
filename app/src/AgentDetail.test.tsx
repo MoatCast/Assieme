@@ -5,7 +5,6 @@ import type { AgentDetail as Detail } from "./bridge";
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), teamMap: vi.fn(), tipApply: vi.fn(), activityUndo: vi.fn(),
   agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
 vi.mock("./bridge", () => b);
-vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import AgentDetail from "./AgentDetail";
 import { forgetBand } from "./band";
