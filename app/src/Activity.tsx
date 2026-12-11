@@ -1,27 +1,26 @@
-import { Fragment, useEffect, useState } from "react";
-import { activityList, heldSendNow, isNotAvailableYet, type ActivityRow } from "./bridge";
+import { Fragment, useState } from "react";
+import { activityList, heldSendNow, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
-import { tokens } from "./listModel";
+import { dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented } from "./ui";
 import "./Activity.css";
+import { usePoll } from "./usePoll";
 
 const FILTERS = [{ value: "all", label: "All" }, { value: "you", label: "By you" }, { value: "auto", label: "By Assieme" }] as const;
 type Filter = (typeof FILTERS)[number]["value"];
 
 function dayLabel(day: string, now = new Date()) {
-  const pad = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (day === pad(now)) return "Today";
-  if (day === pad(yesterday)) return "Yesterday";
+  if (day === dayKey(now)) return "Today";
+  if (day === dayKey(yesterday)) return "Yesterday";
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); // "8 Nov", as the sidebar says
 }
 
 /** Assieme's own fixes: the problem as measured → what it did, then the outcome. */
 const isFix = (r: ActivityRow) => r.by === "auto" && ["nudge", "compact", "tell", "quiet"].includes(r.action);
-const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The agent's name reads as code wherever it appears in a sentence. */
 function withAgent(text: string, agent: string | null) {
@@ -61,24 +60,14 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const r = await activityList(team, filter);
-        if (!stopped) { setRows(r.rows); setFailed(false); }
-      } catch {
-        if (!stopped) setFailed(true); // an earlier list stays on screen
-      }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [team, filter, pollMs, tick]);
+  usePoll(async (live) => {
+    try {
+      const r = await activityList(team, filter);
+      if (live()) { setRows(r.rows); setFailed(false); }
+    } catch {
+      if (live()) setFailed(true); // an earlier list stays on screen
+    }
+  }, pollMs, [team, filter, tick]);
 
   const agents = [...new Set([...(rows ?? []).map((r) => r.agent).filter((a): a is string => !!a), ...(agent ? [agent] : [])])].sort();
   const shown = (rows ?? []).filter((r) => !agent || r.agent === agent);
@@ -93,7 +82,7 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
       note(r, sent === 1 ? "1 held message sent." : `${sent} held messages sent.`);
       setTick((t) => t + 1);
     } catch (e) {
-      note(r, isNotAvailableYet(e) || e instanceof Error ? (e as Error).message : String(e));
+      note(r, errorText(e));
     }
   };
 

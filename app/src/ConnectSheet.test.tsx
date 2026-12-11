@@ -1,18 +1,17 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ connectAntigravity: vi.fn(), setupStatus: vi.fn(), terminalState: vi.fn(), installStop: vi.fn() }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: ({ address }: { address: string }) => <div data-testid="terminal">{address}</div> }));
 
 import ConnectSheet from "./ConnectSheet";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const status = (connected: boolean) => ({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected } } });
 
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 test("asks first, with the exact command; Not now changes nothing", async () => {
   const onClose = vi.fn();

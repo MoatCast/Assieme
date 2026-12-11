@@ -1,8 +1,8 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import Welcome from "./Welcome";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 const picture = (c: HTMLElement) => (c.querySelector(".welcome-demo") as HTMLElement).style.backgroundImage;
 

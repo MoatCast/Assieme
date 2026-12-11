@@ -1,15 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ getSettings: vi.fn(), keepAwake: vi.fn(), isNotAvailableYet: vi.fn(() => false) }));
 vi.mock("./bridge", () => b);
 
 import type { AssistantApp } from "./bridge";
 import PhoneGuide from "./PhoneGuide";
+import { flush } from "./test/helpers";
 
 beforeEach(() => { vi.resetAllMocks(); b.getSettings.mockResolvedValue({ keep_awake: false }); });
-afterEach(cleanup);
-const flush = () => act(async () => {});
 
 const apps = (code: boolean, codex: boolean): AssistantApp[] => [
   { app: "claude-code", label: "Claude Code", kind: "plugin", available: true, installed: code },
@@ -17,7 +16,7 @@ const apps = (code: boolean, codex: boolean): AssistantApp[] => [
   { app: "codex", label: "Codex in the ChatGPT app", kind: "plugin", available: true, installed: codex },
 ];
 
-test("the guide, as in Paper", async () => {
+test("the phone guide shows its steps and the Remote Control command", async () => {
   render(<PhoneGuide apps={apps(true, true)} onClose={() => {}} />);
   await flush();
   const d = screen.getByRole("dialog", { name: "Use your session from your phone" });

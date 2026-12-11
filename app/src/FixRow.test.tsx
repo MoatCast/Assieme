@@ -1,17 +1,17 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 const heldSendNow = vi.fn();
 vi.mock("./bridge", () => ({ activityUndo: vi.fn(), heldSendNow: (...a: unknown[]) => heldSendNow(...a) }));
 
 import FixRow from "./FixRow";
-import { fixRow } from "./windowFixtures";
+import { fixRow } from "./test/fixtures/window";
 
-afterEach(() => { cleanup(); heldSendNow.mockReset(); });
+afterEach(() => { heldSendNow.mockReset(); });
 
 test("a fix row says the problem as measured, then what Assieme did", () => {
   render(<FixRow row={fixRow("builder-3", "checking", "14:22", { title: "Asked builder-3 to try another way" })} />);
-  expect(screen.getByText("14:22")).toBeTruthy();
+  expect(screen.getByText("14:22")).toBeInTheDocument();
   expect(screen.getByText("builder-3").tagName).toBe("CODE");
   expect(screen.getByTestId("fix-text").textContent)
     .toBe("builder-3 made no progress for 9 min, the same test failed 4 times (38K tokens) → Assieme asked it to try another way");

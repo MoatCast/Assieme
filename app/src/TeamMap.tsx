@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { isNotAvailableYet, teamTimeline, type ActivityRow, type Span, type TeamMap } from "./bridge";
+import { teamTimeline, type ActivityRow, type Span, type TeamMap } from "./bridge";
+import { errorText } from "./format";
 import "./TeamMap.css";
 
 export type Mark = { at: number; kind: "fixed" | "checking" };
@@ -60,7 +61,7 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
     const load = () => {
       teamTimeline(team).then(
         (t) => { if (live) { setRows(t.roles); setProblem(null); setNow(Date.now()); } },
-        (e) => { if (live) { setRows(null); setProblem(isNotAvailableYet(e) || e instanceof Error ? (e as Error).message : String(e)); setNow(Date.now()); } },
+        (e) => { if (live) { setRows(null); setProblem(errorText(e)); setNow(Date.now()); } },
       );
     };
     load();

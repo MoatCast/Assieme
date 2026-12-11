@@ -5,18 +5,18 @@ import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "./musicianMode";
-import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Sheet } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Notice, Sheet } from "./ui";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import BringOver from "./BringOver";
 import { NewTask } from "./Board";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
-import { Notice } from "./Review";
 import Settings from "./Settings";
 import TeamBrief from "./TeamBrief";
 import Window, { type OpenLink } from "./Window";
 import "./Shell.css";
+import { agentsCount, errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 type Tab = "first-run" | "window";
 
@@ -56,7 +56,6 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], asking: A
   return [...groups].sort(([a], [b]) => (a === HERE ? -1 : b === HERE ? 1 : a.localeCompare(b)));
 }
 
-const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
 /** "a", "a and b", "a, b and c" with each name as its own node. */
 const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 0 && (i === items.length - 1 ? " and " : ", ")}{n}</Fragment>);
 
@@ -66,18 +65,16 @@ export default function Shell() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [askingByTeam, setAskingByTeam] = useState<Asking>({});
-  useEffect(() => {
-    let stopped = false;
-    const poll = () => listTeams()
-      .then(({ teams }) => !stopped && setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!]))))
-      .catch(() => {}); // the next poll tries again
-    void poll();
-    const timer = setInterval(poll, 5000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, []);
+  usePoll(async (live) => {
+    try {
+      const { teams } = await listTeams();
+      if (live()) setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!])));
+    } catch {
+      // the next poll tries again
+    }
+  }, 5000, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [bringing, setBringing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [tasking, setTasking] = useState(false);
@@ -169,7 +166,7 @@ export default function Shell() {
       await reviewUndo(m.undo);
       setNotice(`Undone. ${m.role}'s work is back, ready to review.`);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(errorText(e));
     }
   };
 
@@ -178,7 +175,7 @@ export default function Shell() {
   );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || bringing || adding || briefing || tasking || settings || stopping || connecting;
+  const covered = creating || adding || briefing || tasking || settings || stopping || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? askingByTeam[team] : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
@@ -197,7 +194,7 @@ export default function Shell() {
     try {
       await stopTeam(team!);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(errorText(e));
     }
   };
   return (
@@ -216,7 +213,7 @@ export default function Shell() {
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                 {g.teams.map((t) => (
                   <MenuItem key={t.name} mono checked={t.name === team} onSelect={() => setPicked(t.name)}
-                    hint={t.found ? "Outside Assieme" : t.agents ? <>{agents(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
+                    hint={t.found ? "Outside Assieme" : t.agents ? <>{agentsCount(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
                     {t.name}
                   </MenuItem>
                 ))}
@@ -256,7 +253,7 @@ export default function Shell() {
         <div className="shell-page" inert={covered}>
           <Window team={team} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
-            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} onBringOver={() => setBringing(true)}
+            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
@@ -282,9 +279,6 @@ export default function Shell() {
           onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }}
           onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
       )}
-      {bringing && (
-        <BringOver onClose={() => setBringing(false)} onImported={(d) => { setBringing(false); setDraft(d); setCreating(true); }} />
-      )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
           clis={installedOf(snap?.clis)} onClose={() => setAdding(false)} />
@@ -301,7 +295,7 @@ export default function Shell() {
       {stopping && team && (
         <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
           actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>{agentsHere === 1 ? "Keep it running" : "Keep them running"}</Key></>}>
-          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agents(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
+          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agentsCount(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
             {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
         </Sheet>
       )}

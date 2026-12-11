@@ -4,6 +4,7 @@ import {
   type CheckedClaim, type Cite, type Fact, type Mark, type ReviewerNote, type ReviewerSource,
 } from "./bridge";
 import { Key, TextAction } from "./ui";
+import { errorText } from "./format";
 
 /** How often the panel asks again while the claims are being listed or the agent is still working. */
 const PENDING_MS = 3000;
@@ -186,7 +187,7 @@ function Choice({ cap, current, onChoose, onNotNow }: {
   const run = (fn: () => Promise<void>) => {
     setBusy(true);
     setProblem("");
-    fn().catch((e: unknown) => setProblem(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
+    fn().catch((e: unknown) => setProblem(errorText(e))).finally(() => setBusy(false));
   };
   return (
     <div className="evidence-choice">
@@ -280,7 +281,7 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
     setRunning(true);
     setRunProblem("");
     reviewRunTests(team, role, f.run!).then(() => onTestsStarted?.(), (e: unknown) =>
-      setRunProblem(e instanceof Error ? e.message : String(e))).finally(() => setRunning(false));
+      setRunProblem(errorText(e))).finally(() => setRunning(false));
   };
   const factLines = note.facts.map((f, i) => (
     <div key={f.kind + (f.with ?? "")} className="evidence-fact">

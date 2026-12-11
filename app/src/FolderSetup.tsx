@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { folderPreview, folderSave, type FolderPreview, type ProjectCheck } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
 import { Key, TextAction } from "./ui";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 const NAMES = 2;
 
@@ -24,7 +24,7 @@ export function useFolderSetup(project: string, machine?: string, load = true): 
     setError("");
     (machine ? folderPreviewOn(p, machine) : folderPreview(p)).then(
       (got) => { if (shown.current === p) setPreview(got); },
-      (e) => { if (shown.current === p) setError(message(e)); });
+      (e) => { if (shown.current === p) setError(errorText(e)); });
   };
   useEffect(() => { if (load && project) look(); }, [project, machine, load]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
@@ -34,7 +34,7 @@ export function useFolderSetup(project: string, machine?: string, load = true): 
       await (machine ? folderSaveOn(project, machine) : folderSave(project));
       return true;
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
       return false;
     } finally {
       setBusy(false);

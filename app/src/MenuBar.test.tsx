@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {} }));
 const b = vi.hoisted(() => ({
@@ -14,11 +14,10 @@ const b = vi.hoisted(() => ({
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
 vi.mock("./bridge", () => b);
-vi.mock("./Terminals", () => ({ ago: (s: number | null) => (s ? `${Math.round(s / 60)}m` : "") }));
-vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
 import MenuBar, { QuitText } from "./MenuBar";
 import type { MenuTeam } from "./bridge";
+import { flush } from "./test/helpers";
 
 const ASKING = {
   role: "planner", state: "asking", since_s: 5, text: "Behind a flag, or to main?", says: "", fix: "f1",
@@ -29,23 +28,21 @@ const STATE = {
   count: 2, spend_tokens: 4200000, auto_fixes: 1, paused_until: null,
   teams: [{ name: "checkout-service", where: "This Mac", need: 2, items: [ASKING, STUCK] }, { name: "docs-site", where: "This Mac", need: 0, items: [] }],
 };
-const flush = () => act(async () => {});
 
 beforeEach(() => {
   vi.clearAllMocks();
   b.menuState.mockResolvedValue(STATE);
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
 });
-afterEach(cleanup);
 
 test("shows what needs you, every team, and today's spend", async () => {
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("2 need you")).toBeTruthy();
-  expect(screen.getByText(/“Behind a flag, or to main\?”/)).toBeTruthy();
-  expect(screen.getByText(/seems stuck/)).toBeTruthy();
-  expect(screen.getByText("docs-site")).toBeTruthy();
-  expect(screen.getByText("Today: 4.2M tokens")).toBeTruthy();
+  expect(screen.getByText("2 need you")).toBeInTheDocument();
+  expect(screen.getByText(/“Behind a flag, or to main\?”/)).toBeInTheDocument();
+  expect(screen.getByText(/seems stuck/)).toBeInTheDocument();
+  expect(screen.getByText("docs-site")).toBeInTheDocument();
+  expect(screen.getByText("Today: 4.2M tokens")).toBeInTheDocument();
   expect(b.menuFit).toHaveBeenCalled();
 });
 
@@ -54,8 +51,8 @@ test("a team with nobody waiting but changes ready to review says so instead of 
     { name: "docs-site", where: "This Mac", need: 0, items: [], review: 0 }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText(/: 1 change to review/)).toBeTruthy();
-  expect(screen.getByText(/: all quiet/)).toBeTruthy();
+  expect(screen.getByText(/: 1 change to review/)).toBeInTheDocument();
+  expect(screen.getByText(/: all quiet/)).toBeInTheDocument();
 });
 
 test("Escape closes the panel", async () => {
@@ -108,11 +105,11 @@ test("pause, then resume", async () => {
   await flush();
   fireEvent.click(screen.getByText("Pause notifications for 1 hour"));
   await flush();
-  expect(screen.getByText(/Paused until 15:21\./)).toBeTruthy();
+  expect(screen.getByText(/Paused until 15:21\./)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Resume" }));
   await flush();
   expect(b.notificationsResume).toHaveBeenCalled();
-  expect(screen.getByText("Pause notifications for 1 hour")).toBeTruthy();
+  expect(screen.getByText("Pause notifications for 1 hour")).toBeInTheDocument();
 });
 
 test("an agent it can only watch still offers Open", async () => {
@@ -128,14 +125,14 @@ test("no teams, and no service, both still offer the way in", async () => {
   b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [], spend_tokens: 0, auto_fixes: 0 });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("No team is running")).toBeTruthy();
-  expect(screen.getByText("No tokens used yet today")).toBeTruthy();
+  expect(screen.getByText("No team is running")).toBeInTheDocument();
+  expect(screen.getByText("No tokens used yet today")).toBeInTheDocument();
   cleanup();
   b.menuState.mockRejectedValue(new Error("gone"));
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("Assieme’s background service isn’t running.")).toBeTruthy();
-  expect(screen.getByText("Open Assieme")).toBeTruthy();
+  expect(screen.getByText("Assieme’s background service isn’t running.")).toBeInTheDocument();
+  expect(screen.getByText("Open Assieme")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start the service" }));
   await flush();
   expect(b.serviceInstall).toHaveBeenCalled();
@@ -145,14 +142,14 @@ test("the brain's regular poll keeps the panel fresh while it's hidden", async (
   render(<MenuBar />);
   await flush();
   await act(async () => pushed.run({ ...STATE, count: 0, teams: [{ name: "fresh", where: "This Mac", need: 0, items: [] }] }));
-  expect(screen.getByText("fresh")).toBeTruthy();
+  expect(screen.getByText("fresh")).toBeInTheDocument();
 });
 
 test("notifications turned off say so, with the fix", async () => {
   b.notificationsOff.mockResolvedValue(true);
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("Mac notifications are off for Assieme.")).toBeTruthy();
+  expect(screen.getByText("Mac notifications are off for Assieme.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Turn on"));
   expect(b.notificationSettingsOpen).toHaveBeenCalled();
   b.notificationsOff.mockResolvedValue(false);
@@ -161,8 +158,8 @@ test("notifications turned off say so, with the fix", async () => {
 test("faces: the opened menu shows each agent's musician", async () => { // step 31
   render(<MenuBar />);
   await flush();
-  expect(screen.getByRole("img", { name: "planner, piano, needs you" })).toBeTruthy();
-  expect(screen.getByRole("img", { name: "builder-3, bass, needs you" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "planner, piano, needs you" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "builder-3, bass, needs you" })).toBeInTheDocument();
 });
 
 test("quitting with no agents running quits at once and stops the service", async () => {
@@ -182,7 +179,7 @@ test("a quit from the Dock while agents run asks the same question, and stops no
   await act(async () => { pushed.quit(); });
   await flush();
   expect(b.quitSheet).toHaveBeenCalledWith(true);
-  expect(screen.getByText("Stop agents and quit?")).toBeTruthy();
+  expect(screen.getByText("Stop agents and quit?")).toBeInTheDocument();
   expect(b.quitApp).not.toHaveBeenCalled();
 });
 
@@ -193,7 +190,7 @@ test("quitting while agents run asks on a drawn sheet; Don't quit leaves them ru
   fireEvent.click(screen.getByText("Quit Assieme…"));
   await flush();
   expect(b.quitSheet).toHaveBeenCalledWith(true);
-  expect(screen.getByText("Stop agents and quit?")).toBeTruthy();
+  expect(screen.getByText("Stop agents and quit?")).toBeInTheDocument();
   expect(b.quitApp).not.toHaveBeenCalled();
   expect(document.activeElement?.textContent).toBe("Don’t quit"); // the safe key has focus, so a slip never stops them
   fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
@@ -232,7 +229,7 @@ test("a quit that fails closes the sheet and says why, and the keys wait while i
   fireEvent.click(screen.getByRole("button", { name: "Stop agents and quit" }));
   fireEvent.click(screen.getByRole("button", { name: "Stop agents and quit" }));
   expect(b.quitApp).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole("button", { name: "Don’t quit" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Don’t quit" }) as HTMLButtonElement)).toBeDisabled();
   await act(async () => fail(new Error("The service didn’t stop.")));
   expect(b.quitSheet).toHaveBeenLastCalledWith(false);
   expect(screen.queryByText("Stop agents and quit?")).toBeNull();
@@ -257,8 +254,8 @@ test("what Assieme is checking, a paused agent and a team on another machine eac
     { role: "builder-1", state: "idle", since_s: 60, text: "", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("◌ Assieme is checking")).toBeTruthy();
-  expect(screen.getByText("Give it a hint ›")).toBeTruthy();
-  expect(screen.getByText(/2 agents working/)).toBeTruthy();
-  expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeTruthy();
+  expect(screen.getByText("◌ Assieme is checking")).toBeInTheDocument();
+  expect(screen.getByText("Give it a hint ›")).toBeInTheDocument();
+  expect(screen.getByText(/2 agents working/)).toBeInTheDocument();
+  expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeInTheDocument();
 });

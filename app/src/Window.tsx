@@ -13,13 +13,14 @@ import PlanBars from "./PlanBars";
 import Unreachable, { awayTitle } from "./Unreachable";
 import Review from "./Review";
 import { heldFor } from "./FixRow";
-import { failedStart, isGroup, listModel, ran, today, type ListModel, type Row } from "./listModel";
+import { failedStart, isGroup, listModel, ran, type ListModel, type Row } from "./listModel";
 import TeamOverview from "./TeamOverview";
 import Terminals from "./Terminals";
 import { useShortcuts } from "./useShortcuts";
 import { useTeamMap } from "./useTeamMap";
 import "./Window.css";
 import "./WindowPanels.css";
+import { dayKey, errorText } from "./format";
 
 export type OpenLink = { team: string; role: string | null; view: "review" | null; nonce: number };
 
@@ -46,7 +47,7 @@ function minutesSince(hhmm: string | null, now: Date) {
 function fixedRecently(map: TeamMap, dismissed: Set<string>, now: Date) {
   const out: Record<string, string> = {};
   for (const r of map.done) {
-    if (!r.agent || r.outcome !== "fixed" || r.day !== today(now) || out[r.agent] || dismissed.has(r.id ?? "")) continue;
+    if (!r.agent || r.outcome !== "fixed" || r.day !== dayKey(now) || out[r.agent] || dismissed.has(r.id ?? "")) continue;
     const m = minutesSince(r.outcome_at, now);
     if (m !== null && m >= 0 && m <= FIXED_SHOWS_MIN) out[r.agent] = r.outcome_at!;
   }
@@ -71,15 +72,12 @@ function changes(before: TeamMap, after: TeamMap, beforeModel: ListModel, afterM
 const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 /** "Last at 20:33" today; "Last on 8 Nov" on an earlier day, so an old entry never reads as today's. */
-export function lastActivity(at?: string | null, day?: string | null, today = localDay(new Date())): string {
+export function lastActivity(at?: string | null, day?: string | null, today = dayKey(new Date())): string {
   if (!at) return "";
   if (!day || day === today) return `Last at ${at}`;
   const [y, m, d] = day.split("-").map(Number);
   return `Last on ${new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
-
-const localDay = (t: Date) =>
-  `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded,
   onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam }: {
@@ -96,8 +94,6 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   /** A merge from the panel's review: the app-wide notice with Undo. */
   onMerged: (m: MergeResult) => void;
   onDiscarded: (text: string) => void;
-  /** Kept for Shell; Paper's no-team screen has no "Bring your team over". */
-  onBringOver?: () => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
@@ -113,7 +109,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [said, setSaid] = useState("");
   // An action that failed: shown in the panel, not only announced, until the next action or row
   const [failure, setFailure] = useState("");
-  const failed = (e: unknown) => setFailure(e instanceof Error ? e.message : String(e));
+  const failed = (e: unknown) => setFailure(errorText(e));
   const [intoPanel, setIntoPanel] = useState(0);
   const [full, setFull] = useState(false);
   const [toList, setToList] = useState(0);
@@ -195,8 +191,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     last.current = { map, model };
   }, [map, model]);
 
-  // ⌘L leaves the terminal for the list. Escape is left alone: agents use it to interrupt. (⌘1–⌘9 go to agents and the
-  // views to the ⌘K palette in the power-tools build.) A sheet open on top keeps its keys.
+  // ⌘L leaves the terminal for the list. Escape is left alone: agents use it to interrupt. The other shortcuts
+  // are bound below. A sheet open on top keeps its keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.altKey || e.ctrlKey || document.querySelector("[aria-modal='true']")) return;
@@ -383,7 +379,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         {!reviewing && merged && (selectedPane?.role === merged.role || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
         {!reviewing && selectedPane && (
           <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull} watchOnly={watchOnly}
-            fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === today())}
+            fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === dayKey())}
             waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
             failed={failedStart(starting, team, selectedPane.role, map.panes)}
             review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
@@ -447,7 +443,7 @@ function RecentTeams() {
   const [busy, setBusy] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   useEffect(() => {
-    recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(e instanceof Error ? e.message : String(e)); });
+    recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(errorText(e)); });
   }, []);
   const again = async (name: string) => {
     setBusy(name);
@@ -455,7 +451,7 @@ function RecentTeams() {
     try {
       await teamStartAgain(name);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -465,7 +461,7 @@ function RecentTeams() {
     try {
       setTeams((await clearRecentTeams()).teams);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   };
   if (!teams?.length && !error) return null;

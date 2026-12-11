@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, renderHook } from "@testing-library/react";
+import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useShortcuts } from "./useShortcuts";
 
-afterEach(() => { cleanup(); document.body.innerHTML = ""; });
+afterEach(() => { document.body.innerHTML = ""; });
 
 const handlers = () => ({ palette: vi.fn(), agent: vi.fn(), needsYou: vi.fn(), newTeam: vi.fn(), settings: vi.fn(), view: vi.fn(), review: vi.fn(), sendHeld: vi.fn() });
 

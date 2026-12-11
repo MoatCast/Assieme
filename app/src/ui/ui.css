@@ -25,7 +25,6 @@
 .ui-text-action:disabled { color: var(--color-text-mute); cursor: default; }
 
 .ui-answers-keys { display: contents; }
-.ui-answers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
 
 /* Focus, from "keyboard focus order": a 2 px ring in --color-focus with a 2 px gap. */
 .ui-key:focus-visible, .ui-text-action:focus-visible, .ui-menu-item:focus-visible, .ui-seg button:focus-visible,
@@ -140,3 +139,29 @@
 /* Assieme's mark beside its own lines. */
 .ui-badge { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; border-radius: var(--radius-xs);
   background: var(--color-assieme); color: var(--color-ground); font: 700 var(--text-xs)/12px var(--font-code); }
+
+/* Dialogs drawn by hand (.modal-dim, .modal): their base rules live here, not in a screen's CSS, so every dialog gets them
+   whichever screens are loaded. New dialogs use Sheet; the hand-drawn ones keep their look. */
+.modal-dim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--color-scrim); }
+.modal { width: 520px; max-width: calc(100% - 32px); max-height: calc(100vh - 120px); display: flex; flex-direction: column; gap: 18px; padding: 24px 28px; box-sizing: border-box;
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); }
+.modal.small { width: 440px; }
+.modal-head { display: flex; flex-direction: column; gap: 4px; }
+.modal-head h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 24px; color: var(--color-text); }
+.modal-head p { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-soft); }
+.modal-head p.big { font-size: var(--text-sm); line-height: 21px; }
+.modal-empty { margin: 0; font-size: var(--text-sm); color: var(--color-text-soft); }
+.modal-error { margin: 0; font-size: var(--text-sm); color: var(--color-needs-you-text); }
+.modal .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+/* A toast from Review or the window: Paper's raised card, a tick, the words, then Undo. */
+.notice { position: fixed; left: 50%; bottom: var(--spacing-6); transform: translateX(-50%); z-index: 40; width: 440px; max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box;
+  display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3_5) var(--spacing-4); border-radius: var(--radius-card);
+  background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-menu); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.notice svg { flex-shrink: 0; }
+.notice .notice-text { flex: 1 1 0; min-width: 0; }
+.notice .notice-text strong, .notice code { font-family: var(--font-code); font-weight: 400; }
+.notice button { flex-shrink: 0; font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); border: 0; background: none; padding: 0; cursor: pointer; color: var(--color-text);
+  text-decoration: underline 1px; text-underline-position: from-font; }
+.notice button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.notice button:disabled { color: var(--color-text-mute); cursor: default; }

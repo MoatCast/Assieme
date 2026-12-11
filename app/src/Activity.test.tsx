@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow } from "./bridge";
 
-const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: () => false }));
+const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
 vi.mock("./bridge", () => b);
 
 import Activity from "./Activity";
@@ -17,7 +17,6 @@ const open = async (rows: ActivityRow[]) => {
 };
 
 beforeEach(() => { vi.resetAllMocks(); });
-afterEach(cleanup);
 
 test("filters ask the brain", async () => {
   await open([]);
@@ -32,15 +31,15 @@ test("filters ask the brain", async () => {
 
 test("rows are grouped by day", async () => {
   await open([row("1"), row("2", { day: "2026-01-02" })]);
-  expect(screen.getByText("Today")).toBeTruthy();
-  expect(screen.getByText("2 Jan")).toBeTruthy(); // an earlier day reads as the sidebar writes it
-  expect(screen.getByText("Because 1")).toBeTruthy();
+  expect(screen.getByText("Today")).toBeInTheDocument();
+  expect(screen.getByText("2 Jan")).toBeInTheDocument(); // an earlier day reads as the sidebar writes it
+  expect(screen.getByText("Because 1")).toBeInTheDocument();
 });
 
 test("the button says what the brain says, and rows without one have none", async () => {
   await open([row("1", { undo: { label: "Undo" } }), row("2", { undo: { label: "Stop" } }), row("3")]);
-  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   expect(screen.getByTestId("row-3").querySelector("button")).toBeNull();
 });
 
@@ -50,7 +49,7 @@ test("a refused Undo shows its message on the row", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await act(async () => {});
   expect(b.activityUndo).toHaveBeenCalledWith("1");
-  expect(screen.getByText("This was already undone.")).toBeTruthy();
+  expect(screen.getByText("This was already undone.")).toBeInTheDocument();
 });
 
 test("Undo refreshes the list, and its button waits while pending", async () => {
@@ -60,7 +59,7 @@ test("Undo refreshes the list, and its button waits while pending", async () => 
   const before = b.activityList.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await act(async () => {});
-  expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(b.activityUndo).toHaveBeenCalledTimes(1);
   await act(async () => { done({ ok: true, detail: "" }); });
@@ -69,14 +68,14 @@ test("Undo refreshes the list, and its button waits while pending", async () => 
 
 test("an empty list says so", async () => {
   await open([]);
-  expect(screen.getByText("No activity yet.")).toBeTruthy();
+  expect(screen.getByText("No activity yet.")).toBeInTheDocument();
 });
 
 test("Stop on an added agent asks first, and Keep it running changes nothing", async () => {
   b.activityUndo.mockResolvedValue({ ok: true, detail: "" });
   await open([row("1", { undo: { label: "Stop", confirm: "This ends builder-1." } })]);
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-  expect(screen.getByText("This ends builder-1.")).toBeTruthy();
+  expect(screen.getByText("This ends builder-1.")).toBeInTheDocument();
   expect(b.activityUndo).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(b.activityUndo).not.toHaveBeenCalled();
@@ -89,10 +88,10 @@ test("Stop on an added agent asks first, and Keep it running changes nothing", a
 test("Assieme's fixes are fix rows, with their outcome as icon and words", async () => {
   await open([row("f", { by: "auto", action: "nudge", agent: "builder-3", title: "Asked builder-3 to try another way", outcome: "still_stuck",
     measured: { minutes: 9, what: "the same test failed 4 times", tokens: null } })]);
-  expect(screen.getByText("! Still stuck")).toBeTruthy();
+  expect(screen.getByText("! Still stuck")).toBeInTheDocument();
   expect(screen.getByTestId("fix-text").textContent).toBe("builder-3 made no progress for 9 min → Assieme asked it to try another way");
-  expect(screen.getByLabelText("Assieme")).toBeTruthy();
-  expect(screen.getByText("The same test failed 4 times.")).toBeTruthy();
+  expect(screen.getByLabelText("Assieme")).toBeInTheDocument();
+  expect(screen.getByText("The same test failed 4 times.")).toBeInTheDocument();
 });
 
 test("Send now on a held row sends the held messages and says how many", async () => {
@@ -101,7 +100,15 @@ test("Send now on a held row sends the held messages and says how many", async (
   fireEvent.click(screen.getByRole("button", { name: "Send now" }));
   await act(async () => {});
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");
-  expect(screen.getByText("12 held messages sent.")).toBeTruthy();
+  expect(screen.getByText("12 held messages sent.")).toBeInTheDocument();
+});
+
+test("a refusal that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
+  b.heldSendNow.mockRejectedValue("no method held.send_now");
+  await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await act(async () => {});
+  expect(screen.getByText("no method held.send_now")).toBeInTheDocument();
 });
 
 test("a checking fix shows its end time, and the agent filter narrows the rows", async () => {
@@ -109,9 +116,9 @@ test("a checking fix shows its end time, and the agent filter narrows the rows",
     row("a", { by: "auto", action: "nudge", agent: "builder-3", outcome: "checking", check_until: "14:32" }),
     row("b", { agent: "builder-1", title: "You answered builder-1" }),
   ]);
-  expect(screen.getByText("◌ Checking until 14:32")).toBeTruthy();
+  expect(screen.getByText("◌ Checking until 14:32")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Agent filter" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
   expect(screen.queryByText("◌ Checking until 14:32")).toBeNull();
-  expect(screen.getByTestId("row-b")).toBeTruthy();
+  expect(screen.getByTestId("row-b")).toBeInTheDocument();
 });

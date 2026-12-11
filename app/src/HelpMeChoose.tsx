@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fieldOf, suggestTeam, type Preset, type RoleDraft, type Suggestion } from "./bridge";
 import { assignMusicians } from "./band";
 import Musician from "./Musician";
-import { agentsCount, PLAN, presetNote, teamSummary } from "./newTeamSteps";
+import { PLAN, presetNote, teamSummary } from "./newTeamSteps";
 import { suggestTeamOn } from "./remote";
 import { SetupPage } from "./TaskStep";
 import { TextAction } from "./ui";
+import { agentsCount } from "./format";
 
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 const DESC: Record<string, string> = { "one-agent": "One agent", "builder-reviewer": "Builder and reviewer", full: "Full team" };

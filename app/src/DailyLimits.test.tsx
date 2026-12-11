@@ -1,6 +1,6 @@
 // Daily limits (moved from the Team tab's tests; the sheet now opens from Team overview's Change).
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ budgetSet: vi.fn(), budgetWarnAt: vi.fn(), budgetAllowMore: vi.fn(), teamMap: vi.fn(), teamBand: vi.fn(),
   isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
@@ -14,7 +14,6 @@ beforeEach(() => {
   b.teamBand.mockResolvedValue({});
 });
 
-afterEach(cleanup);
 
 const BUDGET = { limit: null, allowed: null, used: 4.2e6, at_limit: "pause" as const,
   agents: [{ role: "a", used: 3e6, limit: null }, { role: "b", used: 1.2e6, limit: null }] };
@@ -26,7 +25,7 @@ test("Daily limits saves millions as tokens, and empty as no limit", async () =>
   fireEvent.change(screen.getByLabelText("The whole team, in millions of tokens a day"), { target: { value: "2.5" } });
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "nope" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(screen.getByText(/A limit is a number above zero/)).toBeTruthy();
+  expect(screen.getByText(/A limit is a number above zero/)).toBeInTheDocument();
   expect(b.budgetSet).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "" } });
   fireEvent.click(screen.getByRole("radio", { name: "Keep going and tell me" }));

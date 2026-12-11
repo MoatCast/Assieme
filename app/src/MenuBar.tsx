@@ -5,11 +5,11 @@ import {
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
-import { tokens } from "./listModel";
 import Musician from "./Musician";
 import { Key, Sheet, TextAction } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
+import { clock, errorText, tokens } from "./format";
 
 const OPEN: MenuButton = { id: "open", label: "Open", kind: "reply" };
 
@@ -20,11 +20,7 @@ function Face({ team, role, state }: { team: string; role: string; state: string
   return <span className="mb-face"><Musician instrument={seat.musician} state={state} role={role} scale={1} noDot /></span>;
 }
 
-const clock = (secondsAgo: number | null) => {
-  if (secondsAgo === null) return "";
-  const d = new Date(Date.now() - secondsAgo * 1000);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
+const clockAgo = (secondsAgo: number | null) => (secondsAgo === null ? "" : clock(new Date(Date.now() - secondsAgo * 1000)));
 
 type Press = (t: string, i: MenuItem, b: MenuButton) => void;
 
@@ -40,7 +36,7 @@ function Item({ team, item, press }: { team: string; item: MenuItem; press: Pres
       <div className="mb-paused">
         <Face team={team} role={item.role} state={item.state} />
         <div className="mb-grow">
-          <div><Code>{item.role}</Code> paused{item.since_s !== null && ` at ${clock(item.since_s)}`}</div>
+          <div><Code>{item.role}</Code> paused{item.since_s !== null && ` at ${clockAgo(item.since_s)}`}</div>
           {buttons.map((b) => <TextAction key={b.id} className="mb-link" onClick={() => press(team, item, b)}>{b.label}{b.id === "hint" && " ›"}</TextAction>)}
         </div>
       </div>
@@ -147,7 +143,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       const r = await paneAct({ team, role: item.role, fix: item.fix, button: b.id });
       if (!r.ok) setNote(r.detail);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(errorText(e));
     }
     refresh();
   };
@@ -158,7 +154,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
 
   const startService = async () => {
     setStarting(true);
-    try { await serviceInstall(); refresh(); } catch (e) { setNote(e instanceof Error ? e.message : String(e)); }
+    try { await serviceInstall(); refresh(); } catch (e) { setNote(errorText(e)); }
     setStarting(false);
   };
 
@@ -170,7 +166,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       await quitSheet(true);
       setQuitting(agents);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(errorText(e));
     }
   };
   // A quit from the Dock or the app switcher arrives here, so it asks first too.
@@ -184,7 +180,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const stopAndQuit = async () => {
     if (stopping) return;
     setStopping(true);
-    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(e instanceof Error ? e.message : String(e)); }
+    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(errorText(e)); }
   };
   // Escape closes the panel, like any menu; with the quit sheet open it closes the sheet first.
   useEffect(() => {

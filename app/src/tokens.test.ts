@@ -1,8 +1,7 @@
 import { expect, test } from "vitest";
+import css from "./tokens.css?raw";
 
-// @ts-expect-error type error without @types/node package, as in vite.config.ts
-const fs = (await import("node:fs")) as { readFileSync: (f: string, e: string) => string; readdirSync: (d: string, o: object) => string[] };
-const css = fs.readFileSync("src/tokens.css", "utf8");
+const files = import.meta.glob<string>("./**/*.{css,ts,tsx}", { query: "?raw", import: "default", eager: true });
 
 // Paper file "Assieme", look A, from get_tokens on 28 Nov 2026. Update both sides when Paper changes.
 const PAPER: Record<string, string> = {
@@ -64,12 +63,12 @@ test("the colour check catches each form", () => {
     "#root", "white-space: nowrap"]) expect(COLOUR.test(fine), fine).toBe(false);
 });
 
-const sources = () => fs.readdirSync("src", { recursive: true }).filter((f) => /\.(css|tsx?)$/.test(f) && !/tokens\.css|tokens\.test\.ts/.test(f));
+const sources = () => Object.keys(files).filter((f) => !/tokens\.css|tokens\.test\.ts/.test(f));
 
 test("no colour outside tokens.css, tests included", () => {
-  expect(sources().filter((f) => COLOUR.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
+  expect(sources().filter((f) => COLOUR.test(files[f]))).toEqual([]);
 });
 
 test("no --quiet-* name anywhere in src", () => {
-  expect(sources().filter((f) => /--quiet-/.test(fs.readFileSync(`src/${f}`, "utf8")))).toEqual([]);
+  expect(sources().filter((f) => /--quiet-/.test(files[f]))).toEqual([]);
 });

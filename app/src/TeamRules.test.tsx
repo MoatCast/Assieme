@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
-import { PRACTICES } from "./practicesFixture";
+import { expect, test, vi } from "vitest";
+import { PRACTICES } from "./test/fixtures/practices";
 import TeamRules, { rulesOn } from "./TeamRules";
 
-afterEach(cleanup);
 function Harness({ onDone, seen }: { onDone: () => void; seen: (v: Record<string, boolean>) => void }) {
   const [v, setV] = useState<Record<string, boolean>>({});
   return <TeamRules practices={PRACTICES} value={v} onChange={(x) => { setV(x); seen(x); }} onDone={onDone} />;
@@ -34,7 +33,7 @@ test("one group open at a time, each switch changes this team, Discard changes p
 test("a rule's switch is off-limits while its group is off; the always-on list is numbered", () => {
   render(<Harness onDone={() => {}} seen={() => {}} />);
   fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
-  expect((screen.getByRole("switch", { name: "messages rule a" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("switch", { name: "messages rule a" }) as HTMLButtonElement)).toBeDisabled();
   screen.getByText("Basic 5");
   screen.getByText("5.");
 });

@@ -1,26 +1,5 @@
-import type { Practices, Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
-
-/** New team, one question per step: which steps show, the indicator, and the copy that depends on data. */
-export type StepId = "tools" | "agent" | "where" | "project" | "task" | "team" | "start";
-const ORDER: StepId[] = ["tools", "agent", "where", "project", "task", "team", "start"];
-export const STEP_LABEL: Record<StepId, string> = {
-  tools: "Developer tools", agent: "Agent", where: "Where", project: "Project", task: "Task", team: "Team", start: "Start",
-};
-
-export type Needs = { tools: boolean; agent: boolean; remote: boolean };
-export const stepsShown = (n: Needs): StepId[] =>
-  ORDER.filter((s) => (s === "tools" ? n.tools : s === "agent" ? n.agent : s === "where" ? n.remote : true));
-
-export const nextStep = (steps: StepId[], at: StepId): StepId => steps[Math.min(steps.indexOf(at) + 1, steps.length - 1)];
-export const prevStep = (steps: StepId[], at: StepId): StepId | null => steps[steps.indexOf(at) - 1] ?? null;
-
-export type IndicatorItem = { id: StepId; text: string; state: "done" | "current" | "later" };
-export function indicator(steps: StepId[], at: StepId, answers: Partial<Record<StepId, string>>): IndicatorItem[] {
-  const here = steps.indexOf(at);
-  return steps.map((id, i) => i < here
-    ? { id, text: answers[id] || STEP_LABEL[id], state: "done" }
-    : { id, text: STEP_LABEL[id], state: i === here ? "current" : "later" });
-}
+import type { Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
+import { andList, upperFirst } from "./format";
 
 /** Project moves on by itself only for a folder that needs no setup, no install and has no warning. */
 export const folderMovesOn = (c: ProjectCheck | null) =>
@@ -44,39 +23,9 @@ const NOTES: Record<string, string> = {
 export const presetNote = (p: Preset, last: boolean) =>
   last ? `${teamSummary(p.roles)} · your last team, ${p.id}` : NOTES[p.id] ?? teamSummary(p.roles);
 
-export function taskAnswer(task: string) {
-  const t = task.trim();
-  return !t ? "No task" : t.length > 28 ? `${t.slice(0, 28)}…` : t;
-}
-
-const PHRASE: Record<string, string> = {
-  messages: "short messages", safety: "safe commands", reviews: "careful reviews", stopping: "clear stops",
-  machine: "a light load on your Mac",
-};
-const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-
-/** Start's "Before they start" line: the rules each agent gets, and any group turned off. */
-export function rulesLine(practices: Practices, value: Record<string, boolean>) {
-  const on = practices.groups.filter((g) => value[g.id] !== false);
-  const off = practices.groups.filter((g) => value[g.id] === false);
-  const n = on.reduce((sum, g) => sum + g.rules.filter((r) => value[r.id] !== false).length, 0);
-  const offNote = off.length ? ` (${and(off.map((g) => g.title))} off)` : "";
-  return `Each agent gets ${n} team rules${offNote}: ${and(on.map((g) => PHRASE[g.id] ?? g.title.toLowerCase()))}.`;
-}
-
-/** Start's "While they work" line: it follows Settings › Fixes. */
-export function whileTheyWork(fixes: Pick<Settings["fixes"], "nudge" | "compact" | "tell"> | null) {
-  const start = "When an agent loops, repeats a refused command or runs low on memory, Assieme";
-  return fixes && fixes.nudge === "auto" && fixes.compact === "auto" && fixes.tell === "auto"
-    ? `${start} fixes it on its own and lists the result. If a fix doesn’t work, it pauses the agent and asks you.`
-    : `${start} tells you and offers a fix. Change this in Settings › Fixes.`;
-}
-
 // ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Other teams, Team rules. ----
 
 const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const agentsCount = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
 
 /** "Builder and reviewer", "Builder, reviewer and tester", "Two builders, a reviewer and a tester". */
 export function teamTitle(roles: Pick<RoleDraft, "name">[]): string {
@@ -87,7 +36,7 @@ export function teamTitle(roles: Pick<RoleDraft, "name">[]): string {
   }
   const many = [...counts.values()].some((n) => n > 1);
   const parts = [...counts].map(([b, n]) => (n > 1 ? `${NUMBER[n] ?? n} ${b}s` : many ? `${/^[aeiou]/.test(b) ? "an" : "a"} ${b}` : b));
-  return cap(and(parts));
+  return upperFirst(andList(parts));
 }
 
 /** The row's description: the role's job as a phrase ("writes the change in its own copy."). */
@@ -111,17 +60,17 @@ export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Wa
   if (!waiting.length && plans.length === 1) {
     parts.push(starting.length === 1 ? `This agent uses tokens from your ${plans[0]} plan.`
       : `These agents use tokens from your ${plans[0]} plan.`);
-    if (starting.length > 1) parts.push(`${cap(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
+    if (starting.length > 1) parts.push(`${upperFirst(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
   } else if (waiting.length && starting.length) {
     for (const p of plans) {
       const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
     }
-    parts.push(`Only ${and(starting.map((r) => r.name))} can start.`);
+    parts.push(`Only ${andList(starting.map((r) => r.name))} can start.`);
   } else if (!waiting.length) {
     for (const p of plans) {
       const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
     }
   }
   for (const w of waiting) parts.push(`${w.name} ${w.why}.`);
@@ -143,11 +92,11 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe)
   const changes: TeamChange[] = [];
   const changed: string[] = [];
   const { label } = d;
-  const role = (r: RoleDraft) => cap(d.kind(r) ?? "custom");
+  const role = (r: RoleDraft) => upperFirst(d.kind(r) ?? "custom");
   const level = (r: RoleDraft) => `${LEVEL_WORD[d.level(r)] ?? d.level(r)} permissions`;
   for (const r of after.filter((r) => !was.has(r.name))) {
     const k = d.kind(r);
-    changes.push({ tag: "Added", name: r.name, what: k ? `a ${cap(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
+    changes.push({ tag: "Added", name: r.name, what: k ? `a ${upperFirst(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
     changed.push(`${r.name}:new`);
   }
   for (const r of before.filter((r) => !now.has(r.name))) changes.push({ tag: "Removed", name: r.name, what: role(r), from: label(r) });

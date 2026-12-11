@@ -11,6 +11,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import Terminals from "./Terminals";
+import { flush } from "./test/helpers";
 
 const btn = (id: string, label: string, kind: PaneButton["kind"]): PaneButton => ({ id, label, kind });
 const P = (over: Partial<Pane>): Pane => ({
@@ -35,7 +36,6 @@ const VIEW: TeamView = {
   ],
 };
 
-const flush = () => act(async () => {});
 const onReview = vi.fn();
 const onSelect = vi.fn();
 
@@ -61,11 +61,11 @@ async function show(checking: Parameters<typeof Terminals>[0]["checking"] = {}) 
 test("grid shows every pane with its state and time", async () => {
   await show();
   const planner = screen.getByTestId("pane-planner");
-  expect(within(planner).getByText("planner")).toBeTruthy();
-  expect(within(planner).getByText("asking you")).toBeTruthy();
-  expect(within(planner).getByText("12 min")).toBeTruthy();
-  expect(within(screen.getByTestId("pane-builder-1")).getByText("now")).toBeTruthy();
-  expect(within(screen.getByTestId("pane-builder-3")).getByText("seems stuck")).toBeTruthy();
+  expect(within(planner).getByText("planner")).toBeInTheDocument();
+  expect(within(planner).getByText("asking you")).toBeInTheDocument();
+  expect(within(planner).getByText("12 min")).toBeInTheDocument();
+  expect(within(screen.getByTestId("pane-builder-1")).getByText("now")).toBeInTheDocument();
+  expect(within(screen.getByTestId("pane-builder-3")).getByText("seems stuck")).toBeInTheDocument();
   expect(within(planner).getByTestId("term-t1").textContent).toBe("watching");
 });
 
@@ -89,7 +89,7 @@ test("each button kind calls paneAct, disabled while pending", async () => {
   const flag = screen.getByRole("button", { name: "Behind a flag" }) as HTMLButtonElement;
   fireEvent.click(flag);
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "f1", button: "b1" });
-  expect(flag.disabled).toBe(true);
+  expect(flag).toBeDisabled();
   done({ ok: true, detail: "sent" });
   await flush();
   fireEvent.click(screen.getByRole("button", { name: /Yes/ }));
@@ -103,7 +103,15 @@ test("a refused press shows its message", async () => {
   await show();
   fireEvent.click(screen.getByRole("button", { name: /Yes/ }));
   await flush();
-  expect(within(screen.getByTestId("pane-perm")).getByText("This question changed. Take a look.")).toBeTruthy();
+  expect(within(screen.getByTestId("pane-perm")).getByText("This question changed. Take a look.")).toBeInTheDocument();
+});
+
+test("a press that fails shows the error's message, without the \"Error:\" prefix", async () => {
+  await show();
+  b.paneAct.mockRejectedValue(new Error("That terminal is gone."));
+  fireEvent.click(within(screen.getByTestId("pane-planner")).getByRole("button", { name: "To main" }));
+  await flush();
+  expect(within(screen.getByTestId("pane-planner")).getByText("That terminal is gone.")).toBeInTheDocument();
 });
 
 test("clicking a tile selects its agent, and ✎ selects it to reply", async () => {
@@ -122,9 +130,9 @@ test("a tile Assieme is fixing says so, with no buttons of its own", async () =>
   const tile = screen.getByTestId("pane-builder-3");
   expect(tile.className).toContain("assieme");
   expect(tile.className).not.toContain("needs");
-  expect(within(tile).getByText("Assieme on it")).toBeTruthy();
-  expect(within(tile).getByText("Started at 14:22")).toBeTruthy();
-  expect(within(tile).getByText("Checking")).toBeTruthy();
+  expect(within(tile).getByText("Assieme on it")).toBeInTheDocument();
+  expect(within(tile).getByText("Started at 14:22")).toBeInTheDocument();
+  expect(within(tile).getByText("Checking")).toBeInTheDocument();
   expect(within(tile).queryByText(/Ask it to try another way/)).toBeNull();
   b.fixStop.mockResolvedValue({ ok: true, detail: "" });
   fireEvent.click(within(tile).getByRole("button", { name: "Stop the fix" }));
@@ -146,7 +154,7 @@ test("a sent answer shows Undo, which takes it back", async () => {
 test("an exited pane has no buttons", async () => {
   await show();
   const p = screen.getByTestId("pane-tester");
-  expect(within(p).getByText("exited")).toBeTruthy();
+  expect(within(p).getByText("exited")).toBeInTheDocument();
   expect(within(p).queryAllByRole("button").filter((x) => x.textContent !== "tester")).toEqual([]);
 });
 
@@ -154,7 +162,7 @@ test("no team", async () => {
   const onNewTeam = vi.fn();
   render(<Terminals team={null} pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText("No team is running. Start one from New team.")).toBeTruthy();
+  expect(screen.getByText("No team is running. Start one from New team.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("New team"));
   expect(onNewTeam).toHaveBeenCalled();
   expect(b.teamView).not.toHaveBeenCalled();
@@ -182,14 +190,14 @@ test("a fix pressed once can't be pressed again until it changes; the view refre
   fireEvent.click(screen.getByText("Ask it to try another way"));
   await flush();
   expect(b.paneAct).toHaveBeenCalledTimes(1);
-  expect((screen.getByText("Ask it to try another way") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText("Ask it to try another way") as HTMLButtonElement)).toBeDisabled();
 });
 
 test("brain offline shows Reconnecting", async () => {
   b.teamView.mockRejectedValue("cannot reach /Users/me/.local/state/assieme/brain.sock: Connection refused (os error 61)");
   render(<Terminals team="shop" pollMs={3000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText("Reconnecting…")).toBeTruthy();
+  expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
 });
 
 const WAITING = (role: string, team = "shop", ahead = 3) => ({ team, project: "checkout", role, branch: `assieme/${team}/${role}`, ahead });
@@ -212,8 +220,8 @@ test("with no team running, work from a stopped team is still listed", async () 
   b.reviewWaiting.mockResolvedValue([WAITING("builder-1"), WAITING("builder-2", "shop", 1)]);
   render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText("Ready to review from stopped teams")).toBeTruthy();
-  expect(screen.getByText("shop, 1 change")).toBeTruthy();
+  expect(screen.getByText("Ready to review from stopped teams")).toBeInTheDocument();
+  expect(screen.getByText("shop, 1 change")).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[1]);
   expect(onReview).toHaveBeenCalledWith("shop", "builder-2");
 });
@@ -223,15 +231,15 @@ test("agents with no terminal to show say so, and work waiting is still listed",
   b.reviewWaiting.mockResolvedValue([WAITING("builder-1")]);
   render(<Terminals team="found" pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText(/aren’t in terminals Assieme can reach/)).toBeTruthy();
-  expect(screen.getByText("Ready to review from stopped teams")).toBeTruthy();
+  expect(screen.getByText(/aren’t in terminals Assieme can reach/)).toBeInTheDocument();
+  expect(screen.getByText("Ready to review from stopped teams")).toBeInTheDocument();
 });
 
 test("a failed waiting list doesn't break the page", async () => {
   b.reviewWaiting.mockRejectedValue(new Error("offline"));
   render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
-  expect(screen.getByText(/No team is running/)).toBeTruthy();
+  expect(screen.getByText(/No team is running/)).toBeInTheDocument();
   expect(screen.queryByText("Ready to review from stopped teams")).toBeNull();
 });
 

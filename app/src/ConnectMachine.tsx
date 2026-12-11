@@ -1,4 +1,3 @@
-import { AGENT_KINDS, kindName } from "./kinds";
 import { useEffect, useState } from "react";
 import InstallSheet from "./InstallSheet";
 import {
@@ -10,52 +9,12 @@ import useModal from "./useModal";
 import { PLAIN_TEXT, CheckRow, Key, TextAction } from "./ui";
 import "./Remote.css";
 import "./ConnectMachine.css";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** `gpu-box` for `dev@gpu-box.tail1.ts.net:2222`: what the core names a machine. IP addresses stay whole, as in the core. */
 export function shortName(target: string) {
   const host = target.replace(/^.*@/, "").replace(/:\d+$/, "");
   return /^[\d.]+$/.test(host) || host.includes(":") ? host : host.split(".")[0] || target;
-}
-
-export function Tick() {
-  return (
-    <svg className="rm-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="10" fill="var(--color-working)" />
-      <path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="var(--color-ground)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Claude Code and Codex there, with the one action the first missing one needs. */
-export function AgentChecks({ agents, onInstall }: {
-  agents: Record<AgentKind, { installed: boolean; signed_in: boolean }>;
-  onInstall: (agent: AgentKind, start: "install" | "signin") => void;
-}) {
-  // Claude Code and Codex always, as in Paper; any other kind once it is installed there.
-  const kinds = AGENT_KINDS.map((k) => k.id).filter((k) => k === "claude" || k === "codex" || agents[k]?.installed);
-  const todo = (["claude", "codex"] as AgentKind[]).find((k) => !agents[k]?.installed || !agents[k]?.signed_in);
-  return (
-    <>
-      {kinds.map((k) => {
-        const a = agents[k] ?? { installed: false, signed_in: false };
-        const ok = a.installed && a.signed_in;
-        return (
-          <span key={k} className="rm-check">
-            {ok ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--color-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
-              : <i className="rm-dot" />}
-            {kindName(k)} {ok ? "signed in" : a.installed ? "not signed in" : "not installed"}
-          </span>
-        );
-      })}
-      <span className="rm-grow" />
-      {todo && (
-        <button type="button" className="rm-act" onClick={() => onInstall(todo, agents[todo]?.installed ? "signin" : "install")}>
-          {agents[todo]?.installed ? `Sign in to ${kindName(todo)}` : `Install ${kindName(todo)}`}
-        </button>
-      )}
-    </>
-  );
 }
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
@@ -88,7 +47,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     try {
       setResult(await remoteTest(t));
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -98,14 +57,14 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     try {
       setJob((await remoteSetup(t)).job);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   const terminal = () => remoteTerminal(result?.name && result.result === "needs_login" && hosts?.machines.some((m) => m.name === result.name)
-    ? { machine: result.name } : { target }).catch((e) => setError(message(e)));
+    ? { machine: result.name } : { target }).catch((e) => setError(errorText(e)));
 
   useEffect(() => {
-    remoteHosts().then(setHosts, (e) => setError(message(e)));
+    remoteHosts().then(setHosts, (e) => setError(errorText(e)));
     if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

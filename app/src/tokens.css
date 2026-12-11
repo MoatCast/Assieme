@@ -151,13 +151,13 @@ body {
   font-synthesis: none;
 }
 
-/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Remove in Wave 3. */
-.btn-primary, .btn-secondary, .btn-outline { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
+/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Screens not yet on ui/Key still use them. */
+.btn-primary, .btn-secondary { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
   font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
 .btn-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
-.btn-secondary, .btn-outline { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
-.btn-quiet, .btn-ghost { padding: var(--spacing-2) var(--spacing-1_5); background: none; border: 0; color: var(--color-text-soft);
+.btn-secondary { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
+.btn-quiet { padding: var(--spacing-2) var(--spacing-1_5); background: none; border: 0; color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
-.btn-primary:disabled, .btn-secondary:disabled, .btn-outline:disabled { background: var(--color-key-disabled); color: var(--color-text-mute);
+.btn-primary:disabled, .btn-secondary:disabled { background: var(--color-key-disabled); color: var(--color-text-mute);
   box-shadow: none; opacity: 0.8; cursor: default; }
 :where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

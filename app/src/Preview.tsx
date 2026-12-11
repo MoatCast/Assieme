@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
 import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
+import useModal from "./useModal";
 import "./Preview.css";
+import { andList, errorText } from "./format";
 
-const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const keyOf = (team: string, role: string) => `${team}/${role}`;
 /** "localhost:5174", as Paper shows it. */
 export const host = (p: Preview) => (p.url ?? "").replace(/^https?:\/\//, "");
@@ -84,7 +85,7 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
     try {
       await fn();
     } catch (e) {
-      setProblem(words(e));
+      setProblem(errorText(e));
     } finally {
       setBusy(false);
       void poll();
@@ -135,7 +136,6 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
   return { of, start, stop, change, busy, sheet };
 }
 
-const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** Paper "v2 — Preview: states", row 4: what runs, shown before an agent's first preview, since the agent may have
  *  written it. */
@@ -147,16 +147,16 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   onSee: () => void;
   onRun: () => void;
 }) {
-  const dialog = useRef<HTMLDivElement>(null);
+  const { ref: dialog, onKeyDown } = useModal(onCancel, []);
   const changed = p.changed ?? [];
   useEffect(() => (changed.length ? dialog.current : dialog.current?.querySelector<HTMLElement>(".ui-key-primary"))?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const scripts = changed.filter((n) => n !== "manage.py");
-  const what = [scripts.length ? `the ${listed(scripts)} script${scripts.length > 1 ? "s" : ""}` : "",
+  const what = [scripts.length ? `the ${andList(scripts)} script${scripts.length > 1 ? "s" : ""}` : "",
     changed.includes("manage.py") ? "manage.py" : ""].filter(Boolean);
   const many = scripts.length > 1 || what.length > 1;
   return (
-    <div className="ui-scrim" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-confirm-title" ref={dialog} tabIndex={-1}>
+    <div className="ui-scrim">
+      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-confirm-title" ref={dialog} tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 id="preview-confirm-title" className="ui-sheet-title">Start <code>{p.role}</code>’s preview?</h2>
         <div className="ui-sheet-body">
           <p>This runs in <code>{p.role}</code>’s copy with your permissions, not the agent’s:</p>
@@ -205,11 +205,12 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
 }) {
   const [command, setCommand] = useState(asking.command);
   const input = useRef<HTMLInputElement>(null);
+  const { ref, onKeyDown } = useModal(onCancel, []);
   useEffect(() => input.current?.focus(), []);
   const go = () => command.trim() && !busy && onStart(command.trim());
   return (
-    <div className="ui-scrim" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title">
+    <div className="ui-scrim">
+      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>
         <label id="preview-sheet-title" className="ui-sheet-title" htmlFor="preview-command">
           How does <code>{asking.project}</code> start its dev server?
         </label>
@@ -228,12 +229,6 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
     </div>
   );
 }
-
-export const Cross = ({ size = 13 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="var(--color-needs-you-text)" strokeWidth="2" strokeLinecap="round" />
-  </svg>
-);
 
 /** The Preview group in Review's sidebar, from Paper "Preview: states". */
 export function PreviewGroup({ team, role, pv }: { team: string; role: string; pv: Previews }) {

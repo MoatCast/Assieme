@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const appMisplaced = vi.fn<() => Promise<boolean>>();
 const appMove = vi.fn<() => Promise<void>>();
@@ -8,11 +8,10 @@ vi.mock("./bridge", () => ({ appMisplaced: () => appMisplaced(), appMove: () => 
 vi.mock("./Shell", () => ({ default: () => <div>first run</div> }));
 
 import App from "./App";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
 
 test("in place, the app opens with no question about its service", async () => {
   appMisplaced.mockResolvedValue(false);
@@ -31,7 +30,7 @@ test("run from Downloads or a disk image, it offers to move to Applications befo
   fireEvent.click(screen.getByRole("button", { name: "Move to Applications" }));
   await flush();
   expect(appMove).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole("button", { name: "Moving…" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Moving…" }) as HTMLButtonElement)).toBeDisabled();
 });
 
 test("a failed move says how to do it by hand", async () => {

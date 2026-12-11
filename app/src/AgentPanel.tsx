@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
-import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
+import AgentDetail, { Recent } from "./AgentDetail";
+import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
 import FixButtons, { AgentReply, ReplySent, TellField, type Reply } from "./FixButtons";
 import { GroupCard, groupOf, NotAProblem, UsageCard, withCode } from "./NeedsCards";
@@ -15,12 +16,9 @@ import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
 import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
+import { clock, errorText, sentence, upperFirst } from "./format";
 
-const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
 /** The pause card's label: Assieme's own pause after a suggestion, or the rule that paused it (Paper "pause card"). */
 const pausedBy = (p: { at: string; reason?: string }) => {
@@ -32,14 +30,14 @@ const pausedBy = (p: { at: string; reason?: string }) => {
 function before(at: string, minutes: number) {
   const [h, m] = at.split(":").map(Number);
   if (Number.isNaN(h) || Number.isNaN(m)) return at;
-  return hhmm(new Date(2000, 0, 1, h, m - minutes));
+  return clock(new Date(2000, 0, 1, h, m - minutes));
 }
 
 /** "No progress for 9 min: the same test failed 4 times." */
 function problem(row: ActivityRow) {
   const m = row.measured;
   if (!m) return `${row.problem ?? row.title}.`.replace(/\.\.$/, ".");
-  const what = m.what ? capital(m.what) : "";
+  const what = m.what ? upperFirst(m.what) : "";
   if (row.action === "nudge" && m.minutes != null) return `No progress for ${m.minutes} min${what ? `: ${m.what.charAt(0).toLowerCase()}${m.what.slice(1)}` : ""}.`;
   return `${what}.`;
 }
@@ -59,7 +57,7 @@ function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
       setNote(r.ok ? "" : r.detail);
       onChanged();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setStopping(false);
     }
@@ -70,7 +68,7 @@ function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
       <div className="card-big">{problem(row)}</div>
       <div className="card-steps">
         {noticed && <><span className="step"><b className="tick">✓</b> No progress since {noticed}</span><i className="step-line" /></>}
-        <span className="step"><b className="tick">✓</b> {capital(didText(row))} {row.at}</span>
+        <span className="step"><b className="tick">✓</b> {upperFirst(didText(row))} {row.at}</span>
         <i className="step-line" />
         <span className="step-now"><Spinner label={null} /> Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
         <i className="step-line" />
@@ -105,7 +103,7 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
     try {
       setAddress((await agentSignin(team, pane.role)).address);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   useEffect(() => {
@@ -120,7 +118,7 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
         if (got.state === "waiting") timer = setTimeout(poll, 2000);
         else onChanged();
       } catch (e) {
-        if (!stopped) setError(message(e));
+        if (!stopped) setError(errorText(e));
       }
     };
     void poll();
@@ -156,7 +154,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
       onChanged();
     } catch (e) {
       setState("idle");
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   return (
@@ -212,7 +210,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
-  const [readAt] = useState(() => hhmm(new Date()));
+  const [readAt] = useState(() => clock(new Date()));
   const [now, setNow] = useState(Date.now());
   const term = useRef<HTMLDivElement>(null);
   const pv = usePreviews(3000, onReview);
@@ -259,7 +257,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   useEffect(() => {
     if (!answered || answered.nonce === seenAnswer.current) return;
     seenAnswer.current = answered.nonce;
-    if (answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? hhmm(new Date()), held: answered.held, was });
+    if (answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? clock(new Date()), held: answered.held, was });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 
@@ -271,7 +269,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       const r = await call();
       setNote(r.ok ? "" : r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     }
     onChanged();
   };
@@ -281,7 +279,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       if (r.ok) setSent(null);
       else setNote(r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     }
     onChanged();
   };
@@ -347,14 +345,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {pane.command && <pre className="card-code">{pane.command}</pre>}
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
-            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, was })}
+            onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held, was })}
             more={!pane.fix.budget && pane.key ? <><span className="grow" /><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={setNote} /></> : undefined} />
         </div>
       );
     }
     if ((review?.ahead || p) && pane.state !== "working") {
       const n = review?.ahead ?? 0;
-      const at = work?.finished_at ?? (pane.since_s != null ? hhmm(new Date(Date.now() - pane.since_s * 1000)) : null);
+      const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
       return (
         <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
           preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} queue={queue}
@@ -380,7 +378,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2>{role}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <AgentMoreMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+        <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}

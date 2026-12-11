@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { folderPreview, folderSave, type FolderPreview } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
 import useModal from "./useModal";
+import { errorText } from "./format";
+import "./ui/ui.css";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 const NAMES = 3;
 const more = (n: number) => (n > 0 ? ` and ${n} more` : "");
@@ -20,7 +21,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
 
   const load = () => {
     setError("");
-    (machine ? folderPreviewOn(project, machine) : folderPreview(project)).then(setPreview, (e) => setError(message(e)));
+    (machine ? folderPreviewOn(project, machine) : folderPreview(project)).then(setPreview, (e) => setError(errorText(e)));
   };
   useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -31,7 +32,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
       await (machine ? folderSaveOn(project, machine) : folderSave(project));
       onSaved();
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

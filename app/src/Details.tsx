@@ -2,7 +2,7 @@ import { useState } from "react";
 
 const DETAILS = "\n\nDetails:\n";
 
-/** The brain puts an error's detail (git's own words, a path) after its message (serve.py); screens show it under Details. */
+/** The brain puts an error's detail (git's own words, a path) after its message (runtime/crates/assieme-brain/src/server.rs); screens show it under Details. */
 export function splitDetail(text: string): { message: string; detail: string } {
   const i = text.indexOf(DETAILS);
   return i < 0 ? { message: text, detail: "" } : { message: text.slice(0, i), detail: text.slice(i + DETAILS.length) };

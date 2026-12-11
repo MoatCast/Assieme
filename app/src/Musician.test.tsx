@@ -25,7 +25,7 @@ test("an unknown state rests", () => { // Review Focus 4
 
 test("label names role, instrument and state", () => { // Review Focus 5
   render(<Musician instrument="violin" state="asking" role="builder-2" />);
-  expect(screen.getByRole("img", { name: "builder-2, violin, needs you" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "builder-2, violin, needs you" })).toBeInTheDocument();
   expect(musicianLabel("reviewer", "reviewer", "working")).toBe("reviewer, score, working");
   expect(musicianLabel("t", "timpani", "exited")).toBe("t, timpani, stopped");
 });
@@ -71,7 +71,7 @@ describe("the PixelLab sprites", () => {
     expect([box.style.width, box.style.height]).toEqual(["80px", "104px"]);
     const img = container.querySelector("img")!;
     expect([img.getAttribute("width"), img.getAttribute("height"), img.style.left, img.style.top]).toEqual(["112", "132", "-16px", "-28px"]);
-    expect(screen.getByRole("img", { name: "v, violin, needs you" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "v, violin, needs you" })).toBeInTheDocument();
   });
 
   test("playing steps through the loop together, forward and back", () => {

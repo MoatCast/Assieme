@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const r = vi.hoisted(() => ({
   remoteHosts: vi.fn(), remoteTest: vi.fn(), remoteSetup: vi.fn(), remoteJob: vi.fn(), remoteTerminal: vi.fn(),
@@ -8,8 +8,8 @@ vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>
 vi.mock("./InstallSheet", () => ({ default: () => <div role="dialog" aria-label="Install" /> }));
 
 import ConnectMachine from "./ConnectMachine";
+import { flush } from "./test/helpers";
 
-const flush = async () => { await act(async () => {}); };
 const READY = { name: "gpu-box", target: "gpu-box", state: "connected" as const, ready: true, outdated: false,
   agents: { claude: { installed: true, signed_in: true }, codex: { installed: false, signed_in: false } } };
 /** A line whose own text is exactly `text`, across its code and text parts. */
@@ -20,7 +20,6 @@ beforeEach(() => {
   r.remoteHosts.mockResolvedValue({ ssh: [{ target: "gpu-box", address: "dev@10.0.4.12", from: "ssh" }, { target: "devbox", address: "dev:2222", from: "ssh" }], tailscale: [],
     machines: [{ name: "devbox", target: "devbox", state: "connected", set_up: true }] });
 });
-afterEach(cleanup);
 
 test("pick a host, test, Assieme installs itself there with progress, then start a team there", async () => {
   const onUse = vi.fn();
@@ -30,7 +29,7 @@ test("pick a host, test, Assieme installs itself there with progress, then start
   screen.getByText("Already connected"); // devbox is set up already, and reached: no radio
   expect(screen.queryByRole("radio", { name: /devbox/ })).toBeNull();
   expect(screen.queryByText("Dev container or Codespace")).toBeNull(); // step 24, after the MVP
-  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
   const steps = (state: string) => (["runtime", "assieme", "brain"] as const).map((id, i) => ({ id, state: i === 0 ? "done" : i === 1 ? state : "waiting" }));
   const job = (done: boolean) => ({ job: { target: "gpu-box", machine: "gpu-box", done, error: null, steps: steps(done ? "done" : "doing") } });

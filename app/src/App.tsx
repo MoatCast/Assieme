@@ -7,6 +7,7 @@ import "./tokens.css";
 import "./Sheets.css";
 import "./FirstRun.css";
 import "./Setup.css";
+import { errorText } from "./format";
 
 /** Run from Downloads or a disk image, macOS gives the app a temporary place that its service can't outlive: it moves
  *  to Applications first, before the service is installed (Paper 0c). */
@@ -19,7 +20,7 @@ function MoveToApplications() {
     try {
       await appMove(); // the copy in Applications opens and this one quits
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setMoving(false);
     }
   };

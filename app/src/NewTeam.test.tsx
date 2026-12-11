@@ -1,9 +1,8 @@
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { Preset, RoleDraft } from "./bridge";
-import { KINDS, TABLE } from "./editorFixtures";
-import { PRACTICES } from "./practicesFixture";
+import { KINDS, TABLE } from "./test/fixtures/editors";
+import { PRACTICES } from "./test/fixtures/practices";
 
 const b = vi.hoisted(() => ({
   teamPresets: vi.fn(), checkProject: vi.fn(), pickFolder: vi.fn(), suggestTeam: vi.fn(), startTeam: vi.fn(),
@@ -16,6 +15,7 @@ const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), ch
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
 import NewTeam from "./NewTeam";
+import { button, flush } from "./test/helpers";
 
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft => ({
   name, agent: "claude", job: `Does the ${name} work`, checkout: "branch", parent: null, brief: `You are ${name}.`, ...extra,
@@ -28,8 +28,6 @@ const PRESETS: Preset[] = [
 const MODELS = { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }], efforts: ["high"] },
   codex: { models: [{ id: "gpt-5", label: "gpt-5", efforts: ["medium"] }], efforts: ["medium"] } };
 const READY = { git: true, agents: { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: true } } };
-const flush = () => act(async () => {});
-const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -47,7 +45,6 @@ beforeEach(() => {
   b.setTeamDefaults.mockResolvedValue({});
   rm.remoteMachines.mockResolvedValue([]);
 });
-afterEach(cleanup);
 
 async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {
   const onClose = vi.fn();
@@ -378,7 +375,7 @@ test("a new agent from own words starts from Settings defaults; the agents alrea
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.agent)).toEqual(["claude", "claude", "codex"]);
 });
 
-test("8a: Escape keeps the stored draft and New team saves nothing over it", async () => {
+test("Escape keeps the stored draft and New team saves nothing over it", async () => {
   keep();
   await open();
   screen.getByRole("dialog", { name: /Continue setting up/ });
@@ -402,13 +399,13 @@ test("an added agent does a builder's job, and a new role renames an agent named
   await open({ draft: { id: "d", project: PROJECT, task: "Fix login", roles: [r("builder")], practices: {}, why: "" } });
   fireEvent.click(button("+ Add an agent"));
   await flush();
-  expect(screen.getByText("builds.", { selector: "*" })).toBeTruthy();
+  expect(screen.getByText("builds.", { selector: "*" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Role of builder-2/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Reviewer/ }));
   await flush();
-  expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeInTheDocument();
   expect(screen.queryByText("builder-2")).toBeNull();
-  expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeInTheDocument();
   fireEvent.click(button("Start 2 agents"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["builder", null], ["reviewer", "builder"]]);
@@ -433,7 +430,7 @@ test("the last project chosen for the person is no draft: Cancel closes without 
   expect(onClose).toHaveBeenCalled();
 });
 
-test("8b's three choices: Keep setting up stays, Discard clears the draft and closes", async () => {
+test("the leave-draft sheet's choices: Keep setting up stays, Discard clears the draft and closes", async () => {
   const { onClose } = await open();
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   await flush();

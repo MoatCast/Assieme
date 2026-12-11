@@ -1,29 +1,23 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { answerUndo, fixStop, isNotAvailableYet, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
+import { answerUndo, fixStop, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
+import { errorText } from "./format";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
 import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
+import { usePoll } from "./usePoll";
 
 // idle says only that it isn't working: an agent waiting for work, or one stopped at a screen, isn't done
 const STATE: Record<Pane["state"], string> = {
   asking: "asking you", stuck: "seems stuck", waiting: "work waiting", working: "working", "at-limit": "waiting for a limit", idle: "idle", exited: "exited",
 };
 
-export function ago(s: number | null): string {
-  if (s === null) return "";
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  return `${Math.floor(s / 3600)}h`;
-}
-
 const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 /** Paper tile header time: "12 min", "now". */
 const since = (s: number | null) => (s === null ? "" : s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
 const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const say = (e: unknown) => (isNotAvailableYet(e) && e instanceof Error ? e.message : String(e));
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
@@ -76,24 +70,14 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     };
   }, [team, pollMs]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const w = await reviewWaiting();
-        if (!stopped) setWaiting(w);
-      } catch {
-        // the view's own poll shows "Reconnecting…"
-      }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [pollMs]);
+  usePoll(async (live) => {
+    try {
+      const w = await reviewWaiting();
+      if (live()) setWaiting(w);
+    } catch {
+      // the view's own poll shows "Reconnecting…"
+    }
+  }, pollMs, []);
 
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
@@ -136,7 +120,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       if (r.ok && r.held) setHeld(r.held);
       refresh.current();
     } catch (e) {
-      setNotes((n) => ({ ...n, [p.role]: say(e) }));
+      setNotes((n) => ({ ...n, [p.role]: errorText(e) }));
     } finally {
       setPending(null);
     }
@@ -153,7 +137,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       setNotes((n) => ({ ...n, [role]: r.ok ? "" : r.detail }));
       refresh.current();
     } catch (e) {
-      setNotes((n) => ({ ...n, [role]: say(e) }));
+      setNotes((n) => ({ ...n, [role]: errorText(e) }));
     }
   };
 
@@ -165,7 +149,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       const r = await answerUndo(h.id);
       if (!r.ok) setNotes((n) => ({ ...n, [h.role]: r.detail }));
     } catch (e) {
-      setNotes((n) => ({ ...n, [h.role]: say(e) }));
+      setNotes((n) => ({ ...n, [h.role]: errorText(e) }));
     }
     refresh.current();
   };

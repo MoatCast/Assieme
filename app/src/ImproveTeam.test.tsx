@@ -1,12 +1,12 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ listTeams: vi.fn(), teamImprove: vi.fn(), teamImproveApply: vi.fn(), activityUndo: vi.fn(), herdrImport: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import ImproveTeam from "./ImproveTeam";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const finding = (id: string, kind: "apply" | "review", extra = {}) =>
   ({ id, kind, title: `${id} title`, detail: `${id} detail`, restart: false, copy: null, draft: null, to: ["a"], ...extra });
 const found = (name: string, agents = 2) => ({ name, kind: "found", agents });
@@ -21,7 +21,6 @@ beforeEach(() => {
   b.teamImproveApply.mockImplementation(async (_t: string, ids: string[]) => ({ ok: true, applied: ids.map((id) => ({ id, entry: `e-${id}` })) }));
   b.activityUndo.mockResolvedValue({ ok: true, detail: "" });
 });
-afterEach(cleanup);
 
 async function show(onDraft = vi.fn()) {
   render(<ImproveTeam onClose={vi.fn()} onDraft={onDraft} />);

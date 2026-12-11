@@ -1,10 +1,6 @@
 // Remote machines (step 15): the brain's machine methods, and the New team and setup calls aimed at another machine.
 // The brain sends a call with `machine` to the brain there, over the core's machine line; this Mac's calls stay in bridge.ts.
-import { invoke } from "@tauri-apps/api/core";
-import type { AgentKind, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
-
-const call = <T>(method: string, params: object = {}, timeoutS?: number) =>
-  invoke<T>("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+import { call, type AgentKind, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
 
 /** A machine's line, as the core reports it. since_ms: when it went down. */
 export type Machine = {
@@ -35,7 +31,6 @@ export const remoteTest = (target: string) => call<TestResult>("remote.test", { 
 export const remoteSetup = (target: string) => call<{ job: SetupJob }>("remote.setup", { target });
 export const remoteJob = (target: string) => call<{ job: SetupJob | null }>("remote.job", { target });
 export const remoteConnect = (machine: string) => call<Machine>("remote.connect", { machine }, 30);
-export const remoteForget = (machine: string) => call<{ ok: boolean }>("remote.forget", { machine });
 /** Terminal on `ssh <target>`, or on the core's login for a machine already added: the person answers ssh there. */
 export const remoteTerminal = (a: { target?: string; machine?: string }) => call<{ ok: boolean }>("remote.terminal", a);
 /** Git repositories in that machine's home folder, as New team's suggestions. */

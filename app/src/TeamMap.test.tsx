@@ -1,8 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
 
-const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: () => false }));
+const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
 vi.mock("./bridge", () => b);
 
 import TodayTimeline, { legendItems, marksFor, place } from "./TeamMap";
@@ -13,7 +13,6 @@ const row = (agent: string, outcome: ActivityRow["outcome"], h: number): Activit
   ({ agent, outcome, outcome_at: iso(h), at: iso(h) } as ActivityRow);
 
 beforeEach(() => vi.resetAllMocks());
-afterEach(cleanup);
 
 test("place maps spans onto the axis, runs open spans to now and clamps", () => {
   expect(place(t(11), t(12), t(10), t(14))).toEqual({ left: 25, width: 25 });
@@ -41,10 +40,10 @@ test("renders strips with a text summary, the axis and per-agent lines", async (
   b.teamTimeline.mockResolvedValue({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }, { from: iso(14, 19), to: null, state: "waiting" }] }] });
   render(<TodayTimeline team="t" map={map} lines={{ planner: "Adding the limit", builder: "Waiting for planner" }} />);
   expect(await screen.findByRole("img", { name: /^planner: working 11:30 to 12:40; waiting for you since 14:19/ })).toBeTruthy();
-  expect(screen.getByRole("img", { name: /^builder: fixed by Assieme at 12:00/ })).toBeTruthy();
-  expect(screen.getByText("Adding the limit")).toBeTruthy();
-  expect(screen.getByText("Now")).toBeTruthy();
-  expect(screen.getByText("Fixed by Assieme")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^builder: fixed by Assieme at 12:00/ })).toBeInTheDocument();
+  expect(screen.getByText("Adding the limit")).toBeInTheDocument();
+  expect(screen.getByText("Now")).toBeInTheDocument();
+  expect(screen.getByText("Fixed by Assieme")).toBeInTheDocument();
 });
 
 test("an error shows empty strips and its message", async () => {
@@ -52,6 +51,12 @@ test("an error shows empty strips and its message", async () => {
   render(<TodayTimeline team="t" map={map} />);
   expect(await screen.findByText("no method team.timeline")).toBeTruthy();
   expect(screen.getAllByRole("img")).toHaveLength(2);
+});
+
+test("an error that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
+  b.teamTimeline.mockRejectedValue("no method team.timeline");
+  render(<TodayTimeline team="t" map={map} />);
+  expect(await screen.findByText("no method team.timeline")).toBeTruthy();
 });
 
 test("an agent that stops working reloads the strips at once, not on the next 15 s tick", async () => {

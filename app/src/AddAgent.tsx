@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import AgentMenu, { ContainerLine } from "./AgentMenu";
+import AgentKindPicker from "./AgentKindPicker";
+import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
-import { addAgentWith, fieldOf, isNotAvailableYet, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
+import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import { effortLabel } from "./ModelMenu";
 import ToolPicker from "./ToolPicker";
-import { and } from "./listModel";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { PLAIN_TEXT, Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
 import "./Sheets.css";
+import { andList } from "./format";
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
@@ -141,7 +142,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
         started.push(n);
       } catch (e) {
-        const why = isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message;
+        const why = fieldOf(e).message;
         failed.set(why, [...(failed.get(why) ?? []), n]);
       }
     }
@@ -197,7 +198,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           </div>
           <div className="sp-row">
             <span className="sp-label">Coding agent</span>
-            <AgentMenu look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
+            <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
               {cli && (
                 <>
                   <MenuDivider />
@@ -213,7 +214,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                   )}
                 </>
               )}
-            </AgentMenu>
+            </AgentKindPicker>
           </div>
           <div className="sp-row">
             <span className="sp-label">Permissions</span>
@@ -273,7 +274,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (
                 <span key={why}>
-                  {problem.several && <><code>{and(who)}</code> {who.length === 1 ? "wasn’t" : "weren’t"} added: </>}
+                  {problem.several && <><code>{andList(who)}</code> {who.length === 1 ? "wasn’t" : "weren’t"} added: </>}
                   {splitDetail(why).message} <Details text={splitDetail(why).detail} />
                 </span>
               ))}

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { failedStart, listModel, type Group, type Row } from "./listModel";
-import { MAP, Q, fixRow, pane, starting, waitingFor } from "./windowFixtures";
+import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 
 const AT_1426 = new Date(2026, 10, 20, 14, 26);
 const model = (...a: Parameters<typeof listModel>) => listModel(a[0], a[1], a[2], a[3], a[4] ?? AT_1426);

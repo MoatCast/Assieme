@@ -30,13 +30,12 @@ vi.mock("./BringOver", () => ({
 }));
 
 import FirstRun from "./FirstRun";
+import { button, flush } from "./test/helpers";
 
 const SNAP: Snapshot = {
   at: "2026-11-07T12:00:00Z", clis: { claude: true, codex: false }, agents: [], alerts: [], queue: [], stalls: [], teams: [], starting: [],
 } as unknown as Snapshot;
 
-const flush = () => act(async () => {});
-const button = (name: string) => screen.getByRole("button", { name });
 
 beforeEach(() => {
   vi.useFakeTimers();

@@ -1,20 +1,18 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ serviceInstall: vi.fn(), serviceDetails: vi.fn(), diagnostics: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import ServiceScreen from "./ServiceScreen";
+import { button, flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
-const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.useFakeTimers();
   Object.values(b).forEach((f) => f.mockReset());
   b.serviceDetails.mockResolvedValue({ state: "setting_up", reason: null, steps: ["Copied the runtime"], log: "line one" });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 test("getting ready says it takes a few seconds, then after the limit that it is taking longer", async () => {
   render(<ServiceScreen phase="starting" longMs={20000} />);
@@ -46,7 +44,7 @@ test("stopped offers one key; a failed start says so with Try again, Show detail
   screen.getByText("Assieme needs this service before it can start a team.");
   button("Show details ›");
   button("Copy diagnostics");
-  expect(button("Try again").disabled).toBe(false);
+  expect(button("Try again")).toBeEnabled();
 });
 
 test("a start in progress disables the key", async () => {
@@ -54,7 +52,7 @@ test("a start in progress disables the key", async () => {
   render(<ServiceScreen phase="stopped" />);
   fireEvent.click(button("Start the background service"));
   await flush();
-  expect(button("Starting…").disabled).toBe(true);
+  expect(button("Starting…")).toBeDisabled();
 });
 
 test("Copy diagnostics puts the service's report on the clipboard and says so", async () => {

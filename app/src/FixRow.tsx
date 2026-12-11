@@ -3,16 +3,10 @@
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
 import { UndoButton } from "./UndoButton";
-import { tokens } from "./listModel";
 import { AssiemeBadge, Key, Spinner } from "./ui";
 import "./FixRow.css";
+import { errorText, lowerFirst, tokens } from "./format";
 
-/** Assieme's mark. `size` is kept for callers of the old mark; the badge is always 16 px. */
-export function AssiemeMark(_: { size?: number }) {
-  return <AssiemeBadge />;
-}
-
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** "made no progress for 9 min, the same test failed 4 times (38K tokens)" */
 function measuredText(row: ActivityRow) {
@@ -60,7 +54,7 @@ function SendNow({ team, role, onChanged }: { team: string; role: string; onChan
       onChanged?.();
     } catch (e) {
       setState("idle");
-      setNote(e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+      setNote(errorText(e));
     }
   };
   return (

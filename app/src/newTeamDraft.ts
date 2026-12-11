@@ -1,9 +1,8 @@
 import type { RoleDraft } from "./bridge";
-import type { StepId } from "./newTeamSteps";
 
 /** New team's answers, kept when the window closes mid-setup so the next New team can offer to continue. */
 export type Saved = { machine: string | null; project: string; task: string; roles: RoleDraft[]; chosen: string;
-  practices: Record<string, boolean>; at: StepId;
+  practices: Record<string, boolean>; at: "task" | "team";
   /** When it was kept (ms), for 8a's "You started a team here yesterday". */
   savedAt?: number };
 const KEY = "assieme.newteam.draft";

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), teamBand: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
   containerOpen: vi.fn(), terminalState: vi.fn(), openLink: vi.fn(), setupStatus: vi.fn(), fieldOf: (e: unknown) => ({ field: "start", message: String((e as Error).message).replace(/^\w+:\d* ?: ?/, "") }) }));
@@ -26,7 +26,6 @@ beforeEach(() => {
   forgetBand();
   localStorage.clear();
 });
-afterEach(cleanup);
 
 test("the name defaults to the next free one, and follows the kind until edited", async () => {
   expect(nextName("builder", ["builder-1"])).toBe("builder-2");
@@ -49,9 +48,9 @@ test("installed agents can be chosen; the others offer Install…", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   expect(screen.getByRole("menuitemradio", { name: /Claude Code/ }).getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("menuitemradio", { name: /Codex/ })).toBeNull();
-  expect(screen.getByText("Not on this Mac yet")).toBeTruthy();
+  expect(screen.getByText("Not on this Mac yet")).toBeInTheDocument();
   for (const name of ["Codex", "Gemini CLI", "OpenCode", "Cursor"])
-    expect(screen.getByRole("menuitem", { name: new RegExp(`${name}.*Install…`) })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: new RegExp(`${name}.*Install…`) })).toBeInTheDocument();
 });
 
 test("a container agent says what it sees, and Add waits for the container", async () => {
@@ -61,11 +60,11 @@ test("a container agent says what it sees, and Add waits for the container", asy
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini CLI/ }));
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
-  expect(screen.getByText("Docker is on this Mac but not running.")).toBeTruthy();
+  expect(screen.getByText("Docker is on this Mac but not running.")).toBeInTheDocument();
   screen.getByText("Docker not running: Add agent is unavailable");
-  expect((screen.getByRole("button", { name: "Add agent" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Add agent" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("switch", { name: "Let it use my Gemini sign-in" }));
-  expect(screen.getByText("On: it can read your Gemini sign-in file, read-only, and no other file of yours.")).toBeTruthy();
+  expect(screen.getByText("On: it can read your Gemini sign-in file, read-only, and no other file of yours.")).toBeInTheDocument();
 });
 
 test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Docker says so", async () => {
@@ -76,7 +75,7 @@ test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Doc
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
-  expect(screen.getByText(/Containers need Docker, and it isn’t on this Mac\./)).toBeTruthy();
+  expect(screen.getByText(/Containers need Docker, and it isn’t on this Mac\./)).toBeInTheDocument();
 });
 
 test("Claude Code in a container is never offered a shared sign-in", async () => {
@@ -84,7 +83,7 @@ test("Claude Code in a container is never offered a shared sign-in", async () =>
   await open();
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
-  expect(screen.getByText("Uses Docker, already on this Mac. Takes a little longer to start.")).toBeTruthy();
+  expect(screen.getByText("Uses Docker, already on this Mac. Takes a little longer to start.")).toBeInTheDocument();
   expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
@@ -123,7 +122,7 @@ test("a bad name shows the brain's message and stays open", async () => {
   const close = await open();
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
-  expect(screen.getByText("Names use lower-case letters.")).toBeTruthy();
+  expect(screen.getByText("Names use lower-case letters.")).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
 });
 
@@ -196,7 +195,7 @@ const added = () => b.addAgentWith.mock.calls.map((c) => c[1].name);
 
 test("a count adds several with the same choices, named in turn", async () => { // suggestion §3
   const close = await open();
-  expect((screen.getByRole("button", { name: "One fewer" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "One fewer" }) as HTMLButtonElement)).toBeDisabled();
   more(5);
   screen.getByText("Add agents");
   expect(screen.queryByLabelText("Name")).toBeNull();

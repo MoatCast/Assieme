@@ -1,20 +1,19 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { BoardCard, BoardData } from "./bridge";
 
 const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
-  boardEdit: vi.fn(), boardAddWithNote: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
+  boardEdit: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
-vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import Board, { NewTask, cardState } from "./Board";
+import { flush } from "./test/helpers";
 
 const card = (id: string, over: Partial<BoardCard> = {}): BoardCard => ({
   id, title: `task ${id}`, role: "builder-1", status: "todo", by: "planner", note: "", needs_you: false, moved_s: 0, ...over,
 });
 const BOARD = (cards: BoardCard[], over: Partial<BoardData> = {}): BoardData => ({ team: "shop", title: "Retry with backoff", cards, spend: null, ...over });
 
-const flush = () => act(async () => {});
 const open = async (data: BoardData, props: Partial<Parameters<typeof Board>[0]> = {}) => {
   b.boardGet.mockResolvedValue(data);
   const calls = { term: vi.fn(), review: vi.fn(), neu: vi.fn(), task: vi.fn() };
@@ -29,13 +28,12 @@ beforeEach(() => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.previewList.mockResolvedValue([]);
 });
-afterEach(cleanup);
 
 test("cards sit in their columns, with the head counting them", async () => {
   await open(BOARD([
     card("1", { role: null, by: "you" }), card("2", { status: "doing" }), card("3", { status: "done", note: "212 tests pass", moved_s: 540 }),
   ]));
-  expect(screen.getByRole("heading", { name: "Retry with backoff" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Retry with backoff" })).toBeInTheDocument();
   expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks planned by planner, 1 done");
   expect(screen.queryByText(/Today:/)).toBeNull();
   expect(column("To do").getByText("task 1")).toBeTruthy();
@@ -102,7 +100,7 @@ test("no team offers New team, and a new refresh key reads again", async () => {
   rerender(<Board team="shop" pollMs={100000} refreshKey={1} onNewTeam={neu} onNewTask={task} onOpenTerminal={term} onReview={review} />);
   await flush();
   expect(b.boardGet).toHaveBeenCalledTimes(2);
-  expect(screen.getByText("No tasks yet")).toBeTruthy();
+  expect(screen.getByText("No tasks yet")).toBeInTheDocument();
   fireEvent.click(column("To do").getByRole("button", { name: "New task" }));
   expect(task).toHaveBeenCalled();
 });
@@ -116,7 +114,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   const menu = within(screen.getByRole("menu"));
   expect(menu.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["To do", "✓Doing", "Review", "Done" + "builder-1 is told the task is done"]);
-  expect((menu.getByRole("menuitemradio", { name: "Doing" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((menu.getByRole("menuitemradio", { name: "Doing" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(menu.getByRole("menuitemradio", { name: "Review" }));
   await flush();
   expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "review");
@@ -154,7 +152,7 @@ test("the undo toast stays as long as the brain keeps the undo: 30 s", async () 
     fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     await flush();
     await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
-    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.getByRole("status")).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
     expect(screen.queryByRole("status")).toBeNull();
   } finally {
@@ -196,32 +194,31 @@ test("New task adds a card, for nobody or for an agent", async () => {
   const close = vi.fn();
   render(<NewTask team="shop" roles={["planner", "builder-1"]} onClose={close} />);
   const add = screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement;
-  expect(add.disabled).toBe(true); // nothing to add yet
+  expect(add).toBeDisabled(); // nothing to add yet
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Add retry metrics" } });
-  expect(screen.getByText(/Nobody is told/)).toBeTruthy();
+  expect(screen.getByText(/Nobody is told/)).toBeInTheDocument();
   fireEvent.click(add);
   await flush();
-  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null);
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null, undefined);
   expect(close).toHaveBeenCalledWith(true, undefined);
   fireEvent.change(screen.getByLabelText(/Give it to/), { target: { value: "builder-1" } });
   expect(screen.getByText(/gets it after its current task/).textContent).toContain("builder-1");
   b.boardAdd.mockResolvedValue({ card: card("10"), told: false });
   fireEvent.click(add);
   await flush();
-  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1");
+  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1", undefined);
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
 });
 
 test("New task with notes sends them with the card", async () => {
-  b.boardAddWithNote.mockResolvedValue({ card: card("9"), told: true });
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
   const close = vi.fn();
   render(<NewTask team="shop" roles={["builder-1"]} onClose={close} />);
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Log each retry attempt" } });
   fireEvent.change(screen.getByLabelText(/Notes/), { target: { value: "see retry.py" } });
   fireEvent.click(screen.getByRole("button", { name: "Add task" }));
   await flush();
-  expect(b.boardAddWithNote).toHaveBeenCalledWith("shop", "Log each retry attempt", null, "see retry.py");
-  expect(b.boardAdd).not.toHaveBeenCalled();
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Log each retry attempt", null, "see retry.py");
 });
 
 test("New task keeps the sheet open with the reason when adding fails, and Escape closes it", async () => {
@@ -231,7 +228,7 @@ test("New task keeps the sheet open with the reason when adding fails, and Escap
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Add task" }));
   await flush();
-  expect(screen.getByText(/This board is full/)).toBeTruthy();
+  expect(screen.getByText(/This board is full/)).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(close).toHaveBeenCalledWith(false);
@@ -265,7 +262,7 @@ test("a review card previews its branch: start, then open and stop, or see why i
 
 test("faces: a card's agent chip shows its musician", async () => { // step 31
   await open(BOARD([card("2", { status: "doing", role: "builder-3", agent: { role: "builder-3", state: "stuck", since_s: 1080, detail: "", fix: null, reachable: true } })]));
-  expect(within(screen.getByTestId("task-2")).getByRole("img", { name: "builder-3, bass, needs you" })).toBeTruthy();
+  expect(within(screen.getByTestId("task-2")).getByRole("img", { name: "builder-3, bass, needs you" })).toBeInTheDocument();
 });
 
 test("New task sits in the Board's own header", async () => {

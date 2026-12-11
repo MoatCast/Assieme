@@ -120,11 +120,11 @@ test("setup calls use the brain's method names and arguments", async () => {
 });
 
 test("the new brain calls use the brain's method names", async () => {
-  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, tipApply, getSettings } = bridge;
+  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
     [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
-    [() => tipApply("t", "x"), "tip.apply", { team: "t", tip: "x" }], [() => stopTeam("t"), "team.stop", { team: "t" }],
+    [() => stopTeam("t"), "team.stop", { team: "t" }],
     [() => listTeams(), "teams.list", {}], [() => activityList("t", "you"), "activity.list", { team: "t", filter: "you" }],
     [() => activityUndo("i"), "activity.undo", { id: "i" }], [() => getSettings(), "settings.get", {}],
     [() => setSetting("k", 1), "settings.set", { key: "k", value: 1 }], [() => quietPairs("t"), "quiet.pairs", { team: "t" }],
@@ -139,10 +139,18 @@ test("the new brain calls use the brain's method names", async () => {
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.map", params: { team: "t" }, timeoutS: 60 });
 });
 
-test("NotAvailableYet names its action and is recognised", () => {
-  const err = new bridge.NotAvailableYet("teamTimeline");
-  expect(err.action).toBe("teamTimeline");
-  expect(bridge.isNotAvailableYet(err)).toBe(true);
+test("one call reaches the brain, and a task with notes waits longer for it", async () => {
+  invoke.mockResolvedValue({});
+  await bridge.boardAdd("t", "Fix it", null);
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: null } });
+  await bridge.boardAdd("t", "Fix it", "b", "see x.py");
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: "b", note: "see x.py" }, timeoutS: 40 });
+});
+
+test("an action the background service lacks is recognised, as the plain text the bridge rejects with or as an Error", () => {
+  expect(bridge.isNotAvailableYet("no method team.timeline")).toBe(true);
+  expect(bridge.isNotAvailableYet(new Error("Not ported yet: team.timeline"))).toBe(true);
+  expect(bridge.isNotAvailableYet("cannot reach the socket")).toBe(false);
 });
 
 test("the wave 1 calls use the brain's method names", async () => {
@@ -203,7 +211,6 @@ test("the setup and settings calls use the brain's method names", async () => {
   const calls: [() => unknown, string, object][] = [
     [() => bridge.projectBoard("/p"), "board.for_project", { project: "/p" }],
     [() => bridge.keepAwake(true), "settings.set", { key: "keep_awake", value: true }],
-    [() => bridge.scheduleTick(), "schedule.tick", {}],
     [() => bridge.budgetWarnAt("t", 80), "budget.warn_at", { team: "t", percent: 80 }],
   ];
   for (const [call, method, params] of calls) {

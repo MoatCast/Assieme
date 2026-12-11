@@ -10,8 +10,8 @@ import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
 import { Key } from "./ui";
 import "./BringOver.css";
+import { agentsCount, errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const TOOL_NAMES: Record<string, string> = {
   conductor: "Conductor", "vibe-kanban": "Vibe Kanban", "claude-squad": "Claude Squad", herdr: "herdr",
 };
@@ -22,7 +22,6 @@ export const GROUPS: [string[], string][] = [
 ];
 const groupName = (tools: string[], present: string[]) =>
   tools.length > 1 && present.length === 1 ? `From ${TOOL_NAMES[present[0]]}` : GROUPS.find(([t]) => t === tools)![1];
-const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
 const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
@@ -42,7 +41,7 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     setError("");
     bringOverFind(folder).then(setFound, (e) => {
       setFound({ projects: [], unreadable: [], problems: [], looked_for: [] });
-      setError(message(e));
+      setError(errorText(e));
     });
   };
   useEffect(() => look(), []);
@@ -52,7 +51,7 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     try {
       await work();
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }
@@ -156,7 +155,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
     <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
-        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : `Continue with ${agents(n)}`}</Key>
+        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : `Continue with ${agentsCount(n)}`}</Key>
       </>}>
       <div className="setup-body becomes">
         <div className="setup-head">
@@ -182,7 +181,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
         </div>
         <div className="becomes-block">
           <b>What doesn’t carry over</b>
-          <span>{`${agents(n)} will start with safe permissions. Each edits its own copy and you merge changes. Environment variables don’t carry over.`}</span>
+          <span>{`${agentsCount(n)} will start with safe permissions. Each edits its own copy and you merge changes. Environment variables don’t carry over.`}</span>
         </div>
         {w.scripts.length > 0 && (
           <div className="becomes-scripts">
@@ -225,12 +224,12 @@ function Herdr({ h, onChange, onBack, onCancel, onContinue }: {
     <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
-        <Key kind="primary" disabled={!n} onClick={onContinue}>{`Continue with ${agents(n)}`}</Key>
+        <Key kind="primary" disabled={!n} onClick={onContinue}>{`Continue with ${agentsCount(n)}`}</Key>
       </>}>
       <div className="setup-body becomes">
         <div className="setup-head">
           <h1>Bring over <code>{d.label ?? d.project.split("/").pop()}</code> from herdr</h1>
-          <p>{`herdr ran ${agents(d.roles.length)} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
+          <p>{`herdr ran ${agentsCount(d.roles.length)} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
         </div>
         {d.running && <p className="warn-note" role="alert">{`${d.running} is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.`}</p>}
         <div className="becomes-list">
@@ -239,7 +238,7 @@ function Herdr({ h, onChange, onBack, onCancel, onContinue }: {
             <div className="becomes-row group">
               <Box on={restKept === rest.length} label={`${rest.length} agents`}
                 onChange={() => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] })} />
-              <span className="becomes-text"><b>{`${agents(rest.length)} keep their names`}</b>
+              <span className="becomes-text"><b>{`${agentsCount(rest.length)} keep their names`}</b>
                 <button type="button" className="inline-action soft" onClick={() => onChange({ ...h, list: true })}>{`Show all ${rest.length} ›`}</button></span>
               <span className="becomes-strip">{rest.map((r, i) => <Musician key={r.name} instrument={seats[i + 1].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
             </div>
@@ -252,7 +251,7 @@ function Herdr({ h, onChange, onBack, onCancel, onContinue }: {
         </div>
         <div className="becomes-block">
           <b>What doesn’t carry over</b>
-          <span>{`${agents(n)} will start with safe permissions. Environment variables and per-agent settings from herdr don’t carry over.`}</span>
+          <span>{`${agentsCount(n)} will start with safe permissions. Environment variables and per-agent settings from herdr don’t carry over.`}</span>
           {(d.notes ?? []).map((note) => <span key={note.text}>{note.agents.length ? `${note.text} (${note.agents.join(", ")})` : note.text}</span>)}
         </div>
       </div>

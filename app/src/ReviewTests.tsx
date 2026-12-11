@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { reviewSetTestCommand, reviewTestCommand, type Fact, type ReviewCheck } from "./bridge";
 import { Key, PLAIN_TEXT, TextAction } from "./ui";
+import { errorText } from "./format";
 
 type Suggest = { command: string; runs: number };
 
@@ -41,7 +42,7 @@ export function TestQuestion({ team, onSet }: { team: string; onSet: () => void 
   const save = (command: string) => {
     setBusy(true);
     setProblem("");
-    reviewSetTestCommand(team, command).then(onSet, (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)))
+    reviewSetTestCommand(team, command).then(onSet, (e: unknown) => setProblem(errorText(e)))
       .finally(() => setBusy(false));
   };
   if (suggest === undefined) return null;

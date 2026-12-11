@@ -2,10 +2,10 @@ import { useState } from "react";
 import { folderCreate, pickFolder, pickNewFolder } from "./bridge";
 import { RemoteProject } from "./RemoteMachine";
 import { MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
+import { errorText } from "./format";
 
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 export const base = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The machine and project chips in Task's field (Paper 4, 4c). The machine chip shows only when a remote machine is
  *  set up; choosing one turns the project into a path typed for that machine and hides bring-over (it reads this Mac
@@ -24,7 +24,7 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
       if (make) await folderCreate(p);
       onUse(p);
     } catch (e) {
-      onError(message(e));
+      onError(errorText(e));
     }
   };
   const machineChip = machines.length > 0 && (

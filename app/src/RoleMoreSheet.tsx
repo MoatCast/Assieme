@@ -1,29 +1,16 @@
-import { useEffect, useState } from "react";
-import { containerStatus, improveBrief, openLink, type ContainerState, type RoleDraft } from "./bridge";
+import { useState } from "react";
+import { improveBrief, openLink, type RoleDraft } from "./bridge";
+import { GET_DOCKER, useContainer } from "./container";
 import { kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
 import { Key, MenuButton, MenuItem, SidePanel, TextAction, Toggle } from "./ui";
-
-export const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** Whether Docker Desktop (or Apple's container tool) is on this Mac, for agents that run in a container. */
-export function useContainer(on: boolean, agent: RoleDraft["agent"]) {
-  const [state, setState] = useState<ContainerState | null>(null);
-  useEffect(() => {
-    if (!on) return setState(null);
-    let gone = false;
-    Promise.resolve(containerStatus(agent)).then((s) => { if (!gone) setState(s ?? null); }, () => {});
-    return () => { gone = true; };
-  }, [on, agent]);
-  return state;
-}
+import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its job, instructions, files, who it reports to and where it runs. Changes apply
  *  as they are made, to this agent on this team only. */
-export default function AgentMore({ role, roles, musician, project, onEdit, onBrief, onClose }: {
+export default function RoleMoreSheet({ role, roles, musician, project, onEdit, onBrief, onClose }: {
   role: RoleDraft; roles: RoleDraft[]; musician: Instrument; project: string;
   onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onClose: () => void;
 }) {
@@ -38,7 +25,7 @@ export default function AgentMore({ role, roles, musician, project, onEdit, onBr
     try {
       onEdit({ brief: (await improveBrief(project, role)).brief });
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setImproving(false);
     }

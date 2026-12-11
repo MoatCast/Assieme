@@ -1,17 +1,15 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ setupCommands: vi.fn(), openLink: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import ChooseAgent from "./ChooseAgent";
+import { button, flush } from "./test/helpers";
 
 const COMMANDS = { claude: { install: "curl claude" }, codex: { install: "curl codex" } };
-const flush = () => act(async () => {});
-const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => { Object.values(b).forEach((f) => f.mockReset()); b.setupCommands.mockResolvedValue(COMMANDS); });
-afterEach(cleanup);
 
 test("lists the six agents with their plans and shows how the chosen one installs", async () => {
   render(<ChooseAgent onInstall={vi.fn()} onClose={vi.fn()} />);
@@ -49,5 +47,5 @@ test("Install waits for the exact command so it is never run unseen", async () =
   b.setupCommands.mockReturnValue(new Promise(() => {}));
   render(<ChooseAgent onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
-  expect(button("Install Claude Code").disabled).toBe(true);
+  expect(button("Install Claude Code")).toBeDisabled();
 });

@@ -17,6 +17,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import InstallSheet from "./InstallSheet";
+import { button, flush } from "./test/helpers";
 
 const COMMANDS = {
   claude: { name: "Claude Code", install: "curl -fsSL https://example.test/from-the-brain.sh | bash", signin: "claude auth login", status: "claude auth status" },
@@ -26,9 +27,7 @@ const status = (installed: boolean, signed_in: boolean): SetupStatus => ({
   git: true, agents: { claude: { installed, signed_in }, codex: { installed: false, signed_in: false } },
 });
 const outcome = (state: SigninOutcome["state"], extra: Partial<SigninOutcome> = {}): SigninOutcome => ({ state, email: null, detail: "", ...extra });
-const flush = () => act(async () => {});
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -58,7 +57,7 @@ test("Install shows the command from the brain, not a copy", async () => {
   screen.getByText("Install Claude Code?");
   screen.getByText(/This downloads Anthropic’s installer from claude\.ai and runs it\. Claude Code goes in your home folder\. You’ll need a paid Claude plan \(Pro or above\)\./);
   screen.getByText("The exact command, if you want to check it");
-  expect(screen.getByText(COMMANDS.claude.install)).toBeTruthy();
+  expect(screen.getByText(COMMANDS.claude.install)).toBeInTheDocument();
   screen.getByText(/Prefer another way\? Install it yourself and Assieme will find it\./);
   fireEvent.click(button("Anthropic’s install guide"));
   expect(b.openLink).toHaveBeenCalledWith(expect.stringContaining("https://"));
@@ -107,7 +106,7 @@ test("a failed Install call shows why and can be retried", async () => {
   expect(screen.queryByTestId("terminal")).toBeNull();
   fireEvent.click(button("Try again"));
   await flush();
-  expect(screen.getByTestId("terminal")).toBeTruthy();
+  expect(screen.getByTestId("terminal")).toBeInTheDocument();
 });
 
 const finishInstall = async () => {
@@ -202,7 +201,7 @@ test("a failed sign-in start shows why and can be tried again", async () => {
   screen.getByText(/not installed yet/);
   fireEvent.click(button("Open the sign-in page again"));
   await flush();
-  expect(screen.getByTestId("terminal")).toBeTruthy();
+  expect(screen.getByTestId("terminal")).toBeInTheDocument();
 });
 
 test("a sign-in that works closes the sheet and stops its terminal", async () => {

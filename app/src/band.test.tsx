@@ -1,11 +1,10 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ teamBand: vi.fn() }));
 vi.mock("./bridge", () => b);
 import { assignMusicians, guessSeat, useBand } from "./band";
 
-afterEach(cleanup);
 
 test("the rule matches the brain's (musicians.rs)", () => {
   const kinds = ["planner", "builder", "builder", "builder", "builder", "reviewer", "tester", null, null];
