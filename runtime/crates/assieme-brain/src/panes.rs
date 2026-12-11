@@ -26,16 +26,29 @@ fn role_of(r: &Value) -> &str {
 
 use crate::quiet::stamp;
 
-/// Terminal address -> the most recent log agent working in that terminal's folder. A log whose newest row is older
-/// than the terminal tells of an earlier run (the agent was started again), so it is none.
+/// Terminal address -> the most recent log agent working in that terminal's folder, or in a folder inside it: a
+/// Claude Code log records the shell's folder, so after `cd runtime` the agent works in `<copy>/runtime` (bug 42).
+/// The terminal with the nearest folder takes it, and a folder inside another git checkout (a worktree under the
+/// project) never counts for the outer one. A log whose newest row is older than the terminal tells of an earlier run
+/// (the agent was started again), so it is none.
 pub fn matching(rows: &[Value], agents: &[Agent]) -> BTreeMap<String, Agent> {
+    let folders: Vec<(PathBuf, &str, &Value)> = rows
+        .iter()
+        .filter_map(|r| Some((PathBuf::from(real(r["cwd"].as_str())?), r["address"].as_str()?, r)))
+        .collect();
+    let within = |cwd: &Path, folder: &Path| {
+        cwd.starts_with(folder) && cwd.ancestors().take_while(|p| *p != folder).all(|p| !p.join(".git").exists())
+    };
     let mut out: BTreeMap<String, Agent> = BTreeMap::new();
-    for r in rows {
-        let here = real(r["cwd"].as_str());
-        let best = agents.iter().filter(|a| a.cwd.is_some() && real(a.cwd.as_deref()) == here).max_by_key(|a| a.last);
-        let best = best.filter(|a| a.last.is_none_or(|l| l.as_millisecond() >= ms(r)));
-        if let (Some(a), Some(address)) = (best, r["address"].as_str()) {
-            out.insert(address.into(), a.clone());
+    for a in agents {
+        let Some(cwd) = real(a.cwd.as_deref()).map(PathBuf::from) else { continue };
+        let near: Vec<_> = folders.iter().filter(|(f, ..)| within(&cwd, f)).collect();
+        let depth = near.iter().map(|(f, ..)| f.components().count()).max();
+        for (f, address, r) in near {
+            let this_run = a.last.is_none_or(|l| l.as_millisecond() >= ms(r));
+            if Some(f.components().count()) == depth && this_run && out.get(*address).is_none_or(|b| b.last <= a.last) {
+                out.insert(address.to_string(), a.clone());
+            }
         }
     }
     out
@@ -675,5 +688,36 @@ mod trust_tests {
         assert_eq!(p["state"], "asking", "{v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
+    }
+}
+
+#[cfg(test)]
+mod matching_tests {
+    use super::*;
+
+    /// Bug 42: an agent that ran `cd runtime` logs `<copy>/runtime`; its terminal still finds it. A terminal at the
+    /// project's top folder doesn't take an agent working in a worktree inside it.
+    #[test]
+    fn an_agent_in_a_folder_inside_its_copy_matches_its_terminal_and_no_outer_one() {
+        let root = std::env::temp_dir().join(format!("panes-matching-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let copy = root.join(".assieme/worktrees/builder");
+        std::fs::create_dir_all(copy.join("runtime")).unwrap();
+        std::fs::write(copy.join(".git"), "gitdir: elsewhere\n").unwrap();
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let agent = |name: &str, cwd: &Path, last: i64| Agent {
+            name: name.into(),
+            cwd: Some(path(cwd)),
+            last: Some(Timestamp::from_second(last).unwrap()),
+            ..Default::default()
+        };
+        let rows = [json!({"address": "t1", "cwd": path(&copy)}), json!({"address": "t2", "cwd": path(&root)})];
+        let got = matching(&rows, &[agent("builder", &copy.join("runtime"), 20), agent("reviewer", &root, 10)]);
+        assert_eq!(got.get("t1").map(|a| a.name.as_str()), Some("builder"));
+        assert_eq!(got.get("t2").map(|a| a.name.as_str()), Some("reviewer"));
+        // its own terminal gone: the builder isn't handed to the terminal at the project's top folder
+        let got = matching(&rows[1..], &[agent("builder", &copy.join("runtime"), 20), agent("reviewer", &root, 10)]);
+        assert_eq!(got.get("t2").map(|a| a.name.as_str()), Some("reviewer"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
