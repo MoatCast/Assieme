@@ -29,7 +29,7 @@ const QUIET = MAP({ panes: [pane("builder-1"), pane("tester", { state: "idle" })
 const show = async (map: TeamMap, team: string | null = "shop") => {
   b.teamMap.mockResolvedValue(map);
   const props = { team: team as string | null, starting: [], open: null, onNewTeam: vi.fn(), onNewTask: vi.fn(), onMerged: vi.fn(), onDiscarded: vi.fn(),
-    onBringOver: vi.fn(), boardKey: 0, pollMs: 100000 };
+    boardKey: 0, pollMs: 100000 };
   const r = render(<Window {...props} />);
   await flush();
   return { ...r, props };
@@ -509,7 +509,7 @@ test("Activity's last time says the day when it isn't today", () => {
 test("until the first map answers, the window says it is opening the team", async () => {
   b.teamMap.mockReturnValue(new Promise(() => {}));
   render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()}
-    onBringOver={vi.fn()} boardKey={0} pollMs={100000} />);
+    boardKey={0} pollMs={100000} />);
   await flush();
   expect(screen.getByRole("status").textContent).toBe("Opening shop…");
 });

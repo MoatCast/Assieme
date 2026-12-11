@@ -13,13 +13,6 @@ const STATE: Record<Pane["state"], string> = {
   asking: "asking you", stuck: "seems stuck", waiting: "work waiting", working: "working", "at-limit": "waiting for a limit", idle: "idle", exited: "exited",
 };
 
-export function ago(s: number | null): string {
-  if (s === null) return "";
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  return `${Math.floor(s / 3600)}h`;
-}
-
 const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 /** Paper tile header time: "12 min", "now". */
 const since = (s: number | null) => (s === null ? "" : s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);

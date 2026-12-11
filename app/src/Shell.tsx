@@ -8,7 +8,6 @@ import { setMusicianMode, useMusicianMode, type MusicianMode } from "./musicianM
 import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Sheet } from "./ui";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import BringOver from "./BringOver";
 import { NewTask } from "./Board";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
@@ -77,7 +76,6 @@ export default function Shell() {
   }, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [bringing, setBringing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [tasking, setTasking] = useState(false);
@@ -178,7 +176,7 @@ export default function Shell() {
   );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || bringing || adding || briefing || tasking || settings || stopping || connecting;
+  const covered = creating || adding || briefing || tasking || settings || stopping || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? askingByTeam[team] : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
@@ -256,7 +254,7 @@ export default function Shell() {
         <div className="shell-page" inert={covered}>
           <Window team={team} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
-            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} onBringOver={() => setBringing(true)}
+            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
@@ -281,9 +279,6 @@ export default function Shell() {
         <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft}
           onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }}
           onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
-      )}
-      {bringing && (
-        <BringOver onClose={() => setBringing(false)} onImported={(d) => { setBringing(false); setDraft(d); setCreating(true); }} />
       )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}

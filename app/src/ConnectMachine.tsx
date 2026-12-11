@@ -1,4 +1,3 @@
-import { AGENT_KINDS, kindName } from "./kinds";
 import { useEffect, useState } from "react";
 import InstallSheet from "./InstallSheet";
 import {
@@ -16,46 +15,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function shortName(target: string) {
   const host = target.replace(/^.*@/, "").replace(/:\d+$/, "");
   return /^[\d.]+$/.test(host) || host.includes(":") ? host : host.split(".")[0] || target;
-}
-
-export function Tick() {
-  return (
-    <svg className="rm-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="10" fill="var(--color-working)" />
-      <path d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="var(--color-ground)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Claude Code and Codex there, with the one action the first missing one needs. */
-export function AgentChecks({ agents, onInstall }: {
-  agents: Record<AgentKind, { installed: boolean; signed_in: boolean }>;
-  onInstall: (agent: AgentKind, start: "install" | "signin") => void;
-}) {
-  // Claude Code and Codex always, as in Paper; any other kind once it is installed there.
-  const kinds = AGENT_KINDS.map((k) => k.id).filter((k) => k === "claude" || k === "codex" || agents[k]?.installed);
-  const todo = (["claude", "codex"] as AgentKind[]).find((k) => !agents[k]?.installed || !agents[k]?.signed_in);
-  return (
-    <>
-      {kinds.map((k) => {
-        const a = agents[k] ?? { installed: false, signed_in: false };
-        const ok = a.installed && a.signed_in;
-        return (
-          <span key={k} className="rm-check">
-            {ok ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" fill="none" stroke="var(--color-working)" strokeWidth="1.6" strokeLinecap="round" /></svg>
-              : <i className="rm-dot" />}
-            {kindName(k)} {ok ? "signed in" : a.installed ? "not signed in" : "not installed"}
-          </span>
-        );
-      })}
-      <span className="rm-grow" />
-      {todo && (
-        <button type="button" className="rm-act" onClick={() => onInstall(todo, agents[todo]?.installed ? "signin" : "install")}>
-          {agents[todo]?.installed ? `Sign in to ${kindName(todo)}` : `Install ${kindName(todo)}`}
-        </button>
-      )}
-    </>
-  );
 }
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.

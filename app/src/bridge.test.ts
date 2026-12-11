@@ -120,11 +120,11 @@ test("setup calls use the brain's method names and arguments", async () => {
 });
 
 test("the new brain calls use the brain's method names", async () => {
-  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, tipApply, getSettings } = bridge;
+  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
     [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
-    [() => tipApply("t", "x"), "tip.apply", { team: "t", tip: "x" }], [() => stopTeam("t"), "team.stop", { team: "t" }],
+    [() => stopTeam("t"), "team.stop", { team: "t" }],
     [() => listTeams(), "teams.list", {}], [() => activityList("t", "you"), "activity.list", { team: "t", filter: "you" }],
     [() => activityUndo("i"), "activity.undo", { id: "i" }], [() => getSettings(), "settings.get", {}],
     [() => setSetting("k", 1), "settings.set", { key: "k", value: 1 }], [() => quietPairs("t"), "quiet.pairs", { team: "t" }],
@@ -203,7 +203,6 @@ test("the setup and settings calls use the brain's method names", async () => {
   const calls: [() => unknown, string, object][] = [
     [() => bridge.projectBoard("/p"), "board.for_project", { project: "/p" }],
     [() => bridge.keepAwake(true), "settings.set", { key: "keep_awake", value: true }],
-    [() => bridge.scheduleTick(), "schedule.tick", {}],
     [() => bridge.budgetWarnAt("t", 80), "budget.warn_at", { team: "t", percent: 80 }],
   ];
   for (const [call, method, params] of calls) {

@@ -229,12 +229,6 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
   );
 }
 
-export const Cross = ({ size = 13 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="var(--color-needs-you-text)" strokeWidth="2" strokeLinecap="round" />
-  </svg>
-);
-
 /** The Preview group in Review's sidebar, from Paper "Preview: states". */
 export function PreviewGroup({ team, role, pv }: { team: string; role: string; pv: Previews }) {
   const p = pv.of(team, role);

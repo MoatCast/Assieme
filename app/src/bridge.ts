@@ -3,7 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { kindName } from "./kinds";
 
@@ -186,17 +186,12 @@ export const bringOverFind = (folder?: string) =>
 export const bringOverWorkspaces = (id: string) => brain<BringOverWorkspaces>("bringover.workspaces", { id });
 export const bringOverImport = (id: string, ticked: string[]) => brain<TeamDraft>("bringover.import", { id, ticked });
 
-/** The app's own dialog: `window.confirm` shows nothing in its web view, so it would replace without asking. */
-export const confirmDiscard = () =>
-  ask("Discard this new team?", { title: "New team", kind: "warning", okLabel: "Discard", cancelLabel: "Keep setting up" });
 /** The quit question is drawn in the panel's own window: `open` makes the window sheet-sized, false hides the panel. */
 export const quitSheet = (open: boolean) => invoke<void>("quit_sheet", { open });
 /** The team of each agent running on this Mac. */
 export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
 export const quitApp = (stop: boolean) => invoke<void>("quit", { stop });
-export const confirmReplace = () =>
-  ask("Replace the agents you've edited?", { title: "New team", kind: "warning", okLabel: "Replace", cancelLabel: "Keep them" });
 
 export async function pickScript(): Promise<string | null> {
   const p = await open({ directory: false, multiple: false, title: "Choose a launch script" });
@@ -312,10 +307,8 @@ export const onMenuState = (run: (m: MenuState | null) => void) => listen<MenuSt
 export type OpenRequest = { team: string; role: string | null; view: "terminals" | "review" | null };
 /** Bring the main window forward, on this agent if one is given. Closes the menu bar panel. */
 export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window_open", a);
-/** Light or dark window chrome; "system" follows the Mac. */
 /** The menu bar panel closes itself (Escape). */
 export const menuHide = () => getCurrentWindow().hide();
-export const windowTheme = async (t: "light" | "dark" | "system") => getCurrentWindow().setTheme(t === "system" ? null : t);
 /** The menu bar or a notification asks the main window to show an agent. */
 /** Settings… (⌘,) in the app menu. */
 export const onOpenSettings = (run: () => void) => listen("assieme-settings", () => run());
@@ -478,10 +471,6 @@ export const agentSetMusician = (team: string, role: string, musician: string) =
 export const agentTools = (team: string, role: string) => brain<AgentTools>("agent.tools", { team, role });
 export const agentRemove = (team: string, role: string) => brain<{ ok: boolean; detail: string }>("agent.remove", { team, role });
 export const agentRestart =(team: string, role: string) => brain<{ ok: boolean; detail: string }>("agent.restart", { team, role });
-export const tipApply = (team: string, tip: string) => brain<{ ok: boolean; detail: string }>("tip.apply", { team, tip });
-/** Creating a worktree can take a while on a large repository. */
-export const addAgent = (team: string, role: Partial<RoleDraft> & { kind: string }) =>
-  invoke<{ team: string }>("brain_call", { method: "team.add_agent", params: { team, role }, timeoutS: 120 });
 export type TeamBriefData = { goal: string; rules: string; rule_count?: number | null; decisions: { id: string; q: string; a: string; role: string; by: "you" | "agent"; ms: number }[] };
 export const briefGet = (team: string) => brain<TeamBriefData>("brief.get", { team });
 export const briefSave = (team: string, goal: string, rules: string) => brain<TeamBriefData>("brief.save", { team, goal, rules });
@@ -656,7 +645,6 @@ export type BoardData = { team: string; title: string; cards: BoardCard[]; spend
 export const boardGet = (team: string) => slow<BoardData>("board.get", { team }, 60);
 export const boardAdd = (team: string, title: string, role: string | null) =>
   brain<{ card: BoardCard; told: boolean }>("board.add", { team, title, role });
-export const boardMove = (team: string, id: string, status: BoardStatus) => brain<BoardCard>("board.move", { team, id, status });
 export const boardRemove = (team: string, id: string) => brain<{ ok: boolean }>("board.remove", { team, id });
 
 /** Step 18a: Assieme in each app, as that app expects (a plugin, or the Claude app's connector). */
@@ -821,8 +809,6 @@ export const reviewCompare = (team: string, role: string, other: string) => slow
 export const reviewUnsaved = (team: string, role: string) => slow<ReviewView>("review.unsaved", { team, role }, 60);
 /** "Tell me at 80 %": null turns the warning off. */
 export const budgetWarnAt = (team: string, percent: number | null) => brain<TeamMap>("budget.warn_at", { team, percent });
-/** "Allow 1M more" for today only: `scope` is "*" (the team) or an agent. */
-export const budgetAllowMore = (team: string, scope: string, tokens: number) => brain<TeamMap>("budget.allow_more", { team, scope, tokens });
 
 // B4 Setup and Settings
 /** A sign-in terminal's outcome, from the tool's own status command. */
@@ -871,9 +857,6 @@ export type TeamDefaults = { agent: AgentKind | null; model: string | null; leve
 export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 /** Fix modes gain Off (settings.set "fixes.<kind>" to "off"). */
 export type FixMode = "ask" | "auto" | "off";
-/** Due schedules start only while the app is open; a run missed meanwhile starts once. The app itself calls this
- *  at start and every minute (src-tauri), so screens need not. */
-export const scheduleTick = () => brain<{ ok: boolean }>("schedule.tick");
 /** Add agent with its first task and tools in one call. */
 export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: string }, task: string | null, tools: ToolChoice | null) =>
   slow<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);

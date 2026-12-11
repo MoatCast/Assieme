@@ -17,24 +17,21 @@ vi.mock("./FirstRun", async () => {
 });
 const undo = vi.hoisted(() => vi.fn());
 vi.mock("./Window", () => ({
-  default: ({ team, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded, onBringOver }: {
+  default: ({ team, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
     team: string | null; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void; onBringOver: () => void;
+    onNewTeam: () => void; onNewTask: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span><span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
-      <button type="button" onClick={onBringOver}>bring over</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1" })}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
       <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
     </div>
   ),
 }));
-vi.mock("./BringOver", () => ({ default: ({ onImported }: { onImported: (d: { id: string; why: string }) => void }) => (
-  <button type="button" onClick={() => onImported({ id: "d2", why: "from conductor" })}>import it</button>) }));
 vi.mock("./Review", () => ({
   default: ({ team, role, onBack, onMerged, onDiscarded }: {
     team: string; role: string; onBack: () => void;
@@ -419,15 +416,6 @@ test("Settings opens a scheduled run's review in the panel", async () => {
   expect(screen.queryByText("settings screen")).toBeNull();
   expect(screen.getByText("selected r")).toBeTruthy();
   expect(screen.getByTestId("open-view").textContent).toBe("review");
-});
-
-test("Bring your team over from the empty window opens its sheet, and an import opens New team", async () => {
-  snap.current = SNAP([]);
-  render(<Shell />);
-  await flush();
-  fireEvent.click(screen.getByRole("button", { name: "bring over" }));
-  fireEvent.click(screen.getByRole("button", { name: "import it" }));
-  expect(screen.getByText("new team screen, drafted: from conductor")).toBeTruthy();
 });
 
 test("notifications are asked for at Open my team, once; refused, the window offers macOS's settings", async () => {

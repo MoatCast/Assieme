@@ -14,7 +14,6 @@ const b = vi.hoisted(() => ({
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
 }));
 vi.mock("./bridge", () => b);
-vi.mock("./Terminals", () => ({ ago: (s: number | null) => (s ? `${Math.round(s / 60)}m` : "") }));
 vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
 import MenuBar, { QuitText } from "./MenuBar";

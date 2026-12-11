@@ -35,7 +35,6 @@ export const remoteTest = (target: string) => call<TestResult>("remote.test", { 
 export const remoteSetup = (target: string) => call<{ job: SetupJob }>("remote.setup", { target });
 export const remoteJob = (target: string) => call<{ job: SetupJob | null }>("remote.job", { target });
 export const remoteConnect = (machine: string) => call<Machine>("remote.connect", { machine }, 30);
-export const remoteForget = (machine: string) => call<{ ok: boolean }>("remote.forget", { machine });
 /** Terminal on `ssh <target>`, or on the core's login for a machine already added: the person answers ssh there. */
 export const remoteTerminal = (a: { target?: string; machine?: string }) => call<{ ok: boolean }>("remote.terminal", a);
 /** Git repositories in that machine's home folder, as New team's suggestions. */

@@ -5,13 +5,6 @@ const EFFORT: Record<string, string> = {
 };
 export const effortLabel = (e: string) => EFFORT[e] ?? e;
 
-/** The row's button text: "Default", or what was picked ("Opus · High"). */
-export function choiceLabel(role: RoleDraft, options: ModelOptions | null): string {
-  const model = options?.[role.agent].models.find((m) => m.id === role.model)?.label ?? role.model;
-  const parts = [model, role.effort && effortLabel(role.effort)].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "Default";
-}
-
 /** Model and thinking effort for one agent. Default leaves the agent's own setting alone. */
 export default function ModelMenu({ role, options, onChange }: {
   role: RoleDraft;

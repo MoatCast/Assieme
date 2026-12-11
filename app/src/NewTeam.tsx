@@ -313,7 +313,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setRoles(kept.roles);
     setChosen(kept.chosen);
     setPracticeOn(kept.practices);
-    void use(kept.project, kept.at === "team" || kept.at === "start");
+    void use(kept.project, kept.at === "team");
   };
   const discardKept = () => { clearDraft(); setKept(null); setAsking(false); };
 

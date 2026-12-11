@@ -7,11 +7,6 @@ import { tokens } from "./listModel";
 import { AssiemeBadge, Key, Spinner } from "./ui";
 import "./FixRow.css";
 
-/** Assieme's mark. `size` is kept for callers of the old mark; the badge is always 16 px. */
-export function AssiemeMark(_: { size?: number }) {
-  return <AssiemeBadge />;
-}
-
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** "made no progress for 9 min, the same test failed 4 times (38K tokens)" */
