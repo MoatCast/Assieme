@@ -6,7 +6,8 @@ const b = vi.hoisted(() => ({ setupStatus: vi.fn(), connectAntigravity: vi.fn(),
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import AgentMenu, { ContainerLine } from "./AgentMenu";
+import AgentKindPicker from "./AgentKindPicker";
+import { ContainerLine } from "./container";
 
 const flush = () => act(async () => {});
 const status = (connected: boolean) => ({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected } } });
@@ -17,7 +18,7 @@ afterEach(cleanup);
 test("Antigravity before it is connected opens Connect, and is picked only once it is", async () => {
   b.setupStatus.mockResolvedValue(status(false));
   const onChange = vi.fn();
-  render(<AgentMenu look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
+  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
   await flush();
@@ -28,7 +29,7 @@ test("Antigravity before it is connected opens Connect, and is picked only once 
 test("Antigravity already connected is picked straight away", async () => {
   b.setupStatus.mockResolvedValue(status(true));
   const onChange = vi.fn();
-  render(<AgentMenu look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
+  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
   await flush();
@@ -52,7 +53,7 @@ test("the Coding agent chip keeps its caret beside the label, whatever other she
   const style = document.createElement("style");
   style.textContent = readFileSync("src/Board.css", "utf8"); // its .field is a column of label and input
   document.head.append(style);
-  render(<AgentMenu look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
+  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
   const btn = screen.getByRole("button", { name: /Agent: Claude Code/ });
   expect(getComputedStyle(btn).flexDirection).not.toBe("column");
   style.remove();

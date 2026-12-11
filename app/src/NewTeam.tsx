@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import AgentMore, { GET_DOCKER } from "./AgentMore";
+import { GET_DOCKER } from "./container";
+import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
   bringOverFind, checkProject, containerBuild, folderSave, containerOpen, containerStatus, draftEdit, fieldOf, getSettings, herdrFind, installTools, openLink, pickScript,
@@ -680,7 +681,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         replaces={kept ? base(kept.project) : null}
         onKeep={() => { saveDraft(snapshot()); onClose(); }} />}
       {moreOf !== null && roles[moreOf] && (
-        <AgentMore role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
+        <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (

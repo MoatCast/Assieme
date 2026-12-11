@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
 
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), teamMap: vi.fn(), tipApply: vi.fn(), activityUndo: vi.fn(),
-  agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), agentStop: vi.fn(), agentRemove: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
+  agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import AgentDetail, { AgentMoreMenu } from "./AgentDetail";
+import AgentDetail from "./AgentDetail";
 import { forgetBand } from "./band";
 
 const D = (over: Partial<Detail> = {}): Detail => ({
@@ -132,46 +132,4 @@ test("the panel's ••• shows only settings: no fix, memory, history or wake
   await act(async () => {});
   expect(screen.getByRole("dialog", { name: "builder-3" })).toBeTruthy();
   for (const gone of ["Memory", "Who wakes it", "What it’s been doing", "Asking you"]) expect(screen.queryByText(gone)).toBeNull();
-});
-
-const menu = (over: Partial<Parameters<typeof AgentMoreMenu>[0]> = {}) => {
-  const props = { team: "shop", role: "builder-3", full: false, onDetails: vi.fn(), onFullSize: vi.fn(), onChanged: vi.fn(), onNote: vi.fn(), ...over };
-  render(<AgentMoreMenu {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
-  return props;
-};
-
-test("••• menu: Stop agent asks first in a sheet, and only Stop calls agentStop", async () => {
-  b.agentStop.mockResolvedValue({ ok: true, detail: "" });
-  const props = menu({ question: "Go?" });
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
-  expect(b.agentStop).not.toHaveBeenCalled();
-  const sheet = screen.getByRole("dialog", { name: "Stop builder-3?" });
-  expect(sheet.textContent).toContain("Its question to you closes.");
-  fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
-  expect(b.agentStop).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
-  expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
-  expect(props.onNote).toHaveBeenCalledWith({ text: "builder-3 stopped.", startAgain: true });
-  expect(props.onChanged).toHaveBeenCalled();
-});
-
-test("••• menu: each action is one line, its note under it (the item is a column)", () => {
-  menu();
-  const lines = [...document.querySelectorAll(".more-item")].map((item) => [...item.children].map((c) => c.textContent));
-  expect(lines).toEqual([
-    ["Restart builder-3", "Stops the current task, then resumes with its memory"],
-    ["Stop builder-3…", "Its copy and changes stay, ready to review"],
-    ["Remove builder-3 from the team…", "Its copy and changes stay"],
-  ]);
-});
-
-test("••• menu: a refused stop says why", async () => {
-  b.agentStop.mockRejectedValue(new Error("Not available yet."));
-  const props = menu();
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
-  expect(props.onNote).toHaveBeenCalledWith({ text: "Not available yet." });
 });

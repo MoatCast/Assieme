@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import AgentMenu, { ContainerLine } from "./AgentMenu";
+import AgentKindPicker from "./AgentKindPicker";
+import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
 import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
@@ -197,7 +198,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           </div>
           <div className="sp-row">
             <span className="sp-label">Coding agent</span>
-            <AgentMenu look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
+            <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
               {cli && (
                 <>
                   <MenuDivider />
@@ -213,7 +214,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                   )}
                 </>
               )}
-            </AgentMenu>
+            </AgentKindPicker>
           </div>
           <div className="sp-row">
             <span className="sp-label">Permissions</span>

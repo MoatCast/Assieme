@@ -1,16 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { containerBuild, containerOpen, containerStatus, openLink, setupStatus, terminalState, type AgentKind, type ContainerState } from "./bridge";
+import { setupStatus, type AgentKind } from "./bridge";
 import ConnectSheet from "./ConnectSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
-import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, TextAction } from "./ui";
+import { MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
 import "./Sheets.css";
-import "./AgentMenu.css";
-import { errorText } from "./format";
-import { usePoll } from "./usePoll";
+import "./AgentKindPicker.css";
 
-const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
-const toolName = (t: ContainerState["tool"]) => (t === "container" ? "Apple’s container tool" : "Docker");
 
 export const Box = () => (
   <svg width="13" height="13" viewBox="0 0 14 14" aria-label="In a container" role="img">
@@ -27,7 +23,7 @@ const HINT: Partial<Record<AgentKind, string>> = {
 /** Which agent runs it, Paper "Add agent: choosing which agent" and New team's agent pills: installed kinds
  *  first, the others under "Not on this Mac yet" with Install…. New team's pill also holds "Run sealed off".
  *  `label` replaces the button's text ("Claude Code, Opus, High"); `children` are more menu sections below the kinds. */
-export default function AgentMenu({ value, installed, look, container, team, label, children, onChange, onInstall }: {
+export default function AgentKindPicker({ value, installed, look, container, team, label, children, onChange, onInstall }: {
   value: AgentKind;
   installed: Partial<Record<AgentKind, boolean>>;
   look: "pill" | "field";
@@ -85,69 +81,5 @@ export default function AgentMenu({ value, installed, look, container, team, lab
         <ConnectSheet onClose={() => setConnecting(false)}
           onConnected={() => { setConnecting(false); onChange({ agent: "antigravity" }); }} />, document.body)}
     </>
-  );
-}
-
-/** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
- *  unavailable meanwhile. onReady: whether an agent can start in one now. */
-export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; action?: string; pollMs?: number }) {
-  const [state, setState] = useState<ContainerState | null>(null);
-  const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
-  const [error, setError] = useState("");
-  const ready = !!state?.running && state.image_ready;
-  useEffect(() => { onReady?.(ready); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  usePoll(async (live) => {
-    try {
-      const s = await containerStatus(agent);
-      if (!live()) return;
-      setState(s);
-      if (build && (s.image_ready || (await terminalState(build)) === "finished")) {
-        if (!s.image_ready) setError("The build didn’t finish. Its terminal shows why; try again.");
-        setBuild(null);
-      }
-    } catch (e) {
-      if (live()) setError(errorText(e));
-    }
-  }, pollMs, [agent, build]);
-
-  const act = async (f: () => Promise<unknown>) => {
-    setError("");
-    try { await f(); } catch (e) { setError(errorText(e)); }
-  };
-
-  if (!state) return null;
-  const tool = toolName(state.tool);
-  const unavailable = (why: string) => <span className="status">{action ? `${why}: ${action} is unavailable` : why}</span>;
-  return (
-    <div className="container-line sp-container">
-      {!state.tool ? (
-        <>
-          <span>Containers need Docker, and it isn’t on this Mac.{" "}
-            <TextAction onClick={() => void openLink(GET_DOCKER)}>How to get Docker</TextAction></span>
-          {unavailable("Docker missing")}
-        </>
-      ) : !state.running ? (
-        <>
-          <span className="actions"><span>{tool} is on this Mac but not running.</span>
-            {state.tool === "docker" && <Key size="sm" onClick={() => void act(containerOpen)}>Open Docker</Key>}</span>
-          {unavailable(`${tool} not running`)}
-        </>
-      ) : build ? (
-        <>
-          <span>Building the container…{action ? ` ${action} is available when this finishes.` : ""}</span>
-          <span className="status">{action ? `Building: ${action} is unavailable` : "Building"}</span>
-        </>
-      ) : !state.image_ready ? (
-        <>
-          <span className="actions"><span>Uses {tool}. The first time, it downloads and builds the container, about 1.5 GB.</span>
-            <Key size="sm" onClick={() => void act(async () => setBuild((await containerBuild(agent)).address))}>Download and build</Key></span>
-          {unavailable("Not built yet")}
-        </>
-      ) : (
-        <span>Uses {tool}, already on this Mac. Takes a little longer to start.</span>
-      )}
-      {error && <span className="sp-error">{error}</span>}
-    </div>
   );
 }

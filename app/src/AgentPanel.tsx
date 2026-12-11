@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
-import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
+import AgentDetail, { Recent } from "./AgentDetail";
+import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
 import FixButtons, { AgentReply, ReplySent, TellField, type Reply } from "./FixButtons";
 import { GroupCard, groupOf, NotAProblem, UsageCard, withCode } from "./NeedsCards";
@@ -377,7 +378,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2>{role}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <AgentMoreMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+        <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
