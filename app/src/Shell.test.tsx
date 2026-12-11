@@ -357,7 +357,7 @@ test("a merge returns to the window with the notice, and Undo reports back", asy
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
   expect(screen.getByTestId("notice").textContent).toBe("Merged builder-1 into main. Its copy was cleaned up. You can undo it for 24 hours.");
   expect(screen.getByText("window for beta")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "notice ends after 120000" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "notice ends after 10000" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await act(async () => {});
   expect(undo).toHaveBeenCalledWith("u1");

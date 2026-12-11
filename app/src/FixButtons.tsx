@@ -1,11 +1,14 @@
 // One fix's buttons, on the panel's card, in agent details and on the Board (Paper "agent selected (A)", "paused after a
 // fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
 import { errorText } from "./format";
 
+
+/** How long answers that arrive late stay dead to clicks and digits. */
+export const LATE_MS = 600;
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
@@ -35,6 +38,17 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const buttons = fix?.buttons ?? [];
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
   const answers = buttons.filter((b) => b.kind !== "reply" || b.id === "hint");
+  // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
+  // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
+  const arrivedWith = useRef(answers.length);
+  const late = arrivedWith.current === 0 && answers.length > 0;
+  const [settling, setSettling] = useState(late);
+  useEffect(() => {
+    if (!late) return;
+    setSettling(true);
+    const t = setTimeout(() => setSettling(false), LATE_MS);
+    return () => clearTimeout(t);
+  }, [late]);
 
   const press = async (b: PaneButton) => {
     if (b.id === "hint") return setHint("");
@@ -59,18 +73,20 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(at) => { setHint(null); onHinted?.(at); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
+  const keysEl = answers.length > 0 && (
+    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
+      disabled={pending || pressed === fix?.id || settling} onAnswer={(i) => void press(answers[i])} />
+  );
   return (
     <>
       {replyHere?.sentAt && <ReplySent at={replyHere.sentAt} />}
       {note && <p className="card-note" role="alert">{note}</p>}
       <div className="card-buttons">
-        {answers.length > 0 && (
-          <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
-            disabled={pending || pressed === fix?.id} onAnswer={(i) => void press(answers[i])} />
-        )}
+        {!late && keysEl}
         {(reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
+        {late && keysEl}
         {more}
       </div>
     </>
@@ -156,6 +172,7 @@ export function TellField({ team, role }: { team: string; role: string }) {
       <input {...PLAIN_TEXT} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
         onChange={(e) => { setText(e.target.value); setSentAt(null); }}
         onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); setText(""); } }} />
+      {pending && <p className="reply-sent" role="status">Sending…</p>}
       {sentAt && !text && <ReplySent at={sentAt} />}
       {note && <p className="card-note" role="alert">{note}</p>}
     </div>

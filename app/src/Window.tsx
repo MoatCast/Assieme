@@ -79,7 +79,7 @@ export function lastActivity(at?: string | null, day?: string | null, today = da
   return `Last on ${new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
 
-export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded,
+export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
   onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam }: {
   team: string | null;
   starting: Starting[];
@@ -93,6 +93,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onNewTask: () => void;
   /** A merge from the panel's review: the app-wide notice with Undo. */
   onMerged: (m: MergeResult) => void;
+  /** A merge was undone (bug 59): its agent's change is back to review. */
+  undone?: { role: string; nonce: number } | null;
   onDiscarded: (text: string) => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
@@ -114,7 +116,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [full, setFull] = useState(false);
   const [toList, setToList] = useState(0);
   const [reviewing, setReviewing] = useState<{ team: string; role: string; ahead: number } | null>(null);
-  const [merged, setMerged] = useState<{ role: string; text: string } | null>(null);
+  const [merged, setMerged] = useState<{ role: string; text: string; next?: string } | null>(null);
   const [palette, setPalette] = useState(false);
   // An answer sent from the palette: the agent's panel shows "Sent …" with Undo, as for a key on its card.
   const [answered, setAnswered] = useState<{ role: string; label: string; held: HeldAnswer | null; nonce: number } | null>(null);
@@ -152,6 +154,17 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     setMerged(null);
     setFull(false);
   }, [team]);
+
+  // Undo of a merge: the merged line goes, the agent is shown again and its change is read again at once.
+  const seenUndo = useRef(undone?.nonce);
+  useEffect(() => {
+    if (!undone || undone.nonce === seenUndo.current) return;
+    seenUndo.current = undone.nonce;
+    setMerged(null);
+    setReviewing(null);
+    if (team) setChosen({ team, sel: { kind: "agent", role: undone.role } });
+    refresh();
+  }, [undone, team, refresh]);
 
   // A link from outside names its team. A review opens for that team at once; an agent is selected once that team's
   // map is in, and never a same-named agent of another team. A link acts once.
@@ -312,7 +325,11 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     <Review key={`${reviewing.team}/${reviewing.role}`} team={reviewing.team} role={reviewing.role}
       from={sel?.kind === "agent" ? sel.role : reviewing.role} onBack={() => setReviewing(null)}
       onMerged={(m) => {
-        setMerged({ role: m.role, text: `Merged into ${m.base} · ${reviewing.ahead === 1 ? "1 commit" : `${reviewing.ahead} commits`}` });
+        // the next change in merge order opens, not the agent that just stopped
+        const flat = (model?.order ?? []).flatMap((s) => s.roles);
+        const next = flat.includes(m.role) ? flat.filter((r) => r !== m.role)[flat.indexOf(m.role)] : undefined;
+        setMerged({ role: m.role, next, text: `Merged into ${m.base} · ${reviewing.ahead === 1 ? "1 commit" : `${reviewing.ahead} commits`}` });
+        if (next && team) setChosen({ team, sel: { kind: "agent", role: next } });
         setReviewing(null);
         onMerged(m);
         refresh();
@@ -376,7 +393,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         {failure && <p className="panel-failed" role="alert">{failure}</p>}
         {reviewPanel}
         {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
-        {!reviewing && merged && (selectedPane?.role === merged.role || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
+        {!reviewing && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
         {!reviewing && selectedPane && (
           <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull} watchOnly={watchOnly}
             fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === dayKey())}
