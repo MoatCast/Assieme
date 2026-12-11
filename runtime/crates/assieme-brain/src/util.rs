@@ -1,5 +1,5 @@
 //! Small readers the brain shares: JSON values from agents' logs, settings and team files, times, lines, file
-//! patterns and programs on PATH. Checked by `tests/util.rs` on the recorded cases in `tests/data/util.json`.
+//! patterns and programs on PATH. Checked by `tests/it/util.rs` on the recorded cases in `tests/data/util.json`.
 use jiff::Timestamp;
 use serde_json::Value;
 use std::fmt::Write;

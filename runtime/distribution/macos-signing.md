@@ -62,7 +62,7 @@ The tag release is the Developer ID/notarization check. If signing,
 notarization or Gatekeeper assessment fails, the build fails and nothing
 publishes. No separate manual workflow receives Apple credentials.
 
-For native scratch checks, `tests/macos.rs` verifies launchd isolation and the
+For native scratch checks, `tests/it/macos.rs` verifies launchd isolation and the
 embedded identity. Compile `crates/assieme-core/tests/macos-dyld.c` with `cc`
 for a non-Apple probe: with no arguments it checks that DYLD_LIBRARY_PATH equals
 `/assieme-identity-test`; with core PID and caller PID arguments it checks their

@@ -1,5 +1,6 @@
-//! Shared test helpers: `mod testkit;` in a test file. A temporary HOME and state folder, a temporary git repository
-//! with one commit, and a fake core that logs every request and answers from a table.
+//! Shared test helpers: `use crate::testkit;` in a test module, `review::testkit` in unit tests. A temporary HOME and
+//! state folder, a temporary git repository with one commit, and a fake core that logs every request and answers from
+//! a table.
 #![allow(dead_code)]
 use serde_json::{Value, json};
 use std::collections::HashMap;
