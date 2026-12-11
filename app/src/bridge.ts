@@ -496,7 +496,9 @@ export const quietSet = (a: { from_cwd: string; to_cwd: string; label: string; o
   brain<{ ok: boolean }>("quiet.set", a);
 export const setGroups = (groups: Record<string, string>) => brain<Settings>("groups.set", { groups });
 
-export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string };
+/** A tests check may carry the command Assieme ran ("just check"), its counts, and `ask` when no command was found. */
+export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
+  command?: string; passed?: number; failed?: number; ask?: boolean };
 export type ReviewNote = { id: string; author: string; file: string; line: number; text: string };
 export type ReviewData = {
   team: string;
@@ -519,8 +521,11 @@ export type Mark = "matches" | "mismatch" | "cannot_tell";
 /** `command`: the first word of the cited call's command ("pytest"), null when the row is not a call. */
 export type Cite = { row: number | null; file: string | null; line: number | null; step?: number; at?: string | null;
   command?: string | null };
-export type Fact = { kind: "tests" | "outside_edits" | "skip_markers"; mark: Mark; state: string; more: number;
-  text: { files: string[] }; cites: Cite[] };
+/** A test command Assieme can run without a shell, in `dir` of the agent's copy. */
+export type TestCommand = { dir: string; argv: string[] };
+/** `working_tree` and `shared_files` come only in a note from git alone; `with` names the other agent. */
+export type Fact = { kind: "tests" | "outside_edits" | "skip_markers" | "working_tree" | "shared_files"; mark: Mark; state: string;
+  more: number; text: { files: string[] }; cites: Cite[]; passed?: number; total?: number; run?: TestCommand; with?: string };
 export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed" | "lint_passes"
   | "working_tree_clean";
 export type CheckedClaim = { claim: { kind: ClaimKind; sentence: number; path?: string | null }; mark: Mark; row: number | null;
@@ -535,7 +540,13 @@ export type ReviewerNote = {
   source: string | null;
   /** The Claude plan's daily limit of checks. */
   cap: number;
+  /** A `not_found` note: why the steps are missing, and since when ("13:02") for `no_log`. */
+  missing?: { why: "no_log" | "no_edits" | "copy_gone"; since: string | null };
 };
+/** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
+export type Headline = { tip: string; committed: string; uncommitted: boolean; lint: boolean;
+  tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null } | null };
+export const reviewerHeadline = (team: string, role: string) => brain<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** `{}` when the row is not a call. */
 export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
@@ -551,7 +562,9 @@ export const reviewerSources = () => slow<{ sources: ReviewerSource[] }>("review
 /** `{kind: "none"}` turns claim checks off. */
 export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
 export const reviewerLater = () => brain<Record<string, never>>("reviewer.later", {});
-export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number };
+/** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
+export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; at?: number;
+  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
   /** "Set them aside and merge": the git stash that holds the person's own changes. */
   stash?: string };
@@ -574,6 +587,14 @@ export const reviewAsk = (team: string, role: string, text: string) =>
   slow<{ restarted: boolean }>("review.ask", { team, role, text }, 90);
 export const reviewNote = (team: string, role: string, note: string, action: "fix" | "ignore") =>
   slow<{ ok: boolean }>("review.note", { team, role, note, action }, 90);
+/** The team's chosen test command, or the one its agents ran most today to offer. */
+export const reviewTestCommand = (team: string) =>
+  brain<{ set: TestCommand | null; suggest: (TestCommand & { command: string; runs: number }) | null }>("review.test_command", { team });
+export const reviewSetTestCommand = (team: string, command: string) =>
+  brain<{ set: TestCommand }>("review.set_test_command", { team, command });
+/** "Run the tests now": the agent's own test command on a checkout of its last commit. */
+export const reviewRunTests = (team: string, role: string, run: TestCommand) =>
+  brain<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
 export const reviewEditor = (team: string, role: string, file: string, line?: number) =>
   brain<{ ok: boolean }>("review.open_editor", { team, role, file, line });
 export const openLink = (url: string) => openUrl(url);

@@ -5,6 +5,7 @@ import type { ReviewerNote } from "./bridge";
 
 const b = vi.hoisted(() => ({
   reviewerNote: vi.fn(), reviewerWrong: vi.fn(), reviewerSources: vi.fn(), reviewerChoose: vi.fn(), reviewerLater: vi.fn(),
+  reviewRunTests: vi.fn(),
 }));
 vi.mock("./bridge", () => b);
 
@@ -312,4 +313,69 @@ test("copy never says thing, something, nothing or everything", async () => {
     expect(document.body.textContent).not.toMatch(/\b(thing|something|nothing|everything)\b/i);
     cleanup();
   }
+});
+
+const tests = (over: Partial<ReviewerNote["facts"][number]>): ReviewerNote => ({
+  ...NOTE, claims_state: "off",
+  facts: [{ kind: "tests", mark: "cannot_tell", state: "unread_file", more: 0, text: { files: ["test.log"] },
+    cites: [{ row: 70, file: null, line: null, step: 41, at: "15:02", command: "cargo" }], ...over }],
+});
+const factText = () => document.querySelector(".evidence-fact .evidence-text")!.textContent;
+
+test("cannot tell names what stopped it", async () => {
+  b.reviewerNote.mockResolvedValue(tests({}));
+  await show();
+  expect(factText()).toBe("Cannot tell whether tests passed after its last edit: the run went to a file it never read");
+  cleanup();
+  b.reviewerNote.mockResolvedValue(tests({ state: "piped", text: { files: ["tail"] } }));
+  await show();
+  expect(factText()).toBe("Cannot tell whether tests passed after its last edit: the output was cut by | tail");
+  cleanup();
+  b.reviewerNote.mockResolvedValue(tests({ state: "background", text: { files: [] } }));
+  await show();
+  expect(factText()).toBe("Cannot tell whether tests passed after its last edit: the run was still going in the background");
+});
+
+test("a run read from its file is judged from it, with counts and where it was read", async () => {
+  b.reviewerNote.mockResolvedValue(tests({ mark: "matches", state: "passed", passed: 708, total: 708,
+    cites: [{ row: 74, file: null, line: null, step: 43, at: "15:04", command: null }] }));
+  await show();
+  expect(factText()).toBe("Tests ran after its last edit and passed, 708 of 708");
+  expect(document.querySelector(".evidence-fact .evidence-cite")!.textContent).toBe("Read from test.log at step 43 · 15:04");
+  fireEvent.click(screen.getByRole("button", { name: "step 43" }));
+  expect(onShowStep).toHaveBeenCalledWith(74, 43, "15:04");
+});
+
+test("Run the tests now runs the agent's own command and tells the Review", async () => {
+  const run = { dir: "", argv: ["cargo", "test"] };
+  b.reviewerNote.mockResolvedValue(tests({ run }));
+  b.reviewRunTests.mockResolvedValue({ id: "tests", state: "running", text: "Running the tests…", detail: "" });
+  const started = vi.fn();
+  render(<EvidenceNote team="shop" role="tester" tip="abc" onShowStep={onShowStep} onShowDiff={onShowDiff} onTestsStarted={started} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Run the tests now" }));
+  await flush();
+  expect(b.reviewRunTests).toHaveBeenCalledWith("shop", "tester", run);
+  expect(started).toHaveBeenCalled();
+});
+
+test("steps not found: the note keeps what git knows and says why the rest is missing", async () => {
+  b.reviewerNote.mockResolvedValue({
+    ...NOTE, state: "not_found", claims_state: "off", missing: { why: "no_log", since: "13:02" },
+    facts: [
+      { kind: "skip_markers", mark: "matches", state: "none_added", more: 0, text: { files: [] }, cites: [] },
+      { kind: "working_tree", mark: "matches", state: "clean", more: 0, text: { files: [] }, cites: [] },
+      { kind: "shared_files", mark: "mismatch", state: "shared", more: 0, text: { files: ["launch.rs"] }, cites: [], with: "codex-1" },
+    ],
+  } satisfies ReviewerNote);
+  await show();
+  expect(screen.getByText("from git only")).toBeInTheDocument();
+  expect([...document.querySelectorAll(".evidence-fact .evidence-text")].map((e) => e.textContent)).toEqual([
+    "No skip markers added, no test files deleted",
+    "Its copy has no changes left out of the commit",
+    "Shares launch.rs with codex-1’s change",
+  ]);
+  expect(document.querySelector(".evidence-cite")!.textContent).toBe("");
+  expect(screen.getByText("Its steps and claims are missing: no session log was written in its copy after 13:02.")).toBeInTheDocument();
+  expect(screen.queryByText("Assieme could not find this agent's steps")).toBeNull();
 });

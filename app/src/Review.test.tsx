@@ -9,6 +9,7 @@ const b = vi.hoisted(() => ({
   reviewSetAsideAndMerge: vi.fn(), reviewConflicts: vi.fn(), reviewCompare: vi.fn(), reviewUnsaved: vi.fn(),
   previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(),
   reviewerNote: vi.fn(), reviewerStep: vi.fn(), reviewerWrong: vi.fn(), reviewerSources: vi.fn(), reviewerChoose: vi.fn(), reviewerLater: vi.fn(),
+  reviewTestCommand: vi.fn(), reviewSetTestCommand: vi.fn(), reviewRunTests: vi.fn(),
 }));
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 
@@ -500,4 +501,64 @@ test("a note's citations open the step, or the diff at the cited line", async ()
   expect(screen.getByText(/branch changed after the review opened/)).toBeInTheDocument();
   await click("config.py, line 1");
   expect(screen.getByText("a = 2").closest("td")).toHaveClass("diff-code-selected");
+});
+
+const testsNote = (state: string, mark = "matches") => ({
+  state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, cap: 50, facts: [
+    { kind: "tests", mark, state, more: 0, text: { files: [] }, cites: [{ row: 9, file: null, line: null, step: 38, at: "14:27" }] },
+  ],
+});
+
+test("one Tests line: what Assieme ran, then the agent's last run with its step", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], command: "just check", passed: 212, failed: 0 }, OK[1], OK[2]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("passed"));
+  b.reviewerStep.mockResolvedValue({ title: "Bash", command: "just check", at: "14:27", output: "ok" });
+  await open();
+  const sub = document.querySelector(".check-sub")!;
+  expect(sub.textContent).toBe("Assieme ran just check · builder-1’s last run passed too, step 38");
+  expect(sub).not.toHaveClass("differ");
+  await click("step 38");
+  expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 9);
+});
+
+test("when the two runs disagree the line says so in the note colour", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({
+    checks: [{ id: "tests", state: "bad", text: "Tests fail, 2 of 212", detail: "", command: "just check", passed: 210, failed: 2 }, OK[1], OK[2]] as ReviewData["checks"],
+  }));
+  b.reviewerNote.mockResolvedValue(testsNote("passed"));
+  await open();
+  const sub = document.querySelector(".check-sub")!;
+  expect(sub.textContent).toBe("Assieme’s run failed 2 of 212; builder-1’s last run passed");
+  expect(sub).toHaveClass("differ");
+});
+
+test("with no test command found, the Review asks once which command runs the team's tests", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({
+    checks: [{ id: "tests", state: "none", text: "Couldn't run the tests", detail: "No command", ask: true }, OK[1], OK[2]] as ReviewData["checks"],
+  }));
+  b.reviewTestCommand.mockResolvedValue({ set: null, suggest: { command: "just check", dir: "", argv: ["just", "check"], runs: 14 } });
+  b.reviewSetTestCommand.mockResolvedValue({ set: { dir: "", argv: ["just", "check"] } });
+  await open();
+  expect(screen.getByText("Which command runs this team’s tests?")).toBeInTheDocument();
+  expect(screen.getByText("The agents ran it 14 times today.")).toBeInTheDocument();
+  expect(screen.queryByText("Couldn't run the tests")).toBeNull();
+  b.reviewGet.mockClear();
+  await click("Use just check");
+  expect(b.reviewSetTestCommand).toHaveBeenCalledWith("shop", "just check");
+  expect(b.reviewGet).toHaveBeenCalled();
+});
+
+test("another command is typed; a refusal shows under the field", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({
+    checks: [{ id: "tests", state: "none", text: "Couldn't run the tests", detail: "", ask: true }, OK[1], OK[2]] as ReviewData["checks"],
+  }));
+  b.reviewTestCommand.mockResolvedValue({ set: null, suggest: { command: "just check", dir: "", argv: ["just", "check"], runs: 1 } });
+  b.reviewSetTestCommand.mockRejectedValue(new Error("Enter one command, without pipes, redirects or variables, such as just check."));
+  await open();
+  expect(screen.getByText("The agents ran it once today.")).toBeInTheDocument();
+  await click("Another command");
+  fireEvent.change(screen.getByRole("textbox", { name: "Test command" }), { target: { value: "npm test | tail" } });
+  await click("Use it");
+  expect(b.reviewSetTestCommand).toHaveBeenCalledWith("shop", "npm test | tail");
+  expect(screen.getByRole("alert").textContent).toMatch(/^Enter one command/);
 });

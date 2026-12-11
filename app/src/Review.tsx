@@ -7,11 +7,12 @@ import "react-diff-view/style/index.css";
 import {
   agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
   reviewSetAsideAndMerge, reviewUnsaved, reviewerStep,
-  type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView,
+  type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { EvidenceNote } from "./EvidenceNote";
 import { PreviewGroup, usePreviews } from "./Preview";
+import { TestQuestion, testsSub } from "./ReviewTests";
 import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
 
@@ -57,12 +58,12 @@ function rich(id: string, text: string): ReactNode {
   return text;
 }
 
-function CheckRow({ check, links }: { check: ReviewCheck; links?: ReactNode }) {
+function CheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
   return (
     <>
       <div className={`check check-${check.state}`}>
         <span className="check-mark" aria-label={{ ok: "Passed", bad: "Problem", warn: "Note", running: "Running", none: "Not checked" }[check.state]}>{MARKS[check.state]}</span>
-        <div className="check-body"><span>{rich(check.id, check.text)}</span>{links}</div>
+        <div className="check-body"><span>{rich(check.id, check.text)}{sub}</span>{links}</div>
       </div>
       {check.detail && <pre className="check-detail">{check.detail}</pre>}
     </>
@@ -276,6 +277,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
+  const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
   const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
   const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
@@ -382,6 +384,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     return null;
   };
   const unsaved = UNSAVED_REFUSAL.test(problem);
+  const showStep = (row: number, n: number, when: string | null) =>
+    void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
 
   return (
     <div className="review">
@@ -421,7 +425,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                 return <CheckRow key={seg} check={{ ...c, text: seg }}
                   links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
               })
-              : <CheckRow key={c.id} check={c} links={follow(c)} />)}
+              : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh.current()} />
+              : <CheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />)}
             {open > 0 && (
               <div className="check check-warn">
                 <span className="check-mark">!</span>
@@ -431,8 +436,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             )}
           </div>
           <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
-            onShowStep={(row, n, when) => void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }))}
-            onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }} />
+            onShowStep={showStep}
+            onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
+            onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh.current()} />
           <PreviewGroup team={team} role={role} pv={pv} />
           <div className="side-group files">
             <h2>Files</h2>
