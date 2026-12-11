@@ -7,6 +7,7 @@ import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
 import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
+import { usePoll } from "./usePoll";
 
 // idle says only that it isn't working: an agent waiting for work, or one stopped at a screen, isn't done
 const STATE: Record<Pane["state"], string> = {
@@ -69,24 +70,14 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
     };
   }, [team, pollMs]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const w = await reviewWaiting();
-        if (!stopped) setWaiting(w);
-      } catch {
-        // the view's own poll shows "Reconnecting…"
-      }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [pollMs]);
+  usePoll(async (live) => {
+    try {
+      const w = await reviewWaiting();
+      if (live()) setWaiting(w);
+    } catch {
+      // the view's own poll shows "Reconnecting…"
+    }
+  }, pollMs, []);
 
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (

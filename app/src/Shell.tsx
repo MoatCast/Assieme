@@ -17,6 +17,7 @@ import TeamBrief from "./TeamBrief";
 import Window, { type OpenLink } from "./Window";
 import "./Shell.css";
 import { agentsCount, errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 type Tab = "first-run" | "window";
 
@@ -65,15 +66,14 @@ export default function Shell() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [askingByTeam, setAskingByTeam] = useState<Asking>({});
-  useEffect(() => {
-    let stopped = false;
-    const poll = () => listTeams()
-      .then(({ teams }) => !stopped && setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!]))))
-      .catch(() => {}); // the next poll tries again
-    void poll();
-    const timer = setInterval(poll, 5000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, []);
+  usePoll(async (live) => {
+    try {
+      const { teams } = await listTeams();
+      if (live()) setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!])));
+    } catch {
+      // the next poll tries again
+    }
+  }, 5000, []);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);

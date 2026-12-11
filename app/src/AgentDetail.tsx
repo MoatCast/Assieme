@@ -9,6 +9,7 @@ import { useMusicianMode } from "./musicianMode";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet, SidePanel } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 /** "Ran pytest, failed" with the program in the mono face, as on Paper. */
 function Recent({ text }: { text: string }) {
@@ -138,24 +139,14 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
 }) {
   const [d, setD] = useState<Detail | null>(null);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const got = await agentDetail(team, role);
-        if (!stopped) setD(got);
-      } catch {
-        // the last answer stays on screen; the map behind it says Reconnecting
-      }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [team, role, pollMs]);
+  usePoll(async (live) => {
+    try {
+      const got = await agentDetail(team, role);
+      if (live()) setD(got);
+    } catch {
+      // the last answer stays on screen; the map behind it says Reconnecting
+    }
+  }, pollMs, [team, role]);
 
   return (
     <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined} onClose={onClose}>

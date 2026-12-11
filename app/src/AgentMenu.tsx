@@ -7,6 +7,7 @@ import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, TextAction } from 
 import "./Sheets.css";
 import "./AgentMenu.css";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
 const toolName = (t: ContainerState["tool"]) => (t === "container" ? "Apple’s container tool" : "Docker");
@@ -96,26 +97,19 @@ export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent
   const ready = !!state?.running && state.image_ready;
   useEffect(() => { onReady?.(ready); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const s = await containerStatus(agent);
-        if (stopped) return;
-        setState(s);
-        if (build && (s.image_ready || (await terminalState(build)) === "finished")) {
-          if (!s.image_ready) setError("The build didn’t finish. Its terminal shows why; try again.");
-          setBuild(null);
-        }
-      } catch (e) {
-        if (!stopped) setError(errorText(e));
+  usePoll(async (live) => {
+    try {
+      const s = await containerStatus(agent);
+      if (!live()) return;
+      setState(s);
+      if (build && (s.image_ready || (await terminalState(build)) === "finished")) {
+        if (!s.image_ready) setError("The build didn’t finish. Its terminal shows why; try again.");
+        setBuild(null);
       }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [agent, build, pollMs]);
+    } catch (e) {
+      if (live()) setError(errorText(e));
+    }
+  }, pollMs, [agent, build]);
 
   const act = async (f: () => Promise<unknown>) => {
     setError("");

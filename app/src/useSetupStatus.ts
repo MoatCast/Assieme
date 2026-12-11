@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { setupStatus, type SetupStatus } from "./bridge";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 
 /** The setup status, asked every pollMs, one call at a time, only while `enabled`:
@@ -9,28 +10,17 @@ export function useSetupStatus(enabled: boolean, pollMs = 3000) {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!enabled) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const s = await setupStatus();
-        if (!stopped) {
-          setStatus(s);
-          setError("");
-        }
-      } catch (e) {
-        if (!stopped) setError(errorText(e));
+  usePoll(async (live) => {
+    try {
+      const s = await setupStatus();
+      if (live()) {
+        setStatus(s);
+        setError("");
       }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [enabled, pollMs]);
+    } catch (e) {
+      if (live()) setError(errorText(e));
+    }
+  }, pollMs, [], enabled);
 
   return { status, error };
 }

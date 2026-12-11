@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { activityList, heldSendNow, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
 import { dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented } from "./ui";
 import "./Activity.css";
+import { usePoll } from "./usePoll";
 
 const FILTERS = [{ value: "all", label: "All" }, { value: "you", label: "By you" }, { value: "auto", label: "By Assieme" }] as const;
 type Filter = (typeof FILTERS)[number]["value"];
@@ -59,24 +60,14 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const r = await activityList(team, filter);
-        if (!stopped) { setRows(r.rows); setFailed(false); }
-      } catch {
-        if (!stopped) setFailed(true); // an earlier list stays on screen
-      }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [team, filter, pollMs, tick]);
+  usePoll(async (live) => {
+    try {
+      const r = await activityList(team, filter);
+      if (live()) { setRows(r.rows); setFailed(false); }
+    } catch {
+      if (live()) setFailed(true); // an earlier list stays on screen
+    }
+  }, pollMs, [team, filter, tick]);
 
   const agents = [...new Set([...(rows ?? []).map((r) => r.agent).filter((a): a is string => !!a), ...(agent ? [agent] : [])])].sort();
   const shown = (rows ?? []).filter((r) => !agent || r.agent === agent);

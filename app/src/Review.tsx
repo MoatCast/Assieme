@@ -16,6 +16,7 @@ import { TestQuestion, testsSub } from "./ReviewTests";
 import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
 import { errorText, NOT_YET, plural } from "./format";
+import { usePoll } from "./usePoll";
 
 const Refused = ({ text }: { text: string }) => {
   const { message, detail } = splitDetail(text);
@@ -277,36 +278,23 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
-  const refresh = useRef<() => void>(() => {});
   const loaded = useRef(false);
   const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
   const pv = usePreviews(pollMs);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      clearTimeout(timer);
-      try {
-        const d = await reviewGet(team, role, !loaded.current);
-        if (!stopped) {
-          if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
-          loaded.current = true;
-          setData(d);
-          setCheckedAt(new Date().toTimeString().slice(0, 5));
-        }
-      } catch (e) {
-        if (!stopped && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
+  const refresh = usePoll(async (live) => {
+    try {
+      const d = await reviewGet(team, role, !loaded.current);
+      if (live()) {
+        if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
+        loaded.current = true;
+        setData(d);
+        setCheckedAt(new Date().toTimeString().slice(0, 5));
       }
-      if (!stopped) timer = setTimeout(poll, pollMs);
-    };
-    refresh.current = () => void poll();
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [team, role, pollMs]);
+    } catch (e) {
+      if (live() && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
+    }
+  }, pollMs, [team, role]);
 
   useEffect(() => {
     let stopped = false;
@@ -324,7 +312,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     } catch (e) {
       setDialog(null);
       setProblem(words(e));
-      refresh.current();
+      refresh();
     } finally {
       setBusy(false);
     }
@@ -360,12 +348,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
     await reviewNote(team, role, id, action);
     if (action === "fix") setSent(`Sent the note to ${role}.`);
-    refresh.current();
+    refresh();
   });
   const fixAll = () => act(async () => {
     for (const n of data.notes) await reviewNote(team, role, n.id, "fix");
     setSent(open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
-    refresh.current();
+    refresh();
   });
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
   const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
@@ -424,7 +412,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                 return <CheckRow key={seg} check={{ ...c, text: seg }}
                   links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
               })
-              : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh.current()} />
+              : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
               : <CheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />)}
             {open > 0 && (
               <div className="check check-warn">
@@ -437,7 +425,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
             onShowStep={showStep}
             onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
-            onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh.current()} />
+            onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh()} />
           <PreviewGroup team={team} role={role} pv={pv} />
           <div className="side-group files">
             <h2>Files</h2>
@@ -482,7 +470,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               const r = await reviewAsk(team, role, request);
               setRequest("");
               setSent(r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
-              refresh.current();
+              refresh();
             })}>Send to {role}</Key>
           </>}>
           <textarea {...PLAIN_TEXT} className="review-ask" aria-label="Your request" autoFocus rows={4} value={request}
