@@ -3,8 +3,8 @@ import { diagnostics, serviceDetails, serviceInstall, type ServiceDetails } from
 import { Key, TextAction } from "./ui";
 import StageSlot from "./StageSlot";
 import "./Setup.css";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const LONG_MS = 20_000;
 
 /** The background service as a full screen (Paper 0a "getting Assieme ready" and "taking longer", 0b "stopped" and
@@ -25,7 +25,7 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
   }, [phase, longMs]);
   // The service's own steps and log, asked for only while Show details is open, and again each time it opens.
   useEffect(() => {
-    if (showing) serviceDetails().then(setDetails, (e) => setDetails({ state: "failed", reason: message(e), steps: [], log: "" }));
+    if (showing) serviceDetails().then(setDetails, (e) => setDetails({ state: "failed", reason: errorText(e), steps: [], log: "" }));
   }, [showing, failed]);
 
   const start = async () => {
@@ -44,7 +44,7 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
       await navigator.clipboard.writeText(await diagnostics());
       setCopied("Copied");
     } catch (e) {
-      setCopied(`Couldn’t copy: ${message(e)}`);
+      setCopied(`Couldn’t copy: ${errorText(e)}`);
     }
   };
   const detailsLink = <TextAction onClick={() => setShowing((s) => !s)} aria-expanded={showing}>Show details ›</TextAction>;

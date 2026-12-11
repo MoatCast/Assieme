@@ -6,6 +6,7 @@ import { UndoButton } from "./UndoButton";
 import { tokens } from "./listModel";
 import { AssiemeBadge, Key, Spinner } from "./ui";
 import "./FixRow.css";
+import { errorText } from "./format";
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -55,7 +56,7 @@ function SendNow({ team, role, onChanged }: { team: string; role: string; onChan
       onChanged?.();
     } catch (e) {
       setState("idle");
-      setNote(e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+      setNote(errorText(e));
     }
   };
   return (

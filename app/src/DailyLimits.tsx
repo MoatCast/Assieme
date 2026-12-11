@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { budgetSet, budgetWarnAt, fieldOf, isNotAvailableYet, teamMap, type AgentKind, type Budget, type Limit } from "./bridge";
+import { budgetSet, budgetWarnAt, fieldOf, teamMap, type AgentKind, type Budget, type Limit } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import { kindName } from "./kinds";
 import { tokens } from "./listModel";
@@ -10,7 +10,6 @@ import "./Sheets.css";
 const ALL = "*";
 const shown = (n: number | null) => (n ? String(n / 1e6) : "");
 const millions = (text: string) => Number(text.replace(",", "."));
-const plain = (e: unknown) => (isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message);
 
 /** The early warning line (Paper "At 80% of a limit"): shown under Team overview's token bar once the team reaches its
  *  "Tell me at" share of the day's limit; null before that or when either number is off. */
@@ -59,13 +58,13 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
         try {
           await budgetWarnAt(team, percent);
         } catch (e) {
-          setError(`The limits were saved. “Tell me at” was not: ${plain(e)}`);
+          setError(`The limits were saved. “Tell me at” was not: ${fieldOf(e).message}`);
           return;
         }
       }
       onClose();
     } catch (e) {
-      setError(plain(e));
+      setError(fieldOf(e).message);
     } finally {
       saving.current = false;
       setPending(false);

@@ -4,8 +4,8 @@
 import { useState, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
@@ -49,7 +49,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
       }
       onChanged();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setPending(false);
     }
@@ -112,7 +112,7 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
       if (r.ok) onSent(r.at);
       else setNote(r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setPending(false);
     }
@@ -146,7 +146,7 @@ export function TellField({ team, role }: { team: string; role: string }) {
       const r = await agentHint(team, role, text.trim());
       if (r.ok) { setText(""); setSentAt(r.at); setNote(""); } else setNote(r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setPending(false);
     }

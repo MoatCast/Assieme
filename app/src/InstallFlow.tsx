@@ -8,6 +8,7 @@ import { installAgentOn, setupStatusOn, signinAgentOn } from "./remote";
 import Terminal from "./Terminal";
 import { CheckRow, Key, Spinner, TextAction } from "./ui";
 import { SheetHead } from "./SetupSheet";
+import { errorText } from "./format";
 
 type Step = "confirm" | "installing" | "failed" | "signin";
 
@@ -44,7 +45,6 @@ export const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName
     guideName: "Cursor’s install guide",
   },
 };
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // Escape sequences: colours, cursor moves, titles and links. What's left is the text the person sees.
 const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g;
@@ -95,7 +95,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
   const hints = step === "signin" ? signinHints(printed) : {};
   const name = commands?.[agent]?.name ?? kindName(agent);
 
-  useEffect(() => { void setupCommands().then(setCommands).catch((e) => setError(message(e))); }, []);
+  useEffect(() => { void setupCommands().then(setCommands).catch((e) => setError(errorText(e))); }, []);
 
   const begin = async (kind: "install" | "signin") => {
     setError("");
@@ -115,7 +115,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
       setAddress(a);
       if (kind === "install") setStep("installing");
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
       if (kind === "install") setStep("failed");
     } finally {
       setBusy(false);
@@ -147,7 +147,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
         }
         if (!stopped) setError("");
       } catch (e) {
-        if (!stopped) setError(`Couldn’t check the installer: ${message(e)}`);
+        if (!stopped) setError(`Couldn’t check the installer: ${errorText(e)}`);
       }
       if (!stopped) timer = setTimeout(poll, pollMs);
     };

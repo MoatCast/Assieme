@@ -8,6 +8,7 @@ import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet, SidePanel } from "./ui";
 import type { Instrument } from "./instruments";
+import { errorText } from "./format";
 
 /** "Ran pytest, failed" with the program in the mono face, as on Paper. */
 function Recent({ text }: { text: string }) {
@@ -39,7 +40,7 @@ function ToolsSection({ team, role, onChanged }: { team: string; role: string; o
   if (!toolSummary(t.items, t.value)) {
     return t.notices.length ? <section><b>Skills and servers</b>{t.notices.map((n) => <p className="fine" key={n}>{n}</p>)}</section> : null;
   }
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setError(errorText(e));
   const done = async (v: ToolChoice) => {
     setPicking(false);
     setError("");
@@ -104,7 +105,7 @@ function InstrumentSection({ team, role }: { team: string; role: string }) {
       await agentSetMusician(team, role, m);
       forgetBand(team);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   };
   const name = PLAYS.find(([m]) => m === seat.musician)?.[1] ?? seat.musician;
@@ -181,7 +182,7 @@ export function AgentMoreMenu({ team, role, full, question, onDetails, onFullSiz
 }) {
   const [asking, setAsking] = useState<"stop" | "remove" | null>(null);
   const [busy, setBusy] = useState(false);
-  const fail = (e: unknown) => onNote({ text: e instanceof Error ? e.message : String(e) }); // NotAvailableYet carries its plain message
+  const fail = (e: unknown) => onNote({ text: errorText(e) });
   const run = async (call: () => Promise<{ ok: boolean; detail: string }>, done: string, startAgain = false) => {
     setBusy(true);
     try {

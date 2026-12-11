@@ -3,6 +3,7 @@ import { getSettings, keepAwake, type AssistantApp, type Settings } from "./brid
 import { Key, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./PhoneGuide.css";
+import { errorText } from "./format";
 
 /** Step 18a: reaching your own Claude Code or Codex session from your phone (Paper "v2 — Assistants and phone: phone
  *  guide"). Assieme is installed in those apps from Settings; the session's own remote control does the rest. */
@@ -23,16 +24,15 @@ const SESSIONS = [
   },
 ] as const;
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** `onValues` hands a saved change to Settings, so its own Keep awake switch follows this one. */
 export default function PhoneGuide({ apps, onClose, onValues }: { apps: AssistantApp[]; onClose: () => void; onValues?: (v: Settings) => void }) {
   const { ref, onKeyDown } = useModal(onClose, []);
   const [awake, setAwake] = useState<boolean | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch((e) => setError(message(e))); }, []);
+  useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch((e) => setError(errorText(e))); }, []);
   const toggle = (on: boolean) => keepAwake(on).then((v) => { setAwake(v.keep_awake === true); onValues?.(v); setError(""); })
-    .catch((e) => setError(message(e)));
+    .catch((e) => setError(errorText(e)));
   const installed = (app: string) => apps.some((a) => a.app === app && a.installed);
   return (
     <div className="modal-dim">

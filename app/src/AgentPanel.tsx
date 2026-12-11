@@ -15,12 +15,12 @@ import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
 import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
+import { errorText } from "./format";
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
 /** The pause card's label: Assieme's own pause after a suggestion, or the rule that paused it (Paper "pause card"). */
 const pausedBy = (p: { at: string; reason?: string }) => {
@@ -59,7 +59,7 @@ function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
       setNote(r.ok ? "" : r.detail);
       onChanged();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setStopping(false);
     }
@@ -105,7 +105,7 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
     try {
       setAddress((await agentSignin(team, pane.role)).address);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   useEffect(() => {
@@ -120,7 +120,7 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
         if (got.state === "waiting") timer = setTimeout(poll, 2000);
         else onChanged();
       } catch (e) {
-        if (!stopped) setError(message(e));
+        if (!stopped) setError(errorText(e));
       }
     };
     void poll();
@@ -156,7 +156,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
       onChanged();
     } catch (e) {
       setState("idle");
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   return (
@@ -271,7 +271,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       const r = await call();
       setNote(r.ok ? "" : r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     }
     onChanged();
   };
@@ -281,7 +281,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       if (r.ok) setSent(null);
       else setNote(r.detail);
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     }
     onChanged();
   };

@@ -5,9 +5,9 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
 import { Key, MenuButton, MenuItem, SidePanel, TextAction, Toggle } from "./ui";
+import { errorText } from "./format";
 
 export const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Whether Docker Desktop (or Apple's container tool) is on this Mac, for agents that run in a container. */
 export function useContainer(on: boolean, agent: RoleDraft["agent"]) {
@@ -38,7 +38,7 @@ export default function AgentMore({ role, roles, musician, project, onEdit, onBr
     try {
       onEdit({ brief: (await improveBrief(project, role)).brief });
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setImproving(false);
     }

@@ -2,8 +2,8 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
 import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
 import "./Preview.css";
+import { errorText } from "./format";
 
-const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const keyOf = (team: string, role: string) => `${team}/${role}`;
 /** "localhost:5174", as Paper shows it. */
 export const host = (p: Preview) => (p.url ?? "").replace(/^https?:\/\//, "");
@@ -84,7 +84,7 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
     try {
       await fn();
     } catch (e) {
-      setProblem(words(e));
+      setProblem(errorText(e));
     } finally {
       setBusy(false);
       void poll();

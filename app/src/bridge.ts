@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { kindName } from "./kinds";
+import { errorText } from "./format";
 
 export type Agent = {
   agent: string;
@@ -212,7 +213,7 @@ const FIELD = /^(project|roles|role:\d+|start|suggest): ([\s\S]*)$/;
 
 /** The brain's New team errors read "<field>: <message>"; anything else belongs above the Start button. */
 export function fieldOf(error: unknown): { field: string; message: string } {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorText(error);
   const m = FIELD.exec(text);
   return m ? { field: m[1], message: m[2] } : { field: "start", message: text };
 }
@@ -709,19 +710,9 @@ export const scheduleStop = (id: string) => brain<Schedule[]>("schedule.stop", {
 export const scheduleRunNow = (id: string) =>
   invoke<Schedule[]>("brain_call", { method: "schedule.run_now", params: { id }, timeoutS: 120 });
 
-// ---- Wave 1 contract (UI rebuild, 28 Nov 2026): the actions the redesigned screens need. All are served now; an
-// older background service answers "no method" for them, which `isNotAvailableYet` recognises.
-
-/** The one error an action the service doesn't serve yet gives. */
-export class NotAvailableYet extends Error {
-  constructor(readonly action: string) {
-    super("This action isn't available yet. Update Assieme to use it.");
-    this.name = "NotAvailableYet";
-  }
-}
-/** Also true for an older service that answers "no method" for a new action. */
-export const isNotAvailableYet = (e: unknown): boolean =>
-  e instanceof NotAvailableYet || /^(no method |Not ported yet: )/.test(e instanceof Error ? e.message : String(e));
+// ---- Actions the redesigned screens need. The background service is installed separately and can be older than the
+// app: it answers "no method" for an action it lacks, which `isNotAvailableYet` recognises.
+export const isNotAvailableYet = (e: unknown): boolean => /^(no method |Not ported yet: )/.test(errorText(e));
 
 /** Ok/detail, as most changes answer. */
 export type Done = { ok: boolean; detail: string };

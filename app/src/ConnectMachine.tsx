@@ -9,8 +9,8 @@ import useModal from "./useModal";
 import { PLAIN_TEXT, CheckRow, Key, TextAction } from "./ui";
 import "./Remote.css";
 import "./ConnectMachine.css";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** `gpu-box` for `dev@gpu-box.tail1.ts.net:2222`: what the core names a machine. IP addresses stay whole, as in the core. */
 export function shortName(target: string) {
   const host = target.replace(/^.*@/, "").replace(/:\d+$/, "");
@@ -47,7 +47,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     try {
       setResult(await remoteTest(t));
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -57,14 +57,14 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     try {
       setJob((await remoteSetup(t)).job);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   const terminal = () => remoteTerminal(result?.name && result.result === "needs_login" && hosts?.machines.some((m) => m.name === result.name)
-    ? { machine: result.name } : { target }).catch((e) => setError(message(e)));
+    ? { machine: result.name } : { target }).catch((e) => setError(errorText(e)));
 
   useEffect(() => {
-    remoteHosts().then(setHosts, (e) => setError(message(e)));
+    remoteHosts().then(setHosts, (e) => setError(errorText(e)));
     if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

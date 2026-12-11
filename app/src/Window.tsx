@@ -20,6 +20,7 @@ import { useShortcuts } from "./useShortcuts";
 import { useTeamMap } from "./useTeamMap";
 import "./Window.css";
 import "./WindowPanels.css";
+import { errorText } from "./format";
 
 export type OpenLink = { team: string; role: string | null; view: "review" | null; nonce: number };
 
@@ -113,7 +114,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const [said, setSaid] = useState("");
   // An action that failed: shown in the panel, not only announced, until the next action or row
   const [failure, setFailure] = useState("");
-  const failed = (e: unknown) => setFailure(e instanceof Error ? e.message : String(e));
+  const failed = (e: unknown) => setFailure(errorText(e));
   const [intoPanel, setIntoPanel] = useState(0);
   const [full, setFull] = useState(false);
   const [toList, setToList] = useState(0);
@@ -447,7 +448,7 @@ function RecentTeams() {
   const [busy, setBusy] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   useEffect(() => {
-    recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(e instanceof Error ? e.message : String(e)); });
+    recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(errorText(e)); });
   }, []);
   const again = async (name: string) => {
     setBusy(name);
@@ -455,7 +456,7 @@ function RecentTeams() {
     try {
       await teamStartAgain(name);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -465,7 +466,7 @@ function RecentTeams() {
     try {
       setTeams((await clearRecentTeams()).teams);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   };
   if (!teams?.length && !error) return null;

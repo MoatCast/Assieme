@@ -6,6 +6,7 @@ import { AGENT_KINDS, kindName } from "./kinds";
 import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, TextAction } from "./ui";
 import "./Sheets.css";
 import "./AgentMenu.css";
+import { errorText } from "./format";
 
 const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
 const toolName = (t: ContainerState["tool"]) => (t === "container" ? "Apple’s container tool" : "Docker");
@@ -108,7 +109,7 @@ export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent
           setBuild(null);
         }
       } catch (e) {
-        if (!stopped) setError(e instanceof Error ? e.message : String(e));
+        if (!stopped) setError(errorText(e));
       }
       if (!stopped) timer = setTimeout(poll, pollMs);
     };
@@ -118,7 +119,7 @@ export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent
 
   const act = async (f: () => Promise<unknown>) => {
     setError("");
-    try { await f(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { await f(); } catch (e) { setError(errorText(e)); }
   };
 
   if (!state) return null;

@@ -7,8 +7,8 @@ import SetupPage from "./SetupPage";
 import { Key } from "./ui";
 import { useSetupStatus } from "./useSetupStatus";
 import type { StageProps } from "./StageSlot";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const folder = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
@@ -51,7 +51,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
   const openTools = () => {
     setToolsError("");
     setAsked(true);
-    installTools().catch((e) => setToolsError(message(e)));
+    installTools().catch((e) => setToolsError(errorText(e)));
   };
   const git = status?.git;
   const row = (key: string, ok: boolean | null, name: React.ReactNode, what: React.ReactNode, act?: React.ReactNode) => (

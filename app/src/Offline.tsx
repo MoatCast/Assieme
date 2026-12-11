@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { serviceInstall } from "./bridge";
 import { Key } from "./ui";
+import { errorText } from "./format";
 
 /** Whether a failed call means the service is gone: its socket can't be reached (bridge.rs `connect`). A call that timed
  *  out or came back with an error did reach it, so the last view stays as it is. */
@@ -27,7 +28,7 @@ export default function Offline({ afterMs = 15000, team = false }: { afterMs?: n
     try {
       await serviceInstall(); // the view's own poll hides this once the service answers
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setStarting(false);
     }

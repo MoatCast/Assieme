@@ -31,12 +31,12 @@ import Details, { splitDetail } from "./Details";
 import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
+import { errorText } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */
 const EDITOR_KEY = "assieme.team-editor";
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const WHY: Record<string, string> = {
   "one-agent": "one agent works through the task on its own.",
@@ -222,7 +222,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     let gone = false;
     Promise.resolve(remoteCheck(machine)).then((c) => {
       if (!gone && c?.agents) setThere(Object.fromEntries(Object.entries(c.agents).map(([k, a]) => [k, !!a?.installed && !!a?.signed_in])) as Clis);
-    }, (e) => !gone && setMachineError(`${machine} can’t be reached, so its agents can’t be listed. ${message(e)}`));
+    }, (e) => !gone && setMachineError(`${machine} can’t be reached, so its agents can’t be listed. ${errorText(e)}`));
     return () => { gone = true; };
   }, [machine]);
   // Containers need Docker Desktop running and the container built: asked again every few seconds on Team and start.
@@ -266,7 +266,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       setCheck(c);
       return c;
     } catch (e) {
-      if (id === latest.current) setCheckError(message(e));
+      if (id === latest.current) setCheckError(errorText(e));
       return null;
     }
   };
@@ -362,7 +362,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const saveDefaults = (d: Partial<TeamDefaults>) => {
     const next = { agent: null, model: null, level: null, container: false, ...defaults, ...d };
     setDefaults(next);
-    void Promise.resolve(setTeamDefaults(next)).catch((e) => setStartError(message(e)));
+    void Promise.resolve(setTeamDefaults(next)).catch((e) => setStartError(errorText(e)));
   };
   const pick = (p: Preset) => {
     setImported(null);
@@ -494,7 +494,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     try {
       await folderSave(dirtyCopy.path);
     } catch (e) {
-      setStartError(message(e));
+      setStartError(errorText(e));
       setStartDetail("");
       setDirtyCopy(null);
       return;
@@ -509,7 +509,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         : (await bringOverFind()).projects.some((p) => p.label === imported.label && p.running);
       if (!still) setImported({ ...imported, running: null });
     } catch (e) {
-      setStartError(message(e));
+      setStartError(errorText(e));
     }
   };
 
@@ -540,9 +540,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
           setMachine(m); setProject(""); setCheck(null); setCheckError(""); touched();
         }}
         onUse={(p) => { touched(); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
-        onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(message(e)))} />}
+        onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
-        onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(message(e))),
+        onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
         onSaved: () => void verify(project, true), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
@@ -580,9 +580,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     const foot = docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
           <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></>
         : !box(docked)!.running ? <>{`Docker Desktop isn’t running, so ${docked.name} can’t start yet. `}
-          <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(message(e)))}>Open Docker</TextAction></>
+          <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(errorText(e)))}>Open Docker</TextAction></>
         : <>{`${docked.name}’s container isn’t built yet. The first time, it downloads about 1.5 GB. `}
-          <TextAction onClick={() => void Promise.resolve(containerBuild(docked.agent)).catch((e) => setStartError(message(e)))}>Download and build</TextAction></>}</span>
+          <TextAction onClick={() => void Promise.resolve(containerBuild(docked.agent)).catch((e) => setStartError(errorText(e)))}>Download and build</TextAction></>}</span>
       : roles.length >= 4 && practiceOn.steward !== true ? <>Teams of 4 or more run better with a steward: an extra agent that answers the others’ routine questions and passes decisions on to you.{" "}
           <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward ›</TextAction></>
       : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { setupStatus, type SetupStatus } from "./bridge";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The setup status, asked every pollMs, one call at a time, only while `enabled`:
  *  asking starts the agents' own status commands, so it runs only while a setup step or an install needs it. */
@@ -21,7 +21,7 @@ export function useSetupStatus(enabled: boolean, pollMs = 3000) {
           setError("");
         }
       } catch (e) {
-        if (!stopped) setError(message(e));
+        if (!stopped) setError(errorText(e));
       }
       if (!stopped) timer = setTimeout(poll, pollMs);
     };

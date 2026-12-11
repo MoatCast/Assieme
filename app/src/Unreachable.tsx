@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { remoteConnect, remoteTerminal, since, type Machine } from "./remote";
 import "./Remote.css";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The team view's words while a team's machine can't be reached: Paper "v2 — Team: remote machine unreachable". */
 export function awayTitle(line: Pick<Machine, "name" | "since_ms">) {
@@ -25,7 +25,7 @@ export default function Unreachable({ line, onRetried }: { line: Machine; onRetr
       else await remoteConnect(line.name);
       onRetried();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setBusy(false);
     }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import AgentMenu, { ContainerLine } from "./AgentMenu";
 import Details, { splitDetail } from "./Details";
-import { addAgentWith, fieldOf, isNotAvailableYet, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
+import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
@@ -141,7 +141,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
         started.push(n);
       } catch (e) {
-        const why = isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message;
+        const why = fieldOf(e).message;
         failed.set(why, [...(failed.get(why) ?? []), n]);
       }
     }

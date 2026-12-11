@@ -6,10 +6,10 @@ import {
 import FolderSheet from "./FolderSheet";
 import "./Settings.css";
 import { Key, Segmented, Sheet, SidePanel } from "./ui";
+import { errorText } from "./format";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const FIELD = /^(name|project|preset|task|every|run): ([\s\S]*)$/;
 
 /** When the first run after saving is, in the words the rows use. Hours count from saving. */
@@ -64,7 +64,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
       const c = await checkProject(p);
       if (id === latest.current) setCheck(c);
     } catch (e) {
-      if (id === latest.current) setErrors((x) => ({ ...x, project: message(e) }));
+      if (id === latest.current) setErrors((x) => ({ ...x, project: errorText(e) }));
     }
   };
   useEffect(() => { if (project) void verify(project); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,8 +89,8 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
     try {
       onSaved(await scheduleSave({ ...(edit ? { id: edit.id } : {}), name, project, preset, task, every }));
     } catch (e) {
-      const m = FIELD.exec(message(e));
-      setErrors(m ? { [m[1]]: m[2] } : { run: message(e) });
+      const m = FIELD.exec(errorText(e));
+      setErrors(m ? { [m[1]]: m[2] } : { run: errorText(e) });
     } finally {
       setPending(false);
     }
@@ -100,7 +100,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
     try {
       onSaved(await scheduleRemove(edit!.id));
     } catch (e) {
-      setErrors({ run: message(e) });
+      setErrors({ run: errorText(e) });
     }
   };
 
@@ -205,8 +205,8 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
   const [editing, setEditing] = useState<Schedule | "new" | null>(null);
   const [error, setError] = useState("");
   // The team choices read every preset, so they load when the page or a sheet opens; the poll reads only the rows.
-  const loadTeams = () => scheduleList(true).then((r) => { setRows(r.schedules); setTeams(r.teams ?? []); }).catch((e) => setError(message(e)));
-  const load = () => scheduleList().then((r) => setRows(r.schedules)).catch((e) => setError(message(e)));
+  const loadTeams = () => scheduleList(true).then((r) => { setRows(r.schedules); setTeams(r.teams ?? []); }).catch((e) => setError(errorText(e)));
+  const load = () => scheduleList().then((r) => setRows(r.schedules)).catch((e) => setError(errorText(e)));
   const openSheet = (s: Schedule | "new") => {
     setEditing(s);
     void loadTeams();
@@ -221,7 +221,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     try {
       setRows(await call());
     } catch (e) {
-      setError(message(e).replace(FIELD, "$2"));
+      setError(errorText(e).replace(FIELD, "$2"));
     }
   };
 

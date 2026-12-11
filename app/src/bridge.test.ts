@@ -139,10 +139,10 @@ test("the new brain calls use the brain's method names", async () => {
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.map", params: { team: "t" }, timeoutS: 60 });
 });
 
-test("NotAvailableYet names its action and is recognised", () => {
-  const err = new bridge.NotAvailableYet("teamTimeline");
-  expect(err.action).toBe("teamTimeline");
-  expect(bridge.isNotAvailableYet(err)).toBe(true);
+test("an action the background service lacks is recognised, as the plain text the bridge rejects with or as an Error", () => {
+  expect(bridge.isNotAvailableYet("no method team.timeline")).toBe(true);
+  expect(bridge.isNotAvailableYet(new Error("Not ported yet: team.timeline"))).toBe(true);
+  expect(bridge.isNotAvailableYet("cannot reach the socket")).toBe(false);
 });
 
 test("the wave 1 calls use the brain's method names", async () => {

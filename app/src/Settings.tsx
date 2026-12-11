@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, isNotAvailableYet, keepAwake, ladderStatus, listTeams, quietPairs, quietSet, readyCheck,
+  assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, getSettings, keepAwake, ladderStatus, listTeams, quietPairs, quietSet, readyCheck,
   serviceInstall, serviceRunning, setSetting, setTeamDefaults, stopTeam, teamPresets,
   type AgentKind, type AssistantApp, type Assistants, type CliStatus, type FixMode, type LadderStatus, type Level, type Practices, type QuietPair, type ReadyRow, type Settings as Values,
   type TeamDefaults, type TeamDraft, type TeamListing,
@@ -14,6 +14,7 @@ import { ruleCount } from "./Practices";
 import Schedules from "./Schedules";
 import "./Settings.css";
 import { PLAIN_TEXT, CheckRow, Key, MenuButton, MenuItem, Segmented, Sheet, Toggle } from "./ui";
+import { errorText } from "./format";
 
 const SECTIONS = [
   ["general", "General"], ["fixes", "Fixes"], ["practices", "Team rules"],
@@ -33,7 +34,6 @@ const MODES: { mode: FixMode; label: string; says: string }[] = [
   { mode: "off", label: "Off", says: "Assieme does not act; it lists the problem in Activity" },
 ];
 const plural = (n: number) => (n === 1 ? "1 agent" : `${n} agents`);
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function Row({ title, sub, children }: { title: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
@@ -175,7 +175,7 @@ function ReadyCheck() {
     try {
       setRows((await readyCheck()).rows);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
     setBusy(false);
   };
@@ -213,7 +213,7 @@ function General({ values, onValues }: { values: Values | null; onValues: (v: Va
       onValues(await keepAwake(on));
       setError("");
     } catch (e) {
-      setError(isNotAvailableYet(e) ? message(e) : String(e));
+      setError(errorText(e));
     }
   };
   return (
@@ -327,7 +327,7 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
       await quietSet({ from_cwd: p.from_cwd, to_cwd: p.to_cwd, label: p.label, on: false });
       setPairError("");
     } catch (e) {
-      setPairError(message(e));
+      setPairError(errorText(e));
     }
     void load();
   };
@@ -337,7 +337,7 @@ function Fixes({ values, set, team }: { values: Values; set: (k: string, v: unkn
       await quietSet({ from_cwd: from, to_cwd: to, label: `${name(from)} to ${name(to)}`, on: true });
       setPairError("");
     } catch (e) {
-      return setPairError(message(e));
+      return setPairError(errorText(e));
     }
     setAdding(false);
     setFrom("");
@@ -413,7 +413,7 @@ function PracticesPane({ values, set, onDraft }: { values: Values; set: (k: stri
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(message(e)));
+    void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(errorText(e)));
   }, []);
   const change = (key: string, on: boolean) => set(`practices.${key}`, on);
   return (
@@ -520,7 +520,7 @@ function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | 
     try {
       onSaved(await setTeamDefaults(draft));
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     }
   };
   return (

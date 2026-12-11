@@ -4,6 +4,7 @@ import { CONFIRM } from "./InstallFlow";
 import { AGENT_KINDS } from "./kinds";
 import { SetupSheetFrame, SheetHead } from "./SetupSheet";
 import { Key, TextAction } from "./ui";
+import { errorText } from "./format";
 
 /** Who makes each agent and what it needs, from Paper 2a (the line at the right of each row). */
 const PLAN: Record<AgentKind, string> = {
@@ -27,7 +28,7 @@ export default function ChooseAgent({ initial = "claude", onInstall, onClose }: 
   const [commands, setCommands] = useState<SetupCommands | null>(null);
   const [error, setError] = useState("");
   const id = useId();
-  useEffect(() => { setupCommands().then(setCommands, (e) => setError(e instanceof Error ? e.message : String(e))); }, []);
+  useEffect(() => { setupCommands().then(setCommands, (e) => setError(errorText(e))); }, []);
   const name = (k: AgentKind) => AGENT_KINDS.find((a) => a.id === k)!.name;
   const c = CONFIRM[picked];
   return (

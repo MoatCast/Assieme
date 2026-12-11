@@ -10,6 +10,7 @@ import Musician from "./Musician";
 import { Key, Sheet, TextAction } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
+import { errorText } from "./format";
 
 const OPEN: MenuButton = { id: "open", label: "Open", kind: "reply" };
 
@@ -147,7 +148,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       const r = await paneAct({ team, role: item.role, fix: item.fix, button: b.id });
       if (!r.ok) setNote(r.detail);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(errorText(e));
     }
     refresh();
   };
@@ -158,7 +159,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
 
   const startService = async () => {
     setStarting(true);
-    try { await serviceInstall(); refresh(); } catch (e) { setNote(e instanceof Error ? e.message : String(e)); }
+    try { await serviceInstall(); refresh(); } catch (e) { setNote(errorText(e)); }
     setStarting(false);
   };
 
@@ -170,7 +171,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       await quitSheet(true);
       setQuitting(agents);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(errorText(e));
     }
   };
   // A quit from the Dock or the app switcher arrives here, so it asks first too.
@@ -184,7 +185,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const stopAndQuit = async () => {
     if (stopping) return;
     setStopping(true);
-    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(e instanceof Error ? e.message : String(e)); }
+    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(errorText(e)); }
   };
   // Escape closes the panel, like any menu; with the quit sheet open it closes the sheet first.
   useEffect(() => {

@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { connectAntigravity, installStop, setupStatus, terminalState } from "./bridge";
 import Terminal from "./Terminal";
 import useModal from "./useModal";
+import { errorText } from "./format";
 
 // shortcut: the folder as it is with the default state folder; the brain builds it wherever its state lives.
 const COMMAND = "agy plugin install ~/.local/state/assieme/agy-plugin";
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Paper "v2 — Antigravity: connect Assieme": the person's OK before Assieme's plugin goes into Antigravity, then the
  *  install in a terminal they can watch. Only a fresh status saying it's connected counts as done. */
@@ -26,7 +26,7 @@ export default function ConnectSheet({ onConnected, onClose, pollMs = 1500 }: {
     try {
       setAddress((await connectAntigravity()).address);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -44,7 +44,7 @@ export default function ConnectSheet({ onConnected, onClose, pollMs = 1500 }: {
           return ok ? onConnected() : setFailed(true);
         }
       } catch (e) {
-        if (!stopped) setError(`Couldn’t check the plugin: ${message(e)}`);
+        if (!stopped) setError(`Couldn’t check the plugin: ${errorText(e)}`);
       }
       if (!stopped) timer = setTimeout(poll, pollMs);
     };

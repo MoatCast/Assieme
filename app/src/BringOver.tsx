@@ -10,8 +10,8 @@ import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
 import { Key } from "./ui";
 import "./BringOver.css";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const TOOL_NAMES: Record<string, string> = {
   conductor: "Conductor", "vibe-kanban": "Vibe Kanban", "claude-squad": "Claude Squad", herdr: "herdr",
 };
@@ -42,7 +42,7 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     setError("");
     bringOverFind(folder).then(setFound, (e) => {
       setFound({ projects: [], unreadable: [], problems: [], looked_for: [] });
-      setError(message(e));
+      setError(errorText(e));
     });
   };
   useEffect(() => look(), []);
@@ -52,7 +52,7 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     try {
       await work();
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
     } finally {
       setBusy("");
     }

@@ -15,13 +15,13 @@ import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
 import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
+import { errorText, NOT_YET } from "./format";
 
 const Refused = ({ text }: { text: string }) => {
   const { message, detail } = splitDetail(text);
   return <div className="refused">{message} <Details text={detail} /></div>;
 };
-const NOT_YET = "This action isn’t available yet. Update Assieme to use it.";
-const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : e instanceof Error ? e.message : String(e));
+const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The dark notice from Paper "v2 — Board: after merge". It goes by itself after `ms`. */

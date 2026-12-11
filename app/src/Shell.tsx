@@ -16,6 +16,7 @@ import Settings from "./Settings";
 import TeamBrief from "./TeamBrief";
 import Window, { type OpenLink } from "./Window";
 import "./Shell.css";
+import { errorText } from "./format";
 
 type Tab = "first-run" | "window";
 
@@ -167,7 +168,7 @@ export default function Shell() {
       await reviewUndo(m.undo);
       setNotice(`Undone. ${m.role}'s work is back, ready to review.`);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(errorText(e));
     }
   };
 
@@ -195,7 +196,7 @@ export default function Shell() {
     try {
       await stopTeam(team!);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(errorText(e));
     }
   };
   return (

@@ -5,8 +5,8 @@ import { agentHint, needsDismiss, paneAct, teamMoveKind, type Limit, type Pane }
 import { ReplyField } from "./FixButtons";
 import { kindName } from "./kinds";
 import { AnswerKeys, CheckRow, Key, TextAction } from "./ui";
+import { errorText } from "./format";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
@@ -40,7 +40,7 @@ export function NotAProblem({ team, panes, onChanged, onNote }: {
       onNote(got.find((r) => !r.ok)?.detail ?? "");
       onChanged();
     } catch (e) {
-      onNote(message(e));
+      onNote(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -77,7 +77,7 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
       if (!bad) setDone(shared.label);
       onChanged();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -141,7 +141,7 @@ export function UsageCard({ team, pane, panes, limits, onChanged }: {
       setState(r.ok ? "done" : "idle");
       onChanged();
     } catch (e) {
-      setNote(message(e));
+      setNote(errorText(e));
       setState("idle");
     }
   };
