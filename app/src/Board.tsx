@@ -10,7 +10,7 @@ import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
 import { PLAIN_TEXT, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Sheet, SidePanel, TextAction, Toast } from "./ui";
 import "./Board.css";
-import { errorText, NOT_YET } from "./format";
+import { errorText, NOT_YET, plural } from "./format";
 
 export const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["review", "Review"], ["done", "Done"]] as const;
 const SAYS: Partial<Record<Pane["state"], string>> = { asking: "is asking you", stuck: "seems stuck", waiting: "has work waiting" };
@@ -20,7 +20,6 @@ const DOING: Record<Pane["state"], string> = {
 const MERGED_GLOW_S = 120;
 /** The brain keeps a card's undo for 30 s, so the toast that offers it stays that long (Foundation's Toast closes after 5 s). */
 export const UNDO_MS = 30_000;
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
 /** "40 s", "12 min", "3 hours": how long, as Paper writes it. */

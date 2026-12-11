@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
-import { MAP, fixRow, pane, today, waitingFor } from "./windowFixtures";
+import { dayKey } from "./format";
+import { MAP, fixRow, pane, waitingFor } from "./windowFixtures";
 
 const b = vi.hoisted(() => ({ getSettings: vi.fn(), setSetting: vi.fn(), runFound: vi.fn(), teamTask: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), teamBand: vi.fn() }));
 const stage = vi.hoisted(() => ({ shown: true, setShown: vi.fn() }));
@@ -163,7 +164,7 @@ test("the savings tip is gone", async () => {
 
 test("What Assieme did today leaves out earlier days", async () => {
   const y = new Date(); y.setDate(y.getDate() - 1);
-  await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: today(y) })] }));
+  await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: dayKey(y) })] }));
   expect(screen.queryByText("✓ Fixed")).toBeNull();
   expect(screen.getByText("Watching 1 agent")).toBeTruthy();
 });

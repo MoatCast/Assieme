@@ -9,12 +9,12 @@ import { defaultLevel } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
 import { MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote } from "./ui";
+import { upperFirst } from "./format";
 
 /** An import from herdr or another tool: what didn't carry over, and the team still running there (if it is). */
 export type Imported = Pick<TeamDraft, "notes" | "running" | "from" | "tool" | "label" | "scripts" | "allow_scripts" | "cards">;
 
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const ROLES: [string, string][] = [
   ["planner", "Splits the work and hands it out. Read only."], ["builder", "Writes changes in its own copy."],
   ["reviewer", "Reviews a builder’s changes and reports what it finds."], ["tester", "Writes and runs tests in its own copy."],
@@ -104,12 +104,12 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
       <div className="agent-main">
         <div className="agent-title">
           <code className="agent-name">{r.name}</code>
-          <MenuButton className="chip-button" width={292} ariaLabel={`Role of ${r.name}: ${cap(kind ?? "custom")}`}
-            label={<Chip ring={ring("kind")}>{cap(kind ?? "custom")}</Chip>}>
+          <MenuButton className="chip-button" width={292} ariaLabel={`Role of ${r.name}: ${upperFirst(kind ?? "custom")}`}
+            label={<Chip ring={ring("kind")}>{upperFirst(kind ?? "custom")}</Chip>}>
             <MenuHeading>Role</MenuHeading>
             {ROLES.map(([k, hint]) => (
               <MenuItem key={k} checked={kind === k} onSelect={() => setKind(k)}>
-                <span className="menu-two"><b>{cap(k)}</b><span>{hint}</span></span>
+                <span className="menu-two"><b>{upperFirst(k)}</b><span>{hint}</span></span>
               </MenuItem>
             ))}
             <MenuItem checked={!kind} onSelect={() => setKind(null)}>

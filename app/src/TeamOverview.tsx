@@ -4,22 +4,21 @@ import { useEffect, useState } from "react";
 import { getSettings, runFound, setSetting, teamTask, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import FixRow from "./FixRow";
-import { today, tokens } from "./listModel";
+import { dayKey, tokens } from "./format";
 import { useMusicianMode } from "./musicianMode";
 import Stage, { useStageShown } from "./Stage";
 import TodayTimeline from "./TeamMap";
 import { AssiemeBadge, Key, TextAction } from "./ui";
 import "./TeamOverview.css";
+import { clock, plural } from "./format";
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const FIXES = ["nudge", "compact", "tell", "quiet"];
 
 /** "running since 11:20" after an hour, "started at 14:10" before; "starting" while every agent starts. */
 function since(map: TeamMap, starting: boolean, now = new Date()) {
   if (starting) return "starting";
   if (map.running_min == null) return "";
-  const at = hhmm(new Date(map.started_ms ?? now.getTime() - map.running_min * 60_000)); // the brain's start: now minus whole minutes drifts
+  const at = clock(new Date(map.started_ms ?? now.getTime() - map.running_min * 60_000)); // the brain's start: now minus whole minutes drifts
   return map.running_min >= 60 ? `running since ${at}` : `started at ${at}`;
 }
 
@@ -70,7 +69,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const live = map.panes.filter((p) => p.state !== "exited");
   const budget = map.budget ?? null;
   const cap = budget?.allowed ?? budget?.limit ?? null;
-  const todays = map.done.filter((r) => r.by === "auto" && r.day === today());
+  const todays = map.done.filter((r) => r.by === "auto" && r.day === dayKey());
   const fixes = todays.filter((r) => FIXES.includes(r.action));
   const others = waiting.filter((w) => w.team !== team);
   const otherTeams = [...new Set(others.map((w) => w.team))];

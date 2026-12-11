@@ -16,7 +16,7 @@ import Settings from "./Settings";
 import TeamBrief from "./TeamBrief";
 import Window, { type OpenLink } from "./Window";
 import "./Shell.css";
-import { errorText } from "./format";
+import { agentsCount, errorText } from "./format";
 
 type Tab = "first-run" | "window";
 
@@ -56,7 +56,6 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], asking: A
   return [...groups].sort(([a], [b]) => (a === HERE ? -1 : b === HERE ? 1 : a.localeCompare(b)));
 }
 
-const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
 /** "a", "a and b", "a, b and c" with each name as its own node. */
 const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 0 && (i === items.length - 1 ? " and " : ", ")}{n}</Fragment>);
 
@@ -215,7 +214,7 @@ export default function Shell() {
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                 {g.teams.map((t) => (
                   <MenuItem key={t.name} mono checked={t.name === team} onSelect={() => setPicked(t.name)}
-                    hint={t.found ? "Outside Assieme" : t.agents ? <>{agents(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
+                    hint={t.found ? "Outside Assieme" : t.agents ? <>{agentsCount(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
                     {t.name}
                   </MenuItem>
                 ))}
@@ -297,7 +296,7 @@ export default function Shell() {
       {stopping && team && (
         <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
           actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>{agentsHere === 1 ? "Keep it running" : "Keep them running"}</Key></>}>
-          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agents(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
+          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agentsCount(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
             {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
         </Sheet>
       )}

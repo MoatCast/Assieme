@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
 import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
 import "./Preview.css";
-import { errorText } from "./format";
+import { andList, errorText } from "./format";
 
 const keyOf = (team: string, role: string) => `${team}/${role}`;
 /** "localhost:5174", as Paper shows it. */
@@ -135,7 +135,6 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
   return { of, start, stop, change, busy, sheet };
 }
 
-const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** Paper "v2 — Preview: states", row 4: what runs, shown before an agent's first preview, since the agent may have
  *  written it. */
@@ -151,7 +150,7 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   const changed = p.changed ?? [];
   useEffect(() => (changed.length ? dialog.current : dialog.current?.querySelector<HTMLElement>(".ui-key-primary"))?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const scripts = changed.filter((n) => n !== "manage.py");
-  const what = [scripts.length ? `the ${listed(scripts)} script${scripts.length > 1 ? "s" : ""}` : "",
+  const what = [scripts.length ? `the ${andList(scripts)} script${scripts.length > 1 ? "s" : ""}` : "",
     changed.includes("manage.py") ? "manage.py" : ""].filter(Boolean);
   const many = scripts.length > 1 || what.length > 1;
   return (

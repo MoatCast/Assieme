@@ -7,10 +7,9 @@ import SetupPage from "./SetupPage";
 import { Key } from "./ui";
 import { useSetupStatus } from "./useSetupStatus";
 import type { StageProps } from "./StageSlot";
-import { errorText } from "./format";
+import { andList, errorText } from "./format";
 
 const folder = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
-const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 type Sheet = { kind: "choose"; initial: AgentKind } | { kind: "flow"; agent: AgentKind; start: "install" | "signin"; confirmed?: boolean } | null;
 
@@ -94,7 +93,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
             })}
             {row("projects", !!projects?.length,
               projects?.length ? `${projects.length} project${projects.length > 1 ? "s" : ""} with saved versions` : "A project",
-              projects?.length ? `${list(projects.slice(0, 3).map(folder))}, from your recent work` : "Chosen with the task")}
+              projects?.length ? `${andList(projects.slice(0, 3).map(folder))}, from your recent work` : "Chosen with the task")}
           </div>
         )}
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}

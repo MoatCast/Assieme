@@ -15,7 +15,7 @@ import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
-import { agentsCount, editReport, startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
+import { editReport, startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -31,13 +31,12 @@ import Details, { splitDetail } from "./Details";
 import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
-import { errorText } from "./format";
+import { agentsCount, errorText, lowerFirst } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */
 const EDITOR_KEY = "assieme.team-editor";
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
-const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const WHY: Record<string, string> = {
   "one-agent": "one agent works through the task on its own.",
   "builder-reviewer": "one agent builds, and a second checks each change before you see it.",
@@ -621,7 +620,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
               <div className="team-head">
                 <h1>{imported ? <><code>{imported.label ?? name}</code>{` from ${imported.tool ?? "herdr"}`}</> : teamTitle(roles)}</h1>
                 {taskLine}
-                {!report && (why || WHY[chosen]) && <p className="team-why">{`Why this team: ${lower(why || WHY[chosen])}`}</p>}
+                {!report && (why || WHY[chosen]) && <p className="team-why">{`Why this team: ${lowerFirst(why || WHY[chosen])}`}</p>}
                 {!report && <p className="team-hint">These settings work for most tasks. Click any setting to change it.</p>}
               </div>
               <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}

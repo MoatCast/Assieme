@@ -3,8 +3,8 @@ import { reviewerHeadline, type Headline } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { Key, TextAction } from "./ui";
 import "./FinishedCard.css";
+import { plural } from "./format";
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** About two lines of the card's words at its narrowest. */
 const TWO_LINES = 150;
 

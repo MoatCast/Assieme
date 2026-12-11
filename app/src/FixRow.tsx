@@ -3,12 +3,10 @@
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
 import { UndoButton } from "./UndoButton";
-import { tokens } from "./listModel";
 import { AssiemeBadge, Key, Spinner } from "./ui";
 import "./FixRow.css";
-import { errorText } from "./format";
+import { errorText, lowerFirst, tokens } from "./format";
 
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** "made no progress for 9 min, the same test failed 4 times (38K tokens)" */
 function measuredText(row: ActivityRow) {

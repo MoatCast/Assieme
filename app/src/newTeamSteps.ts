@@ -1,4 +1,5 @@
 import type { Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
+import { andList, upperFirst } from "./format";
 
 /** Project moves on by itself only for a folder that needs no setup, no install and has no warning. */
 export const folderMovesOn = (c: ProjectCheck | null) =>
@@ -22,13 +23,9 @@ const NOTES: Record<string, string> = {
 export const presetNote = (p: Preset, last: boolean) =>
   last ? `${teamSummary(p.roles)} · your last team, ${p.id}` : NOTES[p.id] ?? teamSummary(p.roles);
 
-const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-
 // ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Other teams, Team rules. ----
 
 const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const agentsCount = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
 
 /** "Builder and reviewer", "Builder, reviewer and tester", "Two builders, a reviewer and a tester". */
 export function teamTitle(roles: Pick<RoleDraft, "name">[]): string {
@@ -39,7 +36,7 @@ export function teamTitle(roles: Pick<RoleDraft, "name">[]): string {
   }
   const many = [...counts.values()].some((n) => n > 1);
   const parts = [...counts].map(([b, n]) => (n > 1 ? `${NUMBER[n] ?? n} ${b}s` : many ? `${/^[aeiou]/.test(b) ? "an" : "a"} ${b}` : b));
-  return cap(and(parts));
+  return upperFirst(andList(parts));
 }
 
 /** The row's description: the role's job as a phrase ("writes the change in its own copy."). */
@@ -63,17 +60,17 @@ export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Wa
   if (!waiting.length && plans.length === 1) {
     parts.push(starting.length === 1 ? `This agent uses tokens from your ${plans[0]} plan.`
       : `These agents use tokens from your ${plans[0]} plan.`);
-    if (starting.length > 1) parts.push(`${cap(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
+    if (starting.length > 1) parts.push(`${upperFirst(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
   } else if (waiting.length && starting.length) {
     for (const p of plans) {
       const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
     }
-    parts.push(`Only ${and(starting.map((r) => r.name))} can start.`);
+    parts.push(`Only ${andList(starting.map((r) => r.name))} can start.`);
   } else if (!waiting.length) {
     for (const p of plans) {
       const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${and(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
+      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
     }
   }
   for (const w of waiting) parts.push(`${w.name} ${w.why}.`);
@@ -95,11 +92,11 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe)
   const changes: TeamChange[] = [];
   const changed: string[] = [];
   const { label } = d;
-  const role = (r: RoleDraft) => cap(d.kind(r) ?? "custom");
+  const role = (r: RoleDraft) => upperFirst(d.kind(r) ?? "custom");
   const level = (r: RoleDraft) => `${LEVEL_WORD[d.level(r)] ?? d.level(r)} permissions`;
   for (const r of after.filter((r) => !was.has(r.name))) {
     const k = d.kind(r);
-    changes.push({ tag: "Added", name: r.name, what: k ? `a ${cap(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
+    changes.push({ tag: "Added", name: r.name, what: k ? `a ${upperFirst(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
     changed.push(`${r.name}:new`);
   }
   for (const r of before.filter((r) => !now.has(r.name))) changes.push({ tag: "Removed", name: r.name, what: role(r), from: label(r) });

@@ -7,12 +7,12 @@ import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import { effortLabel } from "./ModelMenu";
 import ToolPicker from "./ToolPicker";
-import { and } from "./listModel";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { PLAIN_TEXT, Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
 import "./Sheets.css";
+import { andList } from "./format";
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
@@ -273,7 +273,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (
                 <span key={why}>
-                  {problem.several && <><code>{and(who)}</code> {who.length === 1 ? "wasn’t" : "weren’t"} added: </>}
+                  {problem.several && <><code>{andList(who)}</code> {who.length === 1 ? "wasn’t" : "weren’t"} added: </>}
                   {splitDetail(why).message} <Details text={splitDetail(why).detail} />
                 </span>
               ))}

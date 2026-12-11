@@ -2,6 +2,7 @@
 // what words, and the three-line heading. Pure, so every rule is a unit test; AgentList only draws what this returns.
 import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "./bridge";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
+import { clock, dayKey, lowerFirst, plural } from "./format";
 
 export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit";
 export type Row = {
@@ -30,24 +31,11 @@ export type ListModel = {
   order: Step[];             // the merge order of the changes to review
 };
 
-/** Tokens as Paper writes them: 10M, 38K. */
-export function tokens(n: number) {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`; // 10M, as Paper writes it
-  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
-  return String(n);
-}
-
-/** Today as the brain writes a row's day: fix rows of earlier days are history, not "today". */
-export const today = (d = new Date()) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
 export const isGroup = (x: Row | Group): x is Group => "rows" in x;
 
 /** A starting agent has settled when its state is none of these (as the Team tab read it). */
 const UNSETTLED = ["needs-you", "not-reporting", "exited", "failed"];
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const minutes = (s: number | null) => (s === null ? "" : s < 60 ? "now" : `${Math.round(s / 60)} min`);
 
 /** "Ran 3 h 12 min" */
@@ -201,7 +189,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const toReview = done.filter((r) => r.review).length;
   const fixing = map.fixes_today?.checking ?? working.filter((r) => r.spinner).length;
   const fixedToday = map.fixes_today?.fixed ?? 0;
-  const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === today(now)).length;
+  const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === dayKey(now)).length;
   const limited = working.filter((r) => r.tone === "limit").length;
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;
@@ -213,7 +201,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     : startingNow ? ""
     : [working.length - limited && `${working.length - limited} working`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
       .filter(Boolean).join(" · ");
-  const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const at = clock(now);
   const watched = map.panes.filter((p) => p.state !== "exited").length;
   const assieme = stopped ? null
     : startingNow ? `Assieme is starting ${plural(working.length, "agent")}`
@@ -251,6 +239,3 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
   }
   return [...out, ...rows.filter((r) => !taken.has(r.role))];
 }
-
-/** "a", "a and b", "a, b and c". */
-export const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);

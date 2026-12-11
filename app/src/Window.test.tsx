@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
-import { MAP, Q, fixRow, pane, today } from "./windowFixtures";
+import { dayKey } from "./format";
+import { MAP, Q, fixRow, pane } from "./windowFixtures";
 
 const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn(), clearRecentTeams: vi.fn() }));
 vi.mock("./bridge", () => b);
@@ -472,7 +473,7 @@ test("only today's fixes count: yesterday's fix at this minute is not 'Fixed by 
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })],
-    done: [fixRow("builder-3", "fixed", hhmm, { outcome_at: hhmm, day: today(yesterday) })] }));
+    done: [fixRow("builder-3", "fixed", hhmm, { outcome_at: hhmm, day: dayKey(yesterday) })] }));
   expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /builder-3/ }));
   expect(screen.getByTestId("panel-agent").getAttribute("data-fixes")).toBe("0");

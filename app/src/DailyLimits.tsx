@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { budgetSet, budgetWarnAt, fieldOf, teamMap, type AgentKind, type Budget, type Limit } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import { kindName } from "./kinds";
-import { tokens } from "./listModel";
 import Musician from "./Musician";
 import { Key, Segmented, SidePanel, TextAction } from "./ui";
 import "./Sheets.css";
+import { tokens } from "./format";
 
 const ALL = "*";
 const shown = (n: number | null) => (n ? String(n / 1e6) : "");

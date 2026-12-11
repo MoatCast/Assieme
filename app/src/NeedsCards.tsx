@@ -5,16 +5,12 @@ import { agentHint, needsDismiss, paneAct, teamMoveKind, type Limit, type Pane }
 import { ReplyField } from "./FixButtons";
 import { kindName } from "./kinds";
 import { AnswerKeys, CheckRow, Key, TextAction } from "./ui";
-import { errorText } from "./format";
+import { andList, clock, errorText, sentence } from "./format";
 
-const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
-/** "a, b and c". */
-export const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 /** A sentence whose `quoted` parts are commands, set in code. */
 export const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
-const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
 
 /** In Needs you with a question or a suggestion of its own (not a pause, not a daily limit). */
 const needsYou = (p: Pane) => ["asking", "stuck", "waiting"].includes(p.state) && !!p.fix && !p.fix.budget && !p.fix.pause;
@@ -60,7 +56,7 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
   const kinds = new Set(group.map((p) => p.agent));
   const kind = kinds.size === 1 ? `${kindName(first.agent)} ` : "";
   const oldest = Math.max(...group.map((p) => p.since_s ?? 0));
-  const since = oldest ? ` · since ${hhmm(new Date(Date.now() - oldest * 1000))}` : "";
+  const since = oldest ? ` · since ${clock(new Date(Date.now() - oldest * 1000))}` : "";
   const shared = first.fix!.buttons.find((b) => b.kind !== "reply" && b.id !== "hint");
   const all = n === 2 ? "both" : `all ${word(n)}`;
 
@@ -129,7 +125,7 @@ export function UsageCard({ team, pane, panes, limits, onChanged }: {
   if (!on.length) return null;
   const name = kindName(kind);
   const n = on.length;
-  const resets = l.resets_at ? ` · resets at ${hhmm(new Date(l.resets_at * 1000))}` : "";
+  const resets = l.resets_at ? ` · resets at ${clock(new Date(l.resets_at * 1000))}` : "";
   const left = l.per_hour && l.per_hour > 0 ? ((100 - l.used) / l.per_hour) * 60 : null;
   const rate = left == null ? "" : left < 120 ? ` At today’s rate it runs out in about ${Math.max(1, Math.round(left))} min.`
     : ` At today’s rate it runs out in about ${Math.round(left / 60)} hours.`;

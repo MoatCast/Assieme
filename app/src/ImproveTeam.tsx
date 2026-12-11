@@ -3,9 +3,9 @@ import { activityUndo, herdrImport, listTeams, teamImprove, teamImproveApply, ty
 import useModal from "./useModal";
 import { CheckRow, Key, TextAction } from "./ui";
 import "./ImproveTeam.css";
+import { agentsCount } from "./format";
 
 const improvements = (n: number) => (n === 1 ? "1 improvement is available" : `${n} improvements are available`);
-const agents = (n: number) => (n === 1 ? "1 agent" : `${n} agents`);
 const RESTART = "This needs a restart, so Assieme won’t change it while they work.";
 
 function InPlace({ items }: { items: string[] }) {
@@ -109,7 +109,7 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
         <div className="improve-teams">
           {teams.map((t) => (
             <div className="improve-team" key={t.name}>
-              <span className="grow"><b>{t.name}</b><small>{agents(t.agents)}</small></span>
+              <span className="grow"><b>{t.name}</b><small>{agentsCount(t.agents)}</small></span>
               <Key size="sm" onClick={() => check(t.name)}>Check</Key>
             </div>
           ))}

@@ -14,7 +14,7 @@ import { ruleCount } from "./Practices";
 import Schedules from "./Schedules";
 import "./Settings.css";
 import { PLAIN_TEXT, CheckRow, Key, MenuButton, MenuItem, Segmented, Sheet, Toggle } from "./ui";
-import { errorText } from "./format";
+import { agentsCount, errorText } from "./format";
 
 const SECTIONS = [
   ["general", "General"], ["fixes", "Fixes"], ["practices", "Team rules"],
@@ -33,7 +33,6 @@ const MODES: { mode: FixMode; label: string; says: string }[] = [
   { mode: "ask", label: "Ask first", says: "Assieme asks you before it acts" },
   { mode: "off", label: "Off", says: "Assieme does not act; it lists the problem in Activity" },
 ];
-const plural = (n: number) => (n === 1 ? "1 agent" : `${n} agents`);
 
 function Row({ title, sub, children }: { title: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
@@ -499,7 +498,7 @@ function Notifications({ values, set }: { values: Values; set: (k: string, v: un
 
 /** One line for a team: where it started and who is on it. */
 function teamLine(t: TeamListing) {
-  const n = plural(t.agents);
+  const n = agentsCount(t.agents);
   if (t.host) return `On ${t.host}: ${t.agents === 1 ? "1 agent" : n} working`;
   if (t.kind !== "assieme") return `Started outside Assieme: ${n}`;
   return `Started in Assieme: ${n}`;
@@ -616,7 +615,7 @@ function Teams({ values, onValues, onChangeGroups }: { values: Values | null; on
       {stopping && (
         <Sheet title={`Stop ${stopping.name}?`} onClose={() => setStopping(null)}
           actions={<><Key onClick={() => setStopping(null)}>Keep it running</Key><Key kind="primary" disabled={stoppingNow} onClick={stop}>Stop the team</Key></>}>
-          <p className="set-empty">This ends its {plural(stopping.agents)} and anything they’re doing right now. Their copies and files stay, so no committed or saved work is lost.</p>
+          <p className="set-empty">This ends its {agentsCount(stopping.agents)} and anything they’re doing right now. Their copies and files stay, so no committed or saved work is lost.</p>
         </Sheet>
       )}
     </>

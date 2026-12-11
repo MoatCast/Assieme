@@ -2,7 +2,7 @@
 // there is room, the note amber once the limit is reached; a Tokens bar when the team has a daily limit. No data gives no bar, never "0% used".
 import type { Limit } from "./bridge";
 import Explain from "./Explain";
-import { tokens as short } from "./listModel";
+import { tokens as short } from "./format";
 import "./PlanBars.css";
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
