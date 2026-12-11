@@ -190,3 +190,47 @@ test("the next Add agent in this team offers the last coding agent, model, think
   await act(async () => {});
   expect(b.addAgentWith).toHaveBeenLastCalledWith("shop", expect.objectContaining({ model: "opus", effort: "high", parent: null }), null, null);
 });
+
+const more = (n: number) => { for (let i = 1; i < n; i++) fireEvent.click(screen.getByRole("button", { name: "One more" })); };
+const added = () => b.addAgentWith.mock.calls.map((c) => c[1].name);
+
+test("a count adds several with the same choices, named in turn", async () => { // suggestion §3
+  const close = await open();
+  expect((screen.getByRole("button", { name: "One fewer" }) as HTMLButtonElement).disabled).toBe(true);
+  more(5);
+  screen.getByText("Add agents");
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  for (const line of ["Each joins shop in its own copy.", "Named builder-4 to builder-8", "Each of the 5 starts on it. Or planner hands work out.",
+    "They start with the standard builder instructions and the team rules. Your choices stay for the next Add agent in this team."])
+    expect(document.body.textContent).toContain(line);
+  fireEvent.change(screen.getByLabelText("First task"), { target: { value: "Add retry metrics" } });
+  const add = screen.getByRole("button", { name: "Add 5 agents" });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  await act(async () => {});
+  expect(added()).toEqual(["builder-4", "builder-5", "builder-6", "builder-7", "builder-8"]);
+  for (const [, role, task] of b.addAgentWith.mock.calls) {
+    expect(role).toMatchObject({ agent: "claude", kind: "builder", parent: "planner", level: "safe" });
+    expect(task).toBe("Add retry metrics");
+  }
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test("when one of several can't be added, the rest start, the sheet says which, and Add tries only that one", async () => {
+  b.addAgentWith.mockImplementation((_team: string, role: { name: string }) =>
+    role.name === "builder-6" ? Promise.reject(new Error("No room for its copy.")) : Promise.resolve({ team: "shop" }));
+  const close = await open();
+  more(5);
+  fireEvent.click(screen.getByRole("button", { name: "Add 5 agents" }));
+  await act(async () => {});
+  expect(added()).toHaveLength(5);
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent?.trim()).toBe("builder-6 wasn’t added: No room for its copy. The other 4 are starting.");
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("builder-6");
+  b.addAgentWith.mockReset();
+  b.addAgentWith.mockResolvedValue({ team: "shop" });
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(added()).toEqual(["builder-6"]);
+  expect(close).toHaveBeenCalled();
+});
