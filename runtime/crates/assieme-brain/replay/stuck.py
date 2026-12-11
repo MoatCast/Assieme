@@ -1,6 +1,6 @@
 """The stuck model: session groups, the volume gate, cross-fitted logistic regression and weights export.
 
-    stuck.py groups STRETCHES [--test-public PATH] [--state DIR]
+    stuck.py groups STRETCHES [--test-public PATH] [--state DIR] [--points POINTS]
     stuck.py train STRETCHES [--groups PATH] [--state DIR]
     stuck.py broad POINTS STRETCHES [--groups PATH] [--test-public PATH] [--state DIR] [--splits 20]
 
@@ -282,6 +282,38 @@ def group_of(session, groups, final_sessions):
     return groups.get(session) or str(_h(session) % 5)
 
 
+def resumed_components(points):
+    """session -> root for sessions sharing a turn point (same kind, time and features) with another session: a
+    resumed copy of a log. Members are joined transitively; the root is the member with the lowest _h."""
+    parent = {}
+
+    def find(x):
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+    first = {}
+    for p in points:
+        s = first.setdefault((p['kind'], p['at'], tuple(p['features'][n] for n in NAMES)), p['session'])
+        a, b = find(s), find(p['session'])
+        if a != b:
+            parent[max(a, b, key=_h)] = min(a, b, key=_h)
+    return {s: find(s) for s in set(parent) | set(parent.values())}
+
+
+def merged_groups(groups, points, final_sessions):
+    """A copy of groups where every member of a resumed component has one group: final if any member is final,
+    else the root's group. Sessions in no component keep their entry."""
+    out = dict(groups)
+    members = {}
+    for s, root in resumed_components(points).items():
+        members.setdefault(root, []).append(s)
+    for root, ms in members.items():
+        final = any(group_of(m, groups, final_sessions) == 'final' for m in ms)
+        want = 'final' if final else group_of(root, groups, final_sessions)
+        out.update({m: want for m in ms})
+    return out
+
+
 def broad_usable(points):
     return [p for p in points if not p['staged'] and p['label'] in ('stuck', 'progress')]
 
@@ -336,16 +368,21 @@ def _by_kind_auroc(rows):
     return out
 
 
-def repeated(points, stretches, final_sessions, splits=20):
-    """Per split r, sessions (not final) fall in groups _h(f"{r}:{session}") % 5; today's model (alarm stretches,
-    18 names) and "broad" (points, BROAD_NAMES) score every usable non-final alarm stretch out of fold."""
+def repeated(points, stretches, final_sessions, splits=20, groups=None):
+    """Per split r, sessions (not final in the merged groups) fall in groups _h(f"{r}:{root}") % 5, root being the
+    session's resumed-component root (itself if none); today's model (alarm stretches, 18 names) and "broad" (points,
+    BROAD_NAMES) score every usable non-final alarm stretch out of fold."""
     import numpy as np
-    pts = broad_usable(points)
-    alarms = [r for r in usable(stretches) if r['session'] not in final_sessions]
-    pts = [p for p in pts if p['session'] not in final_sessions]
+    grp = merged_groups(groups or {}, points, final_sessions)
+    root = resumed_components(points)
+    keep = lambda x: group_of(x['session'], grp, final_sessions) != 'final'
+    alarms = [r for r in usable(stretches) if keep(r)]
+    pts = [p for p in broad_usable(points) if keep(p)]
+    sessions = {x['session'] for x in alarms + pts}
     got = {'baseline': {}, 'broad': {}}
     for r in range(splits):
-        of = lambda x: str(_h(f"{r}:{x['session']}") % 5)
+        split = {s: str(_h(f"{r}:{root.get(s, s)}") % 5) for s in sessions}
+        of = lambda x: split[x['session']]
         oof = {'baseline': [], 'broad': []}
         for g in FOLDS:
             test = [x for x in alarms if of(x) == g]
@@ -412,8 +449,8 @@ def _recipe_summary(oof):
 
 def broad(a):
     points, stretches = read_rows(a.points), read_rows(a.stretches)
-    grp = json.load(open(a.groups or os.path.join(a.state, 'groups.json')))['groups']
     final = test_public_sessions(a.test_public)
+    grp = merged_groups(json.load(open(a.groups or os.path.join(a.state, 'groups.json')))['groups'], points, final)
     counts = {}
     for field in ('label', 'how', 'end', 'kind'):
         c = {}
@@ -426,7 +463,7 @@ def broad(a):
         oof = broad_crossfit(points, stretches, grp, final, recipe)
         write_private(a.state, f'oof-{recipe}.jsonl', oof, lines=True)
         summary['recipes'][recipe] = _recipe_summary(oof)
-    summary['repeated'] = repeated(points, stretches, final, a.splits)
+    summary['repeated'] = repeated(points, stretches, final, a.splits, grp)
     write_private(a.state, 'broad.json', summary)
     print(json.dumps(summary))
     return 0
@@ -464,6 +501,7 @@ def main(argv):
     g.add_argument('stretches')
     g.add_argument('--test-public', default=TEST_PUBLIC)
     g.add_argument('--state', default=STATE)
+    g.add_argument('--points')
     t = sub.add_parser('train')
     t.add_argument('stretches')
     t.add_argument('--groups')
@@ -487,7 +525,10 @@ def main(argv):
         return compare(read_rows(a.old_oof), read_rows(a.new_oof), rows)
     if a.cmd == 'train':
         return train(rows, a)
-    grp = groups(rows, test_public_sessions(a.test_public))
+    final = test_public_sessions(a.test_public)
+    grp = groups(rows, final)
+    if a.points:  # resumed copies share a group, so reader.py folds gets merged groups too
+        grp = merged_groups(grp, read_rows(a.points), final)
     gt = gate(rows, grp)
     write_private(a.state, 'groups.json', {'groups': grp, 'gate': gt})
     live = [r for r in rows if not r['staged']]

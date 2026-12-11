@@ -422,3 +422,86 @@ def test_broad_prints_no_session_ids(tmp_path, capsys):
     b = json.loads((state / 'broad.json').read_text())
     assert {'counts', 'validity', 'recipes', 'repeated'} <= set(b)
     assert json.dumps(b) in out
+
+
+# --- resumed copies: sessions sharing a turn point are one session for every split ---
+
+def twin(rows, session, copy):
+    return [{**r, 'session': copy} for r in rows if r['session'] == session]
+
+
+def test_resumed_copies_end_in_one_group():
+    pts = [point('a', 'stuck', 1.0, at=5.0), point('b', 'stuck', 1.0, at=5.0), point('c', 'stuck', 1.0, at=5.0, how='x'),
+           point('c', 'progress', 3.0, at=6.0), point('d', 'progress', 3.0, at=6.0), point('e', 'stuck', 7.0, at=9.0)]
+    pts[2]['kind'] = 'codex'  # same time and features, other kind: not a copy
+    comp = stuck.resumed_components(pts)
+    assert set(comp) == {'a', 'b', 'c', 'd'}
+    assert comp['a'] == comp['b'] == min('ab', key=stuck._h) and comp['c'] == comp['d'] == min('cd', key=stuck._h)
+    grp = {'a': '1', 'b': '2', 'c': '3', 'd': '4', 'e': '0'}
+    m = stuck.merged_groups(grp, pts, set())
+    assert m['a'] == m['b'] == grp[comp['a']] and m['c'] == m['d'] == grp[comp['c']] and m['e'] == '0'
+    assert grp == {'a': '1', 'b': '2', 'c': '3', 'd': '4', 'e': '0'}  # the input is not changed
+
+
+def test_a_component_with_a_final_member_is_final_everywhere():
+    pts = [point('a', 'stuck', 1.0, at=5.0), point('b', 'stuck', 1.0, at=5.0), point('b', 'progress', 2.0, at=6.0),
+           point('c', 'progress', 2.0, at=6.0)]
+    assert len(set(stuck.resumed_components(pts).values())) == 1  # a-b and b-c chain into one
+    for grp, final in [({'a': '1', 'b': '2', 'c': 'final'}, set()), ({'a': '1', 'b': '2'}, {'c'})]:
+        m = stuck.merged_groups(grp, pts, final)
+        assert all(stuck.group_of(s, m, final) == 'final' for s in 'abc')
+
+
+def test_repeated_never_splits_a_component_and_drops_group_final_sessions(monkeypatch):
+    points, stretches = broad_world()
+    pairs = [(f'sess{i}', f'copy{i}') for i in range(10)]
+    for s, c in pairs:
+        points += twin(points, s, c)
+        stretches += twin(stretches, s, c)
+    grp = {**stuck.groups(stretches, set()), 'sess20': 'final'}
+    points += twin(points, 'sess21', 'pubcopy')
+    calls = record_fit(monkeypatch)
+    stuck.repeated(points, stretches, {'sess21'}, splits=4, groups=grp)
+    assert calls
+    for rows, _ in calls:
+        trained = {r['session'] for r in rows}
+        assert all((s in trained) == (c in trained) for s, c in pairs)
+        assert trained.isdisjoint({'sess20', 'sess21', 'pubcopy'})
+
+
+def test_broad_merges_resumed_copies_before_every_use(tmp_path, monkeypatch, capsys):
+    points, stretches = broad_world()
+    points += twin(points, 'sess0', 'copy0')
+    stretches += twin(stretches, 'sess0', 'copy0')
+    grp = stuck.groups(stretches, {'sess0'})
+    assert grp['copy0'] != 'final'
+    for name, rows in [('p', points), ('s', stretches)]:
+        (tmp_path / f'{name}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    (tmp_path / 'g.json').write_text(json.dumps({'groups': grp, 'gate': {}}))
+    (tmp_path / 'tp.jsonl').write_text(json.dumps({'session': 'sess0'}) + '\n')
+    calls = record_fit(monkeypatch)
+    assert stuck.main(['broad', str(tmp_path / 'p.jsonl'), str(tmp_path / 's.jsonl'), '--groups', str(tmp_path / 'g.json'),
+                       '--test-public', str(tmp_path / 'tp.jsonl'), '--state', str(tmp_path / 'state'), '--splits', '2']) == 0
+    assert calls and all('copy0' not in {r['session'] for r in rows} for rows, _ in calls)
+    for recipe in ('broad', 'pooled', 'broad-gbm'):
+        oof = [json.loads(l) for l in (tmp_path / 'state' / f'oof-{recipe}.jsonl').read_text().splitlines()]
+        assert 'copy0' not in {r['session'] for r in oof}
+
+
+def test_groups_with_points_writes_the_merged_map(tmp_path, capsys):
+    points, stretches = broad_world()
+    pairs = [(f'sess{i}', f'copy{i}') for i in range(10)]
+    for s, c in pairs:
+        points += twin(points, s, c)
+        stretches += twin(stretches, s, c)
+    for name, rows in [('p', points), ('s', stretches)]:
+        (tmp_path / f'{name}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    (tmp_path / 'tp.jsonl').write_text('')
+    raw = stuck.groups(stretches, set())
+    assert any(raw[s] != raw[c] for s, c in pairs)
+    args = ['groups', str(tmp_path / 's.jsonl'), '--test-public', str(tmp_path / 'tp.jsonl'), '--state', str(tmp_path / 'st')]
+    stuck.main(args + ['--points', str(tmp_path / 'p.jsonl')])
+    got = json.loads((tmp_path / 'st' / 'groups.json').read_text())['groups']
+    assert all(got[s] == got[c] for s, c in pairs) and got == stuck.merged_groups(raw, points, set())
+    assert stat.S_IMODE(os.stat(tmp_path / 'st' / 'groups.json').st_mode) == 0o600
+    assert not re.search(r'(sess|copy)\d', capsys.readouterr().out)

@@ -92,7 +92,10 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
             let progress = pieces.iter().find(|p| p.2 == Settled::FalseAlarm).map(|p| p.1);
             let stuck = pieces.iter().any(|p| p.2 == Settled::Stuck);
             let (label, how, observed) = match (stuck, progress) {
-                (true, _) if how_ended == "interrupt" => (Some("stuck"), "interrupted", end - t),
+                // a later interruption settles it only through the 10-minute stretch before it: that is a timeout
+                (true, _) if how_ended == "interrupt" && end - t <= moments::SETTLE_WITHIN_S => {
+                    (Some("stuck"), "interrupted", end - t)
+                }
                 (true, _) => (Some("stuck"), "timeout", moments::SETTLE_WITHIN_S),
                 (false, Some(p)) => (Some("progress"), "progress", p - t),
                 _ => (None, "censored", end - t),
@@ -268,6 +271,15 @@ mod tests {
     }
 
     #[test]
+    fn an_interruption_after_ten_minutes_is_a_timeout() {
+        let mut rows = five_fails(5);
+        rows.push(said_by_person(750, "[Request interrupted by user]"));
+        let p = only(&got(&rows)).clone();
+        assert_eq!((p.label.as_deref(), p.how.as_str(), p.observed), (Some("stuck"), "timeout", 600.0));
+        assert_eq!(p.end, "interrupt");
+    }
+
+    #[test]
     fn the_interruption_that_opens_a_turn_does_not_settle_it() {
         let mut rows = five_fails(2);
         rows.push(said_by_person(200, "[Request interrupted by user]"));
@@ -328,10 +340,10 @@ mod tests {
         let p = only(&got(&rows)).clone();
         assert!(p.polling);
         assert_eq!((p.label, p.how.as_str(), p.end.as_str(), p.observed), (None, "censored", "stop", 900.0));
-        // the same wait, interrupted, is stuck
+        // the same wait, interrupted within ten minutes, is stuck
         let mut rows = vec![person(0, "p0")];
         (1..=5).for_each(|i| rows.extend(ok(10 * i as i64, i, "gh run view")));
-        rows.push(said_by_person(950, "[Request interrupted by user]"));
+        rows.push(said_by_person(600, "[Request interrupted by user]"));
         let p = only(&got(&rows)).clone();
         assert_eq!((p.polling, p.label.as_deref(), p.how.as_str()), (true, Some("stuck"), "interrupted"));
     }

@@ -238,8 +238,6 @@ pub fn stretches(path: &Path, source: &str, public: bool) -> Vec<Stretch> {
 pub(crate) struct Log {
     pub facts: moments::Facts,
     pub codex: bool,
-    #[allow(dead_code)] // read by the later exports built on this reader
-    pub rows: Vec<Map<String, Value>>,
     pub stream: events::Stream,
     pub event_rows: Vec<usize>,
     pub steps: Vec<Step>,
@@ -261,7 +259,7 @@ pub(crate) fn read_log(path: &Path, source: &str) -> Option<Log> {
     let last = rows.iter().rev().find_map(|o| o.get("timestamp").and_then(crate::model::parse_ts));
     let event_rows = events::event_rows(&rows, codex);
     let steps = window::steps(&rows);
-    Some(Log { facts, codex, rows, stream, event_rows, steps, last: last.map_or(0.0, adapters::seconds) })
+    Some(Log { facts, codex, stream, event_rows, steps, last: last.map_or(0.0, adapters::seconds) })
 }
 
 /// [`stretches`], each with the raw row of its opening alarm.
@@ -365,8 +363,9 @@ pub(crate) fn held(_batch: usize) {
 
 fn export_chunked(logs: &[(PathBuf, &str, bool)], out: &Path, chunk_logs: usize) -> std::io::Result<Value> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let folder = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     // the owner's sessions are in it: readable by the owner alone
     let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
     let mut writer = std::io::BufWriter::new(file);
@@ -790,7 +789,7 @@ mod tests {
         }
         assert!(stretched > 0);
         let log = read_log(&dir.path().join("d.jsonl"), "codex").unwrap();
-        assert!(log.codex && !log.rows.is_empty() && log.last > 0.0);
+        assert!(log.codex && !log.stream.events.is_empty() && log.last > 0.0);
         let log = read_log(&dir.path().join("a.jsonl"), "claude-code").unwrap();
         assert!(!log.codex && log.event_rows.len() == log.stream.events.len());
         std::fs::create_dir_all(dir.path().join("p/s/subagents")).unwrap();
@@ -879,7 +878,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         fixture_logs(&folder);
         let logs = [(folder, "claude-code", true)];
-        let out = dir.path().join("out.jsonl");
+        let out = dir.path().join("new/out.jsonl");
         let run = |chunk| {
             MOST_HELD.with(|m| m.set(0));
             let counts = export_chunked(&logs, &out, chunk).unwrap();
@@ -891,5 +890,7 @@ mod tests {
         assert_eq!((whole, whole_bytes), (small, small_bytes));
         assert_eq!(held_whole, 6);
         assert_eq!(held_small, 2);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(out.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     }
 }
