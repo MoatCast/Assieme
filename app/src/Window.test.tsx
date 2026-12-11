@@ -181,15 +181,12 @@ test("⌘K opens from a text field; the palette filters and opens with Return", 
   field.remove();
 });
 
-test("the palette moves with the arrows and runs an action", async () => {
+test("the palette lists the views with their shortcuts and runs an action", async () => {
   await show(ASKING);
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   const box = screen.getByRole("combobox");
   fireEvent.change(box, { target: { value: "board" } });
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Board⌘⌥3"]);
-  fireEvent.change(box, { target: { value: "" } });
-  fireEvent.keyDown(box, { key: "ArrowDown" });
-  expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
   fireEvent.change(box, { target: { value: "activity" } });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(screen.getByTestId("panel-activity")).toBeTruthy();

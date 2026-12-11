@@ -79,7 +79,7 @@ test("only the chevron folds a group, not its name", () => { // suggestion §23
 
 test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
   vi.useFakeTimers();
-  const at = (working: string[]) => listModel(MAP({ panes: [...working.map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),
+  const at = (working: string[]) => listModel(MAP({ panes: [...working.filter((r) => r !== "builder-4").map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),
     [], [], {}, new Date(2026, 10, 20, 14, 26));
   const onSelect = vi.fn();
   const before = at(["builder-1", "builder-4"]);
