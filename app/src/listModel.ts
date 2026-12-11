@@ -20,6 +20,7 @@ export type ListModel = {
   assieme: string | null;    // "Assieme fixed 2 problems today ›"
   note: string;              // under it: "1 checking, checked at 14:31"
   starting: boolean;         // every agent still starting: the heading reads "Starting your team"
+  stopped: boolean;          // no agent runs and none is starting
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
   stale: boolean;
 };
@@ -102,8 +103,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
 
   const needs: Row[] = [], working: Row[] = [], done: Row[] = [];
   const here = starting.filter((s) => s.team === map.team);
+  // no terminal reports until the first agent is up: a start under way is not a stopped team
+  const stopped = map.stopped && !here.some((s) => !s.done && !s.error);
   const startingRoles = new Set<string>();
-  for (const s of map.stopped ? [] : here) { // a stopped team's agents have all stopped: no failed start to show
+  for (const s of stopped ? [] : here) { // a stopped team's agents have all stopped: no failed start to show
     for (const r of s.roles) {
       if (!s.done && !s.error) {
         startingRoles.add(r.role);
@@ -167,9 +170,9 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const limited = working.filter((r) => r.tone === "limit").length;
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;
-  const verdict = map.stopped ? "The team has stopped" : startingNow ? "Starting your team"
+  const verdict = stopped ? "The team has stopped" : startingNow ? "Starting your team"
     : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
-  const counts = map.stopped
+  const counts = stopped
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
        map.run?.tasks_done && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")  // no "0 tasks done" beside finished work
     : startingNow ? ""
@@ -177,17 +180,17 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       .filter(Boolean).join(" · ");
   const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const watched = map.panes.filter((p) => p.state !== "exited").length;
-  const assieme = map.stopped ? null
+  const assieme = stopped ? null
     : startingNow ? `Assieme is starting ${plural(working.length, "agent")}`
     : map.found && !map.run_by_assieme ? `Watching ${plural(watched, "agent")} ›`
     : fixedToday ? `Assieme fixed ${plural(fixedToday, "problem")} today ›`
     : `Assieme is watching, checked at ${at} ›`;
-  const note = map.stopped || startingNow || !fixedToday ? ""
+  const note = stopped || startingNow || !fixedToday ? ""
     : fixing ? `${fixing} checking, checked at ${at}`
     : failed ? `${failed} didn’t work, checked at ${at}`
     : `checked ${at}`;
 
-  return { verdict, counts, assieme, note, starting: startingNow, needs, working: grouped(map, working, "working"), done: grouped(map, done, "done"), stale };
+  return { verdict, counts, assieme, note, starting: startingNow, stopped, needs, working: grouped(map, working, "working"), done: grouped(map, done, "done"), stale };
 }
 
 /** With groups, rows nest by group; a group's summary leads with Assieme's work, and one it is fixing opens. */

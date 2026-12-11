@@ -145,6 +145,13 @@ test("an unreachable machine keeps every row, with hollow dots", () => {
   expect((m.working as Row[])[0].pose).toBe("idle"); // the data is old: a working musician stops playing
 });
 
+test("right after Start, before any agent reports, the team is starting, not stopped", () => {
+  const m = model(MAP({ stopped: true, panes: [] }), [], [starting([{ role: "builder", state: "starting" }])], {});
+  expect(m).toMatchObject({ stopped: false, starting: true, verdict: "Starting your team" });
+  expect(m.working[0]).toMatchObject({ role: "builder", line: "Starting…" });
+  expect(model(MAP({ stopped: true, panes: [] }), [], [], {}).stopped).toBe(true);
+});
+
 test("a stopped team summarises its run", () => {
   const m = model(MAP({ stopped: true, panes: [], run: { minutes: 192, fixed: 4, tasks_done: 3, stopped_at: "12:40" } }), [], [], {});
   expect(m.counts).toBe("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done");

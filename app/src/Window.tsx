@@ -325,7 +325,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   );
 
   if (!team) {
-    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, needs: [], working: [], done: [], stale: false };
+    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false };
     return (
       <div className="window">
         <div className="window-list">
@@ -389,7 +389,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
             onChanged={refresh} onReview={onReview} answered={answered} />
         )}
-        {!reviewing && sel?.kind === "view" && sel.view === "overview" && map.stopped && (
+        {!reviewing && sel?.kind === "view" && sel.view === "overview" && model.stopped && (
           <div className="panel-empty">
             <h2>{`${map.panes.length === 1 ? map.panes[0].role : `All ${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>
             {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
@@ -402,7 +402,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
           </div>
         )}
-        {!reviewing && sel?.kind === "view" && sel.view === "overview" && !map.stopped && (
+        {!reviewing && sel?.kind === "view" && sel.view === "overview" && !model.stopped && (
           <TeamOverview team={team} map={map} waiting={waiting} starting={startingNow} selected={null}
             onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
             onSelectAgent={(role) => select({ kind: "agent", role })} onSeeAll={() => select({ kind: "view", view: "activity" })} />
