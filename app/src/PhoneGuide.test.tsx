@@ -16,7 +16,7 @@ const apps = (code: boolean, codex: boolean): AssistantApp[] => [
   { app: "codex", label: "Codex in the ChatGPT app", kind: "plugin", available: true, installed: codex },
 ];
 
-test("the guide, as in Paper", async () => {
+test("the phone guide shows its steps and the Remote Control command", async () => {
   render(<PhoneGuide apps={apps(true, true)} onClose={() => {}} />);
   await flush();
   const d = screen.getByRole("dialog", { name: "Use your session from your phone" });

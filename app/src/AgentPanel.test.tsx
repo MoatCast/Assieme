@@ -335,7 +335,7 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   expect(within(assieme).getByText("✓ Fixed")).toBeInTheDocument();
 });
 
-test("what the agent did fills in before agent.work answers, and says it is loading until then (bug 49)", async () => {
+test("what the agent did fills in before agent.work answers, and says it is loading until then ", async () => {
   let detail: (d: AgentDetail) => void = () => {};
   b.agentDetail.mockReturnValue(new Promise<AgentDetail>((r) => { detail = r; }));
   b.agentWork.mockReturnValue(new Promise(() => {})); // never answers

@@ -19,13 +19,6 @@ const VALUES = {
   fixes: { nudge: "ask", compact: "auto", tell: "ask", quiet: "ask" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
   show_commands: false, groups: {}, first_run_done: true,
 };
-test("it can open straight at a section", async () => {
-  render(<Settings team="shop" section="privacy" onClose={vi.fn()} />);
-  await flush();
-  expect(screen.getByRole("button", { name: "Privacy" }).getAttribute("aria-current")).toBe("true");
-  expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
-});
-
 const open = async (section?: string) => {
   const calls = { close: vi.fn() };
   render(<Settings team="shop" onClose={calls.close} />);
@@ -55,6 +48,13 @@ beforeEach(() => {
     basics: [{ title: "One coordinator", detail: "does outside work" }],
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
   } });
+});
+
+test("it can open straight at a section", async () => {
+  render(<Settings team="shop" section="privacy" onClose={vi.fn()} />);
+  await flush();
+  expect(screen.getByRole("button", { name: "Privacy" }).getAttribute("aria-current")).toBe("true");
+  expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
 });
 
 test("seven sections, and the sheet has no max width of its own", async () => {
@@ -343,7 +343,7 @@ const APPS = (installed: { code?: boolean; app?: boolean; codex?: boolean } = {}
   ],
 });
 
-test("Your assistants lists each app, as in Paper", async () => {
+test("Your assistants lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Your assistants");

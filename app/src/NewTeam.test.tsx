@@ -375,7 +375,7 @@ test("a new agent from own words starts from Settings defaults; the agents alrea
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.agent)).toEqual(["claude", "claude", "codex"]);
 });
 
-test("8a: Escape keeps the stored draft and New team saves nothing over it", async () => {
+test("Escape keeps the stored draft and New team saves nothing over it", async () => {
   keep();
   await open();
   screen.getByRole("dialog", { name: /Continue setting up/ });
@@ -430,7 +430,7 @@ test("the last project chosen for the person is no draft: Cancel closes without 
   expect(onClose).toHaveBeenCalled();
 });
 
-test("8b's three choices: Keep setting up stays, Discard clears the draft and closes", async () => {
+test("the leave-draft sheet's choices: Keep setting up stays, Discard clears the draft and closes", async () => {
   const { onClose } = await open();
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   await flush();

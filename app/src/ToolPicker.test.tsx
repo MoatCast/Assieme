@@ -3,14 +3,14 @@ import { expect, test, vi } from "vitest";
 import type { ToolChoice, ToolItem } from "./bridge";
 import ToolPicker, { toolSummary } from "./ToolPicker";
 
-const it = (id: string, locked = false, why = ""): ToolItem => {
+const item = (id: string, locked = false, why = ""): ToolItem => {
   const [type, name] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   return { id, type: type as ToolItem["type"], name, description: "", locked, why };
 };
 const ITEMS: ToolItem[] = [
-  it("server:context7"), it("server:local-db"), it("server:browser-mcp"), it("server:paper"),
-  it("plugin:planban@planban"), it("plugin:superpowers@x"), it("plugin:runpod@runpod"),
-  it("skill:*"), it("skill:pdf", true, 'Claude Code can turn skills off only all together, with "All skills".'),
+  item("server:context7"), item("server:local-db"), item("server:browser-mcp"), item("server:paper"),
+  item("plugin:planban@planban"), item("plugin:superpowers@x"), item("plugin:runpod@runpod"),
+  item("skill:*"), item("skill:pdf", true, 'Claude Code can turn skills off only all together, with "All skills".'),
 ];
 const SUGGESTED = ["server:browser-mcp", "plugin:runpod@runpod"];
 const VALUE: ToolChoice = { tools_off: SUGGESTED, tools_new: true };
@@ -65,7 +65,7 @@ test("Select all and Clear work on what is shown and skip locked", () => {
 });
 
 test("a locked chip shows its sentence and can't be toggled", () => {
-  const cursor = [it("server:proj-db", true, "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones.")];
+  const cursor = [item("server:proj-db", true, "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones.")];
   open({ items: cursor, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Cursor" });
   const locked = screen.getByText("proj-db").closest("[aria-disabled]");
   expect(locked?.getAttribute("aria-disabled")).toBe("true");
@@ -87,7 +87,7 @@ test("the new-ones switch and Done send the choice; Cancel and Escape send nothi
 });
 
 test("120 items render and search finds the last one", () => {  // Review Focus 4
-  const many = Array.from({ length: 120 }, (_, i) => it(`skill:skill-${i}`));
+  const many = Array.from({ length: 120 }, (_, i) => item(`skill:skill-${i}`));
   open({ items: many, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Codex" });
   expect(screen.getByText("120 of 120")).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText("Search skills and servers"), { target: { value: "skill-119" } });
