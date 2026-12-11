@@ -736,15 +736,11 @@ impl Review {
             }
         };
         checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
-        let mine: BTreeSet<&str> = files.iter().filter_map(|f| f["path"].as_str()).collect();
-        let mut overlaps = vec![];
-        for (other, other_branch) in self.team_branches(&project, team).iter().filter(|(o, _)| o != role) {
-            let theirs = git(&project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
-            let shared: BTreeSet<&str> = theirs.split('\0').filter(|p| mine.contains(p)).collect();
-            if !shared.is_empty() {
-                overlaps.push(format!("{other} also changed {}", shared.into_iter().collect::<Vec<_>>().join(", ")));
-            }
-        }
+        let overlaps: Vec<String> = self
+            .overlaps(&project, &base, team, role, &changed)
+            .into_iter()
+            .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
+            .collect();
         let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
         checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
         if dirty(&path) {
@@ -756,6 +752,27 @@ impl Review {
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
+    }
+
+    /// The team's other agents whose branches change some of `mine`, each with those files.
+    fn overlaps(
+        &self,
+        project: &str,
+        base: &str,
+        team: &str,
+        role: &str,
+        mine: &[String],
+    ) -> Vec<(String, Vec<String>)> {
+        let mut out = vec![];
+        for (other, other_branch) in self.team_branches(project, team).iter().filter(|(o, _)| o != role) {
+            let theirs = git(project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
+            let shared: BTreeSet<String> =
+                theirs.split('\0').filter(|p| mine.iter().any(|m| m == p)).map(String::from).collect();
+            if !shared.is_empty() {
+                out.push((other.clone(), shared.into_iter().collect()));
+            }
+        }
+        out
     }
 
     /// The plain diff the viewer reads, whatever the person's own git settings say.
@@ -1424,6 +1441,8 @@ pub(crate) struct NoteBranch {
     pub uncommitted: Option<bool>,
     /// Whether the agent's pane is live; true when the runtime does not answer.
     pub live: bool,
+    /// The team's other agents changing some of the same files, with those files.
+    pub shared: Vec<(String, Vec<String>)>,
 }
 
 impl Review {
@@ -1434,9 +1453,11 @@ impl Review {
         let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
         let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
         let files = self.files(&project, &base, &branch);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
-            changed: files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect(),
+            shared: self.overlaps(&project, &base, team, role, &changed),
+            changed,
             project,
             branch,
             path,

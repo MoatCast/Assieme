@@ -1,5 +1,6 @@
 //! The three facts about an agent's finished work, from its steps and its diff. No model. Whenever the evidence is not
 //! clean a fact says "cannot tell": a false reassuring line is the worst failure.
+use super::runs::{self, Out};
 use super::turn::{self, Turn};
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,10 @@ pub enum FactKind {
     Tests,
     OutsideEdits,
     SkipMarkers,
+    /// Only in a note from git alone: whether the copy has changes left out of its commits.
+    WorkingTree,
+    /// Only in a note from git alone: files another agent's change also touches, `with` naming it.
+    SharedFiles,
 }
 
 /// Where a fact comes from: a row of the transcript, or a file and line of the diff.
@@ -37,6 +42,17 @@ pub struct Fact {
     pub files: Vec<String>,
     pub more: usize,
     pub cites: Vec<Cite>,
+    /// Tests passed and run, when a summary line was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    /// The agent's own test command, for "Run the tests now" when the fact cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<runs::Command>,
+    /// The other agent a shared file belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
 }
 
 pub const SKIP_MARKERS: [&str; 13] = [
@@ -59,7 +75,18 @@ pub const SKIP_MARKERS: [&str; 13] = [
 const LISTED: usize = 3;
 
 fn fact(kind: FactKind, mark: Mark, state: &str) -> Fact {
-    Fact { kind, mark, state: state.into(), files: vec![], more: 0, cites: vec![] }
+    Fact {
+        kind,
+        mark,
+        state: state.into(),
+        files: vec![],
+        more: 0,
+        cites: vec![],
+        passed: None,
+        total: None,
+        run: None,
+        with: None,
+    }
 }
 
 fn row_cite(row: usize) -> Cite {
@@ -126,6 +153,55 @@ fn dispatched_after(turn: &Turn, row: usize) -> bool {
     })
 }
 
+/// A test run whose output went to a file the agent read later: judged from what that read showed.
+struct FromFile {
+    run: Run,
+    /// The read's row.
+    row: usize,
+    file: String,
+    passed: i64,
+    failed: i64,
+}
+
+/// A test call that wrote to a file, judged from the first later read of that file: a summary with failures fails, one
+/// with passes and none failed passes; a read with no summary line says nothing.
+fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[String]) -> Option<FromFile> {
+    let run = runs::test_run(&call.command, extra)?;
+    let Out::File(file) = run.out else { return None };
+    let read = runs::reads(turn, calls, call.row, &file)?;
+    let program = run.command.map(|c| c.program()).unwrap_or_default();
+    let (passed, failed) = runs::counts(&program, &read.result.as_ref()?.0);
+    let state = if failed > 0 {
+        Run::Failed
+    } else if passed > 0 {
+        Run::Passed
+    } else {
+        return None;
+    };
+    Some(FromFile { run: state, row: read.row, file, passed, failed })
+}
+
+/// Why a test call can't be read, as a state key and its file or program: the run went to a file never read, its
+/// output went through a pipe, or it ran in the background.
+fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static str, Vec<String>) {
+    let out = call.result.as_ref().map_or("", |(o, _)| o.as_str());
+    let background = background(&turn.rows[call.row], &call.command)
+        || out.contains("running in background with ID")
+        || out.contains("backgrounded")
+        || out.contains("Process running with session ID");
+    match runs::test_run(&call.command, extra).map(|r| r.out) {
+        Some(Out::File(file)) => {
+            let calls = turn::raw(&turn.rows[..=turn.end]).calls;
+            let read = runs::reads(turn, &calls, call.row, &file).is_some();
+            (if read { "no_summary" } else { "unread_file" }, vec![file])
+        }
+        Some(Out::Pipe(program)) if !program.is_empty() => ("piped", vec![program]),
+        Some(Out::Background) => ("background", vec![]),
+        _ if background => ("background", vec![]),
+        _ => ("unclean_run", vec![]),
+    }
+}
+
 /// Fact 1: tests after the last edit. Only a clean, finished, foreground, single-command run counts as passed, and a
 /// failed run is only cleared by a later full run.
 pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
@@ -134,19 +210,40 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
     let after = || calls.iter().filter(|c| c.row > turn.last_edit);
     let class = |command: &str, want: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == want);
     let full = |command: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == "test" && r.1);
-    let runs: Vec<(&turn::Call, Run)> =
-        after().filter(|c| class(&c.command, "test")).map(|c| (c, run_state(turn, c))).collect();
-    if let Some((last, state)) = runs.last() {
-        let failure = runs.iter().rfind(|(_, s)| *s == Run::Failed).map(|(c, _)| c);
+    let runs: Vec<(&turn::Call, Run, Option<FromFile>)> = after()
+        .filter(|c| class(&c.command, "test"))
+        .map(|c| match run_state(turn, c) {
+            Run::Unclean => match from_file(turn, &calls, c, extra) {
+                Some(read) => (c, read.run, Some(read)),
+                None => (c, Run::Unclean, None),
+            },
+            s => (c, s, None),
+        })
+        .collect();
+    if let Some((last, state, _)) = runs.last() {
+        let failure = runs.iter().rfind(|(_, s, _)| *s == Run::Failed);
         let (mark, state, row) = match (failure, state) {
-            (Some(f), Run::Passed) if !full(&last.command) => (Mark::Mismatch, "failed", f.row),
-            (Some(f), Run::Unclean | Run::Failed) => (Mark::Mismatch, "failed", f.row),
+            (Some((f, ..)), Run::Passed) if !full(&last.command) => (Mark::Mismatch, "failed", f.row),
+            (Some((f, ..)), Run::Unclean | Run::Failed) => (Mark::Mismatch, "failed", f.row),
             (_, Run::Failed) => (Mark::Mismatch, "failed", last.row),
             (_, Run::Passed) if dispatched_after(turn, last.row) => (Mark::CannotTell, "unclean_run", last.row),
             (_, Run::Passed) => (Mark::Matches, "passed", last.row),
-            (_, Run::Unclean) => (Mark::CannotTell, "unclean_run", last.row),
+            (_, Run::Unclean) => {
+                let (state, files) = why_unclean(turn, last, extra);
+                let run = runs::test_run(&last.command, extra).and_then(|r| r.command);
+                return Fact { files, run, ..make(Mark::CannotTell, state, last.row) };
+            }
         };
-        return make(mark, state, row);
+        // a result read from the file the run wrote: the read is cited, with its counts
+        return match runs.iter().find(|(c, ..)| c.row == row).and_then(|(.., r)| r.as_ref()) {
+            Some(r) => Fact {
+                files: vec![r.file.clone()],
+                passed: Some(r.passed),
+                total: Some(r.passed + r.failed),
+                ..make(mark, state, r.row)
+            },
+            None => make(mark, state, row),
+        };
     }
     match after().rfind(|c| class(&c.command, "project")) {
         Some(call) => make(Mark::CannotTell, "project_command", call.row),
@@ -215,6 +312,25 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         more: outside.len().saturating_sub(LISTED),
         cites,
         ..fact(FactKind::OutsideEdits, Mark::Mismatch, "outside")
+    }
+}
+
+/// A git-only fact: whether the agent's copy has changes left out of its commits (`git status`).
+pub fn working_tree(uncommitted: Option<bool>) -> Fact {
+    match uncommitted {
+        Some(false) => fact(FactKind::WorkingTree, Mark::Matches, "clean"),
+        Some(true) => fact(FactKind::WorkingTree, Mark::Mismatch, "uncommitted"),
+        None => fact(FactKind::WorkingTree, Mark::CannotTell, "unknown"),
+    }
+}
+
+/// A git-only fact: the files `with`'s change also touches.
+pub fn shared_files(with: &str, files: &[String]) -> Fact {
+    Fact {
+        files: files.iter().take(LISTED).cloned().collect(),
+        more: files.len().saturating_sub(LISTED),
+        with: Some(with.into()),
+        ..fact(FactKind::SharedFiles, Mark::Mismatch, "shared")
     }
 }
 
@@ -372,9 +488,10 @@ mod tests {
     #[test]
     fn and_chain_test_passes() {
         assert_eq!(state(&run("cd sub && uv run pytest -q", false, false)), (Mark::Matches, "passed"));
-        for command in ["cd sub && pytest || true", "pytest; true", "cd sub && pytest &", "pytest\necho done"] {
+        for command in ["cd sub && pytest || true", "pytest; true", "pytest\necho done"] {
             assert_eq!(state(&run(command, false, false)), (Mark::CannotTell, "unclean_run"), "{command}");
         }
+        assert_eq!(state(&run("cd sub && pytest &", false, false)), (Mark::CannotTell, "background"));
     }
     #[test]
     fn codex_code_mode_test_and_patch() {
@@ -410,7 +527,7 @@ const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield
             codex(&[script(patch, "p", &["{}"]), script(one, "t", &[r#"{"exit_code":1,"output":"1 failed"}"#])]);
         assert_eq!(state(&tests(&failed, &[])), (Mark::Mismatch, "failed"));
         let running = codex(&[script(patch, "p", &["{}"]), script(one, "t", &[r#"{"session_id":3,"output":""}"#])]);
-        assert_eq!(state(&tests(&running, &[])), (Mark::CannotTell, "unclean_run"));
+        assert_eq!(state(&tests(&running, &[])), (Mark::CannotTell, "background"));
         let both_ok = [r#"{"name":"t","exit_code":0}"#, r#"{"name":"l","exit_code":0}"#];
         let all = codex(&[script(patch, "p", &["{}"]), script(many, "m", &both_ok)]);
         assert_eq!(state(&tests(&all, &[])), (Mark::Matches, "passed"), "every command in the script exited 0");
@@ -421,12 +538,14 @@ const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield
     #[test]
     fn piped_test_cannot_tell() {
         let f = run("cargo test 2>&1 | tail -5", false, false);
-        assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "unclean_run"));
+        assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "piped"));
+        assert_eq!(f.files, ["tail"], "the line names what cut the output");
+        assert_eq!(f.run.unwrap().argv, ["cargo", "test"], "Run the tests now offers the agent's own command");
     }
     #[test]
     fn background_test_cannot_tell() {
         let f = run("cargo test", false, true);
-        assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "unclean_run"));
+        assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "background"));
     }
     #[test]
     fn failed_test_is_mismatch() {
@@ -452,7 +571,7 @@ const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield
     fn claude_background_result_cannot_tell() {
         for out in ["Command running in background with ID: bg1", "Command was manually backgrounded by user"] {
             let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test", out)]);
-            assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"), "{out}");
+            assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "background"), "{out}");
         }
     }
     #[test]
@@ -461,17 +580,57 @@ const r = await tools.exec_command({cmd: "cd sub && python3 -m pytest -q", yield
         assert_eq!(state(&ok), (Mark::Matches, "passed"));
         let ok = tests(&codex_turn("{\"exit_code\": 0}", "cargo test"), &[]);
         assert_eq!(state(&ok), (Mark::Matches, "passed"));
-        for out in ["Process running with session ID 7", "rejected by policy", "all good"] {
+        for out in ["rejected by policy", "all good"] {
             assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"), "{out}");
         }
+        let running = tests(&codex_turn("Process running with session ID 7", "cargo test"), &[]);
+        assert_eq!(state(&running), (Mark::CannotTell, "background"));
     }
     #[test]
     fn codex_program_text_is_not_an_exit_code() {
         let running =
             "Chunk ID: 1\nWall time: 30.0 seconds\nProcess running with session ID 7\nOutput:\ntest_x[exit_code=0]";
-        assert_eq!(state(&tests(&codex_turn(running, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"));
+        assert_eq!(state(&tests(&codex_turn(running, "cargo test"), &[])), (Mark::CannotTell, "background"));
         let done = "Chunk ID: 1\nProcess exited with code 0\nOutput:\nexit_code=1 is handled";
         assert_eq!(state(&tests(&codex_turn(done, "cargo test"), &[])), (Mark::Matches, "passed"));
+    }
+    #[test]
+    fn a_run_to_a_file_is_read_from_that_file() {
+        let read = |out: &str| {
+            let mut s = bash_out(2, "cat test.log", out);
+            s[0]["uuid"] = json!("r2");
+            s
+        };
+        let passed = turn(&[
+            edit(0, "/wt/a.rs"),
+            bash(1, "cargo test > test.log 2>&1", false, false),
+            read("test result: ok. 708 passed; 0 failed"),
+        ]);
+        let f = tests(&passed, &[]);
+        assert_eq!(state(&f), (Mark::Matches, "passed"));
+        assert_eq!(
+            (f.passed, f.total, f.files.clone(), f.cites[0].row),
+            (Some(708), Some(708), vec!["test.log".to_string()], Some(4))
+        );
+        let failed = turn(&[
+            edit(0, "/wt/a.rs"),
+            bash(1, "cargo test > test.log", false, false),
+            read("test result: FAILED. 706 passed; 2 failed"),
+        ]);
+        let f = tests(&failed, &[]);
+        assert_eq!(state(&f), (Mark::Mismatch, "failed"));
+        assert_eq!((f.passed, f.total), (Some(706), Some(708)));
+        let unread = tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test > test.log", false, false)]), &[]);
+        assert_eq!(
+            (state(&unread), unread.files.clone()),
+            ((Mark::CannotTell, "unread_file"), vec!["test.log".to_string()])
+        );
+        assert_eq!(unread.run.unwrap().argv, ["cargo", "test"]);
+        let no_summary = tests(
+            &turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test > test.log", false, false), read("compiling")]),
+            &[],
+        );
+        assert_eq!(state(&no_summary), (Mark::CannotTell, "no_summary"));
     }
     #[test]
     fn narrow_pass_does_not_hide_a_failure() {
