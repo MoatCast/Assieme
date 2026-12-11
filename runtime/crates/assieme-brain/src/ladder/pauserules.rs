@@ -13,13 +13,13 @@ use serde_json::json;
 /// The steps High token use averages over.
 pub const WINDOW: usize = 20;
 /// B and K as measured on the recordings (Task 8, Step 5); `ladder-stage.json` may hold others, B within [2, 10].
-pub const BOUND: f64 = 3.0;
-pub const AFTER_BLOCKED: usize = 5;
+const BOUND: f64 = 3.0;
+const AFTER_BLOCKED: usize = 5;
 /// Pauses per rule per team in a day.
-pub const DAILY_CAP: usize = 3;
+const DAILY_CAP: usize = 3;
 /// The shadow target: at least this many scored shadow pauses, and the wrong-pause rate's upper bound at most 0.1.
-pub const TARGET_N: usize = 22;
-pub const RULES: [&str; 2] = ["high_tokens", "keeps_acting"];
+const TARGET_N: usize = 22;
+const RULES: [&str; 2] = ["high_tokens", "keeps_acting"];
 
 pub struct Rules {
     pub bound: f64,

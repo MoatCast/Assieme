@@ -8,11 +8,11 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 /// The loop detectors that nudge, and the only ones held back: their cost is low.
-pub const LOOP_NUDGES: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
+const LOOP_NUDGES: [&str; 4] = ["repeat_same", "repeat_error", "alternating", "cusum_failures"];
 /// The most characters a hint may hold.
-pub const HINT_MAX: usize = 600;
-pub const COMMAND_MAX: usize = 120;
-pub const ERROR_MAX: usize = 160;
+const HINT_MAX: usize = 600;
+const COMMAND_MAX: usize = 120;
+const ERROR_MAX: usize = 160;
 /// Calls read back for `cusum_failures`' "{failed} of the last {of}".
 const CUSUM_WINDOW: usize = 20;
 /// The content-free notice: the second arm, and what replaces a hint that fails [`check`].
@@ -57,7 +57,7 @@ pub fn arm(salt: &[u8], agent: &str, at: Timestamp, detector: &str) -> Arm {
 }
 
 /// In stage "live", one loop alarm in ten stays held back (by the same draw), so the realised effect stays measured.
-pub fn live_hold(salt: &[u8], agent: &str, at: Timestamp, detector: &str) -> bool {
+fn live_hold(salt: &[u8], agent: &str, at: Timestamp, detector: &str) -> bool {
     blocker_of(detector).is_none() && draw(salt, agent, at).is_multiple_of(10)
 }
 
@@ -171,7 +171,7 @@ pub fn hint(detector: &str, e: &Evidence) -> String {
 }
 
 /// Why the gate refuses the repeated command.
-pub fn deny_reason(_detector: &str, e: &Evidence) -> String {
+fn deny_reason(_detector: &str, e: &Evidence) -> String {
     format!("Assieme blocked `{}`: it already ran {} times with the same result. {OPTIONS}", e.command, e.count)
 }
 
@@ -213,7 +213,7 @@ pub fn clean(slot: &str, max: usize) -> String {
 
 /// The form both an alarm's evidence command and the gate's `tool_input.command` pass through, so a deny matches the
 /// command it names: the shell commands in it (`crate::shell::commands_of`), whitespace collapsed, then [`clean`] to 120.
-pub fn normalise(command: &str) -> String {
+fn normalise(command: &str) -> String {
     clean(&whole(command), 120)
 }
 
@@ -245,7 +245,7 @@ pub enum Stage {
 pub const KINDS: [&str; 2] = ["claude", "codex"];
 
 /// `ladder-stage.json` in the state folder `dir`.
-pub fn stage_path(dir: &Path) -> PathBuf {
+fn stage_path(dir: &Path) -> PathBuf {
     dir.join("ladder-stage.json")
 }
 
@@ -286,7 +286,7 @@ pub fn kind_of(source: &str) -> &'static str {
 }
 
 /// The hash of the templates' wording, as the owner approved it: every template filled from one fixed example.
-pub fn wording_hash() -> String {
+fn wording_hash() -> String {
     let mut e = Evidence {
         command: "cmd".into(),
         shell: true,
@@ -410,11 +410,11 @@ impl Outbox {
 // --- decisions and outcomes --------------------------------------------------------------------------------------------
 
 /// Tool calls in the turn before an alarm may nudge: harm concentrated at the first steps (Vasudev et al. 2026).
-pub const MIN_STEPS: usize = 5;
+const MIN_STEPS: usize = 5;
 /// At most one eligible decision per session in this long, whatever its arm.
-pub const GAP_S: i64 = 600;
+const GAP_S: i64 = 600;
 /// The false-alarm rule's window: a hint not delivered within it is dropped.
-pub const WINDOW_S: i64 = 600;
+const WINDOW_S: i64 = 600;
 
 /// How an eligible alarm turned out, from the alarm (intention to treat).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -674,7 +674,7 @@ impl Tracker {
 }
 
 /// The gate id of decision `id`'s deny: its own entry, so lifting the deny never takes the hint with it.
-pub fn deny_id(id: &str) -> String {
+fn deny_id(id: &str) -> String {
     format!("{id}:deny")
 }
 
@@ -741,7 +741,7 @@ const Z95: f64 = 1.959_963_984_540;
 /// The pass target: s_template - s_none at least this, with the Newcombe bound above 0.
 pub const TARGET: f64 = 0.10;
 /// Scored outcomes per arm before the arms end; the harm stop needs this many first.
-pub const HARM_MIN: usize = 10;
+const HARM_MIN: usize = 10;
 
 /// The log's eligible decisions joined with what followed, by id.
 fn joined(dir: &Path) -> Vec<Map<String, Value>> {
@@ -803,7 +803,7 @@ fn needed(t: (usize, usize), h: (usize, usize)) -> Option<usize> {
 
 /// The harm stop, once each arm holds [`HARM_MIN`] scored loop outcomes in stage "arms": a templated arm resolving
 /// less often than the no-nudge arm with one-sided Fisher p at most 0.05 turns the nudge off for that kind alone.
-pub fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
+fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
     let rows = joined(dir);
     let stages = load_stages(dir);
     let mut stopped = vec![];

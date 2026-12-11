@@ -9,8 +9,8 @@ use crate::prelude::*;
 use serde_json::json;
 use std::collections::HashMap;
 
-pub const DIFFICULTY_MIN_TURNS: usize = 5; // earlier turns before a repository is rated
-pub const DIFFICULTY_MIN_OUTCOMES: usize = 30; // rated turns before the AUROC is reported
+const DIFFICULTY_MIN_TURNS: usize = 5; // earlier turns before a repository is rated
+const DIFFICULTY_MIN_OUTCOMES: usize = 30; // rated turns before the AUROC is reported
 
 /// One of the person's turns: from a prompt of theirs to the next.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +68,7 @@ fn median_tokens(turns: &[Turn], repo: &str, before: Timestamp) -> Option<f64> {
 }
 
 /// The area under the ROC curve, ties counted half; None without both outcomes.
-pub fn auroc(scored: &[(f64, bool)]) -> Option<f64> {
+fn auroc(scored: &[(f64, bool)]) -> Option<f64> {
     let positives = scored.iter().filter(|s| s.1).count();
     let negatives = scored.len() - positives;
     if positives == 0 || negatives == 0 {

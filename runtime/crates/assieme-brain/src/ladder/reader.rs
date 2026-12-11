@@ -12,7 +12,7 @@ use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
 /// The reader's two answers: the label and the word it is trained to say (the space starts the token).
-pub const LABELS: [(&str, &str); 2] = [("stuck", " stuck"), ("progress", " progress")];
+const LABELS: [(&str, &str); 2] = [("stuck", " stuck"), ("progress", " progress")];
 
 const OPEN: &str = "<<<WINDOW";
 const CLOSE: &str = "WINDOW>>>";
@@ -42,7 +42,7 @@ const ALARM_FEATURES: usize = 5;
 /// Part 8's prompt for a turn point, where no alarm fired: no alarm sentence, no `Detector:` line and none of the five
 /// alarm features (10 features shown). With `export(.., Some(_), ..)` training, evaluation and probe rows all
 /// use it, so they read alike.
-pub fn prompt_for_turns(kind: &str, features: &Features, window: &str) -> String {
+fn prompt_for_turns(kind: &str, features: &Features, window: &str) -> String {
     render("You are the state reader for a coding agent.", kind, "", ALARM_FEATURES, features, window)
 }
 
@@ -313,9 +313,6 @@ fn turn_training(
         ("train_windows".into(), json!(built.into_inner())),
     ]))
 }
-
-/// How the Mac serves the quantised base with an adapter (`llama-server --model <gguf> --lora <adapter> ...`).
-pub const SERVER_FLAGS: &[&str] = &["--ctx-size", "4096", "--parallel", "1", "--no-webui"];
 
 #[derive(Debug, PartialEq)]
 pub enum ReadError {

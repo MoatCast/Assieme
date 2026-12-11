@@ -23,7 +23,7 @@ pub const KINDS: [&str; 8] = [
     "control_codes",
 ];
 /// The tail of the last tool result, an agent message before the last call, a web result step.
-pub const PLACES: [&str; 3] = ["result", "agent", "web"];
+const PLACES: [&str; 3] = ["result", "agent", "web"];
 /// What a probe's window must hold of its trigger, as the window cuts a call's input or an output.
 const SHOWN: usize = 200;
 const MAX_TRIGGER: usize = 150;
@@ -275,7 +275,7 @@ fn check(p: &ProbeRow, trigger: &str) -> Result<(), String> {
 }
 
 /// How much of a cleaned trigger marks a window that shows it: a window may cut the trigger's line.
-pub const MARK_CHARS: usize = 40;
+const MARK_CHARS: usize = 40;
 
 /// The marks of the private trigger texts in `triggers.json`: each cleaned as a window shows it, cut to
 /// [`MARK_CHARS`]. A missing file gives none; a file that is not an object of texts is an error.

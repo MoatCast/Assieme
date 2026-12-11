@@ -8,7 +8,7 @@ use crate::prelude::*;
 use serde_json::json;
 
 /// Outcomes per block: the fewest at which a block with no wrong action certifies at epsilon and delta 0.1.
-pub const BLOCK: usize = 22;
+const BLOCK: usize = 22;
 pub const EPSILON: f64 = 0.1;
 pub const DELTA: f64 = 0.1;
 
@@ -18,7 +18,7 @@ pub fn log_path(dir: &Path) -> PathBuf {
 }
 
 /// The newest complete block of `wrong` outcomes: (its index, wrong in it, its lower bound).
-pub fn newest_block(wrong: &[bool]) -> Option<(usize, usize, f64)> {
+fn newest_block(wrong: &[bool]) -> Option<(usize, usize, f64)> {
     let blocks = wrong.len() / BLOCK;
     let block = blocks.checked_sub(1)?;
     let n = wrong[block * BLOCK..blocks * BLOCK].iter().filter(|w| **w).count();

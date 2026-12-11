@@ -442,20 +442,20 @@ pub fn rows(path: &Path, log: &Log, signals: &mut BTreeMap<String, Vec<Signal>>,
 
 // ---- the frozen check, deduplication, caps and the build ----
 
-pub const SESSION_CAP: usize = 40;
-pub const SITE_CAP: usize = 40;
-pub const REPO_SHARE: f64 = 0.20;
-pub const NEAR_DUPLICATE: f64 = 0.90;
-pub const MIN_REPOS: usize = 5;
-pub const FROZEN_COPY: usize = 3;
-pub const REPRODUCE_SAMPLE: usize = 200;
-pub const REPRODUCE_MIN: f64 = 0.95;
-pub const OWNER_REPO_STOP: f64 = 0.5;
-pub const SITE_STOP: f64 = 0.10;
+const SESSION_CAP: usize = 40;
+const SITE_CAP: usize = 40;
+const REPO_SHARE: f64 = 0.20;
+const NEAR_DUPLICATE: f64 = 0.90;
+const MIN_REPOS: usize = 5;
+const FROZEN_COPY: usize = 3;
+const REPRODUCE_SAMPLE: usize = 200;
+const REPRODUCE_MIN: f64 = 0.95;
+const OWNER_REPO_STOP: f64 = 0.5;
+const SITE_STOP: f64 = 0.10;
 /// Logs above this are skipped and counted: the largest owner log (469 MB) peaks at 1.9 GB in a release build, about
 /// four times its size, and the build must stay under 3 GB with its index.
 pub const MAX_LOG_BYTES: u64 = 600_000_000;
-pub const ALLOWED_LICENCES: [&str; 5] = ["odc-by", "cc-by-4.0", "apache-2.0", "mit", "cc0-1.0"];
+const ALLOWED_LICENCES: [&str; 5] = ["odc-by", "cc-by-4.0", "apache-2.0", "mit", "cc0-1.0"];
 
 /// One log file and where it comes from.
 #[derive(Clone, Debug)]
@@ -635,7 +635,7 @@ pub fn frozen(testset: &Path, pools: &Path, logs: &[LogFile]) -> std::io::Result
 /// The share of a sample of `source: "log"` rows of the frozen test file whose logs still exist that today's windows
 /// give again: at most `sample / 2` rows of each agent kind, chosen by hash so they spread over the sessions (the file
 /// is in time order), and the lowest share of any kind present.
-pub fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
+fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
     use sha1::{Digest as _, Sha1};
     let by_stem: HashMap<String, &LogFile> =
         logs.iter().filter_map(|l| Some((l.path.file_stem()?.to_string_lossy().into_owned(), l))).collect();
@@ -677,7 +677,7 @@ fn order(salt: &[u8], session: &str, id: &str) -> Vec<u8> {
 }
 
 /// A session's rows after the frozen check, deduplication and the session cap.
-pub fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mut Drops) -> Vec<Row> {
+fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mut Drops) -> Vec<Row> {
     let Some(first) = rows.first() else { return rows };
     let n = rows.len() as u64;
     let (session, owner) = (first.session.clone(), first.set == "owner");

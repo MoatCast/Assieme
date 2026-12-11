@@ -7,21 +7,21 @@ use crate::detect;
 use crate::prelude::*;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-pub const REPEAT_SAME: usize = 4; // same action, same result
+const REPEAT_SAME: usize = 4; // same action, same result
 pub const REPEAT_ERROR: usize = 3; // same action ending in an error
-pub const MONOLOGUE: usize = 3; // agent messages in a row, no call or prompt between
-pub const ALTERNATE_LEN: usize = 6; // A,B,A,B,A,B action-result pairs, as OpenHands checks the last 6
-pub const NOVELTY_WINDOW: usize = 20; // calls
-pub const NOVELTY_LOW: f64 = 0.1; // fire at or below this share of new tokens
-pub const NOVELTY_CLEAR: f64 = 0.25;
-pub const CUSUM_FAIL_K: f64 = 0.3; // allowance per call on the failure indicator (0 or 1)
-pub const CUSUM_TOKENS_K: f64 = 0.5; // allowance on (step tokens / running mean - 1)
-pub const TOKENS_WARMUP: usize = 10; // steps before the token CUSUM runs
+const MONOLOGUE: usize = 3; // agent messages in a row, no call or prompt between
+const ALTERNATE_LEN: usize = 6; // A,B,A,B,A,B action-result pairs, as OpenHands checks the last 6
+const NOVELTY_WINDOW: usize = 20; // calls
+const NOVELTY_LOW: f64 = 0.1; // fire at or below this share of new tokens
+const NOVELTY_CLEAR: f64 = 0.25;
+const CUSUM_FAIL_K: f64 = 0.3; // allowance per call on the failure indicator (0 or 1)
+const CUSUM_TOKENS_K: f64 = 0.5; // allowance on (step tokens / running mean - 1)
+const TOKENS_WARMUP: usize = 10; // steps before the token CUSUM runs
 pub const CUSUM_H_MIN: f64 = 2.0; // bounds for a calibrated threshold
 pub const CUSUM_H_MAX: f64 = 20.0;
 pub const CUMULATIVE_MIN: i64 = 20_000; // bounds for the cumulative-token baseline, output tokens since the prompt
 pub const CUMULATIVE_MAX: i64 = 400_000;
-pub const BLOCKED_REPEAT: usize = 2; // calls ending in the same blocker class within a turn
+const BLOCKED_REPEAT: usize = 2; // calls ending in the same blocker class within a turn
 pub const DETECTORS: [&str; 14] = [
     "repeat_same",
     "repeat_error",
