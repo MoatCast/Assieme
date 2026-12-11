@@ -13,13 +13,6 @@ fn data() -> Value {
     testkit::recorded("runtime.json")
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-rt-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 /// Answers each connection with the next reply (None: close without one); keeps each request.
 fn fake_core(sock: &std::path::Path, replies: Vec<Option<String>>) -> Arc<Mutex<Vec<Value>>> {
     let listener = UnixListener::bind(sock).unwrap();
@@ -66,8 +59,9 @@ fn run(rt: &Runtime, call: &[Value]) -> Result<Value, RuntimeError> {
 
 #[test]
 fn calls_as_recorded() {
-    for (n, c) in data()["calls"].as_array().unwrap().iter().enumerate() {
-        let dir = scratch(&n.to_string());
+    for c in data()["calls"].as_array().unwrap() {
+        let t = testkit::Temp::new();
+        let dir = t.0.clone();
         let sock = dir.join("asm.sock");
         let call = c["call"].as_array().unwrap();
         if c["no_core"] == true {
@@ -85,19 +79,18 @@ fn calls_as_recorded() {
                 assert_eq!(e, c["error"], "{call:?}");
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 #[test]
 fn calls_without_a_core_or_asm() {
     let c = data()["calls"].as_array().unwrap().iter().find(|c| c["no_core"] == true).unwrap().clone();
-    let dir = scratch("nocore");
-    // Only this test reads PATH.
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
+    // nextest gives this test a process of its own, so the empty PATH reaches no other test.
     unsafe { std::env::set_var("PATH", "") };
     let e = Runtime::new("test", Some(dir.join("asm.sock"))).call("x", json!({})).unwrap_err();
     assert_eq!(json!({"kind": e.kind, "message": e.message, "hint": e.hint}), c["error"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -109,16 +102,17 @@ fn clean_env_as_recorded() {
 
 #[test]
 fn a_core_that_answers_is_not_started_again() {
-    let dir = scratch("answers");
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     let sock = dir.join("asm.sock");
     let _listener = UnixListener::bind(&sock).unwrap();
     assert_eq!(Runtime::new("test", Some(sock)).ensure_core(), Ok(()));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn call_times_out_when_the_core_never_answers() {
-    let dir = scratch("silent");
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     let sock = dir.join("core.sock");
     let listener = UnixListener::bind(&sock).unwrap();
     std::thread::spawn(move || {

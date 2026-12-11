@@ -1,4 +1,4 @@
-//! Session E2: the bridge's tickets, the sampler's spacing and cap, and a call routed to another machine's brain.
+//! The bridge's tickets, the sampler's spacing and cap, and a call routed to another machine's brain.
 #![cfg(unix)]
 use crate::testkit;
 use assieme_brain::runtime::Runtime;
@@ -10,18 +10,18 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-/// One state folder for the file: tests that need their own paths take them under it.
-static HOME: LazyLock<testkit::Temp> = LazyLock::new(|| {
+/// The test's HOME and state folder, removed when dropped; the test's own paths go under it.
+fn home() -> testkit::Temp {
     let t = testkit::Temp::new();
     t.set_env();
     t
-});
+}
 
 #[test]
 fn a_ticket_speaks_for_its_terminal_and_for_eight_calls_only() {
-    LazyLock::force(&HOME);
+    let home = home();
     let mut methods = Methods::default();
     for name in ["mcp.teammates", "team.stop"] {
         methods.insert(name, Box::new(|p, _| Ok(p)));
@@ -31,7 +31,7 @@ fn a_ticket_speaks_for_its_terminal_and_for_eight_calls_only() {
     let (ticket, other) = (bridge::issue(), bridge::issue());
     bridge::bind(&ticket, "t7");
     bridge::bind(&other, "t9");
-    let tickets = HOME.state().join("assieme/bridge-tickets.json");
+    let tickets = home.state().join("assieme/bridge-tickets.json");
     assert_eq!(std::fs::metadata(&tickets).unwrap().permissions().mode() & 0o777, 0o600);
     let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let mut ask = |request: Value| {
@@ -60,7 +60,8 @@ fn a_ticket_speaks_for_its_terminal_and_for_eight_calls_only() {
 
 #[test]
 fn the_sampler_writes_once_a_minute_and_stays_small() {
-    let file = HOME.0.join("machine.jsonl");
+    let home = home();
+    let file = home.0.join("machine.jsonl");
     let at = |s: i64| jiff::Timestamp::from_second(1_800_000_000 + s).unwrap();
     assert!([(0, true), (30, false), (61, true)].iter().all(|&(s, wrote)| machine::tick(at(s), Some(&file)) == wrote));
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 2);
@@ -78,8 +79,8 @@ fn the_sampler_writes_once_a_minute_and_stays_small() {
 
 #[test]
 fn a_call_goes_where_its_address_says_and_comes_back_as_seen_from_here() {
-    LazyLock::force(&HOME);
-    let sock = HOME.0.join("core.sock");
+    let home = home();
+    let sock = home.0.join("core.sock");
     let reply =
         format!("{}\n", json!({"jsonrpc": "2.0", "id": 1, "result": {"address": "t7", "rows": [{"undo": "abc"}]}}));
     let core = testkit::FakeCore::start(
@@ -115,8 +116,8 @@ fn a_call_goes_where_its_address_says_and_comes_back_as_seen_from_here() {
 
 #[test]
 fn remote_setup_installs_the_asm_launcher() {
-    LazyLock::force(&HOME);
-    let sock = HOME.0.join("core-launcher.sock");
+    let home = home();
+    let sock = home.0.join("core-launcher.sock");
     let core = testkit::FakeCore::start(
         &sock,
         HashMap::from([("machine.exec", json!({"code": 0, "stdout": "", "stderr": ""}))]),

@@ -35,7 +35,8 @@ impl Temp {
         self.0.join("state")
     }
 
-    /// Points this process's HOME and XDG_STATE_HOME here: only for a test file whose tests all share one Temp.
+    /// Points this process's HOME and XDG_STATE_HOME here. Integration tests only: nextest runs each in a process of its
+    /// own. Unit tests share a process, so they hold [`ENV`] while they set the environment.
     pub fn set_env(&self) {
         unsafe {
             std::env::set_var("HOME", self.home());
@@ -77,6 +78,12 @@ pub fn recorded(name: &str) -> Value {
 pub struct Scratch {
     pub dir: PathBuf,
     _env: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 pub fn scratch(name: &str) -> Scratch {

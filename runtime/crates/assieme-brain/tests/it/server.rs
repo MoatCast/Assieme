@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use crate::testkit;
 use assieme_brain::server::{BrainError, By, Loop, Methods, serve, set_key};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -9,18 +10,11 @@ use std::time::{Duration, Instant};
 
 const TEST_KEY: &str = "test-key";
 
-/// Serves `methods` on a fresh socket in its own thread; returns the socket path.
-fn start(methods: Methods) -> std::path::PathBuf {
+/// Serves `methods` on a fresh socket in its own thread; returns its folder (removed when dropped) and the socket path.
+fn start(methods: Methods) -> (testkit::Temp, std::path::PathBuf) {
     set_key(TEST_KEY.into());
-    static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::path::PathBuf::from("/var/tmp").join(format!(
-        "brain-srv-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("b.sock");
+    let dir = testkit::Temp::new();
+    let path = dir.0.join("b.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     listener.set_nonblocking(true).unwrap();
     std::thread::spawn(move || {
@@ -30,7 +24,7 @@ fn start(methods: Methods) -> std::path::PathBuf {
             serve(listener, Arc::new(methods)).await;
         });
     });
-    path
+    (dir, path)
 }
 
 struct Client(BufReader<UnixStream>);
@@ -71,7 +65,8 @@ fn echo() -> Methods {
 
 #[test]
 fn replies_keep_the_request_id() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     let r = c.call(json!({"jsonrpc": "2.0", "id": 7, "method": "echo", "params": {"a": 1}}));
     assert_eq!(r, json!({"jsonrpc": "2.0", "id": 7, "result": {"a": 1}}));
     let r = c.call(json!({"id": "x", "method": "echo"}));
@@ -80,7 +75,8 @@ fn replies_keep_the_request_id() {
 
 #[test]
 fn by_assistant_reaches_the_handler() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     assert_eq!(c.call(json!({"id": 1, "method": "who", "by": "assistant"}))["result"], json!(true));
     assert_eq!(c.call(json!({"id": 2, "method": "who", "by": "other"}))["result"], json!(false));
     assert_eq!(c.call(json!({"id": 3, "method": "who"}))["result"], json!(false));
@@ -88,7 +84,8 @@ fn by_assistant_reaches_the_handler() {
 
 #[test]
 fn detail_is_appended_after_the_message() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     let r = c.call(json!({"id": 1, "method": "fail"}));
     assert_eq!(r["error"], json!({"code": -32000, "message": "It broke.\n\nDetails:\nline 1"}));
     let r = c.call(json!({"id": 2, "method": "plain"}));
@@ -97,7 +94,8 @@ fn detail_is_appended_after_the_message() {
 
 #[test]
 fn unknown_method_is_32601() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     let r = c.call(json!({"id": 1, "method": "nope"}));
     assert_eq!(r, json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no method \"nope\""}}));
     let r = c.call(json!({"id": 2, "method": "it's"}));
@@ -108,7 +106,8 @@ fn unknown_method_is_32601() {
 
 #[test]
 fn not_an_object_is_not_json() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     let not_json = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}});
     assert_eq!(c.raw("{oops"), not_json);
     assert_eq!(c.raw("[1, 2]"), not_json);
@@ -119,7 +118,8 @@ fn not_an_object_is_not_json() {
 
 #[test]
 fn a_panic_is_an_error_reply_and_the_connection_lives() {
-    let mut c = Client::new(&start(echo()));
+    let (_dir, path) = start(echo());
+    let mut c = Client::new(&path);
     let r = c.call(json!({"id": 1, "method": "panic"}));
     assert_eq!(r["error"]["code"], -32000);
     assert!(r["error"]["message"].as_str().unwrap().contains("boom"), "{r}");
@@ -128,7 +128,7 @@ fn a_panic_is_an_error_reply_and_the_connection_lives() {
 
 #[test]
 fn a_slow_handler_does_not_block_another_connection() {
-    let path = start(echo());
+    let (_dir, path) = start(echo());
     let p = path.clone();
     let slow = std::thread::spawn(move || Client::new(&p).call(json!({"id": 1, "method": "slow"})));
     std::thread::sleep(Duration::from_millis(100));
@@ -160,7 +160,7 @@ fn a_failing_step_does_not_stop_the_loop() {
 
 #[test]
 fn reviewer_note_needs_the_key() {
-    let path = start(assieme_brain::methods());
+    let (_dir, path) = start(assieme_brain::methods());
     let mut c = Client::new(&path);
     for method in ["reviewer.note", "reviewer.step", "reviewer.wrong", "reviewer.later"] {
         let request = json!({"id": 1, "method": method, "params": {"team": "t", "role": "builder", "tip": "abc"}});

@@ -1,12 +1,13 @@
 //! Quiet send end to end with a fake `asm`: a note on a quiet pair is held, an urgent one and a `--now` one go through,
 //! and the deliverer sends the held notes as one batch once the receiver is busy. One test: it sets the environment.
 #![cfg(unix)]
+use crate::testkit;
 use assieme_brain::{quiet, status::Agent};
 
 #[test]
 fn quiet_notes_are_held_then_delivered_as_one_batch() {
-    let dir = std::fs::canonicalize("/var/tmp").unwrap().join(format!("brain-quiet-send-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let t = testkit::Temp::new();
+    let dir = std::fs::canonicalize(&t.0).unwrap();
     let (bin, from, to, calls) = (dir.join("bin"), dir.join("from"), dir.join("to"), dir.join("calls"));
     [&bin, &from, &to].iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
     let asm = bin.join("asm");
@@ -48,5 +49,4 @@ fn quiet_notes_are_held_then_delivered_as_one_batch() {
     let sent = quiet::deliver(&[agent("working")], None, None, None);
     assert_eq!(sent, [serde_json::json!(["peer", 2, "busy"])]);
     assert!(log().contains("2 quiet notes held") && log().contains("second note") && quiet::held().is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }

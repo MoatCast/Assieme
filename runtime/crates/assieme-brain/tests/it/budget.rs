@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 #[test]
 fn limits_pause_once_and_extras_raise_the_allowance() {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-budget-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     unsafe { std::env::set_var("XDG_STATE_HOME", &dir) };
     let (log, now) = (dir.join("actions.jsonl"), Timestamp::now());
     let rt = Runtime::new("t", Some(dir.join("no-core.sock"))); // every send fails: the state must still be right
@@ -120,7 +120,6 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert_eq!(budget::view("w", &BTreeMap::new(), 0, now)["allowed"], 1500);
     let tomorrow = now + jiff::SignedDuration::from_hours(36);
     assert_eq!(budget::view("w", &BTreeMap::new(), 0, tomorrow)["allowed"], 1000);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

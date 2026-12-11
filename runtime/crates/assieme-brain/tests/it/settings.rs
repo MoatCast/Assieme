@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 #[test]
 fn settings_as_recorded() {
     let cases: Vec<Value> = serde_json::from_value(testkit::recorded("settings.json")).unwrap();
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-{}", std::process::id()));
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     let mut wrong = vec![];
     for (n, c) in cases.iter().enumerate() {
         // a file of its own per case: the last good load is kept per file
@@ -33,14 +34,13 @@ fn settings_as_recorded() {
             wrong.push(format!("{} {}:\n  got    {got}\n  recorded {want}", c["file"], c["call"]));
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{} of {} differ:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
 
 #[test]
 fn off_keep_awake_and_team_defaults_are_kept_and_checked() {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-new-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let t = testkit::Temp::new();
+    let dir = t.0.clone();
     let file = dir.join("settings.json");
     let set = |k: &str, v: Value| settings::set_value(k, &v, Some(&file));
     assert_eq!(set("fixes.nudge", json!("off")).unwrap()["fixes"]["nudge"], "off");
@@ -51,24 +51,24 @@ fn off_keep_awake_and_team_defaults_are_kept_and_checked() {
     assert_eq!(set("defaults", d.clone()).unwrap()["defaults"], d);
     assert!(set("defaults", json!({"level": "root"})).is_err());
     assert!(set("defaults", json!({"colour": "red"})).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn fresh(name: &str) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("settings.json")
+/// A folder of its own (removed when the first half is dropped) and the settings file in it.
+fn fresh() -> (testkit::Temp, std::path::PathBuf) {
+    let t = testkit::Temp::new();
+    let file = t.0.join("settings.json");
+    (t, file)
 }
 
 #[test]
 fn missing_file_gives_defaults() {
-    assert_eq!(settings::load(Some(&fresh("missing"))), settings::defaults());
+    let (_t, file) = fresh();
+    assert_eq!(settings::load(Some(&file)), settings::defaults());
 }
 
 #[test]
 fn broken_file_after_a_good_one_keeps_the_good_one() {
-    let file = fresh("kept");
+    let (_t, file) = fresh();
     std::fs::write(&file, r#"{"fixes": {"nudge": "off"}}"#).unwrap();
     assert_eq!(settings::load(Some(&file))["fixes"]["nudge"], "off");
     std::fs::write(&file, r#"{"fixes": "#).unwrap();
@@ -87,7 +87,7 @@ fn broken_file_after_a_good_one_keeps_the_good_one() {
 
 #[test]
 fn broken_file_with_no_good_one_asks() {
-    let file = fresh("asks");
+    let (_t, file) = fresh();
     std::fs::write(&file, "not json").unwrap();
     let got = settings::load(Some(&file));
     for k in ["nudge", "compact", "tell", "quiet"] {

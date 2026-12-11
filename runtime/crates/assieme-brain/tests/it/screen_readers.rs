@@ -1,6 +1,7 @@
-//! The screen readers on the recorded answers in `tests/data/window_b.json`: the screen
+//! The screen readers on the recorded answers in `tests/data/screen_readers.json`: the screen
 //! readers of `prompts` and the Activity rows. The HH:MM columns follow the machine's time zone and are left out.
 #![cfg(unix)]
+use crate::testkit;
 use assieme_brain::{activity, prompts, util};
 use serde_json::{Value, json};
 
@@ -22,7 +23,8 @@ fn screens_match_the_recorded_answers() {
 #[test]
 fn activity_rows_match_the_recorded_answers() {
     let data = &load()["activity"];
-    let log = std::env::temp_dir().join(format!("window-b-{}.jsonl", std::process::id()));
+    let t = testkit::Temp::new();
+    let log = t.0.join("activity.jsonl");
     let lines: Vec<String> = data["entries"].as_array().unwrap().iter().map(Value::to_string).collect();
     std::fs::write(&log, lines.join("\n")).unwrap();
     let now = data["now"].as_str().unwrap().parse().unwrap();
@@ -52,7 +54,7 @@ fn activity_rows_match_the_recorded_answers() {
 
 fn load() -> Value {
     util::parse_json(
-        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/window_b.json")).unwrap(),
+        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/screen_readers.json")).unwrap(),
     )
     .unwrap()
 }
