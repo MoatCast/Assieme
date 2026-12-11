@@ -22,7 +22,6 @@ mod runtime_start;
 mod schedule_open;
 mod server;
 mod settings;
-mod shapes;
 #[path = "../testkit/mod.rs"]
 mod testkit;
 mod testkit_check;
