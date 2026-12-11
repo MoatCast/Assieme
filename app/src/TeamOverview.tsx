@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { getSettings, runFound, setSetting, teamTask, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import FixRow from "./FixRow";
-import { dayKey, tokens } from "./format";
+import { dayKey, sentence, tokens } from "./format";
 import { useMusicianMode } from "./musicianMode";
 import Stage, { useStageShown } from "./Stage";
 import TodayTimeline from "./TeamMap";
@@ -106,7 +106,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
       <div className="overview-head">
         <div className="overview-title">
           <h2>Team overview</h2>
-          <p>{task && <>Task: <b>{task}</b>. </>}{[plural(starting ? map.nodes.length : live.length, "agent"), since(map, starting)].filter(Boolean).join(", ")}</p>
+          <p>{task && <>Task: <b>{sentence(task)}</b> </>}{[plural(starting ? map.nodes.length : live.length, "agent"), since(map, starting)].filter(Boolean).join(", ")}</p>
           {starting && !fixes.length && <p className="overview-quiet">No problems yet</p>}
           {budget && (
             <div className="overview-limit">

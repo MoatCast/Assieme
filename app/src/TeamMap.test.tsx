@@ -69,3 +69,14 @@ test("an agent that stops working reloads the strips at once, not on the next 15
   rerender(<TodayTimeline team="t" map={at("idle")} />);
   expect(b.teamTimeline).toHaveBeenCalledTimes(2);
 });
+
+test("a reload that fails keeps the bars already drawn (bug 62)", async () => {
+  b.teamTimeline.mockResolvedValueOnce({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }] }] });
+  const at = (state: string) => ({ ...map, nodes: [{ role: "planner" }], panes: [{ role: "planner", state }] }) as unknown as TeamMap;
+  const { rerender } = render(<TodayTimeline team="t" map={at("working")} />);
+  expect(await screen.findByRole("img", { name: /^planner: working 11:30 to 12:40/ })).toBeTruthy();
+  b.teamTimeline.mockRejectedValueOnce("the service did not answer");
+  rerender(<TodayTimeline team="t" map={at("idle")} />);
+  expect(await screen.findByText("the service did not answer")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^planner: working 11:30 to 12:40/ })).toBeTruthy();
+});
