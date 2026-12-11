@@ -293,25 +293,23 @@ test("still working shows no facts", async () => {
   expect(screen.getByText("This agent's steps are in its container and are not read")).toBeInTheDocument();
 });
 
-test("copy never says thing, something, nothing or everything", async () => {
-  const notes: ReviewerNote[] = [
-    READY,
-    { ...NOTE, claims_state: "choose", source: null },
-    ...(["cap", "plan_limit", "failed", "unreachable", "invalid"] as const).map((reason) => ({ ...NOTE, claims_state: "skipped" as const, reason })),
-    { ...READY, claims: [] },
-    { ...NOTE, facts: [
-      { kind: "tests", mark: "cannot_tell", state: "none_ran", more: 0, text: { files: [] }, cites: [] },
-      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [] },
-      { kind: "skip_markers", mark: "matches", state: "none_added", more: 0, text: { files: [] }, cites: [] },
-    ] },
-    ...(["working", "not_found", "in_container", "moved"] as const).map((state) => ({ ...NOTE, state, facts: [] })),
-  ];
-  for (const n of notes) {
-    b.reviewerNote.mockResolvedValue(n);
-    await show();
-    expect(document.body.textContent).not.toMatch(/\b(thing|something|nothing|everything)\b/i);
-    cleanup();
-  }
+const COPY_NOTES: ReviewerNote[] = [
+  READY,
+  { ...NOTE, claims_state: "choose", source: null },
+  ...(["cap", "plan_limit", "failed", "unreachable", "invalid"] as const).map((reason) => ({ ...NOTE, claims_state: "skipped" as const, reason })),
+  { ...READY, claims: [] },
+  { ...NOTE, facts: [
+    { kind: "tests", mark: "cannot_tell", state: "none_ran", more: 0, text: { files: [] }, cites: [] },
+    { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [] },
+    { kind: "skip_markers", mark: "matches", state: "none_added", more: 0, text: { files: [] }, cites: [] },
+  ] },
+  ...(["working", "not_found", "in_container", "moved"] as const).map((state) => ({ ...NOTE, state, facts: [] })),
+];
+
+test.each(COPY_NOTES.map((note, i) => [i, note] as const))("copy never says thing, something, nothing or everything (note %i)", async (_, note) => {
+  b.reviewerNote.mockResolvedValue(note);
+  await show();
+  expect(document.body.textContent).not.toMatch(/\b(thing|something|nothing|everything)\b/i);
 });
 
 const tests = (over: Partial<ReviewerNote["facts"][number]>): ReviewerNote => ({
