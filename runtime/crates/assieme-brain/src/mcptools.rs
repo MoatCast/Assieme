@@ -39,7 +39,7 @@ fn pane(p: &Value) -> Value {
     out
 }
 
-/// A copy the assistant can still start after the app took the draft into New team (step 18a, start_draft).
+/// A copy the assistant can start (step 18a, start_draft) until the draft opens in New team or a day passes.
 fn keep(drafts: &Path, draft: &Value) {
     let kept = drafts.join("kept");
     let _ = std::fs::create_dir_all(&kept);
@@ -510,6 +510,8 @@ impl Tools {
     }
 
     fn draft_take(&self, id: &str) -> Value {
+        // opened in New team: kept no longer, as Settings › Privacy says (row 50)
+        let _ = std::fs::remove_file(Self::drafts().join("kept").join(format!("{}.json", base(id))));
         let path = Self::drafts().join(format!("{}.json", base(id)));
         let Ok(text) = std::fs::read_to_string(&path) else { return Value::Null };
         match serde_json::from_str::<Value>(&text) {
@@ -663,6 +665,21 @@ mod tests {
         assert_eq!(q["asking"], true, "{q}");
         assert_eq!(q["id"], id, "{q}");
         assert!(q["question"].as_str().unwrap().contains("Do you want to proceed?"), "{q}");
+    }
+
+    /// Row 50: Settings › Privacy keeps an assistant's draft "until it opens in New team": opening it deletes the kept
+    /// copy too.
+    #[test]
+    fn a_draft_opened_in_new_team_is_no_longer_kept() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (tools, _core, _tmp) = asking();
+        let draft = json!({"id": "abc123", "project": "/p", "task": "t", "roles": []});
+        let _ = quiet::write_json(&Tools::drafts().join("abc123.json"), &draft);
+        keep(&Tools::drafts(), &draft);
+        assert_eq!(tools.draft_get("abc123")["id"], "abc123");
+        assert_eq!(tools.draft_take("abc123")["id"], "abc123");
+        assert!(tools.draft_get("abc123").is_null());
+        assert!(!Tools::drafts().join("kept/abc123.json").exists());
     }
 
     #[test]

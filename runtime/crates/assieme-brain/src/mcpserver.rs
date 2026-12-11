@@ -470,7 +470,7 @@ impl Server {
         done(async {
             let d = self.call("mcp.draft_get", json!({"id": p.draft_id}))?;
             if d.is_null() {
-                return Ok("That draft is no longer here. Make it again with draft_team.".into());
+                return Ok("That draft is no longer here: it opened in New team on the Mac, where the person can start it, or it is more than a day old. Make it again with draft_team.".into());
             }
             let roles: Vec<String> = d["roles"].as_array().into_iter().flatten().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect();
             let path = d["project"].as_str().unwrap_or("");
@@ -640,7 +640,7 @@ impl Server {
         done(self.call("mcp.draft_save", params).map(|got| {
             let where_ = if got["opened"] == true { "It is open in Assieme" } else { "Open the Assieme app to see it" };
             let agents: Vec<&str> = p.roles.iter().map(|r| r.get("name").and_then(Value::as_str).unwrap_or("?")).collect();
-            format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), util::last_name(&p.project)).into()
+            format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac and it hasn't opened there yet, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), util::last_name(&p.project)).into()
         }))
     }
 }

@@ -118,6 +118,9 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
             brief::READ_FIRST
         ),
     ];
+    if !role.job.trim().is_empty() {
+        parts.insert(1, format!("Your job in this team: {}", role.job.trim()));
+    }
     if !role.owns.is_empty() {
         parts.insert(
             1,
@@ -786,6 +789,22 @@ mod tests {
         );
         assert_eq!(next_step(TRUST, &json!({"state": "idle"})), Step::Trust(vec!["down", "enter"]));
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
+    }
+
+    /// Row 50: the job New team shows is what the agent is told, so a rewritten job is never left to an old brief.
+    #[test]
+    fn the_brief_names_the_job_shown_in_new_team() {
+        let role = Role {
+            brief: "You are a builder.".into(),
+            job: "implements src/slugify.js".into(),
+            parent: Some("lead".into()),
+            ..Role::new("builder", "claude")
+        };
+        let tm = Team { name: "no-such-team-brief-job".into(), roles: vec![role.clone()], ..Team::default() };
+        let text = brief_text(&role, None, &tm);
+        assert!(text.contains("Your job in this team: implements src/slugify.js"), "{text}");
+        let none = Role { job: String::new(), ..role };
+        assert!(!brief_text(&none, None, &tm).contains("Your job"));
     }
 
     #[test]

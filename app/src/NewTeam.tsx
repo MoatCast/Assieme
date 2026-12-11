@@ -64,6 +64,10 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
   return `${kind}-${n}`;
 };
 
+/** The last team started, with the folder it worked in. */
+type LastTeam = Preset & { project?: string };
+const lastIn = (l: LastTeam | null, folder: string) => (l && l.project === folder ? l : null);
+
 export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
@@ -81,7 +85,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [page, setPage] = useState<Page>("task");
   const [offline, setOffline] = useState(false);
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [last, setLast] = useState<Preset | null>(null);
+  const [last, setLast] = useState<LastTeam | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [practices, setPractices] = useState<Practices | null>(null);
@@ -196,7 +200,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       if (draft) apply(draft);
       else {
         const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
-        const all = p.last ? p.last : first;
+        const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
         if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
         if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
       }
@@ -314,6 +318,13 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setChosen(kept.chosen);
     setPracticeOn(kept.practices);
     void use(kept.project, kept.at === "team");
+  };
+  /** "Same as last time" belongs to its own folder: in another, the team starts from the ready-made one, so the last
+   *  team's briefs (which can hold its own first task) never reach agents working on something else. */
+  const leaveLast = (p: string) => {
+    if (!last || chosen !== last.id || lastIn(last, p)) return;
+    const first = presets.find((x) => x.id === "builder-reviewer") ?? presets[0];
+    if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); }
   };
   const discardKept = () => { clearDraft(); setKept(null); setAsking(false); };
 
@@ -539,7 +550,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
           latest.current++; // a check still running for the old machine can't land
           setMachine(m); setProject(""); setCheck(null); setCheckError(""); touched();
         }}
-        onUse={(p) => { touched(); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
+        onUse={(p) => { touched(); leaveLast(p); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
         onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
@@ -551,7 +562,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     <TeamRules practices={practices} value={practiceOn} onChange={(v) => { setPracticeOn(v); touched(); }} onDone={() => setPage("team")} />
   );
   else if (page === "other") body = (
-    <HelpMeChoose presets={presets} last={last} project={project} task={task} machine={machine} agent={installed[0]?.[0] ?? "claude"}
+    <HelpMeChoose presets={presets} last={lastIn(last, project)} project={project} task={task} machine={machine} agent={installed[0]?.[0] ?? "claude"}
       stage={stage} onHelping={setHelping} onPick={pick} onSuggested={suggested} onBack={() => setPage("team")} onCancel={cancel} />
   );
   else {

@@ -452,3 +452,32 @@ test("Escape does nothing while New team is hidden behind another page", async (
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog", { hidden: true } as never)).toBeNull();
 });
+
+test("Same as last time stays with its own folder: another folder starts from the ready-made team and its briefs", async () => {
+  const last: Preset & { project: string } = { id: "asm-switch-check", label: "Same as last time", project: "/Users/me/shop",
+    roles: [r("builder", { kind: "builder", brief: "Your first task, step by step: create notes/a.txt" })] };
+  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE,
+    recent: ["/Users/me/shop", "/Users/me/new"] });
+  await open();
+  fireEvent.click(button("Project: shop"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "new" }));
+  await flush();
+  await toTeam();
+  fireEvent.click(button(/^Start/));
+  await flush();
+  const sent = b.startTeam.mock.calls[0][0];
+  expect(sent.project).toBe("/Users/me/new");
+  expect(sent.roles.map((x: RoleDraft) => x.brief)).toEqual(["You are builder.", "You are reviewer."]);
+});
+
+test("Same as last time is kept in its own folder", async () => {
+  const last: Preset & { project: string } = { id: "shop", label: "Same as last time", project: "/Users/me/shop",
+    roles: [r("builder", { kind: "builder", brief: "Mine." })] };
+  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE,
+    recent: ["/Users/me/shop"] });
+  await open();
+  await toTeam();
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.brief)).toEqual(["Mine."]);
+});
