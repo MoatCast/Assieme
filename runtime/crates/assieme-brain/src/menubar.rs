@@ -6,7 +6,8 @@ use crate::attention::{self, Choice, Policy};
 use crate::ladder::shadow::{Tail, tails};
 use crate::prelude::*;
 use crate::server::on;
-use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
+use crate::panes::NEEDS_YOU;
+use crate::teammap::{KIND_NAMES, needs_you};
 use crate::util::text;
 use crate::{live, panes, quiet, review, settings, status};
 use regex::Regex;
@@ -35,8 +36,8 @@ fn short(text: &str, limit: usize) -> String {
 
 fn says(state: &str) -> &'static str {
     match state {
-        "stuck" => "seems stuck",
-        "waiting" => "has work waiting",
+        panes::STUCK => "seems stuck",
+        panes::WAITING => "has work waiting",
         _ => "",
     }
 }
@@ -99,7 +100,7 @@ impl<'a> Ladder<'a> {
             _ => None,
         };
         let score = attention::score(kind, attention::sureness(kind, p));
-        let at_break = pane.is_none_or(|p| p["state"] == "idle" || p["pending_call"] != true);
+        let at_break = pane.is_none_or(|p| p["state"] == panes::IDLE || p["pending_call"] != true);
         let who = if role.is_empty() { key.to_string() } else { format!("{team}/{role}") };
         let held = self.policy.held(key);
         let choice = self.policy.decide(key, &who, score, never, at_break, now);
@@ -306,14 +307,14 @@ impl Menubar {
             let mut items: Vec<Value> = panes_of(built)
                 .filter(|p| needs_you(p))
                 .map(|p| {
-                    let asking = p["state"] == "asking" || p["paused_by_fix"] == true;
+                    let asking = p["state"] == panes::ASKING || p["paused_by_fix"] == true;
                     let body = Some(text(&p["fix"], "text")).filter(|t| !t.is_empty()).unwrap_or(text(p, "detail"));
                     json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "text": if asking { short(body, MAX_BODY) } else { String::new() },
                            "says": says(text(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"])})
                 })
                 .collect();
             items.extend(asks(built).iter().map(|a| {
-                json!({"role": a["role"], "state": "asking", "since_s": a["since_s"], "text": short(text(a, "title"), MAX_BODY), "says": "",
+                json!({"role": a["role"], "state": panes::ASKING, "since_s": a["since_s"], "text": short(text(a, "title"), MAX_BODY), "says": "",
                        "fix": a["fix"], "buttons": plain(&a["buttons"])})
             }));
             if sorts_by_score {
@@ -374,7 +375,7 @@ impl Menubar {
                     ));
                     continue;
                 }
-                if state == "asking" {
+                if state == panes::ASKING {
                     if !buttons.iter().any(|b| b["kind"] != "reply")
                         && p["since_s"].as_i64().filter(|s| *s != 0).unwrap_or(ANSWER_WAIT_S) < ANSWER_WAIT_S
                     {
@@ -430,7 +431,7 @@ impl Menubar {
             let n = teams
                 .iter()
                 .flat_map(|t| panes_of(&t.1))
-                .filter(|p| p["state"] == "at-limit" && p["agent"] == kind.as_str())
+                .filter(|p| p["state"] == panes::AT_LIMIT && p["agent"] == kind.as_str())
                 .count();
             if lim["reached"] != true || n == 0 {
                 continue;
@@ -466,14 +467,14 @@ impl Menubar {
                     continue; // no age: an old terminal this app has never seen, not news; a paused agent isn't done
                 }
                 let (role, address) = (text(p, "role"), text(p, "address"));
-                let said = (p["state"] == "idle").then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
+                let said = (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
                 let said = said.as_deref().and_then(|w| STOPPED.captures(w)).map(|c| c[1].to_string());
                 let (key, body) = if let Some(said) = said {
                     (
                         format!("stop|{name}|{role}|{}", said.chars().take(80).collect::<String>()),
                         said.lines().next().unwrap_or("").to_string(),
                     )
-                } else if p["state"] == "exited" && !ended.contains(&(name.clone(), role.to_string())) {
+                } else if p["state"] == panes::EXITED && !ended.contains(&(name.clone(), role.to_string())) {
                     (format!("stop|{name}|{role}|{address}"), "It has stopped running.".to_string())
                 } else {
                     continue;
@@ -512,7 +513,7 @@ impl Menubar {
                 panes_of(b).map(move |p| {
                     (
                         (name.as_str(), text(p, "role")),
-                        if p["paused_by_fix"] == true { "stuck" } else { text(p, "state") },
+                        if p["paused_by_fix"] == true { panes::STUCK } else { text(p, "state") },
                     )
                 })
             })
@@ -521,7 +522,7 @@ impl Menubar {
         for w in waiting {
             let age = now.as_second() as f64 - w["at"].as_f64().unwrap_or(0.0);
             let state = states.get(&(text(w, "team"), text(w, "role"))).copied().unwrap_or("");
-            if state == "working" || NEEDS_YOU.contains(&state) || age > live::NOTIFY_MAX_AGE as f64 {
+            if state == panes::WORKING || NEEDS_YOU.contains(&state) || age > live::NOTIFY_MAX_AGE as f64 {
                 continue; // a busy agent's commit is routine progress; a question notifies on its own
             }
             let key = format!("ready|{}|{}|{}", text(w, "team"), text(w, "role"), text(w, "tip"));
@@ -573,7 +574,7 @@ impl Menubar {
     fn progress(teams: &Teams, tails: &[Tail]) -> Events {
         let mut out = vec![];
         for (name, built, matched) in teams {
-            for p in panes_of(built).filter(|p| p["state"] == "working") {
+            for p in panes_of(built).filter(|p| p["state"] == panes::WORKING) {
                 let Some(a) = matched.get(text(p, "address")) else { continue };
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };

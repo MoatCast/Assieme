@@ -2,7 +2,7 @@
 use crate::adapters::secs;
 use crate::prelude::*;
 use crate::quiet::isoformat;
-use crate::status::ago;
+use crate::status::{self, ago};
 use serde_json::json;
 
 pub const NOTIFY_MAX_AGE: i64 = 2 * 3600; // older items are shown, but never pop up a notification
@@ -257,7 +257,7 @@ pub fn suggest(
         for root in st["roots"].as_array().into_iter().flatten() {
             let Some(r) = root["agent"].as_str().and_then(|n| by.get(n)) else { continue };
             let waiting = names(&root["waiting"]);
-            if r.state == "idle" && r.waits_on.is_empty() && !waiting.is_empty() {
+            if r.state == status::IDLE && r.waits_on.is_empty() && !waiting.is_empty() {
                 let list = waiting.join(", ");
                 add(suggestion(
                     format!("{} is idle while {} agent(s) wait on it ({list})", r.name, waiting.len()),
@@ -273,7 +273,7 @@ pub fn suggest(
     let queue = if queue.is_empty() {
         fallback = agents
             .iter()
-            .filter(|a| a.state == "waiting on you")
+            .filter(|a| a.state == status::WAITING_ON_YOU)
             .map(|a| json!({"agent": a.name, "kind": a.detail, "seconds": null, "blocks": []}))
             .collect();
         &fallback[..]
@@ -297,7 +297,7 @@ pub fn suggest(
         s.insert("yours".into(), json!(true));
         add(s);
     }
-    for a in agents.iter().filter(|a| a.state == "stuck") {
+    for a in agents.iter().filter(|a| a.state == status::STUCK) {
         add(suggestion(
             format!("{} is stuck: {}", a.name, a.detail),
             &a.name,
@@ -306,7 +306,7 @@ pub fn suggest(
             nudge_text(a),
         ));
     }
-    for a in agents.iter().filter(|a| a.state == "idle, work waiting") {
+    for a in agents.iter().filter(|a| a.state == status::WORK_WAITING) {
         add(suggestion(
             format!("{} has work waiting: {}", a.name, a.detail),
             &a.name,
@@ -316,7 +316,7 @@ pub fn suggest(
         ));
     }
     let now = now.unwrap_or_else(crate::status::now_utc);
-    for a in agents.iter().filter(|a| a.state != "exited") {
+    for a in agents.iter().filter(|a| a.state != status::EXITED) {
         // A5: the second refusal of the same command is the moment to stop the loop
         type Refusal<'a> = ((&'a str, &'a str), (usize, &'a str)); // (label, why) -> (count, advice)
         let mut recent: Vec<Refusal> = vec![];
@@ -365,7 +365,7 @@ pub fn suggest(
         .collect();
     for a in agents {
         // A2: an idle team agent with a big context re-reads all of it on every wake; a one-off session won't be woken
-        if a.state == "idle" && a.context >= COMPACT_AT && !a.peers.is_empty() {
+        if a.state == status::IDLE && a.context >= COMPACT_AT && !a.peers.is_empty() {
             let pace = growing
                 .get(a.name.as_str())
                 .map_or(String::new(), |r| format!(" and is growing {}K an hour", r.div_euclid(1000)));

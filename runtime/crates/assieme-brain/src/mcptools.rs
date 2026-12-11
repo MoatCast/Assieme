@@ -287,7 +287,7 @@ impl Tools {
     fn question(&self, team: &str, role: &str) -> R {
         let p = self.reach(team, role)?;
         let fix = &p["fix"];
-        if p["state"] != "asking" || fix.is_null() {
+        if p["state"] != crate::panes::ASKING || fix.is_null() {
             return Ok(json!({"asking": false, "id": null, "question": ""}));
         }
         let text = fix["question"].as_str().filter(|q| !q.is_empty()).or(fix["text"].as_str()).unwrap_or("");
@@ -301,7 +301,7 @@ impl Tools {
     fn answer(&self, team: &str, role: &str, answer: &str, fix_id: Option<&str>) -> R {
         let p = self.reach(team, role)?;
         let fix = &p["fix"];
-        if p["state"] != "asking" || fix.is_null() {
+        if p["state"] != crate::panes::ASKING || fix.is_null() {
             return Ok(json!({"ok": false, "detail": format!("{role} isn't asking anything right now.")}));
         }
         // callers without a fix_id (the app) are guarded by the brain key, not by a question the person was shown

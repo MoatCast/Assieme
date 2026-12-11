@@ -80,8 +80,17 @@ pub const REPEATS: usize = 4; // the same command this many times in a row withi
 pub const GRACE: f64 = 120.0; // a message this old that started no turn is "work waiting"
 pub const SUBAGENT_WINDOW: f64 = 3600.0; // unfinished subagents older than this are abandoned, not running
 pub const TAIL_BYTES: u64 = 512 * 1024;
-pub const ORDER: [&str; 7] =
-    ["stuck", "waiting on you", "idle, work waiting", "waiting on subagents", "working", "idle", "exited"];
+// The log states: what an agent's own logs say it is doing (`Agent.state`). `panes::state_of` turns them into the
+// pane states the window shows.
+pub const WORKING: &str = "working";
+pub const STUCK: &str = "stuck";
+pub const WAITING_ON_SUBAGENTS: &str = "waiting on subagents";
+pub const WAITING_ON_YOU: &str = "waiting on you";
+pub const WORK_WAITING: &str = "idle, work waiting";
+pub const IDLE: &str = "idle";
+pub const EXITED: &str = "exited";
+/// Every log state, most urgent first.
+pub const ORDER: [&str; 7] = [STUCK, WAITING_ON_YOU, WORK_WAITING, WAITING_ON_SUBAGENTS, WORKING, IDLE, EXITED];
 pub const EXIT_GRACE: f64 = 120.0; // an agent seen this recently is never called exited
 const ASK_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
 const EDITS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
@@ -89,7 +98,7 @@ const VALUE_FLAGS: [&str; 5] = ["--if", "--output", "--timeout", "--children", "
 
 impl Agent {
     pub fn new(name: &str, source: &str, path: &Path) -> Agent {
-        Agent { name: name.into(), source: source.into(), path: path.into(), state: "idle".into(), ..Agent::default() }
+        Agent { name: name.into(), source: source.into(), path: path.into(), state: IDLE.into(), ..Agent::default() }
     }
 
     /// The first call still open.
@@ -421,7 +430,7 @@ pub fn transcripts(
         let Ok((a, Some(meta))) = codex_log(&p, false, true) else { continue };
         let first = Map::from_iter([("payload".to_string(), meta.clone())]);
         let kind = meta.pointer("/source/subagent/other").and_then(Value::as_str);
-        let idle_guardian = kind == Some("guardian") && a.state != "working";
+        let idle_guardian = kind == Some("guardian") && a.state != WORKING;
         if a.last.is_some() && !idle_guardian && !crate::ladder::subagent_log(&p, &[first]) {
             let cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
             out.push((p, a.source, cwd));
@@ -520,17 +529,17 @@ fn read_claude(
                 }
             }
             match get(msg, "stop_reason") {
-                Some(Value::String(r)) if r == "end_turn" => (agent.state, agent.ended) = ("idle".into(), Some(ts)),
-                Some(r) if util::is_set(r) => (agent.state, agent.ended) = ("working".into(), None),
+                Some(Value::String(r)) if r == "end_turn" => (agent.state, agent.ended) = (IDLE.into(), Some(ts)),
+                Some(r) if util::is_set(r) => (agent.state, agent.ended) = (WORKING.into(), None),
                 _ => {}
             }
         } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             agent.last = Some(ts);
-            (agent.state, agent.ended) = ("working".into(), None);
+            (agent.state, agent.ended) = (WORKING.into(), None);
             let text = user_text(content)?;
             if text.starts_with("[Request interrupted") {
                 // the person pressed Esc: the turn is over
-                (agent.state, agent.ended) = ("idle".into(), Some(ts));
+                (agent.state, agent.ended) = (IDLE.into(), Some(ts));
                 agent.pending.clear();
                 continue;
             }
@@ -609,17 +618,17 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, s
                 }
             }
             Some("task_started") => {
-                (agent.state, agent.ended) = ("working".into(), None);
+                (agent.state, agent.ended) = (WORKING.into(), None);
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
                 agent.pending.clear();
             }
             Some("task_complete" | "turn_aborted") => {
-                (agent.state, agent.ended) = ("idle".into(), Some(ts));
+                (agent.state, agent.ended) = (IDLE.into(), Some(ts));
                 agent.pending.clear();
             }
             Some(k) if k.contains("approval_request") || k.contains("request_user_input") => {
-                (agent.state, agent.ended) = ("working".into(), None);
+                (agent.state, agent.ended) = (WORKING.into(), None);
                 agent.pending = vec![("ask".into(), (k.into(), "approval".into(), String::new()))];
                 agent.ask_since = Some(ts);
             }
@@ -683,14 +692,14 @@ pub(crate) fn ago(seconds: f64) -> String {
 /// Turn raw turn state into the health state the owner reads.
 fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:asm|hc)\s+wait\b").unwrap());
-    if agent.state != "working" {
+    if agent.state != WORKING {
         return;
     }
     let age = agent.last.map_or(0.0, |l| secs(now, l));
     let tool = agent.tool().cloned();
     match &tool {
         Some((name, label, _)) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
-            agent.state = "waiting on you".into();
+            agent.state = WAITING_ON_YOU.into();
             agent.detail = format!("asked {} ago", ago(age));
             agent.ask_kind = match name.as_str() {
                 "AskUserQuestion" => "a question",
@@ -702,7 +711,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
         }
         Some((_, _, cmd)) if WAIT.is_match(cmd) => agent.detail = "waiting".into(), // never "stuck" by silence
         _ if age > stuck_after => {
-            agent.state = "stuck".into();
+            agent.state = STUCK.into();
             agent.detail = match &tool {
                 Some((_, label, _)) => format!("silent {}, last {label}", ago(age)),
                 None => format!("no reply for {} (stuck, or the session closed)", ago(age)),
@@ -711,7 +720,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
         _ if agent.cmds.len() >= REPEATS
             && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
         {
-            agent.state = "stuck".into();
+            agent.state = STUCK.into();
             agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.1));
         }
         Some((_, label, _)) => agent.detail = format!("running {label}"),
@@ -1043,7 +1052,7 @@ pub fn collect(
     }
     for (_, i) in &names {
         let a = build(*i, &mut slots, &children, &mut vec![]);
-        if let Some(a) = a.filter(|a| !(a.name.ends_with("/guardian") && a.state != "working")) {
+        if let Some(a) = a.filter(|a| !(a.name.ends_with("/guardian") && a.state != WORKING)) {
             agents.push(a);
         }
     }
@@ -1056,13 +1065,13 @@ pub fn collect(
         }
     }
     for a in agents.iter_mut() {
-        let busy = a.children.iter().filter(|c| c.state == "working" || c.state == "waiting on you").count();
-        let lost = a.children.iter().find(|c| c.state == "stuck").map(|c| c.detail.clone());
-        if a.state == "idle" && busy > 0 {
-            a.state = "waiting on subagents".into();
+        let busy = a.children.iter().filter(|c| c.state == WORKING || c.state == WAITING_ON_YOU).count();
+        let lost = a.children.iter().find(|c| c.state == STUCK).map(|c| c.detail.clone());
+        if a.state == IDLE && busy > 0 {
+            a.state = WAITING_ON_SUBAGENTS.into();
             a.detail = format!("{busy} running");
-        } else if let (true, Some(detail)) = (a.state == "idle", lost) {
-            a.state = "stuck".into();
+        } else if let (true, Some(detail)) = (a.state == IDLE, lost) {
+            a.state = STUCK.into();
             a.detail = format!("subagent {detail}");
         }
     }
@@ -1073,9 +1082,9 @@ pub fn collect(
             let quiet = a.last.is_some_and(|l| secs(now, l) > EXIT_GRACE);
             if a.cwd.as_ref().is_some_and(|c| !c.is_empty() && !running.contains(c))
                 && quiet
-                && matches!(a.state.as_str(), "idle" | "stuck" | "idle, work waiting")
+                && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING)
             {
-                a.state = "exited".into();
+                a.state = EXITED.into();
                 a.detail = String::new();
             }
         }
@@ -1083,8 +1092,8 @@ pub fn collect(
     for a in agents.iter_mut() {
         // it ended its turn with a question, in a turn a person started: the person owes an answer. No known sender
         // (the turn began before the part of the log that was read, as a long brief does) is the person too.
-        if a.state == "idle" && a.asked && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
-            a.state = "waiting on you".into();
+        if a.state == IDLE && a.asked && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
+            a.state = WAITING_ON_YOU.into();
             a.ask_kind = "a question in its reply".into();
             let since = a.ask_since.or(a.last).unwrap_or(now);
             a.detail = format!("asked you a question {} ago", ago(secs(now, since)));
@@ -1121,12 +1130,12 @@ fn work_waiting(agents: &mut [Agent], now: Timestamp, alias: &BTreeMap<String, u
             agents[s].peers.insert(receiver);
             agents[r].peers.insert(sender.clone());
             let a = &mut agents[r];
-            if a.state == "idle"
+            if a.state == IDLE
                 && secs(now, ts) > GRACE
                 && a.turn_start.is_none_or(|t| ts > t)
                 && a.last.is_none_or(|l| ts > l)
             {
-                a.state = "idle, work waiting".into();
+                a.state = WORK_WAITING.into();
                 a.detail = format!("message from {sender} {} ago started no turn", ago(secs(now, ts)));
             }
         }
@@ -1152,13 +1161,13 @@ fn wait_edges(agents: &mut [Agent], alias: &BTreeMap<String, usize>) {
             .map(|&w| agents[w].name.clone())
             .collect();
         let me = &agents[a];
-        if me.state == "waiting on you" {
+        if me.state == WAITING_ON_YOU {
             agents[a].waits_on = vec!["you".into()];
-        } else if me.state == "working" && !waited.is_empty() {
+        } else if me.state == WORKING && !waited.is_empty() {
             // `asm wait <agent>`: busy on paper, blocked in fact
             agents[a].detail = format!("waiting for {}", waited.join(", "));
             agents[a].waits_on = waited;
-        } else if me.state == "idle" {
+        } else if me.state == IDLE {
             // its last message this turn went to X, and X has not answered since: it may wait on X
             let sends: Vec<(Timestamp, usize)> = me
                 .sends
@@ -1184,7 +1193,7 @@ fn wait_edges(agents: &mut [Agent], alias: &BTreeMap<String, usize>) {
         changed = false;
         for a in 0..agents.len() {
             let me = &agents[a];
-            let Some(&x) = me.waits_on.first().filter(|_| me.state == "idle").and_then(|w| alias.get(w)) else {
+            let Some(&x) = me.waits_on.first().filter(|_| me.state == IDLE).and_then(|w| alias.get(w)) else {
                 continue;
             };
             let other = &agents[x];
@@ -1192,7 +1201,7 @@ fn wait_edges(agents: &mut [Agent], alias: &BTreeMap<String, usize>) {
             let answered =
                 other.wakes.iter().any(|(w_ts, w)| sent.is_some_and(|s| *w_ts >= s) && alias.get(w) == Some(&a))
                     || matches!((other.turn_start, sent), (Some(t), Some(s)) if t > s);
-            if other.state == "idle" && other.waits_on.is_empty() && answered {
+            if other.state == IDLE && other.waits_on.is_empty() && answered {
                 agents[a].waits_on.clear();
                 changed = true;
             }
@@ -1227,9 +1236,9 @@ pub fn stalls(agents: &[Agent], now: Timestamp) -> Vec<Value> {
         }
         let moving = team
             .iter()
-            .any(|a| matches!(a.state.as_str(), "working" | "waiting on subagents") && a.waits_on.is_empty());
+            .any(|a| matches!(a.state.as_str(), WORKING | WAITING_ON_SUBAGENTS) && a.waits_on.is_empty());
         let blocked = team.iter().any(|a| {
-            !a.waits_on.is_empty() || matches!(a.state.as_str(), "stuck" | "idle, work waiting" | "waiting on you")
+            !a.waits_on.is_empty() || matches!(a.state.as_str(), STUCK | WORK_WAITING | WAITING_ON_YOU)
         });
         let quiet = team.iter().map(|a| a.last.map_or(0.0, |l| secs(now, l))).fold(f64::INFINITY, f64::min);
         if moving || !blocked || quiet < GRACE {
@@ -1238,7 +1247,7 @@ pub fn stalls(agents: &[Agent], now: Timestamp) -> Vec<Value> {
         let mut roots: Vec<((usize, bool), Vec<&Agent>)> = vec![];
         for a in &team {
             let (r, looped) = root(a, agents, &by);
-            if !std::ptr::eq(&agents[r], *a) || a.state != "idle" {
+            if !std::ptr::eq(&agents[r], *a) || a.state != IDLE {
                 match roots.iter_mut().find(|(k, _)| *k == (r, looped)) {
                     Some((_, v)) => v.push(a),
                     None => roots.push(((r, looped), vec![a])),
@@ -1295,10 +1304,10 @@ fn root(a: &Agent, agents: &[Agent], by: &BTreeMap<&str, usize>) -> (usize, bool
 
 fn blocker(r: &Agent, looped: bool) -> String {
     match r.state.as_str() {
-        "waiting on you" => format!("{} waits on you ({})", r.name, r.detail),
-        "stuck" => format!("{} is stuck ({})", r.name, r.detail),
-        "exited" => format!("{} has exited (its session is closed)", r.name),
-        "idle, work waiting" => format!("{} never started on its message ({})", r.name, r.detail),
+        WAITING_ON_YOU => format!("{} waits on you ({})", r.name, r.detail),
+        STUCK => format!("{} is stuck ({})", r.name, r.detail),
+        EXITED => format!("{} has exited (its session is closed)", r.name),
+        WORK_WAITING => format!("{} never started on its message ({})", r.name, r.detail),
         _ if looped => format!("{} and {} wait on each other", r.name, r.waits_on.first().map_or("", |w| w.as_str())),
         _ => format!("{} is idle with nothing to do", r.name),
     }
@@ -1386,13 +1395,13 @@ pub fn owner_queue(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     for a in agents {
         if !a.waits_on.is_empty() && a.waits_on != ["you"] {
             let (r, _) = root(a, agents, &by);
-            if !std::ptr::eq(&agents[r], a) && agents[r].state == "waiting on you" {
+            if !std::ptr::eq(&agents[r], a) && agents[r].state == WAITING_ON_YOU {
                 blocks.entry(&agents[r].name).or_default().push(&a.name);
             }
         }
     }
     let mut items: Vec<(usize, i64, Value)> = vec![];
-    for a in agents.iter().filter(|a| a.state == "waiting on you") {
+    for a in agents.iter().filter(|a| a.state == WAITING_ON_YOU) {
         let Some(since) = a.ask_since.or(a.last) else { continue };
         let mut held = blocks.get(a.name.as_str()).cloned().unwrap_or_default();
         held.sort();

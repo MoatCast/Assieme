@@ -4,6 +4,7 @@
 //! `report::aggregate` run on one team's sessions, and notes from `quiet`. Polling must stay cheap: only the brain's
 //! tick reads whole logs (`Today`); `build` uses the copy it left.
 use crate::prelude::*;
+use crate::panes::NEEDS_YOU;
 use crate::server::arg;
 use crate::util::{self, text};
 use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};
@@ -17,7 +18,6 @@ const REFRESH_S: f64 = 120.0;
 const RECENT_TEAMS: usize = 10; // the no-team screen and the This Mac menu show a few
 const DONE_FOR_YOU: [&str; 4] = ["nudge", "compact", "tell", "quiet"]; // fixes; what the person did is in Activity
 const WORDS: [&str; 11] = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-pub const NEEDS_YOU: [&str; 3] = ["asking", "stuck", "waiting"];
 pub const KIND_NAMES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")]; // the kinds whose logs carry plan limits
 const DONE_ROWS: usize = 50; // fix rows sent with the map: Team overview shows 3, an agent's panel shows its own
 
@@ -279,7 +279,7 @@ pub fn groups(nodes: &[Value], edges: &[Value]) -> Option<Vec<Value>> {
 fn subtitle(pane_list: &[Value], groups: &Option<Vec<Value>>, need: usize) -> String {
     let (total, mut rest) = (pane_list.len(), pane_list.len() - need);
     if need == 0 {
-        let working = pane_list.iter().filter(|p| p["state"] == "working").count();
+        let working = pane_list.iter().filter(|p| p["state"] == panes::WORKING).count();
         rest = total - working;
         let head = match (working, rest) {
             (w, r) if w > 0 && r > 0 => format!("{} working, {} idle or done.", word(w), word(r).to_lowercase()),
@@ -353,7 +353,7 @@ fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
 /// list: it isn't the team's to start again, so it isn't shown. A team with no saved folder keeps every row.
 fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
     if !roster.is_empty() {
-        panes.retain(|p| p["state"] != "exited" || roster.contains_key(text(p, "role")));
+        panes.retain(|p| p["state"] != panes::EXITED || roster.contains_key(text(p, "role")));
     }
 }
 
@@ -433,8 +433,8 @@ fn build(
             let ask = bud["asks"][ai].clone();
             for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
                 if !ask["roles"].as_array().is_some_and(|r| r.contains(&p["role"]))
-                    || p["state"] == "asking"
-                    || p["state"] == "exited"
+                    || p["state"] == panes::ASKING
+                    || p["state"] == panes::EXITED
                 {
                     continue;
                 }
@@ -458,7 +458,7 @@ fn build(
     for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         // paused after a fix that didn't work; a budget pause wins
         let role = text(p, "role").to_string();
-        let card = if n["paused"] == true || p["state"] == "asking" || p["state"] == "exited" {
+        let card = if n["paused"] == true || p["state"] == panes::ASKING || p["state"] == panes::EXITED {
             None
         } else {
             fixes::pane_fix(team_name, &role, now)
@@ -469,16 +469,16 @@ fn build(
             (p["fix"], p["detail"], n["paused"]) = (card, json!("Paused: still stuck after a fix"), json!(true));
             strip.retain(|x| x["role"] != role.as_str());
             strip.push(
-                json!({"role": role, "state": "stuck", "text": format!("{role} is paused: still stuck after a fix")}),
+                json!({"role": role, "state": panes::STUCK, "text": format!("{role} is paused: still stuck after a fix")}),
             );
         }
     }
-    strip.sort_by_key(|x| panes::URGENT.iter().position(|u| x["state"] == *u));
+    strip.sort_by_key(|x| panes::NEEDS_YOU.iter().position(|u| x["state"] == *u));
     for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         // at its plan's limit an agent waits for the reset: the person can do nothing about it
         let lim = &plan_limits[text(p, "agent")];
         if lim["reached"] == true
-            && (p["state"] == "working" || p["state"] == "stuck")
+            && (p["state"] == panes::WORKING || p["state"] == panes::STUCK)
             && p["paused_by_fix"] != true
             && p["fix"]["budget"].is_null()
         {
@@ -491,7 +491,7 @@ fn build(
                 "Stopped: {name} plan limit reached{}",
                 back.map_or(String::new(), |b| format!(", back at {b}"))
             ));
-            (p["state"], n["state"], p["fix"]) = (json!("at-limit"), json!("at-limit"), Value::Null);
+            (p["state"], n["state"], p["fix"]) = (json!(panes::AT_LIMIT), json!(panes::AT_LIMIT), Value::Null);
             strip.retain(|x| x["role"] != p["role"]);
         }
     }
@@ -873,7 +873,7 @@ pub fn found_groups(
     // An agent in one of Assieme's own copies is a team's, even after its terminal stopped (a merge, say).
     let in_copy = |a: &Agent| a.cwd.as_deref().is_some_and(|c| c.contains("/.assieme/worktrees/"));
     for a in agents.iter().filter(|a| {
-        a.state != "exited"
+        a.state != status::EXITED
             && !real(a.cwd.as_deref()).is_some_and(|c| taken.contains(&c))
             && !is_own_session(a)
             && !in_copy(a)
@@ -1241,7 +1241,7 @@ impl Brain {
                 let role = text(p, "role");
                 let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == role).collect();
                 let busy = busy_spans(&mine, midnight(now));
-                let open = p["state"] == "working";
+                let open = p["state"] == panes::WORKING;
                 let mut spans: Vec<Value> = busy
                     .iter()
                     .enumerate()
@@ -1250,7 +1250,7 @@ impl Brain {
                         json!({"from": iso(a), "to": if last { Value::Null } else { iso(b) }, "state": "busy"})
                     })
                     .collect();
-                if panes::URGENT.contains(&text(p, "state")) {
+                if panes::NEEDS_YOU.contains(&text(p, "state")) {
                     let since = now.as_millisecond() - p["since_s"].as_i64().unwrap_or(0) * 1000;
                     spans.push(json!({"from": iso(since), "to": null, "state": "waiting"}));
                 }

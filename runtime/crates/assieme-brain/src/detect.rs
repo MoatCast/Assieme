@@ -1109,7 +1109,7 @@ pub fn box_findings(rows: &[Value]) -> Vec<Value> {
 /// What `status` and the fix cards show: only what is happening now, from each agent's log tail.
 pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let mut out = vec![];
-    let active: Vec<&Agent> = agents.iter().filter(|a| a.state != "exited").collect();
+    let active: Vec<&Agent> = agents.iter().filter(|a| a.state != crate::status::EXITED).collect();
     let memory_full = crate::settings::threshold("memory_full"); // read once, not per agent
     for a in &active {
         for x in loops(&a.failures).iter().filter(|x| secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {

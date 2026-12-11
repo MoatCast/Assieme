@@ -226,7 +226,7 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             }
             continue;
         };
-        let Some(q) = pane(views, team, role).filter(|q| q["state"] != "exited" && q["address"] == x["address"]) else {
+        let Some(q) = pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"]) else {
             drop_queued(&mut st, &k, &x, "agent_gone", now, log);
             continue;
         };
@@ -241,8 +241,8 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             None => q["pending_call"] == true,
         };
         let waited = parse_ts(&x["at"]).is_none_or(|at| (now - at).as_secs() >= BOUNDARY_WAIT_S);
-        let asking = q["state"] == "asking";
-        if !(asking || q["state"] == "idle" || !busy || waited) {
+        let asking = q["state"] == crate::panes::ASKING;
+        if !(asking || q["state"] == crate::panes::IDLE || !busy || waited) {
             continue;
         }
         pending(&mut st).remove(&k);
@@ -503,7 +503,7 @@ pub fn stop_checking(team: &str, role: &str, log: Option<&Path>, now: Option<Tim
 /// working is enough, as answering a permission prompt continues its turn rather than starting one.
 fn carried_on(pane: &Value, x: &Value) -> bool {
     parse_ts(&pane["turn_at"]).zip(parse_ts(&x["at"])).is_some_and(|(turn, at)| turn > at)
-        || (!is_set(&x["stopped"]) && pane["state"] == "working")
+        || (!is_set(&x["stopped"]) && pane["state"] == crate::panes::WORKING)
 }
 
 /// Judge each automatic fix not yet judged, once, and log an `outcome` entry. Everything is read from the log, so a
@@ -527,10 +527,10 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 continue;
             }
             let (team, agent) = (e["team"].as_str().unwrap_or(""), e["agent"].as_str().unwrap_or(""));
-            let Some(pane) = pane(views, team, agent).filter(|p| p["state"] != "exited") else { continue };
+            let Some(pane) = pane(views, team, agent).filter(|p| p["state"] != crate::panes::EXITED) else { continue };
             let action = e["action"].as_str().unwrap_or("");
             let fixed = match action {
-                "nudge" => pane["state"] == "working",
+                "nudge" => pane["state"] == crate::panes::WORKING,
                 "compact" => !is_set(&pane["memory_full"]),
                 _ => {
                     // tell: still stuck once the command it was about is refused after the fix, fixed if not by the time is up
@@ -577,7 +577,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 continue; // not looked at this tick
             }
             let x = p[&k].clone();
-            match pane(views, team, role).filter(|q| q["state"] != "exited" && q["address"] == x["address"]) {
+            match pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"]) {
                 None => {
                     p.remove(&k); // it exited, or a new agent has its name
                     let n = x["notes"].as_array().map_or(0, Vec::len);
