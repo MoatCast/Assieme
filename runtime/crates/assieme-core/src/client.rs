@@ -34,14 +34,7 @@ pub fn installed_by() -> Option<&'static str> {
 
 pub(crate) fn installed_by_path(exe: &std::path::Path) -> Option<&'static str> {
     let path = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
-    manager_of(&path.to_string_lossy()).or_else(|| (!platform::can_replace(&path)).then_some("system package manager"))
-}
-
-fn manager_of(path: &str) -> Option<&'static str> {
-    [("/Cellar/", "homebrew"), ("/nix/store/", "nix"), ("/mise/installs/", "mise")]
-        .into_iter()
-        .find(|(mark, _)| path.contains(mark))
-        .map(|(_, manager)| manager)
+    (!platform::can_replace(&path)).then_some("system package manager")
 }
 
 #[cfg(test)]
@@ -60,15 +53,6 @@ fn a_replaced_binary_is_a_new_build_on_disk() {
     assert_eq!(on_disk_build(&file), None, "a missing file is no build");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!outdated(), "the test binary itself has not been replaced");
-}
-
-#[cfg(test)]
-#[test]
-fn the_package_manager_is_read_from_the_path() {
-    assert_eq!(manager_of("/opt/homebrew/Cellar/assieme-core/0.2.0/bin/assieme-core"), Some("homebrew"));
-    assert_eq!(manager_of("/nix/store/abc-assieme-core/bin/assieme-core"), Some("nix"));
-    assert_eq!(manager_of("/home/me/.local/share/mise/installs/assieme-core/0.2.0/assieme-core"), Some("mise"));
-    assert_eq!(manager_of("/home/me/.local/bin/assieme-core"), None);
 }
 
 /// Which build this process runs: the linker's build id, so a copy of the same

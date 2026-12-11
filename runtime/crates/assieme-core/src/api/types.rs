@@ -161,9 +161,8 @@ pub struct StatusResult {
     pub holders: Vec<HolderInfo>,
     pub live: usize,
     pub finished: usize,
-    /// The package manager this asm came from (homebrew, nix, mise, or
-    /// system package manager): it updates asm, `asm update` won't.
-    /// Null for a replaceable plain install.
+    /// "system package manager" when asm's folder isn't writable by you: it
+    /// updates asm, `asm update` won't. Null for a replaceable plain install.
     pub installed_by: Option<String>,
     /// True: systemd lingering is enabled; false: programs stop at last logout.
     /// Null: unsupported, not applicable or unknown. Checked on every request.
