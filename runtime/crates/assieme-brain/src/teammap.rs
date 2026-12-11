@@ -1134,7 +1134,10 @@ impl Brain {
             &self.limits(now),
         );
         for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["briefed"] == false) {
-            p["brief_coming"] = json!(team::brief_coming(&self.rt, s(p, "address"))); // else the person restarts it
+            match team::pending_brief(&self.rt, s(p, "address")) {
+                Some(true) => p["briefed"] = json!(true), // typed; only its label is still to set
+                coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
+            }
         }
         (built, rows, agents)
     }

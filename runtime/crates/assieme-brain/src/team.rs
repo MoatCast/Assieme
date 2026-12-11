@@ -161,11 +161,24 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
 }
 
 /// Sends the brief, once: under the agent's lock, and not when it already went (labelled, or typed with its label
-/// still to set). A second start, a watcher and Start again all come through here.
+/// still to set). A second start, a watcher and Start again all come through here; one that finds the lock taken
+/// leaves the brief to its holder, rather than wait out its send and hold up the team's other agents.
 fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Result<(), BrainError> {
     let (dir, k) = (briefs_dir(), key(rt, t));
-    let _claim = claim(&dir, &k, true); // without its lock file the brief still goes
+    let Some(_claim) = claim_or_log(&dir, &k, t) else { return Ok(()) };
     send_claimed(rt, t, role, task, tm, &dir, &k)
+}
+
+/// Taken: Some. Held by another: None. No lock file: logged, and Some(None), as the brief still goes without it.
+fn claim_or_log(dir: &Path, k: &str, t: &str) -> Option<Option<Claim>> {
+    match claim(dir, k, false) {
+        Ok(Some(c)) => Some(Some(c)),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("brain: no brief lock for {t} in {} ({e}): sending without it", dir.display());
+            Some(None)
+        }
+    }
 }
 
 fn send_claimed(
@@ -276,9 +289,10 @@ fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
     done.unwrap_or_else(|e: BrainError| started(&role.name, Some(t), "failed", &plain_start_error(&e.message)))
 }
 
-/// Where briefs still to send are kept (`pending.json`), with each agent's lock file.
+/// Where briefs still to send are kept (`pending.json`), with each agent's lock file: a folder no team's brief file
+/// can be (a team name begins with a letter or digit).
 fn briefs_dir() -> PathBuf {
-    crate::quiet::state_dir().join("briefs")
+    crate::quiet::state_dir().join("briefs").join(".pending")
 }
 
 /// One terminal of one core: ids such as t8 repeat across cores and machines.
@@ -290,13 +304,18 @@ fn key(rt: &Runtime, t: &str) -> String {
 /// for its brief happens under it.
 struct Claim(#[allow(dead_code)] std::fs::File);
 
-fn claim(dir: &Path, key: &str, wait: bool) -> Option<Claim> {
+/// Ok(None): another holds it (only when not `wait`ing).
+fn claim(dir: &Path, key: &str, wait: bool) -> std::io::Result<Option<Claim>> {
     let name: String = Sha256::digest(key.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
-    std::fs::create_dir_all(dir).ok()?;
-    let file = std::fs::File::create(dir.join(format!("{name}.lock"))).ok()?;
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::File::create(dir.join(format!("{name}.lock")))?;
     let how = if wait { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };
     // SAFETY: flock on a descriptor this File owns
-    (unsafe { libc::flock(file.as_raw_fd(), how) } == 0).then_some(Claim(file))
+    if unsafe { libc::flock(file.as_raw_fd(), how) } == 0 {
+        return Ok(Some(Claim(file)));
+    }
+    let e = std::io::Error::last_os_error();
+    if e.kind() == std::io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) }
 }
 
 /// A brief still to send: the start ended before it (a prompt that is the person's, such as Codex's hook review,
@@ -315,6 +334,9 @@ struct Pending {
     trusted: bool,
     since_ms: i64,
     sent: bool,
+    /// Which terminal of that id: a core that lost its state gives ids again.
+    #[serde(default)]
+    created_ms: Option<u64>,
 }
 
 impl Pending {
@@ -324,6 +346,7 @@ impl Pending {
             sock: rt.sock.clone(),
             address: t.into(),
             since_ms: Timestamp::now().as_millisecond(),
+            created_ms: rt.get(t).ok().and_then(|i| i["created_ms"].as_u64()),
             ..Pending::default()
         }
     }
@@ -331,7 +354,7 @@ impl Pending {
 
 /// Reads `pending.json`, lets `edit` change it and writes it back, under its own lock.
 fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTreeMap<String, Pending> {
-    let _lock = claim(dir, "pending.json", true);
+    let _lock = claim(dir, "pending.json", true).inspect_err(|e| eprintln!("brain: no lock for pending.json ({e})"));
     let path = dir.join("pending.json");
     let mut all: BTreeMap<String, Pending> =
         std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -343,9 +366,10 @@ fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTr
     all
 }
 
-/// Whether Assieme still sends this terminal its brief: the window says so only while it will.
-pub fn brief_coming(rt: &Runtime, t: &str) -> bool {
-    pending(&briefs_dir(), |_| {}).contains_key(&key(rt, t))
+/// A brief Assieme still has for this terminal: Some(false) while it is to send, Some(true) when it was typed and
+/// its label is still to set. The window says a brief is coming only while one is.
+pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
+    pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
 }
 
 /// A start that ended before the brief keeps watching the agent until it is ready, then sends it: answered, Codex's
@@ -363,7 +387,10 @@ fn arm(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, truste
         ..Pending::of(rt, t)
     };
     pending(&dir, |all| {
-        all.entry(k.clone()).or_insert(p);
+        // one left for an earlier terminal of this id is replaced
+        if all.get(&k).is_none_or(|old| old.created_ms != p.created_ms) {
+            all.insert(k.clone(), p);
+        }
     });
     watch(dir, k);
 }
@@ -412,18 +439,22 @@ fn follow(dir: &Path, k: &str) {
     let done = || drop(pending(dir, |all| drop(all.remove(k))));
     loop {
         let Some(p) = pending(dir, |_| {}).remove(k) else { return }; // briefed, or dropped, elsewhere
-        let Some(every) = poll_every(Timestamp::now().as_millisecond() - p.since_ms) else { return done() };
+        // a typed brief stays recorded until its label is set or its terminal ends, however long that takes
+        let waited = Timestamp::now().as_millisecond() - p.since_ms;
+        let Some(every) = poll_every(waited).or(p.sent.then_some(Duration::from_secs(30))) else { return done() };
         std::thread::sleep(every);
         let rt = Runtime::new(&p.session, Some(p.sock.clone()));
         let info = match rt.get(&p.address) {
             Ok(info) => info,
             Err(e) if ["not_found", "machine_unknown"].contains(&e.kind.as_str()) => return done(),
-            Err(_) => continue, // a timeout, or its core starting again: look again
+            Err(_) if !p.sock.exists() => return done(), // its core is gone, and its terminals with it
+            Err(_) => continue,                          // a timeout, or its core starting again: look again
         };
-        if info["state"] == "finished" || info["labels"][BRIEFED] == "1" {
+        let another = info["created_ms"].as_u64() != p.created_ms; // the id was given again
+        if another || info["state"] == "finished" || info["labels"][BRIEFED] == "1" {
             return done();
         }
-        let Some(_claim) = claim(dir, k, false) else { continue }; // a start of this agent is at it
+        let Some(_claim) = claim_or_log(dir, k, &p.address) else { continue }; // a start of this agent is at it
         if p.sent {
             if label_briefed(&rt, &p.address) {
                 return done();
@@ -743,9 +774,10 @@ mod tests {
         assert_eq!(poll_every(86_400_000), None);
     }
 
-    /// Review of row 44, 1: a second brief waits for the agent's lock, then finds it was briefed and sends nothing.
+    /// Review of row 44, 1: a start doesn't wait for a brief under way (up to 90 s, holding up the team's other
+    /// agents): it leaves the brief to the one sending it.
     #[test]
-    fn a_brief_waits_for_one_under_way_and_is_not_sent_twice() {
+    fn a_start_leaves_a_brief_under_way_to_its_sender() {
         use crate::review::testkit::{ENV, FakeCore, Temp};
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
@@ -758,13 +790,11 @@ mod tests {
         );
         let rt = Runtime::new("t", Some(sock));
         let (dir, k) = (briefs_dir(), key(&rt, "t1"));
-        let held = claim(&dir, &k, true).unwrap(); // a watcher typing the brief
+        let _held = claim(&dir, &k, true).unwrap().unwrap(); // a watcher typing the brief
         let second =
             std::thread::spawn(move || send_brief(&rt, "t1", &Role::new("b", "claude"), None, &Team::default()));
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(core.calls("terminal.send").is_empty(), "it waits for the lock");
-        core.answer("terminal.get", json!({"state": "live", "labels": {BRIEFED: "1"}})); // the watcher's brief went
-        drop(held);
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(second.is_finished(), "it waited for the brief under way");
         second.join().unwrap().unwrap();
         assert!(core.calls("terminal.send").is_empty(), "sent twice");
     }
