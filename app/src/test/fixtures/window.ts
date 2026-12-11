@@ -1,6 +1,6 @@
 // Test data for the one-window list and panel (listModel, AgentList, Window, AgentPanel, TeamOverview).
-import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "./bridge";
-import { dayKey } from "./format";
+import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "../../bridge";
+import { dayKey } from "../../format";
 
 /** Today's date as the brain writes a row's day. */
 

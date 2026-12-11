@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { RoleDraft, ToolItem } from "./bridge";
 import EditAgents, { agentLabel } from "./EditAgents";
-import { KINDS } from "./editorFixtures";
+import { KINDS } from "./test/fixtures/editors";
 
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft =>
   ({ name, agent: "claude", job: "Writes the change in its own copy", checkout: "branch", parent: null, brief: "", kind: "builder", ...extra });

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail, Pane } from "./bridge";
-import { Q, fixRow, pane, waitingFor } from "./windowFixtures";
+import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), agentStop: vi.fn(),
   agentHint: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), agentSignin: vi.fn(), signinOutcome: vi.fn(), agentBringIn: vi.fn(), heldSendNow: vi.fn(),

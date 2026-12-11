@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
-import { MAP, Q, fixRow, pane } from "./windowFixtures";
+import { MAP, Q, fixRow, pane } from "./test/fixtures/window";
 
 const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn(), clearRecentTeams: vi.fn() }));
 vi.mock("./bridge", () => b);

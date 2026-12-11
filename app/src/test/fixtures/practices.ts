@@ -1,4 +1,4 @@
-import type { Practices } from "./bridge";
+import type { Practices } from "../../bridge";
 
 /** Five groups of two rules, five always-on items and the two bigger-team presets: the shape the brain sends. */
 export const PRACTICES: Practices = {

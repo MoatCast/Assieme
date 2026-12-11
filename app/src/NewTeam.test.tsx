@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Preset, RoleDraft } from "./bridge";
-import { KINDS, TABLE } from "./editorFixtures";
-import { PRACTICES } from "./practicesFixture";
+import { KINDS, TABLE } from "./test/fixtures/editors";
+import { PRACTICES } from "./test/fixtures/practices";
 
 const b = vi.hoisted(() => ({
   teamPresets: vi.fn(), checkProject: vi.fn(), pickFolder: vi.fn(), suggestTeam: vi.fn(), startTeam: vi.fn(),

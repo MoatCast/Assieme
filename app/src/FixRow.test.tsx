@@ -5,7 +5,7 @@ const heldSendNow = vi.fn();
 vi.mock("./bridge", () => ({ activityUndo: vi.fn(), heldSendNow: (...a: unknown[]) => heldSendNow(...a) }));
 
 import FixRow from "./FixRow";
-import { fixRow } from "./windowFixtures";
+import { fixRow } from "./test/fixtures/window";
 
 afterEach(() => { heldSendNow.mockReset(); });
 

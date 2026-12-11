@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
-import { PRACTICES } from "./practicesFixture";
+import { PRACTICES } from "./test/fixtures/practices";
 import TeamRules, { rulesOn } from "./TeamRules";
 
 function Harness({ onDone, seen }: { onDone: () => void; seen: (v: Record<string, boolean>) => void }) {

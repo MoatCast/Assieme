@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
-import { MAP, fixRow, pane, waitingFor } from "./windowFixtures";
+import { MAP, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 const b = vi.hoisted(() => ({ getSettings: vi.fn(), setSetting: vi.fn(), runFound: vi.fn(), teamTask: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), teamBand: vi.fn() }));
 const stage = vi.hoisted(() => ({ shown: true, setShown: vi.fn() }));
