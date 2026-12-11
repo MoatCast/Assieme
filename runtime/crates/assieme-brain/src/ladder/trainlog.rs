@@ -1169,6 +1169,7 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ladder::fixtures::transcript::{at, call, done, result, say, user};
     use serde_json::json;
 
     const SALT: &[u8] = b"salt";
@@ -1182,23 +1183,6 @@ mod tests {
         let mut ids: Vec<_> = claude_labels(&file).into_keys().collect();
         ids.sort();
         assert_eq!(ids, ["m1", "m2"]);
-    }
-    fn at(s: i64) -> String {
-        Timestamp::from_second(1_795_600_800 + s).unwrap().to_string()
-    }
-    fn user(s: i64, content: Value) -> Value {
-        json!({"type": "user", "timestamp": at(s), "cwd": "/w/p", "version": "2.1.0", "message": {"content": content}})
-    }
-    fn say(s: i64, text: &str) -> Value {
-        json!({"type": "assistant", "timestamp": at(s), "cwd": "/w/p", "version": "2.1.0",
-               "message": {"id": format!("m{s}"), "content": [{"type": "text", "text": text}], "stop_reason": null}})
-    }
-    fn call(s: i64, id: &str, name: &str, input: Value) -> Value {
-        json!({"type": "assistant", "timestamp": at(s), "cwd": "/w/p",
-               "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
-    }
-    fn result(s: i64, id: &str, error: bool, out: &str) -> Value {
-        user(s, json!([{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": out}]))
     }
     fn bash(s: i64, id: &str, cmd: &str) -> Vec<Value> {
         vec![call(s, id, "Bash", json!({"command": cmd})), result(s + 1, id, false, "ok")]
@@ -1242,11 +1226,6 @@ mod tests {
             r["cwd"] = json!("/Users/me/project");
         }
         rows
-    }
-    fn done(s: i64, text: &str) -> Value {
-        let mut row = say(s, text);
-        row["message"]["stop_reason"] = json!("end_turn");
-        row
     }
     fn secs(r: &Row) -> i64 {
         r.t as i64 - 1_795_600_800
