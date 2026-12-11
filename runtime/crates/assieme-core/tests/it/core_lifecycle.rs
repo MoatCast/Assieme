@@ -1,4 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
+//! The core's start, identity across restarts, plain and framed modes, and the API schema.
 #![cfg(unix)] // Windows: windows.rs
 
 use crate::common;

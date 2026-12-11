@@ -1,4 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
+//! Waiting on a terminal: for work to stop, for output, for an exit.
 #![cfg(unix)] // Windows: windows.rs
 
 use crate::common;

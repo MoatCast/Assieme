@@ -1,4 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
+//! Parent and child terminals: which child events become a note to the parent, and when it is delivered.
 #![cfg(unix)] // Windows: windows.rs
 
 use crate::common;

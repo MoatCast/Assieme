@@ -1,4 +1,5 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
+//! Viewers: the first paint, typing, size negotiation and answered queries.
 #![cfg(unix)] // Windows: windows.rs
 
 use crate::common;
