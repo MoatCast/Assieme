@@ -8,6 +8,7 @@ vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import AgentKindPicker from "./AgentKindPicker";
 import { ContainerLine } from "./container";
+import boardCss from "./Board.css?raw";
 import { flush } from "./test/helpers";
 
 const status = (connected: boolean) => ({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected } } });
@@ -47,10 +48,8 @@ test("the container line names the unavailable action only when it is given one"
 });
 
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
-  // @ts-expect-error type error without @types/node package, as in vite.config.ts
-  const { readFileSync } = (await import("node:fs")) as { readFileSync: (f: string, e: string) => string };
   const style = document.createElement("style");
-  style.textContent = readFileSync("src/Board.css", "utf8"); // its .field is a column of label and input
+  style.textContent = boardCss; // its .field is a column of label and input
   document.head.append(style);
   render(<AgentKindPicker look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
   const btn = screen.getByRole("button", { name: /Agent: Claude Code/ });

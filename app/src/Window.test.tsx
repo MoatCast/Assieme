@@ -22,6 +22,7 @@ vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" 
 import Window, { initialSelection, lastActivity } from "./Window";
 import { listModel } from "./listModel";
 import { flush } from "./test/helpers";
+import windowCss from "./Window.css?raw";
 
 const ASKING = MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") }),
   pane("builder-4", { state: "asking", since_s: 10, fix: Q("Go?") }), pane("builder-1")] });
@@ -436,9 +437,15 @@ test("a link to an agent that is not there falls back to the team's own rule", a
 });
 
 test("Open full size really hides the list: author CSS must not undo [hidden]", async () => {
-  // @ts-expect-error type error without @types/node package, as in vite.config.ts
-  const { readFileSync } = (await import("node:fs")) as { readFileSync: (f: string, e: string) => string };
-  expect(readFileSync("src/Window.css", "utf8")).toMatch(/\.window-list\[hidden\] \{ display: none; \}/);
+  const style = document.createElement("style");
+  style.textContent = windowCss;
+  document.head.append(style);
+  const list = document.body.appendChild(document.createElement("div"));
+  list.className = "window-list";
+  list.hidden = true;
+  expect(getComputedStyle(list).display).toBe("none");
+  style.remove();
+  list.remove();
 });
 
 test("a link names its team: another team's review opens for that team, and a same-named agent here is not selected", async () => {
