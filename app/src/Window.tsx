@@ -325,7 +325,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   );
 
   if (!team) {
-    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false };
+    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [] };
     return (
       <div className="window">
         <div className="window-list">

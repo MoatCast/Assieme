@@ -251,3 +251,28 @@ test("a reviewer that has sent its verdict has finished, even while its parent a
   const m = model(MAP({ nodes, edges, panes: [pane("builder", { state: "asking" }), pane("reviewer", { state: "idle", detail: "" })] }), [], [], {});
   expect((m.done as Row[]).find((r) => r.role === "reviewer")).toMatchObject({ line: "Finished" });
 });
+
+test("Done lists changes to review in finish order, each with its tests and files or what it shares", () => {
+  const w = (role: string, at: number, files: string[], tests: ReturnType<typeof waitingFor>["tests"] = null) =>
+    ({ ...waitingFor(role, 2), at, files, tests });
+  const m = model(MAP({ panes: ["builder-4", "codex-1", "builder-2", "tester"].map((r) => pane(r, { state: "idle" })) }), [
+    w("builder-4", 400, ["launch.rs", "a.rs"], { state: "ok", passed: 9, failed: 0 }),
+    w("codex-1", 300, ["x", "y", "z", "w"], { state: "bad", passed: 210, failed: 2 }),
+    w("builder-2", 200, ["launch.rs"], { state: "ok", passed: 9, failed: 0 }),
+    w("tester", 100, ["t1", "t2", "t3"], { state: "ok", passed: 9, failed: 0 }),
+  ], [], {});
+  expect((m.done as Row[]).map((r) => [r.role, r.line, r.share])).toEqual([
+    ["tester", "Tests pass · 3 files", undefined],
+    ["builder-2", "Tests pass", "shares launch.rs"],
+    ["codex-1", "2 tests fail · 4 files", undefined],
+    ["builder-4", "Tests pass", "shares launch.rs"],
+  ]);
+  expect((m.done[1] as Row).spoken).toBe("builder-2, done, tests pass, shares launch.rs");
+  expect(m.toReview).toBe(4);
+  expect(m.order.flatMap((s) => s.roles)).toEqual(["tester", "codex-1", "builder-2", "builder-4"]);
+});
+
+test("a change not tested yet counts its changes", () => {
+  const m = model(MAP({ panes: [pane("tester", { state: "idle" })] }), [{ ...waitingFor("tester", 3), at: 1, files: ["a"] }], [], {});
+  expect(m.done[0]).toMatchObject({ line: "3 changes · 1 file", review: 3 });
+});
