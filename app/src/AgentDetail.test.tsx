@@ -38,14 +38,14 @@ test("skills and servers: change them, then restart with them or later", async (
   b.agentSetTools.mockResolvedValue({ ok: true, id: "x" });
   b.agentRestart.mockResolvedValue({ ok: true, detail: "" });
   const calls = await open(D());
-  expect(screen.getByText("3 of 3 on.")).toBeTruthy();
+  expect(screen.getByText("3 of 3 on.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Change…"));
   fireEvent.click(screen.getByRole("checkbox", { name: "gsap-timeline" }));
   fireEvent.click(screen.getByText("Done"));
   await act(async () => {});
   expect(b.agentSetTools).toHaveBeenCalledWith("shop", "builder-3", { tools_off: ["skill:gsap-timeline"], tools_new: true });
-  expect(screen.getByText("2 of 3 on. You turned off gsap-timeline.")).toBeTruthy();
-  expect(screen.getByText(/This applies when builder-3 next starts/)).toBeTruthy();
+  expect(screen.getByText("2 of 3 on. You turned off gsap-timeline.")).toBeInTheDocument();
+  expect(screen.getByText(/This applies when builder-3 next starts/)).toBeInTheDocument();
   fireEvent.click(screen.getByText("Restart with these"));
   await act(async () => {});
   expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-3");
@@ -73,7 +73,7 @@ test("no tools section when the brain has none for this agent", async () => {
   b.agentTools.mockResolvedValue({ items: [], notices: ["Antigravity can't be given its own set of skills and servers yet: it gets everything installed."],
     value: { tools_off: [], tools_new: true }, suggested: [], role_kind: null, agent: "antigravity" });
   await open(D());
-  expect(screen.getByText(/Antigravity can't be given its own set/)).toBeTruthy();
+  expect(screen.getByText(/Antigravity can't be given its own set/)).toBeInTheDocument();
   expect(screen.queryByText("Change…")).toBeNull();
 });
 
@@ -99,11 +99,11 @@ test("instrument: the caption says why the rule chose it, and nothing once the p
   forgetBand();
   b.teamBand.mockResolvedValue({ "builder-3": { musician: "bass", palette: 0, chosen_for: "the third builder" } });
   await open(D());
-  expect(screen.getByText("Bass, chosen for the third builder. Changing it changes only how builder-3 looks.")).toBeTruthy();
+  expect(screen.getByText("Bass, chosen for the third builder. Changing it changes only how builder-3 looks.")).toBeInTheDocument();
   forgetBand();
   b.teamBand.mockResolvedValue({ "builder-3": { musician: "flute", palette: 0, chosen_for: null } });
   await act(async () => {});
-  expect(screen.getByText("Flute. Changing it changes only how builder-3 looks.")).toBeTruthy();
+  expect(screen.getByText("Flute. Changing it changes only how builder-3 looks.")).toBeInTheDocument();
 });
 
 test("instrument: no saved team, no choice", async () => { // step 31
@@ -128,6 +128,6 @@ test("the panel's ••• shows only settings: no fix, memory, history or wake
     wakers: [{ role: "planner", count: 2 }], fix: { id: "f", text: "Go?", buttons: [] }, state: "asking" }));
   render(<AgentDetail team="shop" role="builder-3" pollMs={100000} onClose={vi.fn()} onChanged={vi.fn()} />);
   await act(async () => {});
-  expect(screen.getByRole("dialog", { name: "builder-3" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "builder-3" })).toBeInTheDocument();
   for (const gone of ["Memory", "Who wakes it", "What it’s been doing", "Asking you"]) expect(screen.queryByText(gone)).toBeNull();
 });

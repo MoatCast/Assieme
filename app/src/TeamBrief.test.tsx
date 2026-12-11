@@ -27,8 +27,8 @@ test("shows the goal, the rules and each decision with who asked", async () => {
   await open();
   expect((screen.getByLabelText("Goal") as HTMLTextAreaElement).value).toBe("Ship retries");
   expect((screen.getByLabelText(/Constraints/) as HTMLTextAreaElement).value).toBe("No API changes");
-  expect(screen.getByText("Behind a flag")).toBeTruthy();
-  expect(screen.getByText("planner")).toBeTruthy();
+  expect(screen.getByText("Behind a flag")).toBeInTheDocument();
+  expect(screen.getByText("planner")).toBeInTheDocument();
   expect(when(Date.now())).toMatch(/^today at \d\d:\d\d$/);
   expect(when(Date.now() - 864e5)).toBe("yesterday");
   screen.getByText("Constraints for this team only. The 14 team rules apply as well.");
@@ -57,8 +57,8 @@ test("an empty brief says so, and a failed save stays open with the reason", asy
   b.briefGet.mockResolvedValue({ goal: "", rules: "", decisions: [] });
   b.briefSave.mockRejectedValue(new Error("The service isn't running."));
   const close = await open();
-  expect(screen.getByText("None yet.")).toBeTruthy();
+  expect(screen.getByText("None yet.")).toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-  expect(screen.getByText("The service isn't running.")).toBeTruthy();
+  expect(screen.getByText("The service isn't running.")).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
 });

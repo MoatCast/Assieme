@@ -35,8 +35,8 @@ test("no command found: the sheet asks once, and the typed command starts it", a
   expect(screen.getByText(/’s changes running before you merge them\./).textContent).toBe("See builder-1’s changes running before you merge them.");
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
-  expect(screen.getByRole("dialog", { name: "How does checkout start its dev server?" })).toBeTruthy();
-  expect(screen.getByText(/couldn’t find one in the project/)).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "How does checkout start its dev server?" })).toBeInTheDocument();
+  expect(screen.getByText(/couldn’t find one in the project/)).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox"), { target: { value: " python3 -m http.server $PORT " } });
   const starts = screen.getAllByRole("button", { name: "Start preview" });
   fireEvent.click(starts[starts.length - 1]);
@@ -53,13 +53,13 @@ test("a preview started here opens once when it runs; Open preview opens it agai
   b.previewList.mockResolvedValue([P({ state: "starting", url: null })]);
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
-  expect(screen.getByText("npm run dev")).toBeTruthy();
+  expect(screen.getByText("npm run dev")).toBeInTheDocument();
   expect(b.openLink).not.toHaveBeenCalled();
   b.previewList.mockResolvedValue([P()]);
   await act(async () => { vi.advanceTimersByTime(1000); });
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(b.openLink).toHaveBeenCalledTimes(1);
-  expect(screen.getByText("localhost:5174")).toBeTruthy();
+  expect(screen.getByText("localhost:5174")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
   expect(b.openLink).toHaveBeenCalledTimes(2);
   b.previewStop.mockResolvedValue({ stopped: true });
@@ -74,8 +74,8 @@ test("a preview that didn't start says why, shows its last lines, and names what
   b.previewStart.mockResolvedValue(P({ state: "starting", url: null }));
   render(<Harness />);
   await flush();
-  expect(screen.getByText("The preview didn’t start")).toBeTruthy();
-  expect(screen.getByText("sh: vite: command not found")).toBeTruthy();
+  expect(screen.getByText("The preview didn’t start")).toBeInTheDocument();
+  expect(screen.getByText("sh: vite: command not found")).toBeInTheDocument();
   expect(screen.getByText(/’s copy, which downloads its packages/).textContent).toBe("Runs npm install in builder-1’s copy, which downloads its packages.");
   fireEvent.click(screen.getByRole("button", { name: "Install and try again" }));
   await flush();

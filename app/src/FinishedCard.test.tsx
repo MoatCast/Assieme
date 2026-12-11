@@ -30,7 +30,7 @@ test("the agent's words are cut at a sentence end within two lines", () => {
 
 test("the card leads with the note's headline, then the words at two lines with More", async () => {
   await show();
-  expect(screen.getByText("builder-2 finished at 14:05")).toBeTruthy();
+  expect(screen.getByText("builder-2 finished at 14:05")).toBeInTheDocument();
   expect(document.querySelector(".finished-headline")!.textContent).toBe("Committed 7a43a7a9 · lint passed · 650 of 651 tests passed");
   expect(b.reviewerHeadline).toHaveBeenCalledWith("shop", "builder-2");
   const words = document.querySelector(".finished-words")!;
@@ -61,14 +61,14 @@ test("the queue walks the changes in merge order, the overlapping pair together 
     { roles: ["builder-2", "builder-4"], files: ["launch.rs"], why: "it finished first and is smaller" },
   ];
   await show({ queue: { order, onSelect } });
-  expect(screen.getByText("Review 3 of 4 in merge order")).toBeTruthy();
+  expect(screen.getByText("Review 3 of 4 in merge order")).toBeInTheDocument();
   expect(document.querySelector(".queue-set p")!.textContent).toBe("Both change launch.rs: take builder-2 first, it finished first and is smaller");
   expect(screen.getByRole("button", { name: "3 builder-2 ‹ now" }).getAttribute("aria-current")).toBe("step");
   fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
   expect(onSelect).toHaveBeenLastCalledWith("codex-1");
   fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
   expect(onSelect).toHaveBeenLastCalledWith("builder-4");
-  expect(screen.getByText(/^A suggestion from shared files only/)).toBeTruthy();
+  expect(screen.getByText(/^A suggestion from shared files only/)).toBeInTheDocument();
 });
 
 test("a run without counts reads tests pass or tests fail, and any other state is left out", () => {

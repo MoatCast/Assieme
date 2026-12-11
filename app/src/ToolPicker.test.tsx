@@ -28,21 +28,21 @@ const chip = (name: string) => screen.getByRole("checkbox", { name });
 test("chips grouped by type, Assieme's always on, locked skills as one line", () => {
   open();
   for (const h of ["MCP servers", "Plugins", "Skills"]) expect(screen.getByText(h)).toBeTruthy();
-  expect(screen.getByText("Assieme’s team tools: always on")).toBeTruthy();
-  expect(screen.getByText('Claude Code can turn skills off only all together, with "All skills".')).toBeTruthy();
+  expect(screen.getByText("Assieme’s team tools: always on")).toBeInTheDocument();
+  expect(screen.getByText('Claude Code can turn skills off only all together, with "All skills".')).toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "pdf" })).toBeNull();
-  expect(screen.getByText("6 of 8")).toBeTruthy();
-  expect(screen.getByText("Suggested for a reviewer: browser and deploy tools are off.")).toBeTruthy();
+  expect(screen.getByText("6 of 8")).toBeInTheDocument();
+  expect(screen.getByText("Suggested for a reviewer: browser and deploy tools are off.")).toBeInTheDocument();
 });
 
 test("toggling changes the count and the suggestion note", () => {
   open();
   fireEvent.click(chip("browser-mcp"));
   expect(chip("browser-mcp").getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByText("7 of 8")).toBeTruthy();
-  expect(screen.getByText("You changed this from the reviewer suggestion.")).toBeTruthy();
+  expect(screen.getByText("7 of 8")).toBeInTheDocument();
+  expect(screen.getByText("You changed this from the reviewer suggestion.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Use suggestion"));
-  expect(screen.getByText("6 of 8")).toBeTruthy();
+  expect(screen.getByText("6 of 8")).toBeInTheDocument();
 });
 
 test("search filters, the count stays the whole total", () => {
@@ -50,16 +50,16 @@ test("search filters, the count stays the whole total", () => {
   fireEvent.change(screen.getByPlaceholderText("Search skills and servers"), { target: { value: "pa" } });
   expect(screen.queryByRole("checkbox", { name: "context7" })).toBeNull();
   expect(chip("paper")).toBeTruthy();
-  expect(screen.getByText("6 of 8")).toBeTruthy();
-  expect(screen.getByText("1 of 8 match “pa”.")).toBeTruthy();
+  expect(screen.getByText("6 of 8")).toBeInTheDocument();
+  expect(screen.getByText("1 of 8 match “pa”.")).toBeInTheDocument();
 });
 
 test("Select all and Clear work on what is shown and skip locked", () => {
   const { onDone } = open();
   fireEvent.click(screen.getByText("Clear"));
-  expect(screen.getByText("0 of 8")).toBeTruthy();
+  expect(screen.getByText("0 of 8")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Select all"));
-  expect(screen.getByText("8 of 8")).toBeTruthy();
+  expect(screen.getByText("8 of 8")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Done"));
   expect(onDone).toHaveBeenCalledWith({ tools_off: [], tools_new: true });
 });
@@ -69,8 +69,8 @@ test("a locked chip shows its sentence and can't be toggled", () => {
   open({ items: cursor, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Cursor" });
   const locked = screen.getByText("proj-db").closest("[aria-disabled]");
   expect(locked?.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByText(/Cursor reads its servers from the project folder/)).toBeTruthy();
-  expect(screen.getByText("0 of 0")).toBeTruthy();
+  expect(screen.getByText(/Cursor reads its servers from the project folder/)).toBeInTheDocument();
+  expect(screen.getByText("0 of 0")).toBeInTheDocument();
 });
 
 test("the new-ones switch and Done send the choice; Cancel and Escape send nothing", () => {
@@ -89,9 +89,9 @@ test("the new-ones switch and Done send the choice; Cancel and Escape send nothi
 test("120 items render and search finds the last one", () => {  // Review Focus 4
   const many = Array.from({ length: 120 }, (_, i) => it(`skill:skill-${i}`));
   open({ items: many, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Codex" });
-  expect(screen.getByText("120 of 120")).toBeTruthy();
+  expect(screen.getByText("120 of 120")).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText("Search skills and servers"), { target: { value: "skill-119" } });
-  expect(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "skill-119" })).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "skill-119" })).toBeInTheDocument();
 });
 
 test("a plugin shows its own name, without the marketplace after @", () => {

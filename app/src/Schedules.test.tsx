@@ -35,8 +35,8 @@ beforeEach(() => vi.resetAllMocks());
 
 test("an empty page shows examples and a New schedule button", async () => {
   await open([]);
-  expect(screen.getByText("No schedules yet")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "New schedule" })).toBeTruthy();
+  expect(screen.getByText("No schedules yet")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "New schedule" })).toBeInTheDocument();
   screen.getByText(/Runs start while Assieme is open; scheduled runs wait until you open Assieme again/);
 });
 
@@ -47,7 +47,7 @@ test("a row names the agents and models that will run", async () => {
 
 test("a running run offers Open and Stop run, and shows a skipped time", async () => {
   const onOpen = await open([row({ state: "running", result: "running", line: "Running now, started 12:00.", note: "Skipped 18:00: the last run was still going." })]);
-  expect(screen.getByText("Skipped 18:00: the last run was still going.")).toBeTruthy();
+  expect(screen.getByText("Skipped 18:00: the last run was still going.")).toBeInTheDocument();
   await click("Open");
   expect(onOpen).toHaveBeenCalledWith("nightly-tests", null);
   b.scheduleStop.mockResolvedValue([row({ result: "stopped" })]);
@@ -66,7 +66,7 @@ test("a run that couldn't start can try again now, and says why if it can't", as
   b.scheduleRunNow.mockRejectedValue(new Error("run: It is running now."));
   await click("Try again now");
   expect(b.scheduleRunNow).toHaveBeenCalledWith("s1");
-  expect(screen.getByText("It is running now.")).toBeTruthy();
+  expect(screen.getByText("It is running now.")).toBeInTheDocument();
 });
 
 test("pause and resume", async () => {
@@ -102,21 +102,21 @@ test("a folder that needs setting up says so, and a refusal shows by its field",
   b.pickFolder.mockResolvedValue("/Users/x/plain");
   b.checkProject.mockResolvedValue({ ok: false, reason: "This folder has no saved version yet.", setup: true });
   await click("Choose…");
-  expect(screen.getByText("This folder has no saved version yet.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Set up this folder" })).toBeTruthy();
+  expect(screen.getByText("This folder has no saved version yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Set up this folder" })).toBeInTheDocument();
   fireEvent.change(screen.getByPlaceholderText("Nightly tests"), { target: { value: "n" } });
   fireEvent.change(screen.getByPlaceholderText(/Run the tests/), { target: { value: "t" } });
   fireEvent.click(screen.getByRole("radio", { name: "Every few hours" }));
   b.scheduleSave.mockRejectedValue(new Error("project: This folder has no saved version yet. Set it up first."));
   await click("Save");
   expect(b.scheduleSave.mock.calls[0][0].every).toEqual({ kind: "hours", n: 6 });
-  expect(screen.getByText("This folder has no saved version yet. Set it up first.")).toBeTruthy();
+  expect(screen.getByText("This folder has no saved version yet. Set it up first.")).toBeInTheDocument();
 });
 
 test("Remove asks first, and Keep it or Escape keeps the schedule", async () => {
   await open([row({})]);
   await click("Edit");
-  expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeInTheDocument();
   b.scheduleRemove.mockResolvedValue([]);
   await click("Remove schedule");
   expect(b.scheduleRemove).not.toHaveBeenCalled();
@@ -126,12 +126,12 @@ test("Remove asks first, and Keep it or Escape keeps the schedule", async () => 
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Remove Nightly tests?" }), { key: "Escape" });
   await flush();
   expect(screen.queryByRole("dialog", { name: "Remove Nightly tests?" })).toBeNull();
-  expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeTruthy(); // Escape closed only the question
+  expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeInTheDocument(); // Escape closed only the question
   await click("Remove schedule");
   fireEvent.click(within(screen.getByRole("dialog", { name: "Remove Nightly tests?" })).getByRole("button", { name: "Remove schedule" }));
   await flush();
   expect(b.scheduleRemove).toHaveBeenCalledWith("s1");
-  expect(screen.getByText("No schedules yet")).toBeTruthy();
+  expect(screen.getByText("No schedules yet")).toBeInTheDocument();
 });
 
 test("the team choices load when the page or a sheet opens, not on every poll", async () => {

@@ -69,8 +69,8 @@ test("no effort chosen ticks the effort's Default; a Codex model shows Codex's o
   expect(defaults.map((d) => d.getAttribute("aria-checked"))).toEqual(["false", "true"]);
   const effort = screen.getByRole("group", { name: "Thinking effort" }); // three to a row, the default's hint in the heading
   expect(effort.contains(defaults[1])).toBe(true);
-  expect(screen.getByText("Default: Codex chooses")).toBeTruthy();
-  expect(screen.getByRole("menuitemradio", { name: /gpt-6-luna.*Fast and affordable model for easier tasks/ })).toBeTruthy();
+  expect(screen.getByText("Default: Codex chooses")).toBeInTheDocument();
+  expect(screen.getByRole("menuitemradio", { name: /gpt-6-luna.*Fast and affordable model for easier tasks/ })).toBeInTheDocument();
 });
 
 test("permissions: a level, or a rule in the person's own words", () => {
@@ -110,7 +110,7 @@ test("with more than two coding agents installed, the menu lists the one in use 
   const change = screen.getByRole("menuitem", { name: /^Change coding agent…/ });
   expect(change.textContent).toContain("3 more");
   fireEvent.click(change);
-  expect(screen.getByRole("menu")).toBeTruthy(); // the menu stays open, now with every installed agent
+  expect(screen.getByRole("menu")).toBeInTheDocument(); // the menu stays open, now with every installed agent
   item(/^Codex/);
   expect(c.onEdit).toHaveBeenCalledWith(0, { agent: "codex" });
 });

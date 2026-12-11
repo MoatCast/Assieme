@@ -82,11 +82,11 @@ test("Improve failing says why and keeps the brief", async () => {
 
 test("Change opens the permissions; Save there comes back to the brief with the new level", () => {
   const onSave = brief();
-  expect(screen.getByText("Safe: edit its files, run tests, commit locally.")).toBeTruthy();
+  expect(screen.getByText("Safe: edit its files, run tests, commit locally.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Change"));
   fireEvent.click(screen.getByRole("radio", { name: /Trusted/ }));
   fireEvent.click(screen.getByText("Save"));
-  expect(screen.getByText("Trusted: also install packages and go online. Never push.")).toBeTruthy();
+  expect(screen.getByText("Trusted: also install packages and go online. Never push.")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Save brief"));
   expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ level: "trusted" }));
 });
@@ -101,18 +101,18 @@ function perms(role = builder) {
 test("the level's lists, with Safe recommended for a builder", () => {
   perms();
   expect(screen.getByRole("radio", { name: /^Safe, recommended/ }).getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByText("Edit any file in its own copy")).toBeTruthy();
+  expect(screen.getByText("Edit any file in its own copy")).toBeInTheDocument();
   expect(screen.getByText("Message").textContent).toBe("Message planner");
-  expect(screen.getByText("you merge in Review")).toBeTruthy();
+  expect(screen.getByText("you merge in Review")).toBeInTheDocument();
 });
 
 test("an item's note says what it covers for this agent, and anything else goes to its auto mode", () => {
   perms();
-  expect(screen.getByText("claude note")).toBeTruthy();
-  expect(screen.getByText(/Anything else is checked by the agent’s auto mode/)).toBeTruthy();
+  expect(screen.getByText("claude note")).toBeInTheDocument();
+  expect(screen.getByText(/Anything else is checked by the agent’s auto mode/)).toBeInTheDocument();
   cleanup();
   perms({ ...builder, agent: "codex" });
-  expect(screen.getByText("codex note")).toBeTruthy();
+  expect(screen.getByText("codex note")).toBeInTheDocument();
 });
 
 test("a rule in words is shown as the program rule before Add adds it", async () => {
@@ -122,10 +122,10 @@ test("a rule in words is shown as the program rule before Add adds it", async ()
   fireEvent.click(screen.getByText("Add"));
   await flush();
   expect(b.ruleDraft).toHaveBeenCalledWith("/Users/me/shop", "Don’t run the cloud launcher");
-  expect(screen.getByText("block program: build/cloud/run.sh")).toBeTruthy();
+  expect(screen.getByText("block program: build/cloud/run.sh")).toBeInTheDocument();
   expect(onSave).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Add"));  // the person's click, after seeing what it becomes
-  expect(screen.getByLabelText("Remove the rule Don’t run the cloud launcher")).toBeTruthy();
+  expect(screen.getByLabelText("Remove the rule Don’t run the cloud launcher")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Save"));
   expect(onSave).toHaveBeenCalledWith({ level: "safe", rules: [{ decision: "block", program: ["build/cloud/run.sh"], words: "Don’t run the cloud launcher" }] });
 });
@@ -150,7 +150,7 @@ test("a refused rule says why", async () => {
   fireEvent.change(screen.getByLabelText("Add a rule"), { target: { value: "let it push" } });
   fireEvent.click(screen.getByText("Add"));
   await flush();
-  expect(screen.getByText(/Pushing stays blocked at every level/)).toBeTruthy();
+  expect(screen.getByText(/Pushing stays blocked at every level/)).toBeInTheDocument();
 });
 
 test("the brief's note says team rules add the report line, in Assieme's own words", () => {

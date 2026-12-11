@@ -11,7 +11,7 @@ afterEach(() => { heldSendNow.mockReset(); });
 
 test("a fix row says the problem as measured, then what Assieme did", () => {
   render(<FixRow row={fixRow("builder-3", "checking", "14:22", { title: "Asked builder-3 to try another way" })} />);
-  expect(screen.getByText("14:22")).toBeTruthy();
+  expect(screen.getByText("14:22")).toBeInTheDocument();
   expect(screen.getByText("builder-3").tagName).toBe("CODE");
   expect(screen.getByTestId("fix-text").textContent)
     .toBe("builder-3 made no progress for 9 min, the same test failed 4 times (38K tokens) → Assieme asked it to try another way");

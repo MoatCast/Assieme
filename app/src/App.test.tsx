@@ -30,7 +30,7 @@ test("run from Downloads or a disk image, it offers to move to Applications befo
   fireEvent.click(screen.getByRole("button", { name: "Move to Applications" }));
   await flush();
   expect(appMove).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole("button", { name: "Moving…" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Moving…" }) as HTMLButtonElement)).toBeDisabled();
 });
 
 test("a failed move says how to do it by hand", async () => {

@@ -25,7 +25,7 @@ test("Daily limits saves millions as tokens, and empty as no limit", async () =>
   fireEvent.change(screen.getByLabelText("The whole team, in millions of tokens a day"), { target: { value: "2.5" } });
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "nope" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(screen.getByText(/A limit is a number above zero/)).toBeTruthy();
+  expect(screen.getByText(/A limit is a number above zero/)).toBeInTheDocument();
   expect(b.budgetSet).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "" } });
   fireEvent.click(screen.getByRole("radio", { name: "Keep going and tell me" }));

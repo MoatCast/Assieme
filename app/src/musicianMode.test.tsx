@@ -32,12 +32,12 @@ test("off draws the dot, keeps the words for screen readers, and no picture", ()
   const { container } = render(<Musician instrument="violin" state="asking" role="builder-2" />);
   expect(container.querySelector("img, svg")).toBeNull();
   expect(container.querySelector(".dot")).toBeTruthy();
-  expect(screen.getByRole("img", { name: "builder-2, violin, needs you" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "builder-2, violin, needs you" })).toBeInTheDocument();
 });
 
 test("a change in another window applies at once", () => {
   render(<Musician instrument="violin" state="working" role="b" />);
-  expect(screen.getByRole("img").querySelector("img")).toBeTruthy();
+  expect(screen.getByRole("img").querySelector("img")).toBeInTheDocument();
   act(() => {
     localStorage.setItem(MUSICIANS_KEY, "off");
     window.dispatchEvent(new StorageEvent("storage", { key: MUSICIANS_KEY }));

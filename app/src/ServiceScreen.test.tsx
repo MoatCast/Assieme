@@ -44,7 +44,7 @@ test("stopped offers one key; a failed start says so with Try again, Show detail
   screen.getByText("Assieme needs this service before it can start a team.");
   button("Show details ›");
   button("Copy diagnostics");
-  expect(button("Try again").disabled).toBe(false);
+  expect(button("Try again")).toBeEnabled();
 });
 
 test("a start in progress disables the key", async () => {
@@ -52,7 +52,7 @@ test("a start in progress disables the key", async () => {
   render(<ServiceScreen phase="stopped" />);
   fireEvent.click(button("Start the background service"));
   await flush();
-  expect(button("Starting…").disabled).toBe(true);
+  expect(button("Starting…")).toBeDisabled();
 });
 
 test("Copy diagnostics puts the service's report on the clipboard and says so", async () => {

@@ -9,7 +9,7 @@ test("Key: primary and secondary, sm, disabled; a button that never submits by a
   expect(go.className).toContain("ui-key-primary");
   expect(go.getAttribute("type")).toBe("button");
   expect(later.className).toContain("ui-key-secondary ui-key-sm");
-  expect((later as HTMLButtonElement).disabled).toBe(true);
+  expect((later as HTMLButtonElement)).toBeDisabled();
 });
 
 test("AnswerKeys: 1 is the only ivory key; digits answer unless the person is typing", () => {
@@ -113,10 +113,10 @@ test("Toggle: a switch that flips", () => {
 
 test("CheckRow: each state says what it is", () => {
   render(<><CheckRow state="done">Connected</CheckRow><CheckRow state="running">Installing</CheckRow><CheckRow state="warn">Sign in</CheckRow></>);
-  expect(screen.getByText("Done:")).toBeTruthy();
-  expect(screen.getByText("In progress:")).toBeTruthy();
+  expect(screen.getByText("Done:")).toBeInTheDocument();
+  expect(screen.getByText("In progress:")).toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Working" })).toBeNull(); // one label, not two
-  expect(screen.getByText("Needs you:")).toBeTruthy();
+  expect(screen.getByText("Needs you:")).toBeInTheDocument();
 });
 
 test("Toast: Undo then closes; closes by itself after its time, even when re-rendered", () => {

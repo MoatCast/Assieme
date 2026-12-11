@@ -108,7 +108,7 @@ test("nothing ticked can't be brought over", async () => {
   await flush();
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
-  expect((screen.getByRole("button", { name: "Continue with 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Continue with 0 agents" }) as HTMLButtonElement)).toBeDisabled();
 });
 
 test("nothing found names the tools; a project folder is looked in", async () => {

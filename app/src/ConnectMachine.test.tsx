@@ -29,7 +29,7 @@ test("pick a host, test, Assieme installs itself there with progress, then start
   screen.getByText("Already connected"); // devbox is set up already, and reached: no radio
   expect(screen.queryByRole("radio", { name: /devbox/ })).toBeNull();
   expect(screen.queryByText("Dev container or Codespace")).toBeNull(); // step 24, after the MVP
-  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
   const steps = (state: string) => (["runtime", "assieme", "brain"] as const).map((id, i) => ({ id, state: i === 0 ? "done" : i === 1 ? state : "waiting" }));
   const job = (done: boolean) => ({ job: { target: "gpu-box", machine: "gpu-box", done, error: null, steps: steps(done ? "done" : "doing") } });

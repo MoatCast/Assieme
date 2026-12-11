@@ -130,7 +130,7 @@ test("reattaches after the stream closes", async () => {
   render(<Terminal session="assieme" address="t3" />);
   await flush();
   act(() => lastOpen!.onClose("lost"));
-  expect(screen.getByText("Reconnecting…")).toBeTruthy();
+  expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
   await act(async () => {
     vi.advanceTimersByTime(1000);
   });
@@ -155,7 +155,7 @@ test("a finished agent stops retrying", async () => {
     vi.advanceTimersByTime(1000);
   });
   await flush();
-  expect(screen.getByText("This agent has finished.")).toBeTruthy();
+  expect(screen.getByText("This agent has finished.")).toBeInTheDocument();
   expect(screen.queryByText("Reconnecting…")).toBeNull();
   await act(async () => {
     vi.advanceTimersByTime(60000);
@@ -178,7 +178,7 @@ test("a pane opened after its agent finished shows the last screen", async () =>
   await flush();
   expect(readTerminal).toHaveBeenCalledWith("assieme", "t9");
   expect(xterms[0].written.join("")).toContain("Error: boom");
-  expect(screen.getByText("This agent has finished.")).toBeTruthy();
+  expect(screen.getByText("This agent has finished.")).toBeInTheDocument();
 });
 
 test("the terminal's ground and text come from the --color-terminal tokens", async () => {

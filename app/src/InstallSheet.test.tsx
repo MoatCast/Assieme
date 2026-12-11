@@ -57,7 +57,7 @@ test("Install shows the command from the brain, not a copy", async () => {
   screen.getByText("Install Claude Code?");
   screen.getByText(/This downloads Anthropic’s installer from claude\.ai and runs it\. Claude Code goes in your home folder\. You’ll need a paid Claude plan \(Pro or above\)\./);
   screen.getByText("The exact command, if you want to check it");
-  expect(screen.getByText(COMMANDS.claude.install)).toBeTruthy();
+  expect(screen.getByText(COMMANDS.claude.install)).toBeInTheDocument();
   screen.getByText(/Prefer another way\? Install it yourself and Assieme will find it\./);
   fireEvent.click(button("Anthropic’s install guide"));
   expect(b.openLink).toHaveBeenCalledWith(expect.stringContaining("https://"));
@@ -106,7 +106,7 @@ test("a failed Install call shows why and can be retried", async () => {
   expect(screen.queryByTestId("terminal")).toBeNull();
   fireEvent.click(button("Try again"));
   await flush();
-  expect(screen.getByTestId("terminal")).toBeTruthy();
+  expect(screen.getByTestId("terminal")).toBeInTheDocument();
 });
 
 const finishInstall = async () => {
@@ -201,7 +201,7 @@ test("a failed sign-in start shows why and can be tried again", async () => {
   screen.getByText(/not installed yet/);
   fireEvent.click(button("Open the sign-in page again"));
   await flush();
-  expect(screen.getByTestId("terminal")).toBeTruthy();
+  expect(screen.getByTestId("terminal")).toBeInTheDocument();
 });
 
 test("a sign-in that works closes the sheet and stops its terminal", async () => {

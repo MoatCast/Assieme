@@ -20,13 +20,13 @@ const show = (selected: Selection = { kind: "agent", role: "planner" }, model = 
 
 test("draws the heading and the three sections", () => {
   show();
-  expect(screen.getByText("1 agent needs you")).toBeTruthy();
-  expect(screen.getByText("2 working · 1 to review")).toBeTruthy();
+  expect(screen.getByText("1 agent needs you")).toBeInTheDocument();
+  expect(screen.getByText("2 working · 1 to review")).toBeInTheDocument();
   for (const s of ["Needs you", "Working", "Done · 1 to review"]) expect(screen.getByText(s)).toBeTruthy();
-  expect(screen.getByText("Asking: flag or main?")).toBeTruthy();
-  expect(screen.getByText("Assieme: try another way")).toBeTruthy();
-  expect(screen.getByText("1 checking, checked at 14:26")).toBeTruthy();
-  expect(screen.getByText("3 changes to review ›")).toBeTruthy();
+  expect(screen.getByText("Asking: flag or main?")).toBeInTheDocument();
+  expect(screen.getByText("Assieme: try another way")).toBeInTheDocument();
+  expect(screen.getByText("1 checking, checked at 14:26")).toBeInTheDocument();
+  expect(screen.getByText("3 changes to review ›")).toBeInTheDocument();
 });
 
 test("clicking a row selects its agent", () => {
@@ -53,7 +53,7 @@ test("the views stay outside the scrolling sections, with their counts", () => {
   const sections = screen.getByTestId("agent-sections");
   const overview = screen.getByRole("button", { name: /Team overview/ });
   expect(sections.contains(overview)).toBe(false);
-  expect(within(overview).getByText("2 fixed today")).toBeTruthy();
+  expect(within(overview).getByText("2 fixed today")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Board/ }).getAttribute("aria-current")).toBe("true");
 });
 
@@ -62,7 +62,7 @@ test("a group opens to its agents", () => {
   show({ kind: "view", view: "overview" }, listModel(MAP({ groups, panes: [pane("f1"), pane("f2")] }), [], [], {}));
   expect(screen.queryByRole("button", { name: /f1, working/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /frontend/ }));
-  expect(screen.getByRole("button", { name: /f1, working/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /f1, working/ })).toBeInTheDocument();
 });
 
 test("only the chevron folds a group, not its name", () => { // suggestion §23
@@ -74,7 +74,7 @@ test("only the chevron folds a group, not its name", () => { // suggestion §23
   const chevron = screen.getByRole("button", { name: "frontend, 2 working" });
   fireEvent.click(chevron);
   expect(chevron.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("button", { name: /f1, working/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /f1, working/ })).toBeInTheDocument();
 });
 
 test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
@@ -104,7 +104,7 @@ test("another team's list shows at once, even while the pointer holds the rows",
   const { rerender } = render(<AgentList team="shop" model={team(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
   fireEvent.pointerMove(screen.getByTestId("agent-sections"));
   rerender(<AgentList team="docs" model={team(["writer"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
-  expect(screen.getByRole("button", { name: /^writer/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^writer/ })).toBeInTheDocument();
 });
 
 test("Done with several changes: what each shares in the note colour, and Review in order opens the first in merge order", () => {
@@ -112,7 +112,7 @@ test("Done with several changes: what each shares in the note colour, and Review
   const model = listModel(MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" }), pane("t", { state: "idle" })] }),
     [w("b4", 3, ["launch.rs"]), w("b2", 2, ["launch.rs", "x"]), w("t", 1, ["y"])], [], {});
   const onSelect = show({ kind: "agent", role: "t" }, model);
-  expect(screen.getByText("Done · 3 to review")).toBeTruthy();
+  expect(screen.getByText("Done · 3 to review")).toBeInTheDocument();
   expect(screen.getAllByText("shares launch.rs")[0].className).toBe("row-share");
   fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });
@@ -124,8 +124,8 @@ test("a view the brain hasn't renewed says how old it is, from 10 seconds, count
   act(() => { vi.advanceTimersByTime(9000); });
   expect(screen.queryByText(/^Updated/)).toBeNull();
   act(() => { vi.advanceTimersByTime(1000); });
-  expect(screen.getByText("Updated 10 s ago")).toBeTruthy();
+  expect(screen.getByText("Updated 10 s ago")).toBeInTheDocument();
   act(() => { vi.advanceTimersByTime(30000); });
-  expect(screen.getByText("Updated 40 s ago")).toBeTruthy();
+  expect(screen.getByText("Updated 40 s ago")).toBeInTheDocument();
   vi.useRealTimers();
 });

@@ -399,13 +399,13 @@ test("an added agent does a builder's job, and a new role renames an agent named
   await open({ draft: { id: "d", project: PROJECT, task: "Fix login", roles: [r("builder")], practices: {}, why: "" } });
   fireEvent.click(button("+ Add an agent"));
   await flush();
-  expect(screen.getByText("builds.", { selector: "*" })).toBeTruthy();
+  expect(screen.getByText("builds.", { selector: "*" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Role of builder-2/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Reviewer/ }));
   await flush();
-  expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Role of reviewer: Reviewer/ })).toBeInTheDocument();
   expect(screen.queryByText("builder-2")).toBeNull();
-  expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Builder and reviewer" })).toBeInTheDocument();
   fireEvent.click(button("Start 2 agents"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["builder", null], ["reviewer", "builder"]]);

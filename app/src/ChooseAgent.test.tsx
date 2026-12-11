@@ -47,5 +47,5 @@ test("Install waits for the exact command so it is never run unseen", async () =
   b.setupCommands.mockReturnValue(new Promise(() => {}));
   render(<ChooseAgent onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
-  expect(button("Install Claude Code").disabled).toBe(true);
+  expect(button("Install Claude Code")).toBeDisabled();
 });

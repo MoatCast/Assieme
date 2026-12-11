@@ -29,7 +29,7 @@ test("shown by default; Hide the stage is remembered and followed by other windo
 test("a name tag above each musician selects its agent; the selected one is pressed", () => {
   const onSelect = vi.fn();
   render(<Stage nodes={SIX} selected="builder-2" onSelect={onSelect} />);
-  expect(screen.getByRole("group", { name: "The band: 6 agents, 1 needs you" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "The band: 6 agents, 1 needs you" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "planner" }));
   expect(onSelect).toHaveBeenCalledWith("planner");
   expect(screen.getByRole("button", { name: "builder-2" }).getAttribute("aria-pressed")).toBe("true");
@@ -39,9 +39,9 @@ test("hovering a tag dims the agents it has no exchange with and shows its partn
   const edges = [edge("reviewer", "planner", 41, 3), edge("planner", "builder-1", 5)];
   const { container } = render(<Stage nodes={SIX} edges={edges} />);
   fireEvent.mouseEnter(screen.getByRole("button", { name: "planner" }));
-  expect(screen.getByText("sent 41")).toBeTruthy(); // the reviewer sent the planner 41
-  expect(screen.getByText("received 5")).toBeTruthy(); // builder-1 received 5 from the planner
-  expect(screen.getByText("3 messages with no new work")).toBeTruthy();
+  expect(screen.getByText("sent 41")).toBeInTheDocument(); // the reviewer sent the planner 41
+  expect(screen.getByText("received 5")).toBeInTheDocument(); // builder-1 received 5 from the planner
+  expect(screen.getByText("3 messages with no new work")).toBeInTheDocument();
   const dimmed = [...container.querySelectorAll(".stage-tag-slot.dim .stage-tag")].map((t) => t.textContent);
   expect(dimmed).toEqual(expect.arrayContaining(["builder-2", "tester", "builder-3"]));
   expect(dimmed).not.toContain("reviewer");
@@ -75,10 +75,10 @@ test("a big team sits in sections with a sign each", () => {
   const groups = [{ name: "backend", roles: nodes.slice(0, 5).map((n) => n.role), states: {}, need_you: 0, edges: [] },
     { name: "frontend", roles: nodes.slice(5).map((n) => n.role), states: {}, need_you: 0, edges: [] }];
   render(<Stage nodes={nodes} groups={groups} />);
-  expect(screen.getByRole("button", { name: "backend · 5" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "backend · 5" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "a0" })).toBeNull();
   fireEvent.mouseEnter(screen.getByRole("button", { name: "backend · 5" }));
-  expect(screen.getByRole("button", { name: "a0" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "a0" })).toBeInTheDocument();
 });
 
 test("the conductor conducts only while someone plays; idle, asking or stopped bands leave it resting", () => {

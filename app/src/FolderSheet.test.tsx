@@ -131,7 +131,7 @@ test("while a save is running, Not now and Escape don't close the sheet", async 
   const { onClose, onSaved } = await open();
   fireEvent.click(screen.getByText("Save and continue"));
   await flush();
-  expect((screen.getByText("Not now") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText("Not now") as HTMLButtonElement)).toBeDisabled();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(onClose).not.toHaveBeenCalled();
   await act(async () => done());

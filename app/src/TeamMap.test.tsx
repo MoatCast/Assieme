@@ -40,10 +40,10 @@ test("renders strips with a text summary, the axis and per-agent lines", async (
   b.teamTimeline.mockResolvedValue({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }, { from: iso(14, 19), to: null, state: "waiting" }] }] });
   render(<TodayTimeline team="t" map={map} lines={{ planner: "Adding the limit", builder: "Waiting for planner" }} />);
   expect(await screen.findByRole("img", { name: /^planner: working 11:30 to 12:40; waiting for you since 14:19/ })).toBeTruthy();
-  expect(screen.getByRole("img", { name: /^builder: fixed by Assieme at 12:00/ })).toBeTruthy();
-  expect(screen.getByText("Adding the limit")).toBeTruthy();
-  expect(screen.getByText("Now")).toBeTruthy();
-  expect(screen.getByText("Fixed by Assieme")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^builder: fixed by Assieme at 12:00/ })).toBeInTheDocument();
+  expect(screen.getByText("Adding the limit")).toBeInTheDocument();
+  expect(screen.getByText("Now")).toBeInTheDocument();
+  expect(screen.getByText("Fixed by Assieme")).toBeInTheDocument();
 });
 
 test("an error shows empty strips and its message", async () => {

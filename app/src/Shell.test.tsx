@@ -110,18 +110,18 @@ test("opens on First run until it's done, with no top bar", async () => {
   snap.current = SNAP([], { first_run_done: false });
   render(<Shell />);
   await flush();
-  expect(screen.getByText("first run screen")).toBeTruthy();
+  expect(screen.getByText("first run screen")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Team: / })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   await flush();
   expect(setSetting).toHaveBeenCalledWith("first_run_done", true);
-  expect(screen.getByText("window for none")).toBeTruthy();
+  expect(screen.getByText("window for none")).toBeInTheDocument();
 });
 
 test("opens on the window after that, on the neediest team", async () => {
   render(<Shell />);
   await flush();
-  expect(screen.getByText("window for beta")).toBeTruthy();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
 });
 
 test("no tabs: the window holds every view, and New task lives on the Board", async () => {
@@ -130,12 +130,12 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("tab")).toBeNull();
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-  expect(screen.getByRole("button", { name: "+ Add agent" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "+ Add agent" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "board new task" }));
-  expect(screen.getByText("new task for beta: b")).toBeTruthy();
+  expect(screen.getByText("new task for beta: b")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "task added" }));
   expect(screen.queryByText("new task for beta: b")).toBeNull();
-  expect(screen.getByText("read 1")).toBeTruthy(); // the board reads again at once
+  expect(screen.getByText("read 1")).toBeInTheDocument(); // the board reads again at once
   expect(screen.getByTestId("notice").textContent).toBe("b wasn't told.");
 });
 
@@ -143,11 +143,11 @@ test("a pick sticks while new teams appear, until that team stops", async () => 
   render(<Shell />);
   await flush();
   pick("gamma");
-  expect(screen.getByText("window for gamma")).toBeTruthy();
+  expect(screen.getByText("window for gamma")).toBeInTheDocument();
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("gamma", "c")])));
-  expect(screen.getByText("window for gamma")).toBeTruthy();
+  expect(screen.getByText("window for gamma")).toBeInTheDocument();
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked")])));
-  expect(screen.getByText("window for alpha")).toBeTruthy();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
 });
 
 test("a picked team whose agents have all finished stays shown, as stopped, until it goes", async () => {
@@ -155,9 +155,9 @@ test("a picked team whose agents have all finished stays shown, as stopped, unti
   await flush();
   pick("gamma");
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("gamma", "c", "idle", "finished")])));
-  expect(screen.getByText("window for gamma")).toBeTruthy();
+  expect(screen.getByText("window for gamma")).toBeInTheDocument();
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked")])));
-  expect(screen.getByText("window for alpha")).toBeTruthy();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
 });
 
 test("the This Mac menu lists found teams too, with what each is doing, then New team and Connect", async () => {
@@ -215,7 +215,7 @@ test("Appearance: Dark only for now, and the musicians' mode", async () => {
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
   expect(screen.getByRole("menuitemradio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
-  expect((screen.getByRole("menuitemradio", { name: /Light/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("menuitemradio", { name: /Light/ }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Still" }));
   expect(localStorage.getItem("assieme.musicians")).toBe("still");
   fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
@@ -230,7 +230,7 @@ test("New team… in the team picker opens New team and keeps the team shown", a
   expect(switcher().closest("[inert]")).toBeNull();
   fireEvent.click(switcher());
   fireEvent.click(screen.getByRole("menuitem", { name: /New team/ }));
-  expect(screen.getByText("new team screen")).toBeTruthy();
+  expect(screen.getByText("new team screen")).toBeInTheDocument();
   expect(switcher().textContent).toContain("alpha");
   expect(switcher().closest("[inert]")).toBeTruthy(); // the window behind can't be reached
 });
@@ -240,7 +240,7 @@ test("New Team (⌘N) in the File menu opens New team", async () => {
   render(<Shell />);
   await flush();
   act(() => newTeamAsked());
-  expect(screen.getByText("new team screen")).toBeTruthy();
+  expect(screen.getByText("new team screen")).toBeInTheDocument();
 });
 
 test("a team started in New team is shown once it is live, not before", async () => {
@@ -249,9 +249,9 @@ test("a team started in New team is shown once it is live, not before", async ()
   await flush();
   act(() => newTeamAsked());
   fireEvent.click(screen.getByText("start delta"));
-  expect(screen.getByText("window for alpha")).toBeTruthy(); // not live yet: the window stays put
+  expect(screen.getByText("window for alpha")).toBeInTheDocument(); // not live yet: the window stays put
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("delta", "builder")])));
-  expect(screen.getByText("window for delta")).toBeTruthy();
+  expect(screen.getByText("window for delta")).toBeInTheDocument();
 });
 
 test("a started team shows as soon as its start is recorded, before its terminals exist", async () => {
@@ -261,7 +261,7 @@ test("a started team shows as soon as its start is recorded, before its terminal
   act(() => newTeamAsked());
   fireEvent.click(screen.getByText("start delta"));
   act(() => snap.report!(SNAP([row("alpha", "a")], { starting: [{ team: "delta", project: "/p", done: false, error: null, roles: [] }] })));
-  expect(screen.getByText("window for delta")).toBeTruthy();
+  expect(screen.getByText("window for delta")).toBeInTheDocument();
 });
 
 test("found teams alone still open, and started teams come first", () => {
@@ -276,7 +276,7 @@ test("Add agent is there for a team started in Assieme, not a found one", async 
   render(<Shell />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "+ Add agent" }));
-  expect(screen.getByText("add agent to alpha: a")).toBeTruthy();
+  expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
   pick("docs");
   expect(screen.queryByRole("button", { name: "+ Add agent" })).toBeNull();
 });
@@ -285,7 +285,7 @@ test("Settings opens from the gear and closes", async () => {
   render(<Shell />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  expect(screen.getByText("settings screen")).toBeTruthy();
+  expect(screen.getByText("settings screen")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "close settings" }));
   expect(screen.queryByText("settings screen")).toBeNull();
 });
@@ -295,20 +295,20 @@ test("Privacy on First run opens Settings at Privacy, and the gear opens it plai
   render(<Shell />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "privacy link" }));
-  expect(screen.getByText("settings screen at privacy")).toBeTruthy();
+  expect(screen.getByText("settings screen at privacy")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "close settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  expect(screen.getByText("settings screen")).toBeTruthy();
+  expect(screen.getByText("settings screen")).toBeInTheDocument();
 });
 
 test("First run has its own Settings button, named so it can be found", async () => {
   snap.current = SNAP([], { first_run_done: false });
   render(<Shell />);
   await flush();
-  expect(screen.getByText("first run screen")).toBeTruthy();
+  expect(screen.getByText("first run screen")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  expect(screen.getByText("settings screen")).toBeTruthy();
+  expect(screen.getByText("settings screen")).toBeInTheDocument();
 });
 
 test("Settings… in the app menu opens Settings from any screen", async () => {
@@ -316,14 +316,14 @@ test("Settings… in the app menu opens Settings from any screen", async () => {
   render(<Shell />);
   await flush();
   act(() => settingsAsked());
-  expect(screen.getByText("settings screen")).toBeTruthy();
+  expect(screen.getByText("settings screen")).toBeInTheDocument();
 });
 
 test("no team at all still reaches the window", async () => {
   snap.current = SNAP([]);
   render(<Shell />);
   await flush();
-  expect(screen.getByText("window for none")).toBeTruthy();
+  expect(screen.getByText("window for none")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Choose a team, This Mac" })); // Paper "no team running"
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team…⌘N", "Connect a machine…"]);
 });
@@ -333,17 +333,17 @@ test("the empty window's New team button opens New team", async () => {
   render(<Shell />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "empty new team" }));
-  expect(screen.getByText("new team screen")).toBeTruthy();
+  expect(screen.getByText("new team screen")).toBeInTheDocument();
 });
 
 test("the team shown stays fixed while another team becomes neediest", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked")]);
   render(<Shell />);
   await flush();
-  expect(screen.getByText("window for beta")).toBeTruthy();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
   // Switching under the person would move focus, and typing, to another team's agent.
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("alpha", "b", "blocked"), row("beta", "b", "blocked")])));
-  expect(screen.getByText("window for beta")).toBeTruthy();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
 });
 
 async function openReview() {
@@ -356,8 +356,8 @@ test("a merge returns to the window with the notice, and Undo reports back", asy
   await openReview();
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
   expect(screen.getByTestId("notice").textContent).toBe("Merged builder-1 into main. Its copy was cleaned up. You can undo it for 24 hours.");
-  expect(screen.getByText("window for beta")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "notice ends after 120000" })).toBeTruthy();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "notice ends after 120000" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await act(async () => {});
   expect(undo).toHaveBeenCalledWith("u1");
@@ -399,13 +399,13 @@ test("an assistant's draft opens in New team, once", async () => {
 test("a link from the menu bar switches the team, then selects the agent or opens its review in the panel", async () => {
   render(<Shell />);
   await act(async () => {});
-  expect(screen.getByText("window for beta")).toBeTruthy();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
   await act(async () => opened({ team: "alpha", role: "a", view: "terminals" }));
-  expect(screen.getByText("window for alpha")).toBeTruthy();
-  expect(screen.getByText("selected a")).toBeTruthy();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByText("selected a")).toBeInTheDocument();
   expect(screen.getByTestId("open-view").textContent).toBe("");
   await act(async () => opened({ team: "gamma", role: "c", view: "review" }));
-  expect(screen.getByText("window for gamma")).toBeTruthy();
+  expect(screen.getByText("window for gamma")).toBeInTheDocument();
   expect(screen.getByTestId("open-view").textContent).toBe("review");
   expect(screen.queryByText(/^review of/)).toBeNull(); // no full-page review any more
 });
@@ -416,7 +416,7 @@ test("Settings opens a scheduled run's review in the panel", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "open nightly review" }));
   expect(screen.queryByText("settings screen")).toBeNull();
-  expect(screen.getByText("selected r")).toBeTruthy();
+  expect(screen.getByText("selected r")).toBeInTheDocument();
   expect(screen.getByTestId("open-view").textContent).toBe("review");
 });
 
