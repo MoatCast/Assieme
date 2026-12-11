@@ -85,6 +85,16 @@ test("a project with a running team says so on the first screen and offers Add a
   expect(onAddAgent).toHaveBeenCalledWith("agent-wakegraph");
 });
 
+test("once the running team is stopped, the folder is checked again and Continue works", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, running_team: "crew" });
+  await open({ recheckMs: 20 });
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  expect(button("Continue")).toBeDisabled();
+  b.checkProject.mockResolvedValue({ ok: true });
+  await act(() => new Promise((res) => setTimeout(res, 60)));
+  expect(button("Continue")).toBeEnabled();
+});
+
 test("a first team gets the first-team heading and starters, and no Skip line, even with recent projects", async () => {
   await open(); // no earlier team, one recent project
   screen.getByRole("heading", { name: "What should your first team work on?" });

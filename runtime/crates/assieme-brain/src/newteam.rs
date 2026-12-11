@@ -209,7 +209,9 @@ pub fn presets(teams: Option<&Path>) -> Value {
     for f in &saved {
         let project = read_toml(&f.join("team.toml")).and_then(|d| d.get("project")?.as_str().map(String::from));
         // a project folder since deleted would be the default and push out projects whose teams still work
-        recent.extend(project.filter(|p| !p.is_empty() && !recent.contains(p) && Path::new(p).is_dir()));
+        // shortcut: a folder on a mounted disk is listed unchecked, since asking about a stale network mount can hang
+        let exists = |p: &str| p.starts_with("/Volumes/") || p.starts_with("/Network/") || Path::new(p).is_dir();
+        recent.extend(project.filter(|p| !p.is_empty() && !recent.contains(p) && exists(p)));
     }
     recent.truncate(8);
     let kinds: Map<String, Value> = KINDS
@@ -750,6 +752,16 @@ impl Starter {
     /// first screen can say so before the form is filled in. Start itself still checks, with the roles' names too.
     pub fn running_in(&self, project: &str) -> Option<String> {
         let project = preset::absolute(Path::new(&expanduser(project))).to_string_lossy().into_owned();
+        // one still starting counts: Start refuses another beside it
+        let starting = {
+            let st = lock(&self.recs);
+            let open =
+                st.0.iter().map(|r| lock(r).clone()).find(|r| r["done"] == false && r["project"] == project.as_str());
+            st.1.get(&project).cloned().or_else(|| open?["team"].as_str().map(String::from))
+        };
+        if starting.is_some() {
+            return starting;
+        }
         let sched = (self.scheduled)();
         let rows = team::status(&self.rt, None).unwrap_or_default();
         rows.iter()
@@ -1422,7 +1434,14 @@ mod edit_tests {
         let rt = Runtime::new("t", Some(sock));
         let starter = Starter::new(rt.clone(), teams.clone(), Box::new(BTreeSet::new));
         assert_eq!(starter.running_in(project.to_str().unwrap()).as_deref(), Some("crew"));
-        assert_eq!(starter.running_in(tmp.0.join("third").to_str().unwrap()), None);
+        let third = tmp.0.join("third").to_string_lossy().into_owned();
+        assert_eq!(starter.running_in(&third), None);
+        // a start still going has no terminal yet, and Start refuses a second one
+        let starting = record("fresh", &third, &["b"]);
+        lock(&starter.recs).0.push(starting.clone());
+        assert_eq!(starter.running_in(&third).as_deref(), Some("fresh"));
+        lock(&starting)["done"] = json!(true);
+        assert_eq!(starter.running_in(&third), None);
         let scheduled = Starter::new(rt, teams, Box::new(|| BTreeSet::from(["crew".to_string()])));
         assert_eq!(scheduled.running_in(project.to_str().unwrap()), None);
     }
@@ -1433,7 +1452,11 @@ mod edit_tests {
         let root = std::env::temp_dir().join(format!("recent-projects-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let teams = root.join("teams");
-        let mut want = vec![];
+        // a network or external disk is listed unchecked: asking about a stale mount can hang
+        let mounted = "/Volumes/not-mounted/proj";
+        std::fs::create_dir_all(teams.join("far")).unwrap();
+        std::fs::write(teams.join("far/team.toml"), format!("project = {mounted:?}\n")).unwrap();
+        let mut want = vec![mounted.to_string()];
         for (i, name) in ["gone", "a", "b", "c", "d"].iter().enumerate() {
             let project = root.join(name);
             if *name != "gone" {

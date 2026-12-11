@@ -280,9 +280,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   };
   const folder = useFolderSetup(project, machine || undefined, !!check?.setup);
 
-  // Developer tools install in Apple's own window: ask again until they are there.
+  // Developer tools install in Apple's own window, and a running team is stopped from its menu: ask again until done.
   useEffect(() => {
-    if (!check?.tools || !project) return;
+    if (!(check?.tools || check?.running_team) || !project) return;
     let stopped = false;
     let asking = false;
     const timer = setInterval(async () => {
@@ -296,7 +296,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       asking = false;
     }, recheckMs);
     return () => { stopped = true; clearInterval(timer); };
-  }, [check?.tools, project, machine, recheckMs]);
+  }, [check?.tools, check?.running_team, project, machine, recheckMs]);
 
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
