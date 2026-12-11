@@ -125,6 +125,11 @@ impl FakeCore {
         self.answers.lock().unwrap().insert(method, result);
     }
 
+    /// From now on, answer `method` with an error.
+    pub fn forget(&self, method: &str) {
+        self.answers.lock().unwrap().remove(method);
+    }
+
     /// The params of every request for `method` (`terminal.send`, `terminal.kill`, `terminal.run`, ...).
     pub fn calls(&self, method: &str) -> Vec<Value> {
         self.log.lock().unwrap().iter().filter(|r| r["method"] == method).map(|r| r["params"].clone()).collect()

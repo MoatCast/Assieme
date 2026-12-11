@@ -148,8 +148,12 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     if (p.state === "working") {
       working.push(row(p.role, "working", fixed?.line ?? (p.detail || "Working"), fixed?.tone ?? "mute", "working"));
     } else {
-      if (p.briefed === false) { // its start stopped at a prompt, or it isn't ready yet: Assieme sends the brief then
+      if (p.briefed === false && p.brief_coming) { // its start stopped at a prompt, or it isn't ready: the brief follows
         working.push(row(p.role, "working", "Hasn’t had its brief yet", "mute", "working", { pose: "idle", spinner: false }));
+        continue;
+      }
+      if (p.briefed === false) { // nothing will send it: a fresh start does
+        needs.push(row(p.role, "needs", "Hasn’t had its brief. Restart it to start it with one", "needs", "needs you", { pose: "idle" }));
         continue;
       }
       const n = review.get(p.role) ?? null;

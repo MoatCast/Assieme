@@ -1120,7 +1120,7 @@ impl Brain {
     pub fn built(&self, team_name: &str, now: Timestamp) -> (Value, Vec<Value>, Vec<Agent>) {
         let (rows, agents, found) = self.resolve(team_name, now);
         let roster = newteam::roster(team_name, None);
-        let built = build(
+        let mut built = build(
             team_name,
             &rows,
             &agents,
@@ -1133,6 +1133,9 @@ impl Brain {
             &roster,
             &self.limits(now),
         );
+        for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["briefed"] == false) {
+            p["brief_coming"] = json!(team::brief_coming(&self.rt, s(p, "address"))); // else the person restarts it
+        }
         (built, rows, agents)
     }
 
@@ -2077,6 +2080,9 @@ mod briefed_tests {
             objects(&built, "panes").iter().map(|p| (s(p, "role").to_string(), p["briefed"].clone())).collect();
         assert_eq!(briefed.get("builder"), Some(&json!(true)), "{built}");
         assert_eq!(briefed.get("codex-1"), Some(&json!(false)), "{built}");
+        let coming =
+            objects(&built, "panes").into_iter().find(|p| p["role"] == "codex-1").unwrap()["brief_coming"].clone();
+        assert_eq!(coming, json!(false), "no brief is on its way: the window says to restart it");
     }
 }
 
