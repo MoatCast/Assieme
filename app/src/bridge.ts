@@ -150,42 +150,44 @@ export type TerminalHandle = {
   close(): Promise<unknown>;
 };
 
-const brain = <T>(method: string, params: object = {}) => invoke<T>("brain_call", { method, params });
+/** Calls a method of the brain. `timeoutS` waits longer than the default for a slow one. */
+export const call = <T>(method: string, params: object = {}, timeoutS?: number) =>
+  invoke<T>("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
 
-export const snapshot = () => brain<Snapshot>("brain.snapshot");
+export const snapshot = () => call<Snapshot>("brain.snapshot");
 /** Hands over the draft and removes it from the brain: it opens once. */
-export const takeDraft = (id: string) => brain<TeamDraft | null>("draft.take", { id });
+export const takeDraft = (id: string) => call<TeamDraft | null>("draft.take", { id });
 /** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts what Save them first would commit. */
 /** running_team: a team already running in this project; New team can't start another beside it. */
 export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
   running_team?: string | null };
-export const checkProject = (path: string) => brain<ProjectCheck>("project.check", { path });
+export const checkProject = (path: string) => call<ProjectCheck>("project.check", { path });
 export const teamPresets = () =>
-  brain<{ presets: Preset[]; practices: Practices; last: Preset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;
+  call<{ presets: Preset[]; practices: Practices; last: Preset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;
     kinds?: Record<string, KindInfo>; permissions?: PermissionTable; recent?: string[] }>("team.presets");
 /** Start creates a git worktree per agent before it answers, which can take a while on a large repository. */
 export const startTeam = (form: TeamForm) =>
-  invoke<{ team: string }>("brain_call", { method: "team.start", params: form, timeoutS: 120 });
+  call<{ team: string }>("team.start", form, 120);
 /** Help me choose runs the person's own agent, so it may take minutes. */
 export const suggestTeam = (a: { project: string; size: string; review: string; budget: string; task?: string }) =>
-  invoke<Suggestion>("brain_call", { method: "team.suggest", params: a, timeoutS: 180 });
+  call<Suggestion>("team.suggest", a, 180);
 
 /** Improve this brief: the person's own agent rewrites it, read-only in the project. Nothing is saved. */
 export const improveBrief = (project: string, role: RoleDraft) =>
-  invoke<{ brief: string }>("brain_call", { method: "team.improve_brief", params: { project, role }, timeoutS: 180 });
+  call<{ brief: string }>("team.improve_brief", { project, role }, 180);
 /** Add a rule: plain words to a rule on the program run, shown before it is added. Nothing is saved. */
 export const ruleDraft = (project: string, words: string) =>
-  invoke<Rule>("brain_call", { method: "team.rule_draft", params: { project, words }, timeoutS: 130 });
+  call<Rule>("team.rule_draft", { project, words }, 130);
 
 /** herdr teams on this Mac that can be imported, and one of them (or `script:<path>`) as a New team draft. */
 /** unreadable: herdr is running but couldn't be read, in words; null when it was read or isn't running. */
-export const herdrFind = () => brain<{ teams: HerdrTeam[]; unreadable?: string | null }>("herdr.find");
-export const herdrImport = (source: string) => brain<TeamDraft>("herdr.import", { source });
+export const herdrFind = () => call<{ teams: HerdrTeam[]; unreadable?: string | null }>("herdr.find");
+export const herdrImport = (source: string) => call<TeamDraft>("herdr.import", { source });
 /** Step 30: agent work from other tools on this Mac; `folder` is a project the person chose. */
 export const bringOverFind = (folder?: string) =>
-  invoke<BringOverFound>("brain_call", { method: "bringover.find", params: folder ? { folder } : {}, timeoutS: 60 });
-export const bringOverWorkspaces = (id: string) => brain<BringOverWorkspaces>("bringover.workspaces", { id });
-export const bringOverImport = (id: string, ticked: string[]) => brain<TeamDraft>("bringover.import", { id, ticked });
+  call<BringOverFound>("bringover.find", folder ? { folder } : {}, 60);
+export const bringOverWorkspaces = (id: string) => call<BringOverWorkspaces>("bringover.workspaces", { id });
+export const bringOverImport = (id: string, ticked: string[]) => call<TeamDraft>("bringover.import", { id, ticked });
 
 /** The quit question is drawn in the panel's own window: `open` makes the window sheet-sized, false hides the panel. */
 export const quitSheet = (open: boolean) => invoke<void>("quit_sheet", { open });
@@ -278,9 +280,9 @@ export type Pane = {
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
 
-export const teamView = (team: string) => brain<TeamView>("team.view", { team });
+export const teamView = (team: string) => call<TeamView>("team.view", { team });
 export const paneAct = (a: { team: string; role: string; fix: string; button: string }) =>
-  brain<{ ok: boolean; detail: string; held?: HeldAnswer }>("pane.act", a);
+  call<{ ok: boolean; detail: string; held?: HeldAnswer }>("pane.act", a);
 
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"] };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
@@ -290,13 +292,13 @@ export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
 export type Limit = { used: number | null; reached: boolean; resets_at: number | null; per_hour?: number | null };
 /** Not a problem: closes this Needs you entry and saves the owner's label. */
-export const needsDismiss = (team: string, role: string, key: string) => brain<Done>("needs.dismiss", { team, role, key });
+export const needsDismiss = (team: string, role: string, key: string) => call<Done>("needs.dismiss", { team, role, key });
 /** Moves the remaining work of a team's agents of one kind to Claude Code, each in its own copy. */
-export const teamMoveKind = (team: string, from: AgentKind) => brain<Done>("team.move_kind", { team, from });
+export const teamMoveKind = (team: string, from: AgentKind) => call<Done>("team.move_kind", { team, from });
 
-export const menuState = () => brain<MenuState>("menu.state");
-export const notificationsPause = () => brain<MenuState>("notifications.pause");
-export const notificationsResume = () => brain<MenuState>("notifications.resume");
+export const menuState = () => call<MenuState>("menu.state");
+export const notificationsPause = () => call<MenuState>("notifications.pause");
+export const notificationsResume = () => call<MenuState>("notifications.resume");
 export const menuFit = (height: number) => invoke<void>("menu_fit", { height });
 export const notificationsOff = () => invoke<boolean>("notifications_off");
 export const notificationSettingsOpen = () => invoke<void>("notification_settings_open");
@@ -409,7 +411,7 @@ export type Budget = {
 };
 /** `limits` maps "*" (the whole team) or an agent's name to tokens a day; leave one out for no limit. */
 export const budgetSet = (team: string, limits: Record<string, number>, at_limit: Budget["at_limit"]) =>
-  brain<TeamMap>("budget.set", { team, limits, at_limit });
+  call<TeamMap>("budget.set", { team, limits, at_limit });
 export type AgentDetail = {
   role: string;
   cli: AgentKind;
@@ -447,55 +449,55 @@ export type Settings = {
 /** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong. */
 export type LadderStatus = { bound: number; after_blocked: number; target: number;
   rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean }> };
-export const ladderStatus = () => brain<LadderStatus>("ladder.status");
+export const ladderStatus = () => call<LadderStatus>("ladder.status");
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null };
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 export type FoundAgent = { name: string; cwd: string; group: string };
 
 // 60 s, not the usual 20: under heavy builds an answer has taken 32 s, and the window must still get it
-export const teamMap = (team: string) => invoke<TeamMap>("brain_call", { method: "team.map", params: { team }, timeoutS: 60 });
-export const agentDetail = (team: string, role: string) => brain<AgentDetail | null>("agent.detail", { team, role });
+export const teamMap = (team: string) => call<TeamMap>("team.map", { team }, 60);
+export const agentDetail = (team: string, role: string) => call<AgentDetail | null>("agent.detail", { team, role });
 export const toolsFind = (kind: AgentKind, project: string | null, own_copy = true) =>
-  brain<{ items: ToolItem[]; notices: string[] }>("tools.find", { kind, project, own_copy });
+  call<{ items: ToolItem[]; notices: string[] }>("tools.find", { kind, project, own_copy });
 export const toolsSuggest = (role_kind: string | null, kind: AgentKind, project: string | null, own_copy = true) =>
-  brain<string[]>("tools.suggest", { role_kind, kind, project, own_copy });
+  call<string[]>("tools.suggest", { role_kind, kind, project, own_copy });
 export const agentSetTools = (team: string, role: string, choice: ToolChoice) =>
-  brain<{ ok: boolean; id: string }>("agent.set_tools", { team, role, ...choice });
+  call<{ ok: boolean; id: string }>("agent.set_tools", { team, role, ...choice });
 export type AgentTools = { items: ToolItem[]; notices: string[]; value: ToolChoice; suggested: string[];
   role_kind: string | null; agent: AgentKind };
 /** Step 31: each role's instrument and colours (runtime/crates/assieme-brain/src/musicians.rs); {} for a team with no saved folder. */
 /** chosen_for: why the rule picked the instrument ("the third builder"), null once the person picked another. */
 export type Band = Record<string, { musician: import("./instruments").Instrument; palette: 0 | 1; chosen_for?: string | null }>;
-export const teamBand = (team: string) => brain<Band>("team.band", { team });
+export const teamBand = (team: string) => call<Band>("team.band", { team });
 export const agentSetMusician = (team: string, role: string, musician: string) =>
-  brain<{ ok: true }>("agent.set_musician", { team, role, musician });
-export const agentTools = (team: string, role: string) => brain<AgentTools>("agent.tools", { team, role });
-export const agentRemove = (team: string, role: string) => brain<{ ok: boolean; detail: string }>("agent.remove", { team, role });
-export const agentRestart =(team: string, role: string) => brain<{ ok: boolean; detail: string }>("agent.restart", { team, role });
+  call<{ ok: true }>("agent.set_musician", { team, role, musician });
+export const agentTools = (team: string, role: string) => call<AgentTools>("agent.tools", { team, role });
+export const agentRemove = (team: string, role: string) => call<Done>("agent.remove", { team, role });
+export const agentRestart =(team: string, role: string) => call<Done>("agent.restart", { team, role });
 export type TeamBriefData = { goal: string; rules: string; rule_count?: number | null; decisions: { id: string; q: string; a: string; role: string; by: "you" | "agent"; ms: number }[] };
-export const briefGet = (team: string) => brain<TeamBriefData>("brief.get", { team });
-export const briefSave = (team: string, goal: string, rules: string) => brain<TeamBriefData>("brief.save", { team, goal, rules });
-export const briefRemove = (team: string, id: string) => brain<TeamBriefData>("brief.remove", { team, id });
-export const runFound = (team: string, on: boolean) => brain<{ ok: boolean }>("team.run_found", { team, on });
-export const stopTeam = (team: string) => brain<{ stopped: number }>("team.stop", { team });
-export const listTeams = () => brain<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
+export const briefGet = (team: string) => call<TeamBriefData>("brief.get", { team });
+export const briefSave = (team: string, goal: string, rules: string) => call<TeamBriefData>("brief.save", { team, goal, rules });
+export const briefRemove = (team: string, id: string) => call<TeamBriefData>("brief.remove", { team, id });
+export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
+export const stopTeam = (team: string) => call<{ stopped: number }>("team.stop", { team });
+export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
 export const activityList = (team: string | null, filter: "all" | "you" | "auto") =>
-  brain<{ rows: ActivityRow[] }>("activity.list", { team, filter });
+  call<{ rows: ActivityRow[] }>("activity.list", { team, filter });
 /** Improve this team: Apply findings give rules with the agents' next turn; Review ones change nothing. `draft` is the
  *  herdr source that opens the same agents in New team; `copy` the rules to paste for an agent Assieme can't reach. */
 export type Finding = { id: string; kind: "apply" | "review"; title: string; detail: string; restart: boolean; copy: string | null; draft: string | null; to: string[] };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
-export const teamImprove = (team: string) => invoke<Improvement>("brain_call", { method: "team.improve", params: { team }, timeoutS: 60 });
+export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
 export const teamImproveApply = (team: string, ids: string[]) =>
-  brain<{ ok: boolean; applied: { id: string; entry: string }[] }>("team.improve_apply", { team, ids });
-export const activityUndo = (id: string) => brain<{ ok: boolean; detail: string }>("activity.undo", { id });
-export const getSettings = () => brain<Settings>("settings.get");
-export const setSetting = (key: string, value: unknown) => brain<Settings>("settings.set", { key, value });
+  call<{ ok: boolean; applied: { id: string; entry: string }[] }>("team.improve_apply", { team, ids });
+export const activityUndo = (id: string) => call<Done>("activity.undo", { id });
+export const getSettings = () => call<Settings>("settings.get");
+export const setSetting = (key: string, value: unknown) => call<Settings>("settings.set", { key, value });
 export const quietPairs = (team: string | null) =>
-  brain<{ pairs: QuietPair[]; agents: { role: string; cwd: string }[]; held: number }>("quiet.pairs", { team });
+  call<{ pairs: QuietPair[]; agents: { role: string; cwd: string }[]; held: number }>("quiet.pairs", { team });
 export const quietSet = (a: { from_cwd: string; to_cwd: string; label: string; on: boolean }) =>
-  brain<{ ok: boolean }>("quiet.set", a);
-export const setGroups = (groups: Record<string, string>) => brain<Settings>("groups.set", { groups });
+  call<{ ok: boolean }>("quiet.set", a);
+export const setGroups = (groups: Record<string, string>) => call<Settings>("groups.set", { groups });
 
 /** A tests check may carry the command Assieme ran ("just check"), its counts, and `ask` when no command was found. */
 export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
@@ -547,22 +549,22 @@ export type ReviewerNote = {
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
 export type Headline = { tip: string; committed: string; uncommitted: boolean; lint: boolean;
   tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null } | null };
-export const reviewerHeadline = (team: string, role: string) => brain<Headline>("reviewer.headline", { team, role });
+export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** `{}` when the row is not a call. */
 export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
 /** `retry` asks again after a check that failed or found the model server not answering. */
 export const reviewerNote = (team: string, role: string, tip: string, retry = false) =>
-  brain<ReviewerNote>("reviewer.note", { team, role, tip, retry });
+  call<ReviewerNote>("reviewer.note", { team, role, tip, retry });
 export const reviewerStep = (team: string, role: string, tip: string, row: number) =>
-  brain<ReviewerStep>("reviewer.step", { team, role, tip, row });
+  call<ReviewerStep>("reviewer.step", { team, role, tip, row });
 export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null) =>
-  brain<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
+  call<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
 /** Probes model servers on this Mac and the paired computer, so it can take a few seconds. */
-export const reviewerSources = () => slow<{ sources: ReviewerSource[] }>("reviewer.sources", {}, 30);
+export const reviewerSources = () => call<{ sources: ReviewerSource[] }>("reviewer.sources", {}, 30);
 /** `{kind: "none"}` turns claim checks off. */
-export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => brain<{ source: ReviewerSource }>("reviewer.choose", { source });
-export const reviewerLater = () => brain<Record<string, never>>("reviewer.later", {});
+export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => call<{ source: ReviewerSource }>("reviewer.choose", { source });
+export const reviewerLater = () => call<Record<string, never>>("reviewer.later", {});
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
@@ -570,34 +572,33 @@ export type MergeResult = { role: string; base: string; problem: string | null; 
   /** "Set them aside and merge": the git stash that holds the person's own changes. */
   stash?: string };
 
-const slow = <T>(method: string, params: object, timeoutS: number) => invoke<T>("brain_call", { method, params, timeoutS });
 
-export const reviewWaiting = () => brain<ReviewWaiting[]>("review.waiting");
+export const reviewWaiting = () => call<ReviewWaiting[]>("review.waiting");
 /** `retest` tries a failed or impossible test run again; the screen asks for it when it opens. */
-export const reviewGet = (team: string, role: string, retest = false) => slow<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
+export const reviewGet = (team: string, role: string, retest = false) => call<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
 export const reviewMerge = (team: string, role: string, tip: string, force: boolean) =>
-  slow<MergeResult>("review.merge", { team, role, tip, force }, 60);
-export const reviewUndo = (id: string) => slow<{ role: string; base: string }>("review.undo", { id }, 60);
+  call<MergeResult>("review.merge", { team, role, tip, force }, 60);
+export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
-  slow<{ role: string; problem: string | null }>("review.discard", { team, role, tip }, 60);
+  call<{ role: string; problem: string | null }>("review.discard", { team, role, tip }, 60);
 /** Pushes the branch first, so it may take minutes on a slow connection. */
 export const reviewPullRequest = (team: string, role: string) =>
-  slow<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
+  call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
-  slow<{ restarted: boolean }>("review.ask", { team, role, text }, 90);
+  call<{ restarted: boolean }>("review.ask", { team, role, text }, 90);
 export const reviewNote = (team: string, role: string, note: string, action: "fix" | "ignore") =>
-  slow<{ ok: boolean }>("review.note", { team, role, note, action }, 90);
+  call<{ ok: boolean }>("review.note", { team, role, note, action }, 90);
 /** The team's chosen test command, or the one its agents ran most today to offer. */
 export const reviewTestCommand = (team: string) =>
-  brain<{ set: TestCommand | null; suggest: (TestCommand & { command: string; runs: number }) | null }>("review.test_command", { team });
+  call<{ set: TestCommand | null; suggest: (TestCommand & { command: string; runs: number }) | null }>("review.test_command", { team });
 export const reviewSetTestCommand = (team: string, command: string) =>
-  brain<{ set: TestCommand }>("review.set_test_command", { team, command });
+  call<{ set: TestCommand }>("review.set_test_command", { team, command });
 /** "Run the tests now": the agent's own test command on a checkout of its last commit. */
 export const reviewRunTests = (team: string, role: string, run: TestCommand) =>
-  brain<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
+  call<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
 export const reviewEditor = (team: string, role: string, file: string, line?: number) =>
-  brain<{ ok: boolean }>("review.open_editor", { team, role, file, line });
+  call<{ ok: boolean }>("review.open_editor", { team, role, file, line });
 export const openLink = (url: string) => openUrl(url);
 
 /** One agent's live preview: its dev server in its worktree. `needs_command` asks the person how the project starts. */
@@ -620,10 +621,10 @@ export type Preview = {
   changed?: string[];
   fingerprint?: string;
 };
-export const previewList = () => brain<Preview[]>("preview.list");
+export const previewList = () => call<Preview[]>("preview.list");
 export const previewStart = (team: string, role: string, command: string | null = null, install = false,
-  confirm: string | null = null) => slow<Preview>("preview.start", { team, role, command, install, confirm }, 60);
-export const previewStop = (team: string, role: string) => slow<{ stopped: boolean }>("preview.stop", { team, role }, 30);
+  confirm: string | null = null) => call<Preview>("preview.start", { team, role, command, install, confirm }, 60);
+export const previewStop = (team: string, role: string) => call<{ stopped: boolean }>("preview.stop", { team, role }, 30);
 
 export type BoardStatus = "todo" | "doing" | "review" | "done";
 export type BoardCard = {
@@ -643,21 +644,22 @@ export type BoardCard = {
 };
 export type BoardData = { team: string; title: string; cards: BoardCard[]; spend: TeamMap["spend"]; spend_ready?: boolean };
 /** A Review card reads its branch from git, which can be slow on a large repository. */
-export const boardGet = (team: string) => slow<BoardData>("board.get", { team }, 60);
-export const boardAdd = (team: string, title: string, role: string | null) =>
-  brain<{ card: BoardCard; told: boolean }>("board.add", { team, title, role });
-export const boardRemove = (team: string, id: string) => brain<{ ok: boolean }>("board.remove", { team, id });
+export const boardGet = (team: string) => call<BoardData>("board.get", { team }, 60);
+/** New task; with notes the brain tells the agent, which can take longer. */
+export const boardAdd = (team: string, title: string, role: string | null, note?: string) =>
+  call<{ card: BoardCard; told: boolean }>("board.add", note ? { team, title, role, note } : { team, title, role }, note ? 40 : undefined);
+export const boardRemove = (team: string, id: string) => call<{ ok: boolean }>("board.remove", { team, id });
 
 /** Step 18a: Assieme in each app, as that app expects (a plugin, or the Claude app's connector). */
 export type AssistantApp = { app: "claude-code" | "claude-app" | "codex"; label: string; kind: string; available: boolean;
   installed: boolean; problem?: string | null };
 export type Assistants = { apps: AssistantApp[] };
 /** These run each app's own command, which can take several seconds apiece. */
-export const assistantsStatus = () => invoke<Assistants>("brain_call", { method: "assistants.status", params: {}, timeoutS: 60 });
+export const assistantsStatus = () => call<Assistants>("assistants.status", {}, 60);
 export const assistantsInstall = (app: AssistantApp["app"]) =>
-  invoke<Assistants>("brain_call", { method: "assistants.install", params: { app }, timeoutS: 180 });
+  call<Assistants>("assistants.install", { app }, 180);
 export const assistantsRemove = (app: AssistantApp["app"]) =>
-  invoke<Assistants>("brain_call", { method: "assistants.remove", params: { app }, timeoutS: 120 });
+  call<Assistants>("assistants.remove", { app }, 120);
 export const serviceRunning = () => invoke<boolean>("service_running");
 export const serviceInstall = () => invoke<void>("service_install");
 export const serviceInstalling = () => invoke<boolean>("service_installing");
@@ -668,25 +670,25 @@ export const notificationsAsk = () => invoke<boolean>("notifications_ask");
 export type SetupStatus = { git: boolean; agents: Partial<Record<AgentKind, { installed: boolean; signed_in: boolean; connected?: boolean }>> };
 export type SetupCommands = Record<AgentKind, { name: string; install: string; signin: string; status: string }>;
 // The brain answers status in about 5 s, under the 20 s default call timeout.
-export const setupStatus = () => brain<SetupStatus>("setup.status");
-export const setupCommands = () => brain<SetupCommands>("setup.commands");
-export const installTools = () => brain<{ ok: boolean }>("setup.install_tools");
-export const installAgent = (agent: AgentKind) => brain<{ address: string }>("setup.install_agent", { agent });
-export const signinAgent = (agent: AgentKind) => brain<{ address: string }>("setup.signin_agent", { agent });
-export const terminalState = (address: string) => brain<"running" | "finished">("setup.terminal_state", { address });
-export const installStop = (address: string) => brain<{ ok: boolean }>("setup.install_stop", { address });
+export const setupStatus = () => call<SetupStatus>("setup.status");
+export const setupCommands = () => call<SetupCommands>("setup.commands");
+export const installTools = () => call<{ ok: boolean }>("setup.install_tools");
+export const installAgent = (agent: AgentKind) => call<{ address: string }>("setup.install_agent", { agent });
+export const signinAgent = (agent: AgentKind) => call<{ address: string }>("setup.signin_agent", { agent });
+export const terminalState = (address: string) => call<"running" | "finished">("setup.terminal_state", { address });
+export const installStop = (address: string) => call<{ ok: boolean }>("setup.install_stop", { address });
 /** Installs Assieme's plugin into Antigravity, in a setup terminal; only after the person clicks Connect. */
-export const connectAntigravity = () => brain<{ address: string }>("setup.connect_antigravity");
+export const connectAntigravity = () => call<{ address: string }>("setup.connect_antigravity");
 /** The container tool on this Mac, whether it runs, and whether this kind's container is built. */
 export type ContainerState = { tool: "docker" | "container" | null; running: boolean; image_ready: boolean };
-export const containerStatus = (agent: AgentKind) => brain<ContainerState>("container.status", { agent });
-export const containerBuild = (agent: AgentKind) => brain<{ address: string }>("container.build", { agent });
-export const containerOpen = () => brain<{ ok: boolean }>("container.open");
+export const containerStatus = (agent: AgentKind) => call<ContainerState>("container.status", { agent });
+export const containerBuild = (agent: AgentKind) => call<{ address: string }>("container.build", { agent });
+export const containerOpen = () => call<{ ok: boolean }>("container.open");
 /** Listing and saving walk the whole folder, so they get the long timeout. */
 export type FolderPreview = { files: number; sample: string[]; left_out: string[]; empty: boolean; first: boolean };
-export const folderPreview = (path: string) => slow<FolderPreview>("setup.folder_preview", { project: path }, 120);
-export const folderSave = (path: string) => slow<{ ok: boolean }>("setup.folder_save", { project: path }, 120);
-export const folderCreate = (path: string) => slow<{ path: string }>("setup.folder_create", { path }, 120);
+export const folderPreview = (path: string) => call<FolderPreview>("setup.folder_preview", { project: path }, 120);
+export const folderSave = (path: string) => call<{ ok: boolean }>("setup.folder_save", { project: path }, 120);
+export const folderCreate = (path: string) => call<{ path: string }>("setup.folder_create", { path }, 120);
 
 /** Scheduled runs (Paper "v2 — Settings: scheduled runs"). `every` is a day or week time, or every n hours. */
 export type Every = { kind: "day"; at: string } | { kind: "week"; day: number; at: string } | { kind: "hours" | "minutes"; n: number };
@@ -699,16 +701,16 @@ export type Schedule = {
 export type ScheduleTeam = { id: string; label: string; who: string };
 export type ScheduleForm = { id?: string; name: string; project: string; preset: string; task: string; every: Every };
 /** `teams` also lists the team choices, which reads every preset: ask for it when a sheet opens, not on every poll. */
-export const scheduleList = (teams = false) => brain<{ schedules: Schedule[]; teams?: ScheduleTeam[] }>("schedule.list", { teams });
+export const scheduleList = (teams = false) => call<{ schedules: Schedule[]; teams?: ScheduleTeam[] }>("schedule.list", { teams });
 /** Saving checks the folder and the team, so it can take a moment on a large project. */
 export const scheduleSave = (form: ScheduleForm) =>
-  invoke<Schedule[]>("brain_call", { method: "schedule.save", params: form, timeoutS: 60 });
-export const schedulePause = (id: string, paused: boolean) => brain<Schedule[]>("schedule.pause", { id, paused });
-export const scheduleRemove = (id: string) => brain<Schedule[]>("schedule.remove", { id });
-export const scheduleStop = (id: string) => brain<Schedule[]>("schedule.stop", { id });
+  call<Schedule[]>("schedule.save", form, 60);
+export const schedulePause = (id: string, paused: boolean) => call<Schedule[]>("schedule.pause", { id, paused });
+export const scheduleRemove = (id: string) => call<Schedule[]>("schedule.remove", { id });
+export const scheduleStop = (id: string) => call<Schedule[]>("schedule.stop", { id });
 /** Try again now starts the team, which creates its worktrees first. */
 export const scheduleRunNow = (id: string) =>
-  invoke<Schedule[]>("brain_call", { method: "schedule.run_now", params: { id }, timeoutS: 120 });
+  call<Schedule[]>("schedule.run_now", { id }, 120);
 
 // ---- Actions the redesigned screens need. The background service is installed separately and can be older than the
 // app: it answers "no method" for an action it lacks, which `isNotAvailableYet` recognises.
@@ -717,33 +719,33 @@ export const isNotAvailableYet = (e: unknown): boolean => /^(no method |Not port
 /** Ok/detail, as most changes answer. */
 export type Done = { ok: boolean; detail: string };
 
-// B1 Agents
+// Agents
 /** Stop one agent: its copy and changes stay, ready to review; its question closes. */
-export const agentStop = (team: string, role: string) => brain<Done>("agent.stop", { team, role });
+export const agentStop = (team: string, role: string) => call<Done>("agent.stop", { team, role });
 /** Stop Assieme's fix on this agent; the agent is left as it is. */
-export const fixStop = (team: string, role: string) => brain<Done>("fix.stop", { team, role });
+export const fixStop = (team: string, role: string) => call<Done>("fix.stop", { team, role });
 /** An answer sent from the panel is held 5 s before it reaches the agent; `until` is epoch ms. */
 export type HeldAnswer = { id: string; role: string; text: string; at: string; until: number };
 /** pane.act on an answer button also returns `held`; Undo calls this before `until`. */
-export const answerUndo = (id: string) => brain<Done>("answer.undo", { id });
+export const answerUndo = (id: string) => call<Done>("answer.undo", { id });
 /** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
-export const agentHint = (team: string, role: string, text: string) => slow<Done & { at: string }>("agent.hint", { team, role, text }, 40);
+export const agentHint = (team: string, role: string, text: string) => call<Done & { at: string }>("agent.hint", { team, role, text }, 40);
 /** Sign in for an agent that failed to start; it starts by itself once signed in. Poll `signinOutcome(address)`. */
-export const agentSignin = (team: string, role: string) => brain<{ address: string }>("agent.signin", { team, role });
+export const agentSignin = (team: string, role: string) => call<{ address: string }>("agent.signin", { team, role });
 /** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
-export const agentBringIn = (name: string) => slow<{ team: string; role: string }>("agent.bring_in", { name }, 120);
+export const agentBringIn = (name: string) => call<{ team: string; role: string }>("agent.bring_in", { name }, 120);
 /** What the agent works on (its board card and part) and, once finished, its own summary. */
 export type AgentWork = { task: string | null; part: string | null; summary: string | null; finished_at: string | null };
-export const agentWork = (team: string, role: string) => brain<AgentWork>("agent.work", { team, role });
+export const agentWork = (team: string, role: string) => call<AgentWork>("agent.work", { team, role });
 
-// B2 Teams and messages
+// Teams and messages
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
-export const teamStartAgain = (team: string, task = "") => slow<{ team: string }>("team.start_again", { team, task }, 120);
+export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
 /** `task` is null when the team has no goal in its brief. */
 export type RecentTeam = { name: string; project: string; task: string | null; stopped_at: string; minutes: number; tasks_done: number };
-export const recentTeams = () => brain<{ teams: RecentTeam[] }>("teams.recent");
+export const recentTeams = () => call<{ teams: RecentTeam[] }>("teams.recent");
 /** Clear history: the teams leave Recent teams; their copies, branches and changes stay. */
-export const clearRecentTeams = () => brain<{ teams: RecentTeam[] }>("teams.clear_recent");
+export const clearRecentTeams = () => call<{ teams: RecentTeam[] }>("teams.clear_recent");
 /** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
 export type MachineTeams = {
   machine: string | null; label: string; reachable: boolean;
@@ -751,7 +753,7 @@ export type MachineTeams = {
 };
 export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
   const [{ teams }, others, recent] = await Promise.all([
-    listTeams(), brain<import("./remote").Machine[]>("remote.machines"), recentTeams().catch(() => ({ teams: [] as RecentTeam[] })),
+    listTeams(), call<import("./remote").Machine[]>("remote.machines"), recentTeams().catch(() => ({ teams: [] as RecentTeam[] })),
   ]);
   const row = (t: TeamListing & { machine?: string }) => ({ name: t.name, running: true, agents: t.agents, need: t.need ?? 0 });
   const here = teams.filter((t) => t.kind === "assieme" && !(t as { machine?: string }).machine).map(row);
@@ -769,45 +771,42 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[] };
 /** Deliver the messages held for a busy agent now instead of on its next pause. */
-export const heldSendNow = (team: string, role: string) => slow<{ sent: number }>("held.send_now", { team, role }, 70);
+export const heldSendNow = (team: string, role: string) => call<{ sent: number }>("held.send_now", { team, role }, 70);
 /** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
 export type Span = { from: string; to: string | null; state: "busy" | "waiting" };
-export const teamTimeline = (team: string) => brain<{ roles: { role: string; spans: Span[] }[] }>("team.timeline", { team });
+export const teamTimeline = (team: string) => call<{ roles: { role: string; spans: Span[] }[] }>("team.timeline", { team });
 /** The team's task text, for the overview's task line. */
 export const teamTask = async (team: string) => ({ task: (await briefGet(team)).goal });
 /** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
 export type ActivityKind = "fix" | "answer" | "finished";
 
-// B3 Board, Review, Limits
+// Board, Review, Limits
 /** Give it to…: null takes the card back to nobody. */
-export const boardAssign = (team: string, id: string, role: string | null) => slow<BoardCard & { told: boolean }>("board.assign", { team, id, role }, 40);
-export const boardEdit = (team: string, id: string, change: { title?: string; note?: string }) => brain<BoardCard>("board.edit", { team, id, ...change });
-/** New task with notes. */
-export const boardAddWithNote = (team: string, title: string, role: string | null, note: string) =>
-  slow<{ card: BoardCard; told: boolean }>("board.add", { team, title, role, note }, 40);
+export const boardAssign = (team: string, id: string, role: string | null) => call<BoardCard & { told: boolean }>("board.assign", { team, id, role }, 40);
+export const boardEdit = (team: string, id: string, change: { title?: string; note?: string }) => call<BoardCard>("board.edit", { team, id, ...change });
 /** Undo the person's last change to a card, within 30 s (the toast's Undo); a card taken out of Done is told. */
-export const boardUndo = (team: string, id: string) => slow<BoardCard & { told: boolean }>("board.undo", { team, id }, 40);
+export const boardUndo = (team: string, id: string) => call<BoardCard & { told: boolean }>("board.undo", { team, id }, 40);
 /** Move, and when moved to Done by the person, tell its agent; `told` says whether it was told. */
-export const boardMoveTell = (team: string, id: string, status: BoardStatus) => slow<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
+export const boardMoveTell = (team: string, id: string, status: BoardStatus) => call<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
 /** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside, absent
  *  when there was none. */
 export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, force = false) =>
-  slow<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
+  call<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
 /** The three views a check links to: a unified diff and the files it touches. */
 export type ReviewView = { title: string; files: string[]; diff: string };
-export const reviewConflicts = (team: string, role: string) => slow<ReviewView>("review.conflicts", { team, role }, 60);
-export const reviewCompare = (team: string, role: string, other: string) => slow<ReviewView>("review.compare", { team, role, other }, 60);
-export const reviewUnsaved = (team: string, role: string) => slow<ReviewView>("review.unsaved", { team, role }, 60);
+export const reviewConflicts = (team: string, role: string) => call<ReviewView>("review.conflicts", { team, role }, 60);
+export const reviewCompare = (team: string, role: string, other: string) => call<ReviewView>("review.compare", { team, role, other }, 60);
+export const reviewUnsaved = (team: string, role: string) => call<ReviewView>("review.unsaved", { team, role }, 60);
 /** "Tell me at 80 %": null turns the warning off. */
-export const budgetWarnAt = (team: string, percent: number | null) => brain<TeamMap>("budget.warn_at", { team, percent });
+export const budgetWarnAt = (team: string, percent: number | null) => call<TeamMap>("budget.warn_at", { team, percent });
 
-// B4 Setup and Settings
+// Setup and Settings
 /** A sign-in terminal's outcome, from the tool's own status command. */
 export type SigninOutcome = {
   state: "waiting" | "signed_in" | "cancelled" | "timed_out" | "no_plan" | "failed";
   email: string | null; detail: string;
 };
-export const signinOutcome = (agent: AgentKind, address: string) => brain<SigninOutcome>("setup.signin_outcome", { agent, address });
+export const signinOutcome = (agent: AgentKind, address: string) => call<SigninOutcome>("setup.signin_outcome", { agent, address });
 /** The background service while it sets up or after it failed: steps, its last log lines. */
 export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string };
 export const serviceDetails = () => invoke<ServiceDetails>("service_details");
@@ -815,12 +814,11 @@ export const serviceDetails = () => invoke<ServiceDetails>("service_details");
 export const diagnostics = () => invoke<string>("diagnostics");
 /** Change a draft team in the person's own words (5c); may ask up to two questions back. */
 export type DraftEdit = { roles: RoleDraft[]; why: string; questions: string[] };
-/** Runs the person's own agent, so it may take minutes. */
-/** `agent`: "claude" or "codex" makes the change; left out, the first one installed does. */
+/** Runs the person's own agent, so it may take minutes. `agent`: "claude" or "codex" makes the change; left out, the first one installed does. */
 export const draftEdit = (form: TeamForm, words: string, agent?: string) =>
-  slow<DraftEdit>("team.edit_draft", { project: form.project, task: form.task, roles: form.roles, words, ...(agent ? { agent } : {}) }, 180);
+  call<DraftEdit>("team.edit_draft", { project: form.project, task: form.task, roles: form.roles, words, ...(agent ? { agent } : {}) }, 180);
 /** "From this project's Board": open cards left by earlier teams in this project. */
-export const projectBoard = (project: string) => brain<{ cards: { id: string; title: string; team: string }[] }>("board.for_project", { project });
+export const projectBoard = (project: string) => call<{ cards: { id: string; title: string; team: string }[] }>("board.for_project", { project });
 /** Keep the Mac awake while a team runs. */
 export const keepAwake = (on: boolean) => setSetting("keep_awake", on);
 /** Ready check: Apple's developer tools, coding agents, projects. */
@@ -850,4 +848,4 @@ export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 export type FixMode = "ask" | "auto" | "off";
 /** Add agent with its first task and tools in one call. */
 export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: string }, task: string | null, tools: ToolChoice | null) =>
-  slow<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
+  call<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);

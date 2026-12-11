@@ -1,10 +1,6 @@
 // Remote machines (step 15): the brain's machine methods, and the New team and setup calls aimed at another machine.
 // The brain sends a call with `machine` to the brain there, over the core's machine line; this Mac's calls stay in bridge.ts.
-import { invoke } from "@tauri-apps/api/core";
-import type { AgentKind, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
-
-const call = <T>(method: string, params: object = {}, timeoutS?: number) =>
-  invoke<T>("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+import { call, type AgentKind, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
 
 /** A machine's line, as the core reports it. since_ms: when it went down. */
 export type Machine = {

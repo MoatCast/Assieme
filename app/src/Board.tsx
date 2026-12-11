@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  isNotAvailableYet, boardAdd, boardAddWithNote, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
+  isNotAvailableYet, boardAdd, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
   type BoardCard, type BoardData, type BoardStatus, type Pane,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
@@ -137,7 +137,7 @@ export function NewTask({ team, roles, onClose }: {
     setPending(true);
     setError("");
     try {
-      const got = note.trim() ? await boardAddWithNote(team, title, role || null, note.trim()) : await boardAdd(team, title, role || null);
+      const got = await boardAdd(team, title, role || null, note.trim() || undefined);
       onClose(true, role && !got.told ? `${role} isn’t running, so it wasn’t told about the new task.` : undefined);
     } catch (err) {
       setError(words(err));

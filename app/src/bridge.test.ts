@@ -139,6 +139,14 @@ test("the new brain calls use the brain's method names", async () => {
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.map", params: { team: "t" }, timeoutS: 60 });
 });
 
+test("one call reaches the brain, and a task with notes waits longer for it", async () => {
+  invoke.mockResolvedValue({});
+  await bridge.boardAdd("t", "Fix it", null);
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: null } });
+  await bridge.boardAdd("t", "Fix it", "b", "see x.py");
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: "b", note: "see x.py" }, timeoutS: 40 });
+});
+
 test("an action the background service lacks is recognised, as the plain text the bridge rejects with or as an Error", () => {
   expect(bridge.isNotAvailableYet("no method team.timeline")).toBe(true);
   expect(bridge.isNotAvailableYet(new Error("Not ported yet: team.timeline"))).toBe(true);

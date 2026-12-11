@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { BoardCard, BoardData } from "./bridge";
 
 const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
-  boardEdit: vi.fn(), boardAddWithNote: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
+  boardEdit: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
@@ -201,27 +201,26 @@ test("New task adds a card, for nobody or for an agent", async () => {
   expect(screen.getByText(/Nobody is told/)).toBeTruthy();
   fireEvent.click(add);
   await flush();
-  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null);
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null, undefined);
   expect(close).toHaveBeenCalledWith(true, undefined);
   fireEvent.change(screen.getByLabelText(/Give it to/), { target: { value: "builder-1" } });
   expect(screen.getByText(/gets it after its current task/).textContent).toContain("builder-1");
   b.boardAdd.mockResolvedValue({ card: card("10"), told: false });
   fireEvent.click(add);
   await flush();
-  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1");
+  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1", undefined);
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
 });
 
 test("New task with notes sends them with the card", async () => {
-  b.boardAddWithNote.mockResolvedValue({ card: card("9"), told: true });
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
   const close = vi.fn();
   render(<NewTask team="shop" roles={["builder-1"]} onClose={close} />);
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Log each retry attempt" } });
   fireEvent.change(screen.getByLabelText(/Notes/), { target: { value: "see retry.py" } });
   fireEvent.click(screen.getByRole("button", { name: "Add task" }));
   await flush();
-  expect(b.boardAddWithNote).toHaveBeenCalledWith("shop", "Log each retry attempt", null, "see retry.py");
-  expect(b.boardAdd).not.toHaveBeenCalled();
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Log each retry attempt", null, "see retry.py");
 });
 
 test("New task keeps the sheet open with the reason when adding fails, and Escape closes it", async () => {
