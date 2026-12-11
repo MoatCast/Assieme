@@ -363,11 +363,10 @@ pub(crate) fn held(_batch: usize) {
 
 fn export_chunked(logs: &[(PathBuf, &str, bool)], out: &Path, chunk_logs: usize) -> std::io::Result<Value> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let folder = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    assieme_core::platform::private_dir(folder)?;
     // the owner's sessions are in it: readable by the owner alone
-    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
+    let file = assieme_core::paths::replace_private(out)?;
     let mut writer = std::io::BufWriter::new(file);
     let mut cells: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
     let mut read = 0;

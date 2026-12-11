@@ -83,9 +83,7 @@ fn number(v: f64) -> String {
 }
 
 fn private_file(path: &Path) -> std::io::Result<std::io::BufWriter<std::fs::File>> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    Ok(std::io::BufWriter::new(file))
+    Ok(std::io::BufWriter::new(assieme_core::paths::replace_private(path)?))
 }
 
 /// Counts of what was written, by file and label; never text.

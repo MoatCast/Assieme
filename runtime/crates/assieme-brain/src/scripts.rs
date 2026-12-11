@@ -62,9 +62,7 @@ pub fn allow(team: &str, which: &str, line: &str) -> Result<(), BrainError> {
     data.insert(team.into(), Value::Object(mine));
     let fail = |e: std::io::Error| BrainError::new(e.to_string());
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).map_err(fail)?;
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, Value::Object(data).to_string()).map_err(fail)?;
-    std::fs::rename(&tmp, &file).map_err(fail)
+    assieme_core::paths::write_atomic(&file, Value::Object(data).to_string().as_bytes()).map_err(fail)
 }
 
 /// What a brought-over script expects beside Assieme's own: the project folder under Conductor's name.

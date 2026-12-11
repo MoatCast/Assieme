@@ -582,9 +582,7 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, watch: &[PathBuf], ou
 /// stopped run loses no moment.
 fn relabel(out: &Path, filled: &BTreeMap<String, Moment>) -> std::io::Result<()> {
     let tmp = out.with_extension("jsonl.tmp");
-    let mut writer = std::io::BufWriter::new(
-        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?,
-    );
+    let mut writer = std::io::BufWriter::new(assieme_core::paths::replace_private(&tmp)?);
     for line in std::io::BufReader::new(std::fs::File::open(out)?).split(b'\n') {
         let line = line?;
         match serde_json::from_slice::<Held>(&line).ok().and_then(|h| filled.get(&h.id)) {

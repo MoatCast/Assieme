@@ -821,11 +821,6 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
-fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)
-}
-
 fn sha256_of(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest as _, Sha256};
     let mut hash = Sha256::new();
@@ -939,7 +934,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     private_dir(&dir)?;
     let mut guard = Unfinished(Some(dir.clone()));
     let tmp = dir.join("rows.tmp");
-    let mut writer = std::io::BufWriter::new(private_file(&tmp)?);
+    let mut writer = std::io::BufWriter::new(assieme_core::paths::replace_private(&tmp)?);
     let (mut drops, mut index, mut skipped, mut read) = (Drops::default(), vec![], 0u64, 0u64);
     for (n, file) in files.iter().enumerate() {
         if n % 1000 == 0 {
@@ -987,7 +982,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         BTreeMap::<String, (BTreeSet<String>, BTreeSet<String>)>::new(),
     );
     let (mut ends, mut per_repo, mut total) = (BTreeMap::<String, u64>::new(), HashMap::<String, u64>::new(), 0u64);
-    let mut out = std::io::BufWriter::new(private_file(&data)?);
+    let mut out = std::io::BufWriter::new(assieme_core::paths::replace_private(&data)?);
     for line in std::io::BufReader::new(std::fs::File::open(&tmp)?).lines() {
         let line = line?;
         let r: Row = serde_json::from_str(&line)?;
@@ -1049,9 +1044,10 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
         "size_bytes": std::fs::metadata(&data)?.len(),
     });
     // a manifest means a finished build, so it arrives whole, by rename
-    let part = dir.join("manifest.json.tmp");
-    private_file(&part)?.write_all(serde_json::to_string_pretty(&report)?.as_bytes())?;
-    std::fs::rename(&part, dir.join("manifest.json"))?;
+    assieme_core::paths::write_atomic_private(
+        &dir.join("manifest.json"),
+        serde_json::to_string_pretty(&report)?.as_bytes(),
+    )?;
     guard.0 = None;
     Ok(report)
 }
@@ -1160,7 +1156,7 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
             }
             return Err(CopyError::Failed(err.lines().next().unwrap_or("sftp failed").to_string()));
         }
-        let file = private_file(&dir.join("copied.json")).map_err(|e| failed(&e))?;
+        let file = assieme_core::paths::replace_private(&dir.join("copied.json")).map_err(|e| failed(&e))?;
         serde_json::to_writer(file, &json!({"host": host, "at": status::now_utc().to_string()}))
             .map_err(|e| failed(&e))?;
         sent += 1;

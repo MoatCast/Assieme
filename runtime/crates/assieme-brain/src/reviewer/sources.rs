@@ -119,14 +119,9 @@ pub(crate) fn on_this_mac(base: &str) -> bool {
 }
 
 fn save(file: &Path, e: &Endpoint) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
-    let tmp = file.with_extension("json.tmp");
-    let _ = std::fs::remove_file(&tmp); // `mode` applies only to a new file
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-    f.write_all(json!({"base": e.base, "pin": e.pin, "key": e.key}).to_string().as_bytes())?;
-    std::fs::rename(tmp, file)
+    let text = json!({"base": e.base, "pin": e.pin, "key": e.key}).to_string();
+    assieme_core::paths::write_atomic_private(file, text.as_bytes())
 }
 
 pub fn paired() -> Option<Endpoint> {

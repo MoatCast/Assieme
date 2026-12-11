@@ -135,12 +135,11 @@ fn export_chunked(
     chunk_logs: usize,
 ) -> std::io::Result<Value> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     assert!(every > 0, "every must be positive");
     let folder = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    assieme_core::platform::private_dir(folder)?;
     // the owner's sessions are in it: readable by the owner alone
-    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
+    let file = assieme_core::paths::replace_private(out)?;
     let mut writer = std::io::BufWriter::new(file);
     let files: Vec<_> = logs
         .iter()

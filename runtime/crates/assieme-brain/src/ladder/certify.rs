@@ -89,13 +89,9 @@ pub fn file_hash(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(path);
-    let mut f =
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut f, text.as_bytes()).map_err(|e| e.to_string())
+    assieme_core::platform::private_dir(dir).map_err(|e| e.to_string())?;
+    assieme_core::paths::write_atomic_private(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// ln(i!) for i in 0..=n.
