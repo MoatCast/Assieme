@@ -245,6 +245,28 @@ fn an_agent_that_asks_before_its_brief_keeps_running_for_the_person() {
     assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new(), "its question was stopped with it");
 }
 
+/// Row 44 (11 Dec): a start that stops at Codex's hook review, which the person answers, still sends the brief once
+/// the agent's prompt is clear.
+#[test]
+fn an_agent_gets_its_brief_after_the_person_answers_its_start_prompt() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.read", json!({"text": "Hooks need review\n 3 hooks are new or changed."}));
+    let got = team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    assert_eq!(got[0].state, "needs-you", "{got:?}");
+    assert!(texts_to(&core, "t-new").is_empty(), "no brief while the review is up");
+    core.answer("terminal.read", json!({"text": "> "})); // the person chose: its prompt is empty
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while texts_to(&core, "t-new").is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let sent = texts_to(&core, "t-new");
+    assert_eq!(sent.len(), 1, "{} briefs", sent.len());
+    assert!(sent[0].contains("Your assieme tools"));
+    let briefed = core.calls("terminal.label");
+    assert!(briefed.iter().any(|p| p["terminal"] == "t-new" && p["labels"]["assieme.briefed"] == "1"), "{briefed:?}");
+}
+
 /// Review: the first task is given once; the next start of that agent waits for its lead's work.
 #[test]
 fn the_first_task_is_given_once() {

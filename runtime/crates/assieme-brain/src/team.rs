@@ -175,7 +175,8 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
 fn review_hint(role: &Role) -> String {
     // Assieme's own hooks are trusted at launch; this is someone else's new hook. The CLI adds the attach command.
     format!(
-        "{} wants you to review new hooks once. Open {} in Terminals and choose.",
+        "{} wants you to review new hooks from your own settings or plugins. Open {} in Terminals and choose: it gets \
+         its brief after that.",
         launch::name_of(&role.agent),
         role.name
     )
@@ -207,7 +208,8 @@ pub fn plain_start_error(message: &str) -> String {
 
 fn blocked_hint(role: &Role) -> String {
     format!(
-        "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
+        "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it: it \
+         gets its brief after that.",
         launch::name_of(&role.agent),
         role.name
     )
@@ -219,11 +221,50 @@ fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team,
     let step = rt.read(t, 0).map(|screen| next_step(&screen, status));
     let done = match step {
         Ok(Step::Brief) => send_brief(rt, t, role, task, tm).map(|()| started(&role.name, Some(t), "running", "")),
-        Ok(Step::Review | Step::Wait) => Ok(started(&role.name, Some(t), "needs-you", &review_hint(role))),
-        Ok(_) => Ok(started(&role.name, Some(t), "needs-you", &blocked_hint(role))),
+        Ok(Step::Review | Step::Wait) => {
+            brief_when_ready(rt, t, role, task, tm, false);
+            Ok(started(&role.name, Some(t), "needs-you", &review_hint(role)))
+        }
+        Ok(_) => {
+            brief_when_ready(rt, t, role, task, tm, false);
+            Ok(started(&role.name, Some(t), "needs-you", &blocked_hint(role)))
+        }
         Err(e) => Err(e.into()),
     };
     done.unwrap_or_else(|e: BrainError| started(&role.name, Some(t), "failed", &plain_start_error(&e.message)))
+}
+
+/// Terminals a `brief_when_ready` watches, so a second start of the same agent doesn't brief it twice.
+static WATCHED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// A start that ended before the brief (a prompt that is the person's, such as Codex's hook review, or an agent not
+/// reporting yet at WAIT) keeps watching, in the background, until the agent is ready, then sends the brief: answered,
+/// it sat at an empty prompt (row 44). It ends with the terminal, or when something else briefed it.
+fn brief_when_ready(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, trusted: bool) {
+    if !WATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert(t.to_string()) {
+        return;
+    }
+    let (rt, t, role, task, tm) = (rt.clone(), t.to_string(), role.clone(), task.map(String::from), tm.clone());
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Ok(info) = rt.get(&t) else { break };
+            if info["state"] == "finished" || info["labels"][BRIEFED] == "1" {
+                break;
+            }
+            let Ok(screen) = rt.read(&t, 0) else { break };
+            match next_step(&screen, &info["status"]) {
+                Step::Keys(keys) => drop(rt.keys(&t, &keys)),
+                Step::Trust(keys) if trusted => drop(rt.keys(&t, &keys)),
+                Step::Brief => match send_brief(&rt, &t, &role, task.as_deref(), &tm) {
+                    Err(e) if e.message.contains(" is blocked (") => {} // asking again: the person's, still
+                    _ => break,
+                },
+                _ => {} // the person's prompt is still up, or it is still starting
+            }
+        }
+        WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&t);
+    });
 }
 
 /// What a starting agent's screen and status call for next.
@@ -366,14 +407,21 @@ fn bring_up(
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
-            Step::Review => return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role))),
+            Step::Review => {
+                brief_when_ready(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role)));
+            }
             // its own setup or terms: the person's to answer, not ours
-            Step::Blocked => return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role))),
+            Step::Blocked => {
+                brief_when_ready(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)));
+            }
             Step::Brief => {
                 return match send_brief(rt, &t, role, task, tm) {
                     Ok(()) => Ok(started(&role.name, Some(&t), "running", "")),
                     // it began asking before its brief arrived: the question is the person's, so it keeps running
                     Err(e) if e.message.contains(" is blocked (") => {
+                        brief_when_ready(rt, &t, role, task, tm, trusted.contains(&tm.project));
                         Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
                     }
                     Err(e) => Err(e),
@@ -382,6 +430,8 @@ fn bring_up(
             Step::Wait => {}
         }
         if Instant::now() >= deadline {
+            // a prompt can still come up, or the agent report, after WAIT
+            brief_when_ready(rt, &t, role, task, tm, trusted.contains(&tm.project));
             return Ok(started(&role.name, Some(&t), "not-reporting", &tail(rt, &t)));
         }
         std::thread::sleep(Duration::from_secs(1));

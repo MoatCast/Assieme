@@ -267,6 +267,8 @@ export type Pane = {
   detail: string;
   live: boolean;
   paused_by_fix?: boolean;
+  /** false for a team agent that hasn't had its brief yet; absent for an agent outside a team. */
+  briefed?: boolean;
   /** `budget` is set on a pause at a daily limit: its scope ("*" is the whole team), who is paused, and the line under the question. */
   fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" } } | null;
 };
