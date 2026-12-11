@@ -74,6 +74,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "menu.mark",
     "menu.poll",
     "menu.state",
+    "needs.dismiss",
     "notifications.pause",
     "notifications.resume",
     "pane.act",

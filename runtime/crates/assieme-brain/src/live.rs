@@ -213,6 +213,10 @@ fn find<'a>(agents: &'a [Agent], name: &str) -> Option<&'a Agent> {
 pub const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command several times in a row. Stop retrying \
                                       it. Say what you are trying to do, then try a different approach.";
 
+/// §20: a background command with no output and no CPU for 20 minutes.
+pub const RERUN: &str = "assieme: your background command has had no output and no CPU for 20 minutes, so it looks \
+                         hung. Stop it, then run it again. If it hangs again, say what blocks it.";
+
 fn nudge_text(a: &Agent) -> &'static str {
     if a.detail.starts_with("same command") {
         SAME_COMMAND_NUDGE

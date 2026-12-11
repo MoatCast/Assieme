@@ -158,7 +158,7 @@ pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), s(p, "kind"), p["useful"].as_bool());
-    if key.is_empty() || key.len() > 512 || !["stalls", "progress"].contains(&kind) || useful.is_none() {
+    if key.is_empty() || key.len() > 512 || !["stalls", "progress", "needs_you"].contains(&kind) || useful.is_none() {
         return json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
     }
     let line = format!("{}\n", json!({"at": iso(now), "key": key, "kind": kind, "useful": useful}));
@@ -730,7 +730,20 @@ impl Menubar {
         vec![
             on("menu.state", Menubar::state),
             on("menu.poll", Menubar::poll),
-            ("menu.mark", Box::new(move |p, _| Ok(log_mark(&marks, &p, status::now_utc())))),
+            (
+                "menu.mark",
+                Box::new({
+                    let marks = marks.clone();
+                    move |p, _| Ok(log_mark(&marks, &p, status::now_utc()))
+                }),
+            ),
+            // "Not a problem" on a Needs you entry: closes it and keeps the owner's label beside the marks
+            (
+                "needs.dismiss",
+                Box::new(move |p, _| {
+                    Ok(crate::panes::dismiss(s(&p, "team"), s(&p, "role"), s(&p, "key"), &marks, None))
+                }),
+            ),
             on("notifications.pause", Menubar::pause),
             on("notifications.resume", Menubar::resume),
         ]

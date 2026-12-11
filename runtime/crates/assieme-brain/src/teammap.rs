@@ -711,6 +711,7 @@ fn run_automatic(
             for b in p["fix"]["buttons"].as_array().into_iter().flatten() {
                 let action = s(b, "action");
                 if b["kind"] != "action"
+                    || b["ask"] == true // a second hang of a rerun command: the person's to decide
                     || st["fixes"][action] != "auto"
                     || (action == "compact" && p["memory_full"] != true)
                 {
@@ -746,6 +747,10 @@ fn run_automatic(
                 if action == "nudge" {
                     extra.insert("sent".into(), json!(sent)); // a nudge's words are the same for every agent; a tell's can name a refused command
                 }
+                if let Some(t) = b["title"].as_str() {
+                    extra.insert("title".into(), json!(t)); // the Activity line: "Told builder-2 to stop and rerun …"
+                }
+                extra.extend(b["extra"].as_object().cloned().unwrap_or_default());
                 let reason = s(&p["fix"], "text");
                 let entry = live::record(live::Record {
                     action,

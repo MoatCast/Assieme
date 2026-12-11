@@ -182,6 +182,154 @@ fn program(argv: &Value) -> String {
     words.get(from).map_or(String::new(), |w| base(w))
 }
 
+/// A background command this long without output, and without CPU, is hung: Assieme tells the agent to stop and
+/// rerun it once (§20).
+pub const HUNG_S: f64 = 1200.0;
+/// A second hang within this long after Assieme's rerun goes to the person.
+const RERUN_AGAIN_S: f64 = 3.0 * 3600.0;
+
+/// The CPU, in percent of one core, of the processes running `cmd` and their children, from `ps -A -o
+/// pid=,ppid=,%cpu=,command=` output; None when none runs. The command is matched by its start, up to a quote (the
+/// shell that runs it may quote the rest differently).
+fn cpu_in(ps: &str, cmd: &str) -> Option<f64> {
+    let needle: String = cmd.trim().chars().take_while(|c| !matches!(c, '\'' | '"')).take(60).collect();
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let rows: Vec<(u32, u32, f64, &str)> = ps
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (pid, ppid, cpu) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+            let at = l.find(w.next()?)?;
+            Some((pid, ppid, cpu, &l[at..]))
+        })
+        .collect();
+    let mut ours: BTreeSet<u32> = rows.iter().filter(|r| r.3.contains(needle)).map(|r| r.0).collect();
+    if ours.is_empty() {
+        return None;
+    }
+    loop {
+        let more: Vec<u32> = rows.iter().filter(|r| ours.contains(&r.1) && !ours.contains(&r.0)).map(|r| r.0).collect();
+        if more.is_empty() {
+            break;
+        }
+        ours.extend(more);
+    }
+    Some(rows.iter().filter(|r| ours.contains(&r.0)).map(|r| r.2).sum())
+}
+
+fn cpu_of(cmd: &str) -> Option<f64> {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,%cpu=,command="]).output().ok()?;
+    cpu_in(&String::from_utf8_lossy(&out.stdout), cmd)
+}
+
+fn hhmm(t: Timestamp) -> String {
+    t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()
+}
+
+/// What a silent background command is, in the panel's words: "test run", "build", or the program in code.
+fn shell_what(cmd: &str) -> String {
+    match crate::detect::heavy_runs(cmd, &[]).first().map(|h| h.0.as_str()) {
+        Some("test") => "test run".into(),
+        Some("build") => "build".into(),
+        _ => format!("background `{}`", adapters::program(cmd)),
+    }
+}
+
+/// The one-line reason for a stuck or waiting agent, from its log's detail (status::finish's words), and what it
+/// shares with other agents stopped the same way (None: nothing to group by).
+fn why_from_detail(detail: &str, command: Option<&str>) -> (String, Option<String>) {
+    static SILENT: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^silent (\d+ (?:min|h)), last (.+)$").expect("a fixed pattern"));
+    static SAME: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^same command x(\d+): (.+)$").expect("a fixed pattern"));
+    static NO_REPLY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^no reply for (\d+ (?:min|h))").expect("a fixed pattern"));
+    if let Some(c) = SILENT.captures(detail) {
+        return (format!("No output for {} after `{}`.", &c[1], command.unwrap_or(&c[2])), None);
+    }
+    if let Some(c) = SAME.captures(detail) {
+        let what = command.unwrap_or(&c[2]);
+        return (
+            format!("It ran `{what}` {} times in a row.", &c[1]),
+            Some(format!("keep running `{what}` again and again")),
+        );
+    }
+    if let Some(c) = NO_REPLY.captures(detail) {
+        return (format!("No reply for {}: stuck, or the session closed.", &c[1]), None);
+    }
+    if detail.starts_with("message from ") {
+        return (format!("A {detail}."), None);
+    }
+    if detail.is_empty() { (String::new(), None) } else { (format!("{}.", cap(detail)), None) }
+}
+
+/// Two refusals of the same command in the breaker's window: (command, who refused it).
+fn refusal_pair(a: &Agent, now: Timestamp) -> Option<(&str, &str)> {
+    let recent: Vec<(&str, &str)> = a
+        .refused
+        .iter()
+        .filter(|x| (now - x.0).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
+        .map(|x| (x.1.as_str(), x.2.as_str()))
+        .collect();
+    recent.iter().find(|r| recent.iter().filter(|x| x == r).count() >= 2).copied()
+}
+
+/// The card for a hung background command: "Tell it to stop and rerun", run by itself unless `earlier` (Assieme's
+/// own rerun a short while ago) hung too. The button carries its Activity title and what marks it a rerun.
+fn rerun_fix(role: &str, program: &str, earlier: Option<&Value>, why: &str) -> Value {
+    let mut b = button(role, "action", "Tell it to stop and rerun", Some(live::RERUN), "");
+    b["action"] = json!("nudge");
+    b["title"] = json!(format!("Told {role} to stop and rerun its hung `{program}`"));
+    b["extra"] = json!({"rerun": program});
+    let mut why = why.to_string();
+    if let Some(e) = earlier {
+        b["ask"] = json!(true); // run_automatic leaves it to the person
+        let at = status::parse_ts(&e["at"]).map(hhmm).unwrap_or_default();
+        why.push_str(&format!(" It hung again after Assieme told it to rerun at {at}."));
+    }
+    let mut f = fix(role, vec![b, button(role, "reply", "Reply", None, "")], &format!("Its `{program}` is hung"), None);
+    f["why"] = json!(why);
+    f
+}
+
+/// "Not a problem": the owner closed this problem of `team/role`. Kept beside the action log.
+fn dismissed_file() -> PathBuf {
+    live::log_path().with_file_name("dismissed.json")
+}
+
+fn read_dismissed(file: &Path) -> Map<String, Value> {
+    std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// A pane the owner closed with "Not a problem" reads as working while the same problem lasts; a new one shows.
+fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
+    let key = format!("{team}/{}", p["role"].as_str().unwrap_or(""));
+    if URGENT.contains(&p["state"].as_str().unwrap_or("")) && dismissed.get(&key) == Some(&p["key"]) {
+        (p["state"], p["fix"], p["dismissed"]) = (json!("working"), Value::Null, json!(true));
+    }
+}
+
+/// `needs.dismiss`: close one Needs you problem and keep the owner's "Not a problem" for the stuck reader. `marks`:
+/// the ladder's marks file. Only the owner's click calls this; Assieme never labels its own guesses.
+pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Path>) -> Value {
+    if team.is_empty() || role.is_empty() || key.is_empty() || key.len() > 256 {
+        return json!({"ok": false, "detail": "This entry has changed. Take another look."});
+    }
+    let file = file.map_or_else(dismissed_file, Path::to_path_buf);
+    let mut all = read_dismissed(&file);
+    all.insert(format!("{team}/{role}"), json!(key));
+    let saved = file.parent().is_none_or(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::write(&file, Value::Object(all).to_string()).is_ok();
+    if !saved {
+        return json!({"ok": false, "detail": "This could not be saved."});
+    }
+    let mark = json!({"key": format!("needs|{team}|{role}|{key}"), "kind": "needs_you", "useful": false});
+    crate::menubar::log_mark(marks, &mark, status::now_utc())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn view(
     team_name: &str,
@@ -208,6 +356,7 @@ pub fn view(
         .collect();
     let holds: BTreeMap<&str, Vec<&Value>> =
         queue.iter().filter_map(|q| Some((q["agent"].as_str()?, q["blocks"].as_array()?.iter().collect()))).collect();
+    let dismissed = read_dismissed(&dismissed_file());
     let modes = settings::load(None)["fixes"].clone(); // a fix set to Off is neither run nor offered
     let suggestions: Vec<Value> = live::suggest(agents, &stalls, &addr, &queue, &[], Some(now), &[])
         .into_iter()
@@ -328,6 +477,33 @@ pub fn view(
                 .find(|t| !t.is_empty())
                 .unwrap_or("");
             p["fix"] = fix(role, buttons, text, q.as_deref().filter(|_| menu.is_empty()));
+            let asked = a.and_then(|a| a.ask_since).map(|t| status::ago((now - t).as_secs_f64().max(0.0)));
+            let mut why = if note.is_some() {
+                "It reported that it needs your decision.".to_string()
+            } else if trust.is_some() {
+                format!("{} asks before it works in a folder it hasn't seen.", launch::name_of(&kind))
+            } else if review {
+                "Hooks run only after you review them in its terminal.".into()
+            } else if let Some(cmd) =
+                p["command"].as_str().and_then(|c| c.lines().map(str::trim).rfind(|l| !l.is_empty()))
+            {
+                format!("It needs your permission to run `{cmd}`.")
+            } else if !menu.is_empty() {
+                "It offers a choice and waits for your pick.".into()
+            } else {
+                match (ask_kind, asked) {
+                    ("a plan to approve", Some(t)) => format!("It wrote a plan {t} ago and waits for your approval."),
+                    ("an approval", Some(t)) => format!("It asked for your approval {t} ago."),
+                    (_, Some(t)) => format!("It asked a question {t} ago and waits for your answer."),
+                    _ => "It asked a question and waits for your answer.".into(),
+                }
+            };
+            if blocks > 0 {
+                // a count: the queue names agents by their log, a folder path
+                why.push_str(&format!(" It holds up {blocks} agent{}.", if blocks == 1 { "" } else { "s" }));
+            }
+            p["why"] = json!(why);
+            p["key"] = p["fix"]["id"].clone(); // the question: a new one is a new problem
             strip.push(json!({"role": role, "state": state, "text": format!("{role} is asking: {text}")}));
         } else {
             let s = a.and_then(|a| suggestions.iter().find(|s| s["agent"] == a.name.as_str()));
@@ -335,13 +511,47 @@ pub fn view(
                 (Some(s), Some(a)) => s["text"].as_str().unwrap_or("").replace(&a.name, role), // the log's name for it is a long folder path
                 _ => String::new(),
             };
-            let shell = silent_shell
-                .map(|(cmd, s)| format!("silent {}, waiting on background {}", status::ago(s), adapters::program(cmd)));
+            let mut hung = None;
+            let shell =
+                silent_shell.map(|(cmd, s)| format!("Its {} has been silent for {}", shell_what(cmd), status::ago(s)));
             let detail = shell.as_deref().unwrap_or_else(|| a.map_or("", |a| a.detail.as_str()));
             let last = silent_shell.map(|b| b.0).or_else(|| a.and_then(|a| a.cmds.last().map(String::as_str)));
             if let (Some(last), "stuck") = (last, state) {
                 p["command"] = json!(if show_commands { last.to_string() } else { adapters::program(last) });
             }
+            // the problem's identity for "Not a problem": its state and the turn (or silence) it began in
+            let began = a.and_then(|a| a.turn_start.or(a.last)).map_or(ms(r).to_string(), |t| stamp(t).to_string());
+            p["key"] = json!(format!("{state}|{began}"));
+            let shown = |c: &str| if show_commands { c.to_string() } else { adapters::program(c) };
+            let (mut why, mut cause) = match (silent_shell, note) {
+                (_, Some(_)) => ("It reported that it is blocked.".to_string(), None),
+                (Some((cmd, silent)), _) => {
+                    let since = hhmm(now - jiff::SignedDuration::from_secs_f64(silent));
+                    let cpu = cpu_of(cmd);
+                    let idle = cpu.is_some_and(|c| c < 1.0);
+                    let why = format!(
+                        "`{}` runs in the background with no output{} since {since}.",
+                        shown(cmd),
+                        if idle { " and no CPU" } else { "" }
+                    );
+                    if silent >= HUNG_S && cpu.is_none_or(|c| c < 1.0) {
+                        hung = Some((cmd, why.clone()));
+                    }
+                    (
+                        why,
+                        Some(format!("are silent: `{}` runs in the background with no output", adapters::program(cmd))),
+                    )
+                }
+                _ => why_from_detail(a.map_or("", |a| a.detail.as_str()), p["command"].as_str()),
+            };
+            if let Some((cmd, why_)) = a.and_then(|a| refusal_pair(a, now)) {
+                cause = Some(format!("can't run `{cmd}`: {why_} refused it"));
+                if why.is_empty() {
+                    why = format!("`{cmd}` was refused twice by {why_}.");
+                }
+            }
+            p["why"] = json!(why);
+            p["cause"] = json!(cause);
             if let Some(note) = note {
                 p["detail"] = json!(note);
                 strip.push(json!({"role": role, "state": state, "text": format!("{role} is stuck: {note}")}));
@@ -369,7 +579,21 @@ pub fn view(
                 b["action"] = json!(action);
                 p["fix"] = fix(role, vec![b], &said, None);
             }
+            if let (Some((cmd, why)), "stuck") = (hung, state) {
+                // §20: one automatic "stop and rerun"; a second hang soon after goes to the person
+                let program = adapters::program(cmd);
+                let earlier = live::recent_actions(None, 500).into_iter().rev().find(|e| {
+                    e["by"] == "auto"
+                        && e["team"] == team_name
+                        && e["agent"] == role
+                        && e["rerun"].is_string()
+                        && status::parse_ts(&e["at"]).is_some_and(|t| (now - t).as_secs_f64() <= RERUN_AGAIN_S)
+                });
+                p["fix"] = rerun_fix(role, &program, earlier.as_ref(), &why);
+                p["why"] = p["fix"]["why"].take();
+            }
         }
+        apply_dismissed(&mut p, team_name, &dismissed);
         out.push(p);
     }
     strip.sort_by_key(|x| URGENT.iter().position(|u| x["state"] == *u));
@@ -669,7 +893,9 @@ mod trust_tests {
         let p = one(now, 7200, at(3600));
         assert_eq!(p["state"], "stuck", "{p}");
         assert_eq!(p["command"], "cargo", "{p}");
-        assert!(p["detail"].as_str().unwrap().contains("waiting on background cargo"), "{p}");
+        assert_eq!(p["detail"], "Its test run has been silent for 60 min", "{p}");
+        assert!(p["why"].as_str().unwrap().starts_with("`cargo` runs in the background with no output"), "{p}");
+        assert_eq!(p["cause"], "are silent: `cargo` runs in the background with no output", "{p}");
         assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
         for server in ["npm run dev", "python3 -m http.server 8000", "cargo watch -x test", "npx vite"] {
             let a = Agent { background: vec![("s".into(), ago(now, 60), server.into(), String::new())], ..at(60) };
@@ -737,7 +963,7 @@ mod trust_tests {
         let (_d, cwd, agents) = read_logs(&rows, &[]);
         let p = hooked("claude", &cwd, &agents, 1500, Some(1500));
         assert_eq!(p["state"], "stuck", "{p}");
-        assert!(p["detail"].as_str().unwrap().contains("waiting on background pytest"), "{p}");
+        assert_eq!(p["detail"], "Its test run has been silent for 24 min", "{p}");
         assert_eq!(hooked("claude", &cwd, &agents, 1500, None)["state"], "stuck", "an older core: the change's time");
         assert_eq!(
             hooked("claude", &cwd, &agents, 1500, Some(2))["state"],
@@ -784,6 +1010,97 @@ mod trust_tests {
         assert_eq!(p["state"], "asking", "{v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
+    }
+}
+
+#[cfg(test)]
+mod needs_tests {
+    use super::*;
+
+    #[test]
+    fn why_lines_come_from_the_evidence() {
+        let (why, cause) = why_from_detail("same command x4: Bash: zig", Some("zig"));
+        assert_eq!(why, "It ran `zig` 4 times in a row.");
+        assert_eq!(cause.as_deref(), Some("keep running `zig` again and again"));
+        assert_eq!(
+            why_from_detail("silent 25 min, last Bash: node", Some("node")).0,
+            "No output for 25 min after `node`."
+        );
+        assert_eq!(
+            why_from_detail("no reply for 40 min (stuck, or the session closed)", None).0,
+            "No reply for 40 min: stuck, or the session closed."
+        );
+        assert_eq!(
+            why_from_detail("message from lead 5 min ago started no turn", None).0,
+            "A message from lead 5 min ago started no turn."
+        );
+        assert_eq!(why_from_detail("", None), (String::new(), None));
+    }
+
+    #[test]
+    fn a_permission_menu_says_what_it_would_run() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+        let screen = "● Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        assert_eq!(v["panes"][0]["why"], "It needs your permission to run `● Bash(rm -rf build)`.", "{v}");
+        assert_eq!(v["panes"][0]["key"], v["panes"][0]["fix"]["id"], "a new question is a new problem");
+    }
+
+    #[test]
+    fn cpu_counts_the_command_and_its_children() {
+        let ps = "  10     1   0.0 /bin/zsh -c eval 'cargo test --workspace' < /dev/null\n\
+                  11    10   0.0 cargo test --workspace\n\
+                  12    11  87.5 /work/target/debug/deps/brain-1a2b\n\
+                  13     1  50.0 cargo build\n";
+        assert_eq!(cpu_in(ps, "cargo test --workspace"), Some(87.5));
+        assert_eq!(cpu_in(&ps.replace("87.5", "0.0"), "cargo test --workspace"), Some(0.0));
+        assert_eq!(cpu_in(ps, "pytest -x"), None, "not running at all");
+        assert_eq!(cpu_in(ps, ""), None);
+    }
+
+    #[test]
+    fn a_hung_background_command_gets_one_automatic_rerun() {
+        let f = rerun_fix("builder-2", "cargo", None, "`cargo` runs in the background with no output since 14:20.");
+        let b = &f["buttons"][0];
+        assert_eq!(
+            (b["label"].as_str(), b["action"].as_str(), b["send"].as_str()),
+            (Some("Tell it to stop and rerun"), Some("nudge"), Some(live::RERUN))
+        );
+        assert_eq!(b["title"], "Told builder-2 to stop and rerun its hung `cargo`");
+        assert_eq!(b["extra"], json!({"rerun": "cargo"}));
+        assert!(b["ask"].is_null(), "the first hang is fixed without asking");
+        let earlier = json!({"at": "2026-12-11T14:42:00Z", "rerun": "cargo"});
+        let f = rerun_fix(
+            "builder-2",
+            "cargo",
+            Some(&earlier),
+            "`cargo` runs in the background with no output since 14:20.",
+        );
+        assert_eq!(f["buttons"][0]["ask"], true, "a second hang goes to the person");
+        assert!(f["why"].as_str().unwrap().contains(" It hung again after Assieme told it to rerun at "), "{f}");
+    }
+
+    #[test]
+    fn a_dismissed_problem_reads_working_until_it_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let (file, marks) = (d.path().join("dismissed.json"), d.path().join("ladder/marks.jsonl"));
+        assert_eq!(dismiss("shop", "builder", "stuck|2026-12-11T14:20:00Z", &marks, Some(&file))["ok"], true);
+        let stored = read_dismissed(&file);
+        let pane = |key: &str| json!({"role": "builder", "state": "stuck", "key": key, "fix": {"id": "f"}});
+        let mut same = pane("stuck|2026-12-11T14:20:00Z");
+        apply_dismissed(&mut same, "shop", &stored);
+        assert_eq!((same["state"].as_str(), same["dismissed"].as_bool()), (Some("working"), Some(true)));
+        assert!(same["fix"].is_null());
+        let mut next = pane("stuck|2026-12-11T15:02:00Z");
+        apply_dismissed(&mut next, "shop", &stored);
+        assert_eq!(next["state"], "stuck", "a new problem shows again");
+        let mut other_team = pane("stuck|2026-12-11T14:20:00Z");
+        apply_dismissed(&mut other_team, "web", &stored);
+        assert_eq!(other_team["state"], "stuck");
+        // the owner's label, beside the nudge marks
+        assert_eq!(crate::menubar::mark_counts(&marks), json!({"needs_you": {"useful": 0, "not_useful": 1}}));
+        assert_eq!(dismiss("shop", "builder", "", &marks, Some(&file))["ok"], false);
     }
 }
 
