@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { ToolChoice, ToolItem } from "./bridge";
 import ToolPicker, { toolSummary } from "./ToolPicker";
 
@@ -15,7 +15,6 @@ const ITEMS: ToolItem[] = [
 const SUGGESTED = ["server:browser-mcp", "plugin:runpod@runpod"];
 const VALUE: ToolChoice = { tools_off: SUGGESTED, tools_new: true };
 
-afterEach(cleanup);
 
 function open(over: Partial<Parameters<typeof ToolPicker>[0]> = {}) {
   const onDone = vi.fn();

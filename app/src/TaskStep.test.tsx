@@ -1,14 +1,12 @@
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ projectBoard: vi.fn() }));
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 import TaskStep from "./TaskStep";
+import { flush } from "./test/helpers";
 
 beforeEach(() => b.projectBoard.mockResolvedValue({ cards: [{ id: "1", title: "Retry backoff for payments", team: "t" }] }));
-afterEach(cleanup);
-const flush = () => act(async () => {});
 
 function show(extra: Partial<Parameters<typeof TaskStep>[0]> = {}) {
   const calls = { onTask: vi.fn(), onContinue: vi.fn(), onSkip: vi.fn(), onBack: vi.fn(), onCancel: vi.fn() };

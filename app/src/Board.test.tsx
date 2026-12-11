@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { BoardCard, BoardData } from "./bridge";
 
 const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
@@ -8,13 +8,13 @@ vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no metho
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import Board, { NewTask, cardState } from "./Board";
+import { flush } from "./test/helpers";
 
 const card = (id: string, over: Partial<BoardCard> = {}): BoardCard => ({
   id, title: `task ${id}`, role: "builder-1", status: "todo", by: "planner", note: "", needs_you: false, moved_s: 0, ...over,
 });
 const BOARD = (cards: BoardCard[], over: Partial<BoardData> = {}): BoardData => ({ team: "shop", title: "Retry with backoff", cards, spend: null, ...over });
 
-const flush = () => act(async () => {});
 const open = async (data: BoardData, props: Partial<Parameters<typeof Board>[0]> = {}) => {
   b.boardGet.mockResolvedValue(data);
   const calls = { term: vi.fn(), review: vi.fn(), neu: vi.fn(), task: vi.fn() };
@@ -29,7 +29,6 @@ beforeEach(() => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.previewList.mockResolvedValue([]);
 });
-afterEach(cleanup);
 
 test("cards sit in their columns, with the head counting them", async () => {
   await open(BOARD([

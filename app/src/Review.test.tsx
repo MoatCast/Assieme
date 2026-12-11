@@ -1,4 +1,3 @@
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReviewData } from "./bridge";
@@ -14,6 +13,7 @@ const b = vi.hoisted(() => ({
 vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
 
 import Review from "./Review";
+import { flush } from "./test/helpers";
 
 const DIFF = `diff --git a/retry.py b/retry.py
 index 1111111..2222222 100644
@@ -52,7 +52,6 @@ const DATA: ReviewData = {
   agent: { live: true, working: false, address: "t1" },
 };
 const withChecks = (over: Partial<ReviewData>) => ({ ...DATA, ...over });
-const flush = () => act(async () => {});
 const onBack = vi.fn();
 const onMerged = vi.fn();
 const onDiscarded = vi.fn();

@@ -66,8 +66,8 @@ vi.mock("./bridge", () => ({
 }));
 
 import Terminal from "./Terminal";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 
 beforeEach(() => {
   xterms.length = 0;

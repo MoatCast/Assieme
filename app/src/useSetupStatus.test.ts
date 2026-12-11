@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { SetupStatus } from "./bridge";
 
 const b = vi.hoisted(() => ({ setupStatus: vi.fn() }));
@@ -9,7 +9,6 @@ import { useSetupStatus } from "./useSetupStatus";
 
 const status: SetupStatus = { git: true, agents: { claude: { installed: true, signed_in: true } } };
 beforeEach(() => { vi.useFakeTimers(); b.setupStatus.mockReset(); });
-afterEach(() => vi.useRealTimers());
 
 test("status isn't polled while it is switched off", async () => {
   b.setupStatus.mockResolvedValue(status);

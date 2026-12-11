@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
 
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), teamMap: vi.fn(), tipApply: vi.fn(), activityUndo: vi.fn(),
@@ -23,7 +23,6 @@ const open = async (d: Detail) => {
 };
 
 beforeEach(() => { vi.resetAllMocks(); });
-afterEach(cleanup);
 
 test("closes on X and on Escape", async () => {
   const calls = await open(D());

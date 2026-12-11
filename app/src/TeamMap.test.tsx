@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
 
 const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
@@ -13,7 +13,6 @@ const row = (agent: string, outcome: ActivityRow["outcome"], h: number): Activit
   ({ agent, outcome, outcome_at: iso(h), at: iso(h) } as ActivityRow);
 
 beforeEach(() => vi.resetAllMocks());
-afterEach(cleanup);
 
 test("place maps spans onto the axis, runs open spans to now and clamps", () => {
   expect(place(t(11), t(12), t(10), t(14))).toEqual({ left: 25, width: 25 });

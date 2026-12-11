@@ -1,10 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 import AgentList, { HOLD_MS, type Selection } from "./AgentList";
 import { listModel } from "./listModel";
 import { MAP, Q, fixRow, pane, waitingFor } from "./windowFixtures";
 
-afterEach(cleanup);
 
 const VIEWS = { overview: "2 fixed today", terminals: "6 running", board: "5 open tasks", activity: "Last at 14:22" };
 const MODEL = listModel(MAP({

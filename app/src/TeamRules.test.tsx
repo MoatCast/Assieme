@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { PRACTICES } from "./practicesFixture";
 import TeamRules, { rulesOn } from "./TeamRules";
 
-afterEach(cleanup);
 function Harness({ onDone, seen }: { onDone: () => void; seen: (v: Record<string, boolean>) => void }) {
   const [v, setV] = useState<Record<string, boolean>>({});
   return <TeamRules practices={PRACTICES} value={v} onChange={(x) => { setV(x); seen(x); }} onDone={onDone} />;

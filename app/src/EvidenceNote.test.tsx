@@ -1,4 +1,3 @@
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReviewerNote } from "./bridge";
@@ -10,6 +9,7 @@ const b = vi.hoisted(() => ({
 vi.mock("./bridge", () => b);
 
 import { EvidenceNote } from "./EvidenceNote";
+import { flush } from "./test/helpers";
 
 const FACTS: ReviewerNote["facts"] = [
   { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] },
@@ -28,7 +28,6 @@ const READY: ReviewerNote = {
     { claim: { kind: "file_changed", sentence: 2, path: "gateway.py" }, mark: "cannot_tell", row: null, sentence_text: "Updated the gateway timeout" },
   ],
 };
-const flush = () => act(async () => {});
 const onShowStep = vi.fn();
 const onShowDiff = vi.fn();
 const show = async (stepOpen = false) => {

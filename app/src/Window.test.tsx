@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
 import { MAP, Q, fixRow, pane } from "./windowFixtures";
@@ -21,8 +21,8 @@ vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" 
 
 import Window, { initialSelection, lastActivity } from "./Window";
 import { listModel } from "./listModel";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const ASKING = MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") }),
   pane("builder-4", { state: "asking", since_s: 10, fix: Q("Go?") }), pane("builder-1")] });
 const QUIET = MAP({ panes: [pane("builder-1"), pane("tester", { state: "idle" })] });
@@ -43,7 +43,6 @@ beforeEach(() => {
   b.recentTeams.mockResolvedValue({ teams: [] });
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
 });
-afterEach(cleanup);
 
 test("initialSelection: the longest wait, else Team overview", () => {
   expect(initialSelection(listModel(ASKING, [], [], {}))).toEqual({ kind: "agent", role: "planner" });

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({
   getSettings: vi.fn(), setSetting: vi.fn(), quietPairs: vi.fn(), quietSet: vi.fn(), listTeams: vi.fn(), stopTeam: vi.fn(),
@@ -13,12 +13,12 @@ vi.mock("./bridge", () => b);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
+import { flush } from "./test/helpers";
 
 const VALUES = {
   fixes: { nudge: "ask", compact: "auto", tell: "ask", quiet: "ask" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
   show_commands: false, groups: {}, first_run_done: true,
 };
-const flush = () => act(async () => {});
 test("it can open straight at a section", async () => {
   render(<Settings team="shop" section="privacy" onClose={vi.fn()} />);
   await flush();
@@ -56,7 +56,6 @@ beforeEach(() => {
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
   } });
 });
-afterEach(cleanup);
 
 test("seven sections, and the sheet has no max width of its own", async () => {
   await open();

@@ -1,8 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { usePoll } from "./usePoll";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 
 test("polls again after each run settles, and stops when the screen goes away", async () => {
   vi.useFakeTimers();

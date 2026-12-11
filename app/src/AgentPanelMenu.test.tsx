@@ -1,12 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ agentRestart: vi.fn(), agentStop: vi.fn(), agentRemove: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import { AgentPanelMenu } from "./AgentPanelMenu";
 
-afterEach(cleanup);
 
 const menu = (over: Partial<Parameters<typeof AgentPanelMenu>[0]> = {}) => {
   const props = { team: "shop", role: "builder-3", full: false, onDetails: vi.fn(), onFullSize: vi.fn(), onChanged: vi.fn(), onNote: vi.fn(), ...over };

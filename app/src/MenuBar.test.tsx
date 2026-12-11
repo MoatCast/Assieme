@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {} }));
 const b = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ vi.mock("./Team", () => ({ tokens: (n: number) => `${n / 1e6}M` }));
 
 import MenuBar, { QuitText } from "./MenuBar";
 import type { MenuTeam } from "./bridge";
+import { flush } from "./test/helpers";
 
 const ASKING = {
   role: "planner", state: "asking", since_s: 5, text: "Behind a flag, or to main?", says: "", fix: "f1",
@@ -28,14 +29,12 @@ const STATE = {
   count: 2, spend_tokens: 4200000, auto_fixes: 1, paused_until: null,
   teams: [{ name: "checkout-service", where: "This Mac", need: 2, items: [ASKING, STUCK] }, { name: "docs-site", where: "This Mac", need: 0, items: [] }],
 };
-const flush = () => act(async () => {});
 
 beforeEach(() => {
   vi.clearAllMocks();
   b.menuState.mockResolvedValue(STATE);
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
 });
-afterEach(cleanup);
 
 test("shows what needs you, every team, and today's spend", async () => {
   render(<MenuBar />);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 const heldSendNow = vi.fn();
@@ -7,7 +7,7 @@ vi.mock("./bridge", () => ({ activityUndo: vi.fn(), heldSendNow: (...a: unknown[
 import FixRow from "./FixRow";
 import { fixRow } from "./windowFixtures";
 
-afterEach(() => { cleanup(); heldSendNow.mockReset(); });
+afterEach(() => { heldSendNow.mockReset(); });
 
 test("a fix row says the problem as measured, then what Assieme did", () => {
   render(<FixRow row={fixRow("builder-3", "checking", "14:22", { title: "Asked builder-3 to try another way" })} />);

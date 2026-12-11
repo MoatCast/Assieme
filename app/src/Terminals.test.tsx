@@ -11,6 +11,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import Terminals from "./Terminals";
+import { flush } from "./test/helpers";
 
 const btn = (id: string, label: string, kind: PaneButton["kind"]): PaneButton => ({ id, label, kind });
 const P = (over: Partial<Pane>): Pane => ({
@@ -35,7 +36,6 @@ const VIEW: TeamView = {
   ],
 };
 
-const flush = () => act(async () => {});
 const onReview = vi.fn();
 const onSelect = vi.fn();
 

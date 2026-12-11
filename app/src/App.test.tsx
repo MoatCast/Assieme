@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const appMisplaced = vi.fn<() => Promise<boolean>>();
 const appMove = vi.fn<() => Promise<void>>();
@@ -8,11 +8,10 @@ vi.mock("./bridge", () => ({ appMisplaced: () => appMisplaced(), appMove: () => 
 vi.mock("./Shell", () => ({ default: () => <div>first run</div> }));
 
 import App from "./App";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
 
 test("in place, the app opens with no question about its service", async () => {
   appMisplaced.mockResolvedValue(false);

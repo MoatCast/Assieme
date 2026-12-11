@@ -1,8 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { AnswerKeys, CheckRow, Key, MenuButton, MenuDivider, MenuItem, Segmented, Sheet, SidePanel, Toast, Toggle } from ".";
 
-afterEach(cleanup);
 
 test("Key: primary and secondary, sm, disabled; a button that never submits by accident", () => {
   render(<><Key kind="primary">Go</Key><Key size="sm" disabled>Later</Key></>);

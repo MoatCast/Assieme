@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail, Pane } from "./bridge";
 import { Q, fixRow, pane, waitingFor } from "./windowFixtures";
 
@@ -18,6 +18,7 @@ vi.mock("./Preview", () => ({
 }));
 
 import AgentPanel from "./AgentPanel";
+import { flush } from "./test/helpers";
 
 const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   role: "builder-3", cli: "claude", job: "writes the backoff test", state: "working", since_s: 60, detail: "", fix: null, reachable: true,
@@ -25,7 +26,6 @@ const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
   empty_wakes: 0, ...over,
 });
 
-const flush = () => act(async () => {});
 const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {}) => {
   const props = { team: "shop", pane: p, fixes: [], waiters: [], failed: null, review: null, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), ...over };
   const r = render(<AgentPanel {...props} />);
@@ -42,7 +42,6 @@ beforeEach(() => {
   b.agentRemove.mockResolvedValue({ ok: true, detail: "" });
   preview.current = null;
 });
-afterEach(cleanup);
 
 test("the header names the agent, its kind and its job; its board card replaces the job", async () => {
   await show(pane("builder-3"));

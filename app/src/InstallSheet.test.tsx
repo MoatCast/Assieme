@@ -17,6 +17,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import InstallSheet from "./InstallSheet";
+import { button, flush } from "./test/helpers";
 
 const COMMANDS = {
   claude: { name: "Claude Code", install: "curl -fsSL https://example.test/from-the-brain.sh | bash", signin: "claude auth login", status: "claude auth status" },
@@ -26,9 +27,7 @@ const status = (installed: boolean, signed_in: boolean): SetupStatus => ({
   git: true, agents: { claude: { installed, signed_in }, codex: { installed: false, signed_in: false } },
 });
 const outcome = (state: SigninOutcome["state"], extra: Partial<SigninOutcome> = {}): SigninOutcome => ({ state, email: null, detail: "", ...extra });
-const flush = () => act(async () => {});
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.useFakeTimers();

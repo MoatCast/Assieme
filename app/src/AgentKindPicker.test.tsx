@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ setupStatus: vi.fn(), connectAntigravity: vi.fn(), terminalState: vi.fn(), installStop: vi.fn(),
   containerStatus: vi.fn(), containerBuild: vi.fn(), containerOpen: vi.fn(), openLink: vi.fn() }));
@@ -8,12 +8,11 @@ vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import AgentKindPicker from "./AgentKindPicker";
 import { ContainerLine } from "./container";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const status = (connected: boolean) => ({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected } } });
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
 
 test("Antigravity before it is connected opens Connect, and is picked only once it is", async () => {
   b.setupStatus.mockResolvedValue(status(false));

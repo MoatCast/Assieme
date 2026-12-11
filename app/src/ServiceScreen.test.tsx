@@ -1,20 +1,18 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ serviceInstall: vi.fn(), serviceDetails: vi.fn(), diagnostics: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import ServiceScreen from "./ServiceScreen";
+import { button, flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
-const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.useFakeTimers();
   Object.values(b).forEach((f) => f.mockReset());
   b.serviceDetails.mockResolvedValue({ state: "setting_up", reason: null, steps: ["Copied the runtime"], log: "line one" });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 test("getting ready says it takes a few seconds, then after the limit that it is taking longer", async () => {
   render(<ServiceScreen phase="starting" longMs={20000} />);

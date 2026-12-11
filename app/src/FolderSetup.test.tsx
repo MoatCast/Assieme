@@ -1,21 +1,19 @@
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { ProjectCheck } from "./bridge";
 
 const b = vi.hoisted(() => ({ folderPreview: vi.fn(), folderSave: vi.fn() }));
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 
 import FolderNote, { useFolderSetup } from "./FolderSetup";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const PREVIEW = { files: 214, sample: ["index.html"], first: true, empty: false, left_out: [".env", "private-key.pem", "a", "b"] };
 beforeEach(() => {
   vi.clearAllMocks();
   b.folderPreview.mockResolvedValue(PREVIEW);
   b.folderSave.mockResolvedValue({ ok: true });
 });
-afterEach(cleanup);
 
 function Note({ check, error = "", calls }: { check: ProjectCheck | null; error?: string; calls: Record<string, () => void> }) {
   const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup);

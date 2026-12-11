@@ -1,6 +1,5 @@
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { Preset, RoleDraft } from "./bridge";
 import { KINDS, TABLE } from "./editorFixtures";
 import { PRACTICES } from "./practicesFixture";
@@ -16,6 +15,7 @@ const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), ch
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
 import NewTeam from "./NewTeam";
+import { button, flush } from "./test/helpers";
 
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft => ({
   name, agent: "claude", job: `Does the ${name} work`, checkout: "branch", parent: null, brief: `You are ${name}.`, ...extra,
@@ -28,8 +28,6 @@ const PRESETS: Preset[] = [
 const MODELS = { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }], efforts: ["high"] },
   codex: { models: [{ id: "gpt-5", label: "gpt-5", efforts: ["medium"] }], efforts: ["medium"] } };
 const READY = { git: true, agents: { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: true } } };
-const flush = () => act(async () => {});
-const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -47,7 +45,6 @@ beforeEach(() => {
   b.setTeamDefaults.mockResolvedValue({});
   rm.remoteMachines.mockResolvedValue([]);
 });
-afterEach(cleanup);
 
 async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {
   const onClose = vi.fn();

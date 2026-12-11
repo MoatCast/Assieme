@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { SetupStatus } from "./bridge";
 
 const b = vi.hoisted(() => ({ setupStatus: vi.fn(), teamPresets: vi.fn(), installTools: vi.fn(), setupCommands: vi.fn(), openLink: vi.fn() }));
@@ -14,11 +14,10 @@ vi.mock("./InstallSheet", () => ({
 }));
 
 import ReadyCheck from "./ReadyCheck";
+import { button, flush } from "./test/helpers";
 
 const NOT = { installed: false, signed_in: false };
 const st = (git: boolean, agents: SetupStatus["agents"]): SetupStatus => ({ git, agents });
-const flush = () => act(async () => {});
-const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const row = (id: string) => screen.getByTestId(`ready-${id}`);
 
 beforeEach(() => {
@@ -27,7 +26,6 @@ beforeEach(() => {
   b.installTools.mockResolvedValue({ ok: true });
   b.setupCommands.mockResolvedValue({ claude: { name: "Claude Code", install: "curl -fsSL https://claude.ai/install.sh | bash", signin: "", status: "" } });
 });
-afterEach(cleanup);
 
 const show = async (status: SetupStatus, props: Partial<Parameters<typeof ReadyCheck>[0]> = {}) => {
   b.setupStatus.mockResolvedValue(status);

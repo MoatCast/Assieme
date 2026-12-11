@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 import CommandPalette from "./CommandPalette";
 import type { Row } from "./listModel";
 
-afterEach(cleanup);
 
 const row = (role: string, line: string, tone: Row["tone"] = "ink"): Row =>
   ({ role, line, tone, dot: "working", right: "", spinner: false, review: null, pose: "working", spoken: role, waited: 0 });

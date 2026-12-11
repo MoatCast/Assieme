@@ -1,14 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ reviewerHeadline: vi.fn() }));
 vi.mock("./bridge", () => b);
 
 import FinishedCard, { cut, headlineText } from "./FinishedCard";
+import { flush } from "./test/helpers";
 
 const WORDS = "Moved the retry cap into config and added two tests for it. The one failing test was already failing on main. "
   + "It also renamed the helper so the call sites read better, and updated the docs.";
-const flush = () => act(async () => {});
 const onReview = vi.fn();
 const show = async (over: Partial<Parameters<typeof FinishedCard>[0]> = {}) => {
   render(<FinishedCard team="shop" role="builder-2" at="14:05" ahead={2} tip="7a43a7a9ff" summary={WORDS} preview="" keys={null}
@@ -21,7 +21,6 @@ beforeEach(() => {
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
     tests: { by: "assieme", state: "failed", passed: 650, total: 651 } });
 });
-afterEach(cleanup);
 
 test("the agent's words are cut at a sentence end within two lines", () => {
   expect(cut(WORDS)).toBe("Moved the retry cap into config and added two tests for it. The one failing test was already failing on main.");

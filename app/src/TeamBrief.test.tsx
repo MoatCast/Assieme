@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
 vi.mock("./bridge", () => b);
@@ -22,7 +22,6 @@ beforeEach(() => {
   b.briefSave.mockResolvedValue(BRIEF);
   b.briefRemove.mockResolvedValue(BRIEF);
 });
-afterEach(cleanup);
 
 test("shows the goal, the rules and each decision with who asked", async () => {
   await open();

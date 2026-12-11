@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
 import { MAP, fixRow, pane, waitingFor } from "./windowFixtures";
@@ -15,9 +15,9 @@ vi.mock("./TeamMap", () => ({ default: () => <section data-testid="timeline">Tod
 vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
 import TeamOverview from "./TeamOverview";
+import { flush } from "./test/helpers";
 
 const node = (role: string) => ({ role, state: "working" as const, since_s: 60, agent: "claude" as const, parent: null, group: null });
-const flush = () => act(async () => {});
 const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[0]> = {}) => {
   const props = { team: "shop", map, waiting: [], onSelectAgent: vi.fn(), onSeeAll: vi.fn(), onReview: vi.fn(), onRefresh: vi.fn(), onOpenFixes: vi.fn(), ...over };
   render(<TeamOverview {...props} />);
@@ -35,7 +35,6 @@ beforeEach(() => {
   b.teamTask.mockResolvedValue({ task: "Add retry with backoff" });
   stage.shown = true;
 });
-afterEach(cleanup);
 
 test("the header: the task, the agents, and the token bar with Change…", async () => {
   await show(MAP({ panes: [pane("a"), pane("b")], running_min: 90, spend: { tokens: 1_200_000, waste_share: 0.1 },

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { RoleDraft } from "./bridge";
 import { KINDS, TABLE } from "./editorFixtures";
 
@@ -8,15 +8,14 @@ vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>
 
 import BriefEditor from "./BriefEditor";
 import PermissionsEditor from "./PermissionsEditor";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const builder: RoleDraft = { name: "builder-1", agent: "claude", job: "builds", checkout: "branch", parent: "planner",
   brief: "Builder brief.", kind: "builder", level: "safe", owns: [], rules: [] };
 const planner: RoleDraft = { ...builder, name: "planner", parent: null, kind: "planner", checkout: "read-only", level: "read-only" };
 const INSTALLED = [["claude", "Claude Code"], ["codex", "Codex"]] as const;
 
 beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
 
 function brief(role = builder) {
   const onSave = vi.fn();

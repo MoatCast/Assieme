@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test } from "vitest";
 import { EXPLAIN } from "./Explain";
 import PlanBars, { hhmm } from "./PlanBars";
 
-afterEach(cleanup);
 
 const AT_15 = new Date(2026, 10, 21, 15, 0).getTime() / 1000;
 

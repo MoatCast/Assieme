@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot } from "./bridge";
 
 const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null as ((s: Snapshot) => void) | null }));
@@ -86,6 +86,7 @@ vi.mock("./bridge", () => ({
 }));
 
 import Shell, { liveTeams } from "./Shell";
+import { flush } from "./test/helpers";
 
 const row = (team: string, role: string, status = "idle", state = "live") =>
   ({ team, role, address: `${team}-${role}`, state, status, briefed: true });
@@ -94,7 +95,6 @@ const SNAP = (teams: ReturnType<typeof row>[], over: Partial<Snapshot> = {}): Sn
   teams, starting: [], first_run_done: true, ...over,
 });
 
-const flush = () => act(async () => {});
 const switcher = () => screen.getByRole("button", { name: /^Team: / });
 const pick = (name: string) => {
   fireEvent.click(switcher());
@@ -105,7 +105,6 @@ beforeEach(() => {
   setSetting.mockResolvedValue({});
   snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c")]);
 });
-afterEach(cleanup);
 
 test("opens on First run until it's done, with no top bar", async () => {
   snap.current = SNAP([], { first_run_done: false });

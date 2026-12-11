@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ folderPreview: vi.fn(), folderSave: vi.fn() }));
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 
 import FolderSheet from "./FolderSheet";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const PREVIEW = {
   files: 214, sample: ["index.html", "recipes/pasta.md"], first: true, empty: false,
   left_out: [".env", "private-key.pem", "node_modules", "a.key", "b.key", "c.key", "d.key", "e.key"],
@@ -17,7 +17,6 @@ beforeEach(() => {
   b.folderPreview.mockResolvedValue(PREVIEW);
   b.folderSave.mockResolvedValue({ ok: true });
 });
-afterEach(cleanup);
 
 async function open(onClose = vi.fn(), onSaved = vi.fn()) {
   render(<FolderSheet project="/Users/me/shop" onClose={onClose} onSaved={onSaved} />);

@@ -1,10 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { RoleDraft, ToolItem } from "./bridge";
 import EditAgents, { agentLabel } from "./EditAgents";
 import { KINDS } from "./editorFixtures";
 
-afterEach(cleanup);
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft =>
   ({ name, agent: "claude", job: "Writes the change in its own copy", checkout: "branch", parent: null, brief: "", kind: "builder", ...extra });
 const MODELS = { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high", "max"] }], efforts: ["high"] },

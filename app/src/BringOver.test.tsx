@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { BringOverFound, TeamDraft } from "./bridge";
 
 const b = vi.hoisted(() => ({
@@ -9,6 +9,7 @@ const b = vi.hoisted(() => ({
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 
 import BringOver from "./BringOver";
+import { flush } from "./test/helpers";
 
 const DRAFT: TeamDraft = { id: "d1", project: "/Users/me/shop", task: "", roles: [], practices: {}, why: "", from: "bringover" };
 const FOUND: BringOverFound = {
@@ -34,7 +35,6 @@ const WORKSPACES = {
     { which: "run" as const, line: "npm run dev", becomes: "becomes the live preview" },
   ],
 };
-const flush = () => act(async () => {});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,7 +43,6 @@ beforeEach(() => {
   b.bringOverImport.mockResolvedValue(DRAFT);
   b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr" });
 });
-afterEach(cleanup);
 
 async function open() {
   const onImported = vi.fn();

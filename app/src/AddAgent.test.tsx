@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), teamBand: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
   containerOpen: vi.fn(), terminalState: vi.fn(), openLink: vi.fn(), setupStatus: vi.fn(), fieldOf: (e: unknown) => ({ field: "start", message: String((e as Error).message).replace(/^\w+:\d* ?: ?/, "") }) }));
@@ -26,7 +26,6 @@ beforeEach(() => {
   forgetBand();
   localStorage.clear();
 });
-afterEach(cleanup);
 
 test("the name defaults to the next free one, and follows the kind until edited", async () => {
   expect(nextName("builder", ["builder-1"])).toBe("builder-2");

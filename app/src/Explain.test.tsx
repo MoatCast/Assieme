@@ -1,9 +1,7 @@
-import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import Explain, { EXPLAIN } from "./Explain";
 
-afterEach(cleanup);
 
 test("opens the text for each term", () => {
   for (const term of Object.keys(EXPLAIN) as (keyof typeof EXPLAIN)[]) {

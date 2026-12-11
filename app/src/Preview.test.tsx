@@ -6,8 +6,8 @@ const b = vi.hoisted(() => ({ openLink: vi.fn(), previewList: vi.fn(), previewSt
 vi.mock("./bridge", () => b);
 
 import { PreviewGroup, usePreviews } from "./Preview";
+import { flush } from "./test/helpers";
 
-const flush = () => act(async () => {});
 const P = (more: Partial<Preview> = {}): Preview => ({ team: "shop", role: "builder-1", project: "checkout", state: "running",
   command: "npm run dev", url: "http://localhost:5174", port: 5174, reason: "", output: "", fix: null, ...more });
 

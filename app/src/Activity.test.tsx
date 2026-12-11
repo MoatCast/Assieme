@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow } from "./bridge";
 
 const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
@@ -17,7 +17,6 @@ const open = async (rows: ActivityRow[]) => {
 };
 
 beforeEach(() => { vi.resetAllMocks(); });
-afterEach(cleanup);
 
 test("filters ask the brain", async () => {
   await open([]);

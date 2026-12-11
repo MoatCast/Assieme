@@ -1,15 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({ pickFolder: vi.fn(), pickNewFolder: vi.fn(), folderCreate: vi.fn() }));
 vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
 const rm = vi.hoisted(() => ({ remoteRepos: vi.fn() }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 import ProjectStep from "./ProjectStep";
+import { flush } from "./test/helpers";
 
 beforeEach(() => { vi.clearAllMocks(); rm.remoteRepos.mockResolvedValue([]); });
-afterEach(cleanup);
-const flush = () => act(async () => {});
 
 function show(extra: Partial<Parameters<typeof ProjectStep>[0]> = {}) {
   const calls = { onMachine: vi.fn(), onUse: vi.fn(), onScript: vi.fn(), onBringOver: vi.fn(), onError: vi.fn() };

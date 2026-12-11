@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const b = vi.hoisted(() => ({
   scheduleList: vi.fn(), scheduleSave: vi.fn(), schedulePause: vi.fn(), scheduleRemove: vi.fn(), scheduleStop: vi.fn(),
@@ -9,6 +9,7 @@ const b = vi.hoisted(() => ({
 vi.mock("./bridge", () => b);
 
 import Schedules, { dayWords, nextRun } from "./Schedules";
+import { flush } from "./test/helpers";
 
 const TEAMS = [{ id: "one-agent", label: "One agent", who: "Claude Code, its default model" },
   { id: "saved:cheap", label: "cheap (saved)", who: "Claude Code, Haiku" }];
@@ -18,7 +19,6 @@ const row = (over: object) => ({
   when: "Every day at 02:00", paused: false, state: "waiting", result: null, line: "Next: tomorrow at 02:00.", note: null,
   next: "2026-11-12T01:00:00Z", review_role: null, ...over,
 });
-const flush = () => act(async () => {});
 const open = async (rows: object[]) => {
   b.scheduleList.mockResolvedValue({ schedules: rows, teams: TEAMS });
   const onOpen = vi.fn();
@@ -32,7 +32,6 @@ const click = async (name: string) => {
 };
 
 beforeEach(() => vi.resetAllMocks());
-afterEach(cleanup);
 
 test("an empty page shows examples and a New schedule button", async () => {
   await open([]);
