@@ -388,7 +388,8 @@ fn a_new_terminal_of_a_reused_id_replaces_the_earlier_entry() {
     assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
 }
 
-/// Second review of row 44, 2: an entry for a core that is gone (its socket removed) ends, not after a day.
+/// Second review of row 44, 2: an entry for a core that is gone (its socket missing for a minute) ends, not after a
+/// day.
 #[test]
 fn a_brief_for_a_core_that_is_gone_is_dropped() {
     let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
@@ -396,11 +397,37 @@ fn a_brief_for_a_core_that_is_gone_is_dropped() {
     leave_pending(&gone, &k.teams.join("shop"), json!({}));
     let rt = Runtime::new("t", Some(gone));
     team::rearm();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(80); // after a minute without it
     while team::pending_brief(&rt, "t-new").is_some() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     assert_eq!(team::pending_brief(&rt, "t-new"), None);
+}
+
+/// Third review of row 44, 1: a core starting again (an update) has no socket for a moment; its agents live on,
+/// and still get their brief.
+#[test]
+fn a_brief_still_goes_after_its_core_started_again() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    std::fs::remove_file(&rt.sock).unwrap(); // the core stops
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let again = testkit::FakeCore::start(&rt.sock, answers(vec![live("builder", "t-lead", true)]));
+    assert_eq!(briefs_to(&again, "t-new", 1).len(), 1);
+    drop(core);
+}
+
+/// Third review of row 44, 2: an entry made when the core couldn't say which terminal it was still briefs it.
+#[test]
+fn a_brief_whose_terminal_was_not_known_still_goes() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}, "created_ms": 5}));
+    core.answer("terminal.read", json!({"text": "> "}));
+    leave_pending(&rt.sock, &k.teams.join("shop"), json!({"created_ms": null}));
+    team::rearm();
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
 }
 
 /// Second review of row 44, 3: a brief typed a day ago whose label never took stays recorded: Start again types

@@ -165,7 +165,10 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
 /// leaves the brief to its holder, rather than wait out its send and hold up the team's other agents.
 fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Result<(), BrainError> {
     let (dir, k) = (briefs_dir(), key(rt, t));
-    let Some(_claim) = claim_or_log(&dir, &k, t) else { return Ok(()) };
+    let Some(_claim) = claim_or_log(&dir, &k, t) else {
+        arm(rt, t, role, task, tm, false); // should the holder's send fail, a watcher follows up
+        return Ok(());
+    };
     send_claimed(rt, t, role, task, tm, &dir, &k)
 }
 
@@ -211,7 +214,11 @@ fn send_claimed(
     if label_briefed(rt, t) {
         pending(dir, |all| drop(all.remove(k)));
     } else {
-        pending(dir, |all| all.entry(k.into()).or_insert_with(|| Pending::of(rt, t)).sent = true);
+        let now = Pending { sent: true, ..Pending::of(rt, t) };
+        pending(dir, |all| match all.get_mut(k) {
+            Some(p) if !other_terminal(p.created_ms, now.created_ms) => p.sent = true,
+            _ => drop(all.insert(k.into(), now)),
+        });
         watch(dir.to_path_buf(), k.into()); // it sets the label later
     }
     Ok(())
@@ -388,7 +395,7 @@ fn arm(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, truste
     };
     pending(&dir, |all| {
         // one left for an earlier terminal of this id is replaced
-        if all.get(&k).is_none_or(|old| old.created_ms != p.created_ms) {
+        if all.get(&k).is_none_or(|old| other_terminal(old.created_ms, p.created_ms)) {
             all.insert(k.clone(), p);
         }
     });
@@ -416,15 +423,33 @@ fn watch(dir: PathBuf, k: String) {
     });
 }
 
-/// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day.
-fn poll_every(waited_ms: i64) -> Option<Duration> {
+/// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day. A
+/// typed brief stays recorded until its label is set or its terminal ends: after a day, every 5 minutes.
+fn poll_every(waited_ms: i64, sent: bool) -> Option<Duration> {
     if waited_ms < 600_000 {
         Some(Duration::from_secs(2))
     } else if waited_ms < 86_400_000 {
         Some(Duration::from_secs(30))
     } else {
-        None
+        sent.then_some(Duration::from_secs(300))
     }
+}
+
+/// Another terminal of the same id: only when both are known, as a core that didn't answer leaves one unknown.
+fn other_terminal(a: Option<u64>, b: Option<u64>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a != b)
+}
+
+/// How long a core's socket may be missing (a core starting again, for an update) before its agents count as gone.
+const NO_SOCKET: Duration = Duration::from_secs(60);
+
+/// Drops `read`, unless a newer start replaced it meanwhile.
+fn drop_if_same(dir: &Path, k: &str, read: &Pending) {
+    pending(dir, |all| {
+        if all.get(k) == Some(read) {
+            all.remove(k);
+        }
+    });
 }
 
 /// The team and role as they are now: an edit while the prompt was up is in the brief.
@@ -436,28 +461,39 @@ fn current(p: &Pending) -> Option<(Team, Role)> {
 }
 
 fn follow(dir: &Path, k: &str) {
-    let done = || drop(pending(dir, |all| drop(all.remove(k))));
+    let (mut no_socket, mut told) = (None::<Instant>, false);
     loop {
         let Some(p) = pending(dir, |_| {}).remove(k) else { return }; // briefed, or dropped, elsewhere
-        // a typed brief stays recorded until its label is set or its terminal ends, however long that takes
-        let waited = Timestamp::now().as_millisecond() - p.since_ms;
-        let Some(every) = poll_every(waited).or(p.sent.then_some(Duration::from_secs(30))) else { return done() };
+        let done = || drop_if_same(dir, k, &p);
+        let Some(every) = poll_every(Timestamp::now().as_millisecond() - p.since_ms, p.sent) else { return done() };
         std::thread::sleep(every);
         let rt = Runtime::new(&p.session, Some(p.sock.clone()));
         let info = match rt.get(&p.address) {
             Ok(info) => info,
             Err(e) if ["not_found", "machine_unknown"].contains(&e.kind.as_str()) => return done(),
-            Err(_) if !p.sock.exists() => return done(), // its core is gone, and its terminals with it
-            Err(_) => continue,                          // a timeout, or its core starting again: look again
+            Err(_) if !p.sock.exists() => {
+                // its core is gone, and its terminals with it, once its socket stays away
+                if no_socket.get_or_insert_with(Instant::now).elapsed() >= NO_SOCKET {
+                    return done();
+                }
+                continue;
+            }
+            Err(_) => continue, // a timeout, or its core starting again: look again
         };
-        let another = info["created_ms"].as_u64() != p.created_ms; // the id was given again
-        if another || info["state"] == "finished" || info["labels"][BRIEFED] == "1" {
+        no_socket = None;
+        if other_terminal(info["created_ms"].as_u64(), p.created_ms)
+            || info["state"] == "finished"
+            || info["labels"][BRIEFED] == "1"
+        {
             return done();
         }
         let Some(_claim) = claim_or_log(dir, k, &p.address) else { continue }; // a start of this agent is at it
         if p.sent {
             if label_briefed(&rt, &p.address) {
                 return done();
+            }
+            if !std::mem::replace(&mut told, true) {
+                eprintln!("brain: {} had its brief, and its label can't be set: trying again", p.address);
             }
             continue;
         }
@@ -769,9 +805,12 @@ mod tests {
 
     #[test]
     fn a_watcher_looks_less_often_after_ten_minutes_and_gives_up_after_a_day() {
-        assert_eq!(poll_every(0), Some(Duration::from_secs(2)));
-        assert_eq!(poll_every(600_000), Some(Duration::from_secs(30)));
-        assert_eq!(poll_every(86_400_000), None);
+        assert_eq!(poll_every(0, false), Some(Duration::from_secs(2)));
+        assert_eq!(poll_every(600_000, false), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, false), None);
+        // a typed brief's label is tried for as long as its terminal lives, every 5 minutes after a day
+        assert_eq!(poll_every(600_000, true), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, true), Some(Duration::from_secs(300)));
     }
 
     /// Review of row 44, 1: a start doesn't wait for a brief under way (up to 90 s, holding up the team's other
@@ -791,12 +830,32 @@ mod tests {
         let rt = Runtime::new("t", Some(sock));
         let (dir, k) = (briefs_dir(), key(&rt, "t1"));
         let _held = claim(&dir, &k, true).unwrap().unwrap(); // a watcher typing the brief
-        let second =
-            std::thread::spawn(move || send_brief(&rt, "t1", &Role::new("b", "claude"), None, &Team::default()));
+        let second = {
+            let rt = rt.clone();
+            std::thread::spawn(move || send_brief(&rt, "t1", &Role::new("b", "claude"), None, &Team::default()))
+        };
         std::thread::sleep(Duration::from_secs(1));
         assert!(second.is_finished(), "it waited for the brief under way");
         second.join().unwrap().unwrap();
         assert!(core.calls("terminal.send").is_empty(), "sent twice");
+        // third review, 3: should that send fail, a watcher follows up
+        assert_eq!(pending_brief(&rt, "t1"), Some(false), "left to nobody");
+    }
+
+    /// Third review of row 44, 3: a watcher drops only the entry it read, never a newer start's.
+    #[test]
+    fn a_watcher_drops_only_the_entry_it_read() {
+        use crate::review::testkit::{ENV, Temp};
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let dir = tmp.0.join("briefs");
+        let read = Pending { address: "t1".into(), since_ms: 1, ..Pending::default() };
+        let newer = Pending { since_ms: 2, ..read.clone() };
+        pending(&dir, |all| drop(all.insert("k".into(), newer.clone())));
+        drop_if_same(&dir, "k", &read);
+        assert_eq!(pending(&dir, |_| {}).get("k"), Some(&newer));
+        drop_if_same(&dir, "k", &newer);
+        assert!(pending(&dir, |_| {}).is_empty());
     }
 
     #[test]
