@@ -342,11 +342,12 @@ impl Builder {
             Some("task_started") => self.push(What::Prompt, String::new()),
             Some("task_complete") => self.push(What::End, TURN_ENDS.into()),
             Some("turn_aborted") => {
-                // stopped at a tool call when the turn's last call was refused
+                // stopped at a tool call when the turn's last call was refused and the agent said nothing after it
                 let at_tool = (self.steps.iter().rev())
                     .take_while(|s| s.what != What::Prompt)
                     .find_map(|s| match s.what {
                         What::Call { refused, .. } => Some(refused),
+                        What::Say => Some(false),
                         _ => None,
                     })
                     .unwrap_or(false);
@@ -524,6 +525,23 @@ mod tests {
                 "pending call AskUserQuestion: Which one?",
             ]
         );
+    }
+
+    #[test]
+    fn codex_turn_aborted_is_at_a_tool_only_with_nothing_said_after_the_refused_call() {
+        let aborted = |after: &[Value]| {
+            let mut v = vec![
+                codex(json!({"type": "task_started"})),
+                codex(json!({"type": "function_call", "name": "exec_command", "call_id": "c1",
+                             "arguments": "{\"cmd\": \"rm x\"}"})),
+                codex(json!({"type": "function_call_output", "call_id": "c1", "output": "rejected by user"})),
+            ];
+            v.extend_from_slice(after);
+            v.push(codex(json!({"type": "turn_aborted"})));
+            steps(&rows(&v)).last().map(|s| s.what.clone())
+        };
+        assert_eq!(aborted(&[]), Some(What::Aborted { at_tool: true }));
+        assert_eq!(aborted(&[codex_says("assistant", "I will not")]), Some(What::Aborted { at_tool: false }));
     }
 
     #[test]

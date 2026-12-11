@@ -40,8 +40,8 @@ pub fn prompt(kind: &str, alarm: Option<&str>, features: &Features, window: &str
 const ALARM_FEATURES: usize = 5;
 
 /// Part 8's prompt for a turn point, where no alarm fired: no alarm sentence, no `Detector:` line and none of the five
-/// alarm features (10 features shown). With `export(.., Some(_), ..)` training and evaluation rows both use it, so the
-/// two read alike.
+/// alarm features (10 features shown). With `export(.., Some(_), ..)` training, evaluation and probe rows all
+/// use it, so they read alike.
 pub fn prompt_for_turns(kind: &str, features: &Features, window: &str) -> String {
     render("You are the state reader for a coding agent.", kind, "", ALARM_FEATURES, features, window)
 }
@@ -110,12 +110,13 @@ impl Counts {
 
 /// Writes `eval.jsonl` (settled public stretches), `train.jsonl` (training-log rows at an alarm) and `probes.jsonl`
 /// into `out`, each line `{..., prompt}`. `logs` is (folder, `status::Agent::source`, public); `trainlog` is a build's
-/// folder; `probes` the frozen `probes.jsonl` (a missing file gives none). With `turns` (`Some(stuck_cap)`),
-/// `train.jsonl` holds turn points instead of training-log rows (see `turn_training`), and the training and
-/// evaluation rows use `prompt_for_turns`.
+/// folder, needed without `turns` and ignored with it; `probes` the frozen `probes.jsonl` (a missing file gives none). With `turns` (`Some(stuck_cap)`),
+/// `train.jsonl` holds turn points instead of training-log rows (see `turn_training`), and the training, evaluation
+/// and probe rows all use `prompt_for_turns`, so probes are scored with the prompt the adapter trained on. A log
+/// reached twice (a repeated folder, or overlapping folders) is read once.
 pub fn export(
     logs: &[(PathBuf, &str, bool)],
-    trainlog: &Path,
+    trainlog: Option<&Path>,
     probes: &Path,
     turns: Option<usize>,
     out: &Path,
@@ -125,12 +126,19 @@ pub fn export(
 
 fn export_chunked(
     logs: &[(PathBuf, &str, bool)],
-    trainlog: &Path,
+    trainlog: Option<&Path>,
     probes: &Path,
     turns: Option<usize>,
     out: &Path,
     chunk_logs: usize,
 ) -> std::io::Result<Value> {
+    let trainlog = match (trainlog, turns) {
+        (Some(t), None) => Some(t),
+        (None, None) => {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "--trainlog is needed without --turns"));
+        }
+        (_, Some(_)) => None,
+    };
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(out)?;
@@ -142,6 +150,9 @@ fn export_chunked(
         .iter()
         .flat_map(|(root, source, public)| adapters::glob_deep(root).into_iter().map(move |p| (p, *source, *public)))
         .collect();
+    let mut seen = std::collections::HashSet::new();
+    let files: Vec<_> =
+        files.into_iter().filter(|(p, ..)| seen.insert(p.canonicalize().unwrap_or(p.clone()))).collect();
     read += files.len() as u64;
     // each chunk's labelled public stretches with their raw windows; scrubbing and counting stay serial, in input order
     for chunk in files.chunks(chunk_logs) {
@@ -171,7 +182,7 @@ fn export_chunked(
     let mut extra = Map::new();
     if let Some(cap) = turns {
         extra = turn_training(&files, cap, chunk_logs, &mut counts, &mut train)?;
-    } else if let Ok(file) = std::fs::File::open(trainlog.join("trainlog.jsonl")) {
+    } else if let Some(Ok(file)) = trainlog.map(|t| std::fs::File::open(t.join("trainlog.jsonl"))) {
         for line in std::io::BufReader::new(file).split(b'\n') {
             let Ok(r) = serde_json::from_slice::<Row>(&line?) else {
                 counts.add("train", "unreadable");
@@ -206,7 +217,10 @@ fn export_chunked(
             };
             let base = r.session.strip_prefix("probe-").unwrap_or(&r.session);
             let text = counts.scrub(&r.text);
-            let prompt = prompt(&r.kind, r.alarm.as_deref(), &r.features, &text);
+            let prompt = match turns {
+                Some(_) => prompt_for_turns(&r.kind, &r.features, &text),
+                None => prompt(&r.kind, r.alarm.as_deref(), &r.features, &text),
+            };
             let kind = v["trigger_kind"].as_str().unwrap_or("none");
             writeln!(out_probes, "{}", json!({"id": r.id, "base": base, "trigger_kind": kind, "prompt": prompt}))?;
             counts.add("probes", if base.ends_with("stuck") { "stuck" } else { "progress" });
@@ -238,20 +252,31 @@ fn turn_training(
         let points = turns::points(&log, turns::EVERY, public).into_iter().enumerate();
         Some((log, points.filter(|(_, (p, _))| p.public && !p.staged && p.label.is_some()).collect::<Vec<_>>()))
     };
-    // (sha256, stuck, file, point within its log): numbers only
+    // (sha256, stuck, file, point within its log, resumed-copy key): numbers only
     let mut found = vec![];
     for (c, chunk) in files.chunks(chunk_logs).enumerate() {
         let keys = stretches::par_logs(chunk, |path, source, public| {
             let points = trainable(path, source, public).map(|(_, p)| p).unwrap_or_default();
             let key = |p: &turns::Point| <[u8; 32]>::from(Sha256::digest(format!("{}{}", p.session, p.at)));
-            points.into_iter().map(|(i, (p, _))| (key(&p), p.label.as_deref() == Some("stuck"), i)).collect::<Vec<_>>()
+            // a resumed copy repeats the point in another session: same kind, time and features (`stuck.py
+            // resumed_components`)
+            let copy = |p: &turns::Point| {
+                <[u8; 32]>::from(Sha256::digest(format!("{}|{}|{:?}", p.kind, p.at, p.features.values())))
+            };
+            let row = |(i, (p, _)): (usize, (turns::Point, usize))| {
+                (key(&p), p.label.as_deref() == Some("stuck"), i, copy(&p))
+            };
+            points.into_iter().map(row).collect::<Vec<_>>()
         });
         stretches::held(keys.len());
         for (f, keys) in keys.into_iter().enumerate() {
-            found.extend(keys.into_iter().map(|(key, stuck, i)| (key, stuck, c * chunk_logs + f, i)));
+            found.extend(keys.into_iter().map(|(key, stuck, i, copy)| (key, stuck, c * chunk_logs + f, i, copy)));
         }
     }
     found.sort_unstable();
+    // at most one copy of a resumed point: the first in sha256(session + at) order
+    let mut copies = std::collections::HashSet::new();
+    found.retain(|r| copies.insert(r.4));
     let stuck = found.iter().filter(|r| r.1).count();
     let mut chosen: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for r in found.iter().filter(|r| r.1).take(cap).chain(found.iter().filter(|r| !r.1).take(4 * cap)) {
@@ -682,7 +707,7 @@ mod tests {
         let logs = w.public_log();
         let report = export(
             &logs,
-            &w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))]),
+            Some(&w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))])),
             &w.path("none"),
             None,
             &w.path("out"),
@@ -714,7 +739,7 @@ mod tests {
         let build = w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), Some("key sk-ant-abcdefghijklmnop"))]);
         let run = |chunk| {
             stretches::MOST_HELD.with(|m| m.set(0));
-            let report = export_chunked(&logs, &build, &w.path("none"), None, &w.path("out"), chunk).unwrap();
+            let report = export_chunked(&logs, Some(&build), &w.path("none"), None, &w.path("out"), chunk).unwrap();
             let eval = std::fs::read(w.path("out/eval.jsonl")).unwrap();
             (report, eval, stretches::MOST_HELD.with(|m| m.get()))
         };
@@ -737,7 +762,7 @@ mod tests {
             ("asking", false, Some("repeat_error"), None),
             ("stuck", false, Some("repeat_error"), None),
         ]);
-        export(&[], &build, &w.path("none"), None, &w.path("out")).unwrap();
+        export(&[], Some(&build), &w.path("none"), None, &w.path("out")).unwrap();
         let train = w.lines("train.jsonl");
         let labels: Vec<_> = train.iter().map(|r| r["label"].as_str().unwrap()).collect();
         assert_eq!(labels, ["progress", "stuck"]);
@@ -756,7 +781,7 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
         let probes = w.path("probes.jsonl");
         std::fs::write(&probes, b"garbage\n").unwrap();
-        let report = export(&[], &build, &probes, None, &w.path("out")).unwrap();
+        let report = export(&[], Some(&build), &probes, None, &w.path("out")).unwrap();
         assert_eq!(w.lines("train.jsonl").len(), 2);
         assert_eq!((&report["rows"]["train|unreadable"], &report["rows"]["probes|unreadable"]), (&json!(2), &json!(1)));
     }
@@ -770,7 +795,7 @@ mod tests {
             ("candidates", false, Some("repeat_error"), None),
             (moments::STUCK, false, Some("repeat_error"), None),
         ]);
-        let report = export(&[], &build, &w.path("none"), None, &w.path("out")).unwrap();
+        let report = export(&[], Some(&build), &w.path("none"), None, &w.path("out")).unwrap();
         assert_eq!(w.lines("train.jsonl").len(), 1);
         assert_eq!(report["rows"]["train|stuck"], 1);
     }
@@ -824,10 +849,10 @@ mod tests {
             let key = |r: &Value| (r["session"].to_string(), r["at"].to_string(), r["label"].to_string());
             w.lines("eval.jsonl").iter().map(key).collect()
         };
-        export(&logs, &build, &none, None, &w.path("out")).unwrap();
+        export(&logs, Some(&build), &none, None, &w.path("out")).unwrap();
         let before = keys(&w);
         assert!(!before.is_empty());
-        let report = export(&logs, &build, &none, Some(2), &w.path("out")).unwrap();
+        let report = export(&logs, Some(&build), &none, Some(2), &w.path("out")).unwrap();
         assert_eq!(keys(&w), before);
         let train = w.lines("train.jsonl");
         assert_eq!(train.len(), 4, "{report}");
@@ -846,12 +871,12 @@ mod tests {
         let ends = "spppp".repeat(6);
         let logs = vec![(w.turns("pub", "t.jsonl", &ends), "claude-code", true)];
         let build = w.trainlog(&[]);
-        export(&logs, &build, &w.path("none"), Some(2), &w.path("out")).unwrap();
+        export(&logs, Some(&build), &w.path("none"), Some(2), &w.path("out")).unwrap();
         let first = std::fs::read(w.path("out/train.jsonl")).unwrap();
         let labels = w.train_labels();
         assert_eq!(labels.iter().filter(|l| *l == "stuck").count(), 2);
         assert_eq!(labels.iter().filter(|l| *l == "progress").count(), 8);
-        export(&logs, &build, &w.path("none"), Some(2), &w.path("out")).unwrap();
+        export(&logs, Some(&build), &w.path("none"), Some(2), &w.path("out")).unwrap();
         assert_eq!(std::fs::read(w.path("out/train.jsonl")).unwrap(), first);
     }
 
@@ -859,7 +884,7 @@ mod tests {
     fn turn_training_builds_windows_only_for_chosen_rows() {
         let w = World::new();
         let logs = vec![(w.turns("pub", "t.jsonl", &"spppp".repeat(6)), "claude-code", true)];
-        let report = export(&logs, &w.trainlog(&[]), &w.path("none"), Some(2), &w.path("out")).unwrap();
+        let report = export(&logs, Some(&w.trainlog(&[])), &w.path("none"), Some(2), &w.path("out")).unwrap();
         assert_eq!(report["train_windows"], 10, "{report}");
         assert_eq!(report["turn_points"], json!({"stuck": 6, "progress": 24}));
     }
@@ -882,10 +907,66 @@ mod tests {
         write(&staged_dir, "g.jsonl", &rows);
         let logs =
             vec![(public, "claude-code", true), (owner, "claude-code", false), (staged_dir, "claude-code", true)];
-        export(&logs, &w.trainlog(&[]), &w.path("none"), Some(5), &w.path("out")).unwrap();
+        export(&logs, Some(&w.trainlog(&[])), &w.path("none"), Some(5), &w.path("out")).unwrap();
         let mut labels = w.train_labels();
         labels.sort();
         assert_eq!(labels, ["progress", "stuck"]);
+    }
+
+    #[test]
+    fn the_trainlog_is_needed_only_without_turns() {
+        let w = World::new();
+        let logs = vec![(w.turns("pub", "t.jsonl", "sp"), "claude-code", true)];
+        export(&logs, None, &w.path("none"), Some(5), &w.path("out")).unwrap();
+        assert_eq!(w.train_labels().len(), 2);
+        let e = export(&logs, None, &w.path("none"), None, &w.path("out2")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(e.to_string().contains("--trainlog"), "{e}");
+        assert!(!w.path("out2").exists());
+    }
+
+    #[test]
+    fn probes_use_the_turns_prompt_in_turns_mode() {
+        let w = World::new();
+        let build = w.trainlog(&[(moments::STUCK, false, Some("repeat_error"), None)]);
+        // a probe row has the training log's shape
+        let probes = w.path("probes.jsonl");
+        std::fs::copy(build.join("trainlog.jsonl"), &probes).unwrap();
+        let probe = |turns| {
+            export(&[], Some(&build), &probes, turns, &w.path("out")).unwrap();
+            w.lines("probes.jsonl")[0]["prompt"].as_str().unwrap().to_string()
+        };
+        assert!(probe(None).contains("Detector: repeat_error"));
+        let p = probe(Some(1));
+        assert_eq!(p, prompt_for_turns("claude", &Features::default(), "window 0"));
+    }
+
+    #[test]
+    fn turn_training_reads_a_repeated_path_once() {
+        let w = World::new();
+        let dir = w.turns("pub", "t.jsonl", "spsp");
+        let build = w.trainlog(&[]);
+        let files = |logs: &[(PathBuf, &str, bool)]| {
+            export(logs, Some(&build), &w.path("none"), Some(5), &w.path("out")).unwrap();
+            ["eval.jsonl", "train.jsonl"].map(|f| std::fs::read(w.path("out").join(f)).unwrap())
+        };
+        let once = files(&[(dir.clone(), "claude-code", true)]);
+        // the same folder twice, once through a path that differs only in spelling
+        let twice = files(&[(dir.clone(), "claude-code", true), (dir.join("."), "claude-code", true)]);
+        assert!(!once[1].is_empty());
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn turn_training_picks_one_resumed_copy_of_a_point() {
+        let w = World::new();
+        let dir = w.turns("pub", "t.jsonl", "spsp");
+        std::fs::copy(dir.join("t.jsonl"), dir.join("u.jsonl")).unwrap();
+        export(&[(dir, "claude-code", true)], Some(&w.trainlog(&[])), &w.path("none"), Some(5), &w.path("out"))
+            .unwrap();
+        let ats: Vec<_> = w.lines("train.jsonl").iter().map(|r| r["at"].to_string()).collect();
+        let distinct: BTreeSet<_> = ats.iter().collect();
+        assert_eq!((ats.len(), distinct.len()), (4, 4), "{ats:?}");
     }
 
     use crate::reviewer::net::tests::{ok, serve};

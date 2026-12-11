@@ -32,11 +32,16 @@ def _window(prompt):
     return prompt[a + 10:b] if 0 <= a < b else prompt
 
 
-def folds(export, groups_path, out, test_public=stuck.TEST_PUBLIC):
+def folds(export, groups_path, out, test_public=None):
+    """`test_public` None: the default file, and no test-public sessions while it does not exist yet; a file named
+    on purpose must exist."""
     with open(groups_path) as f:
         meta = json.load(f)
     groups = meta['groups']
-    final = stuck.test_public_sessions(test_public)
+    if test_public is None and not os.path.exists(stuck.TEST_PUBLIC):
+        final = set()
+    else:
+        final = stuck.test_public_sessions(test_public or stuck.TEST_PUBLIC)
     ev = stuck.read_rows(os.path.join(export, 'eval.jsonl'))
     tr = stuck.read_rows(os.path.join(export, 'train.jsonl'))
     ungrouped = sorted({r['session'] for r in ev if r['session'] not in groups})
@@ -126,7 +131,7 @@ def main(argv):
     p.add_argument('oof', nargs='?', help='compare: the baseline oof.jsonl')
     p.add_argument('--groups')
     p.add_argument('--out')
-    p.add_argument('--test-public', default=stuck.TEST_PUBLIC)
+    p.add_argument('--test-public', help='default: the testset file; none if it does not exist')
     a = p.parse_args(argv)
     if a.cmd == 'folds':
         if not (a.groups and a.out):

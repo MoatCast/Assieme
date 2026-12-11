@@ -199,3 +199,19 @@ def test_folds_leave_out_test_public_sessions(tmp_path):
     for d in ['fold-0', 'fold-1', 'fold-3', 'fold-4', 'final']:
         p = sessions(tmp_path / 'o' / d / 'train.jsonl')
         assert 'p-pub' not in p
+
+
+
+def test_folds_take_a_missing_default_test_public_as_none(tmp_path):
+    exp, gp = setup(tmp_path)
+    # the default file lives under XDG_STATE_HOME: an empty fixture folder here, never the real state
+    env = {**os.environ, 'XDG_STATE_HOME': str(tmp_path / 'state')}
+    folds = lambda out, *more: subprocess.run([sys.executable, os.path.join(HERE, 'reader.py'), 'folds', str(exp),
+                                               '--groups', str(gp), '--out', str(tmp_path / out), *more],
+                                              capture_output=True, text=True, env=env)
+    r = folds('o')
+    assert r.returncode == 0, r.stderr
+    assert 'p-a1' in sessions(tmp_path / 'o' / 'fold-0' / 'train.jsonl')
+    # a file named on purpose must exist
+    r = folds('o2', '--test-public', str(tmp_path / 'missing.jsonl'))
+    assert r.returncode != 0 and 'FileNotFoundError' in r.stderr

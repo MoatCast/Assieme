@@ -235,9 +235,10 @@ enum ReaderCmd {
         /// A public set with `claude` and `codex` folders of logs (repeatable).
         #[arg(long, value_name = "DIR")]
         public_dir: Vec<PathBuf>,
-        /// A build of the training log (the folder holding `trainlog.jsonl`).
+        /// A build of the training log (the folder holding `trainlog.jsonl`); needed without `--turns`, ignored with
+        /// it.
         #[arg(long, value_name = "DIR")]
-        trainlog: PathBuf,
+        trainlog: Option<PathBuf>,
         /// The frozen `probes.jsonl` (default: `<state>/ladder/probes/probes.jsonl`).
         #[arg(long, value_name = "FILE")]
         probes: Option<PathBuf>,
@@ -704,7 +705,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 logs.push((d.join("codex"), "codex", true));
             }
             let probes = probes.unwrap_or_else(|| crate::quiet::state_dir().join("ladder/probes/probes.jsonl"));
-            match reader::export(&logs, &trainlog, &probes, turns, &out) {
+            match reader::export(&logs, trainlog.as_deref(), &probes, turns, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0
