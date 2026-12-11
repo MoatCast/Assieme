@@ -186,7 +186,7 @@ test("a fix pressed once can't be pressed again until it changes; the view refre
 });
 
 test("brain offline shows Reconnecting", async () => {
-  b.teamView.mockRejectedValue("no brain");
+  b.teamView.mockRejectedValue("cannot reach /Users/me/.local/state/assieme/brain.sock: Connection refused (os error 61)");
   render(<Terminals team="shop" pollMs={3000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
   await flush();
   expect(screen.getByText("Reconnecting…")).toBeTruthy();

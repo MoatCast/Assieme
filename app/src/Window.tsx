@@ -107,7 +107,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   /** The palette's "Stop team…": Shell's stop sheet. */
   onStopTeam?: () => void;
 }) {
-  const { map, waiting, offline, refresh } = useTeamMap(team, pollMs);
+  const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -371,7 +371,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   return (
     <div className="window">
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}>
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} answeredAt={offline ? undefined : answeredAt}>
           <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
       </div>
       <div ref={panel} className="window-panel">
@@ -382,7 +382,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
         {!reviewing && merged && (selectedPane?.role === merged.role || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
         {!reviewing && selectedPane && (
-          <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} full={full} onFullSize={setFull} watchOnly={watchOnly}
+          <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull} watchOnly={watchOnly}
             fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === today())}
             waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
             failed={failedStart(starting, team, selectedPane.role, map.panes)}

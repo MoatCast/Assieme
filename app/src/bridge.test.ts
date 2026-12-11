@@ -123,7 +123,7 @@ test("the new brain calls use the brain's method names", async () => {
   const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, tipApply, getSettings } = bridge;
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
-    [() => teamMap("t"), "team.map", { team: "t" }], [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
+    [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
     [() => tipApply("t", "x"), "tip.apply", { team: "t", tip: "x" }], [() => stopTeam("t"), "team.stop", { team: "t" }],
     [() => listTeams(), "teams.list", {}], [() => activityList("t", "you"), "activity.list", { team: "t", filter: "you" }],
     [() => activityUndo("i"), "activity.undo", { id: "i" }], [() => getSettings(), "settings.get", {}],
@@ -135,6 +135,8 @@ test("the new brain calls use the brain's method names", async () => {
     await call();
     expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params });
   }
+  await teamMap("t"); // waits longer: a busy Mac has taken 32 s to answer
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.map", params: { team: "t" }, timeoutS: 60 });
 });
 
 test("NotAvailableYet names its action and is recognised", () => {

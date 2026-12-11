@@ -351,7 +351,8 @@ impl Tools {
         // The same limits as teammap's automatic fixes.
         let auto = settings::load(None)["fixes"][action] == "auto"
             && built["found"] != true
-            && (action != "compact" || p["memory_full"] == true);
+            && (action != "compact" || p["memory_full"] == true)
+            && Self::fix_button(p, action).is_some_and(|b| b["ask"] != true);
         Ok(json!({"available": true, "auto": auto, "text": p["fix"]["text"]}))
     }
 

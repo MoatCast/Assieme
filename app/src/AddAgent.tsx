@@ -7,6 +7,7 @@ import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import { effortLabel } from "./ModelMenu";
 import ToolPicker from "./ToolPicker";
+import { and } from "./listModel";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
@@ -27,6 +28,17 @@ export function nextName(kind: string, taken: string[]) {
   return `${kind}-${n}`;
 }
 
+/** `n` free names in turn: builder-4, builder-5, … */
+function nextNames(kind: string, taken: string[], n: number) {
+  const names: string[] = [];
+  while (names.length < n) names.push(nextName(kind, [...taken, ...names]));
+  return names;
+}
+
+const MAX_AT_ONCE = 10;
+/** Why adds failed, each reason with the names it stopped; `started` of the ones asked for went through. */
+type Problem = { failed: [why: string, names: string[]][]; started: number; several: boolean };
+
 /** The last agent added to a team: its coding agent, model, thinking and who it reports to, offered again next time. */
 type Last = { agent: AgentKind; model: string; effort: string; parent: string };
 const lastKey = (team: string) => `assieme.add-agent.${team}`;
@@ -37,7 +49,7 @@ function lastOf(team: string): Partial<Last> {
 const Caret = () => <span className="caret" aria-hidden="true">▾</span>;
 const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
 
-/** One more agent for a running team, Paper "Add agent": a side panel with one row per choice. */
+/** One or more agents for a running team, Paper "Add agent": a side panel with one row per choice. */
 export default function AddAgent({ team, roles, clis, onClose }: {
   team: string;
   roles: string[];
@@ -48,7 +60,10 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const [last] = useState(() => lastOf(team));
   // every name the team holds, stopped agents' too (its saved roles), not only the running ones
   const band = useBand(team);
-  const taken = [...new Set([...roles, ...Object.keys(band)])];
+  const [added, setAdded] = useState<string[]>([]); // added from this sheet, before the team's next poll shows them
+  const taken = [...new Set([...roles, ...Object.keys(band), ...added])];
+  const [count, setCount] = useState(1);
+  const many = count > 1;
   const [kind, setKind] = useState<Kind>("builder");
   const [name, setName] = useState(nextName("builder", taken));
   const [named, setNamed] = useState(false);
@@ -71,7 +86,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const [parent, setParent] = useState(last.parent !== undefined && (!last.parent || roles.includes(last.parent)) ? last.parent : roles[0] ?? "");
   const [task, setTask] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<Problem | null>(null);
   const adding = useRef(false); // a second click before React re-renders must not add a second agent
 
   const takenKey = taken.join(" ");
@@ -111,22 +126,37 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   };
   const modelLabel = cli?.models.find((m) => m.id === model)?.label;
   const codingAgent = [kindName(agent), modelLabel, effort && effortLabel(effort)].filter(Boolean).join(", ");
+  const names = many ? nextNames(kind, taken, count) : [name.trim()];
+  const addLabel = many ? `Add ${count} agents` : "Add agent";
   const add = async () => {
     if (adding.current) return;
     adding.current = true;
     setPending(true);
-    setError("");
-    try {
-      await addAgentWith(team, { name: name.trim(), agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
-        container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
+    setProblem(null);
+    const started: string[] = [];
+    const failed = new Map<string, string[]>();
+    for (const n of names) { // one at a time: one that fails doesn't stop the rest
+      try {
+        await addAgentWith(team, { name: n, agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
+          container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
+        started.push(n);
+      } catch (e) {
+        const why = isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message;
+        failed.set(why, [...(failed.get(why) ?? []), n]);
+      }
+    }
+    adding.current = false;
+    setPending(false);
+    if (started.length) {
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
       try { localStorage.setItem(lastKey(team), JSON.stringify({ agent, model, effort, parent } satisfies Last)); } catch { /* not remembered */ }
-      onClose();
-    } catch (e) {
-      setError(isNotAvailableYet(e) ? (e as Error).message : fieldOf(e).message);
-    } finally {
-      adding.current = false;
-      setPending(false);
+    }
+    if (!failed.size) return onClose();
+    setProblem({ failed: [...failed], started: started.length, several: names.length > 1 });
+    if (names.length > 1) { // Add now asks only for the ones that are missing
+      setAdded((a) => [...a, ...started]);
+      setCount(names.length - started.length);
+      setNamed(false);
     }
   };
   const copy = kinds[kind]?.job ?? (kind === "builder" ? "Writes the change in its own copy." : "");
@@ -134,17 +164,28 @@ export default function AddAgent({ team, roles, clis, onClose }: {
 
   return (
     <>
-      <SidePanel title="Add agent" subtitle={<>Joins <code>{team}</code> in its own copy.</>} onClose={onClose}
-        icon={<Musician instrument={guessSeat(name).musician} role={name} state="idle" noDot />}
+      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy.</>} onClose={onClose}
+        icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
         footer={<>
           <TextAction onClick={onClose}>Cancel</TextAction>
-          <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : "Add agent"}</Key>
+          <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : addLabel}</Key>
         </>}>
         <div className="sp-body sp-rows">
-          <label className="sp-row">
-            <span className="sp-label">Name</span>
-            <input {...PLAIN_TEXT} className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
-          </label>
+          <div className="sp-row">
+            <span className="sp-label">How many</span>
+            <div className="sp-step" role="group" aria-label="How many">
+              <button type="button" aria-label="One fewer" disabled={pending || !many} onClick={() => setCount(count - 1)}>−</button>
+              <output>{count}</output>
+              <button type="button" aria-label="One more" disabled={pending || count >= MAX_AT_ONCE} onClick={() => setCount(count + 1)}>+</button>
+            </div>
+            {many && <span className="sp-soft">Named <code>{names[0]}</code> to <code>{names[count - 1]}</code></span>}
+          </div>
+          {!many && (
+            <label className="sp-row">
+              <span className="sp-label">Name</span>
+              <input {...PLAIN_TEXT} className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
+            </label>
+          )}
           <div className="sp-row">
             <span className="sp-label">Role</span>
             <div className="sp-grow">
@@ -201,7 +242,9 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <span className="sp-label">First task</span>
             <div className="sp-grow">
               <input {...PLAIN_TEXT} className="sp-input" aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={(e) => setTask(e.target.value)} />
-              {parent && <span className="sp-small">Or <code>{parent}</code> hands one out.</span>}
+              {many
+                ? <span className="sp-small">Each of the {count} starts on it.{parent && <> Or <code>{parent}</code> hands work out.</>}</span>
+                : parent && <span className="sp-small">Or <code>{parent}</code> hands one out.</span>}
             </div>
           </div>
           <div className="sp-row top">
@@ -214,7 +257,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                 </div>
                 <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />
               </div>
-              {inContainer && <ContainerLine key={agent} agent={agent} action="Add agent" onReady={setContainerReady} />}
+              {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} />}
               {inContainer && SHAREABLE.includes(agent) && (
                 <div className="sp-switch">
                   <div className="sp-grow" style={{ gap: 2 }}>
@@ -226,12 +269,24 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               )}
             </div>
           </div>
-          {error && <p className="sp-error" role="alert">{splitDetail(error).message} <Details text={splitDetail(error).detail} /></p>}
-          <p className="sp-note-line">It starts with the standard {kind} instructions and the team rules.</p>
+          {problem && (
+            <div className="sp-error" role="alert">
+              {problem.failed.map(([why, who]) => (
+                <span key={why}>
+                  {problem.several && <><code>{and(who)}</code> {who.length === 1 ? "wasn’t" : "weren’t"} added: </>}
+                  {splitDetail(why).message} <Details text={splitDetail(why).detail} />
+                </span>
+              ))}
+              {problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
+            </div>
+          )}
+          <p className="sp-note-line">{many
+            ? `They start with the standard ${kind} instructions and the team rules. The coding agent, model and Reports to stay for the next Add agent in this team.`
+            : `It starts with the standard ${kind} instructions and the team rules.`}</p>
         </div>
       </SidePanel>
       {picking && (
-        <ToolPicker items={items} value={tools} suggested={suggested} roleName={name} roleKind={kind} kindName={kindName(agent)}
+        <ToolPicker items={items} value={tools} suggested={suggested} roleName={names[0]} roleKind={kind} kindName={kindName(agent)}
           onDone={(v) => { setTools(v); setPicking(false); }} onClose={() => setPicking(false)} />
       )}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}

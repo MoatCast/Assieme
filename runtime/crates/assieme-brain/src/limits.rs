@@ -62,18 +62,9 @@ pub(crate) fn codex_windows(rl: &Map<String, Value>, t: f64, now: f64) -> Vec<(&
     windows
 }
 
-fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
-    let mut latest = None;
-    for (t, o) in timed_rows(paths) {
-        if let Some(Value::Object(p)) = o.get("payload")
-            && p.get("type").and_then(Value::as_str) == Some("token_count")
-            && let Some(Value::Object(rl)) = p.get("rate_limits")
-        {
-            latest = Some((t, rl.clone()));
-        }
-    }
-    let (t, rl) = latest?;
-    let windows = codex_windows(&rl, t, now);
+/// The most used window of a `rate_limits` object: (used, resets_at).
+fn worst(rl: &Map<String, Value>, t: f64, now: f64) -> Option<(f64, Option<Value>)> {
+    let windows = codex_windows(rl, t, now);
     // max(..., key=used): the first of equal ones, and NaN never replaces what came before
     let (_, mut used, mut resets) = windows.first().cloned()?;
     for (_, u, r) in windows.into_iter().skip(1) {
@@ -81,10 +72,39 @@ fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
             (used, resets) = (u, r);
         }
     }
+    Some((used, resets))
+}
+
+/// Percent per hour over the last hour of this window, from its earliest reading then; None with under 5 minutes
+/// between readings or no rise.
+fn per_hour(rows: &[(f64, Map<String, Value>)], t: f64, used: f64, resets: &Option<Value>, now: f64) -> Option<f64> {
+    let (t0, u0) = rows
+        .iter()
+        .filter(|(at, _)| *at >= t - 3600.0)
+        .find_map(|(at, rl)| worst(rl, *at, now).filter(|w| &w.1 == resets).map(|w| (*at, w.0)))?;
+    (t - t0 >= 300.0 && used > u0).then(|| (used - u0) * 3600.0 / (t - t0))
+}
+
+fn codex(paths: &[PathBuf], now: f64) -> Option<Value> {
+    let rows: Vec<(f64, Map<String, Value>)> = timed_rows(paths)
+        .into_iter()
+        .filter_map(|(t, o)| match o.get("payload") {
+            Some(Value::Object(p)) if p.get("type").and_then(Value::as_str) == Some("token_count") => {
+                match p.get("rate_limits") {
+                    Some(Value::Object(rl)) => Some((t, rl.clone())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    let (t, rl) = rows.last()?;
+    let (used, resets) = worst(rl, *t, now)?;
+    let rate = per_hour(&rows, *t, used, &resets, now);
     let shown = if 100.0 < used { 100.0 } else { used }; // min(used, 100.0): NaN stays
     Some(
-        json!({"used": if shown.is_nan() { Value::Null } else { json!(shown) }, "reached": used >= 100.0 && !codex_credits(&rl),
-                "resets_at": resets}),
+        json!({"used": if shown.is_nan() { Value::Null } else { json!(shown) }, "reached": used >= 100.0 && !codex_credits(rl),
+                "resets_at": resets, "per_hour": rate}),
     )
 }
 
@@ -105,11 +125,11 @@ fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
     if resets <= now {
         return None; // past its reset: back to work, even before a new line arrives
     }
-    Some(json!({"used": null, "reached": true, "resets_at": resets}))
+    Some(json!({"used": null, "reached": true, "resets_at": resets, "per_hour": null}))
 }
 
-/// `{kind: {used, reached, resets_at}}`; a kind with no data is left out. `used` is a percentage (None when the log
-/// doesn't say), `resets_at` seconds since 1970 or None.
+/// `{kind: {used, reached, resets_at, per_hour}}`; a kind with no data is left out. `used` is a percentage (None when
+/// the log doesn't say), `resets_at` seconds since 1970 or None, `per_hour` how fast `used` rose over the last hour.
 pub fn read(claude_dir: &Path, codex_dir: &Path, now: Timestamp) -> Result<Value, BrainError> {
     let now = seconds(now);
     let mut out = Map::new();
@@ -142,5 +162,25 @@ mod tests {
         assert_eq!(reached(json!({"has_credits": false, "unlimited": true})), json!(false));
         assert_eq!(reached(json!({"has_credits": false, "unlimited": false})), json!(true));
         assert_eq!(reached(Value::Null), json!(true));
+    }
+
+    #[test]
+    fn codex_usage_has_a_rate_per_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let row = |at: &str, used: f64| {
+            json!({"timestamp": at, "type": "event_msg", "payload": {"type": "token_count",
+            "rate_limits": {"primary": {"used_percent": used, "resets_at": 1_800_010_000.0}}}})
+        };
+        let rows = [
+            row("2027-01-15T06:40:00.000Z", 10.0),
+            row("2027-01-15T07:20:00.000Z", 70.0),
+            row("2027-01-15T07:50:00.000Z", 82.0),
+        ];
+        std::fs::write(dir.path().join("a.jsonl"), rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        let now = Timestamp::from_second(1_800_000_000).unwrap(); // 08:00 UTC
+        let c = read(&dir.path().join("none"), dir.path(), now).unwrap()["codex"].clone();
+        assert_eq!((c["used"].as_f64(), c["reached"].as_bool()), (Some(82.0), Some(false)));
+        // 06:40 is over an hour before 07:50: from 07:20, 12 points in 30 min
+        assert_eq!(c["per_hour"].as_f64(), Some(24.0), "{c}");
     }
 }

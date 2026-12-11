@@ -11,7 +11,8 @@ import type { Instrument } from "./instruments";
 
 /** "Ran pytest, failed" with the program in the mono face, as on Paper. */
 function Recent({ text }: { text: string }) {
-  const m = /^(Ran|Edited|Took a note from) (.+?)(, failed)?$/.exec(text);
+  // "Ran the tests: 708 passed" and "Committed" are plain; "Ran git 4 times" sets only `git` in code
+  const m = /^(Ran(?! the tests\b)|Edited|Took a note from) (.+?)((?:, failed)?(?: \d+ times)?)$/.exec(text);
   if (!m) return <>{text}</>;
   return <>{m[1]} <code>{m[2]}</code>{m[3]}</>;
 }

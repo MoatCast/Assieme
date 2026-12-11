@@ -392,11 +392,26 @@ test("an unreachable machine keeps the rows, hollow, and says when it went", asy
 
 test("offline: the last map stays at full strength, and the panel says so", async () => {
   const { rerender, props } = await show(QUIET);
-  b.teamMap.mockRejectedValue(new Error("down"));
+  b.teamMap.mockRejectedValue("cannot reach /Users/me/.local/state/assieme/brain.sock: Connection refused (os error 61)");
   rerender(<Window {...props} pollMs={100001} />);
   await flush();
   expect(screen.getByRole("button", { name: /builder-1, working/ })).toBeTruthy();
   expect(screen.getByText("Reconnecting…")).toBeTruthy();
+  b.teamMap.mockResolvedValue(QUIET);
+  rerender(<Window {...props} pollMs={100002} />);
+  await flush();
+  expect(screen.queryByText("Reconnecting…")).toBeNull();
+});
+
+test("a slow brain keeps the last view and never says Reconnecting", async () => { // suggestion §6
+  const { rerender, props } = await show(QUIET);
+  for (const [i, error] of ["team.map timed out", "no such team"].entries()) {
+    b.teamMap.mockRejectedValue(error);
+    rerender(<Window {...props} pollMs={100001 + i} />);
+    await flush();
+    expect(screen.getByRole("button", { name: /builder-1, working/ })).toBeTruthy();
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+  }
 });
 
 test("a link from outside selects its agent once the team's map is in", async () => {

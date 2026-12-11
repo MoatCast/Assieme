@@ -240,6 +240,9 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
     const mine = rows.filter((r) => g.roles.includes(r.role));
     if (!mine.length) continue;
     mine.forEach((r) => taken.add(r.role));
+    // the lead's own row first: the one the group is named after, else one the others in it report to
+    const rank = (r: Row) => (r.role === g.name ? 0 : map.nodes.some((n) => n.parent === r.role && g.roles.includes(n.role)) ? 1 : 2);
+    mine.sort((a, b) => rank(a) - rank(b));
     const fixing = mine.filter((r) => r.spinner).length;
     const review = mine.filter((r) => r.review).length;
     const rest = section === "working" ? `${mine.length} working`

@@ -492,7 +492,10 @@ fn build(
                 .and_then(|t| Timestamp::from_second(t as i64).ok())
                 .map(|t| local(t).strftime("%H:%M").to_string());
             let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(s(p, "agent"), |k| k.1);
-            p["detail"] = json!(format!("{name} limit{}", back.map_or(String::new(), |b| format!(" · back at {b}"))));
+            p["detail"] = json!(format!(
+                "Stopped: {name} plan limit reached{}",
+                back.map_or(String::new(), |b| format!(", back at {b}"))
+            ));
             (p["state"], n["state"], p["fix"]) = (json!("at-limit"), json!("at-limit"), Value::Null);
             strip.retain(|x| x["role"] != p["role"]);
         }
@@ -711,6 +714,7 @@ fn run_automatic(
             for b in p["fix"]["buttons"].as_array().into_iter().flatten() {
                 let action = s(b, "action");
                 if b["kind"] != "action"
+                    || b["ask"] == true // a second hang of a rerun command: the person's to decide
                     || st["fixes"][action] != "auto"
                     || (action == "compact" && p["memory_full"] != true)
                 {
@@ -746,6 +750,10 @@ fn run_automatic(
                 if action == "nudge" {
                     extra.insert("sent".into(), json!(sent)); // a nudge's words are the same for every agent; a tell's can name a refused command
                 }
+                if let Some(t) = b["title"].as_str() {
+                    extra.insert("title".into(), json!(t)); // the Activity line: "Told builder-2 to stop and rerun …"
+                }
+                extra.extend(b["extra"].as_object().cloned().unwrap_or_default());
                 let reason = s(&p["fix"], "text");
                 let entry = live::record(live::Record {
                     action,
@@ -1804,6 +1812,10 @@ impl Brain {
                 b.starter.forget(arg(p, "team")?, arg(p, "role")?); // Try again on a failed start
                 agenttools::restart(&teams_dir(), &b.rt, arg(p, "team")?, arg(p, "role")?)
             }),
+        );
+        add(
+            "team.move_kind",
+            Box::new(move |b, p| agenttools::move_kind(&teams_dir(), &b.rt, arg(p, "team")?, arg(p, "from")?)),
         );
         add(
             "agent.remove",

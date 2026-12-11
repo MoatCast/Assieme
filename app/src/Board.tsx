@@ -4,7 +4,7 @@ import {
   type BoardCard, type BoardData, type BoardStatus, type Pane,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
-import Offline from "./Offline";
+import Offline, { brainGone } from "./Offline";
 import FixButtons from "./FixButtons";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
@@ -292,8 +292,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
           setData(d);
           setOffline(false);
         }
-      } catch {
-        if (!stopped) setOffline(true);
+      } catch (e) {
+        if (!stopped) setOffline(brainGone(e));
       }
       busy = false;
       if (!stopped) timer = setTimeout(poll, again ? 0 : pollMs);
