@@ -104,9 +104,11 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const needs: Row[] = [], working: Row[] = [], done: Row[] = [];
   const here = starting.filter((s) => s.team === map.team);
   // no terminal reports until the first agent is up: a start under way is not a stopped team
-  const stopped = map.stopped && !here.some((s) => !s.done && !s.error);
+  const open = here.filter((s) => !s.done && !s.error);
+  const stopped = map.stopped && !open.length;
   const startingRoles = new Set<string>();
-  for (const s of stopped ? [] : here) { // a stopped team's agents have all stopped: no failed start to show
+  // a stopped team's agents have all stopped: no failed start to show; a start under way replaces an earlier one's failure
+  for (const s of stopped ? [] : open.length ? open : here) {
     for (const r of s.roles) {
       if (!s.done && !s.error) {
         startingRoles.add(r.role);

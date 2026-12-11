@@ -152,6 +152,14 @@ test("right after Start, before any agent reports, the team is starting, not sto
   expect(model(MAP({ stopped: true, panes: [] }), [], [], {}).stopped).toBe(true);
 });
 
+test("Start again after a failed start shows the new start, not the old failure", () => {
+  const failed = starting([{ role: "builder", state: "failed", detail: "it didn't come up" }], { done: true });
+  const again = starting([{ role: "builder", state: "starting" }]);
+  const m = model(MAP({ stopped: true, panes: [] }), [], [failed, again], {});
+  expect(m.needs).toEqual([]);
+  expect(m.working[0]).toMatchObject({ role: "builder", line: "Starting…" });
+});
+
 test("a stopped team summarises its run", () => {
   const m = model(MAP({ stopped: true, panes: [], run: { minutes: 192, fixed: 4, tasks_done: 3, stopped_at: "12:40" } }), [], [], {});
   expect(m.counts).toBe("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done");
