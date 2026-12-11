@@ -2,6 +2,7 @@
 //! Help me choose. The app sends the form; this module turns it into an ordinary team folder for `preset::load`.
 use crate::launch::d2;
 use crate::prelude::*;
+use crate::util::lock;
 use crate::{launch, musicians, preset, scripts, team, worktree};
 use regex::Regex;
 use serde_json::json;
@@ -675,10 +676,6 @@ pub fn set_musician(name: &str, role: &str, musician: &str, teams: Option<&Path>
 }
 
 type Shared = Arc<Mutex<Value>>;
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
-}
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())

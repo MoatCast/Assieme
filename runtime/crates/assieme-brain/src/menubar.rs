@@ -6,6 +6,7 @@ use crate::attention::{self, Choice, Policy};
 use crate::ladder::shadow::{Tail, tails};
 use crate::prelude::*;
 use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
+use crate::util::text;
 use crate::{live, panes, quiet, review, settings, status};
 use regex::Regex;
 use serde_json::json;
@@ -29,10 +30,6 @@ fn short(text: &str, limit: usize) -> String {
         true => format!("{}…", text.chars().take(limit - 1).collect::<String>().trim_end()),
         false => text,
     }
-}
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or("")
 }
 
 fn says(state: &str) -> &'static str {
@@ -67,7 +64,7 @@ impl<'a> Ladder<'a> {
     fn pane(&self, team: &str, role: &str) -> Option<(&'a Value, Option<&'a Agent>)> {
         let (_, built, matched) = self.teams.iter().find(|t| t.0 == team)?;
         let p = panes_of(built).find(|p| p["role"] == role)?;
-        Some((p, matched.get(s(p, "address"))))
+        Some((p, matched.get(text(p, "address"))))
     }
 
     /// The stuck model's p for a transcript, from the newest 64 KiB of its log, decided in the last 30 minutes.
@@ -92,7 +89,7 @@ impl<'a> Ladder<'a> {
 
     fn choose(&mut self, key: &str, e: &Value, now: Timestamp) -> Option<Choice> {
         let kind = attention::kind_of(key);
-        let (team, role) = (s(e, "team"), s(e, "role"));
+        let (team, role) = (text(e, "team"), text(e, "role"));
         let found = self.pane(team, role);
         let (pane, agent) = (found.map(|f| f.0), found.and_then(|f| f.1));
         let never = attention::never_suppressed(kind, pane);
@@ -157,7 +154,7 @@ fn mark_buttons(mut buttons: Vec<Value>) -> Vec<Value> {
 pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), s(p, "kind"), p["useful"].as_bool());
+    let (key, kind, useful) = (p["key"].as_str().unwrap_or_default(), text(p, "kind"), p["useful"].as_bool());
     if key.is_empty() || key.len() > 512 || !["stalls", "progress", "needs_you"].contains(&kind) || useful.is_none() {
         return json!({"ok": false, "detail": "This mark isn't one Assieme asked for."});
     }
@@ -199,7 +196,7 @@ fn labels(buttons: &[Value]) -> Vec<Value> {
     let mut out = vec![json!({"id": "open", "label": "Open"})];
     let mut seen = BTreeSet::from(["Open".to_string()]);
     for b in buttons.iter().filter(|b| b["kind"] != "reply") {
-        let label = short(s(b, "label"), MAX_LABEL);
+        let label = short(text(b, "label"), MAX_LABEL);
         if seen.insert(label.clone()) {
             out.push(json!({"id": b["id"], "label": label}));
         }
@@ -213,12 +210,12 @@ fn panes_of(built: &Value) -> impl Iterator<Item = &Value> {
 
 /// Pauses at a daily limit that can be answered now: at least one of their agents has stopped.
 fn asks(built: &Value) -> Vec<&Value> {
-    let listed: BTreeSet<&str> = panes_of(built).filter(|p| needs_you(p)).map(|p| s(p, "role")).collect(); // those already count, with the same button
+    let listed: BTreeSet<&str> = panes_of(built).filter(|p| needs_you(p)).map(|p| text(p, "role")).collect(); // those already count, with the same button
     built["budget"]["asks"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|a| !a["fix"].is_null() && !listed.contains(s(a, "role")))
+        .filter(|a| !a["fix"].is_null() && !listed.contains(text(a, "role")))
         .collect()
 }
 
@@ -288,7 +285,7 @@ impl Menubar {
     /// (name, built, agent by address) for every team the Team tab lists.
     fn teams(&self, now: Timestamp) -> Teams {
         let names: Vec<String> =
-            self.brain.teams()["teams"].as_array().into_iter().flatten().map(|t| s(t, "name").to_string()).collect();
+            self.brain.teams()["teams"].as_array().into_iter().flatten().map(|t| text(t, "name").to_string()).collect();
         names
             .into_iter()
             .map(|name| {
@@ -309,13 +306,13 @@ impl Menubar {
                 .filter(|p| needs_you(p))
                 .map(|p| {
                     let asking = p["state"] == "asking" || p["paused_by_fix"] == true;
-                    let text = Some(s(&p["fix"], "text")).filter(|t| !t.is_empty()).unwrap_or(s(p, "detail"));
-                    json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "text": if asking { short(text, MAX_BODY) } else { String::new() },
-                           "says": says(s(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"])})
+                    let body = Some(text(&p["fix"], "text")).filter(|t| !t.is_empty()).unwrap_or(text(p, "detail"));
+                    json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "text": if asking { short(body, MAX_BODY) } else { String::new() },
+                           "says": says(text(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"])})
                 })
                 .collect();
             items.extend(asks(built).iter().map(|a| {
-                json!({"role": a["role"], "state": "asking", "since_s": a["since_s"], "text": short(s(a, "title"), MAX_BODY), "says": "",
+                json!({"role": a["role"], "state": "asking", "since_s": a["since_s"], "text": short(text(a, "title"), MAX_BODY), "says": "",
                        "fix": a["fix"], "buttons": plain(&a["buttons"])})
             }));
             if sorts_by_score {
@@ -324,7 +321,7 @@ impl Menubar {
                     let kind = if i["fix"].as_str().is_some_and(|f| f.starts_with("fixpause:")) {
                         "paused"
                     } else {
-                        s(i, "state")
+                        text(i, "state")
                     };
                     -((attention::cost(kind) * 1000.0) as i64)
                 });
@@ -350,10 +347,12 @@ impl Menubar {
             for p in
                 panes_of(built).filter(|p| needs_you(p) && p["since_s"].as_i64().unwrap_or(0) <= live::NOTIFY_MAX_AGE)
             {
-                let (f, role, state) = (&p["fix"], s(p, "role"), s(p, "state"));
+                let (f, role, state) = (&p["fix"], text(p, "role"), text(p, "state"));
                 let buttons = f["buttons"].as_array().cloned().unwrap_or_default();
-                let text =
-                    [s(f, "text"), s(p, "detail"), "Waiting for you"].into_iter().find(|t| !t.is_empty()).unwrap_or("");
+                let text = [text(f, "text"), text(p, "detail"), "Waiting for you"]
+                    .into_iter()
+                    .find(|t| !t.is_empty())
+                    .unwrap_or("");
                 let mk = |title: &str, body: &str| {
                     event(
                         "needs_you",
@@ -397,7 +396,7 @@ impl Menubar {
         let mut out = vec![];
         for (name, built, _) in teams {
             for a in asks(built) {
-                let key = format!("budget|{name}|{}|{}", s(a, "scope"), s(a, "fix"));
+                let key = format!("budget|{name}|{}|{}", text(a, "scope"), text(a, "fix"));
                 out.push((
                     key,
                     event(
@@ -406,17 +405,17 @@ impl Menubar {
                         a["role"].as_str(),
                         Some("terminals"),
                         &a["fix"],
-                        s(a, "title"),
-                        s(a, "detail"),
+                        text(a, "title"),
+                        text(a, "detail"),
                         labels(a["buttons"].as_array().map_or(&[], Vec::as_slice)),
                     ),
                 ));
             }
             for t in built["budget"]["told"].as_array().into_iter().flatten() {
-                let key = format!("budget-told|{name}|{}|{}", s(t, "scope"), s(t, "day"));
+                let key = format!("budget-told|{name}|{}|{}", text(t, "scope"), text(t, "day"));
                 out.push((
                     key,
-                    event("needs_you", Some(name), None, None, &Value::Null, s(t, "title"), s(t, "body"), vec![]),
+                    event("needs_you", Some(name), None, None, &Value::Null, text(t, "title"), text(t, "body"), vec![]),
                 ));
             }
         }
@@ -455,8 +454,8 @@ impl Menubar {
         static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
         let mut ended: BTreeSet<(String, String)> = live::recent_actions(None, 200)
             .iter()
-            .filter(|e| YOURS.contains(&s(e, "action")))
-            .map(|e| (s(e, "team").to_string(), s(e, "agent").to_string()))
+            .filter(|e| YOURS.contains(&text(e, "action")))
+            .map(|e| (text(e, "team").to_string(), text(e, "agent").to_string()))
             .collect();
         ended.extend(ready_roles.iter().cloned());
         let mut out = vec![];
@@ -465,7 +464,7 @@ impl Menubar {
                 if p["since_s"].as_i64().is_none_or(|s| s > live::NOTIFY_MAX_AGE) || p["paused_by_fix"] == true {
                     continue; // no age: an old terminal this app has never seen, not news; a paused agent isn't done
                 }
-                let (role, address) = (s(p, "role"), s(p, "address"));
+                let (role, address) = (text(p, "role"), text(p, "address"));
                 let said = (p["state"] == "idle").then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
                 let said = said.as_deref().and_then(|w| STOPPED.captures(w)).map(|c| c[1].to_string());
                 let (key, body) = if let Some(said) = said {
@@ -510,18 +509,21 @@ impl Menubar {
             .iter()
             .flat_map(|(name, b, _)| {
                 panes_of(b).map(move |p| {
-                    ((name.as_str(), s(p, "role")), if p["paused_by_fix"] == true { "stuck" } else { s(p, "state") })
+                    (
+                        (name.as_str(), text(p, "role")),
+                        if p["paused_by_fix"] == true { "stuck" } else { text(p, "state") },
+                    )
                 })
             })
             .collect();
         let mut out = vec![];
         for w in waiting {
             let age = now.as_second() as f64 - w["at"].as_f64().unwrap_or(0.0);
-            let state = states.get(&(s(w, "team"), s(w, "role"))).copied().unwrap_or("");
+            let state = states.get(&(text(w, "team"), text(w, "role"))).copied().unwrap_or("");
             if state == "working" || NEEDS_YOU.contains(&state) || age > live::NOTIFY_MAX_AGE as f64 {
                 continue; // a busy agent's commit is routine progress; a question notifies on its own
             }
-            let key = format!("ready|{}|{}|{}", s(w, "team"), s(w, "role"), s(w, "tip"));
+            let key = format!("ready|{}|{}|{}", text(w, "team"), text(w, "role"), text(w, "tip"));
             if known.contains_key(&key) {
                 out.push((key, Value::Null)); // still true: remembered, so it can't pop up again
                 continue;
@@ -533,10 +535,10 @@ impl Menubar {
             // gone: the work is still ready.
             let tests = self
                 .reviews
-                .get(s(w, "team"), s(w, "role"), false, false)
+                .get(text(w, "team"), text(w, "role"), false, false)
                 .ok()
                 .and_then(|r| {
-                    r["checks"].as_array()?.iter().find(|c| c["id"] == "tests").map(|c| s(c, "state").to_string())
+                    r["checks"].as_array()?.iter().find(|c| c["id"] == "tests").map(|c| text(c, "state").to_string())
                 })
                 .unwrap_or("none".into());
             if tests == "running" && age < TESTS_WAIT_S {
@@ -547,13 +549,13 @@ impl Menubar {
                 "bad" => " Tests fail.",
                 _ => "",
             };
-            let body = format!("{} finished “{}”.{said}", s(w, "role"), s(w, "subject"));
+            let body = format!("{} finished “{}”.{said}", text(w, "role"), text(w, "subject"));
             out.push((
                 key,
                 event(
                     "finished",
-                    Some(s(w, "team")),
-                    Some(s(w, "role")),
+                    Some(text(w, "team")),
+                    Some(text(w, "role")),
                     Some("review"),
                     &Value::Null,
                     "Ready to review",
@@ -571,10 +573,10 @@ impl Menubar {
         let mut out = vec![];
         for (name, built, matched) in teams {
             for p in panes_of(built).filter(|p| p["state"] == "working") {
-                let Some(a) = matched.get(s(p, "address")) else { continue };
+                let Some(a) = matched.get(text(p, "address")) else { continue };
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
-                let role = s(p, "role");
+                let role = text(p, "role");
                 let body = format!(
                     "{role} in {name} has made {} calls since its last successful edit or passing test.",
                     t.calls
@@ -603,7 +605,7 @@ impl Menubar {
             .filter(|st| st["quiet_seconds"].as_i64().unwrap_or(0) <= live::NOTIFY_MAX_AGE)
             .map(|st| {
                 let mut roots: Vec<&str> =
-                    st["roots"].as_array().into_iter().flatten().map(|r| s(r, "agent")).collect();
+                    st["roots"].as_array().into_iter().flatten().map(|r| text(r, "agent")).collect();
                 roots.sort();
                 (
                     format!("stall|{}", roots.join("|")),
@@ -614,7 +616,7 @@ impl Menubar {
                         None,
                         &Value::Null,
                         "Team stalled",
-                        s(st, "text"),
+                        text(st, "text"),
                         mark_buttons(labels(&[])),
                     ),
                 )
@@ -634,7 +636,7 @@ impl Menubar {
         plan_limits: &Value,
     ) -> Vec<Value> {
         let ready_roles: BTreeSet<(String, String)> =
-            waiting.iter().map(|w| (s(w, "team").to_string(), s(w, "role").to_string())).collect();
+            waiting.iter().map(|w| (text(w, "team").to_string(), text(w, "role").to_string())).collect();
         let paused = pause_until();
         let showing = paused.is_none() && st["notify"]["finished"] != false;
         let mut found = Self::needs(teams);
@@ -655,7 +657,7 @@ impl Menubar {
         ladder.policy.forget_closed(&found.iter().map(|(k, _)| k.as_str()).collect());
         let mut out = vec![];
         for (key, mut e) in found {
-            let on = e.is_object() && st["notify"][s(&e, "kind")] != false;
+            let on = e.is_object() && st["notify"][text(&e, "kind")] != false;
             if seen.contains_key(&key) {
                 seen.insert(key, json!(stamp));
             } else if paused.is_none() && on {
@@ -738,7 +740,7 @@ impl Menubar {
             (
                 "needs.dismiss",
                 Box::new(move |p, _| {
-                    Ok(crate::panes::dismiss(s(&p, "team"), s(&p, "role"), s(&p, "key"), &marks, None))
+                    Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), &marks, None))
                 }),
             ),
             on("notifications.pause", Menubar::pause),
@@ -892,7 +894,7 @@ mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         let (e, key) = (&sent[0], sent[0]["key"].as_str().unwrap());
         assert_eq!(
-            (s(e, "kind"), s(e, "title"), s(e, "body")),
+            (text(e, "kind"), text(e, "title"), text(e, "body")),
             (
                 "progress",
                 "solo is not making progress",
@@ -933,13 +935,13 @@ mod tests {
         let (bar, teams, _home) = bar(&tmp, "stuck");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         let sent = poll(&bar, &teams, &json!({}));
-        assert!(sent.iter().all(|e| s(e, "kind") != "progress"), "{sent:?}");
+        assert!(sent.iter().all(|e| text(e, "kind") != "progress"), "{sent:?}");
         // the same row notifies while the pane is working and the alarm is recent
         let (bar, teams, _home) = self::bar(&tmp, "working");
         let n = |at| {
             bar.events(&teams, &[], &[], at, &json!({}), &Value::Null)
                 .iter()
-                .filter(|e| s(e, "kind") == "progress")
+                .filter(|e| text(e, "kind") == "progress")
                 .count()
         };
         assert_eq!(n(now()), 1);
@@ -968,7 +970,7 @@ mod tests {
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
         let sent = poll(&bar, &teams, &json!({}));
-        let tail = sent.iter().find(|e| s(e, "kind") == "progress").unwrap();
+        let tail = sent.iter().find(|e| text(e, "kind") == "progress").unwrap();
         assert_eq!(tail["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
         assert!(tail["key"].as_str().is_some_and(|k| k.starts_with("tail|")));
         let stall = json!({"quiet_seconds": 0, "text": "Team stalled.", "roots": [{"agent": "a"}]});

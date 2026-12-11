@@ -3,6 +3,7 @@
 //! Every agent gets it in its first message and can read it again with the `team_brief` tool, so a question the person
 //! has answered once isn't asked twice. Kept by team name, so it outlives a restart of the team and of the brain.
 use crate::prelude::*;
+use crate::util;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -29,10 +30,6 @@ fn rule_count(folder: &Path) -> Option<usize> {
     Some(crate::preset::rules_on(&chosen.ok()?).len())
 }
 
-fn s(v: &Value, k: &str) -> String {
-    v[k].as_str().unwrap_or_default().to_string()
-}
-
 fn clip(text: &str, max: usize) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
@@ -44,11 +41,11 @@ pub fn load(team: &str) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|d| !s(d, "q").is_empty() && !s(d, "a").is_empty())
+        .filter(|d| !util::text(d, "q").is_empty() && !util::text(d, "a").is_empty())
         .collect();
     let rule_count =
         Some(safe(team)).filter(|n| !n.starts_with('.')).and_then(|n| rule_count(&crate::newteam::teams_dir().join(n)));
-    json!({"goal": s(&got, "goal"), "rules": s(&got, "rules"), "decisions": decisions, "rule_count": rule_count})
+    json!({"goal": util::text(&got, "goal"), "rules": util::text(&got, "rules"), "decisions": decisions, "rule_count": rule_count})
 }
 
 /// Reads the brief, lets `edit` change it (false: it did not), and writes it back.
@@ -102,7 +99,7 @@ pub fn add(
         {
             return false;
         }
-        decisions.retain(|d| s(d, "q").to_lowercase() != q.to_lowercase());
+        decisions.retain(|d| util::text(d, "q").to_lowercase() != q.to_lowercase());
         let id = crate::util::hex(&Sha256::digest(format!("{q}{ms}"))[..5]);
         decisions.push(json!({"id": id, "q": q, "a": a, "role": role, "by": by, "ms": ms}));
         let drop = decisions.len().saturating_sub(KEEP);
@@ -122,11 +119,15 @@ pub fn remove(team: &str, id: &str) -> Result<Value, BrainError> {
 /// What agents read, or "" while the brief is empty. `goal` false for a first message (see `team::send_brief`).
 pub fn text(team: &str, goal: bool) -> String {
     let b = load(team);
-    let lines: Vec<String> =
-        b["decisions"].as_array().into_iter().flatten().map(|d| format!("- {} -> {}", s(d, "q"), s(d, "a"))).collect();
+    let lines: Vec<String> = b["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| format!("- {} -> {}", util::text(d, "q"), util::text(d, "a")))
+        .collect();
     let parts: Vec<String> = [
-        (goal && !s(&b, "goal").is_empty()).then(|| format!("Goal: {}", s(&b, "goal"))),
-        (!s(&b, "rules").is_empty()).then(|| format!("Rules from the person:\n{}", s(&b, "rules"))),
+        (goal && !util::text(&b, "goal").is_empty()).then(|| format!("Goal: {}", util::text(&b, "goal"))),
+        (!util::text(&b, "rules").is_empty()).then(|| format!("Rules from the person:\n{}", util::text(&b, "rules"))),
         (!lines.is_empty()).then(|| format!("Decisions the person already made:\n{}", lines.join("\n"))),
     ]
     .into_iter()

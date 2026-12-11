@@ -4,6 +4,7 @@
 //! Each preview runs in its own process group, and only that group is ever stopped. The groups are saved, so a brain
 //! that restarts stops what it left running. Refusals are a `PreviewError` with a sentence for the screen.
 use crate::prelude::*;
+use crate::util::lock;
 use regex::Regex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -220,10 +221,6 @@ struct State {
     items: BTreeMap<Key, Shared>,
     /// The fingerprint of what the person saw run, per agent.
     confirmed: BTreeMap<Key, String>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The run script previews, one per agent.

@@ -6,8 +6,8 @@
 //!
 //! Everything here only reads. It never writes, moves or deletes the other tool's files, opens databases read-only, and
 //! never sends to or stops another tool's terminals.
-use crate::herdr::{base_name, dir_name};
 use crate::prelude::*;
+use crate::util::{base_name, dir_name};
 use rusqlite::types::Value as Sql;
 use serde::Serialize;
 use serde_json::json;
@@ -305,7 +305,7 @@ fn project_of(path: &str) -> Option<String> {
 
 /// Assieme's agent kind for a command line another tool ran, or None.
 fn kind_of(program: Option<&str>) -> Option<&'static str> {
-    let first = program.unwrap_or("").split_whitespace().next().map_or(String::new(), base_name);
+    let first = program.unwrap_or("").split_whitespace().next().map_or(String::new(), |p| base_name(p).to_string());
     AGENT_PROGRAMS
         .iter()
         .find(|(p, _)| *p == first)
@@ -360,8 +360,10 @@ fn read_claude_squad(home: &Path) -> (Vec<Found>, Option<String>) {
             let program = i["program"].as_str().filter(|p| !p.is_empty()).unwrap_or("an unknown program");
             vec![format!("It ran {}, which Assieme doesn't run yet.", program.split_whitespace().next().unwrap_or(""))]
         };
-        let title =
-            i["title"].as_str().filter(|t| !t.is_empty()).map_or_else(|| base_name(folder.unwrap_or("")), String::from);
+        let title = i["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| base_name(folder.unwrap_or("")).to_string(), String::from);
         let branch = [&wt["branch_name"], &i["branch"]]
             .into_iter()
             .find_map(|b| b.as_str().filter(|b| !b.is_empty()))
@@ -537,7 +539,8 @@ fn vibe_query(con: &rusqlite::Connection) -> rusqlite::Result<Option<VibeRead>> 
         }
         let title = task(tid).and_then(|t| sql_text(&t[1])).filter(|t| !t.is_empty());
         let branch = branch.unwrap_or_default();
-        let name = title.unwrap_or_else(|| base_name(&container.filter(|c| !c.is_empty()).unwrap_or(branch.clone())));
+        let name = title
+            .unwrap_or_else(|| base_name(&container.filter(|c| !c.is_empty()).unwrap_or(branch.clone())).to_string());
         let mut f = Found::new("vibe-kanban", &project, &name, folder.map(|f| real(&f)), &branch);
         (f.kind, f.session) = (kind.map(String::from), session);
         found.push(f);
@@ -600,7 +603,7 @@ fn read_conductor(home: &Path) -> (Vec<Found>, Scripts, Option<String>) {
         if real(folder) == project {
             continue;
         }
-        found.push(Found::new("conductor", &project, &base_name(folder), Some(real(folder)), &branch_of(folder)));
+        found.push(Found::new("conductor", &project, base_name(folder), Some(real(folder)), &branch_of(folder)));
     }
     let projects: BTreeSet<String> = found.iter().map(|f| f.project.clone()).chain(mains).collect();
     let mut scripts = BTreeMap::new();
@@ -661,7 +664,7 @@ pub(crate) fn scan(
                     continue; // the person's own worktree: no agent worked there
                 }
                 let last = here.last();
-                let mut f = Found::new(tool, &real(&trees[0].0), &base_name(path), Some(real(path)), branch);
+                let mut f = Found::new(tool, &real(&trees[0].0), base_name(path), Some(real(path)), branch);
                 f.ahead = ahead;
                 f.dirty = dirty;
                 f.kind = last.map(|l| l.kind.clone()).or_else(|| there.first().map(|p| p.kind.clone()));

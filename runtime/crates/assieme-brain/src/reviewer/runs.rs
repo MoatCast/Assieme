@@ -21,7 +21,7 @@ impl Command {
 
     /// The program whose summary line is read (`uv run pytest` is pytest).
     pub fn program(&self) -> String {
-        detect::core(&self.argv).first().map_or_else(String::new, |p| crate::adapters::basename(p).to_string())
+        detect::core(&self.argv).first().map_or_else(String::new, |p| crate::util::base_name(p).to_string())
     }
 }
 
@@ -69,7 +69,7 @@ fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
 /// A test run: `detect::heavy_runs` says so, or a justfile's `test` or `check` recipe (`just check`).
 fn is_test(words: &[String], extra: &[String]) -> bool {
     let core = detect::core(words);
-    let just = core.first().is_some_and(|p| crate::adapters::basename(p) == "just")
+    let just = core.first().is_some_and(|p| crate::util::base_name(p) == "just")
         && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
 }
@@ -149,7 +149,7 @@ pub fn test_run(command: &str, extra: &[String]) -> Option<TestRun> {
     match sep.as_str() {
         "|" => {
             let next = parts.get(at + 1).map(|(w, _)| w.clone()).unwrap_or_default();
-            let program = next.first().map(|p| crate::adapters::basename(p).to_string()).unwrap_or_default();
+            let program = next.first().map(|p| crate::util::base_name(p).to_string()).unwrap_or_default();
             out = match (program.as_str(), next.iter().skip(1).find(|w| !w.starts_with('-'))) {
                 ("tee", Some(file)) => Out::File(file.clone()),
                 _ => Out::Pipe(program),
@@ -189,7 +189,7 @@ pub(crate) fn reads<'a>(turn: &Turn, calls: &'a [turn::Call], row: usize, file: 
             });
         }
         parts(&c.command).unwrap_or_default().iter().any(|(words, _)| {
-            words.first().is_some_and(|p| READERS.contains(&crate::adapters::basename(p)))
+            words.first().is_some_and(|p| READERS.contains(&crate::util::base_name(p)))
                 && words[1..].iter().any(|w| same_file(w, file))
         })
     })

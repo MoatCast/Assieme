@@ -2,8 +2,8 @@
 //! States: working, stuck, waiting on subagents, waiting on you, idle with work waiting, idle, exited. Only the tail of
 //! each log is read, so polling stays cheap on large sessions.
 use crate::adapters::{
-    Bad, Read, as_text, basename, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj,
-    output_text, program, secs, wake_sender,
+    Bad, Read, as_text, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj, output_text,
+    program, secs, wake_sender,
 };
 use crate::detect;
 use crate::model::HUMAN;
@@ -181,15 +181,15 @@ pub(crate) fn first_row(path: &Path) -> std::io::Result<Value> {
     Ok(loads(line).unwrap_or_else(|| json!({})))
 }
 
-/// `'hc send builder --if idle "x"'` -> `['builder']` for verb `send`. Messages are never kept, only who they went to.
-pub(crate) fn hc_targets(command: &str, verb: &str) -> Vec<String> {
+/// `'asm send builder --if idle "x"'` -> `['builder']` for verb `send`; herdr's older `hc` is read too. Messages are never kept, only who they went to.
+pub(crate) fn message_targets(command: &str, verb: &str) -> Vec<String> {
     static SEPARATORS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[;&|\n]+").unwrap());
     let mut out = vec![];
     for seg in SEPARATORS.split(command) {
         let words =
             detect::shlex_split(seg).unwrap_or_else(|| util::words(seg).into_iter().map(String::from).collect());
         for i in 0..words.len().saturating_sub(1) {
-            if matches!(basename(&words[i]), "asm" | "hc") && words[i + 1] == verb {
+            if matches!(util::base_name(&words[i]), "asm" | "hc") && words[i + 1] == verb {
                 let mut rest = &words[i + 2..];
                 while rest.first().is_some_and(|w| w.starts_with('-')) {
                     let n = if VALUE_FLAGS.contains(&rest[0].as_str()) { 2 } else { 1 };
@@ -514,7 +514,7 @@ fn read_claude(
                 agent.open(id.clone(), (name.unwrap_or("").into(), label, cmd.unwrap_or("").into()));
                 if let Some(cmd) = cmd.filter(|c| !c.is_empty()) {
                     agent.cmds.push(cmd.into());
-                    let targets = hc_targets(cmd, "send");
+                    let targets = message_targets(cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, cmd, ts, &id, stamp);
                 }
@@ -635,7 +635,7 @@ fn read_codex(agent: &mut Agent, rows: &[Map<String, Value>], show_text: bool, s
                     // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
                     let inner = if name.as_deref() == Some("exec") { detect::commands_of(Some(&cmd)) } else { vec![] };
                     agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
-                    let targets = hc_targets(&cmd, "send");
+                    let targets = message_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, &cmd, ts, &id, stamp);
                 }
@@ -876,7 +876,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                         .flatten()
                         .find(|v| util::is_set(v))
                         .map_or("a file".into(), as_text);
-                    out.push((ts, format!("Edited {}", basename(&file))));
+                    out.push((ts, format!("Edited {}", util::base_name(&file))));
                 } else {
                     continue;
                 }
@@ -1006,7 +1006,7 @@ pub fn collect(
             sub.and_then(|s| s.get("other")).filter(|v| util::is_set(v)).map(as_text).unwrap_or_default()
         };
         let cwd = meta.get("cwd").filter(|v| util::is_set(v)).map(as_text);
-        let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
         a.name = format!("codex:{folder}") + &if kind.is_empty() { String::new() } else { format!("/{kind}") };
         a.cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
         let i = all.len();
@@ -1146,8 +1146,11 @@ fn wait_edges(agents: &mut [Agent], alias: &BTreeMap<String, usize>) {
     }
     for a in 0..agents.len() {
         let cmd = agents[a].tool().map(|t| t.2.clone()).unwrap_or_default();
-        let waited: Vec<String> =
-            hc_targets(&cmd, "wait").iter().filter_map(|t| alias.get(t)).map(|&w| agents[w].name.clone()).collect();
+        let waited: Vec<String> = message_targets(&cmd, "wait")
+            .iter()
+            .filter_map(|t| alias.get(t))
+            .map(|&w| agents[w].name.clone())
+            .collect();
         let me = &agents[a];
         if me.state == "waiting on you" {
             agents[a].waits_on = vec!["you".into()];

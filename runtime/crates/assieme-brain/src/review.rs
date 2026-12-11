@@ -4,13 +4,13 @@
 //! per commit and undo records, both in memory. Refusals are a `ReviewError` with a sentence for the screen.
 use crate::prelude::*;
 use crate::team::{ROLE, TEAM};
+use crate::util::{self, lock};
 use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::any::Any;
 use std::process::Command;
-use std::sync::MutexGuard;
 use std::time::{Duration, SystemTime};
 
 const MAX_DIFF: usize = 2_000_000;
@@ -66,42 +66,38 @@ fn err(message: impl Into<String>) -> ReviewError {
     ReviewError { message: message.into(), detail: String::new() }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 fn check(state: &str, text: &str, detail: &str) -> Value {
     json!({"state": state, "text": text, "detail": detail})
 }
 
 /// What a git call said: exit code (-1 when git could not start), stdout and stderr.
-struct G {
+struct GitResult {
     code: i32,
     out: String,
     err: String,
 }
 
-impl G {
+impl GitResult {
     fn ok(&self) -> bool {
         self.code == 0
     }
 }
 
-fn git(cwd: &str, args: &[&str]) -> G {
+fn git(cwd: &str, args: &[&str]) -> GitResult {
     git_for(cwd, args, REVIEW_GIT_TIMEOUT)
 }
 
 /// [`git`] with its own limit: writes to the person's checkout and the test checkout get the tests' limit.
-fn git_for(cwd: &str, args: &[&str], limit: Duration) -> G {
+fn git_for(cwd: &str, args: &[&str], limit: Duration) -> GitResult {
     #[cfg(test)]
     GIT_CALLS.with(|c| c.set(c.get() + 1));
     match worktree::git_within(cwd, args, git_limit(limit)) {
-        Ok(o) => G {
+        Ok(o) => GitResult {
             code: o.status.code().unwrap_or(-1),
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
             err: String::from_utf8_lossy(&o.stderr).into_owned(),
         },
-        Err(e) => G { code: -1, out: String::new(), err: e.to_string() },
+        Err(e) => GitResult { code: -1, out: String::new(), err: e.to_string() },
     }
 }
 
@@ -567,7 +563,7 @@ impl Review {
                 if ahead > 0 {
                     let names = git(project, &["diff", "--name-only", "-z", &format!("{base}...{branch}")]).out;
                     let files: Vec<&str> = names.split('\0').filter(|f| !f.is_empty()).collect();
-                    mine.push(json!({"team": name, "project": base_name(project), "role": role, "branch": branch,
+                    mine.push(json!({"team": name, "project": util::file_name(project), "role": role, "branch": branch,
                                     "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject,
                                     "files": files}));
                 }
@@ -783,14 +779,15 @@ impl Review {
     fn said(&self, path: &Path) -> Vec<String> {
         let real = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
         let home = PathBuf::from(crate::rules::home());
-        let slug =
-            Regex::new("[^A-Za-z0-9]").expect("a pattern").replace_all(&real.to_string_lossy(), "-").into_owned();
+        let slug = crate::adapters::claude_project_name(&real.to_string_lossy());
         let mut out = vec![];
         for f in crate::util::glob(&home.join(".claude/projects").join(slug).join("*.jsonl")) {
             out.extend(self.read_once(&f, claude_said));
         }
         let meta = std::fs::metadata(path);
         let since = meta.and_then(|m| m.created().or_else(|_| m.modified())).unwrap_or(SystemTime::UNIX_EPOCH);
+        // Codex keeps every project's sessions together: this folder's are those whose folder is this one once both
+        // are canonical (reviewer::turn::sessions compares the folder as written)
         for f in crate::util::glob(&home.join(".codex/sessions/*/*/*/*.jsonl")) {
             // sessions older than this worktree can't be about it
             if std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
@@ -865,7 +862,7 @@ impl Review {
             checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
         }
         Ok(
-            json!({"team": team, "role": role, "project": base_name(&project), "base": base, "branch": branch, "tip": tip,
+            json!({"team": team, "role": role, "project": util::file_name(&project), "base": base, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
@@ -1534,10 +1531,6 @@ impl Review {
 
 use crate::server::Handler;
 use sha1::Digest;
-
-fn base_name(project: &str) -> String {
-    Path::new(project).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-}
 
 fn has_branch(project: &str, branch: &str) -> bool {
     git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok()

@@ -255,7 +255,7 @@ impl Remotes {
         Remotes { rt, store, inner: Arc::new(Mutex::new(Inner { rows, set_up, ..Inner::default() })) }
     }
 
-    fn st(&self) -> std::sync::MutexGuard<'_, Inner> {
+    fn state(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -271,8 +271,8 @@ impl Remotes {
     // --- what the core knows ---
 
     /// The core's list with every machine's terminals, read at most once a second.
-    fn raw(&self) -> Value {
-        if let Some((at, raw)) = &self.st().raw_at
+    fn terminal_list(&self) -> Value {
+        if let Some((at, raw)) = &self.state().raw_at
             && at.elapsed() < Duration::from_secs(1)
         {
             return raw.clone();
@@ -281,20 +281,20 @@ impl Remotes {
             .rt
             .call("terminal.list", json!({"labels": {}, "all": true}))
             .unwrap_or_else(|_| json!({"terminals": [], "machines": []}));
-        self.st().raw_at = Some((Instant::now(), raw.clone()));
+        self.state().raw_at = Some((Instant::now(), raw.clone()));
         raw
     }
 
     /// Forget the cached lists: the next read asks the core.
-    fn fresh(&self) {
-        let mut st = self.st();
+    fn forget_cached(&self) {
+        let mut st = self.state();
         (st.raw_at, st.ms_at) = (None, None);
     }
 
     /// The machines Assieme added, with their line: connecting, connected, needs_login or unreachable. Read at most
     /// once a second: every brain call asks, to route it.
     pub fn machines(&self) -> Vec<Value> {
-        if let Some((at, ms)) = &self.st().ms_at
+        if let Some((at, ms)) = &self.state().ms_at
             && at.elapsed() < Duration::from_secs(1)
         {
             return ms.clone();
@@ -309,7 +309,7 @@ impl Remotes {
                 json!({"name": m["name"], "target": m["target"], "state": state, "since_ms": m["since_ms"], "why": m["why"]})
             })
             .collect();
-        self.st().ms_at = Some((Instant::now(), out.clone()));
+        self.state().ms_at = Some((Instant::now(), out.clone()));
         out
     }
 
@@ -319,14 +319,14 @@ impl Remotes {
         if ms.is_empty() {
             return vec![];
         }
-        let raw = self.raw();
+        let raw = self.terminal_list();
         let terminals: Vec<&Value> = raw["terminals"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|t| t["address"].as_str().is_some_and(|a| a.contains('/')))
             .collect();
-        let mut st = self.st(); // the server's threads and the tick both get here
+        let mut st = self.state(); // the server's threads and the tick both get here
         let mut out = vec![];
         let mut changed = false;
         for m in &ms {
@@ -435,14 +435,14 @@ impl Remotes {
     }
 
     /// (machine, answer, reachable) from every machine with a team, side by side; one that can't answer gives its last.
-    fn each(&self, method: &str, params: Option<&Value>) -> Vec<(String, Value, bool)> {
+    fn ask_every_machine(&self, method: &str, params: Option<&Value>) -> Vec<(String, Value, bool)> {
         let names: Vec<String> = self.remote_rows().into_iter().filter(|r| !r.1.is_empty()).map(|r| r.0).collect();
         let one = |m: &String| match self.call(m, method, params, Some(LIST_S)) {
             Ok(got) => {
-                self.st().last.insert(format!("{m}|{method}"), got.clone());
+                self.state().last.insert(format!("{m}|{method}"), got.clone());
                 Some((m.clone(), got, true))
             }
-            Err(_) => self.st().last.get(&format!("{m}|{method}")).map(|got| (m.clone(), got.clone(), false)),
+            Err(_) => self.state().last.get(&format!("{m}|{method}")).map(|got| (m.clone(), got.clone(), false)),
         };
         std::thread::scope(|s| {
             let jobs: Vec<_> = names.iter().map(|m| s.spawn(move || one(m))).collect();
@@ -453,7 +453,7 @@ impl Remotes {
     // --- routing the app's calls ---
 
     /// The machine a call is for, or None for this Mac. `machine` says so; a team or an address shows it.
-    fn where_(&self, params: &mut Map<String, Value>) -> Option<String> {
+    fn machine_for(&self, params: &mut Map<String, Value>) -> Option<String> {
         if let Some(m) = params.remove("machine").as_ref().and_then(Value::as_str).filter(|m| !m.is_empty()) {
             return Some(m.into());
         }
@@ -492,7 +492,7 @@ impl Remotes {
         let me = self.clone();
         Box::new(move |params, call| {
             let mut p = params.as_object().cloned().unwrap_or_default();
-            let machine = me.where_(&mut p);
+            let machine = me.machine_for(&mut p);
             let unnamed = name == "team.start" && !p.get("name").is_some_and(is_set);
             let Some(m) = machine else {
                 if unnamed && !me.teams().is_empty() {
@@ -504,19 +504,19 @@ impl Remotes {
                 if unnamed {
                     p.insert("name".into(), json!(me.team_name(&p)));
                 }
-                me.st().starts.insert(m.clone()); // its progress shows from that brain's records
+                me.state().starts.insert(m.clone()); // its progress shows from that brain's records
             }
             let params = Value::Object(p);
             let key = format!("{m}|{name}|{params}");
             match me.call(&m, name, Some(&params), None) {
                 Ok(got) => {
                     if KEPT.contains(&name) && got.is_object() {
-                        me.st().last.insert(key, got.clone());
+                        me.state().last.insert(key, got.clone());
                     }
                     Ok(got)
                 }
                 Err(e) => {
-                    let Some(last) = me.st().last.get(&key).cloned() else { return Err(e.into()) };
+                    let Some(last) = me.state().last.get(&key).cloned() else { return Err(e.into()) };
                     let line = me.machines().into_iter().find(|x| x["name"] == m.as_str());
                     // What the team was doing when it was last seen.
                     Ok(merged(
@@ -556,7 +556,7 @@ impl Remotes {
             return;
         }
         let mut more = vec![];
-        for (m, x, _) in self.each(method, Some(p)) {
+        for (m, x, _) in self.ask_every_machine(method, Some(p)) {
             let rows = key.map_or(&x, |k| &x[k]);
             for y in rows.as_array().into_iter().flatten() {
                 let mut y = merged(y, json!({"machine": m}));
@@ -603,9 +603,9 @@ impl Remotes {
                 running.extend(self.running());
                 r["running"] = json!(running);
             }
-            "menu.state" => self.panel(&mut r, &self.each("menu.state", None)),
+            "menu.state" => self.panel(&mut r, &self.ask_every_machine("menu.state", None)),
             "menu.poll" => {
-                let got = self.each("menu.poll", None);
+                let got = self.ask_every_machine("menu.poll", None);
                 self.panel(&mut r["panel"], &got);
                 r["count"] = r["panel"]["count"].clone();
                 for (m, x, _) in got.iter().filter(|g| g.2) {
@@ -673,13 +673,13 @@ impl Remotes {
 
     /// Teams starting on a machine, from that brain, until they have all finished starting.
     fn starting(&self) -> Vec<Value> {
-        let pending: Vec<String> = self.st().starts.iter().cloned().collect();
+        let pending: Vec<String> = self.state().starts.iter().cloned().collect();
         let mut out = vec![];
         for m in pending {
             let Ok(got) = self.call(&m, "brain.snapshot", None, Some(LIST_S)) else { continue };
             let rows = got["starting"].as_array().cloned().unwrap_or_default();
             if rows.iter().all(|r| is_set(&r["done"])) {
-                self.st().starts.remove(&m);
+                self.state().starts.remove(&m);
             }
             out.extend(rows.iter().map(|r| merged(r, json!({"machine": m}))));
         }
@@ -729,7 +729,7 @@ impl Remotes {
             }
             None => match self.rt.call("machine.add", json!({"target": target, "session": SESSION})) {
                 Ok(added) => {
-                    self.fresh();
+                    self.forget_cached();
                     added["name"].as_str().unwrap_or_default().to_string()
                 }
                 Err(e) => return Ok(failure(target, &e)),
@@ -737,7 +737,7 @@ impl Remotes {
         };
         let c = self.check(&name)?;
         if c["ready"] == true {
-            let mut st = self.st(); // found ready (set up from another Mac): its brain is looked after too
+            let mut st = self.state(); // found ready (set up from another Mac): its brain is looked after too
             if st.set_up.insert(name) {
                 self.save(&st);
             }
@@ -753,11 +753,11 @@ impl Remotes {
     }
 
     fn job(&self, target: &str) -> Value {
-        self.st().jobs.get(target).cloned().unwrap_or(Value::Null)
+        self.state().jobs.get(target).cloned().unwrap_or(Value::Null)
     }
 
     fn job_edit(&self, target: &str, f: impl FnOnce(&mut Value)) {
-        self.st().jobs.get_mut(target).map(f);
+        self.state().jobs.get_mut(target).map(f);
     }
 
     /// Set up Assieme there in the background: the runtime, Assieme itself, then its brain. Progress in `job`.
@@ -769,7 +769,7 @@ impl Remotes {
         let steps: Vec<Value> =
             ["runtime", "assieme", "brain"].iter().map(|id| json!({"id": id, "state": "waiting"})).collect();
         {
-            let mut st = self.st();
+            let mut st = self.state();
             if st.jobs.get(&target).is_some_and(|j| j["done"] == false) {
                 return Ok(json!({"job": st.jobs[&target]}));
             }
@@ -794,7 +794,7 @@ impl Remotes {
                 self.job_edit(target, |j| j["steps"][i]["state"] = json!("done"));
             }
             let machine = self.job(target)["machine"].as_str().unwrap_or_default().to_string();
-            let mut st = self.st();
+            let mut st = self.state();
             st.set_up.insert(machine);
             self.save(&st);
             Ok(())
@@ -852,15 +852,15 @@ impl Remotes {
             None => known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?),
             _ => {}
         }
-        self.fresh();
+        self.forget_cached();
         let name = known.map(|m| m["name"].clone());
         self.job_edit(target, |j| j["machine"] = name.unwrap_or(Value::Null));
         Ok(())
     }
 
     fn brains(&self, machine: &str) -> Vec<Value> {
-        self.fresh();
-        let raw = self.raw();
+        self.forget_cached();
+        let raw = self.terminal_list();
         let at = format!("{machine}/");
         let brain = |t: &&Value| {
             t["address"].as_str().is_some_and(|a| a.starts_with(&at))
@@ -897,15 +897,15 @@ impl Remotes {
 
     pub fn connect(&self, machine: &str) -> Result<Value, RemoteError> {
         let got = self.rt.call("machine.connect", json!({"machine": machine})).map_err(|e| err(e.message));
-        self.fresh(); // its line just changed
+        self.forget_cached(); // its line just changed
         got
     }
 
     /// This Mac stops showing it. Its agents keep running there.
     pub fn forget(&self, machine: &str) -> Value {
         let _ = self.rt.call("machine.rm", json!({"machine": machine}));
-        self.fresh();
-        let mut st = self.st();
+        self.forget_cached();
+        let mut st = self.state();
         st.rows.remove(machine);
         st.set_up.remove(machine);
         self.save(&st);
@@ -948,7 +948,7 @@ impl Remotes {
     }
 
     pub fn machines_view(&self) -> Vec<Value> {
-        let set_up = self.st().set_up.clone();
+        let set_up = self.state().set_up.clone();
         let view = |m: Value| {
             let job = self.job(m["target"].as_str().unwrap_or_default());
             let set = set_up.contains(m["name"].as_str().unwrap_or_default());
@@ -989,8 +989,8 @@ impl Remotes {
     /// whose brain is gone (the machine restarted) gets it back. With the app closed, remote news notifies here.
     pub fn tick(&self, watching: bool) {
         let now = Instant::now();
-        let slept = self.st().last_tick.is_some_and(|t| now - t > WOKE);
-        self.st().last_tick = Some(now);
+        let slept = self.state().last_tick.is_some_and(|t| now - t > WOKE);
+        self.state().last_tick = Some(now);
         self.forget_unknown();
         for m in self.machines() {
             let name = m["name"].as_str().unwrap_or_default().to_string();
@@ -1002,13 +1002,13 @@ impl Remotes {
             }
             let busy = self.job(m["target"].as_str().unwrap_or_default())["done"] == false;
             let due = {
-                let st = self.st();
+                let st = self.state();
                 !st.reviving.contains(&name)
                     && st.revive_after.get(&name).is_none_or(|t| now >= *t)
                     && st.set_up.contains(&name)
             };
             if due && !busy && self.brains(&name).is_empty() {
-                self.st().reviving.insert(name.clone());
+                self.state().reviving.insert(name.clone());
                 self.spawn(move |me| me.revive(&name));
             }
         }
@@ -1028,7 +1028,7 @@ impl Remotes {
             .filter(|m| m["session"] == SESSION)
             .filter_map(|m| m["name"].as_str())
             .collect();
-        let mut st = self.st();
+        let mut st = self.state();
         let before = st.set_up.len();
         st.set_up.retain(|m| known.contains(m.as_str()));
         if st.set_up.len() != before {
@@ -1039,7 +1039,7 @@ impl Remotes {
     /// Start the brain there; after a failure the next try waits. Never on the tick's own thread.
     fn revive(&self, name: &str) {
         let failed = self.start_brain(name, false).is_err();
-        let mut st = self.st();
+        let mut st = self.state();
         if failed {
             st.revive_after.insert(name.into(), Instant::now() + REVIVE);
         }
@@ -1052,11 +1052,11 @@ impl Remotes {
         for (m, rows, ok) in self.remote_rows() {
             let sig =
                 json!(rows.iter().map(|r| [&r["address"], &r["state"], &r["status"]]).collect::<Vec<_>>()).to_string();
-            let seen = self.st().polled.get(&m).cloned();
+            let seen = self.state().polled.get(&m).cloned();
             if !ok || rows.is_empty() || seen.is_some_and(|(at, s)| s == sig && now - at < POLL) {
                 continue;
             }
-            self.st().polled.insert(m.clone(), (now, sig));
+            self.state().polled.insert(m.clone(), (now, sig));
             let Ok(got) = self.call(&m, "menu.poll", None, Some(LIST_S)) else { continue };
             for e in got["events"].as_array().into_iter().flatten() {
                 crate::live::notify(e["title"].as_str().unwrap_or_default(), e["body"].as_str().unwrap_or_default());

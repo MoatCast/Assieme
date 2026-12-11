@@ -1,10 +1,11 @@
 //! F5 context meter additions, F6 heavy-job guard, F7 retry loops and F10 paid compute: reading commands, and the
 //! checks. No command, output or message text is kept: only program names, counts, times and a failure's fingerprint.
 //! Every finding says what is wrong, why it matters and the one thing that fixes it.
-use crate::adapters::{basename, secs};
+use crate::adapters::secs;
 use crate::model::{HUMAN, Job};
 use crate::prelude::*;
 use crate::util;
+use crate::util::base_name;
 use regex::Regex;
 use serde_json::json;
 use std::collections::HashSet;
@@ -439,7 +440,7 @@ pub(crate) fn core(words: &[String]) -> &[String] {
     static PYTHON: LazyLock<Regex> = LazyLock::new(|| re(r"^python[\d.]*$"));
     let mut w = words;
     while let Some(first) = w.first() {
-        let base = basename(first);
+        let base = base_name(first);
         let second = w.get(1).map(String::as_str);
         if ASSIGNMENT.is_match(first) {
             w = &w[1..];
@@ -493,7 +494,7 @@ fn is_full(rest: &[String]) -> bool {
 /// variables and wrappers, skipping `cd`. Falls back to the first word when the command can't be read.
 pub(crate) fn program(command: &str) -> Option<String> {
     let Some(segs) = segments(command) else { return command.split_whitespace().next().map(Into::into) };
-    segs.iter().map(|s| core(s)).find_map(|w| w.first().map(|p| basename(p)).filter(|p| *p != "cd")).map(Into::into)
+    segs.iter().map(|s| core(s)).find_map(|w| w.first().map(|p| base_name(p)).filter(|p| *p != "cd")).map(Into::into)
 }
 
 /// A shell command -> [(kind, full suite?, label)]. Labels name the program, never its arguments.
@@ -506,10 +507,10 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
         }
         let text = words.join(" ");
         if extra.iter().any(|p| text == *p || text.starts_with(&format!("{p} "))) {
-            out.push(("project".into(), false, basename(&words[0]).into()));
+            out.push(("project".into(), false, base_name(&words[0]).into()));
             continue;
         }
-        let names: Vec<&str> = std::iter::once(basename(&words[0]))
+        let names: Vec<&str> = std::iter::once(base_name(&words[0]))
             .chain(words[1..].iter().map(|w| w.split(':').next().unwrap_or("")))
             .collect();
         for (kind, want) in HEAVY.iter() {
@@ -550,7 +551,7 @@ pub fn changes_something(tool: Option<&str>, command: Option<&str>) -> bool {
     for seg in segments {
         let words = core(&seg);
         let Some(first) = words.first() else { continue };
-        let base = basename(first);
+        let base = base_name(first);
         if words.iter().any(|w| REDIRECT.is_match(w)) || (base == "sed" && words.iter().any(|w| w == "-i")) {
             return true;
         }

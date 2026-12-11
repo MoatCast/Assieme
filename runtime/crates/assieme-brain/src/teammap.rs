@@ -4,6 +4,7 @@
 //! `report::aggregate` run on one team's sessions, and notes from `quiet`. Polling must stay cheap: only the brain's
 //! tick reads whole logs (`Today`); `build` uses the copy it left.
 use crate::prelude::*;
+use crate::util::{self, text};
 use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};
 use crate::{settings, status, tasks, team};
 use jiff::tz::TimeZone;
@@ -44,10 +45,6 @@ fn stopped_at(ms: i64, now: Timestamp) -> String {
 
 fn midnight(now: Timestamp) -> Timestamp {
     local(now).start_of_day().map_or(now, |z| z.timestamp())
-}
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or("")
 }
 
 fn arg<'a>(p: &'a Value, k: &str) -> Result<&'a str, BrainError> {
@@ -119,11 +116,12 @@ impl Today {
 
 /// Every name a sender is tagged with: its terminal's address, its terminal's name, its role.
 fn aliases(rows: &[Value]) -> BTreeMap<String, String> {
-    let role =
-        |r: &Value| r["labels"][team::ROLE].as_str().filter(|s| !s.is_empty()).unwrap_or(s(r, "address")).to_string();
+    let role = |r: &Value| {
+        r["labels"][team::ROLE].as_str().filter(|s| !s.is_empty()).unwrap_or(text(r, "address")).to_string()
+    };
     rows.iter()
         .flat_map(|r| {
-            ["address", "name"].map(|k| (s(r, k).to_string(), role(r))).into_iter().chain([(role(r), role(r))])
+            ["address", "name"].map(|k| (text(r, k).to_string(), role(r))).into_iter().chain([(role(r), role(r))])
         })
         .filter(|(k, _)| !k.is_empty())
         .collect()
@@ -141,7 +139,7 @@ fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
     let alias = aliases(rows);
     let mut by_cwd: BTreeMap<String, &String> = BTreeMap::new();
     for r in rows {
-        if let (Some(c), Some(role)) = (real(r["cwd"].as_str()), alias.get(s(r, "address"))) {
+        if let (Some(c), Some(role)) = (real(r["cwd"].as_str()), alias.get(text(r, "address"))) {
             by_cwd.entry(c).or_insert(role);
         }
     }
@@ -200,7 +198,7 @@ fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {
     let num = |e: &Value, k: &str| e[k].as_i64().unwrap_or(0);
     objects(rep, "edges")
         .iter()
-        .filter(|e| roles.contains(s(e, "from")) && roles.contains(s(e, "to")) && e["from"] != e["to"])
+        .filter(|e| roles.contains(text(e, "from")) && roles.contains(text(e, "to")) && e["from"] != e["to"])
         .map(|e| {
             let noisy = num(e, "last_hour") >= report::NOISY_LAST_HOUR && num(e, "empty") * 2 > num(e, "wakes");
             json!({"from": e["from"], "to": e["to"], "wakes": e["wakes"], "empty": e["empty"],
@@ -215,7 +213,7 @@ pub fn groups(nodes: &[Value], edges: &[Value]) -> Option<Vec<Value>> {
     if nodes.len() <= GROUPS_ABOVE {
         return None;
     }
-    let parent: BTreeMap<&str, &str> = nodes.iter().map(|n| (s(n, "role"), s(n, "parent"))).collect();
+    let parent: BTreeMap<&str, &str> = nodes.iter().map(|n| (text(n, "role"), text(n, "parent"))).collect();
     let has_children: BTreeSet<&str> = parent.values().copied().filter(|p| !p.is_empty()).collect();
     let mut leads: BTreeSet<&str> = parent
         .iter()
@@ -232,34 +230,34 @@ pub fn groups(nodes: &[Value], edges: &[Value]) -> Option<Vec<Value>> {
         }
     }
     let key = |n: &Value| -> String {
-        if !s(n, "group").is_empty() {
-            return s(n, "group").into();
+        if !text(n, "group").is_empty() {
+            return text(n, "group").into();
         }
-        let (mut r, mut seen) = (s(n, "role"), BTreeSet::new());
+        let (mut r, mut seen) = (text(n, "role"), BTreeSet::new());
         while !r.is_empty() && seen.insert(r) {
             if leads.contains(r) {
                 return r.into();
             }
             r = parent.get(r).copied().unwrap_or("");
         }
-        s(n, "role").split('-').next().unwrap_or("").into()
+        text(n, "role").split('-').next().unwrap_or("").into()
     };
     let (mut out, mut where_): (Vec<(String, Value)>, BTreeMap<&str, String>) = (vec![], BTreeMap::new());
     for n in nodes {
         let k = key(n);
-        where_.insert(s(n, "role"), k.clone());
+        where_.insert(text(n, "role"), k.clone());
         let at = out.iter().position(|g| g.0 == k).unwrap_or_else(|| {
             out.push((k.clone(), json!({"name": k, "roles": [], "states": {}, "need_you": 0, "edges": []})));
             out.len() - 1
         });
         let g = &mut out[at].1;
         g["roles"].as_array_mut()?.push(n["role"].clone());
-        g["states"][s(n, "role")] = n["state"].clone();
+        g["states"][text(n, "role")] = n["state"].clone();
         g["need_you"] = json!(g["need_you"].as_i64()? + NEEDS_YOU.iter().any(|x| n["state"] == *x) as i64);
     }
     let mut summed: Vec<((String, String), Value)> = vec![];
     for e in edges {
-        let (Some(a), Some(b)) = (where_.get(s(e, "from")), where_.get(s(e, "to"))) else { continue };
+        let (Some(a), Some(b)) = (where_.get(text(e, "from")), where_.get(text(e, "to"))) else { continue };
         if a == b {
             continue;
         }
@@ -281,10 +279,10 @@ pub fn groups(nodes: &[Value], edges: &[Value]) -> Option<Vec<Value>> {
     Some(out.into_iter().map(|g| g.1).collect())
 }
 
-fn subtitle(panes_: &[Value], groups: &Option<Vec<Value>>, need: usize) -> String {
-    let (total, mut rest) = (panes_.len(), panes_.len() - need);
+fn subtitle(pane_list: &[Value], groups: &Option<Vec<Value>>, need: usize) -> String {
+    let (total, mut rest) = (pane_list.len(), pane_list.len() - need);
     if need == 0 {
-        let working = panes_.iter().filter(|p| p["state"] == "working").count();
+        let working = pane_list.iter().filter(|p| p["state"] == "working").count();
         rest = total - working;
         let head = match (working, rest) {
             (w, r) if w > 0 && r > 0 => format!("{} working, {} idle or done.", word(w), word(r).to_lowercase()),
@@ -315,7 +313,7 @@ fn running_min(rows: &[Value], now: Timestamp) -> Value {
 
 /// An Activity row's local day and minute, as epoch ms (rows carry no finer time).
 fn row_ms(r: &Value) -> Option<i64> {
-    let at = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", format!("{} {}", s(r, "day"), s(r, "at"))).ok()?;
+    let at = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", format!("{} {}", text(r, "day"), text(r, "at"))).ok()?;
     Some(at.to_zoned_datetime(TimeZone::system()).ok()?.timestamp().as_millisecond())
 }
 
@@ -358,7 +356,7 @@ fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
 /// list: it isn't the team's to start again, so it isn't shown. A team with no saved folder keeps every row.
 fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
     if !roster.is_empty() {
-        panes.retain(|p| p["state"] != "exited" || roster.contains_key(s(p, "role")));
+        panes.retain(|p| p["state"] != "exited" || roster.contains_key(text(p, "role")));
     }
 }
 
@@ -379,17 +377,17 @@ fn build(
 ) -> Value {
     let v = panes::view(team_name, rows, agents, now, read, answers, st["show_commands"] == true);
     let alias = aliases(rows);
-    let by_address: BTreeMap<&str, &Value> = rows.iter().map(|r| (s(r, "address"), r)).collect();
+    let by_address: BTreeMap<&str, &Value> = rows.iter().map(|r| (text(r, "address"), r)).collect();
     let log_of = panes::matching(rows, agents);
     let log_name: BTreeMap<&str, &String> =
         log_of.iter().filter_map(|(t, a)| Some((a.name.as_str(), alias.get(t)?))).collect();
-    let mut panes_ = objects(&v, "panes");
-    forget_removed(&mut panes_, roster);
+    let mut pane_list = objects(&v, "panes");
+    forget_removed(&mut pane_list, roster);
     let mut strip = objects(&v, "strip");
     let mut nodes: Vec<Value> = vec![];
-    for p in &mut panes_ {
-        let r = by_address.get(s(p, "address")).copied().unwrap_or(&Value::Null);
-        p["reachable"] = json!(!s(p, "address").starts_with("log:"));
+    for p in &mut pane_list {
+        let r = by_address.get(text(p, "address")).copied().unwrap_or(&Value::Null);
+        p["reachable"] = json!(!text(p, "address").starts_with("log:"));
         p["session"] = json!(if found { "default" } else { "assieme" });
         if r.is_object() {
             p["briefed"] = json!(r["labels"][team::BRIEFED] == "1"); // a start can end before the brief (row 44)
@@ -397,11 +395,11 @@ fn build(
         if p["reachable"] == false && !p["fix"].is_null() {
             p["fix"]["buttons"] = json!([]);
         }
-        let group = roster.get(s(p, "role")).map(|x| x["group"].clone()).unwrap_or(Value::Null);
+        let group = roster.get(text(p, "role")).map(|x| x["group"].clone()).unwrap_or(Value::Null);
         nodes.push(json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "agent": p["agent"],
                           "parent": r["parent"].as_str().and_then(|x| alias.get(x)), "group": group}));
     }
-    let roles: BTreeSet<String> = nodes.iter().map(|n| s(n, "role").to_string()).collect();
+    let roles: BTreeSet<String> = nodes.iter().map(|n| text(n, "role").to_string()).collect();
     let rep = team_report(rows, &today.sessions(), now);
     let edges = edges_of(&rep, &roles);
     let waits: Vec<Value> = log_of
@@ -412,16 +410,16 @@ fn build(
                 .filter_map(|w| Some(json!({"from": log_name.get(a.name.as_str())?, "to": log_name.get(w.as_str())?})))
         })
         .collect();
-    let gs = groups(&nodes, &edges);
+    let map_groups = groups(&nodes, &edges);
     let tokens_of = |role: &str| rep["agents"][role]["tokens"].as_i64().unwrap_or(0);
     let total: i64 =
         rep["agents"].as_object().map_or(0, |a| a.values().map(|x| x["tokens"].as_i64().unwrap_or(0)).sum());
     let cwd: BTreeMap<&str, &str> =
-        rows.iter().filter_map(|r| Some((alias.get(s(r, "address"))?.as_str(), r["cwd"].as_str()?))).collect();
+        rows.iter().filter_map(|r| Some((alias.get(text(r, "address"))?.as_str(), r["cwd"].as_str()?))).collect();
     let mut tips = vec![];
     if !found {
         for x in objects(&rep, "send_less") {
-            let (a, b) = (s(&x, "from"), s(&x, "to"));
+            let (a, b) = (text(&x, "from"), text(&x, "to"));
             if let (true, true, Some(ca), Some(cb)) = (roles.contains(a), roles.contains(b), cwd.get(a), cwd.get(b))
                 && !quiet::is_quiet(ca, cb)
             {
@@ -432,21 +430,21 @@ fn build(
     let mut bud = Value::Null;
     if !found {
         // agents found on this Mac get no limit: their messages can't be held
-        let used = nodes.iter().map(|n| (s(n, "role").to_string(), tokens_of(s(n, "role")))).collect();
+        let used = nodes.iter().map(|n| (text(n, "role").to_string(), tokens_of(text(n, "role")))).collect();
         bud = budget::view(team_name, &used, total, now);
         for ai in 0..objects(&bud, "asks").len() {
             let ask = bud["asks"][ai].clone();
-            for (p, n) in panes_.iter_mut().zip(nodes.iter_mut()) {
+            for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
                 if !ask["roles"].as_array().is_some_and(|r| r.contains(&p["role"]))
                     || p["state"] == "asking"
                     || p["state"] == "exited"
                 {
                     continue;
                 }
-                let role = s(p, "role").to_string();
-                let mut b = panes::button(&role, "budget", s(&ask, "label"), ask["scope"].as_str(), "");
+                let role = text(p, "role").to_string();
+                let mut b = panes::button(&role, "budget", text(&ask, "label"), ask["scope"].as_str(), "");
                 b["add"] = ask["add"].clone();
-                let mut f = panes::fix(&role, vec![b], s(&ask, "text"), None);
+                let mut f = panes::fix(&role, vec![b], text(&ask, "text"), None);
                 f["budget"] = ask["scope"].clone();
                 f["who"] = ask["who"].clone();
                 f["detail"] = ask["detail"].clone();
@@ -460,9 +458,9 @@ fn build(
             }
         }
     }
-    for (p, n) in panes_.iter_mut().zip(nodes.iter_mut()) {
+    for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         // paused after a fix that didn't work; a budget pause wins
-        let role = s(p, "role").to_string();
+        let role = text(p, "role").to_string();
         let card = if n["paused"] == true || p["state"] == "asking" || p["state"] == "exited" {
             None
         } else {
@@ -479,9 +477,9 @@ fn build(
         }
     }
     strip.sort_by_key(|x| panes::URGENT.iter().position(|u| x["state"] == *u));
-    for (p, n) in panes_.iter_mut().zip(nodes.iter_mut()) {
+    for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         // at its plan's limit an agent waits for the reset: the person can do nothing about it
-        let lim = &plan_limits[s(p, "agent")];
+        let lim = &plan_limits[text(p, "agent")];
         if lim["reached"] == true
             && (p["state"] == "working" || p["state"] == "stuck")
             && p["paused_by_fix"] != true
@@ -491,7 +489,7 @@ fn build(
                 .as_f64()
                 .and_then(|t| Timestamp::from_second(t as i64).ok())
                 .map(|t| local(t).strftime("%H:%M").to_string());
-            let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(s(p, "agent"), |k| k.1);
+            let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(text(p, "agent"), |k| k.1);
             p["detail"] = json!(format!(
                 "Stopped: {name} plan limit reached{}",
                 back.map_or(String::new(), |b| format!(", back at {b}"))
@@ -500,7 +498,7 @@ fn build(
             strip.retain(|x| x["role"] != p["role"]);
         }
     }
-    let need = panes_.iter().filter(|p| needs_you(p)).count();
+    let need = pane_list.iter().filter(|p| needs_you(p)).count();
     let (mut title, mut sub) = (
         if need == 0 {
             "All quiet".to_string()
@@ -512,11 +510,11 @@ fn build(
                 if need == 1 { "s" } else { "" }
             )
         },
-        subtitle(&panes_, &gs, need),
+        subtitle(&pane_list, &map_groups, need),
     );
     let asks = objects(&bud, "asks");
     if !asks.is_empty() && need == 0 {
-        let who: Vec<&str> = asks.iter().map(|a| s(a, "who")).collect();
+        let who: Vec<&str> = asks.iter().map(|a| text(a, "who")).collect();
         let covered: BTreeSet<String> =
             asks.iter().flat_map(|a| a["roles"].as_array().into_iter().flatten()).map(Value::to_string).collect();
         title = "Paused at today’s limit".into();
@@ -531,11 +529,11 @@ fn build(
             )
         };
     }
-    let today_ = local(now).strftime("%Y-%m-%d").to_string();
+    let today_date = local(now).strftime("%Y-%m-%d").to_string();
     let every = objects(&activity::list_rows(Some(team_name), "all", None, Some(now)), "rows");
     let done: Vec<Value> =
         every.iter().filter(|r| DONE_FOR_YOU.iter().any(|a| r["action"] == *a)).take(DONE_ROWS).cloned().collect();
-    let mine: Vec<&Value> = done.iter().filter(|r| s(r, "day") == today_ && r["by"] == "auto").collect();
+    let mine: Vec<&Value> = done.iter().filter(|r| text(r, "day") == today_date && r["by"] == "auto").collect();
     let fixes_today = json!({"fixed": mine.iter().filter(|r| r["outcome"] == "fixed" || r["action"] == "quiet").count(),
                              "checking": mine.iter().filter(|r| r["outcome"] == "checking").count()});
     let stopped = !rows.iter().any(|r| r["state"] == "live");
@@ -558,8 +556,8 @@ fn build(
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
         "started_ms": if stopped { None } else { started_ms(rows) },
         "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
-        "title": title, "subtitle": sub, "budget": bud, "panes": panes_, "strip": strip, "nodes": nodes, "edges": edges,
-        "waits": waits, "groups": gs, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
+        "title": title, "subtitle": sub, "budget": bud, "panes": pane_list, "strip": strip, "nodes": nodes, "edges": edges,
+        "waits": waits, "groups": map_groups, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
         "spend_ready": today.ready(),
         // brain-only (Brain::map strips it): the sessions with a tool call still open, for a pause's tool boundary
         "open_calls": agents.iter().filter(|a| !a.pending.is_empty()).map(status::session_id).collect::<Vec<_>>(),
@@ -571,8 +569,8 @@ fn build(
 }
 
 fn hold_pair(team_name: &str, t: &Value, now: Option<Timestamp>, by: &str, mut extra: Map<String, Value>) -> Value {
-    let label = format!("{} to {}", s(t, "from"), s(t, "to"));
-    quiet::set_pair(s(t, "from_cwd"), s(t, "to_cwd"), &label, true);
+    let label = format!("{} to {}", text(t, "from"), text(t, "to"));
+    quiet::set_pair(text(t, "from_cwd"), text(t, "to_cwd"), &label, true);
     extra.insert("pair".into(), json!([t["from_cwd"], t["to_cwd"], label]));
     let reason =
         format!("{}% of today's tokens went on these wake-ups.", (t["share"].as_f64().unwrap_or(0.0) * 100.0).round());
@@ -604,7 +602,8 @@ fn hold_automatically(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<Va
     for (name, built) in views.iter().filter(|(_, v)| v["found"] != true) {
         // a pair the person un-held is never held again by itself (quiet::opted_out)
         let Some(t) = objects(built, "tips").into_iter().find(|x| {
-            !quiet::is_quiet(s(x, "from_cwd"), s(x, "to_cwd")) && !quiet::opted_out(s(x, "from_cwd"), s(x, "to_cwd"))
+            !quiet::is_quiet(text(x, "from_cwd"), text(x, "to_cwd"))
+                && !quiet::opted_out(text(x, "from_cwd"), text(x, "to_cwd"))
         }) else {
             continue;
         };
@@ -617,14 +616,17 @@ fn hold_automatically(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<Va
             None => "Repeated wake-ups with no work".into(),
         };
         let extra = Map::from_iter([
-            ("title".into(), json!(format!("Held {}'s routine notes until {} was free", s(&t, "from"), s(&t, "to")))),
+            (
+                "title".into(),
+                json!(format!("Held {}'s routine notes until {} was free", text(&t, "from"), text(&t, "to"))),
+            ),
             ("measured".into(), json!({"what": what, "minutes": null, "tokens": null})),
         ]);
         let e = hold_pair(name, &t, Some(now), "auto", extra);
         let of = Map::from_iter([("of".into(), e["id"].clone()), ("result".into(), json!("fixed"))]);
         let outcome = live::record(live::Record {
             action: "outcome",
-            agent: s(&e, "agent"),
+            agent: text(&e, "agent"),
             team: Some(name),
             by: "auto",
             now: Some(now),
@@ -678,7 +680,7 @@ fn detail_of(
     let recent = a.map_or(vec![], |a| status::recent_actions(&a.path, &a.source, show_commands, 4));
     let empty_wakes: i64 =
         objects(built, "edges").iter().filter(|e| e["to"] == role).filter_map(|e| e["empty"].as_i64()).sum();
-    json!({"role": role, "cli": p["agent"], "job": roster.get(role).map_or("", |r| s(r, "job")), "state": p["state"],
+    json!({"role": role, "cli": p["agent"], "job": roster.get(role).map_or("", |r| text(r, "job")), "state": p["state"],
            "since_s": p["since_s"], "detail": p["detail"], "fix": p["fix"], "address": p["address"],
            "reachable": p["reachable"], "session": p["session"], "command": p["command"], "memory": memory,
            "recent": recent.iter().map(|(ts, t)| json!({"at": local(*ts).strftime("%H:%M").to_string(), "text": named(t, &alias)})).collect::<Vec<_>>(),
@@ -712,7 +714,7 @@ fn run_automatic(
     for (name, built) in views {
         for p in objects(built, "panes") {
             for b in p["fix"]["buttons"].as_array().into_iter().flatten() {
-                let action = s(b, "action");
+                let action = text(b, "action");
                 if b["kind"] != "action"
                     || b["ask"] == true // a second hang of a rerun command: the person's to decide
                     || st["fixes"][action] != "auto"
@@ -720,10 +722,10 @@ fn run_automatic(
                 {
                     continue; // asking can come sooner; doing it without asking waits until memory really is full
                 }
-                if ladder_takes(action, s(b, "send"), s(&p, "agent"), st, &stages) {
+                if ladder_takes(action, text(b, "send"), text(&p, "agent"), st, &stages) {
                     continue;
                 }
-                let role = s(&p, "role");
+                let role = text(&p, "role");
                 let started = now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0));
                 let key = fixes::problem_key(name, role, action, started);
                 // since_s jitters by seconds between ticks, so a start near a minute edge may key a minute off
@@ -735,8 +737,8 @@ fn run_automatic(
                 }) {
                     continue;
                 }
-                let sent = s(b, "send");
-                let (ok, detail) = match rt.send(s(&p, "address"), sent, 30.0) {
+                let sent = text(b, "send");
+                let (ok, detail) = match rt.send(text(&p, "address"), sent, 30.0) {
                     Ok(_) => (true, "sent".to_string()),
                     Err(e) => (false, e.message.chars().take(120).collect()), // a failed fix is a row in Activity, and the others still run
                 };
@@ -754,7 +756,7 @@ fn run_automatic(
                     extra.insert("title".into(), json!(t)); // the Activity line: "Told builder-2 to stop and rerun …"
                 }
                 extra.extend(b["extra"].as_object().cloned().unwrap_or_default());
-                let reason = s(&p["fix"], "text");
+                let reason = text(&p["fix"], "text");
                 let entry = live::record(live::Record {
                     action,
                     agent: role,
@@ -780,7 +782,7 @@ fn run_automatic(
 fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, BrainError> {
     let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).unwrap_or_default();
     for r in rows.iter().filter(|r| r["state"] == "live" && r["labels"][team::ROLE] == role) {
-        rt.kill(s(r, "address"))?;
+        rt.kill(text(r, "address"))?;
     }
     // no saved folder to tidy when the team name isn't one: the agent itself has stopped
     if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), team_name) {
@@ -901,27 +903,28 @@ fn found_rows(name: &str, agents: &[Agent]) -> Vec<Value> {
 /// (team, role) -> (tokens now, tokens when its problem began).
 type Tokens = BTreeMap<(String, String), (Option<i64>, Option<i64>)>;
 type Call = Box<dyn Fn(&Brain, &Value) -> Result<Value, BrainError> + Send + Sync>;
-type Seen = BTreeMap<String, Box<dyn std::any::Any>>;
+type ViewMemo = BTreeMap<String, Box<dyn std::any::Any>>;
 
 thread_local! {
-    static SEEN: RefCell<Option<Seen>> = const { RefCell::new(None) };
+    static VIEW_MEMO: RefCell<Option<ViewMemo>> = const { RefCell::new(None) };
 }
 
 /// Within `Brain::one_view`, on this thread, `read` runs once per key; outside it, every call is fresh.
-fn once<T: Clone + 'static>(key: &str, read: impl FnOnce() -> T) -> T {
-    let hit = SEEN.with(|s| s.borrow().as_ref().and_then(|m| m.get(key)).and_then(|b| b.downcast_ref::<T>()).cloned());
+fn per_view<T: Clone + 'static>(key: &str, read: impl FnOnce() -> T) -> T {
+    let hit =
+        VIEW_MEMO.with(|s| s.borrow().as_ref().and_then(|m| m.get(key)).and_then(|b| b.downcast_ref::<T>()).cloned());
     hit.unwrap_or_else(|| {
         let got = read();
-        SEEN.with(|s| s.borrow_mut().as_mut().map(|m| m.insert(key.into(), Box::new(got.clone()))));
+        VIEW_MEMO.with(|s| s.borrow_mut().as_mut().map(|m| m.insert(key.into(), Box::new(got.clone()))));
         got
     })
 }
 
-struct EndView;
+struct ViewMemoGuard;
 
-impl Drop for EndView {
+impl Drop for ViewMemoGuard {
     fn drop(&mut self) {
-        SEEN.with(|s| *s.borrow_mut() = None);
+        VIEW_MEMO.with(|s| *s.borrow_mut() = None);
     }
 }
 
@@ -969,7 +972,10 @@ impl Brain {
             .iter()
             .filter(|r| r["state"] == "live")
             .map(|r| {
-                (s(r, "address").to_string(), (s(&r["labels"], team::TEAM).into(), s(&r["labels"], team::ROLE).into()))
+                (
+                    text(r, "address").to_string(),
+                    (text(&r["labels"], team::TEAM).into(), text(&r["labels"], team::ROLE).into()),
+                )
             })
             .collect();
         outbox.set_terminals(terminals.clone());
@@ -1068,15 +1074,15 @@ impl Brain {
     /// them all again; the logs' reading may be up to 5 s old. Outside it, every call is fresh, so a press always acts
     /// on what is true now.
     pub fn one_view<T>(&self, f: impl FnOnce() -> T) -> T {
-        SEEN.with(|s| *s.borrow_mut() = Some(Seen::new()));
-        let _end = EndView;
+        VIEW_MEMO.with(|s| *s.borrow_mut() = Some(ViewMemo::new()));
+        let _end = ViewMemoGuard;
         f()
     }
 
     fn assieme_rows(&self, name: Option<&str>) -> Vec<Value> {
         let labels: BTreeMap<String, String> =
             name.map(|n| (team::TEAM.to_string(), n.to_string())).into_iter().collect();
-        let rows = once(&format!("rows:{name:?}"), || self.rt.list(&labels, true).unwrap_or_default());
+        let rows = per_view(&format!("rows:{name:?}"), || self.rt.list(&labels, true).unwrap_or_default());
         rows.into_iter()
             .filter(|r| r["labels"][team::TEAM].as_str().is_some_and(|t| !t.is_empty() && name.is_none_or(|n| n == t)))
             .collect()
@@ -1084,8 +1090,8 @@ impl Brain {
 
     /// Every agent the logs show, read once per view. A view (a poll) shares the brain's reading of the last 5 s.
     pub fn collect(&self, now: Timestamp) -> Vec<Agent> {
-        once("agents", || {
-            if SEEN.with(|s| s.borrow().is_some()) {
+        per_view("agents", || {
+            if VIEW_MEMO.with(|s| s.borrow().is_some()) {
                 return status::LIVE.get(&self.claude_dir, &self.codex_dir, now, std::time::Instant::now()).to_vec();
             }
             status::collect(&self.claude_dir, &self.codex_dir, now, 12.0, false, status::running_cwds().as_ref(), None)
@@ -1142,7 +1148,7 @@ impl Brain {
             &self.limits(now),
         );
         for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["briefed"] == false) {
-            match team::pending_brief(&self.rt, s(p, "address")) {
+            match team::pending_brief(&self.rt, text(p, "address")) {
                 Some(true) => p["briefed"] = json!(true), // typed; only its label is still to set
                 coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
             }
@@ -1151,7 +1157,7 @@ impl Brain {
     }
 
     pub fn limits(&self, now: Timestamp) -> Value {
-        once("limits", || limits::read(&self.claude_dir, &self.codex_dir, now).unwrap_or_else(|_| json!({})))
+        per_view("limits", || limits::read(&self.claude_dir, &self.codex_dir, now).unwrap_or_else(|_| json!({})))
     }
 
     /// What leaves the brain: refused-command labels can hold arguments, so only the tick reads them.
@@ -1235,7 +1241,7 @@ impl Brain {
         let out: Vec<Value> = objects(&built, "panes")
             .iter()
             .map(|p| {
-                let role = s(p, "role");
+                let role = text(p, "role");
                 let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == role).collect();
                 let busy = busy_spans(&mine, midnight(now));
                 let open = p["state"] == "working";
@@ -1247,7 +1253,7 @@ impl Brain {
                         json!({"from": iso(a), "to": if last { Value::Null } else { iso(b) }, "state": "busy"})
                     })
                     .collect();
-                if panes::URGENT.contains(&s(p, "state")) {
+                if panes::URGENT.contains(&text(p, "state")) {
                     let since = now.as_millisecond() - p["since_s"].as_i64().unwrap_or(0) * 1000;
                     spans.push(json!({"from": iso(since), "to": null, "state": "waiting"}));
                 }
@@ -1262,7 +1268,7 @@ impl Brain {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
-        let sent = quiet::send_now(&quiet::real(s(&row, "cwd")));
+        let sent = quiet::send_now(&quiet::real(text(&row, "cwd")));
         if sent > 0 {
             live::record(live::Record {
                 action: "deliver",
@@ -1332,7 +1338,7 @@ impl Brain {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
-        let address = s(&row, "address");
+        let address = text(&row, "address");
         self.rt.kill(address)?;
         live::record(live::Record {
             action: "stop_agent",
@@ -1355,7 +1361,7 @@ impl Brain {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
-        let address = s(&row, "address");
+        let address = util::text(&row, "address");
         let sent = self.rt.send(address, text, 30.0);
         live::record(live::Record {
             action: "hint",
@@ -1425,12 +1431,8 @@ impl Brain {
             role["resume"] = json!(id);
             if kind == "claude" {
                 // Claude Code finds a conversation by the folder it runs in: copy it to the new copy's folder.
-                // shortcut: assumes Claude Code's folder naming (every other character becomes "-"); if it changes,
-                // the agent starts a new conversation with its brief.
                 let copy = format!("{}/.assieme/worktrees/{role_name}", top.out);
-                let dir = self
-                    .claude_dir
-                    .join(copy.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
+                let dir = self.claude_dir.join(crate::adapters::claude_project_name(&copy));
                 let _ =
                     std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&a.path, dir.join(format!("{id}.jsonl"))));
             }
@@ -1533,7 +1535,7 @@ impl Brain {
         let (_, groups) = self.found(status::now_utc());
         let mut out: Vec<Value> = vec![];
         for r in self.assieme_rows(None) {
-            let name = s(&r["labels"], team::TEAM);
+            let name = text(&r["labels"], team::TEAM);
             let at = out.iter().position(|t| t["name"] == name).unwrap_or_else(|| {
                 out.push(json!({"name": name, "kind": "assieme", "agents": 0}));
                 out.len() - 1
@@ -1556,7 +1558,7 @@ impl Brain {
         for t in out.iter_mut().filter(|t| t["agents"] != 0) {
             // the This Mac menu and the menu bar: who needs the person, and the roles running; a team started outside
             // Assieme too, so the window's "another team needs you" dot agrees with the menu bar
-            let panes = self.map(s(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
+            let panes = self.map(text(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
             let asking: Vec<&Value> = panes.iter().filter(|p| needs_you(p)).map(|p| &p["role"]).collect();
             t["need"] = json!(asking.len());
             t["asking"] = json!(asking); // the stop sheet names whose question waits
@@ -1615,14 +1617,15 @@ impl Brain {
             let names: BTreeSet<&str> = rows
                 .iter()
                 .filter(|r| real(r["cwd"].as_str()).as_deref() == p["to_cwd"].as_str())
-                .map(|r| s(&r["labels"], team::TEAM))
+                .map(|r| text(&r["labels"], team::TEAM))
                 .collect();
             for name in names {
-                let mine: Vec<Value> = rows.iter().filter(|r| s(&r["labels"], team::TEAM) == name).cloned().collect();
+                let mine: Vec<Value> =
+                    rows.iter().filter(|r| text(&r["labels"], team::TEAM) == name).cloned().collect();
                 let by_cwd: BTreeMap<String, String> = mine
                     .iter()
                     .filter_map(|r| {
-                        Some((real(r["cwd"].as_str())?, aliases(std::slice::from_ref(r)).remove(s(r, "address"))?))
+                        Some((real(r["cwd"].as_str())?, aliases(std::slice::from_ref(r)).remove(text(r, "address"))?))
                     })
                     .collect();
                 let rep = team_report(&mine, &self.today.sessions(), now);
@@ -1641,7 +1644,7 @@ impl Brain {
         let choices: Vec<Value> = rows
             .iter()
             .filter(|r| {
-                r["state"] == "live" && team_name.is_none_or(|t| t.is_empty() || s(&r["labels"], team::TEAM) == t)
+                r["state"] == "live" && team_name.is_none_or(|t| t.is_empty() || text(&r["labels"], team::TEAM) == t)
             })
             .map(|r| json!({"role": r["labels"][team::ROLE], "cwd": real(r["cwd"].as_str())}))
             .collect();
@@ -1675,7 +1678,7 @@ impl Brain {
         }
         let used = objects(&bud, "agents")
             .iter()
-            .map(|a| (s(a, "role").to_string(), a["used"].as_i64().unwrap_or(0)))
+            .map(|a| (text(a, "role").to_string(), a["used"].as_i64().unwrap_or(0)))
             .collect();
         budget::set_limits(
             team_name,
@@ -1705,7 +1708,7 @@ impl Brain {
             .assieme_rows(None)
             .iter()
             .filter(|r| r["state"] == "live")
-            .map(|r| s(&r["labels"], team::TEAM).to_string())
+            .map(|r| text(&r["labels"], team::TEAM).to_string())
             .collect();
         let views: BTreeMap<String, Value> = names
             .iter()
@@ -1735,7 +1738,7 @@ impl Brain {
         for (n, built) in views {
             let rep = team_report(&self.assieme_rows(Some(n)), &self.today.sessions(), now);
             for p in objects(built, "panes").iter().filter(|p| !p["fix"].is_null()) {
-                let role = s(p, "role");
+                let role = text(p, "role");
                 let t = rep["agents"][role]["tokens"].as_i64();
                 let began = now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0));
                 out.insert(
@@ -2092,7 +2095,7 @@ mod briefed_tests {
         let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
         let (built, _, _) = brain.built("crew", status::now_utc());
         let briefed: BTreeMap<String, Value> =
-            objects(&built, "panes").iter().map(|p| (s(p, "role").to_string(), p["briefed"].clone())).collect();
+            objects(&built, "panes").iter().map(|p| (text(p, "role").to_string(), p["briefed"].clone())).collect();
         assert_eq!(briefed.get("builder"), Some(&json!(true)), "{built}");
         assert_eq!(briefed.get("codex-1"), Some(&json!(false)), "{built}");
         let coming =

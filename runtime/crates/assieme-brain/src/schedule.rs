@@ -4,6 +4,7 @@
 //! Schedules are kept in schedules.json in the state folder.
 use crate::live::Record;
 use crate::prelude::*;
+use crate::util::text;
 use jiff::{Span, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::json;
@@ -97,10 +98,6 @@ fn parse(v: &Value) -> Option<Timestamp> {
 
 fn flag(s: &Value, k: &str) -> bool {
     s[k].as_bool().unwrap_or(false)
-}
-
-fn text<'a>(s: &'a Value, k: &str) -> &'a str {
-    s[k].as_str().unwrap_or("")
 }
 
 // --- time ----------------------------------------------------------------------------------------------------------

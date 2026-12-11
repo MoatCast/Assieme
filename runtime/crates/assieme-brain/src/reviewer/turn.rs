@@ -71,8 +71,7 @@ fn head(path: &Path) -> (Option<Map<String, Value>>, Option<Timestamp>) {
 /// The agent's sessions modified at or after `since`, oldest first.
 pub fn sessions(worktree: &Path, since: Timestamp, claude_dir: &Path, codex_dir: &Path) -> Vec<Session> {
     let cwd = worktree.to_string_lossy().into_owned();
-    let folder =
-        claude_dir.join(cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
+    let folder = claude_dir.join(crate::adapters::claude_project_name(&cwd));
     // filtered by modified time before any head is read: the Codex folder holds every project's sessions
     let recent = |dir: &Path| {
         let mut files = vec![];
@@ -86,6 +85,8 @@ pub fn sessions(worktree: &Path, since: Timestamp, claude_dir: &Path, codex_dir:
         let started = head(&path).1;
         found.push((Session { path, source: "claude", subagent, cwd: cwd.clone(), started }, m));
     }
+    // Codex keeps every project's sessions together: this worktree's are those whose first row names it exactly
+    // (review::said compares canonical folders)
     for (path, m) in recent(codex_dir) {
         let (Some(first), started) = head(&path) else { continue };
         let Some(Value::Object(p)) = first.get("payload") else { continue };

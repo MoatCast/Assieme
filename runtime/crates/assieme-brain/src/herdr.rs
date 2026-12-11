@@ -5,6 +5,7 @@
 //! longer read (it needed `hc`, which is trimmed from the port).
 use crate::prelude::*;
 use crate::rules::home;
+use crate::util::{base_name, dir_name};
 use regex::Regex;
 use serde_json::json;
 use std::cell::Cell;
@@ -150,21 +151,6 @@ fn checkout(cwd: &str) -> (String, Option<String>) {
 }
 
 // --- paths as text ----------------------------------------------------------------------------------------------------
-
-/// The last part of a path: what follows the last `/` (nothing for a path ending in `/`).
-pub(crate) fn base_name(p: &str) -> String {
-    p[p.rfind('/').map_or(0, |i| i + 1)..].to_string()
-}
-
-/// The path without its last part and the slashes before it; `/` stays `/`.
-pub(crate) fn dir_name(p: &str) -> String {
-    let head = &p[..p.rfind('/').map_or(0, |i| i + 1)];
-    if !head.is_empty() && head.chars().any(|c| c != '/') {
-        head.trim_end_matches('/').to_string()
-    } else {
-        head.to_string()
-    }
-}
 
 /// A path with `.`, `..` and repeated slashes resolved as text; an empty path is `.`.
 fn normalize(p: &str) -> String {
@@ -567,7 +553,7 @@ fn command(text: &str, env: &Vars) -> Word {
     if w.len() == 2 && (is(0, "dirname") || is(0, "basename")) && w[1].as_deref().is_some_and(|x| !x.is_empty()) {
         let arg = w[1].as_deref().unwrap_or("").trim_end_matches('/');
         let arg = if arg.is_empty() { "/" } else { arg };
-        return Some(if is(0, "dirname") { dir_name(arg) } else { base_name(arg) });
+        return Some(if is(0, "dirname") { dir_name(arg) } else { base_name(arg).to_string() });
     }
     if w.len() >= 4 && is(0, "cd") && w[1].as_deref().is_some_and(|x| !x.is_empty()) && is(2, "&&") && is(3, "pwd") {
         return Some(normalize(w[1].as_deref().unwrap_or("")));
@@ -621,15 +607,15 @@ pub(crate) fn split(argv: &[Word]) -> (Word, Vec<Word>, Vars) {
         }
     }
     let Some(Some(prog)) = argv.get(i) else { return (None, vec![], env) };
-    let (prog, args) = (base_name(prog), argv[i + 1..].to_vec());
+    let (prog, args) = (base_name(prog).to_string(), argv[i + 1..].to_vec());
     let c = args.iter().position(|a| a.as_deref() == Some("-c"));
     if matches!(prog.as_str(), "sh" | "bash" | "zsh") && c.is_some_and(|c| c + 1 < args.len()) {
         let script = args[c.unwrap_or(0) + 1].clone().unwrap_or_default();
         for line in crate::util::lines(&script) {
             let ws = words(line, &env); // the variables set in front of it fill in its words
             for (j, w) in ws.iter().enumerate() {
-                if let Some(w) = w.as_deref().filter(|w| has(HERDR_KINDS, &base_name(w))) {
-                    return (Some(base_name(w)), ws[j + 1..].to_vec(), env);
+                if let Some(w) = w.as_deref().filter(|w| has(HERDR_KINDS, base_name(w))) {
+                    return (Some(base_name(w).to_string()), ws[j + 1..].to_vec(), env);
                 }
             }
         }
@@ -1086,7 +1072,8 @@ fn find_in(cfg: &Path) -> Value {
             }
             let folder = ws["identity_cwd"].as_str().unwrap_or("");
             let label = ws["custom_name"].as_str().filter(|n| !n.is_empty()).map(String::from);
-            let label = label.or_else(|| Some(base_name(folder.trim_end_matches('/'))).filter(|b| !b.is_empty()));
+            let label =
+                label.or_else(|| Some(base_name(folder.trim_end_matches('/')).to_string()).filter(|b| !b.is_empty()));
             teams.push(json!({
                 "id": format!("saved:{session}:{}", as_text(&ws["id"])),
                 "label": label.unwrap_or("workspace".into()),
