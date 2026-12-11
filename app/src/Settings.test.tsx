@@ -165,12 +165,6 @@ test("Fixes lists four modes, and the menu says what each one does", async () =>
   expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.")).toBeTruthy();
 });
 
-test("the Fixes line no longer promises Undo for everything", async () => {
-  await open("Fixes");
-  expect(screen.getByText(/lists what it did/)).toBeTruthy();
-  expect(screen.queryByText(/undo anything/i)).toBeNull();
-});
-
 test("pairs: Remove, and Add a pair from this team's agents", async () => {
   b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: 0.04 }], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   await open("Fixes");

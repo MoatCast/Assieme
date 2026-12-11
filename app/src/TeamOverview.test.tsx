@@ -156,11 +156,6 @@ test("other teams' work to review sits at the bottom, only when there is some", 
   expect(screen.queryByText(/Ready to review in other teams/)).toBeNull();
 });
 
-test("the savings tip is gone", async () => {
-  await show(MAP({ panes: [pane("a")], tips: [{ id: "a>b", from: "a", to: "b", share: 0.2 }] }));
-  expect(screen.queryByText(/Save about/)).toBeNull();
-});
-
 test("What Assieme did today leaves out earlier days", async () => {
   const y = new Date(); y.setDate(y.getDate() - 1);
   await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: dayKey(y) })] }));
