@@ -3,9 +3,10 @@
 // card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
 import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
-import FixButtons, { AgentReply, ReplySent, type Reply } from "./FixButtons";
+import FixButtons, { AgentReply, ReplySent, TellField, type Reply } from "./FixButtons";
+import { GroupCard, groupOf, NotAProblem, UsageCard, withCode } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
@@ -16,6 +17,7 @@ import "./AgentPanel.css";
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
@@ -24,8 +26,6 @@ const pausedBy = (p: { at: string; reason?: string }) => {
   const rule = RULE_NAMES[p.reason as keyof typeof RULE_NAMES];
   return rule ? `Paused by the ${rule} rule at ${p.at}` : `Paused by Assieme at ${p.at}: no progress after a suggestion`;
 };
-/** A sentence whose `quoted` parts are commands, set in code. */
-const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 
 /** "HH:MM" minus some minutes. */
 function before(at: string, minutes: number) {
@@ -176,9 +176,13 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null }: {
   team: string;
   pane: Pane;
+  /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
+  panes?: Pane[];
+  /** Plan limits by agent kind. */
+  limits?: Record<string, Limit>;
   /** Assieme's fix rows for this agent, newest first. */
   fixes: ActivityRow[];
   /** The agents it holds up while it waits for the person. */
@@ -322,20 +326,26 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
         </div>
       );
     if (pane.state === "stuck" && checking) return <AssiemeCard team={team} role={role} row={checking} replyHere={replyHere} onTerminal={reply} onChanged={onChanged} />;
+    const group = checking ? [] : groupOf(panes, pane);
+    if (group.length) return <GroupCard team={team} group={group} onChanged={onChanged} />;
     if (pane.fix) {
       const asking = pane.state === "asking" && !pane.fix.budget;
+      const time = mins(pane.since_s) ? ` · ${mins(pane.since_s)}` : "";
       const who = pane.fix.budget ? "Paused at the daily limit"
-        : asking ? ["Asking you", mins(pane.since_s) && `for ${mins(pane.since_s)}`].filter(Boolean).join(" ") + (holding ? `, ${holding}` : "")
-        : [pane.state === "stuck" ? "Seems stuck" : "Has work waiting", mins(pane.since_s) && `for ${mins(pane.since_s)}`].filter(Boolean).join(" ");
+        : asking ? `${role} is asking you${time}` + (holding ? ` · ${holding}` : "")
+        : `${role} ${pane.state === "stuck" ? "looks stuck" : "has work waiting"}${time}`;
+      const big = asking ? `“${pane.fix.text}”` : pane.fix.budget ? pane.fix.text : pane.detail ? sentence(pane.detail) : pane.fix.text;
       return (
         <div className="panel-card needs" data-testid="card" data-card>
           <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>
-          <div className="card-big">{asking ? `“${pane.fix.text}”` : pane.fix.budget ? pane.fix.text : pane.detail || pane.fix.text}</div>
+          <div className="card-big">{big}</div>
+          {pane.why && !pane.fix.budget && <p className="card-sub card-why">Why: {withCode(pane.why)}</p>}
           {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
           {pane.command && <pre className="card-code">{pane.command}</pre>}
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
-            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, was })} />
+            onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, was })}
+            more={!pane.fix.budget && pane.key ? <><span className="grow" /><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={setNote} /></> : undefined} />
         </div>
       );
     }
@@ -376,6 +386,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
       </div>
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
+      {!watchOnly && <UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} />}
       {card}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
@@ -388,6 +399,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
               {terminal}
             </TerminalFrame>
           )}
+          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} />}
         </div>
         {!full && !watchOnly && (
           <div className="panel-side">

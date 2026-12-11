@@ -272,6 +272,12 @@ export type Pane = {
   /** With briefed false: Assieme sends the brief once the agent is ready. Without it, a restart does. */
   brief_coming?: boolean;
   /** `budget` is set on a pause at a daily limit: its scope ("*" is the whole team), who is paused, and the line under the question. */
+  /** Needs you: the reason in one line, from evidence ("`cargo test` runs in the background with no output since 14:20."). */
+  why?: string;
+  /** What several agents stopped by one cause share ("can't run `zig build`: …"): one card for them all. */
+  cause?: string | null;
+  /** This problem, for Not a problem; a new problem has a new key. */
+  key?: string;
   fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" } } | null;
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
@@ -286,7 +292,11 @@ export type MenuTeam = { name: string; where: string; need: number; items: MenuI
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
   limits?: Record<string, Limit> };
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
-export type Limit = { used: number | null; reached: boolean; resets_at: number | null };
+export type Limit = { used: number | null; reached: boolean; resets_at: number | null; per_hour?: number | null };
+/** Not a problem: closes this Needs you entry and saves the owner's label. */
+export const needsDismiss = (team: string, role: string, key: string) => brain<Done>("needs.dismiss", { team, role, key });
+/** Moves the remaining work of a team's agents of one kind to Claude Code, each in its own copy. */
+export const teamMoveKind = (team: string, from: AgentKind) => brain<Done>("team.move_kind", { team, from });
 
 export const menuState = () => brain<MenuState>("menu.state");
 export const notificationsPause = () => brain<MenuState>("notifications.pause");
