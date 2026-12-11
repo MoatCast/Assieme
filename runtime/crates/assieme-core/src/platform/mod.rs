@@ -127,15 +127,6 @@ pub fn core_executable(exe: &std::path::Path) -> std::path::PathBuf {
     exe.to_path_buf()
 }
 
-pub fn prefer_release_bundle() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        std::env::current_exe().is_ok_and(|exe| macos_bundle::bundle_destination(&exe))
-    }
-    #[cfg(not(target_os = "macos"))]
-    true
-}
-
 pub fn needs_bundle_update() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -149,15 +140,6 @@ pub fn needs_bundle_update() -> bool {
 pub fn legacy_bundle_notice(state: &std::path::Path) {
     #[cfg(target_os = "macos")]
     macos_bundle::legacy_notice(state);
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    if macos_bundle::source_is_bundle(path) {
-        macos_bundle::verify(path.parent().unwrap().parent().unwrap().parent().unwrap(), true)?;
-    }
-    Ok(())
 }
 
 /// `argv`, but unable to run the `denied` programs, however they are called.
