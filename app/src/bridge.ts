@@ -237,20 +237,12 @@ export async function openTerminal(
   closed.onmessage = onClose;
   const id = await invoke<number>("terminal_open", { address, cols, rows, observe, onData: data, onClose: closed });
   // Tauri runs each async command as its own task, so two calls in flight can reach the terminal in either order
-  // (typing under load arrived scrambled). One call at a time; keys typed meanwhile go together in the next.
-  let queued = "";
+  // (typing under load arrived scrambled). One call at a time, never joined: Esc sent with the next key reads as Alt+key.
   let sending: Promise<unknown> = Promise.resolve();
-  const input = (text: string) => {
-    const first = queued === "";
-    queued += text;
-    if (first)
-      sending = sending.catch(() => {}).then(() => {
-        const t = queued;
-        queued = "";
-        return invoke("terminal_input", { id, data: Array.from(new TextEncoder().encode(t)) });
-      });
-    return sending;
-  };
+  const input = (text: string) =>
+    (sending = sending
+      .catch(() => {})
+      .then(() => invoke("terminal_input", { id, data: Array.from(new TextEncoder().encode(text)) })));
   return {
     input,
     resize: (c, r) => invoke("terminal_resize", { id, cols: c, rows: r }),
