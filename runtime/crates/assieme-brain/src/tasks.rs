@@ -7,9 +7,8 @@ use crate::fixes::obj;
 use crate::live::{self, Record};
 use crate::prelude::*;
 use crate::quiet;
-use crate::server::{Call, Handler};
-use crate::util::text;
-use crate::util::{lines, words};
+use crate::server::{Method, on_all};
+use crate::util::{lines, text, words};
 use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
@@ -500,8 +499,7 @@ impl Board {
     }
 
     pub fn handlers(this: Arc<Board>) -> Handlers {
-        type F = fn(&Board, &Value) -> Result<Value, BrainError>;
-        let table: [(&'static str, F); 11] = [
+        let table: [(&'static str, Method<Board>); 11] = [
             ("board.get", |b, p| b.get(text(p, "team"))),
             ("board.add", |b, p| b.add(text(p, "team"), text(p, "title"), p["role"].as_str(), text(p, "note"))),
             ("board.assign", |b, p| b.assign(text(p, "team"), text(p, "id"), p["role"].as_str())),
@@ -522,12 +520,6 @@ impl Board {
                 )
             }),
         ];
-        table
-            .into_iter()
-            .map(|(name, f)| {
-                let board = this.clone();
-                (name, Box::new(move |p: Value, _: &Call| f(&board, &p)) as Handler)
-            })
-            .collect()
+        on_all(&this, table)
     }
 }

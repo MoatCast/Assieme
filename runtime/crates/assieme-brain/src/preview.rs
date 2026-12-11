@@ -4,7 +4,8 @@
 //! Each preview runs in its own process group, and only that group is ever stopped. The groups are saved, so a brain
 //! that restarts stops what it left running. Refusals are a `PreviewError` with a sentence for the screen.
 use crate::prelude::*;
-use crate::util::lock;
+use crate::server::{Method, on_all};
+use crate::util::{lock, text};
 use regex::Regex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -532,20 +533,16 @@ impl Previews {
     }
 
     pub fn handlers(this: Arc<Previews>) -> Handlers {
-        let text = |p: &Value, k: &str| p[k].as_str().unwrap_or_default().to_string();
-        let (a, b, c) = (this.clone(), this.clone(), this);
-        vec![
-            ("preview.list", Box::new(move |_, _| Ok(json!(a.list())))),
-            (
-                "preview.start",
-                Box::new(move |p, _| {
-                    let (command, confirm) = (p["command"].as_str(), p["confirm"].as_str());
-                    let install = crate::util::is_set(&p["install"]);
-                    Ok(b.start(&text(&p, "team"), &text(&p, "role"), command, install, confirm)?)
-                }),
-            ),
-            ("preview.stop", Box::new(move |p, _| Ok(c.stop(&text(&p, "team"), &text(&p, "role"))))),
-        ]
+        let table: [(&'static str, Method<Previews>); 3] = [
+            ("preview.list", |me, _| Ok(json!(me.list()))),
+            ("preview.start", |me, p| {
+                let (command, confirm) = (p["command"].as_str(), p["confirm"].as_str());
+                let install = crate::util::is_set(&p["install"]);
+                Ok(me.start(text(p, "team"), text(p, "role"), command, install, confirm)?)
+            }),
+            ("preview.stop", |me, p| Ok(me.stop(text(p, "team"), text(p, "role")))),
+        ];
+        on_all(&this, table)
     }
 }
 

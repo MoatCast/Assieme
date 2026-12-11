@@ -8,8 +8,8 @@
 //!
 //! Machines there run `asm`: `machine add` copies it, and the setup's `assieme` step writes the launcher for it.
 use crate::prelude::*;
-use crate::server::Handler;
-use crate::util::is_set;
+use crate::server::{Handler, Method, on_all};
+use crate::util::{is_set, text};
 use assieme_core::put;
 use regex::Regex;
 use serde_json::json;
@@ -958,29 +958,20 @@ impl Remotes {
     }
 
     pub fn handlers(this: Arc<Remotes>) -> Handlers {
-        let on = |f: fn(&Remotes, &Value) -> Result<Value, RemoteError>| -> Handler {
-            let me = this.clone();
-            Box::new(move |p, _| Ok(f(&me, &p)?))
-        };
-        vec![
-            ("remote.hosts", {
-                let me = this.clone();
-                Box::new(move |_, _| {
-                    Ok(json!({"ssh": ssh_hosts(), "tailscale": tailscale_hosts(), "machines": me.machines_view()}))
-                })
+        let table: [(&'static str, Method<Remotes>); 9] = [
+            ("remote.hosts", |me, _| {
+                Ok(json!({"ssh": ssh_hosts(), "tailscale": tailscale_hosts(), "machines": me.machines_view()}))
             }),
-            ("remote.machines", {
-                let me = this.clone();
-                Box::new(move |_, _| Ok(json!(me.machines_view())))
-            }),
-            ("remote.check", on(|me, p| me.check(p["machine"].as_str().unwrap_or_default()))),
-            ("remote.test", on(|me, p| me.test(p["target"].as_str().unwrap_or_default()))),
-            ("remote.setup", on(|me, p| me.setup(p["target"].as_str().unwrap_or_default()))),
-            ("remote.job", on(|me, p| Ok(json!({"job": me.job(p["target"].as_str().unwrap_or_default())})))),
-            ("remote.connect", on(|me, p| me.connect(p["machine"].as_str().unwrap_or_default()))),
-            ("remote.forget", on(|me, p| Ok(me.forget(p["machine"].as_str().unwrap_or_default())))),
-            ("remote.terminal", on(|me, p| me.open_terminal(p["target"].as_str(), p["machine"].as_str()))),
-        ]
+            ("remote.machines", |me, _| Ok(json!(me.machines_view()))),
+            ("remote.check", |me, p| Ok(me.check(text(p, "machine"))?)),
+            ("remote.test", |me, p| Ok(me.test(text(p, "target"))?)),
+            ("remote.setup", |me, p| Ok(me.setup(text(p, "target"))?)),
+            ("remote.job", |me, p| Ok(json!({"job": me.job(text(p, "target"))}))),
+            ("remote.connect", |me, p| Ok(me.connect(text(p, "machine"))?)),
+            ("remote.forget", |me, p| Ok(me.forget(text(p, "machine")))),
+            ("remote.terminal", |me, p| Ok(me.open_terminal(p["target"].as_str(), p["machine"].as_str())?)),
+        ];
+        on_all(&this, table)
     }
 
     // --- the brain's tick ---

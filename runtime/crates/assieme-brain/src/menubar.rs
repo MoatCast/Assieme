@@ -5,6 +5,7 @@
 use crate::attention::{self, Choice, Policy};
 use crate::ladder::shadow::{Tail, tails};
 use crate::prelude::*;
+use crate::server::on;
 use crate::teammap::{KIND_NAMES, NEEDS_YOU, needs_you};
 use crate::util::text;
 use crate::{live, panes, quiet, review, settings, status};
@@ -722,13 +723,9 @@ impl Menubar {
 
     pub fn handlers(this: Arc<Menubar>) -> Handlers {
         let marks = this.store.parent().unwrap_or(Path::new(".")).join("ladder/marks.jsonl");
-        let on = |name: &'static str, f: fn(&Menubar) -> Value| -> (&'static str, crate::server::Handler) {
-            let m = this.clone();
-            (name, Box::new(move |_, _| Ok(f(&m))))
-        };
         vec![
-            on("menu.state", Menubar::state),
-            on("menu.poll", Menubar::poll),
+            ("menu.state", on(&this, |m, _| Ok(m.state()))),
+            ("menu.poll", on(&this, |m, _| Ok(m.poll()))),
             (
                 "menu.mark",
                 Box::new({
@@ -743,8 +740,8 @@ impl Menubar {
                     Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), &marks, None))
                 }),
             ),
-            on("notifications.pause", Menubar::pause),
-            on("notifications.resume", Menubar::resume),
+            ("notifications.pause", on(&this, |m, _| Ok(m.pause()))),
+            ("notifications.resume", on(&this, |m, _| Ok(m.resume()))),
         ]
     }
 }

@@ -234,21 +234,23 @@ impl Signals {
 
     /// `signals.add` (from `asm hook`) and `signals.list`.
     pub fn handlers(this: Arc<Signals>) -> Handlers {
-        let add = this.clone();
-        let add: crate::server::Handler = Box::new(move |p, _| {
-            if p.to_string().len() > HOOK_PAYLOAD_MAX {
-                return Err(BrainError::new("The signal is too large."));
-            }
-            let s = serde_json::from_value::<Signal>(p).map_err(|e| BrainError::new(format!("Not a signal: {e}")))?;
-            Ok(serde_json::json!({"seq": add.add(s)}))
-        });
-        let list: crate::server::Handler = Box::new(move |p, _| {
-            let since = p["since"].as_u64().unwrap_or(0);
-            let signals = this.since(since, p["terminal"].as_str());
-            let next = signals.last().map_or(since, |s| s.seq);
-            Ok(serde_json::json!({"signals": signals, "next": next}))
-        });
-        vec![("signals.add", add), ("signals.list", list)]
+        let table: [(&'static str, crate::server::Method<Signals>); 2] = [
+            ("signals.add", |me, p| {
+                if p.to_string().len() > HOOK_PAYLOAD_MAX {
+                    return Err(BrainError::new("The signal is too large."));
+                }
+                let s = serde_json::from_value::<Signal>(p.clone())
+                    .map_err(|e| BrainError::new(format!("Not a signal: {e}")))?;
+                Ok(serde_json::json!({"seq": me.add(s)}))
+            }),
+            ("signals.list", |me, p| {
+                let since = p["since"].as_u64().unwrap_or(0);
+                let signals = me.since(since, p["terminal"].as_str());
+                let next = signals.last().map_or(since, |s| s.seq);
+                Ok(serde_json::json!({"signals": signals, "next": next}))
+            }),
+        ];
+        crate::server::on_all(&this, table)
     }
 }
 

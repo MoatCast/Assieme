@@ -10,7 +10,7 @@ use super::turn::{self, Read, Session, Turn};
 use crate::ladder::{events, window};
 use crate::prelude::*;
 use crate::review::NoteBranch;
-use crate::server::Handler;
+use crate::server::{Handler, typed};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::mpsc;
@@ -583,22 +583,16 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         row: Option<usize>,
         retry: bool,
     }
-    let read = |p: &Value| serde_json::from_value::<P>(p.clone()).map_err(|e| BrainError::new(e.to_string()));
     let r = reviews.clone();
-    let note: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
-        live(&r, &p.team, &p.role, &p.tip, p.retry)
-    });
+    let note = typed(move |p: P| live(&r, &p.team, &p.role, &p.tip, p.retry));
     let r = reviews.clone();
-    let step: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
+    let step = typed(move |p: P| {
         let row = p.row.ok_or_else(|| BrainError::new("Which step? The row is missing."))?;
         let main = newest(&r, &p.team, &p.role, &p.tip)?;
         Ok(self::step(&turn::rows(&[&main]), main.source, row))
     });
     let r = reviews.clone();
-    let head: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
+    let head = typed(move |p: P| {
         let b = r.note_branch(&p.team, &p.role)?;
         let stored = r.stored_tests(&b.project, &b.tip);
         let home = PathBuf::from(crate::rules::home());

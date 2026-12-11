@@ -1,7 +1,7 @@
 //! What the MCP server asks the brain. `asm mcp` is a thin process over these `mcp.*` methods; the rules on who
 //! may do what without a question live with it (a question needs the client), and the actions themselves live here.
 use crate::prelude::*;
-use crate::server::Handler;
+use crate::server::{Method, on_all};
 use crate::team::{BRIEFED, ROLE, TEAM};
 use crate::util::text;
 use crate::{brief, bringover, budget, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings};
@@ -526,8 +526,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        type F = fn(&Tools, &Value) -> R;
-        let table: [(&'static str, F); 24] = [
+        let table: [(&'static str, Method<Tools>); 24] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -562,18 +561,8 @@ impl Tools {
             ("brief.get", |_, p| Ok(brief::load(text(p, "team")))),
             ("brief.save", |_, p| brief::save(text(p, "team"), p["goal"].as_str(), p["rules"].as_str())),
         ];
-        let mut out: Handlers = table
-            .into_iter()
-            .map(|(name, f)| {
-                let this = this.clone();
-                let h: Handler = Box::new(move |p, _| f(&this, &p));
-                (name, h)
-            })
-            .collect();
-        out.push((
-            "brief.remove",
-            Box::new(|p, _| brief::remove(p["team"].as_str().unwrap_or(""), p["id"].as_str().unwrap_or(""))),
-        ));
+        let mut out = on_all(&this, table);
+        out.push(("brief.remove", Box::new(|p, _| brief::remove(text(&p, "team"), text(&p, "id")))));
         out.push((
             "bringover.import",
             Box::new(move |p, _| {

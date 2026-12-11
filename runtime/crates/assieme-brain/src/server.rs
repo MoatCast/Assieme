@@ -1,4 +1,5 @@
 //! The brain's socket (newline JSON-RPC) and its 15-second loop.
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -49,6 +50,33 @@ pub type Handler = Box<dyn Fn(Value, &Call) -> Result<Value, BrainError> + Send 
 
 /// Methods a module serves, for `Methods::insert`.
 pub type Handlers = Vec<(&'static str, Handler)>;
+
+/// A method of a module's shared object: the object and the call's parameters.
+pub type Method<T> = fn(&T, &Value) -> Result<Value, BrainError>;
+
+/// A handler that calls `f` on the shared `this`.
+pub fn on<T: Send + Sync + 'static>(this: &Arc<T>, f: Method<T>) -> Handler {
+    let this = this.clone();
+    Box::new(move |p, _| f(&this, &p))
+}
+
+/// A handler for each `(name, method)` of the shared `this`.
+pub fn on_all<T: Send + Sync + 'static>(
+    this: &Arc<T>,
+    table: impl IntoIterator<Item = (&'static str, Method<T>)>,
+) -> Handlers {
+    table.into_iter().map(|(name, f)| (name, on(this, f))).collect()
+}
+
+/// A handler that reads its parameters into `P`; parameters that don't fit are the error.
+pub fn typed<P: DeserializeOwned>(f: impl Fn(P) -> Result<Value, BrainError> + Send + Sync + 'static) -> Handler {
+    Box::new(move |p, _| f(serde_json::from_value(p).map_err(|e| BrainError::new(e.to_string()))?))
+}
+
+/// A text parameter the method needs: "Missing {k}." when it is absent or not text.
+pub fn arg<'a>(p: &'a Value, k: &str) -> Result<&'a str, BrainError> {
+    p[k].as_str().ok_or_else(|| BrainError::new(format!("Missing {k}.")))
+}
 
 /// The method table.
 #[derive(Default)]

@@ -4,6 +4,7 @@
 //! `report::aggregate` run on one team's sessions, and notes from `quiet`. Polling must stay cheap: only the brain's
 //! tick reads whole logs (`Today`); `build` uses the copy it left.
 use crate::prelude::*;
+use crate::server::arg;
 use crate::util::{self, text};
 use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};
 use crate::{settings, status, tasks, team};
@@ -45,10 +46,6 @@ fn stopped_at(ms: i64, now: Timestamp) -> String {
 
 fn midnight(now: Timestamp) -> Timestamp {
     local(now).start_of_day().map_or(now, |z| z.timestamp())
-}
-
-fn arg<'a>(p: &'a Value, k: &str) -> Result<&'a str, BrainError> {
-    p[k].as_str().ok_or_else(|| BrainError::new(format!("Missing {k}.")))
 }
 
 fn objects(v: &Value, k: &str) -> Vec<Value> {

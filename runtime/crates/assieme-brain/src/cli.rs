@@ -10,7 +10,7 @@ use crate::ladder::counting::Thresholds;
 use crate::ladder::{certify, difficulty, moments, probes, reader, score, shadow, stretches, stuck, trainlog};
 use crate::prelude::*;
 use crate::serve::tracked;
-use crate::server::{Handler, Loop};
+use crate::server::{Handler, Loop, typed};
 use crate::{
     actions, activity, bridge, bringover, connect, live, machine, menubar, newteam, preset, preview, quiet, remote,
     review,
@@ -18,7 +18,6 @@ use crate::{
 use crate::{schedule, scripts, serve, settings, setup, status, tasks, team, teammap};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -938,10 +937,6 @@ fn quiet_command(switch: &Switch) -> i32 {
 }
 
 /// A handler that reads its params as `P`; a missing one is the reply's error.
-fn typed<P: DeserializeOwned>(f: impl Fn(P) -> Result<Value, BrainError> + Send + Sync + 'static) -> Handler {
-    Box::new(move |p, _| f(serde_json::from_value(p).map_err(|e| BrainError::new(e.to_string()))?))
-}
-
 #[derive(Deserialize)]
 struct Origin {
     tool: String,
