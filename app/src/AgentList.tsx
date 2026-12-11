@@ -61,16 +61,17 @@ function GroupRows({ team, group, selected, onSelect }: { team?: string | null; 
   const [lead, ...rest] = group.summary.split(" · ");
   return (
     <>
-      <button type="button" className="list-group" aria-expanded={open} data-entry={`group:${group.name}`} onClick={() => setOpen(!open)}>
-        <span className="group-chevron" aria-hidden="true">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d={open ? "M2 3.5l3 3 3-3" : "M3.5 2l3 3-3 3"} fill="none" stroke="var(--color-text-soft)"
+      <div className="list-group">
+        <button type="button" className="group-chevron" aria-expanded={open} aria-label={`${group.name}, ${group.summary}`}
+          data-entry={`group:${group.name}`} onClick={() => setOpen(!open)}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d={open ? "M2 3.5l3 3 3-3" : "M3.5 2l3 3-3 3"} fill="none" stroke="var(--color-text-soft)"
             strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </span>
+        </button>
         <span className="group-name">{group.name}</span>
         <span className="group-summary">
           {group.fixing ? <>{rest.join(" · ")}{rest.length ? " · " : ""}<span className="assieme">{lead}</span></> : group.summary}
         </span>
-      </button>
+      </div>
       {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} selected={isAgent(selected, r.role)} onSelect={() => onSelect({ kind: "agent", role: r.role })} />)}
     </>
   );
@@ -91,6 +92,17 @@ function Section({ team, label, cls, items, selected, onSelect, at }: {
         : <AgentRow key={x.role} team={team} row={x} selected={isAgent(selected, x.role)} onSelect={() => onSelect({ kind: "agent", role: x.role })} />)}
     </div>
   );
+}
+
+/** "Updated 40 s ago": the age of the view, shown once the brain is 10 seconds late with a newer one. */
+function Updated({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.floor((now - at) / 1000);
+  return s < 10 ? null : <div className="list-updated">Updated {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`} ago</div>;
 }
 
 /** How long rows keep their places after the pointer last moved over them. */
@@ -127,7 +139,7 @@ function doneSummary(done: (Row | Group)[]) {
   return { count: rows.length, names, review };
 }
 
-export default function AgentList({ team, model, selected, views, onSelect, children, empty }: {
+export default function AgentList({ team, model, selected, views, onSelect, children, empty, answeredAt }: {
   team?: string | null;
   model: ListModel;
   selected: Selection;
@@ -139,6 +151,8 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
   children?: ReactNode;
   /** In place of the sections: Recent teams when no team runs. */
   empty?: ReactNode;
+  /** When the brain last answered with this list. */
+  answeredAt?: number;
 }) {
   const sections = useRef<HTMLDivElement>(null);
   const doneAt = useRef<HTMLDivElement>(null);
@@ -181,6 +195,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
             </span>
           </div>
         )}
+        {answeredAt !== undefined && <Updated at={answeredAt} />}
         {children}
       </div>
       {empty ?? (

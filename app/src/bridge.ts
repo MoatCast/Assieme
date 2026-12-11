@@ -448,7 +448,8 @@ export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 export type FoundAgent = { name: string; cwd: string; group: string };
 
-export const teamMap = (team: string) => brain<TeamMap>("team.map", { team });
+// 60 s, not the usual 20: under heavy builds an answer has taken 32 s, and the window must still get it
+export const teamMap = (team: string) => invoke<TeamMap>("brain_call", { method: "team.map", params: { team }, timeoutS: 60 });
 export const agentDetail = (team: string, role: string) => brain<AgentDetail | null>("agent.detail", { team, role });
 export const toolsFind = (kind: AgentKind, project: string | null, own_copy = true) =>
   brain<{ items: ToolItem[]; notices: string[] }>("tools.find", { kind, project, own_copy });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { answerUndo, fixStop, isNotAvailableYet, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
 import { host, usePreviews } from "./Preview";
-import Offline from "./Offline";
+import Offline, { brainGone } from "./Offline";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -62,8 +62,8 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
           setView(v);
           setOffline(false);
         }
-      } catch {
-        if (!stopped) setOffline(true);
+      } catch (e) {
+        if (!stopped) setOffline(brainGone(e));
       }
       busy = false;
       if (!stopped) timer = setTimeout(poll, pollMs);
