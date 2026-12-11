@@ -1,0 +1,78 @@
+import { useEffect, useState } from "react";
+import ImproveTeam from "../ImproveTeam";
+import { ruleCount } from "../Practices";
+import { teamPresets, type Practices, type Settings as Values, type TeamDraft } from "../bridge";
+import { errorText } from "../format";
+import { Key, Toggle } from "../ui";
+import { Head, Row } from "./parts";
+
+/** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
+export function PracticesPane({ values, set, onDraft }: { values: Values; set: (k: string, v: unknown) => void; onDraft: (d: TeamDraft) => void }) {
+  const [practices, setPractices] = useState<Practices | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [improving, setImproving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(errorText(e)));
+  }, []);
+  const change = (key: string, on: boolean) => set(`practices.${key}`, on);
+  return (
+    <>
+      <Head title="Team rules">Rules from teams that ran for weeks. New teams start with all of them; turn any off here. Changes reach each agent at its next task.</Head>
+      {error && <p className="set-error">{error}</p>}
+      {!practices && !error && <p className="set-empty">Loading the rules…</p>}
+      {practices && (
+        <>
+          <div className="rules-layout">
+            <div className="set-list">
+              {practices.groups.map((g) => {
+                const isOpen = open === g.id;
+                const groupOn = values.practices[g.id] !== false;
+                return (
+                  <div key={g.id} className={`rule-group${isOpen ? "" : " closed"}`}>
+                    <Row title={<>{g.title}{!isOpen && <button type="button" className="rule-count" aria-label={`${g.title}: each rule`} aria-expanded={false} onClick={() => setOpen(g.id)}>{`${ruleCount(g.rules.length)} ›`}</button>}</>}
+                      sub={isOpen ? g.detail : g.summary}>
+                      <Toggle label={g.title} checked={groupOn} onChange={(on) => change(g.id, on)} />
+                    </Row>
+                    {isOpen && g.rules.map((r) => (
+                      <div className="rule-nested" key={r.id}>
+                        <div className="set-text">
+                          <b>{r.title}</b>
+                          <span>{r.detail}</span>
+                          {r.note && <span className="set-note">{r.note}</span>}
+                        </div>
+                        <Toggle label={r.title} checked={groupOn && values.practices[r.id] !== false} disabled={!groupOn} onChange={(on) => change(r.id, on)} />
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+            <aside className="always-card" aria-label="Always on">
+              <h2>Always on</h2>
+              <p>Built into how Assieme runs every team. They can’t be turned off.</p>
+              <ul>{practices.basics.map((b) => <li key={b.title}>{b.title.endsWith(".") ? b.title : `${b.title}.`}</li>)}</ul>
+            </aside>
+          </div>
+          {practices.bigger.length > 0 && (
+            <div className="set-block">
+              <span className="set-small-label">For bigger teams: these add agents to the next team you start</span>
+              <div className="set-list">
+                {practices.bigger.map((b) => (
+                  <Row key={b.id} title={b.title} sub={b.summary}>
+                    <Toggle label={b.title} checked={values.practices[b.id] === true} onChange={(on) => change(b.id, on)} />
+                  </Row>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="set-foot">
+            <span className="grow">To check a team you started outside Assieme, compare it with these rules and apply what’s missing.</span>
+            <Key onClick={() => setImproving(true)}>Improve this team</Key>
+          </div>
+        </>
+      )}
+      {improving && <ImproveTeam onClose={() => setImproving(false)} onDraft={onDraft} />}
+    </>
+  );
+}
