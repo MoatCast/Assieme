@@ -47,7 +47,7 @@ function AgentRow({ team, row, selected, onSelect }: { team?: string | null; row
       <Face team={team} row={row} />
       <span className="row-lines">
         <span className="row-name" title={row.role}>{row.role}</span>
-        <span className={`row-line ${row.tone}`}>{row.line}</span>
+        <span className={`row-line ${row.tone}`}>{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>
       </span>
       {needs ? <span className="row-right needs">{row.right}</span> : (
         <span className="row-mark">{row.spinner ? <Spinner label={null} /> : row.line === "Starting…" ? <Pending /> : null}</span>
@@ -79,14 +79,15 @@ function GroupRows({ team, group, selected, onSelect }: { team?: string | null; 
 
 const isAgent = (s: Selection, role: string) => s.kind === "agent" && s.role === role;
 
-function Section({ team, label, cls, items, selected, onSelect, at }: {
+function Section({ team, label, cls, items, selected, onSelect, at, action }: {
   team?: string | null; label: string; cls: string; items: (Row | Group)[]; selected: Selection; onSelect: (s: Selection) => void;
   at?: React.Ref<HTMLDivElement>;
+  action?: ReactNode; // beside the label: "Review in order ›"
 }) {
   if (!items.length) return null;
   return (
     <div className={`list-section ${cls}`} ref={at}>
-      <div className="list-label">{label}</div>
+      {action ? <div className="list-label-row"><div className="list-label">{label}</div>{action}</div> : <div className="list-label">{label}</div>}
       {items.map((x) => isGroup(x)
         ? <GroupRows key={`g:${x.name}`} team={team} group={x} selected={selected} onSelect={onSelect} />
         : <AgentRow key={x.role} team={team} row={x} selected={isAgent(selected, x.role)} onSelect={() => onSelect({ kind: "agent", role: x.role })} />)}
@@ -202,7 +203,10 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
         <div className="agent-sections" ref={sections} data-testid="agent-sections" onPointerMove={hold} onPointerLeave={release}>
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} selected={selected} onSelect={onSelect} />
-          <Section team={team} label="Done" cls="" items={shown.done} selected={selected} onSelect={onSelect} at={doneAt} />
+          <Section team={team} label={shown.toReview ? `Done · ${shown.toReview} to review` : "Done"} cls="" items={shown.done} selected={selected}
+            onSelect={onSelect} at={doneAt} action={shown.order.length > 1 && (
+              <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
+            )} />
         </div>
       )}
       {!empty && doneHidden && d.count > 0 && (

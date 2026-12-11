@@ -21,6 +21,12 @@
 .list-section { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .list-section + .list-section { padding-top: var(--spacing-4_5); }
 .list-label { padding: 0 var(--spacing-2_5) var(--spacing-1_5); color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: 16px; }
+/* Done with changes to review: "Review in order ›" beside the label, and a row's shared file in the note colour. */
+.list-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-2); padding-right: var(--spacing-2_5); }
+.list-label-action { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font-size: var(--text-xs); line-height: 16px;
+  text-decoration: underline 1px; text-underline-position: from-font; }
+.list-label-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.row-share { color: var(--color-note-text); }
 .list-section.needs .list-label { color: var(--color-needs-you-text); }
 
 .list-row.agent { display: flex; align-items: flex-end; gap: var(--spacing-2_5); width: 100%; min-height: 52px; padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5);

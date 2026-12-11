@@ -9,6 +9,7 @@ use super::sources::{self, Source};
 use super::turn::{self, Read, Session, Turn};
 use crate::ladder::{events, window};
 use crate::prelude::*;
+use crate::review::NoteBranch;
 use crate::server::Handler;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -68,6 +69,12 @@ pub(crate) struct Work {
     pub uncommitted: Option<bool>,
     /// The project's own heavy commands.
     pub extra: Vec<String>,
+    /// The team's other agents changing some of the same files, with those files.
+    pub shared: Vec<(String, Vec<String>)>,
+    /// When the branch was made: no session log after it means the agent's steps are missing.
+    pub born: Option<Timestamp>,
+    /// The agent's copy is no longer in its folder.
+    pub copy_gone: bool,
 }
 
 /// A note's claims as the cache keeps them: no text, so `Checked` without its sentence, and why a call gave none.
@@ -276,6 +283,19 @@ fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
     }
 }
 
+/// Facts as the panel reads them: the files under `text`, each cite with its step, time and command.
+fn shown(facts: &[Fact], rows: &[Map<String, Value>], calls: &[turn::Call]) -> Vec<Value> {
+    facts
+        .iter()
+        .map(|f| {
+            let mut v = json!(f);
+            v["text"] = json!({"files": v.as_object_mut().and_then(|o| o.remove("files"))});
+            v["cites"].as_array_mut().into_iter().flatten().for_each(|c| cited(c, rows, calls));
+            v
+        })
+        .collect()
+}
+
 /// `reviewer.note`: see the module. `tip` is the one the panel shows; a branch that moved since gives `moved`.
 /// `retry` asks again after a call that found no answer.
 pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work, retry: bool) -> Value {
@@ -289,12 +309,25 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     if work.in_container {
         return empty("in_container");
     }
+    // the steps can't be read: what git alone knows, and why the rest is missing (§14)
+    let git_only = |why: &str| {
+        let mut facts = vec![facts::skip_markers(work.diff.as_deref()), facts::working_tree(work.uncommitted)];
+        facts.extend(work.shared.iter().map(|(with, files)| facts::shared_files(with, files)));
+        let since = if why == "no_log" { hh_mm(work.born) } else { Value::Null };
+        let mut v = empty("not_found");
+        v["facts"] = json!(shown(&facts, &[], &[]));
+        v["missing"] = json!({"why": why, "since": since});
+        v
+    };
+    if work.copy_gone {
+        return git_only("copy_gone");
+    }
     let mains: Vec<&Session> = work.sessions.iter().filter(|s| !s.subagent).collect();
-    let Some(main) = mains.last() else { return empty("not_found") };
+    let Some(main) = mains.last() else { return git_only("no_log") };
     let turn = match turn::read(main, env.now, work.pane_alive, &work.changed) {
         Read::Turn(t) => t,
         Read::Working => return empty("working"),
-        Read::NotFound => return empty("not_found"),
+        Read::NotFound => return git_only("no_edits"),
     };
     let edited: Vec<(String, usize)> =
         work.sessions.iter().flat_map(|s| turn::edits(&turn::rows(&[s]), &s.cwd, &work.worktree)).collect();
@@ -308,15 +341,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     let source_id = serde_json::to_string(&env.source).unwrap_or_default();
     let key = format!("{team}|{role}|{tip}|{length}|{}|{source_id}", claims::prompt_hash());
     let calls = turn::raw(&turn.rows).calls;
-    let shown: Vec<Value> = facts
-        .iter()
-        .map(|f| {
-            let mut v = json!(f);
-            v["text"] = json!({"files": v.as_object_mut().and_then(|o| o.remove("files"))});
-            v["cites"].as_array_mut().into_iter().flatten().for_each(|c| cited(c, &turn.rows, &calls));
-            v
-        })
-        .collect();
+    let shown = shown(&facts, &turn.rows, &calls);
     let rows = turn.rows.clone();
     let (claims_state, reason, claims) = if env.source == Source::None {
         (if env.not_now { "off" } else { "choose" }, None, None)
@@ -451,11 +476,11 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
     let (claude_dir, codex_dir) = (home.join(".claude/projects"), home.join(".codex/sessions"));
     let in_container = crate::worktree::is_clone(&b.path);
     // a container agent's steps are in its container: no scan
+    let born = turn::branch_born(&b.project, &b.branch);
     let sessions = if in_container {
         vec![]
     } else {
-        let since = turn::branch_born(&b.project, &b.branch).unwrap_or(Timestamp::UNIX_EPOCH);
-        turn::sessions(Path::new(&b.path), since, &claude_dir, &codex_dir)
+        turn::sessions(Path::new(&b.path), born.unwrap_or(Timestamp::UNIX_EPOCH), &claude_dir, &codex_dir)
     };
     let ask_source = source.clone();
     let (team_now, role_now, reviews_now) = (team.to_string(), role.to_string(), reviews.clone());
@@ -478,6 +503,9 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
     };
     let work = Work {
         extra: crate::detect::project_heavy(Some(&b.path)),
+        shared: b.shared,
+        born,
+        copy_gone: !in_container && !Path::new(&b.path).is_dir(),
         worktree: b.path,
         in_container,
         sessions,
@@ -489,6 +517,47 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
         tip: b.tip,
     };
     Ok(note(Arc::new(env), &QUEUE, team, role, tip, work, retry))
+}
+
+/// The finished card's first line (§24): the commit, the tests (Assieme's run of this commit when there is one, else
+/// the agent's last run after its last edit) and a lint that passed. No model and no test run.
+pub(crate) fn headline(
+    team: &str,
+    role: &str,
+    b: NoteBranch,
+    stored: Option<Value>,
+    sessions: &[Session],
+    now: Timestamp,
+) -> Value {
+    let short: String = b.tip.chars().take(8).collect();
+    let mut tests = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map(|t| {
+        let (passed, failed) = (t["passed"].as_i64(), t["failed"].as_i64());
+        json!({"by": "assieme", "state": if t["state"] == "ok" { "passed" } else { "failed" },
+               "passed": passed, "total": passed.zip(failed).map(|(p, f)| p + f)})
+    });
+    let mut lint = false;
+    if let Some(main) = sessions.iter().rfind(|s| !s.subagent)
+        && let Read::Turn(turn) = turn::read(main, now, b.live, &b.changed)
+    {
+        let extra = crate::detect::project_heavy(Some(&b.path));
+        let fact = facts::tests(&turn, &extra);
+        if tests.is_none() && fact.mark != Mark::CannotTell && fact.state != "none_ran" {
+            let state = if fact.mark == Mark::Matches { "passed" } else { "failed" };
+            tests = Some(json!({"by": "agent", "state": state, "passed": fact.passed, "total": fact.total}));
+        }
+        let branch = claims::Branch {
+            diff: b.diff.as_deref(),
+            changed: &b.changed,
+            ahead: u32::try_from(b.ahead).unwrap_or(u32::MAX),
+            uncommitted: b.uncommitted,
+            extra: &extra,
+            worktree: &b.path,
+        };
+        let claim = claims::Claim { kind: ClaimKind::LintPasses, sentence: 0, path: None };
+        lint = claims::check(&claim, &[], &turn, &branch).mark == Mark::Matches;
+    }
+    json!({"team": team, "role": role, "tip": b.tip, "committed": short, "uncommitted": b.uncommitted == Some(true),
+           "tests": tests, "lint": lint})
 }
 
 /// The newest main session of (team, role).
@@ -527,6 +596,20 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         let main = newest(&r, &p.team, &p.role, &p.tip)?;
         Ok(self::step(&turn::rows(&[&main]), main.source, row))
     });
+    let r = reviews.clone();
+    let head: Handler = Box::new(move |p, _| {
+        let p = read(&p)?;
+        let b = r.note_branch(&p.team, &p.role)?;
+        let stored = r.stored_tests(&b.project, &b.tip);
+        let home = PathBuf::from(crate::rules::home());
+        let since = turn::branch_born(&b.project, &b.branch).unwrap_or(Timestamp::UNIX_EPOCH);
+        let sessions = if crate::worktree::is_clone(&b.path) {
+            vec![]
+        } else {
+            turn::sessions(Path::new(&b.path), since, &home.join(".claude/projects"), &home.join(".codex/sessions"))
+        };
+        Ok(headline(&p.team, &p.role, b, stored, &sessions, Timestamp::now()))
+    });
     let r = reviews;
     let wrong: Handler = Box::new(move |p, _| {
         // staged work is the ladder's own test runs: its lines stay out of the owner's count
@@ -539,7 +622,13 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         later_at(None, Timestamp::now())?;
         Ok(json!({}))
     });
-    vec![("reviewer.note", note), ("reviewer.step", step), ("reviewer.wrong", wrong), ("reviewer.later", later)]
+    vec![
+        ("reviewer.note", note),
+        ("reviewer.step", step),
+        ("reviewer.wrong", wrong),
+        ("reviewer.later", later),
+        ("reviewer.headline", head),
+    ]
 }
 
 #[cfg(test)]
@@ -644,6 +733,9 @@ mod tests {
                 ahead: 1,
                 uncommitted: Some(false),
                 extra: vec![],
+                shared: vec![("codex-1".into(), vec!["launch.rs".into()])],
+                born: None,
+                copy_gone: false,
             }
         }
         fn note(&self, env: &Arc<Env>, tip: &str) -> Value {
@@ -666,6 +758,63 @@ mod tests {
     }
     fn tests_pass() -> Value {
         json!({"claims": [{"kind": "tests_pass", "sentence": 1, "path": null}]})
+    }
+
+    #[test]
+    fn the_headline_prefers_assiemes_run_then_the_agents() {
+        let w = world();
+        let branch = || NoteBranch {
+            project: "/tmp/p".into(),
+            branch: "assieme/t/builder".into(),
+            path: WT.into(),
+            tip: "7a43a7a9c0ffee".into(),
+            diff: Some(DIFF.into()),
+            changed: crate::reviewer::facts::changed_files(DIFF),
+            ahead: 1,
+            uncommitted: Some(false),
+            live: false,
+            shared: vec![],
+        };
+        let mut tested = rows();
+        let end = tested.pop().unwrap();
+        tested.extend(bash(4, "cargo test", "test result: ok. 3 passed; 0 failed"));
+        tested.push(end);
+        let mut s = w.work("abc").sessions;
+        s[0].path = w.dir.path().join("tested.jsonl");
+        write(&s[0].path, &tested);
+        let stored = json!({"state": "bad", "text": "Tests fail, 1 of 651", "passed": 650, "failed": 1});
+        let h = headline("t", "builder", branch(), Some(stored), &s, Timestamp::now());
+        assert_eq!(h["committed"], "7a43a7a9");
+        assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": 650, "total": 651}));
+        let running = json!({"state": "running", "text": "Running the tests…"});
+        let h = headline("t", "builder", branch(), Some(running), &s, Timestamp::now());
+        assert_eq!((&h["tests"]["by"], &h["tests"]["state"]), (&json!("agent"), &json!("passed")));
+        assert_eq!(headline("t", "builder", branch(), None, &[], Timestamp::now())["tests"], Value::Null);
+    }
+
+    #[test]
+    fn missing_steps_still_show_what_git_knows() {
+        let w = world();
+        let env = w.env(server(), None, tests_pass());
+        let born = Timestamp::from_second(1_796_990_520).unwrap();
+        let mut work = w.work("abc");
+        work.sessions.clear();
+        work.born = Some(born);
+        let n = note(env.clone(), &w.queue, "t", "builder", "abc", work, false);
+        assert_eq!(n["state"], "not_found");
+        let kinds: Vec<&str> = n["facts"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["skip_markers", "working_tree", "shared_files"]);
+        assert_eq!(n["facts"][1]["state"], "clean");
+        assert_eq!(
+            (&n["facts"][2]["with"], &n["facts"][2]["text"]["files"][0]),
+            (&json!("codex-1"), &json!("launch.rs"))
+        );
+        assert_eq!(n["missing"]["why"], "no_log");
+        assert_eq!(n["missing"]["since"], hh_mm(Some(born)));
+        assert_eq!(w.calls.load(Ordering::SeqCst), 0, "no claim call without steps");
+        let mut gone = w.work("abc");
+        gone.copy_gone = true;
+        assert_eq!(note(env, &w.queue, "t", "builder", "abc", gone, false)["missing"]["why"], "copy_gone");
     }
 
     #[test]

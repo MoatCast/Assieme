@@ -14,6 +14,7 @@ use std::sync::MutexGuard;
 use std::time::{Duration, SystemTime};
 
 const MAX_DIFF: usize = 2_000_000;
+const TEAM_TESTS: &str = "team-tests.json";
 const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
 const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -287,13 +288,7 @@ fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if rc == 5 && cmd.iter().any(|c| c == "pytest") {
         return check("none", "No tests found", ""); // pytest: nothing collected
     }
-    // A Cargo workspace prints one result per crate; others end on the total (Vitest's file count comes first).
-    let count = |word: &str| -> i64 {
-        let pattern = Regex::new(&format!(r"(\d+) {word}")).expect("a pattern");
-        let found: Vec<i64> = pattern.captures_iter(output).filter_map(|c| c[1].parse().ok()).collect();
-        if cmd[0] == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
-    };
-    let (passed, failed) = (count("passed"), count("failed"));
+    let (passed, failed) = crate::reviewer::runs::counts(&cmd[0], output);
     let total = passed + failed;
     if rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output)) {
         // a real failure may log those words too. The line that says what is missing, and what to do about it.
@@ -306,11 +301,22 @@ fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     }
     if rc == 0 {
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
-        return check("ok", &text, "");
+        return counted(check("ok", &text, ""), passed, failed);
     }
     let lines: Vec<&str> = output.trim().lines().collect();
     let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-    check("bad", &if failed > 0 { format!("Tests fail, {failed} of {total}") } else { "Tests fail".into() }, &tail)
+    let bad =
+        check("bad", &if failed > 0 { format!("Tests fail, {failed} of {total}") } else { "Tests fail".into() }, &tail);
+    counted(bad, passed, failed)
+}
+
+/// A run's counts on its check, for the one Tests line and the Done list; none when no summary was read.
+fn counted(mut v: Value, passed: i64, failed: i64) -> Value {
+    if passed + failed > 0 {
+        v["passed"] = json!(passed);
+        v["failed"] = json!(failed);
+    }
+    v
 }
 
 /// `git diff --numstat -z`: a rename puts its two paths in the next two fields.
@@ -396,6 +402,8 @@ pub struct Review {
     on_archive: Mutex<Box<OnArchive>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
+    /// Each team's test command, as the person chose it (§15).
+    pub team_tests: PathBuf,
 }
 
 impl Review {
@@ -407,6 +415,7 @@ impl Review {
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
             log: None,
+            team_tests: crate::quiet::state_dir().join(TEAM_TESTS),
         }
     }
 
@@ -540,11 +549,12 @@ impl Review {
                 ],
             );
             let key = refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(name), refs.out));
-            if let Some(key) = &key
-                && let Some((seen, rows)) = lock(&self.state).waiting.get(name)
-                && seen == key
-            {
-                out.extend(rows.iter().cloned());
+            // cloned out: `with_tests` takes the same lock
+            let cached = key.as_ref().and_then(|key| {
+                lock(&self.state).waiting.get(name).filter(|(seen, _)| seen == key).map(|(_, rows)| rows.clone())
+            });
+            if let Some(rows) = cached {
+                out.extend(rows.iter().map(|r| self.with_tests(project, r)));
                 continue;
             }
             let mut mine = vec![];
@@ -555,18 +565,31 @@ impl Review {
                 let mut f = last.lines();
                 let (tip, at, subject) = (f.next().unwrap_or(""), f.next().unwrap_or("0"), f.next().unwrap_or(""));
                 if ahead > 0 {
+                    let names = git(project, &["diff", "--name-only", "-z", &format!("{base}...{branch}")]).out;
+                    let files: Vec<&str> = names.split('\0').filter(|f| !f.is_empty()).collect();
                     mine.push(json!({"team": name, "project": base_name(project), "role": role, "branch": branch,
-                                    "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject}));
+                                    "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject,
+                                    "files": files}));
                 }
             }
             if let Some(key) = key {
                 lock(&self.state).waiting.insert(name.to_string(), (key, mine.clone()));
             }
-            out.extend(mine);
+            out.extend(mine.iter().map(|r| self.with_tests(project, r)));
         }
         lock(&self.state).waiting.retain(|name, _| teams.contains_key(name));
         out.sort_by_key(|w| (w["team"].to_string(), w["role"].to_string()));
         out
+    }
+
+    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here.
+    fn with_tests(&self, project: &str, row: &Value) -> Value {
+        let mut row = row.clone();
+        let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
+        row["tests"] = stored
+            .filter(|t| t["state"] == "ok" || t["state"] == "bad")
+            .map_or(Value::Null, |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"]}));
+        row
     }
 
     fn files(&self, project: &str, base: &str, branch: &str) -> Vec<Value> {
@@ -587,6 +610,7 @@ impl Review {
     /// `changed`: the branch's files, whose nearest test command runs.
     fn tests_check(
         &self,
+        team: &str,
         project: &str,
         path: &str,
         tip: &str,
@@ -613,22 +637,118 @@ impl Review {
         // no changed files: the top folder's command
         let top = [String::new()];
         let changed = if changed.is_empty() { &top[..] } else { changed };
-        let (runs, blocked) =
-            if Path::new(path).is_dir() { nearest_test(Path::new(path), changed) } else { (vec![], vec![]) };
+        // the team's own command, once the person chose one, else the one nearest the changed files
+        let (runs, blocked) = match self.team_test(team) {
+            Some(c) => (vec![(PathBuf::from(c.dir), c.argv)], vec![]),
+            None if Path::new(path).is_dir() => nearest_test(Path::new(path), changed),
+            None => (vec![], vec![]),
+        };
         let first = match (runs.is_empty(), blocked.is_empty()) {
             (false, _) => check("running", "Running the tests…", ""),
             (true, false) => blocked_check(&blocked),
-            (true, true) => check("none", "Couldn't run the tests", NO_COMMAND),
+            (true, true) => {
+                let mut none = check("none", "Couldn't run the tests", NO_COMMAND);
+                none["ask"] = json!(true); // the Review asks once per team which command runs the tests
+                none
+            }
         };
         st.tests.insert(key, first.clone());
-        if !runs.is_empty() {
-            let (state, project, path, tip) =
-                (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
-            std::thread::spawn(move || {
-                run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &runs, &blocked))
-            });
-        }
+        drop(st);
+        self.start_tests(project, path, tip, runs, blocked);
         first
+    }
+
+    /// Runs the tests of `tip` in the background; its check holds "running" until they end.
+    fn start_tests(
+        &self,
+        project: &str,
+        path: &str,
+        tip: &str,
+        runs: Vec<(PathBuf, Vec<String>)>,
+        blocked: Vec<PathBuf>,
+    ) {
+        if runs.is_empty() {
+            return;
+        }
+        let (state, project, path, tip) = (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
+        std::thread::spawn(move || {
+            run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &runs, &blocked))
+        });
+    }
+
+    /// Assieme's stored test result for this commit, without starting a run.
+    pub(crate) fn stored_tests(&self, project: &str, tip: &str) -> Option<Value> {
+        lock(&self.state).tests.get(&(project.to_string(), tip.to_string())).cloned()
+    }
+
+    fn team_tests(&self) -> BTreeMap<String, crate::reviewer::runs::Command> {
+        std::fs::read(&self.team_tests).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// The test command the person chose for this team.
+    pub(crate) fn team_test(&self, team: &str) -> Option<crate::reviewer::runs::Command> {
+        self.team_tests().remove(team)
+    }
+
+    /// `review.test_command`: the team's chosen command, or the one its agents ran most today to offer.
+    pub fn test_command(&self, team: &str) -> Result<Value, ReviewError> {
+        let project = self.project(team)?;
+        if let Some(set) = self.team_test(team) {
+            return Ok(json!({"set": set, "suggest": null}));
+        }
+        let copies: Vec<PathBuf> = self
+            .team_branches(&project, team)
+            .iter()
+            .filter_map(|(role, _)| self.worktree(team, role).ok().map(|w| PathBuf::from(w.3)))
+            .collect();
+        let now = Timestamp::now();
+        let midnight =
+            now.to_zoned_datetime(jiff::tz::TimeZone::system()).start_of_day().map_or(now, |z| z.timestamp());
+        let home = PathBuf::from(crate::rules::home());
+        let extra = crate::detect::project_heavy(Some(&project));
+        let found = crate::reviewer::runs::most_run(
+            &copies,
+            midnight,
+            &home.join(".claude/projects"),
+            &home.join(".codex/sessions"),
+            &extra,
+        );
+        let suggest = found.map(|(c, runs)| json!({"command": c.text(), "dir": c.dir, "argv": c.argv, "runs": runs}));
+        Ok(json!({"set": null, "suggest": suggest}))
+    }
+
+    /// `review.set_test_command`: one command, run without a shell; the project's stored "could not run" results go,
+    /// so the next Review runs it.
+    pub fn set_test_command(&self, team: &str, command: &str) -> Result<Value, ReviewError> {
+        let project = self.project(team)?;
+        let plain = crate::reviewer::runs::plain(command)
+            .ok_or_else(|| err("Enter one command, without pipes, redirects or variables, such as just check."))?;
+        let mut all = self.team_tests();
+        all.insert(team.to_string(), plain.clone());
+        if let Some(dir) = self.team_tests.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| err(format!("Assieme could not save the command: {e}")))?;
+        }
+        std::fs::write(&self.team_tests, json!(all).to_string())
+            .map_err(|e| err(format!("Assieme could not save the command: {e}")))?;
+        lock(&self.state).tests.retain(|(p, _), v| p != &project || v["state"] != "none");
+        Ok(json!({"set": plain}))
+    }
+
+    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit.
+    pub fn run_agent_tests(&self, team: &str, role: &str, dir: &str, argv: &[String]) -> Result<Value, ReviewError> {
+        let wanted = crate::reviewer::runs::Command { dir: dir.into(), argv: argv.to_vec() };
+        let text = wanted.text();
+        let is_test = crate::reviewer::runs::test_run(&text, &[]).is_some();
+        if !is_test || crate::reviewer::runs::plain(&text).as_ref() != Some(&wanted) {
+            return Err(err("Assieme runs only a plain test command, without pipes, redirects or variables."));
+        }
+        let (project, _, branch, path) = self.worktree(team, role)?;
+        let tip = tip(&project, &branch);
+        let mut running = check("running", "Running the tests…", "");
+        running["command"] = json!(wanted.text());
+        lock(&self.state).tests.insert((project.clone(), tip.clone()), running.clone());
+        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(dir), argv.to_vec())], vec![]);
+        Ok(running)
     }
 
     fn ignored(project: &str) -> BTreeSet<String> {
@@ -724,7 +844,7 @@ impl Review {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
-        let mut tests = self.tests_check(&project, &path, &tip, &changed, retest, run_tests);
+        let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
         let conflicts = match conflicts(&project, &base, &branch) {
@@ -736,15 +856,11 @@ impl Review {
             }
         };
         checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
-        let mine: BTreeSet<&str> = files.iter().filter_map(|f| f["path"].as_str()).collect();
-        let mut overlaps = vec![];
-        for (other, other_branch) in self.team_branches(&project, team).iter().filter(|(o, _)| o != role) {
-            let theirs = git(&project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
-            let shared: BTreeSet<&str> = theirs.split('\0').filter(|p| mine.contains(p)).collect();
-            if !shared.is_empty() {
-                overlaps.push(format!("{other} also changed {}", shared.into_iter().collect::<Vec<_>>().join(", ")));
-            }
-        }
+        let overlaps: Vec<String> = self
+            .overlaps(&project, &base, team, role, &changed)
+            .into_iter()
+            .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
+            .collect();
         let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
         checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
         if dirty(&path) {
@@ -756,6 +872,27 @@ impl Review {
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
+    }
+
+    /// The team's other agents whose branches change some of `mine`, each with those files.
+    fn overlaps(
+        &self,
+        project: &str,
+        base: &str,
+        team: &str,
+        role: &str,
+        mine: &[String],
+    ) -> Vec<(String, Vec<String>)> {
+        let mut out = vec![];
+        for (other, other_branch) in self.team_branches(project, team).iter().filter(|(o, _)| o != role) {
+            let theirs = git(project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
+            let shared: BTreeSet<String> =
+                theirs.split('\0').filter(|p| mine.iter().any(|m| m == p)).map(String::from).collect();
+            if !shared.is_empty() {
+                out.push((other.clone(), shared.into_iter().collect()));
+            }
+        }
+        out
     }
 
     /// The plain diff the viewer reads, whatever the person's own git settings say.
@@ -833,7 +970,7 @@ impl Review {
             (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
-            .then(|| self.tests_check(&project, &path, &tip, &[], false, false))
+            .then(|| self.tests_check(team, &project, &path, &tip, &[], false, false))
             .map(|t| json!({"state": t["state"], "text": t["text"]}));
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
@@ -1357,6 +1494,9 @@ impl Review {
             retest: bool,
             run_tests: bool,
             line: Option<i64>,
+            command: String,
+            dir: String,
+            argv: Vec<String>,
         }
         let h = |f: fn(&Review, P) -> Result<Value, ReviewError>| -> Handler {
             let this = this.clone();
@@ -1387,6 +1527,9 @@ impl Review {
             ("review.ask", h(|r, p| r.ask(&p.team, &p.role, &p.text))),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
+            ("review.test_command", h(|r, p| r.test_command(&p.team))),
+            ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
+            ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.dir, &p.argv))),
         ]
     }
 }
@@ -1424,6 +1567,8 @@ pub(crate) struct NoteBranch {
     pub uncommitted: Option<bool>,
     /// Whether the agent's pane is live; true when the runtime does not answer.
     pub live: bool,
+    /// The team's other agents changing some of the same files, with those files.
+    pub shared: Vec<(String, Vec<String>)>,
 }
 
 impl Review {
@@ -1434,9 +1579,11 @@ impl Review {
         let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
         let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
         let files = self.files(&project, &base, &branch);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
-            changed: files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect(),
+            shared: self.overlaps(&project, &base, team, role, &changed),
+            changed,
             project,
             branch,
             path,
@@ -1591,7 +1738,12 @@ fn run_tests(
             };
             results.push((dir.clone(), one));
         }
-        combine(results, blocked)
+        let mut combined = combine(results, blocked);
+        if let [(dir, cmd)] = runs {
+            let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
+            combined["command"] = json!(c.text());
+        }
+        combined
     };
     lock(state).tests.insert((project.to_string(), tip.to_string()), result);
     git(project, &["worktree", "remove", "--force", &checkout]);
@@ -1649,7 +1801,7 @@ mod tests {
         let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
         std::fs::write(format!("{clone}/package.json"), script).unwrap();
         std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
-        let got = w.review.tests_check(&tm.project, &clone, "tip", &[], false, true);
+        let got = w.review.tests_check("t", &tm.project, &clone, "tip", &[], false, true);
         assert_eq!(got["state"], "none");
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!marker.exists());
@@ -1923,6 +2075,7 @@ mod tests {
         sh(&project, &["config", "user.email", "t@t"]);
         let mut review = Review::new(Runtime::new("t", Some(sock)), teams);
         review.log = Some(tmp.0.join("actions.jsonl"));
+        review.team_tests = tmp.0.join("team-tests.json");
         World { _tmp: tmp, core, review, project, dev, team: team.into() }
     }
 
@@ -1951,6 +2104,11 @@ mod tests {
         commit(&w.dev, "a.txt", "a\n");
         let first = w.review.waiting();
         assert_eq!((first.len(), &first[0]["ahead"]), (1, &json!(1)));
+        assert_eq!(
+            (&first[0]["files"], &first[0]["tests"]),
+            (&json!(["a.txt"]), &Value::Null),
+            "files for the merge order"
+        );
         calls();
         assert_eq!(w.review.waiting(), first);
         assert_eq!(calls(), 1);
@@ -1958,6 +2116,30 @@ mod tests {
         assert_eq!(w.review.waiting()[0]["ahead"], 2);
         sh(&w.project, &["merge", "-q", "--ff-only", &format!("assieme/{}/dev", w.team)]);
         assert_eq!(w.review.waiting(), Vec::<Value>::new());
+    }
+
+    /// No test command in the project: the Review asks once per team, and the chosen command then runs (§15).
+    #[test]
+    fn a_teams_chosen_test_command_runs_in_place_of_none() {
+        let w = world("t1", false);
+        commit(&w.dev, "a.txt", "a\n");
+        let (project, dev, tip) = (w.project.display().to_string(), w.dev.display().to_string(), w.tip());
+        let none = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+        assert_eq!((&none["state"], &none["ask"]), (&json!("none"), &json!(true)));
+        assert!(w.review.set_test_command("t1", "npm test | tail").is_err(), "a pipe needs a shell");
+        w.review.set_test_command("t1", "true").unwrap();
+        assert_eq!(w.review.test_command("t1").unwrap()["set"]["argv"], json!(["true"]));
+        let first = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+        assert_eq!(first["state"], "running", "the stored could-not-run result went with the new command");
+        let at = std::time::Instant::now();
+        while w.review.stored_tests(&project, &tip).is_some_and(|t| t["state"] == "running") {
+            assert!(at.elapsed() < Duration::from_secs(30), "the run never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let done = w.review.stored_tests(&project, &tip).unwrap();
+        assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("true")));
+        let refused = w.review.run_agent_tests("t1", "dev", "", &["rm".into(), "-rf".into(), "x".into()]);
+        assert!(refused.is_err(), "Run the tests now runs only a test command");
     }
 
     /// A merge that cannot go through is refused with a sentence, and leaves main, the branch and the folder as they were.
@@ -2356,7 +2538,7 @@ mod tests {
         assert_eq!(got["state"], "bad");
         assert_eq!(got["text"], "Couldn't finish the tests");
         assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-        assert_eq!(w.review.tests_check(&project, &path, &tip, &[], true, true)["state"], "running");
+        assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // The list's rules (spec "The list", "Which state goes where"): which agent sits under Needs you, Working or Done, in
 // what words, and the three-line heading. Pure, so every rule is a unit test; AgentList only draws what this returns.
 import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "./bridge";
+import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
 
 export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit";
 export type Row = {
@@ -13,6 +14,8 @@ export type Row = {
   spoken: string;            // aria-label, e.g. "planner, needs you, asking: flag or main?, 12 minutes"
   pose: string;              // the musician's state: "asking" raises a hand, "working" plays, anything else rests
   waited: number;            // seconds the person has kept it waiting (needs you), for ordering and the first selection
+  share?: string;            // Done: "shares launch.rs", after the line in the note colour
+  at?: number;               // Done: when its last change was made, for the finish order
 };
 export type Group = { name: string; summary: string; fixing: number; open: boolean; rows: Row[] };
 export type ListModel = {
@@ -23,6 +26,8 @@ export type ListModel = {
   stopped: boolean;          // no agent runs and none is starting
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
   stale: boolean;
+  toReview: number;          // "Done · 4 to review"
+  order: Step[];             // the merge order of the changes to review
 };
 
 /** Tokens as Paper writes them: 10M, 38K. */
@@ -92,12 +97,25 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const stale = !!map.unreachable;
   const checking = new Map<string, ActivityRow>();
   for (const r of map.done) if (r.agent && r.outcome === "checking" && !checking.has(r.agent)) checking.set(r.agent, r);
-  const review = new Map(waiting.filter((w) => w.team === map.team).map((w) => [w.role, w.ahead]));
+  const mine = waiting.filter((w) => w.team === map.team);
+  const review = new Map(mine.map((w) => [w.role, w.ahead]));
+  const changes: Change[] = mine.map((w) => ({ role: w.role, at: w.at ?? 0, files: w.files ?? [] }));
+  /** A change to review in its Done row: "Tests pass · 3 files", "2 tests fail · shares launch.rs". An older brain
+   *  without files: "3 changes to review ›". */
+  const reviewRow = (role: string, n: number): Partial<Row> & { line: string } => {
+    const w = mine.find((x) => x.role === role)!;
+    if (!w.files) return { line: plural(n, "change") + " to review ›" };
+    const t = w.tests;
+    const tests = !t ? plural(n, "change") : t.state === "ok" ? "Tests pass"
+      : t.failed ? `${t.failed} ${t.failed === 1 ? "test fails" : "tests fail"}` : "Tests fail";
+    const share = shares(changes.find((c) => c.role === role)!, changes);
+    return share ? { line: tests, share: `shares ${share}`, at: w.at } : { line: `${tests} · ${plural(w.files.length, "file")}`, at: w.at };
+  };
   const row = (role: string, dot: Row["dot"], line: string, tone: Tone, section: string, extra: Partial<Row> = {}): Row => {
     const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", spinner: false, review: null, spoken: "", waited: 0,
       pose: dot === "needs" ? "asking" : !stale && (dot === "working" || dot === "assieme") ? "working" : "idle", ...extra };
     const wait = section === "needs you" && r.right && r.right !== "now" ? `, ${r.right.replace("min", "minutes")}` : "";
-    r.spoken = `${role}, ${section}, ${lowerFirst(line)}${wait}`;
+    r.spoken = `${role}, ${section}, ${lowerFirst(line)}${r.share ? `, ${r.share}` : ""}${wait}`;
     return r;
   };
 
@@ -125,8 +143,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     if (p.state === "exited") {
       // a stopped agent of a running team stays, seated, so it can be started again (bug 18); outside agents can't be
       const n = review.get(p.role) ?? null; // its commits still wait for review after it stops
-      if (!map.stopped && p.reachable !== false)
-        done.push(row(p.role, "done", n ? plural(n, "change") + " to review ›" : "Stopped", n ? "ink" : "mute", "done", { pose: "exited", review: n || null }));
+      if (!map.stopped && p.reachable !== false) {
+        const r = n ? reviewRow(p.role, n) : { line: "Stopped" };
+        done.push(row(p.role, "done", r.line, n ? "ink" : "mute", "done", { ...r, pose: "exited", review: n || null }));
+      }
       continue;
     }
     const fix = checking.get(p.role);
@@ -165,13 +185,18 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         working.push(row(p.role, "working", `Waiting for ${parent}`, "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
-      const line = fixed?.line ?? (n ? plural(n, "change") + " to review ›" : p.detail || "Finished");
-      done.push(row(p.role, "done", line, fixed?.tone ?? (n ? "ink" : "mute"), "done", { review: n || null }));
+      const r = n ? reviewRow(p.role, n) : { line: p.detail || "Finished" };
+      // a fix's line leads while it is fresh; the review's facts come back after it
+      done.push(row(p.role, "done", fixed?.line ?? r.line, fixed?.tone ?? (n ? "ink" : "mute"), "done",
+        { ...(fixed ? {} : r), at: r.at, review: n || null }));
     }
   }
   for (const s of here) for (const r of s.roles)
     if (!s.done && !s.error && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
   needs.sort((a, b) => b.waited - a.waited);
+  // changes to review first, in the order they finished; the rest keep their places after them
+  const finished = done.filter((r) => r.review).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  done.splice(0, done.length, ...finished, ...done.filter((r) => !r.review));
 
   const toReview = done.filter((r) => r.review).length;
   const fixing = map.fixes_today?.checking ?? working.filter((r) => r.spinner).length;
@@ -200,7 +225,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     : failed ? `${failed} didn’t work, checked at ${at}`
     : `checked ${at}`;
 
-  return { verdict, counts, assieme, note, starting: startingNow, stopped, needs, working: grouped(map, working, "working"), done: grouped(map, done, "done"), stale };
+  const listed = new Set(finished.map((r) => r.role));
+  const order = mergeOrder(changes.filter((c) => listed.has(c.role)));
+  return { verdict, counts, assieme, note, starting: startingNow, stopped, needs, working: grouped(map, working, "working"),
+    done: grouped(map, done, "done"), stale, toReview, order };
 }
 
 /** With groups, rows nest by group; a group's summary leads with Assieme's work, and one it is fixing opens. */

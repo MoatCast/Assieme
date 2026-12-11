@@ -23,7 +23,7 @@ test("draws the heading and the three sections", () => {
   show();
   expect(screen.getByText("1 agent needs you")).toBeTruthy();
   expect(screen.getByText("2 working · 1 to review")).toBeTruthy();
-  for (const s of ["Needs you", "Working", "Done"]) expect(screen.getByText(s)).toBeTruthy();
+  for (const s of ["Needs you", "Working", "Done · 1 to review"]) expect(screen.getByText(s)).toBeTruthy();
   expect(screen.getByText("Asking: flag or main?")).toBeTruthy();
   expect(screen.getByText("Assieme: try another way")).toBeTruthy();
   expect(screen.getByText("1 checking, checked at 14:26")).toBeTruthy();
@@ -106,6 +106,17 @@ test("another team's list shows at once, even while the pointer holds the rows",
   fireEvent.pointerMove(screen.getByTestId("agent-sections"));
   rerender(<AgentList team="docs" model={team(["writer"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
   expect(screen.getByRole("button", { name: /^writer/ })).toBeTruthy();
+});
+
+test("Done with several changes: what each shares in the note colour, and Review in order opens the first in merge order", () => {
+  const w = (role: string, at: number, files: string[]) => ({ ...waitingFor(role, 1), at, files, tests: null });
+  const model = listModel(MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" }), pane("t", { state: "idle" })] }),
+    [w("b4", 3, ["launch.rs"]), w("b2", 2, ["launch.rs", "x"]), w("t", 1, ["y"])], [], {});
+  const onSelect = show({ kind: "agent", role: "t" }, model);
+  expect(screen.getByText("Done · 3 to review")).toBeTruthy();
+  expect(screen.getAllByText("shares launch.rs")[0].className).toBe("row-share");
+  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
+  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });
 });
 
 test("a view the brain hasn't renewed says how old it is, from 10 seconds, counting up", () => { // suggestion §6

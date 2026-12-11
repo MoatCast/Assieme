@@ -57,6 +57,23 @@
   text-decoration: underline 1px; text-underline-position: from-font; }
 .review .check-link:hover { text-decoration-color: currentColor; }
 .review .check-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* The one Tests line's second line: what Assieme ran, then the agent's last run; in the note colour when they disagree. */
+.review .check-sub { display: block; padding-top: var(--spacing-0_5); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .check-sub.differ { color: var(--color-note-text); }
+.review .check-sub code, .review .test-question code { font-family: var(--font-code); }
+.review .check-step { padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit;
+  text-decoration: underline 1px; text-underline-position: from-font; }
+.review .check-step:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* Asked once per team when no test command was found. */
+.review .test-question { display: flex; flex-direction: column; gap: var(--spacing-3); }
+.review .test-question-ask { margin: 0; color: var(--color-text); font: var(--text-sm)/20px var(--font-ui); }
+.review .test-question-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--spacing-3); row-gap: var(--spacing-2); }
+.review .test-question-runs { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .test-question-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.review .test-question-input { box-sizing: border-box; flex: 1 1 140px; min-width: 0; padding: var(--spacing-1_5) var(--spacing-2_5); color: var(--color-text);
+  background: var(--color-ground); border: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: none;
+  font: var(--text-sm)/var(--leading-sm) var(--font-code); }
+.review .test-question-input:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
 .review .check-detail { margin: 0 0 0 24px; padding: var(--spacing-2); max-height: 160px; overflow: auto; border-radius: var(--radius-row); background: var(--color-terminal);
   font: var(--text-xs)/var(--leading-code) var(--font-code); color: var(--color-terminal-text); white-space: pre-wrap; }
 
@@ -148,6 +165,13 @@
 .review .evidence-source.on .evidence-radio { box-shadow: var(--color-assieme) 0 0 0 4px inset; }
 .review .evidence-choice-actions { display: flex; align-items: center; gap: var(--spacing-3); }
 .review .evidence-choice-actions .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); color: var(--color-text-soft); }
+/* "Run the tests now" under a tests fact that cannot tell; the muted reason a note comes from git only. */
+.review .evidence-after { display: flex; flex-direction: column; gap: var(--spacing-1); padding-top: var(--spacing-1); }
+.review .evidence-run { align-self: flex-start; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text);
+  font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); text-decoration: underline 1px; text-underline-position: from-font; }
+.review .evidence-run:disabled { cursor: default; color: var(--color-text-soft); }
+.review .evidence-run:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.review .evidence-missing { margin: 0; padding-top: var(--spacing-1); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .evidence-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
 
 /* A reviewer's comment under its line. */

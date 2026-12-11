@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  reviewerChoose, reviewerLater, reviewerNote, reviewerSources, reviewerWrong,
+  reviewRunTests, reviewerChoose, reviewerLater, reviewerNote, reviewerSources, reviewerWrong,
   type CheckedClaim, type Cite, type Fact, type Mark, type ReviewerNote, type ReviewerSource,
 } from "./bridge";
 import { Key, TextAction } from "./ui";
@@ -35,6 +35,13 @@ const PART: Record<CheckedClaim["claim"]["kind"], string> = {
   file_changed: "File changed", removed: "File removed", lint_passes: "Lint passes", working_tree_clean: "Working tree clean",
 };
 
+/** A note from git alone: why its steps and claims are missing (note.rs `git_only`). */
+const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and claims are missing: ${{
+  no_log: m.since ? `no session log was written in its copy after ${m.since}` : "no session log was written in its copy",
+  no_edits: "Assieme could not read its session log",
+  copy_gone: "its copy moved or was removed",
+}[m.why]}.`;
+
 const TOO_BIG = "Cannot tell: the changes are too large to read";
 const UNREADABLE = "Cannot tell: a changed file's name could not be read";
 
@@ -44,14 +51,29 @@ function files(f: Fact): ReactNode {
   return <>{names}{f.more > 0 && ` and ${f.more} more`}</>;
 }
 
+const CANNOT = "Cannot tell whether tests passed after its last edit";
+
+/** ", 708 of 708" after a run whose summary was read: passed of total, or failed of total. */
+const counted = (f: Fact, n: number | undefined) => (n !== undefined && f.total ? `, ${n} of ${f.total}` : "");
+
 /** The copy for a fact's `state` key (facts.rs). */
 function factText(f: Fact): ReactNode {
   const copy: Record<string, ReactNode> = f.kind === "tests" ? {
-    passed: "Tests ran after its last edit and passed",
-    failed: "Tests ran after its last edit and failed",
+    passed: `Tests ran after its last edit and passed${counted(f, f.passed)}`,
+    failed: `Tests ran after its last edit and failed${counted(f, f.total !== undefined && f.passed !== undefined ? f.total - f.passed : undefined)}`,
     none_ran: "No test command Assieme recognises ran after its last edit",
-    project_command: "Cannot tell whether tests passed after its last edit",
-    unclean_run: "Cannot tell whether tests passed after its last edit",
+    project_command: CANNOT,
+    unclean_run: CANNOT,
+    unread_file: `${CANNOT}: the run went to a file it never read`,
+    no_summary: `${CANNOT}: the file it read has no summary of the run`,
+    piped: <>{CANNOT}: the output was cut by <code>| {f.text.files[0]}</code></>,
+    background: `${CANNOT}: the run was still going in the background`,
+  } : f.kind === "working_tree" ? {
+    clean: "Its copy has no changes left out of the commit",
+    uncommitted: "Its copy has changes left out of the commit",
+    unknown: "Cannot tell whether its copy has changes left out of the commit",
+  } : f.kind === "shared_files" ? {
+    shared: <>Shares {files(f)} with <code>{f.with}</code>’s change</>,
   } : f.kind === "outside_edits" ? {
     all_from_edits: "Every changed file came from its edit calls",
     outside: <>{files(f)} changed outside its edit calls</>,
@@ -77,6 +99,10 @@ function StepLink({ cite, label, onShowStep }: { cite: { row: number | null; ste
 /** Where a fact comes from: "Step N · HH:MM", a file and line of the diff, or a file no step names. */
 function CiteText({ fact, cite, named, open }: { fact: Fact; cite: Cite; named: boolean; open: Open }) {
   const file = named && cite.file ? <><code>{cite.file}</code>: </> : null;
+  // a run written to a file is judged from the agent's later read of it
+  const read = fact.kind === "tests" && (fact.state === "passed" || fact.state === "failed") && fact.text.files[0];
+  if (read && cite.row !== null && cite.step)
+    return <span>Read from <code>{read}</code> at <StepLink cite={cite} label="step" onShowStep={open.onShowStep} /></span>;
   if (cite.row !== null && cite.step)
     return <span>{file}<StepLink cite={cite} label="Step" onShowStep={open.onShowStep} />{cite.command && <> · <code>{cite.command}</code></>}</span>;
   if (fact.kind === "outside_edits") return <span>{file}{file ? "not in its steps" : "Not in its steps"}</span>;
@@ -96,10 +122,11 @@ function Wrong({ marked, onMark }: { marked: boolean; onMark: () => void }) {
   );
 }
 
-function Line({ mark, text, cite, cited, marked, onMark }: {
+function Line({ mark, text, cite, cited, marked, onMark, after }: {
   mark: Mark;
   text: ReactNode;
   cite: ReactNode;
+  after?: ReactNode; // a follow-up under the citation: "Run the tests now"
   cited: boolean; // its step is the one open in the main pane
   marked: boolean;
   onMark: () => void;
@@ -113,6 +140,7 @@ function Line({ mark, text, cite, cited, marked, onMark }: {
           <span className="evidence-cite">{cite}</span>
           <Wrong marked={marked} onMark={onMark} />
         </div>
+        {after}
       </div>
     </div>
   );
@@ -192,19 +220,26 @@ function Choice({ cap, current, onChoose, onNotNow }: {
 
 /** The brain's evidence note, from Paper "Main window: review with an evidence note (row D, 7 Dec)": what the agent
  *  did, from its steps, and what it said, each claim checked. Every line cites its step and has a Wrong link. */
-export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, onShowDiff }: {
+export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, onShowDiff, onNote, onTestsStarted }: {
   team: string;
   role: string;
   tip: string;
   stepOpen?: boolean; // a step this note cited shows in the main pane
   onShowStep: ShowStep;
   onShowDiff: (file: string, line: number) => void;
+  onNote?: (note: ReviewerNote | null) => void; // the Review's Tests line reads the agent's last run from it
+  onTestsStarted?: () => void; // "Run the tests now" started Assieme's run
 }) {
   const [note, setNote] = useState<ReviewerNote | null>(null);
   const [asked, setAsked] = useState(0); // a new value fetches the note again
   const [reopened, setReopened] = useState(false);
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [opened, setOpened] = useState(""); // the line whose citation opened the step
+  const [running, setRunning] = useState(false);
+  const [runProblem, setRunProblem] = useState("");
+  const told = useRef(onNote);
+  told.current = onNote;
+  useEffect(() => told.current?.(note), [note]);
 
   useEffect(() => {
     let stopped = false;
@@ -241,6 +276,39 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
     </div>
   );
 
+  const runNow = (f: Fact) => {
+    setRunning(true);
+    setRunProblem("");
+    reviewRunTests(team, role, f.run!).then(() => onTestsStarted?.(), (e: unknown) =>
+      setRunProblem(e instanceof Error ? e.message : String(e))).finally(() => setRunning(false));
+  };
+  const factLines = note.facts.map((f, i) => (
+    <div key={f.kind + (f.with ?? "")} className="evidence-fact">
+      <Line mark={f.mark} text={factText(f)}
+        cite={f.cites.length === 0
+          ? (f.kind !== "skip_markers" || note.missing ? null : f.mark === "matches" ? "In the test files of the changes" : "Skip markers and deleted tests")
+          : f.cites.map((c, j) => <span key={j}>{j > 0 && ", "}
+            <CiteText fact={f} cite={c} named={f.cites.length > 1} open={{ onShowStep: show(`f${i}`), onShowDiff }} /></span>)}
+        after={f.kind === "tests" && f.mark === "cannot_tell" && f.run && (
+          <div className="evidence-after">
+            <button type="button" className="evidence-run" disabled={running} onClick={() => runNow(f)}>Run the tests now</button>
+            {runProblem && <p className="evidence-problem" role="alert">{runProblem}</p>}
+          </div>
+        )}
+        cited={cited(`f${i}`)}
+        marked={marked.has(`f${i}`)} onMark={wrong(`f${i}`, f.kind, f.mark, f.cites[0]?.row ?? null)} />
+    </div>
+  ));
+
+  // steps not found: what git alone knows, and why the rest is missing (§14)
+  if (note.state === "not_found" && note.missing)
+    return (
+      <section className="evidence" aria-label="Evidence note">
+        {heading("did", "from git only")}
+        {factLines}
+        <p className="evidence-missing">{MISSING(note.missing)}</p>
+      </section>
+    );
   if (note.state !== "ready")
     return (
       <section className="evidence" aria-label="Evidence note">
@@ -271,17 +339,7 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
   return (
     <section className="evidence" aria-label="Evidence note">
       {heading("did", note.session?.started ? `Read: the ${note.session.started} session` : "from its steps")}
-      {note.facts.map((f, i) => (
-        <div key={f.kind} className="evidence-fact">
-          <Line mark={f.mark} text={factText(f)}
-            cite={f.cites.length === 0
-              ? (f.kind !== "skip_markers" ? null : f.mark === "matches" ? "In the test files of the changes" : "Skip markers and deleted tests")
-              : f.cites.map((c, j) => <span key={j}>{j > 0 && ", "}
-                <CiteText fact={f} cite={c} named={f.cites.length > 1} open={{ onShowStep: show(`f${i}`), onShowDiff }} /></span>)}
-            cited={cited(`f${i}`)}
-            marked={marked.has(`f${i}`)} onMark={wrong(`f${i}`, f.kind, f.mark, f.cites[0]?.row ?? null)} />
-        </div>
-      ))}
+      {factLines}
       {choosing ? (
         <Choice cap={note.cap} current={note.source}
           onChoose={async (s) => { await reviewerChoose(s); setReopened(false); setAsked((n) => n + 1); }}
