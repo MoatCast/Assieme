@@ -69,6 +69,7 @@ impl Drop for Temp {
 /// A fake core on `sock`: each request line is logged, and answered with `answers[method]`, else "no method".
 pub struct FakeCore {
     pub log: Arc<Mutex<Vec<Value>>>,
+    answers: Arc<Mutex<HashMap<&'static str, Value>>>,
 }
 
 impl FakeCore {
@@ -91,6 +92,8 @@ impl FakeCore {
         let listener = UnixListener::bind(sock).unwrap();
         let log = Arc::new(Mutex::new(vec![]));
         let kept = log.clone();
+        let answers = Arc::new(Mutex::new(answers));
+        let shared = answers.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let mut conn = BufReader::new(conn);
@@ -99,7 +102,8 @@ impl FakeCore {
                     let req: Value = serde_json::from_str(&line).unwrap();
                     kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
                     let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
-                    let reply = match answers.get(req["method"].as_str().unwrap_or_default()) {
+                    let answer = shared.lock().unwrap().get(req["method"].as_str().unwrap_or_default()).cloned();
+                    let reply = match answer {
                         Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
                         Some(_) => {
                             json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": message}})
@@ -113,7 +117,17 @@ impl FakeCore {
                 }
             }
         });
-        FakeCore { log }
+        FakeCore { log, answers }
+    }
+
+    /// From now on, answer `method` with `result` (a screen that changes, say).
+    pub fn answer(&self, method: &'static str, result: Value) {
+        self.answers.lock().unwrap().insert(method, result);
+    }
+
+    /// From now on, answer `method` with an error.
+    pub fn forget(&self, method: &str) {
+        self.answers.lock().unwrap().remove(method);
     }
 
     /// The params of every request for `method` (`terminal.send`, `terminal.kill`, `terminal.run`, ...).

@@ -1153,6 +1153,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     );
     let s = sched;
     steps.step("schedule", Box::new(move || s.tick()));
+    steps.step("briefs", Box::new(team::rearm)); // briefs a brain stopped before sending
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));

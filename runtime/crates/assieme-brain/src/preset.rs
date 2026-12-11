@@ -87,6 +87,8 @@ impl Role {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Team {
     pub name: String,
+    /// Where its team.toml is, so a brief sent later reads the team as it is then.
+    pub folder: PathBuf,
     pub project: String,
     pub practices: Map<String, Value>,
     pub roles: Vec<Role>,
@@ -340,6 +342,7 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
         .collect();
     Ok(Team {
         name: f.name,
+        folder: folder.to_path_buf(),
         project: project.to_string_lossy().into_owned(),
         practices: f.practices,
         roles: parents_first(roles)?,

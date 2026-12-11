@@ -234,6 +234,16 @@ test("an idle agent whose parent still works waits for it; once the parent is do
   expect((after.done as Row[]).map((r) => r.line)).toEqual(["Finished", "Finished"]);
 });
 
+test("an agent that has not had its brief says so, not that it waits for its parent (bug row 44)", () => {
+  const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "codex" as const, parent, group: null });
+  const nodes = [node("builder", null), node("codex-1", "builder")];
+  const m = model(MAP({ nodes, panes: [pane("builder", { state: "working" }), pane("codex-1", { state: "idle", detail: "", briefed: false, brief_coming: true })] }), [], [], {});
+  expect((m.working as Row[]).find((r) => r.role === "codex-1")).toMatchObject({ line: "Hasn’t had its brief yet" });
+  // nothing will send it: the person is told how
+  const none = model(MAP({ nodes, panes: [pane("builder", { state: "working" }), pane("codex-1", { state: "idle", detail: "", briefed: false })] }), [], [], {});
+  expect((none.needs as Row[]).find((r) => r.role === "codex-1")).toMatchObject({ line: "Hasn’t had its brief. Restart it to start it with one" });
+});
+
 test("a reviewer that has sent its verdict has finished, even while its parent asks", () => {
   const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "claude" as const, parent, group: null });
   const nodes = [node("builder", null), node("reviewer", "builder")];

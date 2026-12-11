@@ -4,7 +4,10 @@
 //! project, answered with explicit keys), then its first status report, and only then its brief and task.
 use crate::prelude::*;
 use crate::{brief, launch, preset, worktree};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
 pub const TEAM: &str = "assieme.team";
@@ -102,7 +105,7 @@ pub fn terminal_name(team_name: &str, role_name: &str) -> String {
 
 /// An agent with a parent gets its work from that parent: the whole task would have it do the same work again.
 /// A parent is told who reports to it here, in its first message: a note sent mid-turn can go missing.
-fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Result<(), BrainError> {
+fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
     let mut parts = vec![
         role.brief.trim().to_string(),
         format!(
@@ -154,7 +157,46 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
         }
         (None, _) => {}
     }
-    let (text, deadline) = (parts.join("\n\n"), Instant::now() + WAIT);
+    parts.join("\n\n")
+}
+
+/// Sends the brief, once: under the agent's lock, and not when it already went (labelled, or typed with its label
+/// still to set). A second start, a watcher and Start again all come through here; one that finds the lock taken
+/// leaves the brief to its holder, rather than wait out its send and hold up the team's other agents.
+fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Result<(), BrainError> {
+    let (dir, k) = (briefs_dir(), key(rt, t));
+    let Some(_claim) = claim_or_log(&dir, &k, t) else {
+        arm(rt, t, role, task, tm, false); // should the holder's send fail, a watcher follows up
+        return Ok(());
+    };
+    send_claimed(rt, t, role, task, tm, &dir, &k)
+}
+
+/// Taken: Some. Held by another: None. No lock file: logged, and Some(None), as the brief still goes without it.
+fn claim_or_log(dir: &Path, k: &str, t: &str) -> Option<Option<Claim>> {
+    match claim(dir, k, false) {
+        Ok(Some(c)) => Some(Some(c)),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("brain: no brief lock for {t} in {} ({e}): sending without it", dir.display());
+            Some(None)
+        }
+    }
+}
+
+fn send_claimed(
+    rt: &Runtime,
+    t: &str,
+    role: &Role,
+    task: Option<&str>,
+    tm: &Team,
+    dir: &Path,
+    k: &str,
+) -> Result<(), BrainError> {
+    if pending(dir, |_| {}).get(k).is_some_and(|p| p.sent) || rt.get(t).is_ok_and(|i| i["labels"][BRIEFED] == "1") {
+        return Ok(());
+    }
+    let (text, deadline) = (brief_text(role, task, tm), Instant::now() + WAIT);
     loop {
         match rt.send(t, &text, 30.0) {
             Ok(_) => break,
@@ -165,17 +207,37 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
             Err(e) => return Err(e.into()),
         }
     }
-    rt.label(t, &BTreeMap::from([(BRIEFED.to_string(), json!("1"))]))?;
     if has_own_task(role) {
         forget_first_task(role);
     }
+    // Typed: from here it never reads as unsent, or the next start would type it again.
+    if label_briefed(rt, t) {
+        pending(dir, |all| drop(all.remove(k)));
+    } else {
+        let now = Pending { sent: true, ..Pending::of(rt, t) };
+        pending(dir, |all| match all.get_mut(k) {
+            Some(p) if !other_terminal(p.created_ms, now.created_ms) => p.sent = true,
+            _ => drop(all.insert(k.into(), now)),
+        });
+        watch(dir.to_path_buf(), k.into()); // it sets the label later
+    }
     Ok(())
+}
+
+fn label_briefed(rt: &Runtime, t: &str) -> bool {
+    (0..3).any(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        rt.label(t, &BTreeMap::from([(BRIEFED.to_string(), json!("1"))])).is_ok()
+    })
 }
 
 fn review_hint(role: &Role) -> String {
     // Assieme's own hooks are trusted at launch; this is someone else's new hook. The CLI adds the attach command.
     format!(
-        "{} wants you to review new hooks once. Open {} in Terminals and choose.",
+        "{} wants you to review new hooks from your own settings or plugins. Open {} in Terminals and choose: it gets \
+         its brief after that.",
         launch::name_of(&role.agent),
         role.name
     )
@@ -207,7 +269,8 @@ pub fn plain_start_error(message: &str) -> String {
 
 fn blocked_hint(role: &Role) -> String {
     format!(
-        "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it.",
+        "{} is asking something before it starts (its own setup or terms). Open {} in Terminals and answer it: it \
+         gets its brief after that.",
         launch::name_of(&role.agent),
         role.name
     )
@@ -215,15 +278,241 @@ fn blocked_hint(role: &Role) -> String {
 
 /// A live agent that never got its brief, e.g. after the person answered Codex's hook review: its screen decides,
 /// as at start. Whatever is still on screen stays the person's; Assieme only types the brief into a clear prompt.
-fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, status: &Value) -> Started {
-    let step = rt.read(t, 0).map(|screen| next_step(&screen, status));
+fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Started {
+    // its status as the core has it: a team row's `status` is only its state's name
+    let step = rt.get(t).and_then(|info| Ok(next_step(&rt.read(t, 0)?, &info["status"])));
     let done = match step {
         Ok(Step::Brief) => send_brief(rt, t, role, task, tm).map(|()| started(&role.name, Some(t), "running", "")),
-        Ok(Step::Review | Step::Wait) => Ok(started(&role.name, Some(t), "needs-you", &review_hint(role))),
-        Ok(_) => Ok(started(&role.name, Some(t), "needs-you", &blocked_hint(role))),
+        Ok(Step::Review | Step::Wait) => {
+            arm(rt, t, role, task, tm, false);
+            Ok(started(&role.name, Some(t), "needs-you", &review_hint(role)))
+        }
+        Ok(_) => {
+            arm(rt, t, role, task, tm, false);
+            Ok(started(&role.name, Some(t), "needs-you", &blocked_hint(role)))
+        }
         Err(e) => Err(e.into()),
     };
     done.unwrap_or_else(|e: BrainError| started(&role.name, Some(t), "failed", &plain_start_error(&e.message)))
+}
+
+/// Where briefs still to send are kept (`pending.json`), with each agent's lock file: a folder no team's brief file
+/// can be (a team name begins with a letter or digit).
+fn briefs_dir() -> PathBuf {
+    crate::quiet::state_dir().join("briefs").join(".pending")
+}
+
+/// One terminal of one core: ids such as t8 repeat across cores and machines.
+fn key(rt: &Runtime, t: &str) -> String {
+    format!("{}|{}|{t}", rt.session, rt.sock.display())
+}
+
+/// One agent's lock, the same in every process (flock), released when dropped: what is pressed, typed and labelled
+/// for its brief happens under it.
+struct Claim(#[allow(dead_code)] std::fs::File);
+
+/// Ok(None): another holds it (only when not `wait`ing).
+fn claim(dir: &Path, key: &str, wait: bool) -> std::io::Result<Option<Claim>> {
+    let name: String = Sha256::digest(key.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::File::create(dir.join(format!("{name}.lock")))?;
+    let how = if wait { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };
+    // SAFETY: flock on a descriptor this File owns
+    if unsafe { libc::flock(file.as_raw_fd(), how) } == 0 {
+        return Ok(Some(Claim(file)));
+    }
+    let e = std::io::Error::last_os_error();
+    if e.kind() == std::io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) }
+}
+
+/// A brief still to send: the start ended before it (a prompt that is the person's, such as Codex's hook review,
+/// or an agent not reporting at WAIT), or it was typed and its label is still to set (`sent`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Pending {
+    session: String,
+    sock: PathBuf,
+    address: String,
+    folder: PathBuf,
+    role: String,
+    task: Option<String>,
+    /// The task is the team's goal: the goal as it is when the brief goes.
+    goal: bool,
+    cont: bool,
+    trusted: bool,
+    since_ms: i64,
+    sent: bool,
+    /// Which terminal of that id: a core that lost its state gives ids again.
+    #[serde(default)]
+    created_ms: Option<u64>,
+}
+
+impl Pending {
+    fn of(rt: &Runtime, t: &str) -> Pending {
+        Pending {
+            session: rt.session.clone(),
+            sock: rt.sock.clone(),
+            address: t.into(),
+            since_ms: Timestamp::now().as_millisecond(),
+            created_ms: rt.get(t).ok().and_then(|i| i["created_ms"].as_u64()),
+            ..Pending::default()
+        }
+    }
+}
+
+/// Reads `pending.json`, lets `edit` change it and writes it back, under its own lock.
+fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTreeMap<String, Pending> {
+    let _lock = claim(dir, "pending.json", true).inspect_err(|e| eprintln!("brain: no lock for pending.json ({e})"));
+    let path = dir.join("pending.json");
+    let mut all: BTreeMap<String, Pending> =
+        std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let before = all.clone();
+    edit(&mut all);
+    if all != before {
+        let _ = crate::quiet::write_json(&path, &serde_json::to_value(&all).unwrap_or_default());
+    }
+    all
+}
+
+/// A brief Assieme still has for this terminal: Some(false) while it is to send, Some(true) when it was typed and
+/// its label is still to set. The window says a brief is coming only while one is.
+pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
+    pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
+}
+
+/// A start that ended before the brief keeps watching the agent until it is ready, then sends it: answered, Codex's
+/// hook review left it at an empty prompt (row 44). Kept in `pending.json`, so a brain started again carries on.
+fn arm(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, trusted: bool) {
+    let (dir, k) = (briefs_dir(), key(rt, t));
+    let goal = task.is_some_and(|x| !x.is_empty() && brief::load(&tm.name)["goal"] == x);
+    let p = Pending {
+        folder: tm.folder.clone(),
+        role: role.name.clone(),
+        task: task.map(String::from),
+        goal,
+        cont: role.cont,
+        trusted,
+        ..Pending::of(rt, t)
+    };
+    pending(&dir, |all| {
+        // one left for an earlier terminal of this id is replaced
+        if all.get(&k).is_none_or(|old| other_terminal(old.created_ms, p.created_ms)) {
+            all.insert(k.clone(), p);
+        }
+    });
+    watch(dir, k);
+}
+
+/// Terminals this process watches: one watcher each.
+static WATCHED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// A watcher for every brief still to send: the brain's loop runs it, so one started again carries on.
+pub fn rearm() {
+    let dir = briefs_dir();
+    for k in pending(&dir, |_| {}).into_keys() {
+        watch(dir.clone(), k);
+    }
+}
+
+fn watch(dir: PathBuf, k: String) {
+    if !WATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone()) {
+        return;
+    }
+    std::thread::spawn(move || {
+        follow(&dir, &k);
+        WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&k);
+    });
+}
+
+/// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day. A
+/// typed brief stays recorded until its label is set or its terminal ends: after a day, every 5 minutes.
+fn poll_every(waited_ms: i64, sent: bool) -> Option<Duration> {
+    if waited_ms < 600_000 {
+        Some(Duration::from_secs(2))
+    } else if waited_ms < 86_400_000 {
+        Some(Duration::from_secs(30))
+    } else {
+        sent.then_some(Duration::from_secs(300))
+    }
+}
+
+/// Another terminal of the same id: only when both are known, as a core that didn't answer leaves one unknown.
+fn other_terminal(a: Option<u64>, b: Option<u64>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a != b)
+}
+
+/// How long a core's socket may be missing (a core starting again, for an update) before its agents count as gone.
+const NO_SOCKET: Duration = Duration::from_secs(60);
+
+/// Drops `read`, unless a newer start replaced it meanwhile.
+fn drop_if_same(dir: &Path, k: &str, read: &Pending) {
+    pending(dir, |all| {
+        if all.get(k) == Some(read) {
+            all.remove(k);
+        }
+    });
+}
+
+/// The team and role as they are now: an edit while the prompt was up is in the brief.
+fn current(p: &Pending) -> Option<(Team, Role)> {
+    let tm = preset::load(&p.folder, true).ok()?;
+    let mut role = tm.roles.iter().find(|r| r.name == p.role)?.clone();
+    role.cont = p.cont;
+    Some((tm, role))
+}
+
+fn follow(dir: &Path, k: &str) {
+    let (mut no_socket, mut told) = (None::<Instant>, false);
+    loop {
+        let Some(p) = pending(dir, |_| {}).remove(k) else { return }; // briefed, or dropped, elsewhere
+        let done = || drop_if_same(dir, k, &p);
+        let Some(every) = poll_every(Timestamp::now().as_millisecond() - p.since_ms, p.sent) else { return done() };
+        std::thread::sleep(every);
+        let rt = Runtime::new(&p.session, Some(p.sock.clone()));
+        let info = match rt.get(&p.address) {
+            Ok(info) => info,
+            Err(e) if ["not_found", "machine_unknown"].contains(&e.kind.as_str()) => return done(),
+            Err(_) if !p.sock.exists() => {
+                // its core is gone, and its terminals with it, once its socket stays away
+                if no_socket.get_or_insert_with(Instant::now).elapsed() >= NO_SOCKET {
+                    return done();
+                }
+                continue;
+            }
+            Err(_) => continue, // a timeout, or its core starting again: look again
+        };
+        no_socket = None;
+        if other_terminal(info["created_ms"].as_u64(), p.created_ms)
+            || info["state"] == "finished"
+            || info["labels"][BRIEFED] == "1"
+        {
+            return done();
+        }
+        let Some(_claim) = claim_or_log(dir, k, &p.address) else { continue }; // a start of this agent is at it
+        if p.sent {
+            if label_briefed(&rt, &p.address) {
+                return done();
+            }
+            if !std::mem::replace(&mut told, true) {
+                eprintln!("brain: {} had its brief, and its label can't be set: trying again", p.address);
+            }
+            continue;
+        }
+        let Ok(screen) = rt.read(&p.address, 0) else { continue };
+        match next_step(&screen, &info["status"]) {
+            Step::Keys(keys) => drop(rt.keys(&p.address, &keys)),
+            Step::Trust(keys) if p.trusted => drop(rt.keys(&p.address, &keys)),
+            Step::Brief => {
+                let Some((tm, role)) = current(&p) else { return done() }; // removed from its team
+                let goal = brief::load(&tm.name)["goal"].as_str().filter(|g| !g.is_empty()).map(String::from);
+                let task = if p.goal { goal } else { p.task.clone() };
+                // asking again, or the core busy: the next look tries again
+                if send_claimed(&rt, &p.address, &role, task.as_deref(), &tm, dir, k).is_ok() {
+                    return;
+                }
+            }
+            _ => {} // the person's prompt is still up, or it is still starting
+        }
+    }
 }
 
 /// What a starting agent's screen and status call for next.
@@ -366,14 +655,21 @@ fn bring_up(
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
-            Step::Review => return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role))),
+            Step::Review => {
+                arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role)));
+            }
             // its own setup or terms: the person's to answer, not ours
-            Step::Blocked => return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role))),
+            Step::Blocked => {
+                arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)));
+            }
             Step::Brief => {
                 return match send_brief(rt, &t, role, task, tm) {
                     Ok(()) => Ok(started(&role.name, Some(&t), "running", "")),
                     // it began asking before its brief arrived: the question is the person's, so it keeps running
                     Err(e) if e.message.contains(" is blocked (") => {
+                        arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
                         Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
                     }
                     Err(e) => Err(e),
@@ -382,6 +678,8 @@ fn bring_up(
             Step::Wait => {}
         }
         if Instant::now() >= deadline {
+            // a prompt can still come up, or the agent report, after WAIT
+            arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
             return Ok(started(&role.name, Some(&t), "not-reporting", &tail(rt, &t)));
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -465,7 +763,7 @@ pub fn start(
             }
             Some(row) if row["briefed"] == true => started(&role.name, row["address"].as_str(), "already-running", ""),
             // one that can't take its brief doesn't stop the rest either
-            Some(row) => brief_live(rt, row["address"].as_str().unwrap_or(""), role, mine, tm, &row["status"]),
+            Some(row) => brief_live(rt, row["address"].as_str().unwrap_or(""), role, mine, tm),
         };
         addresses.insert(role.name.clone(), s.address.clone());
         out.push(s);
@@ -503,6 +801,61 @@ mod tests {
         let long = format!("First sentence. {}", "y".repeat(200));
         assert_eq!(plain_start_error(&long), "First sentence.");
         assert_eq!(plain_start_error(&"x".repeat(200)).chars().count(), 161);
+    }
+
+    #[test]
+    fn a_watcher_looks_less_often_after_ten_minutes_and_gives_up_after_a_day() {
+        assert_eq!(poll_every(0, false), Some(Duration::from_secs(2)));
+        assert_eq!(poll_every(600_000, false), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, false), None);
+        // a typed brief's label is tried for as long as its terminal lives, every 5 minutes after a day
+        assert_eq!(poll_every(600_000, true), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, true), Some(Duration::from_secs(300)));
+    }
+
+    /// Review of row 44, 1: a start doesn't wait for a brief under way (up to 90 s, holding up the team's other
+    /// agents): it leaves the brief to the one sending it.
+    #[test]
+    fn a_start_leaves_a_brief_under_way_to_its_sender() {
+        use crate::review::testkit::{ENV, FakeCore, Temp};
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        tmp.set_env();
+        let sock = tmp.0.join("core.sock");
+        let get = json!({"state": "live", "status": {"state": "idle"}, "labels": {}});
+        let core = FakeCore::start(
+            &sock,
+            [("terminal.get", get), ("terminal.send", json!({})), ("terminal.label", json!({}))].into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let (dir, k) = (briefs_dir(), key(&rt, "t1"));
+        let _held = claim(&dir, &k, true).unwrap().unwrap(); // a watcher typing the brief
+        let second = {
+            let rt = rt.clone();
+            std::thread::spawn(move || send_brief(&rt, "t1", &Role::new("b", "claude"), None, &Team::default()))
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(second.is_finished(), "it waited for the brief under way");
+        second.join().unwrap().unwrap();
+        assert!(core.calls("terminal.send").is_empty(), "sent twice");
+        // third review, 3: should that send fail, a watcher follows up
+        assert_eq!(pending_brief(&rt, "t1"), Some(false), "left to nobody");
+    }
+
+    /// Third review of row 44, 3: a watcher drops only the entry it read, never a newer start's.
+    #[test]
+    fn a_watcher_drops_only_the_entry_it_read() {
+        use crate::review::testkit::{ENV, Temp};
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let dir = tmp.0.join("briefs");
+        let read = Pending { address: "t1".into(), since_ms: 1, ..Pending::default() };
+        let newer = Pending { since_ms: 2, ..read.clone() };
+        pending(&dir, |all| drop(all.insert("k".into(), newer.clone())));
+        drop_if_same(&dir, "k", &read);
+        assert_eq!(pending(&dir, |_| {}).get("k"), Some(&newer));
+        drop_if_same(&dir, "k", &newer);
+        assert!(pending(&dir, |_| {}).is_empty());
     }
 
     #[test]

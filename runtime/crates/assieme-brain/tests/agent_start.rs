@@ -245,6 +245,234 @@ fn an_agent_that_asks_before_its_brief_keeps_running_for_the_person() {
     assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new(), "its question was stopped with it");
 }
 
+const REVIEW: &str = "Hooks need review\n 3 hooks are new or changed.";
+
+/// The briefs sent to `address`, once `want` have gone or 20 s have passed.
+fn briefs_to(core: &testkit::FakeCore, address: &str, want: usize) -> Vec<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while texts_to(core, address).len() < want && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    texts_to(core, address).into_iter().filter(|t| t.contains("Your assieme tools")).collect()
+}
+
+/// A start of builder-2 that stops at Codex's hook review: needs-you, no brief yet.
+fn at_review(k: &Kit, core: &testkit::FakeCore, rt: &Runtime) {
+    core.answer("terminal.read", json!({"text": REVIEW}));
+    let got = team::start(&load(&k.teams), None, rt, &|_| true, Some("builder-2")).unwrap();
+    assert_eq!(got[0].state, "needs-you", "{got:?}");
+    assert!(texts_to(core, "t-new").is_empty(), "no brief while the review is up");
+}
+
+/// Row 44 (11 Dec): a start that stops at Codex's hook review, which the person answers, still sends the brief once
+/// the agent's prompt is clear.
+#[test]
+fn an_agent_gets_its_brief_after_the_person_answers_its_start_prompt() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    core.answer("terminal.read", json!({"text": "> "})); // the person chose: its prompt is empty
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
+    let briefed = core.calls("terminal.label");
+    assert!(briefed.iter().any(|p| p["terminal"] == "t-new" && p["labels"]["assieme.briefed"] == "1"), "{briefed:?}");
+}
+
+/// Review of row 44, 7: a terminal id repeats across cores; each core's agent is watched, and briefed.
+#[test]
+fn the_same_terminal_id_on_two_cores_gets_two_briefs() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (one, rt_one) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let sock = k.t.0.join("core2.sock");
+    let two = testkit::FakeCore::start(&sock, answers(vec![live("builder", "t-lead", true)]));
+    let rt_two = Runtime::new("other", Some(sock));
+    at_review(&k, &one, &rt_one);
+    at_review(&k, &two, &rt_two);
+    one.answer("terminal.read", json!({"text": "> "}));
+    two.answer("terminal.read", json!({"text": "> "}));
+    assert_eq!(briefs_to(&one, "t-new", 1).len(), 1);
+    assert_eq!(briefs_to(&two, "t-new", 1).len(), 1);
+}
+
+/// Review of row 44, 3: a core that fails to answer once doesn't end the watch.
+#[test]
+fn a_brief_still_goes_after_the_core_failed_to_answer() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    core.forget("terminal.get"); // an error, as a core timing out
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}}));
+    core.answer("terminal.read", json!({"text": "> "}));
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
+}
+
+/// Review of row 44: briefed by something else (Start again in another process), the watcher sends nothing.
+#[test]
+fn an_agent_briefed_elsewhere_gets_no_second_brief() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    core.answer(
+        "terminal.get",
+        json!({"state": "live", "status": {"state": "idle"}, "labels": {"assieme.briefed": "1"}}),
+    );
+    core.answer("terminal.read", json!({"text": "> "}));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(texts_to(&core, "t-new").is_empty());
+    assert_eq!(team::pending_brief(&rt, "t-new"), None, "the window no longer says a brief is coming");
+}
+
+/// Review of row 44, 5: the brief is the one saved when it goes, not when the start stopped.
+#[test]
+fn an_edit_while_the_prompt_is_up_is_in_the_brief() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    std::fs::write(k.teams.join("shop/builder-2.md"), "Build the new way.\n").unwrap();
+    core.answer("terminal.read", json!({"text": "> "}));
+    let sent = briefs_to(&core, "t-new", 1);
+    assert!(sent.len() == 1 && sent[0].contains("Build the new way."), "{} briefs", sent.len());
+}
+
+/// Where the brain keeps briefs still to send.
+fn pending_file() -> PathBuf {
+    assieme_brain::quiet::state_dir().join("briefs/.pending/pending.json")
+}
+
+/// A brief a brain left unsent: builder-2 at `sock`'s t-new, `extra` over the usual fields.
+fn leave_pending(sock: &Path, folder: &Path, extra: Value) {
+    let mut entry = json!({"session": "t", "sock": sock, "address": "t-new", "folder": folder, "role": "builder-2",
+        "task": null, "goal": false, "cont": false, "trusted": false, "since_ms": jiff::Timestamp::now().as_millisecond(),
+        "sent": false});
+    entry.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    std::fs::create_dir_all(pending_file().parent().unwrap()).unwrap();
+    std::fs::write(pending_file(), json!({format!("t|{}|t-new", sock.display()): entry}).to_string()).unwrap();
+}
+
+/// Review of row 44, 4: a brain started again carries on with the briefs the last one had not sent.
+#[test]
+fn a_brain_started_again_sends_the_brief_the_last_one_could_not() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.read", json!({"text": "> "}));
+    leave_pending(&rt.sock, &k.teams.join("shop"), json!({}));
+    assert_eq!(team::pending_brief(&rt, "t-new"), Some(false));
+    team::rearm();
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
+}
+
+/// Second review of row 44, 2: a terminal id given again (a core that lost its state) is another agent; the brief
+/// left for the first one is not typed into it.
+#[test]
+fn a_brief_left_for_an_earlier_terminal_of_that_id_is_not_sent_to_a_new_one() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}, "created_ms": 2}));
+    core.answer("terminal.read", json!({"text": "> "}));
+    leave_pending(&rt.sock, &k.teams.join("shop"), json!({"created_ms": 1}));
+    team::rearm();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(texts_to(&core, "t-new").is_empty());
+    assert_eq!(team::pending_brief(&rt, "t-new"), None, "dropped");
+}
+
+/// Second review of row 44, 2: a new start of that id replaces the earlier terminal's entry, and gets its brief.
+#[test]
+fn a_new_terminal_of_a_reused_id_replaces_the_earlier_entry() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}, "created_ms": 2}));
+    leave_pending(&rt.sock, &k.teams.join("shop"), json!({"created_ms": 1, "since_ms": 0}));
+    at_review(&k, &core, &rt);
+    core.answer("terminal.read", json!({"text": "> "}));
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
+}
+
+/// Second review of row 44, 2: an entry for a core that is gone (its socket missing for a minute) ends, not after a
+/// day.
+#[test]
+fn a_brief_for_a_core_that_is_gone_is_dropped() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let gone = k.t.0.join("gone.sock");
+    leave_pending(&gone, &k.teams.join("shop"), json!({}));
+    let rt = Runtime::new("t", Some(gone));
+    team::rearm();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(80); // after a minute without it
+    while team::pending_brief(&rt, "t-new").is_some() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert_eq!(team::pending_brief(&rt, "t-new"), None);
+}
+
+/// Third review of row 44, 1: a core starting again (an update) has no socket for a moment; its agents live on,
+/// and still get their brief.
+#[test]
+fn a_brief_still_goes_after_its_core_started_again() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    at_review(&k, &core, &rt);
+    std::fs::remove_file(&rt.sock).unwrap(); // the core stops
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let again = testkit::FakeCore::start(&rt.sock, answers(vec![live("builder", "t-lead", true)]));
+    assert_eq!(briefs_to(&again, "t-new", 1).len(), 1);
+    drop(core);
+}
+
+/// Third review of row 44, 2: an entry made when the core couldn't say which terminal it was still briefs it.
+#[test]
+fn a_brief_whose_terminal_was_not_known_still_goes() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}, "created_ms": 5}));
+    core.answer("terminal.read", json!({"text": "> "}));
+    leave_pending(&rt.sock, &k.teams.join("shop"), json!({"created_ms": null}));
+    team::rearm();
+    assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
+}
+
+/// Second review of row 44, 3: a brief typed a day ago whose label never took stays recorded: Start again types
+/// nothing, and the window counts it as briefed.
+#[test]
+fn a_typed_brief_stays_recorded_however_long_its_label_fails() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let sock = k.t.0.join("core.sock");
+    let terminals = vec![live("builder", "t-lead", true), live("builder-2", "t-new", false)];
+    let core = testkit::FakeCore::start_failing(&sock, answers(terminals), "assieme.briefed");
+    let rt = Runtime::new("t", Some(sock.clone()));
+    leave_pending(&sock, &k.teams.join("shop"), json!({"sent": true, "since_ms": 0}));
+    team::rearm();
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(team::pending_brief(&rt, "t-new"), Some(true));
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    assert!(texts_to(&core, "t-new").is_empty());
+}
+
+/// Second review of row 44, 4: a team named "pending" keeps its brief beside the briefs still to send.
+#[test]
+fn a_team_named_pending_keeps_its_brief() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    assieme_brain::brief::save("pending", Some("Ship it."), None).unwrap();
+    at_review(&k, &core, &rt);
+    assert_eq!(assieme_brain::brief::load("pending")["goal"], "Ship it.");
+}
+
+/// Review of row 44, 2: a brief typed whose label could not be set is not typed again by the next start.
+#[test]
+fn a_typed_brief_is_not_typed_again_when_its_label_failed() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let sock = k.t.0.join("core.sock");
+    let terminals = vec![live("builder", "t-lead", true), live("builder-2", "t-new", false)];
+    let core = testkit::FakeCore::start_failing(&sock, answers(terminals), "assieme.briefed");
+    let rt = Runtime::new("t", Some(sock));
+    for _ in 0..2 {
+        let got = team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+        assert_eq!(got[0].state, "running", "{got:?}");
+    }
+    assert_eq!(texts_to(&core, "t-new").len(), 1);
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
+}
+
 /// Review: the first task is given once; the next start of that agent waits for its lead's work.
 #[test]
 fn the_first_task_is_given_once() {

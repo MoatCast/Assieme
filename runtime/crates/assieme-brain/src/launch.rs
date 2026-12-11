@@ -852,10 +852,14 @@ mod tests {
     use crate::worktree::run;
 
     #[test]
-    fn codex_hook_trust_matches_what_codex_0_169_accepts() {
+    fn codex_hook_trust_matches_what_codex_0_169_and_0_174_accept() {
         // Taken from a codex-cli 0.169.0 run that skipped "Hooks need review" for this hook (and showed it for "SessionStart").
         let want = "sha256:696abd07fc74736ff2d809abef82925e1ea697cd2e547d73317c677b0d407441";
         assert_eq!(codex_hook_hash("session_start", "true"), want);
+        // codex-cli 0.174.0 with all nine hooks of `asm` at /usr/bin/true: 3 hooks to review (the person's own plugin's),
+        // 12 without hooks.state. Its identity gained onFailure and additionalContextLimit, both left out when unset.
+        let want = "sha256:40900121fa32eee0e5ae94d1e325a45c3dcde2dceb23223d92c06a775bdbe327";
+        assert_eq!(codex_hook_hash("session_start", "/usr/bin/true hook idle"), want);
         let a = codex(&Role::default(), None, None).join(" ");
         assert!(a.contains("\"/<session-flags>/config.toml:session_start:0:0\"={trusted_hash="), "{a}");
     }

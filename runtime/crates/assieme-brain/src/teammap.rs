@@ -391,6 +391,9 @@ fn build(
         let r = by_address.get(s(p, "address")).copied().unwrap_or(&Value::Null);
         p["reachable"] = json!(!s(p, "address").starts_with("log:"));
         p["session"] = json!(if found { "default" } else { "assieme" });
+        if r.is_object() {
+            p["briefed"] = json!(r["labels"][team::BRIEFED] == "1"); // a start can end before the brief (row 44)
+        }
         if p["reachable"] == false && !p["fix"].is_null() {
             p["fix"]["buttons"] = json!([]);
         }
@@ -1117,7 +1120,7 @@ impl Brain {
     pub fn built(&self, team_name: &str, now: Timestamp) -> (Value, Vec<Value>, Vec<Agent>) {
         let (rows, agents, found) = self.resolve(team_name, now);
         let roster = newteam::roster(team_name, None);
-        let built = build(
+        let mut built = build(
             team_name,
             &rows,
             &agents,
@@ -1130,6 +1133,12 @@ impl Brain {
             &roster,
             &self.limits(now),
         );
+        for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["briefed"] == false) {
+            match team::pending_brief(&self.rt, s(p, "address")) {
+                Some(true) => p["briefed"] = json!(true), // typed; only its label is still to set
+                coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
+            }
+        }
         (built, rows, agents)
     }
 
@@ -2040,6 +2049,43 @@ mod press_tests {
         std::fs::write(&log, std::fs::read_to_string(&log).unwrap() + &format!("{more}\n")).unwrap();
         let (_, agents, _) = brain.resolve("crew", now + std::time::Duration::from_secs(1));
         assert_eq!(last(agents), Some(now.as_second()));
+    }
+}
+
+#[cfg(test)]
+mod briefed_tests {
+    use super::*;
+    use crate::review::testkit::{ENV, FakeCore, Temp};
+
+    /// Row 44: the window can tell an agent that never had its brief from one that waits for its parent.
+    #[test]
+    fn each_team_pane_says_whether_it_had_its_brief() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let row = |role: &str, briefed: &str| {
+            json!({"address": format!("crew-{role}"), "state": "live", "status": {"state": "idle"}, "cwd": tmp.0,
+                   "labels": {team::TEAM: "crew", team::ROLE: role, team::BRIEFED: briefed}})
+        };
+        let terminals = json!({"terminals": [row("builder", "1"), row("codex-1", "")]});
+        let _core = FakeCore::start(
+            &sock,
+            [("terminal.list", terminals), ("terminal.read", json!({"text": "> "})), ("terminal.get", json!({}))]
+                .into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        let (built, _, _) = brain.built("crew", status::now_utc());
+        let briefed: BTreeMap<String, Value> =
+            objects(&built, "panes").iter().map(|p| (s(p, "role").to_string(), p["briefed"].clone())).collect();
+        assert_eq!(briefed.get("builder"), Some(&json!(true)), "{built}");
+        assert_eq!(briefed.get("codex-1"), Some(&json!(false)), "{built}");
+        let coming =
+            objects(&built, "panes").into_iter().find(|p| p["role"] == "codex-1").unwrap()["brief_coming"].clone();
+        assert_eq!(coming, json!(false), "no brief is on its way: the window says to restart it");
     }
 }
 
