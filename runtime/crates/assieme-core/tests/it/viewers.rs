@@ -452,9 +452,6 @@ fn the_detach_key_comes_from_the_config_file() {
 
 #[test]
 fn a_detach_key_split_across_reads_still_detaches() {
-    if slow_runner() {
-        return eprintln!("skipped: the 50 ms to finish a key needs a runner that keeps time");
-    }
     let s = Session::new();
     let inner = run(&s, &["sh", "-c", "stty raw -echo; echo inner-ready; cat > /dev/null"]);
     let bin = s.bin.display().to_string();
@@ -462,8 +459,8 @@ fn a_detach_key_split_across_reads_still_detaches() {
     let mut v = Viewer::attach(&s, &outer, 90, 25, json!({}));
     v.shows("inner-ready");
     // Kitty's ctrl+\ in two reads, the way a slow link can deliver it. The gap
-    // stays well inside the 50 ms the rest is waited for: busy CI runners add
-    // their own delay on top.
+    // stays well inside the 50 ms the rest is waited for, so a busy Mac's own
+    // delay on top still fits.
     v.typed(b"\x1b[92;");
     std::thread::sleep(Duration::from_millis(10));
     v.typed(b"5u");

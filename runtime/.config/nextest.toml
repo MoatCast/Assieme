@@ -7,5 +7,6 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 
 # NEXTEST_PROFILE=light just test: four tests at a time (and four build jobs), for agents and sessions that test
 # beside other work. Seven sessions building and testing at full width at once froze the Mac (8 Dec 2026).
+# Wall-clock bounds in the tests are kept loose enough to hold under this profile; nothing skips them.
 [profile.light]
 test-threads = 4
