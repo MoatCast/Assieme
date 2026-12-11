@@ -470,7 +470,7 @@ impl Server {
         done(async {
             let d = self.call("mcp.draft_get", json!({"id": p.draft_id}))?;
             if d.is_null() {
-                return Ok("That draft is no longer here. Make it again with draft_team.".into());
+                return Ok("That draft is no longer here: a team has started in its folder, or it is more than a day old. Make it again with draft_team.".into());
             }
             let roles: Vec<String> = d["roles"].as_array().into_iter().flatten().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect();
             let path = d["project"].as_str().unwrap_or("");

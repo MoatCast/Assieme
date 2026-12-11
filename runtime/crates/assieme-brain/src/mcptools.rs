@@ -39,7 +39,8 @@ fn pane(p: &Value) -> Value {
     out
 }
 
-/// A copy the assistant can still start after the app took the draft into New team (step 18a, start_draft).
+/// A copy the assistant can still start after the app took the draft into New team (step 18a, start_draft), until a
+/// team starts in its folder or a day passes, as Settings › Privacy says.
 fn keep(drafts: &Path, draft: &Value) {
     let kept = drafts.join("kept");
     let _ = std::fs::create_dir_all(&kept);
@@ -50,6 +51,17 @@ fn keep(drafts: &Path, draft: &Value) {
         }
     }
     let _ = quiet::write_json(&kept.join(format!("{}.json", draft["id"].as_str().unwrap_or(""))), draft);
+}
+
+/// A team started in `project`: the drafts kept for it are done with (row 50).
+pub fn forget_kept(project: &str) {
+    let kept = Tools::drafts().join("kept");
+    for entry in std::fs::read_dir(&kept).into_iter().flatten().flatten() {
+        let draft = quiet::read_json(&entry.path(), Value::Null);
+        if draft["project"] == project {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub struct Tools {
@@ -502,6 +514,11 @@ impl Tools {
 
     fn draft_get(&self, id: &str) -> Value {
         let path = Self::drafts().join("kept").join(format!("{}.json", base(id)));
+        let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a.as_secs() > KEEP_S) {
+            let _ = std::fs::remove_file(&path);
+            return Value::Null;
+        }
         std::fs::read_to_string(path)
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -663,6 +680,32 @@ mod tests {
         assert_eq!(q["asking"], true, "{q}");
         assert_eq!(q["id"], id, "{q}");
         assert!(q["question"].as_str().unwrap().contains("Do you want to proceed?"), "{q}");
+    }
+
+    /// Row 50: Settings › Privacy keeps an assistant's draft "until it starts or for 24 hours": opening it in New team
+    /// keeps it for start_draft, starting a team in its folder forgets it, and a day-old one is gone.
+    #[test]
+    fn a_kept_draft_lasts_until_its_folder_starts_a_team_or_a_day() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (tools, _core, _tmp) = asking();
+        for (id, project) in [("abc123", "/p"), ("def456", "/q"), ("old789", "/r")] {
+            let draft = json!({"id": id, "project": project, "task": "t", "roles": []});
+            let _ = quiet::write_json(&Tools::drafts().join(format!("{id}.json")), &draft);
+            keep(&Tools::drafts(), &draft);
+        }
+        assert_eq!(tools.draft_take("abc123")["id"], "abc123");
+        assert_eq!(tools.draft_get("abc123")["id"], "abc123", "opened in New team, still there for start_draft");
+        forget_kept("/p");
+        assert!(tools.draft_get("abc123").is_null(), "its folder started a team");
+        assert_eq!(tools.draft_get("def456")["id"], "def456", "another folder's stays");
+        let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(KEEP_S + 60);
+        std::fs::File::options()
+            .write(true)
+            .open(Tools::drafts().join("kept/old789.json"))
+            .unwrap()
+            .set_modified(day_ago)
+            .unwrap();
+        assert!(tools.draft_get("old789").is_null(), "more than a day old");
     }
 
     #[test]

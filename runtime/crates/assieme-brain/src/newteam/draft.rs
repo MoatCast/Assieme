@@ -36,6 +36,14 @@ pub(super) fn models_text(agents: &[String], models: &Value) -> String {
     out.join("\n")
 }
 
+/// An answer with more agents than New team starts, and the way to still get them.
+pub(super) fn too_many() -> String {
+    format!(
+        "more than {MAX_ROLES} agents. New team starts up to {MAX_ROLES}. Ask for {MAX_ROLES} or fewer, then add the \
+         rest with Add agent once the team has started."
+    )
+}
+
 /// Help me choose: the person's own Claude Code (else Codex), read-only in the project, suggests a team with each
 /// agent's model and thinking effort, among what New team offers on this machine. `size`, `review` and `budget`
 /// are New team's choices as the app sends them.
@@ -90,18 +98,15 @@ pub fn suggest(
         .ok_or_else(|| wrong("the answer wasn't a team.".into()))?;
     let raw = data["roles"].as_array().cloned().unwrap_or_default();
     if raw.is_empty() || raw.len() > MAX_ROLES {
-        return Err(wrong(if raw.is_empty() {
-            "no agents in the answer.".into()
-        } else {
-            format!("more than {MAX_ROLES} agents.")
-        }));
+        return Err(wrong(if raw.is_empty() { "no agents in the answer.".into() } else { too_many() }));
     }
     let roles = answer_roles(&raw, &have, &models, &[], &wrong)?;
     Ok(json!({"roles": roles, "why": data.get("why").and_then(Value::as_str).unwrap_or("")}))
 }
 
 /// The agents an answer names, checked against what is installed. One named like an agent in `keep` keeps that
-/// agent's own settings (brief, level, rules, folder…) under its new kind, agent, job, model and effort.
+/// agent's own settings (level, rules, folder…) under its new kind, agent, job, model and effort, and its brief while
+/// its job stays the same.
 pub(super) fn answer_roles(
     raw: &[Value],
     have: &[String],
@@ -124,15 +129,20 @@ pub(super) fn answer_roles(
         let allowed = chosen.map_or(&cli["efforts"], |c| &c["efforts"]);
         let effort = r["effort"].as_str().filter(|e| allowed.as_array().is_some_and(|a| a.iter().any(|x| x == e)));
         let name = r["name"].as_str().unwrap_or("");
+        let job = r["job"].as_str().unwrap_or("");
         let mut role = keep
             .iter()
             .find(|k| k["name"] == name)
             .cloned()
             .unwrap_or_else(|| json!({"name": name, "brief": kind_brief(kind)}));
+        if role["job"].as_str().is_some_and(|was| was != job) {
+            // row 50: the old brief can hold the old job's first task; the new job starts from its kind's brief
+            role["brief"] = json!(kind_brief(kind));
+        }
         for (k, v) in [
             ("agent", json!(agent)),
             ("kind", json!(kind)),
-            ("job", json!(r["job"].as_str().unwrap_or(""))),
+            ("job", json!(job)),
             ("checkout", json!(checkout)),
             ("parent", if kind == "planner" { Value::Null } else { json!(planner) }),
             ("model", json!(chosen.map(|c| c["id"].clone()))),
@@ -197,7 +207,7 @@ pub fn edit_draft(
     let roles = match (raw.len(), questions.is_empty()) {
         (0, false) => roles.to_vec(), // only questions: the team stays as it is
         (0, true) => return Err(wrong("no agents in the answer.".into())),
-        (n, _) if n > MAX_ROLES => return Err(wrong(format!("more than {MAX_ROLES} agents."))),
+        (n, _) if n > MAX_ROLES => return Err(wrong(too_many())),
         _ => answer_roles(&raw, &have, &models, roles, &wrong)?,
     };
     Ok(json!({"roles": roles, "why": data["why"].as_str().unwrap_or(""), "questions": questions}))

@@ -252,6 +252,14 @@ fn toml_key(name: &str) -> String {
     }
 }
 
+/// Servers and plugins turned off for this run. Codex splits a `-c` key on its dots, so a plugin id (name@market)
+/// goes in bare; one with a dot couldn't be named, and stays on.
+fn codex_off(off: &BTreeSet<String>) -> Vec<String> {
+    let servers = off_of(off, "server").into_iter().map(|n| format!("mcp_servers.{}.enabled=false", toml_key(&n)));
+    let plugins = off_of(off, "plugin").into_iter().filter(|p| !p.contains('.') && !p.contains('"'));
+    servers.chain(plugins.map(|p| format!("plugins.{p}.enabled=false"))).flat_map(|v| ["-c".to_string(), v]).collect()
+}
+
 fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     let mut a = strings(&["codex"]);
     match resume(role) {
@@ -292,9 +300,7 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
         a.extend(["-c".into(), format!("model_reasoning_effort={}", json!(e))]);
     }
     let off = cwd.map_or_else(BTreeSet::new, |c| limits(role, Some(c)));
-    for n in off_of(&off, "server") {
-        a.extend(["-c".into(), format!("mcp_servers.{}.enabled=false", toml_key(&n))]);
-    }
+    a.extend(codex_off(&off));
     let paths = match cwd {
         Some(c) if !off_of(&off, "skill").is_empty() => d2::skill_paths("codex", c),
         _ => BTreeMap::new(),
@@ -850,6 +856,23 @@ pub fn argv(
 mod tests {
     use super::*;
     use crate::worktree::run;
+
+    /// Row 55: a Codex plugin turned off for an agent (its computer use, say) is off for that run only. Codex splits
+    /// `-c` keys on dots, so the plugin id goes in bare, as `codex mcp list` showed works.
+    #[test]
+    fn codex_turns_off_servers_and_plugins_for_one_run() {
+        let off: BTreeSet<String> =
+            ["plugin:unified-computer-use@openai-bundled", "server:node_repl", "skill:x"].map(String::from).into();
+        assert_eq!(
+            codex_off(&off),
+            strings(&[
+                "-c",
+                "mcp_servers.node_repl.enabled=false",
+                "-c",
+                "plugins.unified-computer-use@openai-bundled.enabled=false",
+            ])
+        );
+    }
 
     #[test]
     fn codex_hook_trust_matches_what_codex_0_169_and_0_174_accept() {

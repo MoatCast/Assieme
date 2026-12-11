@@ -216,8 +216,13 @@ pub fn presets(teams: Option<&Path>) -> Value {
         .collect();
     saved.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
     // a half-written or hand-edited folder: try the next one
-    let last =
-        saved.iter().find_map(|f| as_preset(f, &f.file_name()?.to_string_lossy(), Some("Same as last time")).ok());
+    // with its folder: New team offers it there only, since its briefs were written for that project (row 50)
+    let last = saved.iter().find_map(|f| {
+        let mut p = as_preset(f, &f.file_name()?.to_string_lossy(), Some("Same as last time")).ok()?;
+        p["project"] = json!(read_toml(&f.join("team.toml"))?.get("project")?.as_str());
+        p["task"] = crate::brief::load(p["id"].as_str()?)["goal"].clone();
+        Some(p)
+    });
     // the Project step's recent folders: newest first, each once
     let mut recent: Vec<String> = vec![];
     for f in &saved {
@@ -560,6 +565,37 @@ mod edit_tests {
         assert_eq!(scheduled.running_in(project.to_str().unwrap()), None);
     }
 
+    /// Row 51: a team too big for New team says how to get the rest.
+    #[test]
+    fn too_many_agents_says_how_to_add_the_rest() {
+        assert_eq!(
+            draft::too_many(),
+            "more than 8 agents. New team starts up to 8. Ask for 8 or fewer, then add the rest with Add agent once \
+             the team has started."
+        );
+    }
+
+    /// Row 50: Same as last time names the folder it worked in and its task, so New team offers it only there, and
+    /// keeps its briefs only for that task.
+    #[test]
+    fn the_last_team_names_its_project_and_task() {
+        let _env = crate::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("last-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", root.join("state")) };
+        crate::brief::save("proj", Some("Fix login"), None).unwrap();
+        let project = root.join("proj");
+        let save_at = root.join("teams");
+        std::fs::create_dir_all(&project).unwrap();
+        let p = project.to_str().unwrap();
+        save(p, &two_roles(), &Map::new(), "proj", &save_at, None).unwrap();
+        let got = presets(Some(&save_at));
+        assert_eq!(got["last"]["project"].as_str(), Some(preset::absolute(&project).to_str().unwrap()));
+        assert_eq!(got["last"]["task"], "Fix login");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// New team's recent projects leave out folders that no longer exist, and list more than the three newest teams.
     #[test]
     fn recent_projects_are_folders_that_exist_with_every_team_listed() {
@@ -633,10 +669,14 @@ mod edit_tests {
         ];
         let wrong = |m: String| NewTeamError::new("suggest", m);
         let roles = answer_roles(&raw, &have, &models, &keep, &wrong).unwrap();
+        // row 50: a rewritten job gets its kind's brief, so an old brief's first task never goes with the new job
         assert_eq!(
             (&roles[0]["brief"], &roles[0]["level"], &roles[0]["job"]),
-            (&json!("Mine."), &json!("trusted"), &json!("new"))
+            (&json!(kind_brief("builder")), &json!("trusted"), &json!("new"))
         );
+        let same = [json!({"name": "builder", "kind": "builder", "agent": "claude", "job": "old"})];
+        let kept = answer_roles(&same, &have, &models, &keep, &wrong).unwrap();
+        assert_eq!(kept[0]["brief"], json!("Mine."), "an unchanged job keeps the person's brief");
         assert_eq!((&roles[0]["model"], &roles[0]["effort"]), (&json!("opus"), &json!("high")));
         assert_eq!(
             (&roles[1]["brief"], &roles[1]["model"]),

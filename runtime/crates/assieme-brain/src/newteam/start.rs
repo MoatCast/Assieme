@@ -186,6 +186,7 @@ impl Starter {
         if !notes.is_empty() {
             lock(&rec)["notes"] = json!(notes);
         }
+        crate::mcptools::forget_kept(&project); // an assistant's draft for this folder has started, or is replaced
         lock(&self.recs).0.push(rec.clone());
         let (rt, teams, task) = (self.rt.clone(), self.teams.clone(), task.to_string());
         std::thread::spawn(move || {
@@ -239,7 +240,7 @@ impl Starter {
             return Err(NewTeamError::new("start", "This team has stopped. Start it again to add an agent."));
         }
         let mut role = role.clone();
-        let mut all: Vec<Value> = saved(&folder)?.1;
+        let (saved_team, mut all) = saved(&folder)?;
         if let Some(n) = str_of(&role, "name").filter(|n| all.iter().any(|r| str_of(r, "name") == Some(n))) {
             return Err(NewTeamError::new("name", format!("{n} is already in this team. Choose another name.")));
         }
@@ -251,6 +252,12 @@ impl Starter {
             if str_of(&role, "brief").is_none_or(|b| b.trim().is_empty()) {
                 role["brief"] = json!(kind_brief(str_of(&role, "kind").unwrap_or("")));
             }
+        }
+        if role.get("tools_off").is_none_or(Value::is_null) {
+            // row 55: one added without a choice (an assistant's) gets its role's, so desktop control starts off
+            let own = str_of(&role, "checkout").unwrap_or("branch") == "branch";
+            let (kind, agent) = (str_of(&role, "kind").unwrap_or(""), str_of(&role, "agent").unwrap_or(""));
+            role["tools_off"] = crate::agenttools::suggest(kind, agent, Some(&saved_team.project), own);
         }
         all.pop();
         all.push(role.clone()); // Reports to "Nobody" stays no parent (bug 12)

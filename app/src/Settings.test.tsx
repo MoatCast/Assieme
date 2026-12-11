@@ -403,7 +403,7 @@ test("How it works opens the phone guide, and Done closes it", async () => {
 
 test("Privacy says what assistants can read and how long reports and drafts stay", async () => {
   await open("Privacy");
-  screen.getByText("What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it opens in New team.");
+  screen.getByText("What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it starts or for 24 hours.");
   screen.getByText("Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work.");
 });
 

@@ -42,4 +42,31 @@ fn edit_and_remove_can_be_undone_once() {
     assert_eq!((&first["role"], &first["status"]), (&"builder".into(), &"todo".into()));
     assert_eq!(tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap()["id"], first["id"]);
     assert_eq!(tasks::board("new")["cards"].as_array().unwrap().len(), 1);
+
+    // Row 63: Add agent with one first task for several agents: each card holds that agent's own part
+    let shared = "Implement your module in src/ by your name: builder-1 wrap.js, builder-12 csv.js, builder-2 lru.js.";
+    let two = tasks::add_for("row63", shared, "builder-2").unwrap();
+    assert_eq!(
+        (&two["title"], &two["role"]),
+        (&"Implement your module in src/ by your name: builder-2 lru.js".into(), &"builder-2".into())
+    );
+    let one = tasks::add_for("row63", shared, "builder-1").unwrap();
+    assert_eq!(one["title"], "Implement your module in src/ by your name: builder-1 wrap.js", "not builder-12's");
+    // a text that names none of them is one card they share; given to one agent alone, it is that agent's
+    let alone = tasks::add_for("row63", "Make every test pass", "builder-1").unwrap();
+    assert_eq!(alone["role"], "builder-1");
+    let again = tasks::add_for("row63", "Make every test pass", "builder-2").unwrap();
+    assert_eq!((&again["id"], &again["role"]), (&alone["id"], &serde_json::Value::Null));
+    assert_eq!(tasks::board("row63")["cards"].as_array().unwrap().len(), 3);
+
+    // An agent that committed after its card was made and has finished: its card is in Review
+    let after = two["moved_ms"].as_i64().unwrap() + 1000;
+    assert!(tasks::committed("row63", "builder-2", after, None));
+    let card = |id: &serde_json::Value| {
+        tasks::board("row63")["cards"].as_array().unwrap().iter().find(|c| c["id"] == *id).cloned().unwrap()
+    };
+    assert_eq!(card(&two["id"])["status"], "review");
+    // a commit from before the card (earlier work on that branch) moves nothing
+    assert!(!tasks::committed("row63", "builder-1", one["moved_ms"].as_i64().unwrap() - 5000, None));
+    assert_eq!(card(&one["id"])["status"], "todo");
 }
