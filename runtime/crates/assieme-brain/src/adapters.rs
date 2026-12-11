@@ -501,7 +501,7 @@ fn claude_session(
     let mut s = Session { agent: agent.into(), source: "claude-code".into(), ..Session::default() };
     let rows = rows_iter(path).map_err(|_| Bad)?;
     let (mut seen, mut tools) = (BTreeSet::<String>::new(), BTreeMap::<String, ClaudeTool>::new());
-    let (mut cwd, mut jobs, mut refused_at) = (None::<String>, BTreeMap::<String, usize>::new(), None);
+    let (mut cwd, mut jobs) = (None::<String>, BTreeMap::<String, usize>::new());
     for o in rows {
         if let Some(c) = o.get("cwd").filter(|v| util::is_set(v)) {
             cwd = Some(as_text(c));
@@ -547,7 +547,6 @@ fn claude_session(
                         fpath.as_deref(),
                     );
                     s.refusals.add((label, why.clone()), 1);
-                    refused_at = Some((why.clone(), ts));
                     if !note.is_empty() {
                         s.rule_notes.insert(why, note);
                     }
@@ -565,9 +564,6 @@ fn claude_session(
                 }
             }
         } else if kind == Some("assistant") && get_true(msg, "usage") {
-            if let Some((why, at)) = refused_at.take() {
-                s.refusal_seconds.add(why, secs(ts, at) as i64);
-            }
             let mid = id_of(get(msg, "id"));
             if seen.insert(mid) {
                 let u = or_obj(get(msg, "usage"))?;

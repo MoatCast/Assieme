@@ -23,8 +23,6 @@ pub const HOG_MIN_TOKENS: i64 = 20_000_000;
 pub const OVERLAP_MIN: f64 = 60.0;
 pub const FULL_REPEATS: usize = 3;
 pub const REPEAT_MIN_SECONDS: f64 = 180.0;
-pub const LOW_FREE_PCT: f64 = 15.0;
-pub const HIGH_LOAD: f64 = 2.0;
 pub const LOOP_TURNS: usize = 3;
 pub const LOOP_TOTAL: usize = 3;
 pub const LOOP_WINDOW: f64 = 2.0 * 3600.0;
@@ -764,18 +762,6 @@ pub(crate) fn slot<K: PartialEq, V: Default>(list: &mut Vec<(K, V)>, key: K) -> 
         list.len() - 1
     });
     &mut list[i].1
-}
-
-/// F8: hours spent per heavy command and per refusal source, from the logs. A compound command counts once.
-pub fn gate_hours(sessions: &[Session]) -> BTreeMap<String, f64> {
-    let mut hours: Vec<(String, f64)> = vec![];
-    for (_, j) in unique_jobs(sessions) {
-        *slot(&mut hours, j.runs[0].2.clone()) += secs(end(j), j.start) / 3600.0;
-    }
-    for (why, seconds) in sessions.iter().flat_map(|s| &s.refusal_seconds.0) {
-        *slot(&mut hours, format!("refused: {why}")) += *seconds as f64 / 3600.0;
-    }
-    hours.into_iter().filter(|(_, v)| *v > 0.0).map(|(k, v)| (k, (v * 100.0).round() / 100.0)).collect()
 }
 
 /// Sessions -> `{findings, agents: new columns per agent, detectors: each one's count and why it is quiet}`.

@@ -82,8 +82,6 @@ pub struct Session {
     pub failures: Vec<(Timestamp, String, i64, String)>,
     /// F7: branch -> fix commits
     pub cycles: Counter<String>,
-    /// F8: why -> seconds lost
-    pub refusal_seconds: Counter<String>,
 }
 
 impl Session {

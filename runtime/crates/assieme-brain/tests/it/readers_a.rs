@@ -32,8 +32,7 @@ fn session(s: &Session) -> Value {
            "samples": s.samples.iter().map(|(a, n)| json!([t(*a), n])).collect::<Vec<_>>(),
            "jobs": s.jobs.iter().map(|j| json!([j.id, t(j.start), ot(j.end), j.runs.iter().map(|r| json!([r.0, r.1, r.2])).collect::<Vec<_>>(), j.branch])).collect::<Vec<_>>(),
            "failures": s.failures.iter().map(|(a, sig, n, l)| json!([t(*a), sig, n, l])).collect::<Vec<_>>(),
-           "cycles": s.cycles.0.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>(),
-           "refusal_seconds": s.refusal_seconds.0.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>()})
+           "cycles": s.cycles.0.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>()})
 }
 
 fn agent(a: &Agent) -> Value {
