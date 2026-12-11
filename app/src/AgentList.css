@@ -39,9 +39,10 @@
 .row-mark { display: flex; justify-content: flex-end; align-self: center; width: 16px; flex-shrink: 0; }
 
 .list-group { display: flex; align-items: center; gap: var(--spacing-2_5); width: 100%; height: 26px; flex-shrink: 0; padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5);
-  border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left; font-family: var(--font-ui); }
-.list-group:hover { background: var(--color-raised); }
-.group-chevron { display: flex; justify-content: center; width: 40px; flex-shrink: 0; }
+  font-family: var(--font-ui); }
+.group-chevron { display: flex; align-items: center; justify-content: center; width: 40px; height: 26px; flex-shrink: 0; padding: 0;
+  border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; }
+.group-chevron:hover { background: var(--color-raised); }
 .group-name { flex: 1; min-width: 0; color: var(--color-text); font-size: var(--text-sm); font-weight: 600; line-height: 18px; }
 .group-summary { color: var(--color-text-mute); font-size: var(--text-sm); line-height: 16px; }
 .group-summary .assieme { color: var(--color-assieme); }

@@ -138,6 +138,18 @@ test("groups nest under Working and Done, leading with Assieme's work", () => {
   expect((m.done[0] as Group)).toMatchObject({ name: "backend", summary: "1 done" });
 });
 
+test("the lead's own row comes first in its group", () => { // suggestion §23
+  const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "claude" as const, parent, group: null });
+  const group = (name: string, roles: string[]) => ({ name, roles, states: {}, need_you: 0, edges: [] });
+  const m = model(MAP({
+    // "builder" is named after its lead; "api" is not, so the one the others report to leads it
+    groups: [group("builder", ["builder-1", "builder-2", "builder"]), group("api", ["routes", "chief"])],
+    nodes: [node("builder", null), node("builder-1", "builder"), node("builder-2", "builder"), node("chief", null), node("routes", "chief")],
+    panes: ["builder-1", "builder-2", "builder", "routes", "chief"].map((r) => pane(r)),
+  }), [], [], {});
+  expect((m.working as Group[]).map((g) => g.rows.map((r) => r.role))).toEqual([["builder", "builder-1", "builder-2"], ["chief", "routes"]]);
+});
+
 test("an unreachable machine keeps every row, with hollow dots", () => {
   const m = model(MAP({ unreachable: { name: "Mac mini" } as never, panes: [pane("a"), pane("b", { state: "asking", fix: Q("Go?") })] }), [], [], {});
   expect(m.stale).toBe(true);

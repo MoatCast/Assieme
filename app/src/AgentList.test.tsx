@@ -66,6 +66,18 @@ test("a group opens to its agents", () => {
   expect(screen.getByRole("button", { name: /f1, working/ })).toBeTruthy();
 });
 
+test("only the chevron folds a group, not its name", () => { // suggestion §23
+  const groups = [{ name: "frontend", roles: ["f1", "f2"], states: {}, need_you: 0, edges: [] }];
+  show({ kind: "view", view: "overview" }, listModel(MAP({ groups, panes: [pane("f1"), pane("f2")] }), [], [], {}));
+  fireEvent.click(screen.getByText("frontend"));
+  fireEvent.click(screen.getByText("2 working", { selector: ".group-summary" }));
+  expect(screen.queryByRole("button", { name: /f1, working/ })).toBeNull();
+  const chevron = screen.getByRole("button", { name: "frontend, 2 working" });
+  fireEvent.click(chevron);
+  expect(chevron.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: /f1, working/ })).toBeTruthy();
+});
+
 test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
   vi.useFakeTimers();
   const at = (working: string[]) => listModel(MAP({ panes: [...working.map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),

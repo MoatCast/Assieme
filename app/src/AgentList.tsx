@@ -61,16 +61,17 @@ function GroupRows({ team, group, selected, onSelect }: { team?: string | null; 
   const [lead, ...rest] = group.summary.split(" · ");
   return (
     <>
-      <button type="button" className="list-group" aria-expanded={open} data-entry={`group:${group.name}`} onClick={() => setOpen(!open)}>
-        <span className="group-chevron" aria-hidden="true">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d={open ? "M2 3.5l3 3 3-3" : "M3.5 2l3 3-3 3"} fill="none" stroke="var(--color-text-soft)"
+      <div className="list-group">
+        <button type="button" className="group-chevron" aria-expanded={open} aria-label={`${group.name}, ${group.summary}`}
+          data-entry={`group:${group.name}`} onClick={() => setOpen(!open)}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d={open ? "M2 3.5l3 3 3-3" : "M3.5 2l3 3-3 3"} fill="none" stroke="var(--color-text-soft)"
             strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </span>
+        </button>
         <span className="group-name">{group.name}</span>
         <span className="group-summary">
           {group.fixing ? <>{rest.join(" · ")}{rest.length ? " · " : ""}<span className="assieme">{lead}</span></> : group.summary}
         </span>
-      </button>
+      </div>
       {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} selected={isAgent(selected, r.role)} onSelect={() => onSelect({ kind: "agent", role: r.role })} />)}
     </>
   );
