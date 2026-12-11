@@ -1992,7 +1992,7 @@ mod reader_tests {
             ),
         ];
         for (row, want) in cases {
-            assert_eq!(actions("claude-code", &[row.clone()]), [want], "{row}");
+            assert_eq!(actions("claude-code", std::slice::from_ref(&row)), [want], "{row}");
         }
         // a Monitor call's notice with no status and no event, whose summary doesn't name it
         let watch = json!({"type": "assistant", "timestamp": "2026-03-02T09:13:00Z", "message": {"content": [

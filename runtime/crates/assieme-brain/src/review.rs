@@ -608,6 +608,7 @@ impl Review {
 
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
     /// `changed`: the branch's files, whose nearest test command runs.
+    #[allow(clippy::too_many_arguments)]
     fn tests_check(
         &self,
         team: &str,
