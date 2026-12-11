@@ -288,6 +288,20 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const p = pv.of(team, role);
   const holding = waiters.length ? `holding up ${waiters.join(" and ")}` : work?.task ? `holding up ${work.task}` : "";
 
+  const finished = () => {
+    const n = review?.ahead ?? 0;
+    const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
+    return (
+      <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
+        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} queue={queue}
+        keys={<>
+          {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
+          {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
+          {p?.state === "failed" && <Key onClick={() => onReview(team, role)}>See why</Key>}
+          {p && p.state !== "failed" && <Key disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop preview</Key>}
+        </>} />
+    );
+  };
   const card = (() => {
     if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;
     if (sent) {
@@ -315,8 +329,11 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           </div>
         </div>
       );
-    if (pane.state === "exited" && !said?.startAgain) // Paper "After stopping planner"
-      return <p className="panel-said" role="status"><code>{role}</code> stopped. <TextAction onClick={() => void act(() => agentRestart(team, role))}>Start again</TextAction></p>;
+    if (pane.state === "exited" && !said?.startAgain) { // Paper "After stopping planner"
+      const stopped = <p className="panel-said" role="status"><code>{role}</code> stopped. <TextAction onClick={() => void act(() => agentRestart(team, role))}>Start again</TextAction></p>;
+      // its change stays to review after it stops, and after a merge is undone (bug 59)
+      return review?.ahead ? <>{stopped}{finished()}</> : stopped;
+    }
     if (pane.fix?.pause)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
@@ -350,20 +367,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </div>
       );
     }
-    if ((review?.ahead || p) && pane.state !== "working") {
-      const n = review?.ahead ?? 0;
-      const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
-      return (
-        <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
-          preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} queue={queue}
-          keys={<>
-            {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
-            {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
-            {p?.state === "failed" && <Key onClick={() => onReview(team, role)}>See why</Key>}
-            {p && p.state !== "failed" && <Key disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop preview</Key>}
-          </>} />
-      );
-    }
+    if ((review?.ahead || p) && pane.state !== "working") return finished();
     return null;
   })();
 

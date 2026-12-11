@@ -40,13 +40,19 @@ test("the header: the task, the agents, and the token bar with Change…", async
   await show(MAP({ panes: [pane("a"), pane("b")], running_min: 90, spend: { tokens: 1_200_000, waste_share: 0.1 },
     budget: { limit: 2_000_000, allowed: 2_000_000, used: 1_200_000, at_limit: "pause", agents: [] } }));
   expect(screen.getByRole("heading", { name: "Team overview" })).toBeInTheDocument();
-  expect(screen.getByText("Add retry with backoff").tagName).toBe("B");
+  expect(screen.getByText("Add retry with backoff.").tagName).toBe("B");
   expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toMatch(/^Task: Add retry with backoff\. 2 agents, running since \d\d:\d\d$/);
   expect(screen.getByRole("img", { name: "60% of today’s limit used" })).toBeInTheDocument();
   expect(screen.getByText("1.2M of 2M tokens today")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Change…" }));
   expect(screen.getByTestId("limits-sheet")).toBeInTheDocument();
   expect(screen.getByTestId("timeline")).toBeInTheDocument();
+});
+
+test("a task that ends with a full stop gets no second one (bug 52)", async () => {
+  b.teamTask.mockResolvedValue({ task: "Work on its own branch." });
+  await show(MAP({ panes: [pane("a")] }));
+  expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toBe("Task: Work on its own branch. 1 agent");
 });
 
 test("a team with no brief leaves the task line out", async () => {

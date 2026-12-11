@@ -86,6 +86,7 @@ export default function Shell() {
   // A team just started in New team: shown as soon as it is live (until then the picked team would snap back).
   const [justStarted, setJustStarted] = useState<string | null>(null);
   const [merged, setMerged] = useState<MergeResult | null>(null);
+  const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -165,6 +166,7 @@ export default function Shell() {
     try {
       await reviewUndo(m.undo);
       setNotice(`Undone. ${m.role}'s work is back, ready to review.`);
+      setUndone((u) => ({ role: m.role, nonce: (u?.nonce ?? 0) + 1 }));
     } catch (e) {
       setNotice(errorText(e));
     }
@@ -253,7 +255,7 @@ export default function Shell() {
         <div className="shell-page" inert={covered}>
           <Window team={team} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
-            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice}
+            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
@@ -261,7 +263,7 @@ export default function Shell() {
         </div>
       )}
       {merged && (
-        <Notice key={merged.undo} ms={120_000} onDone={() => setMerged(null)}
+        <Notice key={merged.undo} ms={10_000} onDone={() => setMerged(null)}
           action={<button type="button" onClick={() => undo(merged)}>Undo</button>}>
           Merged <strong>{merged.role}</strong> into {merged.base}. {merged.problem ?? `Its copy was cleaned up${merged.preview_stopped ? " and its preview stopped" : ""}.`}
           {merged.stash && <> Your own changes were set aside as “{merged.stash}”.</>} You can undo it for 24 hours.

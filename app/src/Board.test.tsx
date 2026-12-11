@@ -210,6 +210,28 @@ test("New task adds a card, for nobody or for an agent", async () => {
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
 });
 
+test("New task: a title past 120 characters keeps the first 120 and puts the rest in Notes, with a counter near the limit (bug 64)", async () => {
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
+  const close = vi.fn();
+  render(<NewTask team="shop" roles={[]} onClose={close} />);
+  const field = screen.getByLabelText("What needs doing") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "a".repeat(99) } });
+  expect(screen.queryByText(/of 120 characters/)).toBeNull();
+  fireEvent.change(field, { target: { value: "a".repeat(108) } });
+  expect(screen.getByText("108 of 120 characters")).toBeInTheDocument();
+  fireEvent.change(field, { target: { value: "a".repeat(120) } });
+  fireEvent.change(field, { target: { value: "a".repeat(121) } }); // typed at the limit: stops
+  expect(field.value).toHaveLength(120);
+  const long = "b".repeat(100) + "c".repeat(22);
+  fireEvent.change(field, { target: { value: long } }); // pasted: the overflow is kept
+  expect(field.value).toBe(long.slice(0, 120));
+  expect(screen.getByText("The rest went into Notes.")).toBeInTheDocument();
+  expect((screen.getByPlaceholderText(/Links, files/) as HTMLTextAreaElement).value).toBe("cc");
+  fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+  await flush();
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", long.slice(0, 120), null, "cc");
+});
+
 test("New task with notes sends them with the card", async () => {
   b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
   const close = vi.fn();

@@ -1,0 +1,52 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const b = vi.hoisted(() => ({ paneAct: vi.fn(), agentHint: vi.fn() }));
+vi.mock("./bridge", () => b);
+
+import FixButtons, { LATE_MS, TellField } from "./FixButtons";
+import type { Pane } from "./bridge";
+
+const reply = { id: "r", label: "Reply", kind: "reply" as const };
+const answers = [{ id: "b1", label: "Yes, rerun it", kind: "answer" as const }, { id: "b2", label: "No, keep it", kind: "answer" as const }];
+const fixWith = (buttons: NonNullable<Pane["fix"]>["buttons"]): Pick<Pane, "role" | "fix" | "reachable"> =>
+  ({ role: "builder", reachable: true, fix: { id: "q1", text: "Rerun?", buttons } });
+const draw = (p: ReturnType<typeof fixWith>) => <FixButtons team="shop" pane={p} onChanged={() => {}} onOpenTerminal={() => {}} />;
+
+beforeEach(() => { vi.useFakeTimers(); b.paneAct.mockResolvedValue({ ok: true, detail: "" }); });
+afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
+
+test("answers that arrive after the card go after Write a reply and send nothing for a moment (bug 68)", async () => {
+  const { rerender } = render(draw(fixWith([reply])));
+  const write = screen.getByRole("button", { name: "Write a reply" });
+  rerender(draw(fixWith([reply, ...answers])));
+  const yes = screen.getByRole("button", { name: /Yes, rerun it/ });
+  expect(write.compareDocumentPosition(yes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // Write a reply has not moved
+  await act(async () => { fireEvent.click(yes); fireEvent.keyDown(window, { key: "1" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { vi.advanceTimersByTime(LATE_MS + 10); });
+  await act(async () => { fireEvent.click(yes); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder", fix: "q1", button: "b1" });
+});
+
+test("answers that came with the card answer at once, and sit before Write a reply", async () => {
+  render(draw(fixWith([...answers, reply])));
+  const yes = screen.getByRole("button", { name: /Yes, rerun it/ });
+  expect(yes.compareDocumentPosition(screen.getByRole("button", { name: "Write a reply" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async () => { fireEvent.click(yes); });
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
+});
+
+test("the Tell field says Sending… at once, then where it was sent (bug 54)", async () => {
+  let done!: (v: unknown) => void;
+  b.agentHint.mockReturnValue(new Promise((r) => { done = r; }));
+  render(<TellField team="shop" role="codex-1" />);
+  const field = screen.getByRole("textbox", { name: "Tell codex-1" });
+  fireEvent.change(field, { target: { value: "Go on" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(screen.getByText("Sending…")).toBeInTheDocument();
+  expect(field).toBeDisabled();
+  await act(async () => { done({ ok: true, detail: "", at: "20:27" }); });
+  expect(screen.queryByText("Sending…")).toBeNull();
+  expect(screen.getByText("✓ Sent your reply at 20:27.")).toBeInTheDocument();
+});

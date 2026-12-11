@@ -500,6 +500,22 @@ test("after a merge stops the agent, Team overview still says what was merged", 
   expect(screen.getByText("Merged into main · 1 commit")).toBeInTheDocument();
 });
 
+test("after a merge the panel goes on to the next change in merge order, and Undo brings the merged agent back (bugs 59, 60)", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 1 }, { team: "shop", project: "/p", role: "docs", branch: "c", ahead: 2 }]);
+  const { rerender, props } = await show(MAP({ panes: [pane("tester", { state: "idle" }), pane("docs", { state: "idle" })] }));
+  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
+  const first = screen.getByTestId("panel-agent").textContent!.replace(/\W/g, "");
+  const second = first === "tester" ? "docs" : "tester";
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "merge" }));
+  expect(screen.getByTestId("panel-agent").textContent).toBe(second);
+  expect(screen.getByText(/^Merged into main/)).toBeInTheDocument();
+  rerender(<Window {...props} pollMs={100001} undone={{ role: first, nonce: 1 }} />);
+  await flush();
+  expect(screen.getByTestId("panel-agent").textContent).toBe(first);
+  expect(screen.queryByText(/^Merged into main/)).toBeNull();
+});
+
 test("Activity's last time says the day when it isn't today", () => {
   const cases: [string | null, string | null, string][] = [
     ["20:33", "2026-11-21", "Last at 20:33"],

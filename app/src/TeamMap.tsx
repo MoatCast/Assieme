@@ -56,12 +56,14 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
   // An agent's state changing (working → done) reloads at once: a 15 s wait left its bar open and growing after it finished.
   const states = map.panes.map((p) => `${p.role}:${p.state}`).join(",");
 
+  useEffect(() => setRows(null), [team]); // another team's bars never carry over; a failed reload of this team's keeps its own (bug 62)
+
   useEffect(() => {
     let live = true;
     const load = () => {
       teamTimeline(team).then(
         (t) => { if (live) { setRows(t.roles); setProblem(null); setNow(Date.now()); } },
-        (e) => { if (live) { setRows(null); setProblem(errorText(e)); setNow(Date.now()); } },
+        (e) => { if (live) { setProblem(errorText(e)); setNow(Date.now()); } },
       );
     };
     load();

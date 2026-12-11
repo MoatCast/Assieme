@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   isNotAvailableYet, boardAdd, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
   type BoardCard, type BoardData, type BoardStatus, type Pane,
@@ -96,6 +96,32 @@ function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: s
   );
 }
 
+/** The brain keeps 120 characters of a card's title. */
+const MAX_TITLE = 120;
+
+/** "What needs doing": stops at the brain's limit and says how near it is. Words pasted past it go to the front of Notes, so nothing
+ *  typed is lost without a word (bug 64). */
+const TitleField = forwardRef<HTMLInputElement, { title: string; setTitle: (t: string) => void; setNote: (f: (n: string) => string) => void }>(
+  function TitleField({ title, setTitle, setNote }, ref) {
+    const [moved, setMoved] = useState(false);
+    const change = (v: string) => {
+      if (v.length <= MAX_TITLE) return setTitle(v);
+      if (v.length - title.length <= 1) return; // typing at the limit: the counter says so
+      setTitle(v.slice(0, MAX_TITLE));
+      setNote((n) => v.slice(MAX_TITLE) + (n ? `\n\n${n}` : ""));
+      setMoved(true);
+    };
+    return (
+      <label className="field">
+        <span>What needs doing</span>
+        <input {...PLAIN_TEXT} ref={ref} value={title} aria-label="What needs doing" onChange={(e) => { setMoved(false); change(e.target.value); }} />
+        {(title.length >= MAX_TITLE - 20 || moved) && (
+          <small role="status">{moved ? "The rest went into Notes." : `${title.length} of ${MAX_TITLE} characters${title.length >= MAX_TITLE ? ". That is the most a task title takes." : ""}`}</small>
+        )}
+      </label>
+    );
+  });
+
 /** "Edit…": the card's words and its notes. */
 function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => void; onSave: (change: { title: string; note: string }) => void }) {
   const [title, setTitle] = useState(card.title);
@@ -103,7 +129,7 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
   return (
     <Sheet title="Edit task" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={!title.trim()} onClick={() => onSave({ title: title.trim(), note })}>Save</Key></>}>
-      <label className="field"><span>What needs doing</span><input {...PLAIN_TEXT} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} /></label>
+      <TitleField title={title} setTitle={setTitle} setNote={setNote} />
       <label className="field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Sheet>
   );
@@ -154,10 +180,7 @@ export function NewTask({ team, roles, onClose }: {
         <Key kind="primary" type="submit" form="new-task" disabled={pending || !title.trim()}>{pending ? "Adding…" : "Add task"}</Key>
       </>}>
       <form id="new-task" className="new-task" onSubmit={add}>
-        <label className="field">
-          <span>What needs doing</span>
-          <input {...PLAIN_TEXT} ref={first} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
-        </label>
+        <TitleField ref={first} title={title} setTitle={setTitle} setNote={setNote} />
         <label className="field">
           <span>Give it to</span>
           <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>

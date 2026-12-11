@@ -270,6 +270,13 @@ test("a stopped agent says so, with Start again", async () => { // bug 18, Paper
   expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-4");
 });
 
+test("a stopped agent whose change is waiting still offers it for review, as after Undo of a merge (bug 59)", async () => {
+  const { props } = await show(pane("builder-2", { state: "exited" }), { review: { team: "shop", project: "/p", role: "builder-2", branch: "b", ahead: 1 } });
+  expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Review changes/ }));
+  expect(props.onReview).toHaveBeenCalledWith("shop", "builder-2");
+});
+
 test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
   await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
   const card = screen.getByTestId("card");
