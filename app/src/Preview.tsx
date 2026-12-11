@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
 import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
+import useModal from "./useModal";
 import "./Preview.css";
 import { andList, errorText } from "./format";
 
@@ -146,7 +147,7 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   onSee: () => void;
   onRun: () => void;
 }) {
-  const dialog = useRef<HTMLDivElement>(null);
+  const { ref: dialog, onKeyDown } = useModal(onCancel, []);
   const changed = p.changed ?? [];
   useEffect(() => (changed.length ? dialog.current : dialog.current?.querySelector<HTMLElement>(".ui-key-primary"))?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const scripts = changed.filter((n) => n !== "manage.py");
@@ -154,8 +155,8 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
     changed.includes("manage.py") ? "manage.py" : ""].filter(Boolean);
   const many = scripts.length > 1 || what.length > 1;
   return (
-    <div className="ui-scrim" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-confirm-title" ref={dialog} tabIndex={-1}>
+    <div className="ui-scrim">
+      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-confirm-title" ref={dialog} tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 id="preview-confirm-title" className="ui-sheet-title">Start <code>{p.role}</code>’s preview?</h2>
         <div className="ui-sheet-body">
           <p>This runs in <code>{p.role}</code>’s copy with your permissions, not the agent’s:</p>
@@ -204,11 +205,12 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
 }) {
   const [command, setCommand] = useState(asking.command);
   const input = useRef<HTMLInputElement>(null);
+  const { ref, onKeyDown } = useModal(onCancel, []);
   useEffect(() => input.current?.focus(), []);
   const go = () => command.trim() && !busy && onStart(command.trim());
   return (
-    <div className="ui-scrim" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title">
+    <div className="ui-scrim">
+      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>
         <label id="preview-sheet-title" className="ui-sheet-title" htmlFor="preview-command">
           How does <code>{asking.project}</code> start its dev server?
         </label>

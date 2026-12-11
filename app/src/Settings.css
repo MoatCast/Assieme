@@ -148,22 +148,11 @@
 /* The ready check's rows under its row */
 .ready-rows { padding: 0 0 var(--spacing-3_5); display: flex; flex-direction: column; gap: var(--spacing-1_5); }
 
-.modal-dim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--color-scrim); }
-.modal { width: 520px; max-width: calc(100% - 32px); max-height: calc(100vh - 120px); display: flex; flex-direction: column; gap: 18px; padding: 24px 28px; box-sizing: border-box;
-  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); }
-.modal.small { width: 440px; }
-.modal-head { display: flex; flex-direction: column; gap: 4px; }
-.modal-head h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 24px; color: var(--color-text); }
-.modal-head p { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-soft); }
-.modal-head p.big { font-size: var(--text-sm); line-height: 21px; }
-.modal-empty { margin: 0; font-size: var(--text-sm); color: var(--color-text-soft); }
-.modal-error { margin: 0; font-size: var(--text-sm); color: var(--color-needs-you-text); }
 .group-list { min-height: 0; overflow: auto; display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .group-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-shrink: 0; }
 .group-row + .group-row { border-top: 1px solid var(--color-border); }
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
 .group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
-.modal .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 /* Fixes › Pause an agent: each rule's evidence line, and the two switches back to the earlier rules */
 .rule-state { display: block; padding-top: var(--spacing-0_5); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
 .rule-state.ready { color: var(--color-working); }

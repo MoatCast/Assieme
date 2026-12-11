@@ -3,6 +3,7 @@ import { connectAntigravity, installStop, setupStatus, terminalState } from "./b
 import Terminal from "./Terminal";
 import useModal from "./useModal";
 import { errorText } from "./format";
+import "./ui/ui.css";
 
 // shortcut: the folder as it is with the default state folder; the brain builds it wherever its state lives.
 const COMMAND = "agy plugin install ~/.local/state/assieme/agy-plugin";

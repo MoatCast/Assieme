@@ -3,6 +3,7 @@ import { folderPreview, folderSave, type FolderPreview } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
 import useModal from "./useModal";
 import { errorText } from "./format";
+import "./ui/ui.css";
 
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 const NAMES = 3;

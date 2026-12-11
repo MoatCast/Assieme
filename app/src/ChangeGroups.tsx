@@ -1,6 +1,7 @@
 import { PLAIN_TEXT } from "./ui";
 import { useEffect, useState } from "react";
 import { getSettings, listTeams, setGroups, type FoundAgent } from "./bridge";
+import useModal from "./useModal";
 import "./Settings.css";
 
 const NEW = "\u0000new";
@@ -12,15 +13,11 @@ export default function ChangeGroups({ onClose }: { onClose: () => void }) {
   const [made, setMade] = useState<string[]>([]);
   const [naming, setNaming] = useState<{ cwd: string; name: string } | null>(null);
   const [error, setError] = useState("");
+  const { ref, onKeyDown } = useModal(onClose, []);
 
   useEffect(() => {
     void listTeams().then((r) => setAgents(r.found_agents)).catch((e) => setError(String(e)));
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const value = (a: FoundAgent) => picks[a.cwd] ?? a.group;
   const options = [...new Set([...(agents ?? []).map((a) => a.group), ...made])].sort();
@@ -48,7 +45,7 @@ export default function ChangeGroups({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-dim">
-      <div className="modal" role="dialog" aria-label="Change the groups">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Change the groups" tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
         <div className="modal-head">
           <h2>Change the groups</h2>
           <p>Agents in one group show up as one team. Assieme only remembers this; your agents aren’t touched.</p>
