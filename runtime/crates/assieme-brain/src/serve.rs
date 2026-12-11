@@ -62,7 +62,7 @@ pub fn snapshot(
         row["group"] = teammap::group_of(a, &groups).into();
         row
     });
-    Ok(json!({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(), "clis": clis, "agents": rows.collect::<Vec<_>>(),
+    Ok(json!({"at": crate::quiet::stamp(now), "clis": clis, "agents": rows.collect::<Vec<_>>(),
               "found_teams": found, "first_run_done": st["first_run_done"], "alerts": alerts,
               "queue": status::owner_queue(&agents, now), "stalls": status::stalls(&agents, now), "teams": teams,
               "starting": starting, "limits": limits::read(claude_dir, codex_dir, now)?}))

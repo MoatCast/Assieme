@@ -608,6 +608,7 @@ impl Review {
 
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
     /// `changed`: the branch's files, whose nearest test command runs.
+    #[allow(clippy::too_many_arguments)]
     fn tests_check(
         &self,
         team: &str,
@@ -821,11 +822,8 @@ impl Review {
                     continue;
                 };
                 let (file, text) = (text_of(&n["file"]), text_of(&n["text"]));
-                let id = sha1::Sha1::digest(format!("{author}\0{file}\0{line}\0{text}"))
-                    .iter()
-                    .take(5)
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>();
+                let digest = sha1::Sha1::digest(format!("{author}\0{file}\0{line}\0{text}"));
+                let id = crate::util::hex(&digest[..5]);
                 let note = json!({"author": author, "file": file, "line": line, "text": text, "id": id});
                 if !text.trim().is_empty() && !ignored.contains(&id) && !out.contains(&note) {
                     out.push(note);
@@ -979,7 +977,7 @@ impl Review {
     }
 
     fn write_log(&self, mut entry: Value) {
-        entry["at"] = json!(status::now_utc().strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
+        entry["at"] = json!(crate::quiet::stamp(status::now_utc()));
         entry["by"] = json!("you");
         entry["ok"] = json!(true);
         live::log(&self.log.clone().unwrap_or_else(live::log_path), &entry);

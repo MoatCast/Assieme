@@ -303,7 +303,7 @@ mod tests {
         ];
         std::fs::write(claude.join(&slug).join("s.jsonl"), rows.join("\n")).unwrap();
         let since: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
-        let all = most_run(&[copy.clone()], since, &claude, &dir.path().join("codex"), &[]);
+        let all = most_run(std::slice::from_ref(&copy), since, &claude, &dir.path().join("codex"), &[]);
         assert_eq!(all, Some((cmd("", &["cargo", "test"]).unwrap(), 2)), "the first of the most run wins a tie");
         let since: Timestamp = "2026-12-11T00:00:00Z".parse().unwrap();
         let today = most_run(&[copy], since, &claude, &dir.path().join("codex"), &[]);

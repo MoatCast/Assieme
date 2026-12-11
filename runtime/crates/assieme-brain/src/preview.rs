@@ -327,7 +327,7 @@ impl Previews {
             .collect();
         let info = json!({"command": cmd, "install": first, "steps": steps, "changed": changed});
         let sum = Sha256::digest(json!([path, info]).to_string());
-        let fingerprint: String = sum.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let fingerprint = crate::util::hex(&sum[..8]);
         let mut info = info;
         info["fingerprint"] = json!(fingerprint);
         info

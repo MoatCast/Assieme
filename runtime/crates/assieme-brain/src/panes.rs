@@ -60,7 +60,7 @@ fn without_tips(text: &str) -> String {
 
 /// A short stable id. Never stored: a button is only ever compared with the ones on the pane right now.
 pub fn id(parts: &[&str]) -> String {
-    Sha1::digest(parts.join("\u{1f}")).iter().take(5).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&Sha1::digest(parts.join("\u{1f}"))[..5])
 }
 
 fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'static str {
@@ -535,7 +535,7 @@ pub fn view(
                 p["command"] = json!(if show_commands { last.to_string() } else { adapters::program(last) });
             }
             // the problem's identity for "Not a problem": its state and the turn (or silence) it began in
-            let began = a.and_then(|a| a.turn_start.or(a.last)).map_or(ms(r).to_string(), |t| stamp(t).to_string());
+            let began = a.and_then(|a| a.turn_start.or(a.last)).map_or(ms(r).to_string(), stamp);
             p["key"] = json!(format!("{state}|{began}"));
             let shown = |c: &str| if show_commands { c.to_string() } else { adapters::program(c) };
             let (mut why, mut cause) = match (silent_shell, note) {

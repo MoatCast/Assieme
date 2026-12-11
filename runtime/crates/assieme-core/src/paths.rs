@@ -75,6 +75,25 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// A new, empty file only this user can read or write, in place of any file at `path`: a file left there would keep
+/// its own mode.
+pub fn replace_private(path: &Path) -> io::Result<std::fs::File> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => crate::platform::private_file(path),
+    }
+}
+
+/// [`write_atomic`] for a file only this user can read or write.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut file = replace_private(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(tmp, path)
+}
+
 /// Hex digits in a holder's socket name.
 pub const HOLDER_ID: usize = 8;
 
@@ -106,6 +125,22 @@ mod tests {
         assert!(super::read_state::<Vec<u32>>(&dir.join("broken.json")).is_err());
         super::write_atomic(&dir.join("ok.json"), b"[1,2]").unwrap();
         assert_eq!(super::read_state::<Vec<u32>>(&dir.join("ok.json")).unwrap(), [1, 2]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_atomic_write_replaces_a_stale_open_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("asm-private-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, tmp) = (dir.join("key.json"), dir.join("key.tmp"));
+        std::fs::write(&tmp, "left by a crash").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::write_atomic_private(&file, b"secret").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"secret");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!tmp.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

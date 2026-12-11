@@ -194,7 +194,7 @@ fn question_in(p: &str) -> Option<String> {
     }
     let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
     let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'));
-    let end = p.match_indices('?').map(|(at, _)| at).filter(|&at| ends(p[at + 1..].chars().next())).last()?;
+    let end = p.match_indices('?').map(|(at, _)| at).rfind(|&at| ends(p[at + 1..].chars().next()))?;
     let abbreviated = |at: usize| {
         let word = p[..=at].rsplit(' ').next().unwrap_or("").trim_start_matches(['(', '*', '_']).to_lowercase();
         ABBREVIATIONS.contains(&word.as_str())
@@ -205,7 +205,7 @@ fn question_in(p: &str) -> Option<String> {
         .char_indices()
         .filter(|&(at, c)| matches!(c, '.' | '!' | '?') && p[at + 1..].starts_with(' ') && opens(at + 2))
         .map(|(at, _)| at + 2)
-        .last()
+        .next_back()
         .unwrap_or(0);
     Some(p[start..=end].trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_')).to_string())
 }

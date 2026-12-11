@@ -1,4 +1,4 @@
-//! Every socket method, sorted; `tests/declared.rs` checks the table against `tests/data/methods.json`.
+//! Every socket method, sorted; `tests/it/declared.rs` checks the table against `tests/data/methods.json`.
 
 pub const METHOD_NAMES: &[&str] = &[
     "activity.list",

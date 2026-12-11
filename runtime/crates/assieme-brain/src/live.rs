@@ -3,6 +3,7 @@
 #![allow(clippy::todo, unused_variables)]
 use crate::adapters::secs;
 use crate::prelude::*;
+use crate::quiet::isoformat;
 use crate::status::ago;
 use serde_json::json;
 
@@ -85,12 +86,6 @@ pub fn announce(
     sent.into_iter().map(|(_, t, b)| (t, b)).collect()
 }
 
-/// A UTC time as the seen store keeps it: `2027-01-15T08:00:00.123456+00:00`, microseconds only when there are any.
-fn isoformat(t: Timestamp) -> String {
-    let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
-    t.strftime(fmt).to_string()
-}
-
 pub fn log_path() -> PathBuf {
     crate::quiet::state_dir().join("actions.jsonl")
 }
@@ -142,7 +137,7 @@ fn short_id() -> String {
         let n = Timestamp::now().as_nanosecond() as u64 ^ (std::process::id() as u64) << 32;
         b.copy_from_slice(&n.to_le_bytes()[..6]);
     }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::hex(&b)
 }
 
 /// One Activity row. `extra` is what Undo needs (see activity.UNDO). Returns the entry. An empty `agent` is written
@@ -155,7 +150,7 @@ pub fn record(row: Record<'_>) -> Value {
         },
         by => by,
     };
-    let at = row.now.unwrap_or_else(crate::status::now_utc).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let at = crate::quiet::stamp(row.now.unwrap_or_else(crate::status::now_utc));
     let mut entry = json!({"id": short_id(), "at": at, "action": row.action,
                            "agent": (!row.agent.is_empty()).then_some(row.agent), "address": row.address,
                            "team": row.team, "by": by, "reason": row.reason, "ok": !row.failed,
@@ -510,6 +505,35 @@ mod tests {
                 assert!(path.is_absolute(), "HOME {value:?}: {path:?}");
             }
         }
+        // SAFETY: as above
+        unsafe {
+            for (k, v) in [("HOME", home), ("XDG_STATE_HOME", xdg)] {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_home_with_a_trailing_slash_names_the_same_folders() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_STATE_HOME"));
+        let bare = tmp.home().display().to_string();
+        // SAFETY: the test holds testkit::ENV until it ends
+        unsafe {
+            std::env::remove_var("XDG_STATE_HOME");
+            std::env::set_var("HOME", format!("{bare}/"));
+        }
+        assert_eq!(crate::rules::home(), bare);
+        // as text: Path equality reads `a//b` as `a/b`
+        assert_eq!(crate::quiet::state_dir().to_str(), Some(format!("{bare}/.local/state/assieme").as_str()));
+        let folder = |rest: &str| format!("{}-{rest}", bare.replace(['/', '.', '_'], "-"));
+        let names = [folder("src-team-a"), folder("src-team-b"), folder("other-site")];
+        let short = crate::adapters::strip_common_prefix(&names);
+        assert_eq!(short.values().map(String::as_str).collect::<Vec<_>>(), ["other-site", "a", "b"], "{names:?}");
         // SAFETY: as above
         unsafe {
             for (k, v) in [("HOME", home), ("XDG_STATE_HOME", xdg)] {

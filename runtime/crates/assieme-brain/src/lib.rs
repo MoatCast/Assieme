@@ -134,15 +134,9 @@ pub fn run(args: Vec<OsString>) -> i32 {
     }
     // A fresh key each start: only callers that can read this file change state (`server::open` lists the rest).
     let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    // renamed over the key: a caller never finds it missing
     let written = assieme_core::platform::private_dir(&quiet::state_dir()).and_then(|()| {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let dir = quiet::state_dir();
-        // a temp file renamed over the key: a caller never finds it missing, and `mode` applies to the new file
-        let tmp = dir.join(format!("brain.key.{}", std::process::id()));
-        let _ = std::fs::remove_file(&tmp);
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?.write_all(key.as_bytes())?;
-        std::fs::rename(&tmp, dir.join("brain.key"))
+        assieme_core::paths::write_atomic_private(&quiet::state_dir().join("brain.key"), key.as_bytes())
     });
     if let Err(e) = written {
         eprintln!("asm brain: can't write brain.key: {e}");

@@ -1380,12 +1380,6 @@ impl LiveCollect {
     }
 }
 
-/// A UTC time as `2027-01-15T08:00:00.123456+00:00` (microseconds only when there are any).
-fn isoformat(t: Timestamp) -> String {
-    let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
-    t.strftime(fmt).to_string()
-}
-
 /// F9: decisions that are truly the owner's, each with how long it has waited and which agents it holds up.
 pub fn owner_queue(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let by: BTreeMap<&str, usize> = agents.iter().enumerate().map(|(i, a)| (a.name.as_str(), i)).collect();
@@ -1405,7 +1399,7 @@ pub fn owner_queue(agents: &[Agent], now: Timestamp) -> Vec<Value> {
         held.sort();
         let seconds = secs(now, since) as i64;
         let kind = if a.ask_kind.is_empty() { "an answer" } else { &a.ask_kind };
-        let key = format!("{}|{}|{}", a.name, a.ask_kind, isoformat(since));
+        let key = format!("{}|{}|{}", a.name, a.ask_kind, crate::quiet::isoformat(since));
         items.push((
             held.len(),
             seconds,
@@ -1448,7 +1442,7 @@ pub(crate) fn warnings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
 
 pub fn to_json(agents: &[Agent], now: Timestamp) -> String {
     let (head, alerts) = summary(agents);
-    let out = json!({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(), "summary": head, "alerts": alerts,
+    let out = json!({"at": crate::quiet::stamp(now), "summary": head, "alerts": alerts,
                      "queue": owner_queue(agents, now), "stalls": stalls(agents, now),
                      "warnings": warnings(agents, now),
                      "agents": agents.iter().map(|a| a.as_dict(now)).collect::<Vec<_>>()});
@@ -1998,7 +1992,7 @@ mod reader_tests {
             ),
         ];
         for (row, want) in cases {
-            assert_eq!(actions("claude-code", &[row.clone()]), [want], "{row}");
+            assert_eq!(actions("claude-code", std::slice::from_ref(&row)), [want], "{row}");
         }
         // a Monitor call's notice with no status and no event, whose summary doesn't name it
         let watch = json!({"type": "assistant", "timestamp": "2026-03-02T09:13:00Z", "message": {"content": [

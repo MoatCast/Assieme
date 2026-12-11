@@ -554,9 +554,7 @@ impl Runner {
 mod tests {
     use super::*;
 
-    fn at(t: i64) -> Timestamp {
-        Timestamp::from_second(t).unwrap()
-    }
+    use crate::ladder::fixtures::at;
     fn alarm(detector: &'static str) -> Alarm {
         Alarm { detector, at: at(20), since: at(10), value: 4.0, threshold: 4.0 }
     }

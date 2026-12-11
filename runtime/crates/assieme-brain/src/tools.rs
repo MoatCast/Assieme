@@ -206,10 +206,6 @@ fn cursor(r: &mut Reader, project: Option<&Path>, home: &Path, own_copy: bool) -
     items
 }
 
-fn home() -> PathBuf {
-    PathBuf::from(crate::rules::home())
-}
-
 /// `{items, notices}` for one agent kind. `own_copy`: the agent works in its own copy of the project, so settings
 /// read from the project folder are its alone.
 pub fn find_in(kind: &str, project: Option<&str>, home: &Path, own_copy: bool) -> Value {
@@ -239,12 +235,15 @@ pub fn find_in(kind: &str, project: Option<&str>, home: &Path, own_copy: bool) -
 }
 
 pub fn find(kind: &str, project: Option<&str>, own_copy: bool) -> Value {
-    find_in(kind, project, &home(), own_copy)
+    find_in(kind, project, &crate::adapters::home(), own_copy)
 }
 
 /// {extension name: [server names]} for Gemini CLI: names only, so its allow-list keeps them.
 pub fn extension_servers() -> BTreeMap<String, Vec<String>> {
-    gemini_extensions(&mut Reader(vec![]), &home()).into_iter().map(|(n, m)| (n, names(&m["mcpServers"]))).collect()
+    gemini_extensions(&mut Reader(vec![]), &crate::adapters::home())
+        .into_iter()
+        .map(|(n, m)| (n, names(&m["mcpServers"])))
+        .collect()
 }
 
 /// {skill id: SKILL.md path}, for the kinds that turn single skills off by path (Codex).
@@ -252,7 +251,7 @@ pub fn skill_paths(kind: &str, _cwd: &str) -> BTreeMap<String, String> {
     if kind != "codex" {
         return BTreeMap::new();
     }
-    codex_skills(&mut Reader(vec![]), &home())
+    codex_skills(&mut Reader(vec![]), &crate::adapters::home())
         .1
         .into_iter()
         .map(|(n, p)| (format!("skill:{n}"), p.to_string_lossy().into_owned()))

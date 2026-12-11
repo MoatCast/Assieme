@@ -103,7 +103,7 @@ pub fn add(
             return false;
         }
         decisions.retain(|d| s(d, "q").to_lowercase() != q.to_lowercase());
-        let id: String = Sha256::digest(format!("{q}{ms}")).iter().take(5).map(|x| format!("{x:02x}")).collect();
+        let id = crate::util::hex(&Sha256::digest(format!("{q}{ms}"))[..5]);
         decisions.push(json!({"id": id, "q": q, "a": a, "role": role, "by": by, "ms": ms}));
         let drop = decisions.len().saturating_sub(KEEP);
         b["decisions"] = Value::Array(decisions.split_off(drop));

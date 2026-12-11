@@ -8,6 +8,8 @@ pub mod difficulty;
 pub mod drift;
 pub mod events;
 pub mod evidence;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub mod moments;
 pub mod nudge;
 pub mod pauserules;

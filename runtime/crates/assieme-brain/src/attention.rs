@@ -110,7 +110,7 @@ fn hash(salt: &[u8], text: &str) -> String {
     let mut h = Sha256::new();
     h.update(salt);
     h.update(text.as_bytes());
-    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&h.finalize()[..8])
 }
 
 impl Policy {

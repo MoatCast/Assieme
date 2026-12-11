@@ -192,7 +192,7 @@ fn parse_every(raw: &Value) -> Result<Value, ScheduleError> {
 
 /// A path with `~` expanded, made absolute, `.` and `..` folded away.
 fn abspath(path: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::rules::home();
     let joined = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
         _ if path.starts_with('/') => path.to_string(),

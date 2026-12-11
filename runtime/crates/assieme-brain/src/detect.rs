@@ -589,8 +589,7 @@ pub fn failure_sig(text: &str) -> Option<String> {
     if tail.chars().count() < 20 {
         return None;
     }
-    let hex: String = Sha1::digest(tail.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    Some(hex[..12].into())
+    Some(util::hex(&Sha1::digest(tail.as_bytes())[..6]))
 }
 
 pub fn codex_failed(text: &str) -> bool {

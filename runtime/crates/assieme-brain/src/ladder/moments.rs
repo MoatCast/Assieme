@@ -41,7 +41,7 @@ const OTHER_EVERY_S: f64 = 60.0;
 
 /// sha1 of a text, first 10 hex digits: `ladder.py`'s `text_id`.
 pub fn text_id(text: &str) -> String {
-    Sha1::digest(text.as_bytes()).iter().take(5).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&Sha1::digest(text.as_bytes())[..5])
 }
 
 /// One log's moments. `source` is `status::Agent::source`.
@@ -493,8 +493,7 @@ impl Held {
 pub(crate) fn read_signals(files: &[PathBuf]) -> std::io::Result<(BTreeMap<String, Vec<Signal>>, u64)> {
     let (mut found, mut seen) = (BTreeMap::<String, Vec<Signal>>::new(), BTreeSet::new());
     for path in files {
-        for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
-            let row = serde_json::from_str::<Value>(&line?).unwrap_or_default();
+        for row in crate::adapters::try_rows(path)?.into_iter().map(Value::Object) {
             let listed = row.get("signals").and_then(Value::as_array).cloned();
             for s in listed.unwrap_or_else(|| vec![row]) {
                 let Ok(s) = serde_json::from_value::<Signal>(s) else { continue };
@@ -582,9 +581,7 @@ pub fn export(logs: &[(PathBuf, &str)], days: Option<f64>, watch: &[PathBuf], ou
 /// stopped run loses no moment.
 fn relabel(out: &Path, filled: &BTreeMap<String, Moment>) -> std::io::Result<()> {
     let tmp = out.with_extension("jsonl.tmp");
-    let mut writer = std::io::BufWriter::new(
-        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?,
-    );
+    let mut writer = std::io::BufWriter::new(assieme_core::paths::replace_private(&tmp)?);
     for line in std::io::BufReader::new(std::fs::File::open(out)?).split(b'\n') {
         let line = line?;
         match serde_json::from_slice::<Held>(&line).ok().and_then(|h| filled.get(&h.id)) {
@@ -1027,6 +1024,15 @@ mod tests {
             session: session.into(),
             event,
         }
+    }
+    #[test]
+    fn signals_after_a_line_that_is_not_text_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("signals.jsonl");
+        let [a, b] = [permission("c-1", 12), permission("c-2", 13)].map(|s| serde_json::to_string(&s).unwrap());
+        std::fs::write(&file, [a.as_bytes(), b"\n\xff\xfe\n", b.as_bytes()].concat()).unwrap();
+        let (found, read) = read_signals(&[file]).unwrap();
+        assert_eq!((found.keys().map(String::as_str).collect::<Vec<_>>(), read), (vec!["c-1", "c-2"], 2));
     }
     fn permission(session: &str, s: i64) -> Signal {
         signal(session, s, Hook::Permission { tool: "Bash".into() })

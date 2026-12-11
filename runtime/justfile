@@ -11,7 +11,7 @@ docs:
 
 [windows]
 docs:
-    $env:ASM_UPDATE_DOCS='1'; cargo test --locked -p assieme-core --test cli_docs
+    $env:ASM_UPDATE_DOCS='1'; cargo test --locked -p assieme-core --test it cli_docs::
 
 [unix]
 docs-check:
@@ -19,9 +19,10 @@ docs-check:
 
 [windows]
 docs-check:
-    Remove-Item Env:ASM_UPDATE_DOCS -ErrorAction SilentlyContinue; cargo test --locked -p assieme-core --test cli_docs
+    Remove-Item Env:ASM_UPDATE_DOCS -ErrorAction SilentlyContinue; cargo test --locked -p assieme-core --test it cli_docs::
 
-# cargo-nextest (brew install cargo-nextest) runs every test in parallel; cargo test is the fallback.
+# cargo-nextest (brew install cargo-nextest) runs every test in its own process, in parallel. It is needed: each crate's
+# integration tests are one program (tests/it), and tests that set the environment rely on a process of their own.
 # NEXTEST_PROFILE=light runs four tests at a time with four build jobs: what agents and sessions use.
 # The tests never reach an Assieme running on this Mac: their own state, config and socket folders, no installed asm
 # on PATH (the app's asm-bin, the brain's stand-in folder), and none of an Assieme terminal's variables.
@@ -51,12 +52,9 @@ _test packages doc="--doc":
     unset ASM_SESSION ASM_SOCKET ASM_TERMINAL_ID ASSIEME_BRIDGE
     PATH=$(printf %s "$PATH" | tr : '\n' | grep -v -e '/assieme/bin$' -e '\.app/Contents/Resources/asm-bin$' | paste -sd: -)
     if [ "${NEXTEST_PROFILE:-}" = light ]; then export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_TEST_THREADS=4; fi
-    if command -v cargo-nextest >/dev/null; then
-        cargo nextest run --locked {{packages}}
-        [ -z "{{doc}}" ] || cargo test --locked --doc {{packages}}
-    else
-        cargo test --locked {{packages}}
-    fi
+    command -v cargo-nextest >/dev/null || { echo "just test needs cargo-nextest: brew install cargo-nextest" >&2; exit 1; }
+    cargo nextest run --locked {{packages}}
+    [ -z "{{doc}}" ] || cargo test --locked --doc {{packages}}
 
 # Windows' own ConPTY swallows answers to programs: asm's tests need the one it ships.
 [windows]
@@ -121,7 +119,7 @@ release-prepare version:
     @git merge-base --is-ancestor origin/master HEAD || { echo "error: behind origin/master"; exit 1; }
     @! git rev-parse -q --verify "refs/tags/v{{version}}" >/dev/null || { echo "error: v{{version}} already exists"; exit 1; }
     sed -i.bak 's/^version = ".*"/version = "{{version}}"/' Cargo.toml && rm -f Cargo.toml.bak
-    ASM_UPDATE_SCHEMA=1 cargo test -p assieme-core --test m0
+    ASM_UPDATE_SCHEMA=1 cargo test -p assieme-core --test it m0::
     cp schema/asm.openrpc.json schema/released.openrpc.json
     just check
     git add Cargo.lock Cargo.toml schema

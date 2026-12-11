@@ -4,7 +4,6 @@
 use crate::prelude::*;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
 
 pub const METHODS: [&str; 8] = [
     "mcp.teammates",
@@ -30,10 +29,7 @@ fn load() -> BTreeMap<String, String> {
 fn save(tickets: &BTreeMap<String, String>) -> std::io::Result<()> {
     let path = tickets_path();
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
-    let tmp = path.with_extension("json.tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(&serde_json::to_vec(tickets)?)?;
-    std::fs::rename(tmp, path)
+    assieme_core::paths::write_atomic_private(&path, &serde_json::to_vec(tickets)?)
 }
 
 /// From now on `ticket` speaks for the agent in terminal `address`.

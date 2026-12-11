@@ -252,8 +252,9 @@ pub fn box_path() -> PathBuf {
     crate::quiet::state_dir().join("boxes.jsonl")
 }
 
+/// `rules::home` as a path.
 pub(crate) fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+    PathBuf::from(crate::rules::home())
 }
 
 /// `{"ts", "box", "cpu", "rate", "usd_per_hour"}` rows since then; `"box": "local"` is the baseline. `ts` is

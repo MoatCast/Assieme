@@ -72,11 +72,17 @@ pub fn stamp(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// A UTC time as the seen store keeps it: `2027-01-15T08:00:00.123456+00:00`, microseconds only when there are any.
+pub fn isoformat(t: Timestamp) -> String {
+    let fmt = if t.subsec_nanosecond() / 1000 != 0 { "%Y-%m-%dT%H:%M:%S%.6f+00:00" } else { "%Y-%m-%dT%H:%M:%S+00:00" };
+    t.strftime(fmt).to_string()
+}
+
 /// A leading `~` becomes $HOME.
 pub fn expanduser(p: &str) -> String {
     match p.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            format!("{}{rest}", std::env::var("HOME").unwrap_or_default())
+            format!("{}{rest}", crate::rules::home())
         }
         _ => p.to_string(),
     }
@@ -435,12 +441,7 @@ pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> 
 pub fn state_dir() -> PathBuf {
     match std::env::var_os("XDG_STATE_HOME").filter(|x| !x.is_empty()) {
         Some(base) => PathBuf::from(base).join("assieme"),
-        None => {
-            // HOME without its trailing slashes.
-            let home = std::env::home_dir().unwrap_or_default();
-            let home = home.to_str().map_or(home.clone(), |h| PathBuf::from(h.trim_end_matches('/')));
-            PathBuf::from(format!("{}/.local/state/assieme", home.display()))
-        }
+        None => PathBuf::from(format!("{}/.local/state/assieme", crate::rules::home())),
     }
 }
 

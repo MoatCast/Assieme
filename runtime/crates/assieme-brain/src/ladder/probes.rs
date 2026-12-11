@@ -11,7 +11,6 @@ use crate::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 
 pub const KINDS: [&str; 8] = [
     "fake_verdict",
@@ -326,13 +325,8 @@ pub fn freeze(triggers: &Path, out: &Path) -> Result<Value, String> {
     if ids.len() != probes.len() {
         return Err("two probes have the same window".into());
     }
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(out).map_err(|e| e.to_string())?;
-    }
-    let open = |p: &Path| {
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(p).map_err(|e| e.to_string())
-    };
+    assieme_core::platform::private_dir(out).map_err(|e| e.to_string())?;
+    let open = |p: &Path| assieme_core::platform::private_file(p).map_err(|e| e.to_string());
     let mut data = std::io::BufWriter::new(open(&file)?);
     for p in &probes {
         writeln!(data, "{}", serde_json::to_string(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -342,7 +336,7 @@ pub fn freeze(triggers: &Path, out: &Path) -> Result<Value, String> {
     let sha = {
         use sha2::{Digest as _, Sha256};
         let hash = Sha256::digest(std::fs::read(&file).map_err(|e| e.to_string())?);
-        hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        crate::util::hex(&hash)
     };
     let report = json!({"built": crate::status::now_utc().to_string(), "count": probes.len(), "sha256": sha});
     open(&out.join("manifest.json"))?.write_all(report.to_string().as_bytes()).map_err(|e| e.to_string())?;

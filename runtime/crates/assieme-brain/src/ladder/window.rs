@@ -459,9 +459,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
-        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
-    }
+    use crate::ladder::fixtures::rows;
     fn all(values: &[Value]) -> String {
         window(&rows(values), values.len() - 1)
     }

@@ -7,9 +7,6 @@ use crate::worktree::git_env;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::Permissions;
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -43,7 +40,7 @@ pub fn root(cwd: &str) -> String {
 /// sha1(salt ++ root), first 16 hex characters.
 pub fn repo_id(root: &str, salt: &[u8]) -> String {
     let digest = Sha1::new().chain_update(salt).chain_update(root.as_bytes()).finalize();
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&digest[..8])
 }
 
 /// Salts that could not be written, by folder: one per process, so agents do not split a repository's normal.
@@ -64,13 +61,7 @@ pub fn salt(dir: &Path) -> Vec<u8> {
     }
     let fresh = uuid::Uuid::new_v4().as_bytes().to_vec();
     let _ = std::fs::create_dir_all(dir);
-    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file).and_then(
-        |mut f| {
-            f.write_all(&fresh)?;
-            // `mode` applies only on create: a damaged file keeps its old mode otherwise
-            f.set_permissions(Permissions::from_mode(0o600))
-        },
-    );
+    let written = assieme_core::paths::write_atomic_private(&file, &fresh);
     if written.is_err() {
         unwritten.insert(dir.to_path_buf(), fresh.clone());
     }
@@ -129,6 +120,7 @@ impl Normals {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
 
     fn git(dir: &str, args: &[&str]) {
         let out = git_env(dir, args, &[("GIT_CONFIG_GLOBAL", OsStr::new("/dev/null"))]).unwrap();
