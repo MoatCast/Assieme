@@ -44,7 +44,10 @@ pub struct Agent {
     pub parent_thread: Option<String>,
     /// Its subagents, read the same way.
     pub children: Vec<Agent>,
+    /// The folder it works in now: a Claude Code log records the shell's, so it follows `cd`.
     pub cwd: Option<String>,
+    /// The folder a Claude Code log was started in, its first `cwd`. None for Codex, whose `cwd` never moves.
+    pub started_in: Option<String>,
     pub asked: bool,
     pub turn_by: Option<String>,
     pub ask_kind: String,
@@ -358,6 +361,15 @@ fn kept(
     Ok((agent, meta))
 }
 
+/// The first `cwd` a Claude Code log records: the folder it was started in.
+fn first_cwd(path: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader, Read as _};
+    let head = BufReader::new(std::fs::File::open(path).ok()?.take(FIRST_ROW_MAX));
+    head.lines()
+        .map_while(Result::ok)
+        .find_map(|l| loads(&l)?["cwd"].as_str().filter(|c| !c.is_empty()).map(String::from))
+}
+
 fn claude_log(
     path: &Path,
     show_text: bool,
@@ -368,6 +380,7 @@ fn claude_log(
         let mut a = Agent::new("", "claude-code", path);
         let rules = recording(rules_for, stamp);
         read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
+        a.started_in = first_cwd(path);
         Ok((a, None))
     })
 }
@@ -1440,6 +1453,20 @@ mod collect_cache_tests {
     fn bash(cmd: &str) -> Value {
         json!({"type": "assistant", "timestamp": at(8), "message": {"content": [{"type": "tool_use", "id": "t1",
                "name": "Bash", "input": {"command": cmd}}], "stop_reason": "tool_use"}})
+    }
+
+    /// Only a log's last part is read, so the folder it started in comes from its first rows.
+    #[test]
+    fn a_long_log_keeps_the_folder_it_started_in_after_the_shell_moved() {
+        let d = tempfile::tempdir().unwrap();
+        let (start, now) = (d.path().join("work"), d.path().join("work/app"));
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let mut long = user(&now);
+        long["message"]["content"] = json!("x".repeat(TAIL_BYTES as usize));
+        write(&p, &[json!({"type": "summary"}), user(&start), long, user(&now), done()]);
+        let (a, _) = claude_log(&p, false, false, &|_: &str| (vec![], vec![])).unwrap();
+        assert_eq!(a.cwd.as_deref(), now.to_str());
+        assert_eq!(a.started_in.as_deref(), start.to_str());
     }
 
     fn claude(root: &Path, project: &str, cwd: &Path) -> PathBuf {

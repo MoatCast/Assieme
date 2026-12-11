@@ -50,7 +50,7 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
         label={<><span className="field-chip-pre">in</span>{project ? <code>{base(project)}</code> : <span>a project</span>}<span className="caret">▾</span></>}>
         {recent.length > 0 && <>
           <MenuHeading>Recent projects</MenuHeading>
-          {recent.slice(0, 5).map((p) => (
+          {recent.map((p) => (
             <MenuItem key={p} mono checked={p === project} onSelect={() => onUse(p)}>{base(p)}</MenuItem>
           ))}
           <MenuDivider />

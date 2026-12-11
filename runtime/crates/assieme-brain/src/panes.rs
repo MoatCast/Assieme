@@ -26,13 +26,17 @@ fn role_of(r: &Value) -> &str {
 
 use crate::quiet::stamp;
 
-/// Terminal address -> the most recent log agent working in that terminal's folder. A log whose newest row is older
-/// than the terminal tells of an earlier run (the agent was started again), so it is none.
+/// Terminal address -> the most recent log agent started in that terminal's folder. Not the folder it is in now: a
+/// Claude Code log follows the shell's `cd` (bug 42), and the person's own session in a folder inside a terminal's
+/// must not take it over. A log whose newest row is older than the terminal tells of an earlier run (the agent was
+/// started again), so it is none.
 pub fn matching(rows: &[Value], agents: &[Agent]) -> BTreeMap<String, Agent> {
     let mut out: BTreeMap<String, Agent> = BTreeMap::new();
+    let start = |a: &Agent| real(a.started_in.as_deref().or(a.cwd.as_deref()));
+    let started: Vec<_> = agents.iter().map(|a| (start(a), a)).collect();
     for r in rows {
         let here = real(r["cwd"].as_str());
-        let best = agents.iter().filter(|a| a.cwd.is_some() && real(a.cwd.as_deref()) == here).max_by_key(|a| a.last);
+        let best = started.iter().filter(|(s, _)| s.is_some() && *s == here).map(|(_, a)| *a).max_by_key(|a| a.last);
         let best = best.filter(|a| a.last.is_none_or(|l| l.as_millisecond() >= ms(r)));
         if let (Some(a), Some(address)) = (best, r["address"].as_str()) {
             out.insert(address.into(), a.clone());
@@ -675,5 +679,34 @@ mod trust_tests {
         assert_eq!(p["state"], "asking", "{v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
+    }
+}
+
+#[cfg(test)]
+mod matching_tests {
+    use super::*;
+
+    /// Logs match a terminal by the folder they were started in: an agent that ran `cd` stays matched (bug 42), and
+    /// a session the person started in a folder inside the terminal's doesn't take it over.
+    #[test]
+    fn a_terminal_matches_the_log_started_in_its_folder_not_one_inside_it() {
+        let agent = |name: &str, start: &str, cwd: &str, last: i64| Agent {
+            name: name.into(),
+            started_in: Some(start.into()),
+            cwd: Some(cwd.into()),
+            last: Some(Timestamp::from_second(last).unwrap()),
+            ..Default::default()
+        };
+        let copy = "/proj/.assieme/worktrees/builder";
+        let rows = [json!({"address": "t1", "cwd": "/proj"}), json!({"address": "t2", "cwd": copy})];
+        let agents = [
+            agent("planner", "/proj", "/proj", 10),
+            agent("outside", "/proj/app", "/proj/app", 30),
+            agent("builder", copy, "/proj/.assieme/worktrees/builder/runtime", 20),
+            agent("moved-in", "/elsewhere", "/proj", 40),
+        ];
+        let got = matching(&rows, &agents);
+        assert_eq!(got.get("t1").map(|a| a.name.as_str()), Some("planner"));
+        assert_eq!(got.get("t2").map(|a| a.name.as_str()), Some("builder"));
     }
 }

@@ -7,9 +7,15 @@ import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, keys = true }: {
+/** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
+ *  words stay when the card under them changes. */
+export type Reply = { draft: string | null; setDraft: (d: string | null) => void; sentAt: string | null; sent: (at: string) => void };
+
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
   team: string;
   pane: Pick<Pane, "role" | "fix" | "reachable">;
+  /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
+  replyHere?: Reply;
   onChanged: () => void;
   onOpenTerminal: (role: string) => void;
   /** Shown after the buttons. */
@@ -49,42 +55,13 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     }
   };
 
-  const sendHint = async () => {
-    const text = (hint ?? "").trim();
-    if (!text || pending) return;
-    setPending(true);
-    try {
-      const r = await agentHint(team, pane.role, text);
-      if (r.ok) {
-        setHint(null);
-        setNote("");
-        onHinted?.(r.at);
-      } else setNote(r.detail);
-      onChanged();
-    } catch (e) {
-      setNote(message(e));
-    } finally {
-      setPending(false);
-    }
-  };
-
   if (hint !== null)
-    return (
-      <div className="fix-hint">
-        <input {...PLAIN_TEXT} className="fix-hint-field" autoFocus value={hint} aria-label={`A hint for ${pane.role}`}
-          onChange={(e) => setHint(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void sendHint(); if (e.key === "Escape") { e.stopPropagation(); setHint(null); } }} />
-        <div className="fix-hint-foot">
-          <span className="fix-hint-note">Sends the hint and resumes <code>{pane.role}</code>. Assieme keeps checking.</span>
-          <TextAction onClick={() => setHint(null)}>Cancel</TextAction>
-          <Key kind="primary" disabled={!hint.trim() || pending} onClick={() => void sendHint()}>Send and resume</Key>
-        </div>
-        {note && <p className="card-note" role="alert">{note}</p>}
-      </div>
-    );
+    return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(at) => { setHint(null); onHinted?.(at); onChanged(); }} />;
+  if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
   return (
     <>
+      {replyHere?.sentAt && <ReplySent at={replyHere.sentAt} />}
       {note && <p className="card-note" role="alert">{note}</p>}
       <div className="card-buttons">
         {answers.length > 0 && (
@@ -92,10 +69,62 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
             disabled={pending || pressed === fix?.id} onAnswer={(i) => void press(answers[i])} />
         )}
         {(reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
-          <TextAction className="reply" onClick={() => onOpenTerminal(pane.role)}>Write a reply</TextAction>
+          <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {more}
       </div>
     </>
+  );
+}
+
+export const ReplySent = ({ at }: { at: string }) => <p className="reply-sent" role="status">✓ Sent your reply at {at}.</p>;
+
+export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
+  <ReplyField reply team={team} role={role} draft={r.draft ?? ""} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />
+);
+
+/** Paper "action results": Give it a hint (a paused agent), and Write a reply (a stuck agent). Both go through
+ *  agent.hint, which types the text into the agent's terminal and lets a paused agent carry on. */
+function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCancel }: {
+  team: string;
+  role: string;
+  reply?: boolean;
+  /** The words, when the caller keeps them. */
+  draft?: string;
+  onDraft?: (text: string) => void;
+  onSent: (at: string) => void;
+  onCancel: () => void;
+}) {
+  const [own, setOwn] = useState("");
+  const text = draft ?? own;
+  const setText = onDraft ?? setOwn;
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState("");
+  const send = async () => {
+    if (!text.trim() || pending) return;
+    setPending(true);
+    try {
+      const r = await agentHint(team, role, text.trim());
+      if (r.ok) onSent(r.at);
+      else setNote(r.detail);
+    } catch (e) {
+      setNote(message(e));
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="fix-hint">
+      <input {...PLAIN_TEXT} className="fix-hint-field" autoFocus value={text} aria-label={reply ? `A reply to ${role}` : `A hint for ${role}`}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
+      <div className="fix-hint-foot">
+        <span className="fix-hint-note">{reply ? <>Sends your reply to <code>{role}</code> as if typed in its terminal.</>
+          : <>Sends the hint and resumes <code>{role}</code>. Assieme keeps checking.</>}</span>
+        <TextAction onClick={onCancel}>Cancel</TextAction>
+        <Key kind="primary" disabled={!text.trim() || pending} onClick={() => void send()}>{reply ? "Send" : "Send and resume"}</Key>
+      </div>
+      {note && <p className="card-note" role="alert">{note}</p>}
+    </div>
   );
 }

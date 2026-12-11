@@ -155,7 +155,9 @@ export const snapshot = () => brain<Snapshot>("brain.snapshot");
 /** Hands over the draft and removes it from the brain: it opens once. */
 export const takeDraft = (id: string) => brain<TeamDraft | null>("draft.take", { id });
 /** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts what Save them first would commit. */
-export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number };
+/** running_team: a team already running in this project; New team can't start another beside it. */
+export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
+  running_team?: string | null };
 export const checkProject = (path: string) => brain<ProjectCheck>("project.check", { path });
 export const teamPresets = () =>
   brain<{ presets: Preset[]; practices: Practices; last: Preset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;
@@ -234,8 +236,15 @@ export async function openTerminal(
   const closed = new Channel<string>();
   closed.onmessage = onClose;
   const id = await invoke<number>("terminal_open", { address, cols, rows, observe, onData: data, onClose: closed });
+  // Tauri runs each async command as its own task, so two calls in flight can reach the terminal in either order
+  // (typing under load arrived scrambled). One call at a time, never joined: Esc sent with the next key reads as Alt+key.
+  let sending: Promise<unknown> = Promise.resolve();
+  const input = (text: string) =>
+    (sending = sending
+      .catch(() => {})
+      .then(() => invoke("terminal_input", { id, data: Array.from(new TextEncoder().encode(text)) })));
   return {
-    input: (text) => invoke("terminal_input", { id, data: Array.from(new TextEncoder().encode(text)) }),
+    input,
     resize: (c, r) => invoke("terminal_resize", { id, cols: c, rows: r }),
     close: () => invoke("terminal_close", { id }),
   };

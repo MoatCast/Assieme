@@ -661,10 +661,10 @@ fn detail_of(
     let Some(p) = objects(built, "panes").into_iter().find(|x| x["role"] == role) else { return Value::Null };
     let alias = aliases(rows);
     let here = rows.iter().find(|r| r["address"] == p["address"]).and_then(|r| real(r["cwd"].as_str()));
-    let a = agents
-        .iter()
-        .filter(|a| a.cwd.is_some() && (real(a.cwd.as_deref()) == here || (here.is_none() && a.name == role)))
-        .max_by_key(|a| a.last);
+    let matched = panes::matching(rows, agents);
+    let a = matched.get(p["address"].as_str().unwrap_or_default()).or_else(|| {
+        agents.iter().filter(|a| here.is_none() && a.cwd.is_some() && a.name == role).max_by_key(|a| a.last)
+    });
     let memory = a.filter(|a| a.context != 0).and_then(|a| {
         let pct = (100.0 * a.context as f64 / status::memory_limit(a)? as f64).round().min(100.0) as i64;
         Some(json!({"pct": pct, "amber": pct > 75}))

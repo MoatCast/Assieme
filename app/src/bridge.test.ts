@@ -13,7 +13,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...a: unknown[]) => dialogO
 
 import * as bridge from "./bridge";
 
-beforeEach(() => invoke.mockReset());
+beforeEach(() => {
+  invoke.mockReset();
+});
 
 test("snapshot passes method name", async () => {
   invoke.mockResolvedValue({ teams: [] });
@@ -36,6 +38,24 @@ test("openTerminal streams bytes and routes input, resize and close to its id", 
   expect(invoke).toHaveBeenLastCalledWith("terminal_resize", { id: 7, cols: 120, rows: 40 });
   await h.close();
   expect(invoke).toHaveBeenLastCalledWith("terminal_close", { id: 7 });
+});
+
+test("typed input is sent one call at a time, in order, each keystroke on its own", async () => {
+  invoke.mockResolvedValueOnce(7);
+  const h = await bridge.openTerminal("t3", 100, 30, false, () => {}, () => {});
+  const calls: { data: number[]; done: () => void }[] = [];
+  invoke.mockImplementation((_cmd: string, a?: { data: number[] }) => new Promise<void>((done) => calls.push({ data: a?.data ?? [], done })));
+  const sent = [h.input("h")];
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  sent.push(h.input("\x1b"), h.input("i")); // Esc, then a letter: sent together they read as Alt+i
+  await new Promise((r) => setTimeout(r, 10));
+  expect(calls).toHaveLength(1); // the rest wait: two calls in flight can reach the terminal in either order
+  for (let n = 0; n < 3; n++) {
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(n));
+    calls[n].done();
+  }
+  await Promise.all(sent);
+  expect(calls.map((c) => new TextDecoder().decode(new Uint8Array(c.data)))).toEqual(["h", "\x1b", "i"]);
 });
 
 test("readTerminal names the session", async () => {

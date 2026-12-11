@@ -24,7 +24,7 @@ export function indicator(steps: StepId[], at: StepId, answers: Partial<Record<S
 
 /** Project moves on by itself only for a folder that needs no setup, no install and has no warning. */
 export const folderMovesOn = (c: ProjectCheck | null) =>
-  !!c && c.ok && !c.setup && !c.tools && !c.too_large && !c.uncommitted;
+  !!c && c.ok && !c.setup && !c.tools && !c.too_large && !c.uncommitted && !c.running_team;
 
 /** "planner, 3 builders, reviewer, tester": each name without its number, counted in first-seen order. */
 export function teamSummary(roles: RoleDraft[]): string {

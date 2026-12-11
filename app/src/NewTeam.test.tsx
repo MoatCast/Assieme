@@ -73,6 +73,28 @@ test("Task opens on the last project, and Continue waits for a task and a usable
   expect(button("Continue")).toBeEnabled();
 });
 
+test("a project with a running team says so on the first screen and offers Add agent to that team", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, running_team: "agent-wakegraph" });
+  const onAddAgent = vi.fn();
+  await open({ onAddAgent });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "This project already has a running team: agent-wakegraph. Add an agent to it, or stop it first from the team menu.Add an agent to agent-wakegraph");
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  expect(button("Continue")).toBeDisabled();
+  fireEvent.click(button("Add an agent to agent-wakegraph"));
+  expect(onAddAgent).toHaveBeenCalledWith("agent-wakegraph");
+});
+
+test("once the running team is stopped, the folder is checked again and Continue works", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, running_team: "crew" });
+  await open({ recheckMs: 20 });
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  expect(button("Continue")).toBeDisabled();
+  b.checkProject.mockResolvedValue({ ok: true });
+  await act(() => new Promise((res) => setTimeout(res, 60)));
+  expect(button("Continue")).toBeEnabled();
+});
+
 test("a first team gets the first-team heading and starters, and no Skip line, even with recent projects", async () => {
   await open(); // no earlier team, one recent project
   screen.getByRole("heading", { name: "What should your first team work on?" });
