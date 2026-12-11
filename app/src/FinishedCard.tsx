@@ -23,7 +23,9 @@ export function cut(text: string, max = TWO_LINES): string {
 /** "Committed 7a43a7a9 · lint passed · 650 of 651 tests passed" (Paper "Done: …finished card headline", 11 Dec). */
 export function headlineText(h: Headline): ReactNode {
   const t = h.tests;
-  const tests = !t ? null : t.total ? `${t.passed ?? 0} of ${t.total} tests passed` : `tests ${t.state}`;
+  // without counts, only a run that passed or failed is named; any other state stays out of the headline
+  const plain: Record<string, string> = { passed: "tests pass", ok: "tests pass", failed: "tests fail", bad: "tests fail" };
+  const tests = !t ? null : t.total ? `${t.passed ?? 0} of ${t.total} tests passed` : plain[t.state] ?? null;
   const parts: ReactNode[] = [<>Committed <code>{h.committed}</code></>, h.uncommitted && "changes left out of the commit",
     h.lint && "lint passed", tests].filter(Boolean);
   return parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>);

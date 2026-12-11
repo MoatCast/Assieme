@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const b = vi.hoisted(() => ({ reviewerHeadline: vi.fn() }));
 vi.mock("./bridge", () => b);
 
-import FinishedCard, { cut } from "./FinishedCard";
+import FinishedCard, { cut, headlineText } from "./FinishedCard";
 
 const WORDS = "Moved the retry cap into config and added two tests for it. The one failing test was already failing on main. "
   + "It also renamed the helper so the call sites read better, and updated the docs.";
@@ -70,4 +70,17 @@ test("the queue walks the changes in merge order, the overlapping pair together 
   fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
   expect(onSelect).toHaveBeenLastCalledWith("builder-4");
   expect(screen.getByText(/^A suggestion from shared files only/)).toBeTruthy();
+});
+
+test("a run without counts reads tests pass or tests fail, and any other state is left out", () => {
+  const text = (state: string) => {
+    const { container, unmount } = render(<div>{headlineText({ tip: "t", committed: "7a43a7a9", uncommitted: false, lint: false,
+      tests: { by: "agent", state: state as "passed", passed: null, total: null } })}</div>);
+    const out = container.textContent;
+    unmount();
+    return out;
+  };
+  expect(text("passed")).toBe("Committed 7a43a7a9 · tests pass");
+  expect(text("failed")).toBe("Committed 7a43a7a9 · tests fail");
+  expect(text("running")).toBe("Committed 7a43a7a9");
 });
