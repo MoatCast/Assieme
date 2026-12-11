@@ -1,6 +1,7 @@
 //! `src/rules.rs` on the recorded answers in `tests/data/rules.json`. HOME is the fixture
 //! home in every test of this file.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::rules;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -10,8 +11,7 @@ const FILES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/rules_files
 fn data() -> Value {
     static HOME: std::sync::Once = std::sync::Once::new();
     HOME.call_once(|| unsafe { std::env::set_var("HOME", format!("{FILES}/home")) });
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/rules.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    testkit::recorded("rules.json")
 }
 
 /// Machine-free paths, as the recorder writes them.

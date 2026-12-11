@@ -66,6 +66,57 @@ impl Drop for Temp {
     }
 }
 
+/// A recorded file in `tests/data`, as JSON.
+pub fn recorded(name: &str) -> Value {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// A scratch folder `dir` whose `state` is XDG_STATE_HOME (`state/assieme` made), holding [`ENV`] until dropped.
+pub struct Scratch {
+    pub dir: PathBuf,
+    _env: std::sync::MutexGuard<'static, ()>,
+}
+
+pub fn scratch(name: &str) -> Scratch {
+    let env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = PathBuf::from(format!("/var/tmp/brain-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("state/assieme")).unwrap();
+    // SAFETY: the test holds ENV until the Scratch is dropped
+    unsafe { std::env::set_var("XDG_STATE_HOME", dir.join("state")) };
+    Scratch { dir, _env: env }
+}
+
+/// A core that answers every call: `terminal.list` with `rows`, `terminal.read` with no text, the rest with `{}`;
+/// keeps each method and its terminal.
+pub fn listing_core(sock: &Path, rows: Value) -> Arc<Mutex<Vec<(String, String)>>> {
+    let listener = UnixListener::bind(sock).unwrap();
+    let seen = Arc::new(Mutex::new(vec![]));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(conn) = conn else { return };
+            let mut conn = BufReader::new(conn);
+            let mut line = String::new();
+            if conn.read_line(&mut line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let req: Value = serde_json::from_str(&line).unwrap();
+            let method = req["method"].as_str().unwrap_or("").to_string();
+            kept.lock().unwrap().push((method.clone(), req["params"]["terminal"].as_str().unwrap_or("").to_string()));
+            let result = match method.as_str() {
+                "terminal.list" => json!({"terminals": rows}),
+                "terminal.read" => json!({"text": ""}),
+                _ => json!({}),
+            };
+            let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+            let _ = conn.get_mut().write_all(format!("{reply}\n").as_bytes());
+        }
+    });
+    seen
+}
+
 /// A fake core on `sock`: each request line is logged, and answered with `answers[method]`, else "no method".
 pub struct FakeCore {
     pub log: Arc<Mutex<Vec<Value>>>,

@@ -1,12 +1,11 @@
 //! `src/util.rs` on the recorded cases in `tests/data/util.json`.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::util;
 use serde_json::{Value, json};
 
 fn cases(name: &str) -> Vec<Value> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/util.json");
-    let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    all[name].as_array().unwrap().clone()
+    testkit::recorded("util.json")[name].as_array().unwrap().clone()
 }
 
 fn check(name: &str, got: impl Fn(&Value) -> Value) {

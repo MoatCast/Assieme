@@ -85,9 +85,7 @@ pub fn build(
 mod tests {
     use super::*;
 
-    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
-        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
-    }
+    use crate::ladder::fixtures::rows;
     fn stamp(n: u32) -> String {
         format!("2026-12-05T10:00:{n:02}Z")
     }

@@ -1,12 +1,12 @@
 //! `src/settings.rs` on the recorded answers in `tests/data/settings.json`.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::{settings, util};
 use serde_json::{Value, json};
 
 #[test]
 fn settings_as_recorded() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/settings.json");
-    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases: Vec<Value> = serde_json::from_value(testkit::recorded("settings.json")).unwrap();
     let dir = std::path::PathBuf::from(format!("/var/tmp/brain-settings-{}", std::process::id()));
     let mut wrong = vec![];
     for (n, c) in cases.iter().enumerate() {

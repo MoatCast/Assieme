@@ -1,6 +1,7 @@
 //! `src/runtime.rs` on the recorded answers in `tests/data/runtime.json`: the
 //! requests reach a fake core, and its replies give the same results and errors.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::runtime::{Runtime, RuntimeError, clean_env};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -9,8 +10,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex};
 
 fn data() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/runtime.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    testkit::recorded("runtime.json")
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {

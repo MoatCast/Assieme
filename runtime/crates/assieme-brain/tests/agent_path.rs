@@ -1,6 +1,7 @@
 //! `setup::agent_path` on the recorded answers in `tests/data/agent_path.json`.
 //! One test: it sets PATH and HOME.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::setup;
 use serde_json::{Value, json};
 
@@ -8,8 +9,7 @@ const D: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/agent_path");
 
 #[test]
 fn agent_path_as_recorded() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/agent_path.json");
-    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases: Vec<Value> = serde_json::from_value(testkit::recorded("agent_path.json")).unwrap();
     unsafe { std::env::set_var("HOME", format!("{D}/home")) };
     for c in &cases {
         let i = &c["in"];

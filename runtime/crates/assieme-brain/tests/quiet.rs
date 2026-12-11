@@ -1,14 +1,14 @@
 //! quiet's state files on the recorded answers in `tests/data/quiet.json`, and the lock. One test: it sets the process environment.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::quiet;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 #[test]
 fn state_files_as_recorded() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let data: Value =
-        serde_json::from_str(&std::fs::read_to_string(crate_dir.join("tests/data/quiet.json")).unwrap()).unwrap();
+    let data = testkit::recorded("quiet.json");
     for c in data["read_json"].as_array().unwrap() {
         let got = quiet::read_json(&crate_dir.join(c["in"].as_str().unwrap()), json!("DEFAULT"));
         assert_eq!(got, c["out"], "{}", c["in"]);

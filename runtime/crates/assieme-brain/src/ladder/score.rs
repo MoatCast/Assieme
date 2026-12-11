@@ -350,9 +350,7 @@ mod tests {
     use super::*;
     use crate::ladder::events::{Outcome, TestRun};
 
-    fn at(t: i64) -> Timestamp {
-        Timestamp::from_second(t).unwrap()
-    }
+    use crate::ladder::fixtures::at;
     fn call(t: i64, ok: bool) -> Event {
         let outcome = if ok { Outcome::Ok } else { Outcome::Error };
         Event { tool: "Bash".into(), input: t as u64, outcome, result: t as u64, ..Event::new(at(t), Kind::Call) }

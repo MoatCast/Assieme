@@ -184,9 +184,7 @@ mod tests {
     use crate::ladder::stretches::Features;
     use std::io::Write as _;
 
-    fn at(t: i64) -> Timestamp {
-        Timestamp::from_second(t).unwrap()
-    }
+    use crate::ladder::fixtures::at;
 
     /// Claude Code rows, one a second.
     struct Log {

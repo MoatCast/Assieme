@@ -2,54 +2,15 @@
 //! nudged, a failed nudge is kept for good and pauses, and the settings switch returns to today's rule. The tests share
 //! the process environment (`XDG_STATE_HOME`), so they run one at a time.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::gate::Gate;
 use assieme_brain::ladder::nudge::{Act, Arm, Outbox};
 use assieme_brain::{answers::Answers, fixes, newteam::Starter, runtime::Runtime, teammap::Brain};
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
-
-static ONE: Mutex<()> = Mutex::new(());
-
-struct Scratch {
-    dir: PathBuf,
-    _one: MutexGuard<'static, ()>,
-}
-
-fn scratch(name: &str) -> Scratch {
-    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = PathBuf::from(format!("/var/tmp/brain-nudges-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("state/assieme")).unwrap();
-    unsafe { std::env::set_var("XDG_STATE_HOME", dir.join("state")) };
-    Scratch { dir, _one: one }
-}
-
-/// A core whose `terminal.list` gives `rows` and every other call `{}`.
-fn fake_core(sock: &std::path::Path, rows: Value) {
-    let listener = UnixListener::bind(sock).unwrap();
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            let Ok(conn) = conn else { return };
-            let mut conn = BufReader::new(conn);
-            let mut line = String::new();
-            if conn.read_line(&mut line).unwrap_or(0) == 0 {
-                continue;
-            }
-            let req: Value = serde_json::from_str(&line).unwrap();
-            let result = match req["method"].as_str() {
-                Some("terminal.list") => json!({"terminals": rows}),
-                Some("terminal.read") => json!({"text": ""}),
-                _ => json!({}),
-            };
-            let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
-            let _ = conn.get_mut().write_all(format!("{reply}\n").as_bytes());
-        }
-    });
-}
+use std::sync::Arc;
+use testkit::{Scratch, listing_core, scratch};
 
 /// Two live agents of team "shop" in one folder: dev in w1, qa in w2.
 fn brain(s: &Scratch) -> (Brain, Gate, Arc<Outbox>) {
@@ -58,7 +19,7 @@ fn brain(s: &Scratch) -> (Brain, Gate, Arc<Outbox>) {
                "labels": {"assieme.team": "shop", "assieme.role": role, "assieme.kind": "claude"},
                "status": {"state": "working"}, "argv": ["claude"], "created_ms": 1})
     };
-    fake_core(&s.dir.join("asm.sock"), json!([row("w1", "dev"), row("w2", "qa")]));
+    listing_core(&s.dir.join("asm.sock"), json!([row("w1", "dev"), row("w2", "qa")]));
     let rt = || Runtime::new("t", Some(s.dir.join("asm.sock")));
     let (claude, codex) = (s.dir.join("claude"), s.dir.join("codex"));
     std::fs::create_dir_all(&claude).unwrap();

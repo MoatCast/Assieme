@@ -139,15 +139,11 @@ pub fn run(claude: &Path, codex: &Path, actions: &Path) -> std::io::Result<Value
 mod tests {
     use super::*;
 
-    fn at(t: i64) -> Timestamp {
-        Timestamp::from_second(t).unwrap()
-    }
+    use crate::ladder::fixtures::at;
     fn turn(t: i64, interrupted: bool) -> Turn {
         Turn { repo: "r".into(), start: at(t), end: at(t), tokens: 10, interrupted }
     }
-    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
-        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
-    }
+    use crate::ladder::fixtures::rows;
 
     #[test]
     fn turns_run_from_one_person_prompt_to_the_next_and_know_their_interruption() {

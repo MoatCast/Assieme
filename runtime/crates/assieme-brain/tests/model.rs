@@ -1,11 +1,11 @@
 //! `src/model.rs` on the recorded answers in `tests/data/model.json`.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::model::{Session, parse_ts};
 use serde_json::{Value, json};
 
 fn data() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/model.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    testkit::recorded("model.json")
 }
 
 fn ns(t: Option<jiff::Timestamp>) -> Value {

@@ -1,11 +1,8 @@
 //! Every socket method is in the table, and a method with no handler answers "Not ported yet".
 #![cfg(unix)]
-use serde_json::Value;
+mod testkit;
 
-fn data(name: &str) -> Value {
-    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-}
+use testkit::recorded as data;
 
 #[test]
 fn every_method_is_in_the_table() {

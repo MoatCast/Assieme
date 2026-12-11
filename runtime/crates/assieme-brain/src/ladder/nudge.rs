@@ -1197,9 +1197,7 @@ mod tests {
         }
     }
 
-    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
-        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
-    }
+    use crate::ladder::fixtures::rows;
 
     /// A prompt, then `command` failing with `out` `n` times, one second apart (as `ticket.rs`' tests build them).
     fn transcript(command: &str, out: &str, n: u32) -> Vec<Map<String, Value>> {

@@ -465,9 +465,7 @@ mod tests {
 
     const OUTPUT: &str = "running tests\nerror: assertion failed in the parser\ntest result: FAILED. 1 failed";
 
-    fn rows(values: &[Value]) -> Vec<Map<String, Value>> {
-        values.iter().map(|v| v.as_object().unwrap().clone()).collect()
-    }
+    use crate::ladder::fixtures::rows;
     fn tool_use(id: &str, name: &str, input: Value) -> Value {
         json!({"type": "assistant", "timestamp": "2026-11-25T10:00:00Z", "cwd": "/w",
                "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})

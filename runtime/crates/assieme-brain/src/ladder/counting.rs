@@ -334,9 +334,7 @@ impl Counting {
 mod tests {
     use super::*;
 
-    fn at(t: i64) -> Timestamp {
-        Timestamp::from_second(t).unwrap()
-    }
+    use crate::ladder::fixtures::at;
     fn call(t: i64, tool: &str, input: u64, ok: bool, result: u64) -> Event {
         let outcome = if ok { Outcome::Ok } else { Outcome::Error };
         Event { tool: tool.into(), input, outcome, result, ..Event::new(at(t), Kind::Call) }

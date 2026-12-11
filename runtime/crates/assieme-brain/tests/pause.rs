@@ -1,58 +1,13 @@
 //! One pause mechanism: every pause is queued with a reason and pressed at the agent's tool boundary, at most two
 //! minutes later. The tests share the process environment (`XDG_STATE_HOME`), so they run one at a time.
 #![cfg(unix)]
+mod testkit;
 use assieme_brain::fixes::{self, Reason};
 use assieme_brain::{answers::Answers, newteam::Starter, runtime::Runtime, teammap::Brain};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
-
-static ONE: Mutex<()> = Mutex::new(());
-
-struct Scratch {
-    dir: PathBuf,
-    _one: MutexGuard<'static, ()>,
-}
-
-fn scratch(name: &str) -> Scratch {
-    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = PathBuf::from(format!("/var/tmp/brain-pause-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    unsafe { std::env::set_var("XDG_STATE_HOME", dir.join("state")) };
-    Scratch { dir, _one: one }
-}
-
-/// A core that answers every call: `terminal.list` with `rows`, the rest with `{}`; keeps each method and terminal.
-fn fake_core(sock: &std::path::Path, rows: Value) -> Arc<Mutex<Vec<(String, String)>>> {
-    let listener = UnixListener::bind(sock).unwrap();
-    let seen = Arc::new(Mutex::new(vec![]));
-    let kept = seen.clone();
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            let Ok(conn) = conn else { return };
-            let mut conn = BufReader::new(conn);
-            let mut line = String::new();
-            if conn.read_line(&mut line).unwrap_or(0) == 0 {
-                continue;
-            }
-            let req: Value = serde_json::from_str(&line).unwrap();
-            let method = req["method"].as_str().unwrap_or("").to_string();
-            kept.lock().unwrap().push((method.clone(), req["params"]["terminal"].as_str().unwrap_or("").to_string()));
-            let result = match method.as_str() {
-                "terminal.list" => json!({"terminals": rows}),
-                "terminal.read" => json!({"text": ""}),
-                _ => json!({}),
-            };
-            let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
-            let _ = conn.get_mut().write_all(format!("{reply}\n").as_bytes());
-        }
-    });
-    seen
-}
+use std::sync::{Arc, Mutex};
+use testkit::{listing_core, scratch};
 
 fn presses(seen: &Arc<Mutex<Vec<(String, String)>>>) -> usize {
     seen.lock().unwrap().iter().filter(|(m, _)| m == "terminal.interrupt").count()
@@ -82,7 +37,7 @@ fn paused_entry() -> Value {
 #[test]
 fn a_pause_waits_for_the_tool_boundary() {
     let s = scratch("boundary");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::Nudge, None, &log));
@@ -104,7 +59,7 @@ fn a_pause_waits_for_the_tool_boundary() {
 #[test]
 fn a_pause_reads_the_named_session_not_the_folder_guess() {
     let s = scratch("session");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, Some("sess-a"), &log));
@@ -118,7 +73,7 @@ fn a_pause_reads_the_named_session_not_the_folder_guess() {
 #[test]
 fn a_pause_waits_at_most_two_minutes() {
     let s = scratch("two-min");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::Nudge, None, &log));
@@ -131,7 +86,7 @@ fn a_pause_waits_at_most_two_minutes() {
 #[test]
 fn an_asking_agent_is_paused_but_never_pressed() {
     let s = scratch("asking");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::KeepsActing, None, &log));
@@ -144,7 +99,7 @@ fn an_asking_agent_is_paused_but_never_pressed() {
 #[test]
 fn the_card_names_its_rule() {
     let s = scratch("card");
-    let _seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, None, &log));
@@ -163,7 +118,7 @@ fn the_card_names_its_rule() {
 #[test]
 fn a_second_request_while_queued_or_paused_is_refused() {
     let s = scratch("second");
-    let _seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::Nudge, None, &log));
@@ -187,7 +142,7 @@ fn a_queued_pause_is_pressed_when_every_fix_asks_first() {
     let rows = json!([{"address": "w1", "state": "live", "cwd": s.dir.join("work").to_str().unwrap(),
                        "labels": {"assieme.team": "shop", "assieme.role": "dev", "assieme.kind": "claude"},
                        "status": {"state": "idle"}, "argv": ["claude"], "created_ms": 1}]);
-    let seen = fake_core(&s.dir.join("asm.sock"), rows);
+    let seen = listing_core(&s.dir.join("asm.sock"), rows);
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let (claude, codex) = (s.dir.join("claude"), s.dir.join("codex"));
     std::fs::create_dir_all(&claude).unwrap();
@@ -213,7 +168,7 @@ fn a_queued_pause_is_pressed_when_every_fix_asks_first() {
 #[test]
 fn a_queued_pause_is_dropped_when_the_person_took_over() {
     let s = scratch("took-over");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, None, &log));
@@ -234,7 +189,7 @@ fn a_queued_pause_is_dropped_when_the_person_took_over() {
 #[test]
 fn a_queued_pause_waits_through_a_turn_a_teammate_started() {
     let s = scratch("teammate-turn");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, None, &log));
@@ -248,7 +203,7 @@ fn a_queued_pause_waits_through_a_turn_a_teammate_started() {
 #[test]
 fn the_card_names_its_rule_and_measurement() {
     let s = scratch("card-measure");
-    let _seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     let card = |reason: Reason, measured: Value| {
@@ -298,7 +253,7 @@ fn the_card_names_its_rule_and_measurement() {
 #[test]
 fn a_queued_pause_for_a_team_with_no_view_is_dropped_after_a_while() {
     let s = scratch("no-view");
-    let seen = fake_core(&s.dir.join("asm.sock"), json!([]));
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, None, &log));
