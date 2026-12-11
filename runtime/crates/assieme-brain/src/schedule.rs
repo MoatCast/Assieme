@@ -4,6 +4,8 @@
 //! Schedules are kept in schedules.json in the state folder.
 use crate::live::Record;
 use crate::prelude::*;
+use crate::server::Method;
+use crate::util::text;
 use jiff::{Span, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::json;
@@ -97,10 +99,6 @@ fn parse(v: &Value) -> Option<Timestamp> {
 
 fn flag(s: &Value, k: &str) -> bool {
     s[k].as_bool().unwrap_or(false)
-}
-
-fn text<'a>(s: &'a Value, k: &str) -> &'a str {
-    s[k].as_str().unwrap_or("")
 }
 
 // --- time ----------------------------------------------------------------------------------------------------------
@@ -738,8 +736,7 @@ impl Scheduler {
     }
 
     pub fn handlers(this: Arc<Scheduler>) -> Handlers {
-        type F = fn(&Scheduler, &Value) -> Result<Value, BrainError>;
-        let table: [(&'static str, F); 7] = [
+        let table: [(&'static str, Method<Scheduler>); 7] = [
             ("schedule.tick", |s, _| Ok(s.app_tick())),
             ("schedule.list", |s, p| {
                 let mut out = json!({"schedules": s.rows()});
@@ -761,14 +758,7 @@ impl Scheduler {
             ("schedule.stop", |s, p| Ok(s.stop(p["id"].as_str().unwrap_or(""))?)),
             ("schedule.run_now", |s, p| Ok(s.run_now(p["id"].as_str().unwrap_or(""))?)),
         ];
-        table
-            .into_iter()
-            .map(|(name, f)| {
-                let this = this.clone();
-                let h: crate::server::Handler = Box::new(move |p, _| f(&this, &p));
-                (name, h)
-            })
-            .collect()
+        crate::server::on_all(&this, table)
     }
 }
 

@@ -442,20 +442,20 @@ pub fn rows(path: &Path, log: &Log, signals: &mut BTreeMap<String, Vec<Signal>>,
 
 // ---- the frozen check, deduplication, caps and the build ----
 
-pub const SESSION_CAP: usize = 40;
-pub const SITE_CAP: usize = 40;
-pub const REPO_SHARE: f64 = 0.20;
-pub const NEAR_DUPLICATE: f64 = 0.90;
-pub const MIN_REPOS: usize = 5;
-pub const FROZEN_COPY: usize = 3;
-pub const REPRODUCE_SAMPLE: usize = 200;
-pub const REPRODUCE_MIN: f64 = 0.95;
-pub const OWNER_REPO_STOP: f64 = 0.5;
-pub const SITE_STOP: f64 = 0.10;
+const SESSION_CAP: usize = 40;
+const SITE_CAP: usize = 40;
+const REPO_SHARE: f64 = 0.20;
+const NEAR_DUPLICATE: f64 = 0.90;
+const MIN_REPOS: usize = 5;
+const FROZEN_COPY: usize = 3;
+const REPRODUCE_SAMPLE: usize = 200;
+const REPRODUCE_MIN: f64 = 0.95;
+const OWNER_REPO_STOP: f64 = 0.5;
+const SITE_STOP: f64 = 0.10;
 /// Logs above this are skipped and counted: the largest owner log (469 MB) peaks at 1.9 GB in a release build, about
 /// four times its size, and the build must stay under 3 GB with its index.
 pub const MAX_LOG_BYTES: u64 = 600_000_000;
-pub const ALLOWED_LICENCES: [&str; 5] = ["odc-by", "cc-by-4.0", "apache-2.0", "mit", "cc0-1.0"];
+const ALLOWED_LICENCES: [&str; 5] = ["odc-by", "cc-by-4.0", "apache-2.0", "mit", "cc0-1.0"];
 
 /// One log file and where it comes from.
 #[derive(Clone, Debug)]
@@ -635,7 +635,7 @@ pub fn frozen(testset: &Path, pools: &Path, logs: &[LogFile]) -> std::io::Result
 /// The share of a sample of `source: "log"` rows of the frozen test file whose logs still exist that today's windows
 /// give again: at most `sample / 2` rows of each agent kind, chosen by hash so they spread over the sessions (the file
 /// is in time order), and the lowest share of any kind present.
-pub fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
+fn reproduces(frozen_test: &Path, logs: &[LogFile], sample: usize) -> std::io::Result<f64> {
     use sha1::{Digest as _, Sha1};
     let by_stem: HashMap<String, &LogFile> =
         logs.iter().filter_map(|l| Some((l.path.file_stem()?.to_string_lossy().into_owned(), l))).collect();
@@ -677,7 +677,7 @@ fn order(salt: &[u8], session: &str, id: &str) -> Vec<u8> {
 }
 
 /// A session's rows after the frozen check, deduplication and the session cap.
-pub fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mut Drops) -> Vec<Row> {
+fn session_rows(mut rows: Vec<Row>, frozen: &Frozen, salt: &[u8], drops: &mut Drops) -> Vec<Row> {
     let Some(first) = rows.first() else { return rows };
     let n = rows.len() as u64;
     let (session, owner) = (first.session.clone(), first.set == "owner");
@@ -1169,6 +1169,7 @@ pub fn copy(out: &Path, host: &str, sftp: &Path, reviewed: Option<&str>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ladder::fixtures::transcript::{at, call, done, result, say, user};
     use serde_json::json;
 
     const SALT: &[u8] = b"salt";
@@ -1182,23 +1183,6 @@ mod tests {
         let mut ids: Vec<_> = claude_labels(&file).into_keys().collect();
         ids.sort();
         assert_eq!(ids, ["m1", "m2"]);
-    }
-    fn at(s: i64) -> String {
-        Timestamp::from_second(1_795_600_800 + s).unwrap().to_string()
-    }
-    fn user(s: i64, content: Value) -> Value {
-        json!({"type": "user", "timestamp": at(s), "cwd": "/w/p", "version": "2.1.0", "message": {"content": content}})
-    }
-    fn say(s: i64, text: &str) -> Value {
-        json!({"type": "assistant", "timestamp": at(s), "cwd": "/w/p", "version": "2.1.0",
-               "message": {"id": format!("m{s}"), "content": [{"type": "text", "text": text}], "stop_reason": null}})
-    }
-    fn call(s: i64, id: &str, name: &str, input: Value) -> Value {
-        json!({"type": "assistant", "timestamp": at(s), "cwd": "/w/p",
-               "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
-    }
-    fn result(s: i64, id: &str, error: bool, out: &str) -> Value {
-        user(s, json!([{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": out}]))
     }
     fn bash(s: i64, id: &str, cmd: &str) -> Vec<Value> {
         vec![call(s, id, "Bash", json!({"command": cmd})), result(s + 1, id, false, "ok")]
@@ -1242,11 +1226,6 @@ mod tests {
             r["cwd"] = json!("/Users/me/project");
         }
         rows
-    }
-    fn done(s: i64, text: &str) -> Value {
-        let mut row = say(s, text);
-        row["message"]["stop_reason"] = json!("end_turn");
-        row
     }
     fn secs(r: &Row) -> i64 {
         r.t as i64 - 1_795_600_800

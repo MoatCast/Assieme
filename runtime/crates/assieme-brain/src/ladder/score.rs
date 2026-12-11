@@ -12,11 +12,11 @@ use crate::prelude::*;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
-pub const FALSE_ALARM_WINDOW: f64 = 600.0; // seconds: progress within this, with no prompt, makes an alarm false
-pub const CUSUM_NEXT_EVENTS: usize = 10; // a failure-CUSUM alarm is false if the next 10 calls hold no failure
-pub const CUSUM_ALPHA: f64 = 0.1; // at most 1 false alarm per 10 agent-hours per detector
-pub const UNSCORED_SAMPLE: usize = 20; // unscored alarms per detector sent for the owner to label
-pub const TEST_SHARE: f64 = 0.2; // newest sessions scored; older ones set the thresholds
+const FALSE_ALARM_WINDOW: f64 = 600.0; // seconds: progress within this, with no prompt, makes an alarm false
+const CUSUM_NEXT_EVENTS: usize = 10; // a failure-CUSUM alarm is false if the next 10 calls hold no failure
+const CUSUM_ALPHA: f64 = 0.1; // at most 1 false alarm per 10 agent-hours per detector
+const UNSCORED_SAMPLE: usize = 20; // unscored alarms per detector sent for the owner to label
+const TEST_SHARE: f64 = 0.2; // newest sessions scored; older ones set the thresholds
 
 /// The counting detectors and CUSUMs held against today's rule.
 const STEP2: [&str; 7] =
@@ -102,7 +102,7 @@ pub fn replay(streams: &[(String, Stream)], th: &Thresholds) -> Vec<Decision> {
 }
 
 /// `replay` with each session's repository normal given, from `repo_means` over these sessions or a larger set.
-pub fn replay_with(streams: &[(String, Stream)], th: &Thresholds, means: &HashMap<&str, f64>) -> Vec<Decision> {
+fn replay_with(streams: &[(String, Stream)], th: &Thresholds, means: &HashMap<&str, f64>) -> Vec<Decision> {
     let mut out = vec![];
     for (agent, stream) in streams {
         let mut counting = Counting::new(*th);

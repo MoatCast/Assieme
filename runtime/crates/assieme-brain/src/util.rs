@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// Two lowercase hexadecimal digits per byte.
 pub fn hex(bytes: &[u8]) -> String {
@@ -128,4 +129,40 @@ pub fn which(name: &str) -> Option<PathBuf> {
 /// The words of a text, split at any run of whitespace.
 pub fn words(s: &str) -> Vec<&str> {
     s.split_whitespace().collect()
+}
+
+/// A mutex's guard, also when another thread panicked holding it: the brain's state stays readable.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The text at `k` of a JSON object; "" when it is missing or not text.
+pub fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+/// The text after a path's last `/`; "" for a path ending in `/`.
+pub fn base_name(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+/// A path's last part, ignoring slashes at its end.
+pub fn last_name(p: &str) -> &str {
+    p.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+}
+
+/// A path's last part as `Path::file_name` reads it: slashes at its end are ignored, and `/` or a path ending in
+/// `..` gives "".
+pub fn file_name(p: &str) -> String {
+    Path::new(p).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// The path without its last part and the slashes before it; `/` stays `/`.
+pub fn dir_name(p: &str) -> String {
+    let head = &p[..p.rfind('/').map_or(0, |i| i + 1)];
+    if !head.is_empty() && head.chars().any(|c| c != '/') {
+        head.trim_end_matches('/').to_string()
+    } else {
+        head.to_string()
+    }
 }

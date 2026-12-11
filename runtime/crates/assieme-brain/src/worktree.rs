@@ -3,6 +3,7 @@
 //! A role that runs in a container gets a clone at that path instead: a worktree's `.git` points into the project's
 //! own, and the container could write hooks there that later run on the Mac. Its commits come back with `sync`.
 use crate::prelude::*;
+use crate::util;
 use std::ffi::OsStr;
 use std::process::Output;
 
@@ -263,20 +264,22 @@ pub fn run(cwd: &str, args: &[&str]) -> Git {
     }
 }
 
-fn name_of(project: &str) -> String {
-    Path::new(project.trim_end_matches('/')).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-}
-
 pub fn check_repo(project: &str) -> Result<(), WorktreeError> {
     if !run(project, &["rev-parse", "--show-toplevel"]).ok {
         return Err(WorktreeError::new(
-            format!("{} isn't set up to keep versions yet. Choose it in New team to set it up.", name_of(project)),
+            format!(
+                "{} isn't set up to keep versions yet. Choose it in New team to set it up.",
+                util::file_name(project)
+            ),
             "",
         ));
     }
     if !run(project, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok {
         return Err(WorktreeError::new(
-            format!("{} has no saved version yet. Choose it in New team to save a first version.", name_of(project)),
+            format!(
+                "{} has no saved version yet. Choose it in New team to save a first version.",
+                util::file_name(project)
+            ),
             "",
         ));
     }
@@ -388,7 +391,10 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             // Review would follow the old branch and miss the agent's commits
             let there = if now.is_empty() { "no branch" } else { &now };
             return Err(WorktreeError::new(
-                format!("{} is on {there} now, not {want}. Switch it back, or bring it over again.", name_of(kept)),
+                format!(
+                    "{} is on {there} now, not {want}. Switch it back, or bring it over again.",
+                    util::file_name(kept)
+                ),
                 "",
             ));
         }

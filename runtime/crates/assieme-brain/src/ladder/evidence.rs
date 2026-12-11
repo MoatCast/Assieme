@@ -13,7 +13,7 @@ pub enum Verdict {
     CannotTell,
 }
 
-pub const TEST_SAME_TREE: bool = true; // TEST_EVIDENCE: the run's tree hash must equal the stop's
+const TEST_SAME_TREE: bool = true; // TEST_EVIDENCE: the run's tree hash must equal the stop's
 pub const TEST_MUST_TOUCH_EDITED: bool = true; // TEST_EVIDENCE: the run must name an edited file or its folder
 
 /// The turn ending at the last `Stop` in `events`: None if that turn edited no file.

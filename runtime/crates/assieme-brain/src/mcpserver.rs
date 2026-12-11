@@ -4,6 +4,7 @@
 //! the team-design know-how. Actions that change something get the person's yes through a question the client shows
 //! them: a model can't answer it, and a client that can't ask gets "Not done".
 use crate::prelude::*;
+use crate::util;
 use crate::{actions, newteam, preset, quiet};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -473,7 +474,7 @@ impl Server {
             }
             let roles: Vec<String> = d["roles"].as_array().into_iter().flatten().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect();
             let path = d["project"].as_str().unwrap_or("");
-            let (folder, given) = (basename(path), basename(&p.project));
+            let (folder, given) = (util::last_name(path), util::last_name(&p.project));
             if (given, &p.agents) != (folder, &roles) {
                 return Ok(format!("That isn't this draft. It is {} in {folder}: call again with those.", names(&roles)).into());
             }
@@ -639,7 +640,7 @@ impl Server {
         done(self.call("mcp.draft_save", params).map(|got| {
             let where_ = if got["opened"] == true { "It is open in Assieme" } else { "Open the Assieme app to see it" };
             let agents: Vec<&str> = p.roles.iter().map(|r| r.get("name").and_then(Value::as_str).unwrap_or("?")).collect();
-            format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), basename(&p.project)).into()
+            format!("{where_}, in New team. The person reviews it and clicks Start. If they can't reach the Mac, start it from here with start_draft with draft_id {}, project {} and agents {agents:?}, which asks them first.", got["id"].as_str().unwrap_or(""), util::last_name(&p.project)).into()
         }))
     }
 }
@@ -687,10 +688,6 @@ fn answer_question(team: &str, agent: &str, answer: &str, q: &Value) -> Result<S
         return Err(format!("Not done: {agent}'s question can't be identified. Look again in the Assieme app."));
     }
     Ok(format!("{agent} in {team} asks: {}\n\nAnswer with: {answer}", q["question"].as_str().unwrap_or("")))
-}
-
-fn basename(path: &str) -> &str {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or("")
 }
 
 const AGENT_INSTRUCTIONS: &str = "You are an agent in an Assieme team. Use these tools instead of `asm send`: message_agent to reach a teammate, report when you are stuck or need the person to decide, then end your turn. The person follows the work on a board of cards: keep yours current with set_task, and make one with add_task for each piece of work you plan.";

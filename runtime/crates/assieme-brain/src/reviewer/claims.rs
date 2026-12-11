@@ -179,8 +179,8 @@ fn fixes(words: &[String]) -> bool {
 
 /// Whether `command` runs a lint with `--fix` or `--write`.
 fn fix_run(command: &str) -> bool {
-    crate::detect::segments(command).unwrap_or_default().iter().any(|seg| {
-        let words = crate::detect::core(seg);
+    crate::shell::segments(command).unwrap_or_default().iter().any(|seg| {
+        let words = crate::shell::core(seg);
         is_lint(&program_text(words)) && fixes(words)
     })
 }
@@ -190,8 +190,8 @@ fn fix_run(command: &str) -> bool {
 /// `cd ~`, a variable).
 fn checks_run(command: &str, kind: ClaimKind, extra: &[String]) -> Vec<(String, Option<PathBuf>)> {
     let (mut dir, mut out) = (Some(PathBuf::new()), vec![]);
-    for seg in crate::detect::segments(command).unwrap_or_default() {
-        let words = crate::detect::core(&seg);
+    for seg in crate::shell::segments(command).unwrap_or_default() {
+        let words = crate::shell::core(&seg);
         if words.first().is_some_and(|w| w == "cd") {
             dir = match words.get(1) {
                 Some(to) if words.len() == 2 && !to.starts_with(['-', '~', '$']) => dir.map(|d| d.join(to)),

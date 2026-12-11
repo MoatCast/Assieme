@@ -183,7 +183,7 @@ pub fn check(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|p| p["state"] != "exited")
+        .filter(|p| p["state"] != crate::panes::EXITED)
         .filter_map(|p| Some((p["role"].as_str()?, p)))
         .collect();
     let mut out = vec![];
@@ -273,11 +273,13 @@ pub fn check(
                 Some(a) if !a.is_empty() && a != x.address => (x.address, x.stopped) = (a.into(), false),
                 _ => {}
             }
-            if x.stopped || p["state"] == "asking" {
+            if x.stopped || p["state"] == crate::panes::ASKING {
                 continue; // a real question from its CLI is the person's to answer first
             }
             // an agent that seems stuck is often still mid-turn
-            if (crate::util::is_set(&p["busy"]) || p["state"] == "working") && rt.interrupt(&x.address, 3.0).is_err() {
+            if (crate::util::is_set(&p["busy"]) || p["state"] == crate::panes::WORKING)
+                && rt.interrupt(&x.address, 3.0).is_err()
+            {
                 continue; // tried again at the next tick
             }
             x.stopped = true;

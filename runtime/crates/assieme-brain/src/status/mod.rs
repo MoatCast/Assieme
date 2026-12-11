@@ -1,0 +1,1128 @@
+//! F1 live health and F2 stall alarm: what each agent is doing right now, read from its own logs.
+//! States: working, stuck, waiting on subagents, waiting on you, idle with work waiting, idle, exited. Only the tail of
+//! each log is read, so polling stays cheap on large sessions.
+use crate::adapters::{
+    Bad, Read, as_text, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj, output_text,
+    program, secs, wake_sender,
+};
+
+use crate::detect;
+use crate::model::HUMAN;
+use crate::prelude::*;
+use crate::util;
+use regex::Regex;
+use serde_json::json;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Instant, SystemTime};
+
+pub use crate::model::parse_ts;
+
+mod read;
+mod recent;
+mod waits;
+#[cfg(test)]
+pub(crate) use read::BETWEEN_BYTES;
+pub use read::transcripts;
+use read::*;
+pub(crate) use read::{
+    Stamp, Stamped, first_row, ino, message_targets, recording, rows_between, rules_stamped, tail_rows, unchanged,
+};
+pub use recent::recent_actions;
+#[cfg(test)]
+use recent::*;
+pub use waits::stalls;
+use waits::*;
+
+/// One agent read from its log, with its health state.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Agent {
+    pub name: String,
+    pub source: String,
+    pub path: PathBuf,
+    /// "idle" when new.
+    pub state: String,
+    pub last: Option<Timestamp>,
+    pub turn_start: Option<Timestamp>,
+    pub detail: String,
+    /// The calls still open, in the order they started, by tool id. A missing id or name is "", a missing label "?".
+    pub pending: Vec<(String, Call)>,
+    pub cmds: Vec<String>,
+    /// (time, target) messages this agent sent
+    pub sends: Vec<(Timestamp, String)>,
+    pub sent_at: Option<Timestamp>,
+    /// (time, sender) messages from other agents that started a turn
+    pub wakes: Vec<(Timestamp, String)>,
+    pub waits_on: Vec<String>,
+    pub peers: BTreeSet<String>,
+    pub thread: Option<String>,
+    pub parent_thread: Option<String>,
+    /// Its subagents, read the same way.
+    pub children: Vec<Agent>,
+    /// The folder it works in now: a Claude Code log records the shell's, so it follows `cd`.
+    pub cwd: Option<String>,
+    /// The folder a Claude Code log was started in, its first `cwd`. None for Codex, whose `cwd` never moves.
+    pub started_in: Option<String>,
+    pub asked: bool,
+    pub turn_by: Option<String>,
+    pub ask_kind: String,
+    pub ask_since: Option<Timestamp>,
+    pub context: i64,
+    pub refused: Vec<Refusal>,
+    pub context_limit: Option<i64>,
+    pub heavy: Vec<HeavyRun>,
+    pub heavy_end: BTreeMap<String, Timestamp>,
+    pub failures: Vec<Failure>,
+    pub samples: Vec<(Timestamp, i64)>,
+    /// Claude Code's shells still running in the background.
+    pub background: Vec<BackgroundShell>,
+    /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
+    /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
+    pub ended: Option<Timestamp>,
+}
+
+/// A tool call still open: the tool's name, its label and its command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub label: String,
+    pub command: String,
+}
+
+/// A refused call: when, its label, who refused it and the advice they gave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub at: Timestamp,
+    pub label: String,
+    pub why: String,
+    pub advice: String,
+}
+
+/// A heavy job the agent started: its kind (test, build, ...), whether it ran the full suite, and its tool id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeavyRun {
+    pub at: Timestamp,
+    pub kind: String,
+    pub full: bool,
+    pub label: String,
+    pub call_id: String,
+}
+
+/// A failed call: its fingerprint, and when its turn began.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub at: Timestamp,
+    pub sig: String,
+    pub turn_start: Option<Timestamp>,
+    pub label: String,
+}
+
+/// A Claude Code shell sent to the background: when it went there, its command and its output file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundShell {
+    pub task_id: String,
+    pub at: Timestamp,
+    pub command: String,
+    pub output: String,
+}
+
+/// The hooks' `session_id` of an agent's log: Claude Code names its log after it, Codex writes it as the thread id.
+pub fn session_id(a: &Agent) -> String {
+    match (a.source.as_str(), &a.thread) {
+        ("codex", Some(t)) => t.clone(),
+        _ => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+pub const REPEATS: usize = 4; // the same command this many times in a row within one turn
+pub const GRACE: f64 = 120.0; // a message this old that started no turn is "work waiting"
+pub const SUBAGENT_WINDOW: f64 = 3600.0; // unfinished subagents older than this are abandoned, not running
+
+pub const TAIL_BYTES: u64 = 512 * 1024;
+// The log states: what an agent's own logs say it is doing (`Agent.state`). `panes::state_of` turns them into the
+// pane states the window shows.
+pub const WORKING: &str = "working";
+
+pub const STUCK: &str = "stuck";
+pub const WAITING_ON_SUBAGENTS: &str = "waiting on subagents";
+pub const WAITING_ON_YOU: &str = "waiting on you";
+pub const WORK_WAITING: &str = "idle, work waiting";
+pub const IDLE: &str = "idle";
+pub const EXITED: &str = "exited";
+/// Every log state, most urgent first.
+pub const ORDER: [&str; 7] = [STUCK, WAITING_ON_YOU, WORK_WAITING, WAITING_ON_SUBAGENTS, WORKING, IDLE, EXITED];
+
+pub const EXIT_GRACE: f64 = 120.0; // an agent seen this recently is never called exited
+const ASK_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
+const EDITS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
+const VALUE_FLAGS: [&str; 5] = ["--if", "--output", "--timeout", "--children", "--lines"];
+
+impl Agent {
+    pub fn new(name: &str, source: &str, path: &Path) -> Agent {
+        Agent { name: name.into(), source: source.into(), path: path.into(), state: IDLE.into(), ..Agent::default() }
+    }
+
+    /// The first call still open.
+    fn tool(&self) -> Option<&Call> {
+        self.pending.first().map(|(_, t)| t)
+    }
+
+    fn pop(&mut self, id: &str) -> Option<Call> {
+        let i = self.pending.iter().position(|(k, _)| k == id)?;
+        Some(self.pending.remove(i).1)
+    }
+
+    /// `pending[id] = tool`: a known id keeps its place.
+    fn open(&mut self, id: String, tool: Call) {
+        match self.pending.iter_mut().find(|(k, _)| *k == id) {
+            Some(slot) => slot.1 = tool,
+            None => self.pending.push((id, tool)),
+        }
+    }
+
+    pub fn as_dict(&self, now: Timestamp) -> Value {
+        json!({"agent": self.name, "source": self.source, "state": self.state, "detail": self.detail,
+               "seconds": self.last.map(|l| secs(now, l) as i64)})
+    }
+}
+
+/// `5 min`, or `3 h` past two hours.
+pub(crate) fn ago(seconds: f64) -> String {
+    let m = (seconds / 60.0).floor() as i64;
+    if m < 120 { format!("{m} min") } else { format!("{} h", m.div_euclid(60)) }
+}
+
+/// Turn raw turn state into the health state the owner reads.
+fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
+    static WAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:asm|hc)\s+wait\b").unwrap());
+    if agent.state != WORKING {
+        return;
+    }
+    let age = agent.last.map_or(0.0, |l| secs(now, l));
+    let tool = agent.tool().cloned();
+    match &tool {
+        Some(Call { name, label, .. }) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
+            agent.state = WAITING_ON_YOU.into();
+            agent.detail = format!("asked {} ago", ago(age));
+            agent.ask_kind = match name.as_str() {
+                "AskUserQuestion" => "a question",
+                "ExitPlanMode" => "a plan to approve",
+                _ => "an approval",
+            }
+            .into();
+            agent.ask_since = agent.last;
+        }
+        Some(Call { command, .. }) if WAIT.is_match(command) => agent.detail = "waiting".into(), // never "stuck" by silence
+        _ if age > stuck_after => {
+            agent.state = STUCK.into();
+            agent.detail = match &tool {
+                Some(Call { label, .. }) => format!("silent {}, last {label}", ago(age)),
+                None => format!("no reply for {} (stuck, or the session closed)", ago(age)),
+            };
+        }
+        _ if agent.cmds.len() >= REPEATS
+            && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
+        {
+            agent.state = STUCK.into();
+            agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.label));
+        }
+        Some(Call { label, .. }) => agent.detail = format!("running {label}"),
+        None => agent.detail = "thinking".into(),
+    }
+}
+
+/// How much context this agent can hold, or None if its log doesn't say. Claude Code's is 200K, or 1M once a session
+/// has gone past that.
+pub fn memory_limit(agent: &Agent) -> Option<i64> {
+    if agent.source == "codex" {
+        return agent.context_limit;
+    }
+    Some(if agent.context <= 200_000 { 200_000 } else { 1_000_000 })
+}
+
+/// Read recent logs -> agents with health states. `rules_for`: the deny rules for a folder; None reads each folder's and the person's.
+#[allow(clippy::too_many_arguments)]
+pub fn collect(
+    claude_dir: &Path,
+    codex_dir: &Path,
+    now: Timestamp,
+    hours: f64,
+    show_text: bool,
+    running: Option<&BTreeSet<String>>,
+    rules_for: Option<&RulesFor>,
+) -> Vec<Agent> {
+    let cutoff = crate::adapters::seconds(now) - hours * 3600.0;
+    let keep = rules_for.is_none(); // rules given by the caller may differ from call to call
+    let user = crate::adapters::home().join(".claude/settings.json");
+    let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
+    let rules_for = |cwd: &str| -> Stamped {
+        if let Some(r) = rules_for {
+            return (r(cwd), vec![]); // not kept: nothing to stamp
+        }
+        cache.lock().unwrap().entry(cwd.into()).or_insert_with(|| rules_stamped(cwd, &user)).clone()
+    };
+    let mtime = crate::adapters::mtime_or_zero;
+    let mut agents: Vec<Agent> = vec![];
+
+    let mut latest: Vec<(String, PathBuf)> = vec![];
+    for p in util::glob(&claude_dir.join("*/*.jsonl")) {
+        if mtime(&p) < cutoff {
+            continue;
+        }
+        let d = p.parent().and_then(Path::file_name).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        match latest.iter_mut().find(|(k, _)| *k == d) {
+            Some(slot) if mtime(&p) > mtime(&slot.1) => slot.1 = p,
+            Some(_) => {}
+            None => latest.push((d, p)),
+        }
+    }
+    let mut folders: Vec<String> = latest.iter().map(|(d, _)| d.clone()).collect();
+    folders.sort();
+    let names = crate::adapters::strip_common_prefix(&folders);
+    let claude = |path: &Path| claude_log(path, show_text, keep, &rules_for);
+    for (d, path) in &latest {
+        let read = || -> Read<Vec<Agent>> {
+            let mut children = vec![];
+            let base = path.to_string_lossy();
+            for sp in util::glob(&PathBuf::from(format!("{}/subagents/*.jsonl", base.trim_end_matches(".jsonl")))) {
+                if crate::adapters::seconds(now) - mtime(&sp) > SUBAGENT_WINDOW {
+                    continue;
+                }
+                children.push(sp);
+            }
+            let mut out = vec![];
+            for sp in children {
+                let (mut child, _) = claude(&sp)?;
+                child.name = format!("{}/sub", names[d]);
+                if child.last.is_some() {
+                    out.push(child);
+                }
+            }
+            Ok(out)
+        };
+        let Ok((mut a, _)) = claude(path) else { continue }; // one damaged log loses that agent, never the whole view
+        a.name = names[d].clone();
+        let Ok(children) = read() else { continue };
+        a.children = children;
+        if a.last.is_some() {
+            agents.push(a);
+        }
+    }
+
+    // Codex: every log once, then subagents under their parent thread
+    let mut all: Vec<Agent> = vec![];
+    let mut by_thread: Vec<(Option<String>, usize)> = vec![];
+    let mut names: Vec<(String, usize)> = vec![];
+    for path in crate::adapters::glob_deep(codex_dir) {
+        if mtime(&path) < cutoff {
+            continue;
+        }
+        let read = codex_log(&path, show_text, keep);
+        let Ok((mut a, Some(meta))) = read else { continue }; // one damaged log loses that agent, never the whole view
+        if a.last.is_none() {
+            continue;
+        }
+        let src = meta.get("source").and_then(Value::as_object);
+        let sub = src.and_then(|s| s.get("subagent")).and_then(Value::as_object);
+        let kind = if a.parent_thread.is_some() {
+            "subagent".to_string()
+        } else {
+            sub.and_then(|s| s.get("other")).filter(|v| util::is_set(v)).map(as_text).unwrap_or_default()
+        };
+        let cwd = meta.get("cwd").filter(|v| util::is_set(v)).map(as_text);
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
+        a.name = format!("codex:{folder}") + &if kind.is_empty() { String::new() } else { format!("/{kind}") };
+        a.cwd = meta.get("cwd").and_then(Value::as_str).map(String::from);
+        let i = all.len();
+        match by_thread.iter_mut().find(|(t, _)| *t == a.thread) {
+            Some(slot) => slot.1 = i,
+            None => by_thread.push((a.thread.clone(), i)),
+        }
+        let newer = |n: &(String, usize)| a.last > all[n.1].last;
+        if kind != "subagent" {
+            match names.iter().position(|(n, _)| *n == a.name) {
+                Some(k) if newer(&names[k]) => names[k].1 = i,
+                Some(_) => {}
+                None => names.push((a.name.clone(), i)),
+            }
+        }
+        all.push(a);
+    }
+    let mut children: Vec<Vec<usize>> = vec![vec![]; all.len()];
+    for (_, i) in &by_thread {
+        let parent = all[*i].parent_thread.as_ref();
+        if let Some(&(_, p)) = by_thread.iter().find(|(t, _)| parent.is_some() && t.as_ref() == parent) {
+            children[p].push(*i);
+        }
+    }
+    let mut slots: Vec<Option<Agent>> = all.into_iter().map(Some).collect();
+    fn build(i: usize, slots: &mut [Option<Agent>], children: &[Vec<usize>], seen: &mut Vec<usize>) -> Option<Agent> {
+        if seen.contains(&i) {
+            return None; // a thread that names itself, or a loop of them: no one's child twice
+        }
+        seen.push(i);
+        let mut a = slots[i].clone()?;
+        a.children = children[i].iter().filter_map(|&c| build(c, slots, children, seen)).collect();
+        Some(a)
+    }
+    for (_, i) in &names {
+        let a = build(*i, &mut slots, &children, &mut vec![]);
+        if let Some(a) = a.filter(|a| !(a.name.ends_with("/guardian") && a.state != WORKING)) {
+            agents.push(a);
+        }
+    }
+
+    let stuck_after = crate::settings::threshold("quiet_minutes") * 60.0;
+    for a in agents.iter_mut() {
+        finish(a, now, stuck_after);
+        for c in a.children.iter_mut() {
+            finish(c, now, stuck_after);
+        }
+    }
+    for a in agents.iter_mut() {
+        let busy = a.children.iter().filter(|c| c.state == WORKING || c.state == WAITING_ON_YOU).count();
+        let lost = a.children.iter().find(|c| c.state == STUCK).map(|c| c.detail.clone());
+        if a.state == IDLE && busy > 0 {
+            a.state = WAITING_ON_SUBAGENTS.into();
+            a.detail = format!("{busy} running");
+        } else if let (true, Some(detail)) = (a.state == IDLE, lost) {
+            a.state = STUCK.into();
+            a.detail = format!("subagent {detail}");
+        }
+    }
+
+    if let Some(running) = running {
+        // a folder with no Claude or Codex process: the session was closed
+        for a in agents.iter_mut() {
+            let quiet = a.last.is_some_and(|l| secs(now, l) > EXIT_GRACE);
+            if a.cwd.as_ref().is_some_and(|c| !c.is_empty() && !running.contains(c))
+                && quiet
+                && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING)
+            {
+                a.state = EXITED.into();
+                a.detail = String::new();
+            }
+        }
+    }
+    for a in agents.iter_mut() {
+        // it ended its turn with a question, in a turn a person started: the person owes an answer. No known sender
+        // (the turn began before the part of the log that was read, as a long brief does) is the person too.
+        if a.state == IDLE && a.asked && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
+            a.state = WAITING_ON_YOU.into();
+            a.ask_kind = "a question in its reply".into();
+            let since = a.ask_since.or(a.last).unwrap_or(now);
+            a.detail = format!("asked you a question {} ago", ago(secs(now, since)));
+        }
+    }
+    let alias = aliases(&agents);
+    work_waiting(&mut agents, now, &alias);
+    wait_edges(&mut agents, &alias);
+    let rank = |s: &str| ORDER.iter().position(|o| *o == s).unwrap_or(ORDER.len());
+    agents.sort_by(|a, b| (rank(&a.state), &a.name).cmp(&(rank(&b.state), &b.name)));
+    READ.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
+    agents
+}
+
+/// Working folders of running Claude Code and Codex processes, or None when that can't be told.
+pub fn running_cwds() -> Option<BTreeSet<String>> {
+    use std::process::Command;
+    static AGENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)").unwrap());
+    // A listing that hangs counts as "can't be told".
+    let run = |cmd: Command| crate::setup::run(cmd, None, std::time::Duration::from_secs(10)).ok().flatten();
+    let mut cmd = Command::new("ps");
+    cmd.args(["-axo", "pid=,command="]);
+    let ps = run(cmd)?;
+    let ps = String::from_utf8_lossy(&ps.stdout);
+    let pids: Vec<&str> = util::lines(&ps)
+        .into_iter()
+        .filter_map(|line| {
+            let mut words = line.trim_matches(char::is_whitespace).splitn(2, char::is_whitespace);
+            let pid = words.next().filter(|p| !p.is_empty())?;
+            AGENT.is_match(words.next().unwrap_or("").trim_start()).then_some(pid)
+        })
+        .collect();
+    if pids.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    if Path::new("/proc").is_dir() {
+        // Linux
+        let cwd = |pid: &str| std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+        return Some(pids.iter().filter_map(|p| cwd(p)).map(|p| p.to_string_lossy().into_owned()).collect());
+    }
+    // macOS: one lsof call for all of them
+    let mut cmd = Command::new("lsof");
+    cmd.args(["-a", "-d", "cwd", "-p", &pids.join(","), "-Fn"]);
+    let lsof = run(cmd)?;
+    let out = String::from_utf8_lossy(&lsof.stdout);
+    Some(util::lines(&out).into_iter().filter_map(|l| l.strip_prefix('n')).map(String::from).collect())
+}
+
+/// One `collect` that polls and the brain's tick share: within `ttl` they get the same reading. Presses call `collect`.
+pub(crate) struct LiveCollect {
+    ttl: std::time::Duration,
+    slot: Mutex<Option<LiveReading>>,
+    #[cfg(test)]
+    collects: std::sync::atomic::AtomicUsize,
+}
+
+/// (claude dir, codex dir), when it was read, the agents.
+type LiveReading = ((PathBuf, PathBuf), Instant, Arc<Vec<Agent>>);
+
+pub(crate) static LIVE: LazyLock<LiveCollect> = LazyLock::new(|| LiveCollect::new(std::time::Duration::from_secs(5)));
+
+impl LiveCollect {
+    pub(crate) fn new(ttl: std::time::Duration) -> LiveCollect {
+        #[cfg(test)]
+        return LiveCollect { ttl, slot: Mutex::default(), collects: Default::default() };
+        #[cfg(not(test))]
+        LiveCollect { ttl, slot: Mutex::default() }
+    }
+
+    /// The kept reading of these dirs when it is younger than `ttl` at `at`, else a new one. The lock is held while
+    /// reading, so callers at the same moment wait for one reading instead of each running `ps` and `lsof`.
+    pub(crate) fn get(&self, claude: &Path, codex: &Path, now: Timestamp, at: Instant) -> Arc<Vec<Agent>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(((c, x), when, got)) = slot.as_ref()
+            && c == claude
+            && x == codex
+            && at.saturating_duration_since(*when) < self.ttl
+        {
+            return got.clone();
+        }
+        #[cfg(test)]
+        self.collects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let got = Arc::new(collect(claude, codex, now, 12.0, false, running_cwds().as_ref(), None));
+        *slot = Some(((claude.into(), codex.into()), at, got.clone()));
+        got
+    }
+}
+
+/// F9: decisions that are truly the owner's, each with how long it has waited and which agents it holds up.
+pub fn owner_queue(agents: &[Agent], now: Timestamp) -> Vec<Value> {
+    let by: BTreeMap<&str, usize> = agents.iter().enumerate().map(|(i, a)| (a.name.as_str(), i)).collect();
+    let mut blocks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for a in agents {
+        if !a.waits_on.is_empty() && a.waits_on != ["you"] {
+            let (r, _) = root(a, agents, &by);
+            if !std::ptr::eq(&agents[r], a) && agents[r].state == WAITING_ON_YOU {
+                blocks.entry(&agents[r].name).or_default().push(&a.name);
+            }
+        }
+    }
+    let mut items: Vec<(usize, i64, Value)> = vec![];
+    for a in agents.iter().filter(|a| a.state == WAITING_ON_YOU) {
+        let Some(since) = a.ask_since.or(a.last) else { continue };
+        let mut held = blocks.get(a.name.as_str()).cloned().unwrap_or_default();
+        held.sort();
+        let seconds = secs(now, since) as i64;
+        let kind = if a.ask_kind.is_empty() { "an answer" } else { &a.ask_kind };
+        let key = format!("{}|{}|{}", a.name, a.ask_kind, crate::quiet::isoformat(since));
+        items.push((
+            held.len(),
+            seconds,
+            json!({"agent": a.name, "kind": kind, "seconds": seconds, "blocks": held, "key": key}),
+        ));
+    }
+    items.sort_by_key(|(n, s, _)| (std::cmp::Reverse(*n), std::cmp::Reverse(*s)));
+    items.into_iter().map(|x| x.2).collect()
+}
+
+pub fn now_utc() -> Timestamp {
+    // The replay harness pins the clock.
+    std::env::var("ASSIEME_NOW").ok().and_then(|v| v.parse().ok()).unwrap_or_else(Timestamp::now)
+}
+
+/// (headline, alerts).
+pub fn summary(agents: &[Agent]) -> (String, Vec<String>) {
+    let head: Vec<String> = ORDER
+        .iter()
+        .map(|s| (s, agents.iter().filter(|a| a.state == *s).count()))
+        .filter(|(_, n)| *n > 0)
+        .map(|(s, n)| format!("{n} {s}"))
+        .collect();
+    let head = if head.is_empty() { "no active agents".into() } else { head.join(", ") };
+    let alerts = agents
+        .iter()
+        .filter(|a| ORDER[..3].contains(&a.state.as_str()))
+        .map(|a| format!("{}: {} ({})", a.state, a.name, a.detail))
+        .collect();
+    (head, alerts)
+}
+
+/// F5, F6, F7 and F10 as they stand right now: each one says what, why and the fix.
+pub(crate) fn warnings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
+    let since = now - jiff::SignedDuration::from_hours(detect::BOX_LIVE_HOURS);
+    let boxes = crate::adapters::box_metrics(&crate::adapters::box_path(), since);
+    let mut out = detect::live_findings(agents, now);
+    out.extend(detect::box_findings(&boxes));
+    out
+}
+
+pub fn to_json(agents: &[Agent], now: Timestamp) -> String {
+    let (head, alerts) = summary(agents);
+    let out = json!({"at": crate::quiet::stamp(now), "summary": head, "alerts": alerts,
+                     "queue": owner_queue(agents, now), "stalls": stalls(agents, now),
+                     "warnings": warnings(agents, now),
+                     "agents": agents.iter().map(|a| a.as_dict(now)).collect::<Vec<_>>()});
+    serde_json::to_string_pretty(&out).unwrap_or_default()
+}
+
+pub fn to_text(agents: &[Agent], now: Timestamp) -> String {
+    let (head, alerts) = summary(agents);
+    let at = now.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M");
+    let mut lines = vec![format!("assieme status  {at}  {head}")];
+    lines.extend(stalls(agents, now).iter().map(|s| format!("  !! {}", s["text"].as_str().unwrap_or(""))));
+    lines.extend(alerts.iter().map(|x| format!("  ! {x}")));
+    lines.extend(warnings(agents, now).iter().map(|w| format!("  ! {}", w["line"].as_str().unwrap_or(""))));
+    lines.push(String::new());
+    lines.extend(table(agents, now));
+    lines.join("\n") + "\n"
+}
+
+/// The agents as columns.
+pub fn table(agents: &[Agent], now: Timestamp) -> Vec<String> {
+    let mut rows = vec![["STATE".to_string(), "AGENT".into(), "FOR".into(), "DETAIL".into()]];
+    for a in agents {
+        let since = a.last.map_or(0.0, |t| secs(now, t));
+        rows.push([a.state.clone(), a.name.clone(), ago(since), a.detail.clone()]);
+    }
+    let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..3).map(width).collect();
+    rows.iter()
+        .map(|r| {
+            let cells: Vec<String> = r[..3].iter().zip(&widths).map(|(c, w)| format!("{c:<w$}")).collect();
+            format!("{}  {}", cells.join("  "), r[3])
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod first_row_tests {
+    use super::*;
+
+    fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("log.jsonl");
+        std::fs::write(&p, bytes).unwrap();
+        (d, p)
+    }
+
+    #[test]
+    fn first_row_reads_only_the_first_line() {
+        let mut b = br#"{"type":"session_meta","payload":{"cwd":"/x"}}"#.to_vec();
+        b.push(b'\n');
+        b.extend(std::iter::repeat_n(b'x', 5 * 1024 * 1024));
+        let (_d, p) = write(&b);
+        FIRST_ROW_BYTES.with(|c| c.set(u64::MAX));
+        assert_eq!(first_row(&p).unwrap(), json!({"type":"session_meta","payload":{"cwd":"/x"}}));
+        assert!(FIRST_ROW_BYTES.with(|c| c.get()) < 64 * 1024);
+    }
+
+    #[test]
+    fn first_row_without_line_end_is_parsed() {
+        let (_d, p) = write(br#"{"a":1}"#);
+        assert_eq!(first_row(&p).unwrap(), json!({"a":1}));
+    }
+
+    #[test]
+    fn first_row_over_the_cap_is_empty_object() {
+        let mut b = b"{\"a\":\"".to_vec();
+        b.extend(std::iter::repeat_n(b'x', FIRST_ROW_MAX as usize));
+        b.extend(b"\"}");
+        let (_d, p) = write(&b);
+        assert_eq!(first_row(&p).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn first_row_keeps_today_s_decoding() {
+        let b = b"{\"a\":\"x\xffy\"}\r\n{\"b\":2}\n".to_vec();
+        let (_d, p) = write(&b);
+        let text = decode_ignore(&b);
+        let want = loads(crate::adapters::text_lines(&text)[0]).unwrap();
+        assert_eq!(first_row(&p).unwrap(), want);
+        assert_eq!(want, json!({"a":"xy"}));
+    }
+}
+
+#[cfg(test)]
+mod collect_cache_tests {
+    use super::*;
+
+    fn at(min_ago: i64) -> String {
+        (now_utc() - jiff::SignedDuration::from_mins(min_ago)).to_string()
+    }
+
+    fn write(path: &Path, rows: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+    }
+
+    fn append(path: &Path, row: Value) {
+        use std::io::Write;
+        writeln!(std::fs::File::options().append(true).open(path).unwrap(), "{row}").unwrap();
+    }
+
+    fn user(cwd: &Path) -> Value {
+        json!({"type": "user", "timestamp": at(10), "cwd": cwd, "message": {"role": "user", "content": "go"}})
+    }
+
+    fn done() -> Value {
+        json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+               "stop_reason": "end_turn"}})
+    }
+
+    fn bash(cmd: &str) -> Value {
+        json!({"type": "assistant", "timestamp": at(8), "message": {"content": [{"type": "tool_use", "id": "t1",
+               "name": "Bash", "input": {"command": cmd}}], "stop_reason": "tool_use"}})
+    }
+
+    /// Only a log's last part is read, so the folder it started in comes from its first rows.
+    #[test]
+    fn a_long_log_keeps_the_folder_it_started_in_after_the_shell_moved() {
+        let d = tempfile::tempdir().unwrap();
+        let (start, now) = (d.path().join("work"), d.path().join("work/app"));
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let mut long = user(&now);
+        long["message"]["content"] = json!("x".repeat(TAIL_BYTES as usize));
+        write(&p, &[json!({"type": "summary"}), user(&start), long, user(&now), done()]);
+        let (a, _) = claude_log(&p, false, false, &|_: &str| (vec![], vec![])).unwrap();
+        assert_eq!(a.cwd.as_deref(), now.to_str());
+        assert_eq!(a.started_in.as_deref(), start.to_str());
+    }
+
+    fn claude(root: &Path, project: &str, cwd: &Path) -> PathBuf {
+        let p = root.join("claude").join(project).join("s1.jsonl");
+        write(&p, &[user(cwd), done()]);
+        write(&root.join("claude").join(project).join("s1/subagents/agent-a.jsonl"), &[user(cwd), bash("ls")]);
+        p
+    }
+
+    fn codex(root: &Path, file: &str, cwd: &Path, id: &str, source: Value) -> PathBuf {
+        let p = root.join("codex/2026/12/08").join(file);
+        let meta = json!({"type": "session_meta", "payload": {"id": id, "cwd": cwd, "source": source}});
+        let row = |m, t: &str| json!({"timestamp": at(m), "type": "event_msg", "payload": {"type": t}});
+        write(&p, &[meta, row(7, "task_started"), row(6, "task_complete")]);
+        p
+    }
+
+    fn run(root: &Path, rules: Option<&RulesFor>) -> Vec<Agent> {
+        collect(&root.join("claude"), &root.join("codex"), now_utc(), 12.0, false, None, rules)
+    }
+
+    fn view(agents: &[Agent]) -> Value {
+        Value::Array(
+            agents
+                .iter()
+                .map(|a| {
+                    json!([
+                        a.name,
+                        a.source,
+                        a.state,
+                        a.detail,
+                        a.last.map(|t| t.to_string()),
+                        a.cwd,
+                        view(&a.children)
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn reads() -> usize {
+        READS.with(|c| c.get())
+    }
+
+    /// Two Claude projects with a subagent each and two Codex threads, one the other's subagent.
+    fn six(root: &Path) {
+        let cwd = root.join("work");
+        claude(root, "-a-one", &cwd);
+        claude(root, "-a-two", &cwd);
+        codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        let spawn = json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}});
+        codex(root, "rollout-2.jsonl", &cwd, "th2", spawn);
+    }
+
+    #[test]
+    fn collect_twice_is_identical() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        codex(d.path(), "rollout-3.jsonl", &d.path().join("work"), "th3", json!({"subagent": {"other": "review"}}));
+        let first = view(&run(d.path(), None));
+        assert_eq!(first.as_array().unwrap().len(), 4);
+        assert_eq!(first, view(&run(d.path(), None)));
+    }
+
+    #[test]
+    fn collect_reads_an_unchanged_file_once() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let before = reads();
+        run(d.path(), None);
+        run(d.path(), None);
+        assert_eq!(reads() - before, 6);
+    }
+
+    #[test]
+    fn collect_rereads_a_grown_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        write(&p, &[user(&d.path().join("work")), done()]);
+        assert_eq!(run(d.path(), None)[0].state, "idle");
+        append(&p, json!({"type": "user", "timestamp": at(1), "message": {"role": "user", "content": "more"}}));
+        assert_eq!(run(d.path(), None)[0].state, "working");
+    }
+
+    #[test]
+    fn collect_rereads_after_a_rule_change() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let settings = cwd.join(".claude/settings.json");
+        write(&settings, &[json!({"permissions": {"deny": ["Bash(zzqx-frob:*)"]}})]);
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let refusal = json!({"type": "user", "timestamp": at(7), "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "t1", "is_error": true,
+            "content": "Permission to use Bash with command zzqx-frob x has been denied."}]}});
+        write(&p, &[user(&cwd), bash("zzqx-frob x"), refusal]);
+        codex(d.path(), "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        let why = |agents: Vec<Agent>| {
+            agents.iter().find(|a| a.source == "claude-code").unwrap().refused.iter().map(|r| r.why.clone()).collect()
+        };
+        let first: Vec<String> = why(run(d.path(), None));
+        assert!(first[0].starts_with("deny rule `Bash(zzqx-frob:*)`"), "{first:?}");
+        std::fs::write(&settings, "{}").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(later).unwrap();
+        let before = reads();
+        let second: Vec<String> = why(run(d.path(), None));
+        assert_eq!(second, ["deny rule (not found in readable settings)"]);
+        assert_eq!(reads() - before, 1, "only the Claude log is read again");
+    }
+
+    #[test]
+    fn collect_rereads_after_heavy_txt_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&cwd), bash("zzqx-build all")]);
+        assert!(run(d.path(), None)[0].heavy.is_empty());
+        std::fs::create_dir_all(cwd.join(".assieme")).unwrap();
+        std::fs::write(cwd.join(".assieme/heavy.txt"), "zzqx-build\n").unwrap();
+        assert_eq!(run(d.path(), None)[0].heavy.len(), 1);
+    }
+
+    /// The log at `p` rewritten by `change`, keeping its mtime, so only the size or the inode can tell.
+    fn rewritten(root: &Path, p: &Path, change: impl FnOnce()) {
+        let t = std::fs::metadata(p).unwrap().modified().unwrap();
+        assert_eq!(run(root, None)[0].state, "idle");
+        change();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+        let none = |_: &str| -> Vec<(String, String)> { vec![] };
+        let got = run(root, None);
+        assert_eq!(got[0].state, "working");
+        assert_eq!(view(&got), view(&run(root, Some(&none))));
+    }
+
+    #[test]
+    fn collect_rereads_a_file_replaced_by_another() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, cwd) = (d.path().join("claude/-a-one/s1.jsonl"), d.path().join("work"));
+        write(&p, &[user(&cwd), done()]);
+        rewritten(d.path(), &p, || {
+            let other = std::fs::read_to_string(&p).unwrap().replace("end_turn", "tool_use"); // the same length
+            let tmp = d.path().join("new.jsonl");
+            std::fs::write(&tmp, other).unwrap();
+            assert_eq!(std::fs::metadata(&tmp).unwrap().len(), std::fs::metadata(&p).unwrap().len());
+            std::fs::rename(&tmp, &p).unwrap();
+        });
+    }
+
+    #[test]
+    fn collect_rereads_a_file_rewritten_shorter() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, cwd) = (d.path().join("claude/-a-one/s1.jsonl"), d.path().join("work"));
+        write(&p, &[user(&cwd), done()]);
+        rewritten(d.path(), &p, || std::fs::write(&p, format!("{}\n", user(&cwd))).unwrap());
+    }
+
+    #[test]
+    fn rules_are_stamped_before_they_are_loaded() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let settings = cwd.join(".claude/settings.json");
+        write(&settings, &[json!({"permissions": {"deny": ["Bash(zzqx-frob:*)"]}})]);
+        let before = stat(&settings);
+        let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
+        let user = d.path().join("user.json");
+        let once =
+            |cwd: &str| cache.lock().unwrap().entry(cwd.into()).or_insert_with(|| rules_stamped(cwd, &user)).clone();
+        once(cwd.to_str().unwrap());
+        std::fs::write(&settings, "{\"permissions\": {\"deny\": []}}").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&settings).unwrap().set_modified(later).unwrap();
+        // a later log asking within the same call gets the rules loaded before the write, and their mtime
+        let stamp = RefCell::default();
+        assert_eq!(recording(&once, &stamp)(cwd.to_str().unwrap()).len(), 1);
+        assert!(stamp.borrow().contains(&(settings.clone(), before)));
+        assert_ne!(stat(&settings), before);
+    }
+
+    #[test]
+    fn collect_with_own_rules_bypasses_the_cache() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let none = |_: &str| -> Vec<(String, String)> { vec![] };
+        let before = reads();
+        run(d.path(), Some(&none));
+        run(d.path(), Some(&none));
+        assert_eq!(reads() - before, 12);
+    }
+
+    #[test]
+    fn live_collect_reuses_within_ttl() {
+        let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        six(d.path());
+        six(other.path());
+        let live = LiveCollect::new(std::time::Duration::from_secs(5));
+        let get = |root: &Path, at| live.get(&root.join("claude"), &root.join("codex"), now_utc(), at);
+        let t0 = Instant::now();
+        let first = get(d.path(), t0);
+        assert!(Arc::ptr_eq(&first, &get(d.path(), t0 + std::time::Duration::from_secs(4))));
+        let later = get(d.path(), t0 + std::time::Duration::from_secs(6));
+        assert!(!Arc::ptr_eq(&first, &later));
+        assert!(!Arc::ptr_eq(&later, &get(other.path(), t0 + std::time::Duration::from_secs(6))));
+        assert_eq!(live.collects.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn live_collect_is_single_flight() {
+        let d = tempfile::tempdir().unwrap();
+        six(d.path());
+        let live = LiveCollect::new(std::time::Duration::from_secs(5));
+        let (start, t0) = (std::sync::Barrier::new(2), Instant::now());
+        let got: Vec<Arc<Vec<Agent>>> = std::thread::scope(|s| {
+            let one = || {
+                start.wait();
+                live.get(&d.path().join("claude"), &d.path().join("codex"), now_utc(), t0)
+            };
+            let threads = [s.spawn(one), s.spawn(one)];
+            threads.map(|t| t.join().unwrap()).into()
+        });
+        assert_eq!(live.collects.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(Arc::ptr_eq(&got[0], &got[1]));
+    }
+
+    #[test]
+    fn transcripts_lists_two_sessions_in_one_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cwd = root.join("work");
+        let one = claude(root, "-a-one", &cwd);
+        let two = root.join("claude/-a-one/s2.jsonl");
+        write(&two, &[user(&cwd), done()]);
+        let mut got: Vec<_> = transcripts(&root.join("claude"), &root.join("codex"), now_utc(), 1.0)
+            .into_iter()
+            .map(|(p, s, c)| (p, s, c.unwrap()))
+            .collect();
+        got.sort();
+        let cwd = cwd.to_string_lossy().into_owned();
+        assert_eq!(got, vec![(one, "claude-code".into(), cwd.clone()), (two, "claude-code".into(), cwd)]);
+        assert_eq!(run(root, None).len(), 1);
+    }
+
+    #[test]
+    fn transcripts_skips_subagents_and_internal_codex_kinds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cwd = root.join("work");
+        let main = claude(root, "-a-one", &cwd); // also writes a subagents/ log
+        let cli = codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        codex(root, "rollout-2.jsonl", &cwd, "th2", json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}}));
+        codex(root, "rollout-3.jsonl", &cwd, "th3", json!({"subagent": {"other": "guardian"}}));
+        // another internal kind is an agent of its own in `collect`, so the ladder watches it too
+        let review = codex(root, "rollout-4.jsonl", &cwd, "th4", json!({"subagent": {"other": "review"}}));
+        let mut got: Vec<_> =
+            transcripts(&root.join("claude"), &root.join("codex"), now_utc(), 1.0).into_iter().map(|t| t.0).collect();
+        got.sort();
+        let mut want = vec![main, cli, review];
+        want.sort();
+        assert_eq!(got, want);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    fn rows(lines: &[Value]) -> Vec<Map<String, Value>> {
+        lines.iter().map(|l| l.as_object().unwrap().clone()).collect()
+    }
+
+    fn claude(lines: &[Value]) -> Agent {
+        let mut a = Agent::new("b", "claude", Path::new("/x.jsonl"));
+        read_claude(&mut a, &rows(lines), false, &|_: &str| vec![], &RefCell::new(vec![])).unwrap();
+        a
+    }
+
+    fn moved(ts: &str, task: &str) -> [Value; 3] {
+        [
+            json!({"type": "assistant", "timestamp": ts, "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "cargo test -p brain"}}]}}),
+            json!({"type": "user", "timestamp": ts, "toolUseResult": {"backgroundTaskId": task, "backgroundOutputPath": "/tmp/o"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "moved to the background"}]}}),
+            json!({"type": "assistant", "timestamp": ts, "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "I'll commit once it passes."}]}}),
+        ]
+    }
+
+    #[test]
+    fn a_shell_moved_to_the_background_stays_open_until_it_ends_or_is_stopped() {
+        let a = claude(&moved("2026-12-08T21:41:48Z", "bjg"));
+        assert_eq!(a.state, "idle");
+        assert_eq!(a.background.len(), 1, "{a:?}");
+        assert_eq!(
+            (a.background[0].task_id.as_str(), a.background[0].command.as_str()),
+            ("bjg", "cargo test -p brain")
+        );
+
+        let done = json!({"type": "user", "timestamp": "2026-12-08T22:18:54Z",
+            "message": {"content": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>"}});
+        assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[done]].concat()).background, vec![]);
+
+        // mid-turn, Claude Code queues the notes as an attachment (with queue-operation rows); one note can name two shells
+        let queued = [
+            json!({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-08T22:18:54.604Z",
+                "content": "<task-notification>\n<task-id>bjg</task-id>"}),
+            json!({"type": "attachment", "timestamp": "2026-12-08T22:18:54.736Z", "attachment": {"type": "queued_command",
+                "prompt": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>\n</task-notification>\n\
+                    <task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n</task-notification>"}}),
+        ];
+        let two =
+            [moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &moved("2026-12-08T21:41:49Z", "b2"), &queued].concat();
+        assert_eq!(claude(&two).background, vec![]);
+
+        let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
+        assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
+    }
+
+    #[test]
+    fn a_codex_code_mode_script_counts_the_commands_inside_it() {
+        let js = "const r = await tools.exec_command({cmd: \"cargo test -p brain\"});\ntext(await r.output);";
+        let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+        let row = json!({"type": "response_item", "timestamp": "2026-12-08T21:00:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
+        read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
+        assert_eq!(a.cmds, ["cargo test -p brain"]);
+        let js = "const cmd = 'cargo test';\nconst note = 'run the tests now';\nawait tools.exec_command({cmd});";
+        let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+        let row = json!({"type": "response_item", "timestamp": "2026-12-08T21:00:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
+        read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
+        assert_eq!(a.cmds, [js], "a string that is not passed as cmd is no command");
+    }
+
+    fn actions(source: &str, lines: &[Value]) -> Vec<String> {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("log.jsonl");
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        recent_actions(&path, source, false, 10).into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// §25: repeats fold, and commits and test runs are named, with the test run's count from its output.
+    #[test]
+    fn steps_fold_and_name_commits_and_test_runs() {
+        let ts = "2026-12-11T14:00:00Z";
+        let call = |id: &str, cmd: &str| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}})
+        };
+        let result = |id: &str, text: &str| {
+            json!({"type": "user", "timestamp": ts, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": text}]}})
+        };
+        let edit = |id: &str, file: &str| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Edit", "input": {"file_path": file}}]}})
+        };
+        let lines = [
+            call("a", "git status"),
+            call("b", "git diff"),
+            call("c", "git log -3"),
+            call("d", "git add -A"),
+            edit("e", "/w/a.rs"),
+            edit("f", "/w/b.rs"),
+            call("g", "cargo test -p brain"),
+            result("g", "test result: ok. 700 passed; 0 failed\ntest result: ok. 8 passed; 0 failed"),
+            call("h", "git commit -m 'Fold steps'"),
+        ];
+        assert_eq!(
+            actions("claude", &lines),
+            ["Committed", "Ran the tests: 708 passed", "Edited b.rs", "Edited a.rs", "Ran git 4 times"]
+        );
+        assert_eq!(
+            test_counts("Test Files  12 passed (12)\n      Tests  706 passed | 2 failed (708)").as_deref(),
+            Some("706 passed, 2 failed")
+        );
+        assert_eq!(test_counts("no tests ran"), None);
+        let codex = [
+            json!({"timestamp": ts, "type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                "call_id": "c1", "arguments": "{\"cmd\": \"npm test\"}"}}),
+            json!({"timestamp": ts, "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1",
+                "output": "Tests: 1 failed, 41 passed, 42 total"}}),
+        ];
+        assert_eq!(actions("codex", &codex), ["Ran the tests: 41 passed, 1 failed"]);
+    }
+
+    /// Row 45: Codex 0.174 logs each command inside a JavaScript `exec` script; the list shows those commands.
+    #[test]
+    fn a_codex_code_mode_script_lists_the_commands_it_ran() {
+        let js = "const a = await tools.exec_command({cmd: \"cargo fmt --check\"});\n\
+                  const b = await tools.exec_command({cmd: \"ls src\"});\ntext(a.output + b.output);";
+        let row = |input: &str| {
+            json!({"type": "response_item", "timestamp": "2026-03-02T09:10:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": input}})
+        };
+        assert_eq!(actions("codex", &[row(js)]), ["Ran ls", "Ran cargo"]);
+        assert_eq!(actions("codex", &[row("text('no commands here');")]), Vec::<String>::new());
+    }
+
+    /// Row 48: a background shell's notice is no note from a subagent; a stopped or failed one says so.
+    #[test]
+    fn a_task_notice_says_which_kind_of_task_ended_and_how() {
+        let note = |summary: &str, status: &str, extra: &str| {
+            json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z",
+            "message": {"content": format!("<task-notification>\n<task-id>k7</task-id>\n<status>{status}</status>\n\
+                <summary>{summary}</summary>\n{extra}</task-notification>")}})
+        };
+        let shell = "Background command \"Run the slow suite\" completed (exit code 0)";
+        let agent = "Agent \"Draft the changelog\" completed";
+        let cases = [
+            (note(shell, "completed", ""), "Background command finished"),
+            (note("Background shell \"Watch the build\" was stopped", "killed", ""), "Background command stopped"),
+            (
+                note("Background command \"Run the slow suite\" failed with exit code 1", "failed", ""),
+                "Background command failed",
+            ),
+            (note(agent, "completed", "<result>Drafted.</result>\n"), "Took a note from subagent"),
+            (note("Agent \"Draft the changelog\" was stopped", "killed", ""), "Subagent stopped"),
+            (note("Agent \"Draft the changelog\" failed", "failed", ""), "Subagent failed"),
+            (note("Background agent \"Draft\" was stopped", "stopped", ""), "Subagent stopped"),
+            (
+                json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z", "message": {"content":
+                "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: \"Watch the queue\"</summary>\n<event>3 jobs left</event>\n</task-notification>"}}),
+                "Background watch sent an update",
+            ),
+        ];
+        for (row, want) in cases {
+            assert_eq!(actions("claude-code", std::slice::from_ref(&row)), [want], "{row}");
+        }
+        // a Monitor call's notice with no status and no event, whose summary doesn't name it
+        let watch = json!({"type": "assistant", "timestamp": "2026-03-02T09:13:00Z", "message": {"content": [
+            {"type": "tool_use", "id": "w9", "name": "Monitor", "input": {"command": "tail -f queue.log"}}]}});
+        let quiet = json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z", "message": {"content":
+            "<task-notification>\n<task-id>m2</task-id>\n<tool-use-id>w9</tool-use-id>\n<summary>Watch \"queue\" timed out</summary>\n</task-notification>"}});
+        assert_eq!(actions("claude-code", &[watch, quiet]), ["Background watch finished"]);
+    }
+}

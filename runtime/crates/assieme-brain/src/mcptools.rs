@@ -1,8 +1,9 @@
 //! What the MCP server asks the brain. `asm mcp` is a thin process over these `mcp.*` methods; the rules on who
 //! may do what without a question live with it (a question needs the client), and the actions themselves live here.
 use crate::prelude::*;
-use crate::server::Handler;
+use crate::server::{Method, on_all};
 use crate::team::{BRIEFED, ROLE, TEAM};
+use crate::util::text;
 use crate::{brief, bringover, budget, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings};
 use serde_json::json;
 
@@ -286,7 +287,7 @@ impl Tools {
     fn question(&self, team: &str, role: &str) -> R {
         let p = self.reach(team, role)?;
         let fix = &p["fix"];
-        if p["state"] != "asking" || fix.is_null() {
+        if p["state"] != crate::panes::ASKING || fix.is_null() {
             return Ok(json!({"asking": false, "id": null, "question": ""}));
         }
         let text = fix["question"].as_str().filter(|q| !q.is_empty()).or(fix["text"].as_str()).unwrap_or("");
@@ -300,7 +301,7 @@ impl Tools {
     fn answer(&self, team: &str, role: &str, answer: &str, fix_id: Option<&str>) -> R {
         let p = self.reach(team, role)?;
         let fix = &p["fix"];
-        if p["state"] != "asking" || fix.is_null() {
+        if p["state"] != crate::panes::ASKING || fix.is_null() {
             return Ok(json!({"ok": false, "detail": format!("{role} isn't asking anything right now.")}));
         }
         // callers without a fix_id (the app) are guarded by the brain key, not by a question the person was shown
@@ -525,55 +526,43 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        type F = fn(&Tools, &Value) -> R;
-        fn s(p: &Value, k: &str) -> String {
-            p[k].as_str().unwrap_or("").to_string()
-        }
-        let table: [(&'static str, F); 24] = [
-            ("mcp.teammates", |t, p| t.teammates(&s(p, "address"))),
-            ("mcp.message", |t, p| t.message(&s(p, "address"), &s(p, "to"), &s(p, "text"))),
-            ("mcp.report", |t, p| t.report(&s(p, "address"), &s(p, "state"), &s(p, "note"))),
+        let table: [(&'static str, Method<Tools>); 24] = [
+            ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
+            ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
+            ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
             ("mcp.list_teams", |t, _| t.list_teams()),
-            ("mcp.status", |t, p| t.status(&s(p, "team"))),
+            ("mcp.status", |t, p| t.status(text(p, "team"))),
             ("mcp.needs_you", |t, _| t.needs_you()),
-            ("mcp.read", |t, p| t.read(&s(p, "team"), &s(p, "role"), p["lines"].as_i64().unwrap_or(200))),
-            ("mcp.send", |t, p| t.send(&s(p, "team"), &s(p, "role"), &s(p, "text"))),
-            ("mcp.answer", |t, p| t.answer(&s(p, "team"), &s(p, "role"), &s(p, "answer"), p["fix_id"].as_str())),
-            ("mcp.question", |t, p| t.question(&s(p, "team"), &s(p, "role"))),
-            ("mcp.fix_check", |t, p| t.fix_check(&s(p, "team"), &s(p, "role"), &s(p, "action"))),
+            ("mcp.read", |t, p| t.read(text(p, "team"), text(p, "role"), p["lines"].as_i64().unwrap_or(200))),
+            ("mcp.send", |t, p| t.send(text(p, "team"), text(p, "role"), text(p, "text"))),
+            ("mcp.answer", |t, p| t.answer(text(p, "team"), text(p, "role"), text(p, "answer"), p["fix_id"].as_str())),
+            ("mcp.question", |t, p| t.question(text(p, "team"), text(p, "role"))),
+            ("mcp.fix_check", |t, p| t.fix_check(text(p, "team"), text(p, "role"), text(p, "action"))),
             ("mcp.fix", |t, p| {
                 let by = p["by"].as_str().unwrap_or("you");
-                t.fix(&s(p, "team"), &s(p, "role"), &s(p, "action"), by)
+                t.fix(text(p, "team"), text(p, "role"), text(p, "action"), by)
             }),
-            ("mcp.stop_agent", |t, p| t.stop_agent(&s(p, "team"), &s(p, "role"))),
-            ("mcp.start_saved", |t, p| t.start_saved(&s(p, "team"), &s(p, "task"))),
-            ("team.start_again", |t, p| t.start_saved(&s(p, "team"), &s(p, "task"))),
+            ("mcp.stop_agent", |t, p| t.stop_agent(text(p, "team"), text(p, "role"))),
+            ("mcp.start_saved", |t, p| t.start_saved(text(p, "team"), text(p, "task"))),
+            ("team.start_again", |t, p| t.start_saved(text(p, "team"), text(p, "task"))),
             ("mcp.draft_save", |t, p| {
                 let roles = p["roles"].as_array().cloned().unwrap_or_default();
                 let practices = p["practices"].as_object().cloned();
-                t.draft_save(&s(p, "project"), roles, &s(p, "task"), practices, &s(p, "why"))
+                t.draft_save(text(p, "project"), roles, text(p, "task"), practices, text(p, "why"))
             }),
-            ("draft.take", |t, p| Ok(t.draft_take(&s(p, "id")))),
-            ("mcp.draft_get", |t, p| Ok(t.draft_get(&s(p, "id")))),
+            ("draft.take", |t, p| Ok(t.draft_take(text(p, "id")))),
+            ("mcp.draft_get", |t, p| Ok(t.draft_get(text(p, "id")))),
             ("herdr.find", |_, _| Ok(herdr::find())),
-            ("herdr.import", |t, p| t.bringover_import(&format!("herdr:{}", s(p, "source")), &[])),
-            ("mcp.brief", |t, p| t.team_brief(&s(p, "address"))),
-            ("mcp.record_decision", |t, p| t.record_decision(&s(p, "address"), &s(p, "question"), &s(p, "answer"))),
-            ("brief.get", |_, p| Ok(brief::load(&s(p, "team")))),
-            ("brief.save", |_, p| brief::save(&s(p, "team"), p["goal"].as_str(), p["rules"].as_str())),
+            ("herdr.import", |t, p| t.bringover_import(&format!("herdr:{}", text(p, "source")), &[])),
+            ("mcp.brief", |t, p| t.team_brief(text(p, "address"))),
+            ("mcp.record_decision", |t, p| {
+                t.record_decision(text(p, "address"), text(p, "question"), text(p, "answer"))
+            }),
+            ("brief.get", |_, p| Ok(brief::load(text(p, "team")))),
+            ("brief.save", |_, p| brief::save(text(p, "team"), p["goal"].as_str(), p["rules"].as_str())),
         ];
-        let mut out: Handlers = table
-            .into_iter()
-            .map(|(name, f)| {
-                let this = this.clone();
-                let h: Handler = Box::new(move |p, _| f(&this, &p));
-                (name, h)
-            })
-            .collect();
-        out.push((
-            "brief.remove",
-            Box::new(|p, _| brief::remove(p["team"].as_str().unwrap_or(""), p["id"].as_str().unwrap_or(""))),
-        ));
+        let mut out = on_all(&this, table);
+        out.push(("brief.remove", Box::new(|p, _| brief::remove(text(&p, "team"), text(&p, "id")))));
         out.push((
             "bringover.import",
             Box::new(move |p, _| {
@@ -592,7 +581,7 @@ fn base(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::testkit::{ENV, FakeCore, Temp};
+    use crate::testkit::{ENV, FakeCore, Temp};
 
     #[test]
     fn stop_agent_keeps_the_role_saved() {

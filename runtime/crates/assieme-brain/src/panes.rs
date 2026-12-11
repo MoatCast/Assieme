@@ -8,7 +8,16 @@ use crate::{adapters, brief, budget, fixes, launch, live, prompts, reports, sett
 use serde_json::json;
 use sha1::{Digest, Sha1};
 
-pub const URGENT: [&str; 3] = ["asking", "stuck", "waiting"]; // what the needs-you strip lists, in this order
+// The pane states: what the window shows for an agent, from its log state (`status::ORDER`) and its hook.
+pub const ASKING: &str = "asking";
+pub const STUCK: &str = "stuck";
+pub const WAITING: &str = "waiting";
+pub const WORKING: &str = "working";
+pub const IDLE: &str = "idle";
+pub const EXITED: &str = "exited";
+pub const AT_LIMIT: &str = "at-limit"; // set by the team map when the plan's limit is reached
+/// The pane states that need the person, in the order the needs-you strip lists them.
+pub const NEEDS_YOU: [&str; 3] = [ASKING, STUCK, WAITING];
 const ACTIONS: [&str; 3] = ["nudge", "compact", "tell"]; // `quiet` stays in the command line
 pub const CHANGED: &str = "This question changed. Take a look.";
 pub const ANSWERED: &str = "You answered its question."; // never the question: the action log keeps no words of the agents'
@@ -25,6 +34,7 @@ fn role_of(r: &Value) -> &str {
 }
 
 use crate::quiet::stamp;
+use crate::status::BackgroundShell;
 
 /// Terminal address -> the most recent log agent started in that terminal's folder. Not the folder it is in now: a
 /// Claude Code log follows the shell's `cd` (bug 42), and the person's own session in a folder inside a terminal's
@@ -71,21 +81,21 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'stati
     // not of the last change: a new prompt's "working" repeats the word (an older core gives only the change).
     let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64());
     let stale = |a: &Agent| a.ended.zip(said).is_some_and(|(end, said)| said < end.as_millisecond());
-    if hook == Some("working") && log == "idle" && a.is_some_and(stale) {
+    if hook == Some("working") && log == status::IDLE && a.is_some_and(stale) {
         hook = None;
     }
     if r["state"] == "finished" {
-        "exited"
-    } else if hook == Some("blocked") || log == "waiting on you" {
-        "asking"
-    } else if log == "stuck" {
-        "stuck"
-    } else if log == "idle, work waiting" || a.is_some_and(|a| waiting.contains(&a.name)) {
-        "waiting"
-    } else if hook == Some("working") || log == "working" {
-        "working"
+        EXITED
+    } else if hook == Some("blocked") || log == status::WAITING_ON_YOU {
+        ASKING
+    } else if log == status::STUCK {
+        STUCK
+    } else if log == status::WORK_WAITING || a.is_some_and(|a| waiting.contains(&a.name)) {
+        WAITING
+    } else if hook == Some("working") || log == status::WORKING {
+        WORKING
     } else {
-        "idle"
+        IDLE
     }
 }
 
@@ -100,15 +110,15 @@ static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
 /// The newest background shell started in this terminal's run that is still open and not a server or watcher: (its
 /// command, seconds since its log or its output last moved).
 fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
-    let open = |b: &&(String, Timestamp, String, String)| b.1.as_millisecond() >= start_ms && !SERVES.is_match(&b.2);
-    let (_, at, cmd, out) = a.background.iter().rfind(open)?;
+    let open = |b: &&BackgroundShell| b.at.as_millisecond() >= start_ms && !SERVES.is_match(&b.command);
+    let BackgroundShell { at, command: cmd, output: out, .. } = a.background.iter().rfind(open)?;
     let wrote = std::fs::metadata(out).and_then(|m| m.modified()).ok().and_then(|t| Timestamp::try_from(t).ok());
     let moved = [Some(*at), a.last, wrote].into_iter().flatten().max()?;
     Some((cmd, (now - moved).as_secs_f64().max(0.0)))
 }
 
 fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
-    let when = a.and_then(|a| a.ask_since.filter(|_| state == "asking").or(a.last));
+    let when = a.and_then(|a| a.ask_since.filter(|_| state == ASKING).or(a.last));
     if let Some(when) = when {
         return json!((now - when).as_secs_f64().max(0.0) as i64);
     }
@@ -271,8 +281,8 @@ fn refusal_pair(a: &Agent, now: Timestamp) -> Option<(&str, &str)> {
     let recent: Vec<(&str, &str)> = a
         .refused
         .iter()
-        .filter(|x| (now - x.0).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
-        .map(|x| (x.1.as_str(), x.2.as_str()))
+        .filter(|x| (now - x.at).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
+        .map(|x| (x.label.as_str(), x.why.as_str()))
         .collect();
     recent.iter().find(|r| recent.iter().filter(|x| x == r).count() >= 2).copied()
 }
@@ -322,8 +332,8 @@ fn read_dismissed(file: &Path) -> Map<String, Value> {
 /// A pane the owner closed with "Not a problem" reads as working while the same problem lasts; a new one shows.
 fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
     let key = format!("{team}/{}", p["role"].as_str().unwrap_or(""));
-    if URGENT.contains(&p["state"].as_str().unwrap_or("")) && dismissed.get(&key) == Some(&p["key"]) {
-        (p["state"], p["fix"], p["dismissed"]) = (json!("working"), Value::Null, json!(true));
+    if NEEDS_YOU.contains(&p["state"].as_str().unwrap_or("")) && dismissed.get(&key) == Some(&p["key"]) {
+        (p["state"], p["fix"], p["dismissed"]) = (json!(WORKING), Value::Null, json!(true));
     }
 }
 
@@ -386,8 +396,8 @@ pub fn view(
         let mut state = state_of(r, a, &roots);
         // between turns with a shell still running in the background: working, or stuck once it has long been silent
         let mut silent_shell = None;
-        if let (Some((cmd, silent)), "idle") = (a.and_then(|a| background(a, ms(r), now)), state) {
-            state = if silent > quiet { "stuck" } else { "working" };
+        if let (Some((cmd, silent)), IDLE) = (a.and_then(|a| background(a, ms(r), now)), state) {
+            state = if silent > quiet { STUCK } else { WORKING };
             silent_shell = (silent > quiet).then_some((cmd, silent));
         }
         let kind = r["labels"][team::KIND].as_str().map(String::from).unwrap_or_else(|| {
@@ -395,27 +405,31 @@ pub fn view(
             launch::CLIS.iter().find(|c| c.1 == argv0).map_or("claude", |c| c.0).into()
         });
         // Codex's hook review: its hooks can't report until the person answers, so it would read as idle.
-        let early = (kind == "codex" && !matches!(state, "exited" | "asking" | "working")).then(|| read(address)); // read once per pane
+        let early = (kind == "codex" && !matches!(state, EXITED | ASKING | WORKING)).then(|| read(address)); // read once per pane
         if early.as_deref().is_some_and(prompts::hook_review) {
-            state = "asking";
+            state = ASKING;
         }
         // The agent's own word beats guessing from logs; a real prompt on screen beats both.
         let mut report = None;
-        if state == "exited" {
+        if state == EXITED {
             reports::clear(team_name, role);
-        } else if state != "asking" {
+        } else if state != ASKING {
             report = reports::current(team_name, role, r);
         }
         if let Some(rep) = &report {
-            state = if rep["state"] == "need_decision" { "asking" } else { "stuck" };
+            state = if rep["state"] == "need_decision" { ASKING } else { STUCK };
         }
         let refusals: Vec<Value> = a.map_or(vec![], |a| {
             let window = (live::REFUSAL_WINDOW + fixes::CHECK_S) as f64;
-            a.refused.iter().filter(|x| (now - x.0).as_secs_f64() <= window).map(|x| json!([stamp(x.0), x.1])).collect()
+            a.refused
+                .iter()
+                .filter(|x| (now - x.at).as_secs_f64() <= window)
+                .map(|x| json!([stamp(x.at), x.label]))
+                .collect()
         });
         let mut p = json!({
             "role": role, "agent": kind, "address": address, "state": state, "since_s": since(r, a, state, now),
-            "detail": "", "live": state != "exited", "fix": null, "command": null,
+            "detail": "", "live": state != EXITED, "fix": null, "command": null,
             "memory_full": a.is_some_and(|a| status::memory_limit(a).is_some_and(|l| a.context as f64 > l as f64 * memory_full)),
             // for fixes::check_outcomes only: Brain::map strips it, as a label can hold command arguments
             "refused": refusals,
@@ -432,10 +446,10 @@ pub fn view(
             );
         }
         let note = report.as_ref().and_then(|r| r["note"].as_str());
-        if state == "exited" {
+        if state == EXITED {
             let screen = read(address);
             p["detail"] = json!(screen.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or(""));
-        } else if state == "asking" {
+        } else if state == ASKING {
             let screen = early.unwrap_or_else(|| read(address));
             // Claude Code's folder-trust prompt: its own keys (it may not number its choices), never "Allow once"
             let trust = current_trust_keys(&screen);
@@ -531,7 +545,7 @@ pub fn view(
                 silent_shell.map(|(cmd, s)| format!("Its {} has been silent for {}", shell_what(cmd), status::ago(s)));
             let detail = shell.as_deref().unwrap_or_else(|| a.map_or("", |a| a.detail.as_str()));
             let last = silent_shell.map(|b| b.0).or_else(|| a.and_then(|a| a.cmds.last().map(String::as_str)));
-            if let (Some(last), "stuck") = (last, state) {
+            if let (Some(last), STUCK) = (last, state) {
                 p["command"] = json!(if show_commands { last.to_string() } else { adapters::program(last) });
             }
             // the problem's identity for "Not a problem": its state and the turn (or silence) it began in
@@ -573,16 +587,16 @@ pub fn view(
                 if s.is_none() {
                     p["fix"] = fix(role, vec![button(role, "reply", "Reply", None, "")], note, None);
                 }
-            } else if state == "stuck" || state == "waiting" {
+            } else if state == STUCK || state == WAITING {
                 p["detail"] = json!(cap(if detail.is_empty() { &said } else { detail }));
-                let verb = if state == "stuck" { "seems stuck" } else { "has work waiting" };
+                let verb = if state == STUCK { "seems stuck" } else { "has work waiting" };
                 let more = if detail.is_empty() { String::new() } else { format!(": {detail}") };
                 strip.push(json!({"role": role, "state": state, "text": format!("{role} {verb}{more}")}));
             }
             if let Some(s) = s {
                 let action = s["action"].as_str().unwrap_or("");
                 let label = s["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(match action {
-                    "nudge" if state == "stuck" => "Ask it to try another way",
+                    "nudge" if state == STUCK => "Ask it to try another way",
                     "nudge" => "Nudge",
                     "compact" => "Compact",
                     _ => "Tell it to stop retrying",
@@ -594,7 +608,7 @@ pub fn view(
                 b["action"] = json!(action);
                 p["fix"] = fix(role, vec![b], &said, None);
             }
-            if let (Some((cmd, why, silent, idle)), "stuck") = (hung, state) {
+            if let (Some((cmd, why, silent, idle)), STUCK) = (hung, state) {
                 // §20: one automatic "stop and rerun"; a second hang soon after goes to the person
                 let program = adapters::program(cmd);
                 let since = now - jiff::SignedDuration::from_secs_f64(silent);
@@ -606,7 +620,7 @@ pub fn view(
         apply_dismissed(&mut p, team_name, &dismissed);
         out.push(p);
     }
-    strip.sort_by_key(|x| URGENT.iter().position(|u| x["state"] == *u));
+    strip.sort_by_key(|x| NEEDS_YOU.iter().position(|u| x["state"] == *u));
     json!({"team": team_name, "panes": out, "strip": strip})
 }
 
@@ -896,7 +910,12 @@ mod trust_tests {
         let now = status::now_utc();
         let at = |s| Agent {
             last: Some(ago(now, s)),
-            background: vec![("bjg".into(), ago(now, s), "cargo test -p assieme-brain".into(), String::new())],
+            background: vec![BackgroundShell {
+                task_id: "bjg".into(),
+                at: ago(now, s),
+                command: "cargo test -p assieme-brain".into(),
+                output: String::new(),
+            }],
             ..Agent::new("b", "claude", Path::new("/x.jsonl"))
         };
         assert_eq!(one(now, 7200, at(60))["state"], "working");
@@ -908,7 +927,13 @@ mod trust_tests {
         assert_eq!(p["cause"], "are silent: `cargo` runs in the background with no output", "{p}");
         assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
         for server in ["npm run dev", "python3 -m http.server 8000", "cargo watch -x test", "npx vite"] {
-            let a = Agent { background: vec![("s".into(), ago(now, 60), server.into(), String::new())], ..at(60) };
+            let shell = BackgroundShell {
+                task_id: "s".into(),
+                at: ago(now, 60),
+                command: server.into(),
+                output: String::new(),
+            };
+            let a = Agent { background: vec![shell], ..at(60) };
             assert_eq!(one(now, 7200, a)["state"], "idle", "{server} runs until stopped: not work in progress");
         }
     }

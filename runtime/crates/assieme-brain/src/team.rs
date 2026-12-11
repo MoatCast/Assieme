@@ -817,7 +817,7 @@ mod tests {
     /// agents): it leaves the brief to the one sending it.
     #[test]
     fn a_start_leaves_a_brief_under_way_to_its_sender() {
-        use crate::review::testkit::{ENV, FakeCore, Temp};
+        use crate::testkit::{ENV, FakeCore, Temp};
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
         tmp.set_env();
@@ -845,7 +845,7 @@ mod tests {
     /// Third review of row 44, 3: a watcher drops only the entry it read, never a newer start's.
     #[test]
     fn a_watcher_drops_only_the_entry_it_read() {
-        use crate::review::testkit::{ENV, Temp};
+        use crate::testkit::{ENV, Temp};
         let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = Temp::new();
         let dir = tmp.0.join("briefs");

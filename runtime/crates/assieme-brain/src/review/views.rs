@@ -1,0 +1,221 @@
+//! What Review shows beside the diff: conflicts, a comparison, unsaved changes, overlaps and what reviewers said.
+use super::*;
+
+/// What Claude Code said in this transcript.
+pub fn claude_said(path: &Path) -> Vec<String> {
+    let rows = adapters::rows(path);
+    let said = rows.iter().filter(|o| o.get("type").is_some_and(|t| t == "assistant"));
+    said.filter_map(|o| adapters::text_of(&o.get("message").unwrap_or(&Value::Null)["content"]))
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+/// (its folder, what Codex said) in this transcript.
+pub fn codex_said(path: &Path) -> (Option<String>, Vec<String>) {
+    let (mut cwd, mut said) = (None, vec![]);
+    for o in adapters::rows(path) {
+        let p = o.get("payload").unwrap_or(&Value::Null);
+        if o.get("type").is_some_and(|t| t == "session_meta") {
+            cwd = p["cwd"].as_str().map(String::from);
+        } else if p["type"] == "message" && p["role"] == "assistant" {
+            said.push(adapters::joined(p.get("content"), " ").unwrap_or_default());
+        }
+    }
+    (cwd, said)
+}
+
+/// What the reviewer's note reads of an agent's branch, as `get` reads it.
+pub(crate) struct NoteBranch {
+    pub project: String,
+    pub branch: String,
+    pub path: String,
+    pub tip: String,
+    /// None over `MAX_DIFF`.
+    pub diff: Option<String>,
+    /// The branch's files by `git diff --numstat`, known also over `MAX_DIFF`.
+    pub changed: Vec<String>,
+    pub ahead: usize,
+    /// `git status` of the agent's copy; None when the copy is gone or git can't read it.
+    pub uncommitted: Option<bool>,
+    /// Whether the agent's pane is live; true when the runtime does not answer.
+    pub live: bool,
+    /// The team's other agents changing some of the same files, with those files.
+    pub shared: Vec<(String, Vec<String>)>,
+}
+
+impl Review {
+    /// What a transcript said, read once per file version: Review polls every few seconds.
+    pub fn read_once<T: Clone + Send + 'static>(&self, path: &Path, read: fn(&Path) -> T) -> T {
+        let when = std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+        let cached = lock(&self.state)
+            .transcripts
+            .get(path)
+            .filter(|c| c.0 == when)
+            .and_then(|c| c.1.downcast_ref::<T>().cloned());
+        cached.unwrap_or_else(|| {
+            let got = read(path);
+            lock(&self.state).transcripts.insert(path.to_path_buf(), (when, Box::new(got.clone())));
+            got
+        })
+    }
+
+    /// What the agent in this folder said, from the transcripts both CLIs keep. Reviewers can't write files (Claude
+    /// Code without Write, Codex in a read-only sandbox), but what they say is always recorded.
+    pub(super) fn said(&self, path: &Path) -> Vec<String> {
+        let real = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+        let home = PathBuf::from(crate::rules::home());
+        let slug = crate::adapters::claude_project_name(&real.to_string_lossy());
+        let mut out = vec![];
+        for f in crate::util::glob(&home.join(".claude/projects").join(slug).join("*.jsonl")) {
+            out.extend(self.read_once(&f, claude_said));
+        }
+        let meta = std::fs::metadata(path);
+        let since = meta.and_then(|m| m.created().or_else(|_| m.modified())).unwrap_or(SystemTime::UNIX_EPOCH);
+        // Codex keeps every project's sessions together: this folder's are those whose folder is this one once both
+        // are canonical (reviewer::turn::sessions compares the folder as written)
+        for f in crate::util::glob(&home.join(".codex/sessions/*/*/*/*.jsonl")) {
+            // sessions older than this worktree can't be about it
+            if std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
+                let (cwd, said) = self.read_once(&f, codex_said);
+                if cwd.is_some_and(|c| std::fs::canonicalize(c).is_ok_and(|c| c == real)) {
+                    out.extend(said);
+                }
+            }
+        }
+        out
+    }
+
+    /// What reviewers said about this branch. They are agents' words: bad lines are skipped, never fatal.
+    pub(super) fn notes(&self, project: &str, role: &str, branch: &str) -> Vec<Value> {
+        let root = Path::new(project).join(".assieme/worktrees");
+        let ignored = Self::ignored(project);
+        let mut authors: Vec<String> = std::fs::read_dir(&root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        authors.sort();
+        let mut out: Vec<Value> = vec![];
+        for author in authors {
+            for found in NOTE.captures_iter(&self.said(&root.join(&author)).join("\n")) {
+                let Ok(n) = serde_json::from_str::<Value>(&found[1]) else { continue };
+                let (Some(line), true) = (n["line"].as_i64(), n["branch"] == role || n["branch"] == branch) else {
+                    continue;
+                };
+                let (file, text) = (text_of(&n["file"]), text_of(&n["text"]));
+                let digest = sha1::Sha1::digest(format!("{author}\0{file}\0{line}\0{text}"));
+                let id = crate::util::hex(&digest[..5]);
+                let note = json!({"author": author, "file": file, "line": line, "text": text, "id": id});
+                if !text.trim().is_empty() && !ignored.contains(&id) && !out.contains(&note) {
+                    out.push(note);
+                }
+            }
+        }
+        out
+    }
+
+    /// The team's other agents whose branches change some of `mine`, each with those files.
+    pub(super) fn overlaps(
+        &self,
+        project: &str,
+        base: &str,
+        team: &str,
+        role: &str,
+        mine: &[String],
+    ) -> Vec<(String, Vec<String>)> {
+        let mut out = vec![];
+        for (other, other_branch) in self.team_branches(project, team).iter().filter(|(o, _)| o != role) {
+            let theirs = git(project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
+            let shared: BTreeSet<String> =
+                theirs.split('\0').filter(|p| mine.iter().any(|m| m == p)).map(String::from).collect();
+            if !shared.is_empty() {
+                out.push((other.clone(), shared.into_iter().collect()));
+            }
+        }
+        out
+    }
+
+    /// The plain diff the viewer reads, whatever the person's own git settings say.
+    pub(super) fn plain_diff(cwd: &str, args: &[&str]) -> String {
+        let plain =
+            ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+        // a container agent's copy runs git with the brain's own config, quotePath off included, and no `-c`
+        let plain = if worktree::is_clone(cwd) { &plain[2..] } else { &plain[..] };
+        let out = git(cwd, &[plain, args].concat()).out;
+        if out.len() > MAX_DIFF { String::new() } else { out }
+    }
+
+    /// Show conflicts: what merging would leave in each conflicting file, markers included, against the base.
+    pub fn conflict_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let files = conflicts(&project, &base, &branch).unwrap_or_default();
+        let tree = git(&project, &["merge-tree", "--write-tree", "--no-messages", &base, &branch]);
+        let tree_id = tree.out.split_whitespace().next().unwrap_or("").to_string();
+        let mut args = vec![base.as_str(), tree_id.as_str(), "--"];
+        args.extend(files.iter().map(String::as_str));
+        let diff =
+            if files.is_empty() || tree_id.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
+        Ok(json!({"title": format!("Conflicts with {base}"), "files": files, "diff": diff}))
+    }
+
+    /// Compare with another agent: the files both changed, from its branch to this one.
+    pub fn compare_view(&self, team: &str, role: &str, other: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let Some((_, theirs)) = self.team_branches(&project, team).into_iter().find(|(o, _)| o == other) else {
+            return Err(err(format!("{other} has no branch in this team.")));
+        };
+        let names = |b: &str| git(&project, &["diff", "--name-only", "-z", &format!("{base}...{b}")]).out;
+        let (mine, them) = (names(&branch), names(&theirs));
+        let shared: Vec<&str> =
+            mine.split('\0').filter(|p| !p.is_empty() && them.split('\0').any(|t| t == *p)).collect();
+        let mut args = vec![theirs.as_str(), branch.as_str(), "--"];
+        args.extend(shared.iter().copied());
+        let diff = if shared.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
+        Ok(json!({"title": format!("{role} compared with {other}"), "files": shared, "diff": diff}))
+    }
+
+    /// Show unsaved changes: what the agent's copy has not committed yet.
+    pub fn unsaved_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (_, _, _, path) = self.worktree(team, role)?;
+        if !Path::new(&path).is_dir() {
+            return Err(err(format!("{role}'s copy is gone.")));
+        }
+        // -z: "XY path", unquoted, and after a rename or copy (R, C) one more entry with its old path, skipped
+        let status = git(&path, &["status", "--porcelain", "-z", "--untracked-files=all"]).out;
+        let (mut files, mut entries) = (vec![], status.split('\0'));
+        while let Some(e) = entries.next() {
+            if let Some(path) = e.get(3..).filter(|p| !p.is_empty()) {
+                files.push(path);
+            }
+            if e.starts_with(['R', 'C']) {
+                entries.next();
+            }
+        }
+        Ok(
+            json!({"title": format!("{role}'s unsaved changes"), "files": files, "diff": Self::plain_diff(&path, &["HEAD"])}),
+        )
+    }
+
+    /// The branch, its tip, diff and counts as `get` reads them. Starts no test run.
+    pub(crate) fn note_branch(&self, team: &str, role: &str) -> Result<NoteBranch, ReviewError> {
+        let (project, base, branch, path) = self.worktree(team, role)?;
+        let diff = branch_diff(&project, &base, &branch);
+        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
+        let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
+        let files = self.files(&project, &base, &branch);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
+        Ok(NoteBranch {
+            diff: (diff.len() <= MAX_DIFF).then_some(diff),
+            shared: self.overlaps(&project, &base, team, role, &changed),
+            changed,
+            project,
+            branch,
+            path,
+            tip,
+            ahead,
+            uncommitted,
+            live,
+        })
+    }
+}

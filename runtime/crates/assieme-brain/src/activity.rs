@@ -3,7 +3,7 @@
 //! Undo exists only where it really undoes something. A message already delivered, or memory already freed, has none.
 //! The brain checks the time limit, never the app.
 use crate::prelude::*;
-use crate::util::is_set;
+use crate::util::{is_set, text};
 use crate::{launch, live, newteam, permissions, preset, quiet, settings, status, team};
 use serde_json::json;
 
@@ -46,10 +46,6 @@ pub fn register_merge(review: Arc<Review>) {
 pub fn undone(entries: &[Value]) -> BTreeSet<String> {
     let undoes = |e: &&Value| matches!(e["action"].as_str(), Some("undo" | "undo-merge"));
     entries.iter().filter(undoes).filter_map(|e| e["of"].as_str()).map(String::from).collect()
-}
-
-fn text<'a>(e: &'a Value, k: &str) -> &'a str {
-    e[k].as_str().unwrap_or("")
 }
 
 fn ok(e: &Value) -> bool {

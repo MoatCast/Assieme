@@ -8,9 +8,9 @@ use crate::prelude::*;
 use crate::quiet;
 use serde_json::json;
 
-pub const TICKET_EVIDENCE: usize = 3; // most recent blocked calls of the class
-pub const TICKET_TEXT_MAX: usize = 300; // characters per command, error and task line
-pub const TICKET_EDITED_MAX: usize = 10; // file names
+const TICKET_EVIDENCE: usize = 3; // most recent blocked calls of the class
+const TICKET_TEXT_MAX: usize = 300; // characters per command, error and task line
+const TICKET_EDITED_MAX: usize = 10; // file names
 
 /// "blocked_<class>" names a class.
 pub fn blocker_of(detector: &str) -> Option<Blocker> {

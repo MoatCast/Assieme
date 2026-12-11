@@ -1,0 +1,446 @@
+//! Merging, undoing and discarding a branch, archiving its copy, and opening a pull request.
+use super::*;
+
+/// What Undo needs to bring a merged agent back; it is also the row's `restore` in the Activity log.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Undo {
+    team: String,
+    role: String,
+    project: String,
+    base: String,
+    branch: String,
+    path: String,
+    tip: String,
+    old: String,
+    new: String,
+    notes: Vec<String>,
+    archived: bool,
+    clone: bool,
+    kept: bool,
+}
+
+impl Review {
+    /// Set them aside and merge: the base checkout's own changes are stashed, then the merge runs. They stay in the
+    /// stash for the person; a merge that then fails puts them back.
+    pub fn merge_set_aside(&self, team: &str, role: &str, tip: &str, force: bool) -> Result<Value, ReviewError> {
+        let (project, base, ..) = self.worktree(team, role)?;
+        set_aside(&project, &base, role, || self.merge(team, role, tip, force))
+    }
+
+    pub(super) fn write_log(&self, mut entry: Value) {
+        entry["at"] = json!(crate::quiet::stamp(status::now_utc()));
+        entry["by"] = json!("you");
+        entry["ok"] = json!(true);
+        live::log(&self.log.clone().unwrap_or_else(live::log_path), &entry);
+    }
+
+    pub(super) fn same_tip(project: &str, branch: &str, expected: &str, role: &str) -> Result<(), ReviewError> {
+        if tip(project, branch) == expected {
+            Ok(())
+        } else {
+            Err(err(format!("{role} added commits since you looked. Look again first.")))
+        }
+    }
+
+    /// Keep the tip under refs/assieme, stop the agent, remove its folder and branch. Returns what went wrong, if
+    /// anything. The branch must go: `worktree::ensure` refuses a role whose branch has no worktree.
+    pub(super) fn archive(&self, name: &str, role: &str, at: [&str; 3], tip: &str, force: bool) -> Option<String> {
+        let [project, branch, path] = at;
+        let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let keep = format!("refs/assieme/archive/{name}/{role}/{secs}");
+        if !git(project, &["update-ref", &keep, tip]).ok() {
+            return Some("Couldn't set its work aside, so its copy was left in place.".into());
+        }
+        let agent = match self.agent(name, role) {
+            Ok(a) => a,
+            Err(e) => return Some(e.message),
+        };
+        if let Some(address) = agent["address"].as_str()
+            && let Err(e) = self.rt.kill(address)
+        {
+            return Some(format!("Couldn't stop {role}: {e}"));
+        }
+        if worktree::is_clone(path) {
+            self.sync(name); // its last commits live only in the copy until now
+        }
+        // a commit made after the person looked, before the agent stopped: `branch -D` below would lose it
+        let late = self::tip(project, branch);
+        let mut late_note = None;
+        if !late.is_empty() && late != tip {
+            if !git(project, &["update-ref", &format!("{keep}-late"), &late]).ok() {
+                return Some(format!(
+                    "{role} committed after you looked, and that commit couldn't be set aside, so its copy was left in place."
+                ));
+            }
+            late_note = Some(format!("{role} committed after you looked; that commit is kept under {keep}-late."));
+        }
+        if self.kept(name).contains_key(role) {
+            // brought over (step 30): its folder and branch belong to the other tool
+            if let Err(e) = newteam::team_folder(&self.teams, name).and_then(|f| newteam::clear_worktree(&f, role)) {
+                return Some(e.message);
+            }
+            let short = path.replacen(&crate::rules::home(), "~", 1);
+            return Some(format!(
+                "Its folder stays in {short}: {} owns it.",
+                worktree::tool_name(path).unwrap_or("the tool it came from")
+            ));
+        }
+        self.archive_script(project, name, role, path);
+        if worktree::is_clone(path) {
+            // a container agent's copy: its commits are already in the project
+            if dirty(path) && !force {
+                return Some("Its copy has uncommitted changes, so it was left in place.".into());
+            }
+            let head = git(path, &["rev-parse", "HEAD"]);
+            let safe = head.ok() && {
+                let (h, to) = (head.out.trim(), if late.is_empty() { tip } else { &late });
+                h.is_empty() || git(project, &["merge-base", "--is-ancestor", h, to]).ok()
+            };
+            if !safe {
+                return Some("Its copy has commits Assieme couldn't bring back, so it was left in place.".into());
+            }
+            let _ = std::fs::remove_dir_all(path);
+        } else if Path::new(path).is_dir() {
+            let r =
+                git(project, &[&["worktree", "remove"][..], if force { &["--force"] } else { &[] }, &[path]].concat());
+            if !r.ok() {
+                return Some(format!("Couldn't clean up its copy: {}", r.err.trim()));
+            }
+        }
+        if !branch.starts_with(&format!("assieme/{name}/")) {
+            // brought over, its folder gone meanwhile: never theirs
+            return Some(format!("Its branch {branch} isn't Assieme's, so it was left as it is."));
+        }
+        let r = git(project, &["branch", "-D", branch]);
+        (!r.ok()).then(|| format!("Couldn't delete its branch: {}", r.err.trim())).or(late_note)
+    }
+
+    /// The team's archive script (brought over, step 30) in the copy about to go, if the person said yes to it.
+    pub(super) fn archive_script(&self, project: &str, name: &str, role: &str, path: &str) {
+        if worktree::is_clone(path) {
+            return; // a container agent wrote these files; they never run on the Mac
+        }
+        let line = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
+            .and_then(|t| t.get("scripts")?.get("archive")?.as_str().map(String::from));
+        let Some(line) =
+            line.filter(|l| !l.is_empty() && Path::new(path).is_dir() && scripts::allowed(name, "archive", l))
+        else {
+            return;
+        };
+        let got = scripts::run(&line, path, project, None, 300.0);
+        let ok = got["ok"] == true;
+        let reason = if ok { "Ran the team archive script" } else { "The archive script didn't finish" };
+        let detail = got["output"].as_str().unwrap_or("");
+        live::record(live::Record {
+            action: "archive-script",
+            agent: role,
+            reason,
+            failed: !ok,
+            detail,
+            team: Some(name),
+            by: "assieme",
+            ..Default::default()
+        });
+    }
+
+    /// Merges `commit`, the one the person saw; `branch` only names the work in the message.
+    pub(super) fn do_merge(
+        &self,
+        project: &str,
+        base: &str,
+        branch: &str,
+        commit: &str,
+        role: &str,
+    ) -> Result<(String, String), ReviewError> {
+        let message = format!("Merge {role}'s work ({branch})");
+        let old = tip(project, base);
+        if let Some(checkout) = checkout_of(project, base) {
+            let merging = |c: &str| git(c, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
+            if merging(&checkout) {
+                return Err(err(format!(
+                    "Your {base} checkout is in the middle of a merge. Finish it, then merge again."
+                )));
+            }
+            let clean = !dirty(&checkout);
+            let r = git_for(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit], TESTS_TIMEOUT);
+            if !r.ok() {
+                let said = format!("{}{}", r.err, r.out);
+                let new = tip(project, base);
+                if new != old && git(project, &["merge-base", "--is-ancestor", commit, &new]).ok() {
+                    if merging(&checkout) {
+                        git(&checkout, &["merge", "--quit"]); // the commit is made; its MERGE_HEAD would block the next merge
+                    }
+                    return Ok((old, new)); // stopped after the merge commit was made (a slow post-merge hook): it stands
+                }
+                // a hook that failed or was stopped before the commit leaves the merge's files staged and no MERGE_HEAD;
+                // `reset --merge` clears them, and only a checkout that was clean has none of the person's own to lose
+                let cleared = if merging(&checkout) {
+                    Some(git(&checkout, &["merge", "--abort"]))
+                } else {
+                    clean.then(|| git(&checkout, &["reset", "--merge"]))
+                };
+                if let Some(c) = cleared.as_ref().filter(|c| !c.ok()) {
+                    let why = if c.err.contains("index.lock") {
+                        "git left .git/index.lock behind. If no git command is running there, delete that file, then run git reset --merge.".to_string()
+                    } else {
+                        format!("{} Run git reset --merge there.", c.err.trim())
+                    };
+                    return Err(err(format!(
+                        "Couldn't merge: {} The stopped merge couldn't be cleared from your {base} checkout: {why}",
+                        said.trim()
+                    )));
+                }
+                if said.contains("local changes") || said.contains("untracked working tree files") {
+                    return Err(err(LOCAL_CHANGES));
+                }
+                if cleared.is_none() {
+                    return Err(err(format!(
+                        "Couldn't merge: {} Check git status in your {base} checkout: the stopped merge may have left files staged there.",
+                        said.trim()
+                    )));
+                }
+                return Err(err(format!("Couldn't merge: {}", said.trim())));
+            }
+        } else {
+            // main isn't checked out anywhere, so no files to update
+            let tree = git(project, &["merge-tree", "--write-tree", base, commit]);
+            if !tree.ok() {
+                // exit 1 still prints a tree, with conflict markers in its files
+                return Err(err(format!(
+                    "Couldn't merge: {}",
+                    if tree.err.is_empty() { &tree.out } else { &tree.err }.trim()
+                )));
+            }
+            let tree_id = tree.out.split_whitespace().next().unwrap_or("");
+            let made = git(project, &["commit-tree", tree_id, "-p", base, "-p", commit, "-m", &message]);
+            let done = git(project, &["update-ref", &format!("refs/heads/{base}"), made.out.trim(), &old]);
+            if !made.ok() || !done.ok() {
+                return Err(err(format!(
+                    "Couldn't merge: {}",
+                    if made.err.is_empty() { &done.err } else { &made.err }.trim()
+                )));
+            }
+        }
+        Ok((old, tip(project, base)))
+    }
+
+    pub fn merge(&self, team: &str, role: &str, tip: &str, force: bool) -> Result<Value, ReviewError> {
+        let out = self.merged(team, role, tip, force)?;
+        tasks::merged(team, role, out["base"].as_str().unwrap_or(""), out["undo"].as_str().unwrap_or(""), None);
+        Ok(out)
+    }
+
+    pub(super) fn merged(&self, team: &str, role: &str, expected: &str, force: bool) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let (project, base, branch, path) = self.worktree(team, role)?;
+        Self::same_tip(&project, &branch, expected, role)?;
+        if self.ahead(&project, &base, expected) == 0 {
+            return Err(err(format!("{role} has nothing new to merge.")));
+        }
+        if dirty(&path) {
+            return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
+        }
+        if let Some(found) = conflicts(&project, &base, expected).filter(|f| !f.is_empty()) {
+            return Err(err(format!(
+                "This conflicts with {base} in {}. Ask {role} to fix that first.",
+                found.join(", ")
+            )));
+        }
+        let tests = lock(&self.state).tests.get(&(project.clone(), expected.to_string())).map(|t| t["state"].clone());
+        let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
+        if !force {
+            match &tests {
+                None => {
+                    return Err(err("The tests have not run on this commit yet. Open Review to run them, then merge."));
+                }
+                Some(s) if s == "bad" || s == "running" => {
+                    return Err(err("The tests have not passed on this branch."));
+                }
+                _ => {}
+            }
+        }
+        if !force && agent["working"] == true {
+            return Err(err(format!("{role} is still working.")));
+        }
+        let notes: BTreeSet<String> =
+            self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
+        let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
+        let (old, new) = self.do_merge(&project, &base, &branch, expected, role)?;
+        // the merge stands: old notes showing again is the lesser problem
+        let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
+        let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
+        let problem = self.archive(team, role, [&project, &branch, &path], expected, false);
+        let uid = uuid::Uuid::new_v4().simple().to_string();
+        let undo = Undo {
+            team: team.into(),
+            role: role.into(),
+            project,
+            base: base.clone(),
+            branch,
+            path,
+            tip: expected.into(),
+            old,
+            new,
+            notes: notes.into_iter().collect(),
+            archived: problem.is_none(),
+            clone,
+            kept,
+        };
+        self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
+                              "title": format!("Merged {role} into {base}"),
+                              "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
+        lock(&self.state).undos.insert(uid.clone(), undo);
+        Ok(
+            json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests}),
+        )
+    }
+
+    /// After a brain restart the undo record is only in the Activity row's `restore`: take it back, unless still held.
+    pub fn remember(&self, id: &str, restore: &Value) {
+        if let Ok(undo) = serde_json::from_value::<Undo>(restore.clone()) {
+            lock(&self.state).undos.entry(id.to_string()).or_insert(undo);
+        }
+    }
+
+    pub fn undo(&self, id: &str) -> Result<Value, ReviewError> {
+        let (out, team) = self.undone(id)?;
+        tasks::unmerged(&team, id, None);
+        Ok(out)
+    }
+
+    pub(super) fn undone(&self, id: &str) -> Result<(Value, String), ReviewError> {
+        let _op = lock(&self.lock);
+        if !lock(&self.state).undos.contains_key(id)
+            && let Some(row) = live::recent_actions(self.log.as_deref(), 500).into_iter().find(|r| r["id"] == id)
+        {
+            self.remember(id, &row["restore"]); // after a brain restart the record is only in the Activity log
+        }
+        let rec = lock(&self.state).undos.get(id).cloned().ok_or_else(|| err("This can no longer be undone here."))?;
+        let Undo { project, base, branch, path, .. } = &rec;
+        if tip(project, base) != rec.new {
+            return Err(err(format!("{base} has moved on since the merge, so it can't be undone here.")));
+        }
+        let remote = format!("refs/remotes/origin/{base}");
+        if git(project, &["rev-parse", "--verify", "--quiet", &remote]).ok()
+            && git(project, &["merge-base", "--is-ancestor", &rec.new, &remote]).ok()
+        {
+            return Err(err("This merge has already reached origin, so it can't be undone here."));
+        }
+        if rec.archived && (has_branch(project, branch) || Path::new(path).exists()) {
+            return Err(err(format!("{} has started again, so this can't be undone here.", rec.role)));
+        }
+        let r = match checkout_of(project, base) {
+            Some(checkout) => git(&checkout, &["reset", "--keep", &rec.old]),
+            None => git(project, &["update-ref", &format!("refs/heads/{base}"), &rec.old, &rec.new]),
+        };
+        if !r.ok() {
+            return Err(err(format!(
+                "Your {base} checkout has uncommitted changes in the same files. Commit or set them aside, then undo again."
+            )));
+        }
+        if !has_branch(project, branch) {
+            git(project, &["branch", branch, &rec.tip]);
+        }
+        if !Path::new(path).is_dir() && !rec.clone {
+            // a container's copy is cloned again when it starts
+            let r = git(project, &["worktree", "add", path, branch]);
+            if !r.ok() {
+                return Err(err(format!("The merge is undone, but its copy didn't come back: {}", r.err.trim())));
+            }
+        }
+        if rec.kept {
+            // brought over: it works in that folder on that branch again
+            let back = Map::from_iter([("worktree".to_string(), json!(path)), ("branch".to_string(), json!(branch))]);
+            newteam::team_folder(&self.teams, &rec.team)
+                .and_then(|f| newteam::rewrite_role(&f, &rec.role, &back))
+                .map_err(|e| err(e.message))?;
+        }
+        let rest = Self::ignored(project).difference(&rec.notes.iter().cloned().collect()).cloned().collect();
+        let _ = Self::set_ignored(project, &rest);
+        lock(&self.state).undos.remove(id);
+        self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": rec.team, "agent": rec.role,
+                              "action": "undo-merge", "of": id, "undo": false, "title": format!("Undid the merge of {}", rec.role),
+                              "reason": "Its work is back, ready to review."}));
+        Ok((json!({"role": rec.role, "base": base}), rec.team))
+    }
+
+    pub fn discard(&self, team: &str, role: &str, tip: &str) -> Result<Value, ReviewError> {
+        let out = self.discarded(team, role, tip)?;
+        tasks::discarded(team, role, None);
+        Ok(out)
+    }
+
+    pub(super) fn discarded(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let (project, _, branch, path) = self.worktree(team, role)?;
+        Self::same_tip(&project, &branch, expected, role)?;
+        self.agent(team, role)?;
+        let notes: BTreeSet<String> =
+            self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
+        Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect())
+            .map_err(|e| err(e.to_string()))?;
+        (lock(&self.on_archive))(team, role);
+        let problem = self.archive(team, role, [&project, &branch, &path], expected, true);
+        self.write_log(
+            json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "discard",
+                              "tip": expected, "undo": false, "title": format!("Discarded {role}'s work"),
+                              "reason": problem.as_deref().unwrap_or("Its copy was removed.")}),
+        );
+        Ok(json!({"role": role, "problem": problem}))
+    }
+
+    pub fn pull_request(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        let origin = git(&project, &["remote", "get-url", "origin"]);
+        if !origin.ok() {
+            return Err(err("This project has no remote called origin, so there's nowhere to open a pull request."));
+        }
+        // a password prompt would hang the brain
+        let env = crate::runtime::clean_env(&std::env::vars().collect())
+            .into_iter()
+            .chain([("GIT_TERMINAL_PROMPT".into(), "0".into())]);
+        let mut push = Command::new("git");
+        push.args(["-C", &project, "push", "-u", "origin", &branch]).env_clear().envs(env);
+        let pushed = setup::run(push, None, PUSH_TIMEOUT).map_err(|e| err(format!("Couldn't push the branch: {e}")))?;
+        let pushed = pushed.ok_or_else(|| err("Couldn't push the branch: it took over 2 minutes."))?;
+        if !pushed.status.success() {
+            return Err(err(format!("Couldn't push the branch: {}", String::from_utf8_lossy(&pushed.stderr).trim())));
+        }
+        let logged = |title: &str| {
+            self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "undo": false,
+                                  "action": "pull-request", "title": title, "reason": format!("Pushed {branch} to origin.")}));
+        };
+        let elsewhere = json!({"url": null, "detail": "The branch is pushed. Open the pull request on your git host."});
+        let Some(gh) = setup::agent_path("gh") else {
+            logged(&format!("Pushed {role}'s branch for a pull request"));
+            let github = Regex::new(r"github\.com[:/](.+?)(?:\.git)?/?$").expect("a pattern");
+            return Ok(github.captures(origin.out.trim()).map_or(
+                elsewhere,
+                |g| json!({"url": format!("https://github.com/{}/compare/{base}...{branch}?expand=1", &g[1])}),
+            ));
+        };
+        let mut pr = Command::new(gh);
+        pr.args(["pr", "create", "--fill", "--base", &base, "--head", &branch]).current_dir(&project);
+        let Some(r) = setup::run(pr, None, PUSH_TIMEOUT).map_err(|e| err(e.to_string()))? else {
+            return Err(err("The branch is pushed, but the pull request didn't open: it took over 2 minutes."));
+        };
+        let (stdout, stderr) = (String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+        let url = Regex::new(r"https://\S+")
+            .expect("a pattern")
+            .find(&format!("{stdout}{stderr}"))
+            .map(|m| m.as_str().to_string());
+        if let Some(url) = url.filter(|_| r.status.success() || stderr.contains("already exists")) {
+            logged(&format!("Opened a pull request for {role}"));
+            return Ok(json!({"url": url}));
+        }
+        if stderr.contains("known GitHub host") {
+            // a remote gh knows nothing about: nothing went wrong
+            logged(&format!("Pushed {role}'s branch for a pull request"));
+            return Ok(elsewhere);
+        }
+        logged(&format!("Pushed {role}'s branch; the pull request didn't open"));
+        Err(err(format!("The branch is pushed, but the pull request didn't open: {}", stderr.trim())))
+    }
+}

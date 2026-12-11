@@ -1,0 +1,516 @@
+//! Review and merge: each agent's branch, its diff and checks, and what the person decides about it.
+//!
+//! Git is the source of truth: the branches `assieme/<team>/<role>` are the list. The brain keeps only test results
+//! per commit and undo records, both in memory. Refusals are a `ReviewError` with a sentence for the screen.
+use crate::prelude::*;
+use crate::server::Handler;
+use crate::team::{ROLE, TEAM};
+use crate::util::{self, lock};
+use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha1::Digest;
+use std::any::Any;
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+mod git;
+mod merge;
+mod tests_run;
+mod views;
+use git::*;
+pub(crate) use git::{status, tip};
+use merge::*;
+pub use tests_run::test_command;
+use tests_run::*;
+pub(crate) use views::NoteBranch;
+pub use views::{claude_said, codex_said};
+
+const MAX_DIFF: usize = 2_000_000;
+const TEAM_TESTS: &str = "team-tests.json";
+const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
+const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
+const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
+const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
+const LOCAL_CHANGES: &str =
+    "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
+
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").expect("a fixed pattern"));
+static NOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^[\s`>]*ASSIEME-NOTE\s+(\{.*\})").expect("a fixed pattern"));
+
+static CANT_START: LazyLock<Regex> =
+    // a Tauri crate checked out without its built frontend (`frontendDist`, gitignored) can't compile
+    LazyLock::new(|| {
+        Regex::new(
+            r"(?i)No module named pytest|Failed to spawn|command not found|`frontendDist` configuration is set to",
+        )
+        .expect("a pattern")
+    });
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewError {
+    pub message: String,
+    pub detail: String,
+}
+
+impl From<ReviewError> for BrainError {
+    fn from(e: ReviewError) -> BrainError {
+        BrainError { message: e.message, detail: Some(e.detail).filter(|d| !d.is_empty()) }
+    }
+}
+
+fn err(message: impl Into<String>) -> ReviewError {
+    ReviewError { message: message.into(), detail: String::new() }
+}
+
+fn check(state: &str, text: &str, detail: &str) -> Value {
+    json!({"state": state, "text": text, "detail": detail})
+}
+
+fn text_of(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), String::from)
+}
+
+fn team_file(folder: &Path) -> Option<toml::Table> {
+    toml::from_str(&std::fs::read_to_string(folder.join("team.toml")).ok()?).ok()
+}
+
+type Kept = BTreeMap<String, (String, String)>;
+
+#[derive(Default)]
+struct State {
+    tests: BTreeMap<(String, String), Value>,
+    test_locks: BTreeMap<String, Arc<Mutex<()>>>,
+    undos: BTreeMap<String, Undo>,
+    transcripts: BTreeMap<PathBuf, (SystemTime, Box<dyn Any + Send>)>,
+    /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
+    waiting: BTreeMap<String, (String, Vec<Value>)>,
+}
+
+/// Tells the preview of (team, role) to stop; what it answers says whether one was running.
+pub type OnArchive = dyn Fn(&str, &str) -> Value + Send + Sync;
+
+/// Review: each agent's branch, its checks, merge, undo and discard.
+pub struct Review {
+    rt: Runtime,
+    teams: PathBuf,
+    lock: Mutex<()>, // one merge, undo or discard at a time
+    state: Arc<Mutex<State>>,
+    on_archive: Mutex<Box<OnArchive>>,
+    /// The Activity log; None is the brain's own.
+    pub log: Option<PathBuf>,
+    /// Each team's test command, as the person chose it (§15).
+    pub team_tests: PathBuf,
+}
+
+impl Review {
+    pub fn new(rt: Runtime, teams: PathBuf) -> Review {
+        Review {
+            rt,
+            teams,
+            lock: Mutex::new(()),
+            state: Arc::default(),
+            on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
+            log: None,
+            team_tests: crate::quiet::state_dir().join(TEAM_TESTS),
+        }
+    }
+
+    /// The brain stops the agent's preview before its folder goes.
+    pub fn set_on_archive(&self, f: Box<OnArchive>) {
+        *lock(&self.on_archive) = f;
+    }
+
+    fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
+        let labels = name.map(|n| BTreeMap::from([(TEAM.to_string(), n.to_string())])).unwrap_or_default();
+        let rows = self.rt.list(&labels, true).map_err(|_| err("The runtime did not answer."))?; // `agent` re-maps this to the UNKNOWN text
+        let of = |r: &Value| r["labels"][TEAM].as_str().map(String::from);
+        Ok(rows.into_iter().filter(|r| of(r).is_some_and(|t| name.is_none_or(|n| n == t))).collect())
+    }
+
+    fn known_teams(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for e in std::fs::read_dir(&self.teams).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue; // a team folder being swapped in
+            }
+            let project = team_file(&e.path()).and_then(|t| t.get("project")?.as_str().map(String::from));
+            if let Some(p) = project.filter(|p| Path::new(p).is_dir()) {
+                out.insert(e.file_name().to_string_lossy().into_owned(), p);
+            }
+        }
+        for r in self.rows(None).unwrap_or_default() {
+            // started from the command line: no saved folder
+            if let Some((head, _)) = r["cwd"].as_str().unwrap_or("").split_once("/.assieme/worktrees/")
+                && Path::new(head).is_dir()
+            {
+                out.entry(r["labels"][TEAM].as_str().unwrap_or("").to_string()).or_insert(head.to_string());
+            }
+        }
+        out
+    }
+
+    /// Bring a team's container branches back; a team that does not load is not synced.
+    fn sync(&self, name: &str) {
+        let loaded = newteam::team_folder(&self.teams, name).ok().and_then(|f| preset::load(&f, true).ok());
+        if let Some(team) = loaded {
+            worktree::sync(&team);
+        }
+    }
+
+    fn project(&self, name: &str) -> Result<String, ReviewError> {
+        if !newteam::valid_team_name(name) {
+            return Err(err(format!("{name} is not a team name.")));
+        }
+        self.known_teams().remove(name).ok_or_else(|| err(format!("Can't find the project for team {name}.")))
+    }
+
+    /// An agent's project, base branch, branch and worktree folder; an error when it has no branch.
+    pub fn worktree(&self, team: &str, role: &str) -> Result<(String, String, String, String), ReviewError> {
+        if !NAME.is_match(role) {
+            return Err(err(format!("{role:?} is not an agent name.")));
+        }
+        let project = self.project(team)?;
+        let (branch, path) = self
+            .kept(team)
+            .remove(role)
+            .unwrap_or_else(|| (format!("assieme/{team}/{role}"), format!("{project}/.assieme/worktrees/{role}")));
+        self.sync(team);
+        if !has_branch(&project, &branch) {
+            return Err(err(format!("{role} has no branch to review. It may have been merged or discarded.")));
+        }
+        Ok((project.clone(), self.base(&project)?, branch, path))
+    }
+
+    pub fn team_live(&self, team: &str) -> bool {
+        self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
+    }
+
+    fn base(&self, project: &str) -> Result<String, ReviewError> {
+        let head = git(project, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+        let head = head.ok().then(|| head.out.trim().strip_prefix("origin/").map(String::from)).flatten();
+        let current = git(project, &["branch", "--show-current"]).out.trim().to_string();
+        let names = head.into_iter().chain(["main".into(), "master".into(), current]);
+        names
+            .into_iter()
+            .find(|n| !n.is_empty() && has_branch(project, n))
+            .ok_or_else(|| err("This project has no main branch to compare with."))
+    }
+
+    /// {role: (branch, folder)} of the team's agents brought over in their own worktree (step 30), while that folder
+    /// is there.
+    fn kept(&self, name: &str) -> Kept {
+        let roles = newteam::team_folder(&self.teams, name)
+            .ok()
+            .and_then(|f| team_file(&f))
+            .and_then(|t| t.get("role")?.as_array().cloned());
+        let field = |r: &toml::Value, k: &str| r.get(k)?.as_str().filter(|s| !s.is_empty()).map(String::from);
+        let found = roles
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| Some((field(r, "name")?, (field(r, "branch")?, field(r, "worktree")?))))
+            .collect::<Kept>();
+        found.into_iter().filter(|(_, v)| Path::new(&v.1).is_dir()).collect()
+    }
+
+    fn team_branches(&self, project: &str, name: &str) -> Vec<(String, String)> {
+        let prefix = format!("refs/heads/assieme/{name}/");
+        let out = git(project, &["for-each-ref", "--format=%(refname)", &prefix]).out;
+        let kept = self.kept(name);
+        let own = out.split_whitespace().filter_map(|r| r.strip_prefix(&prefix)).filter(|r| !kept.contains_key(*r));
+        let mut all: Vec<(String, String)> = own.map(|r| (r.to_string(), format!("assieme/{name}/{r}"))).collect();
+        all.extend(kept.into_iter().map(|(k, v)| (k, v.0)));
+        all
+    }
+
+    fn ahead(&self, project: &str, base: &str, branch: &str) -> usize {
+        let r = git(project, &["rev-list", "--count", &format!("{base}..{branch}")]);
+        if r.ok() { r.out.trim().parse().unwrap_or(0) } else { 0 }
+    }
+
+    /// Every agent's branch with commits main doesn't have, including those of stopped teams.
+    pub fn waiting(&self) -> Vec<Value> {
+        let (mut out, teams) = (vec![], self.known_teams());
+        for (name, project) in &teams {
+            let name = name.as_str();
+            self.sync(name);
+            // every input below is a ref (branches, origin's HEAD, the current branch) or the kept worktrees: one
+            // git call tells whether any moved since the last answer
+            let refs = git(
+                project,
+                &[
+                    "for-each-ref",
+                    "--format=%(HEAD)%(refname) %(objectname) %(symref)",
+                    "refs/heads",
+                    "refs/remotes/origin/HEAD",
+                ],
+            );
+            let key = refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(name), refs.out));
+            // cloned out: `with_tests` takes the same lock
+            let cached = key.as_ref().and_then(|key| {
+                lock(&self.state).waiting.get(name).filter(|(seen, _)| seen == key).map(|(_, rows)| rows.clone())
+            });
+            if let Some(rows) = cached {
+                out.extend(rows.iter().map(|r| self.with_tests(project, r)));
+                continue;
+            }
+            let mut mine = vec![];
+            let Ok(base) = self.base(project) else { continue }; // not a repository any more, or no commits yet
+            for (role, branch) in self.team_branches(project, name) {
+                let ahead = self.ahead(project, &base, &branch);
+                let last = git(project, &["log", "-1", "--format=%H%n%ct%n%s", &format!("refs/heads/{branch}")]).out;
+                let mut f = last.lines();
+                let (tip, at, subject) = (f.next().unwrap_or(""), f.next().unwrap_or("0"), f.next().unwrap_or(""));
+                if ahead > 0 {
+                    let names = git(project, &["diff", "--name-only", "-z", &format!("{base}...{branch}")]).out;
+                    let files: Vec<&str> = names.split('\0').filter(|f| !f.is_empty()).collect();
+                    mine.push(json!({"team": name, "project": util::file_name(project), "role": role, "branch": branch,
+                                    "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject,
+                                    "files": files}));
+                }
+            }
+            if let Some(key) = key {
+                lock(&self.state).waiting.insert(name.to_string(), (key, mine.clone()));
+            }
+            out.extend(mine.iter().map(|r| self.with_tests(project, r)));
+        }
+        lock(&self.state).waiting.retain(|name, _| teams.contains_key(name));
+        out.sort_by_key(|w| (w["team"].to_string(), w["role"].to_string()));
+        out
+    }
+
+    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here.
+    fn with_tests(&self, project: &str, row: &Value) -> Value {
+        let mut row = row.clone();
+        let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
+        row["tests"] = stored
+            .filter(|t| t["state"] == "ok" || t["state"] == "bad")
+            .map_or(Value::Null, |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"]}));
+        row
+    }
+
+    fn files(&self, project: &str, base: &str, branch: &str) -> Vec<Value> {
+        numstat(&git(project, &["diff", "--numstat", "-z", "-M", &format!("{base}...{branch}")]).out)
+    }
+
+    /// The agent's state; an error when the core doesn't answer, which is not the same as "not running".
+    fn agent(&self, name: &str, role: &str) -> Result<Value, ReviewError> {
+        let mine = |r: &&Value| r["labels"][ROLE] == role && r["state"] == "live";
+        let rows = self.rows(Some(name)).map_err(|_| err(UNKNOWN.replace("{role}", role)))?;
+        let Some(r) = rows.iter().filter(mine).max_by_key(|r| r["created_ms"].as_i64().unwrap_or(0)) else {
+            return Ok(json!({"live": false, "working": false, "address": null}));
+        };
+        Ok(json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]}))
+    }
+
+    fn ignored(project: &str) -> BTreeSet<String> {
+        let text = std::fs::read_to_string(Path::new(project).join(".assieme/review-ignored.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn set_ignored(project: &str, ids: &BTreeSet<String>) -> std::io::Result<()> {
+        let path = Path::new(project).join(".assieme/review-ignored.json");
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+        std::fs::write(path, json!(ids).to_string())
+    }
+
+    pub fn get(&self, team: &str, role: &str, retest: bool, run_tests: bool) -> Result<Value, ReviewError> {
+        let (project, base, branch, path) = self.worktree(team, role)?;
+        let (tip, mut files) = (tip(&project, &branch), self.files(&project, &base, &branch));
+        let diff = branch_diff(&project, &base, &branch);
+        let too_big = diff.len() > MAX_DIFF;
+        for f in &mut files {
+            f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
+        }
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
+        let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
+        tests["id"] = json!("tests");
+        let mut checks = vec![tests];
+        let conflicts = match conflicts(&project, &base, &branch) {
+            None => ("none", "Couldn't check for conflicts".to_string()),
+            Some(f) if f.is_empty() => ("ok", format!("No conflicts with {base}")),
+            Some(f) => {
+                let more = if f.len() > 3 { format!(" and {} more", f.len() - 3) } else { String::new() };
+                ("bad", format!("Conflicts with {base} in {}{more}", f[..f.len().min(3)].join(", ")))
+            }
+        };
+        checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
+        let overlaps: Vec<String> = self
+            .overlaps(&project, &base, team, role, &changed)
+            .into_iter()
+            .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
+            .collect();
+        let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
+        checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
+        if dirty(&path) {
+            checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
+        }
+        Ok(
+            json!({"team": team, "role": role, "project": util::file_name(&project), "base": base, "branch": branch, "tip": tip,
+                  "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
+                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
+                  "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
+        )
+    }
+
+    /// What a board card shows about this agent's branch, or None when it has none. The tests never start here.
+    pub fn card(&self, team: &str, role: &str) -> Option<Value> {
+        let (project, base, branch, path) = self.worktree(team, role).ok()?;
+        let (tip, files, ahead) =
+            (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
+        let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
+        let tests = (ahead > 0)
+            .then(|| self.tests_check(team, &project, &path, &tip, &[], false, false))
+            .map(|t| json!({"state": t["state"], "text": t["text"]}));
+        let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
+        Some(
+            json!({"ahead": ahead, "files": files.len(), "add": sum("add"), "del": sum("del"), "tests": tests, "notes": notes}),
+        )
+    }
+
+    /// Send the agent back to work; one that stopped starts again in the same worktree.
+    pub fn ask(&self, team: &str, role: &str, text: &str) -> Result<Value, ReviewError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(err("Say what should change."));
+        }
+        self.worktree(team, role)?;
+        let agent = self.agent(team, role)?;
+        let restarted = agent["live"] == true;
+        if restarted {
+            self.rt.send(agent["address"].as_str().unwrap_or(""), text, 30.0).map_err(|e| err(e.message))?;
+        } else {
+            let stopped = |m: String, detail: Option<String>| ReviewError {
+                message: format!("{role} has stopped and couldn't start again: {m}"),
+                detail: detail.unwrap_or_default(),
+            };
+            let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
+            let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
+                .map_err(|e| stopped(e.message, e.detail))?;
+            if let Some(s) = started.first().filter(|s| s.state != "running") {
+                return Err(stopped(if s.note.is_empty() { s.state.clone() } else { s.note.clone() }, None));
+            }
+        }
+        // never the words: they can be an agent's
+        self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "ask-changes",
+                              "undo": false, "title": format!("Asked {role} for changes"), "reason": ""}));
+        Ok(json!({"restarted": !restarted}))
+    }
+
+    pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {
+        let (project, _, branch, _) = self.worktree(team, role)?;
+        let n = self
+            .notes(&project, role, &branch)
+            .into_iter()
+            .find(|x| x["id"] == note)
+            .ok_or_else(|| err("This note has changed. Take another look."))?;
+        match action {
+            "fix" => {
+                let (author, file, line, text) =
+                    (text_of(&n["author"]), text_of(&n["file"]), text_of(&n["line"]), text_of(&n["text"]));
+                self.ask(team, role, &format!("{author} on {file} line {line}: {text}\n\nPlease fix it and commit."))?;
+            }
+            "ignore" => {}
+            _ => return Err(err(format!("Unknown action {action:?}."))),
+        }
+        let ids = Self::ignored(&project).into_iter().chain([note.to_string()]).collect();
+        Self::set_ignored(&project, &ids).map_err(|e| err(e.to_string()))?;
+        Ok(json!({"ok": true}))
+    }
+
+    pub fn open_editor(&self, team: &str, role: &str, file: &str, line: Option<i64>) -> Result<Value, ReviewError> {
+        let (project, base, branch, path) = self.worktree(team, role)?;
+        if !self.files(&project, &base, &branch).iter().any(|f| f["path"] == file) {
+            return Err(err("That file isn't in this diff.")); // the app's word isn't enough to open a path
+        }
+        let full = Path::new(&path).join(file).to_string_lossy().into_owned();
+        if !Path::new(&full).is_file() {
+            return Err(err("This file was deleted on this branch."));
+        }
+        let where_ = match line.filter(|l| *l > 0) {
+            Some(l) => format!("{full}:{l}"),
+            None => full.clone(),
+        };
+        let editor = EDITORS.iter().find_map(|e| setup::agent_path(e).map(|p| (*e, p)));
+        let (program, args) = match editor {
+            None => (PathBuf::from("open"), vec!["-t".to_string(), full]),
+            Some(("cursor" | "code", p)) => (p, vec!["--goto".into(), where_]),
+            Some((_, p)) => (p, vec![where_]),
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        let r =
+            setup::run(cmd, None, Duration::from_secs(15)).map_err(|e| err(format!("Couldn't open an editor: {e}")))?;
+        let r = r.ok_or_else(|| err("Couldn't open an editor: it took too long."))?;
+        if !r.status.success() {
+            return Err(err(format!("Couldn't open an editor: {}", String::from_utf8_lossy(&r.stderr).trim())));
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub fn handlers(this: Arc<Review>) -> Handlers {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct P {
+            team: String,
+            role: String,
+            tip: String,
+            id: String,
+            text: String,
+            note: String,
+            action: String,
+            file: String,
+            force: bool,
+            stash: bool,
+            other: String,
+            retest: bool,
+            run_tests: bool,
+            line: Option<i64>,
+            command: String,
+            dir: String,
+            argv: Vec<String>,
+        }
+        let h = |f: fn(&Review, P) -> Result<Value, ReviewError>| -> Handler {
+            let this = this.clone();
+            Box::new(move |p, _| {
+                let p = if p.is_null() { json!({}) } else { p };
+                Ok(f(&this, serde_json::from_value(p).map_err(|e| BrainError::new(e.to_string()))?)?)
+            })
+        };
+        vec![
+            ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
+            ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
+            (
+                "review.merge",
+                h(|r, p| {
+                    if p.stash {
+                        r.merge_set_aside(&p.team, &p.role, &p.tip, p.force)
+                    } else {
+                        r.merge(&p.team, &p.role, &p.tip, p.force)
+                    }
+                }),
+            ),
+            ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
+            ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),
+            ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),
+            ("review.undo", h(|r, p| r.undo(&p.id))),
+            ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
+            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role))),
+            ("review.ask", h(|r, p| r.ask(&p.team, &p.role, &p.text))),
+            ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
+            ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
+            ("review.test_command", h(|r, p| r.test_command(&p.team))),
+            ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
+            ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.dir, &p.argv))),
+        ]
+    }
+}
+
+/// Merge safety, against real temporary repositories: what a merge, an undo and an archive do to git, and what
+/// they refuse to touch. `merged`, `undone` and `discarded` are the public methods without the board's update.
+#[cfg(test)]
+mod tests;

@@ -237,11 +237,6 @@ pub fn models(e: &Endpoint, timeout_ms: u64) -> Result<Vec<String>, NetError> {
     Ok(listing(e, timeout_ms)?.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
 }
 
-/// What `/v1/models` says about `model`, as JSON text; "" when it is not listed.
-pub fn model_meta(e: &Endpoint, model: &str, timeout_ms: u64) -> Result<String, NetError> {
-    Ok(listing(e, timeout_ms)?.iter().find(|m| m["id"] == model).map(Value::to_string).unwrap_or_default())
-}
-
 /// A draft (no schema, `max_tokens` REASONING_BUDGET, discarded), then the answer with the draft as an assistant
 /// turn and `response_format: {type: json_schema, ...}`; temperature 0; no tools field.
 pub fn ask(e: &Endpoint, model: &str, system: &str, user: &str, schema: &Value) -> Result<Value, NetError> {

@@ -7,8 +7,8 @@ use crate::fixes::obj;
 use crate::live::{self, Record};
 use crate::prelude::*;
 use crate::quiet;
-use crate::server::{Call, Handler};
-use crate::util::{lines, words};
+use crate::server::{Method, on_all};
+use crate::util::{lines, text, words};
 use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
@@ -499,37 +499,27 @@ impl Board {
     }
 
     pub fn handlers(this: Arc<Board>) -> Handlers {
-        type F = fn(&Board, &Value) -> Result<Value, BrainError>;
-        fn s<'a>(p: &'a Value, k: &str) -> &'a str {
-            p[k].as_str().unwrap_or("")
-        }
-        let table: [(&'static str, F); 11] = [
-            ("board.get", |b, p| b.get(s(p, "team"))),
-            ("board.add", |b, p| b.add(s(p, "team"), s(p, "title"), p["role"].as_str(), s(p, "note"))),
-            ("board.assign", |b, p| b.assign(s(p, "team"), s(p, "id"), p["role"].as_str())),
-            ("board.edit", |_, p| change(s(p, "team"), s(p, "id"), p["title"].as_str(), p["note"].as_str())),
-            ("board.undo", |b, p| b.undo(s(p, "team"), s(p, "id"))),
-            ("board.for_project", |_, p| Ok(for_project(s(p, "project"), &crate::newteam::teams_dir()))),
-            ("board.move", |b, p| b.r#move(s(p, "team"), s(p, "id"), s(p, "status"))),
-            ("board.remove", |_, p| remove(s(p, "team"), s(p, "id"))),
-            ("mcp.tasks", |b, p| b.tasks(s(p, "address"))),
-            ("mcp.task_add", |b, p| b.task_add(s(p, "address"), s(p, "title"), s(p, "assignee"))),
+        let table: [(&'static str, Method<Board>); 11] = [
+            ("board.get", |b, p| b.get(text(p, "team"))),
+            ("board.add", |b, p| b.add(text(p, "team"), text(p, "title"), p["role"].as_str(), text(p, "note"))),
+            ("board.assign", |b, p| b.assign(text(p, "team"), text(p, "id"), p["role"].as_str())),
+            ("board.edit", |_, p| change(text(p, "team"), text(p, "id"), p["title"].as_str(), p["note"].as_str())),
+            ("board.undo", |b, p| b.undo(text(p, "team"), text(p, "id"))),
+            ("board.for_project", |_, p| Ok(for_project(text(p, "project"), &crate::newteam::teams_dir()))),
+            ("board.move", |b, p| b.r#move(text(p, "team"), text(p, "id"), text(p, "status"))),
+            ("board.remove", |_, p| remove(text(p, "team"), text(p, "id"))),
+            ("mcp.tasks", |b, p| b.tasks(text(p, "address"))),
+            ("mcp.task_add", |b, p| b.task_add(text(p, "address"), text(p, "title"), text(p, "assignee"))),
             ("mcp.task_set", |b, p| {
                 b.task_set(
-                    s(p, "address"),
-                    s(p, "task"),
-                    s(p, "status"),
-                    s(p, "note"),
+                    text(p, "address"),
+                    text(p, "task"),
+                    text(p, "status"),
+                    text(p, "note"),
                     crate::util::is_set(&p["waiting_for_person"]),
                 )
             }),
         ];
-        table
-            .into_iter()
-            .map(|(name, f)| {
-                let board = this.clone();
-                (name, Box::new(move |p: Value, _: &Call| f(&board, &p)) as Handler)
-            })
-            .collect()
+        on_all(&this, table)
     }
 }

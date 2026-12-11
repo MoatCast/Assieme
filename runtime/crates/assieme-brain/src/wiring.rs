@@ -1,0 +1,342 @@
+//! The brain's start-up wiring: every service, its socket methods and the 15-second loop that `asm brain` serves.
+use crate::ladder::counting::Thresholds;
+use crate::ladder::shadow;
+use crate::prelude::*;
+use crate::serve::tracked;
+use crate::server::{Handler, Loop, typed};
+use crate::{
+    actions, activity, bridge, bringover, connect, live, machine, menubar, newteam, preview, quiet, remote, review,
+};
+use crate::{schedule, scripts, serve, settings, setup, status, tasks, team, teammap};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+/// Where a team brought over came from.
+#[derive(Deserialize)]
+struct Origin {
+    tool: String,
+    label: String,
+}
+
+/// `team.start` and what comes with a team brought over (step 30): `scripts`, `allow_scripts`, `cards` and `origin`.
+#[derive(Deserialize)]
+struct StartTeam {
+    project: String,
+    task: String,
+    roles: Vec<Value>,
+    practices: Value,
+    name: Option<String>,
+    scripts: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    allow_scripts: Vec<String>,
+    #[serde(default)]
+    cards: Vec<Value>,
+    origin: Option<Origin>,
+}
+
+/// The brain's methods and its 15-second loop, which `asm brain` serves.
+pub fn brain() -> (Arc<Methods>, Loop, Loop) {
+    let home = PathBuf::from(crate::rules::home());
+    let (claude, codex) = (home.join(".claude/projects"), home.join(".codex/sessions"));
+    let (rt, teams) = (Runtime::new("assieme", None), newteam::teams_dir());
+    let scheduled = || schedule::load().iter().filter_map(|x| x["team"].as_str().map(String::from)).collect();
+    let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(scheduled)));
+    // the gate hook and the ladder's nudges: the Runner decides, the brain acts, the gate answers the hook
+    let (gate, outbox) = (crate::gate::Gate::default(), Arc::new(crate::ladder::nudge::Outbox::default()));
+    let brain = Arc::new(
+        Brain::new(claude.clone(), codex.clone(), rt.clone(), starter.clone(), Arc::new(Answers::new()))
+            .with_nudges(gate.clone(), outbox.clone()),
+    );
+    let reviews = Arc::new(review::Review::new(rt.clone(), teams));
+    activity::register_merge(reviews.clone());
+    let previews = Arc::new(preview::Previews::new(reviews.clone()));
+    previews.stop_left_behind();
+    let stopper = previews.clone();
+    reviews.set_on_archive(Box::new(move |team, role| stopper.stop(team, role))); // archiving a review stops its preview
+    let menu = Arc::new(menubar::Menubar::new(brain.clone(), reviews.clone()));
+    let watching = {
+        let menu = menu.clone();
+        move || menu.app_watching(None)
+    };
+    let announce = {
+        let watching = watching.clone();
+        move |title: &str, body: &str| {
+            if !watching() {
+                live::notify(title, body)
+            }
+        }
+    };
+    let (start, records) = (starter.clone(), starter.clone());
+    let sched = Arc::new(schedule::Scheduler::new(
+        rt.clone(),
+        Box::new(move |p, t, r, pr, n| start.start(p, t, r, pr, n, None, &[])),
+        Box::new(move || records.records()),
+        Some(Box::new(announce)),
+    ));
+    let tools = Arc::new(crate::mcptools::Tools::new(rt.clone(), brain.clone(), starter.clone(), Some(sched.clone())));
+    let me = tools.clone();
+    let board = Arc::new(tasks::Board::new(brain.clone(), reviews.clone(), Box::new(move |a| me.me(a).ok())));
+    let remotes = Arc::new(remote::Remotes::new(rt.clone()));
+
+    let mut table: Handlers = vec![];
+    let snapshot = {
+        let (rt, starter, tools, sched) = (rt.clone(), starter.clone(), tools.clone(), sched.clone());
+        let (claude, codex) = (claude.clone(), codex.clone());
+        move |_: Value, _: &_| {
+            let now = status::now_utc();
+            let mut out = serve::snapshot(&claude, &codex, now, &rt, starter.records())?;
+            out["draft"] = json!(tools.draft_next());
+            out["scheduled_teams"] = json!(sched.run_teams());
+            Ok(out)
+        }
+    };
+    table.push(("brain.snapshot", Box::new(snapshot)));
+    let running = starter.clone();
+    table.push((
+        "project.check",
+        typed(move |p: BTreeMap<String, String>| {
+            let path = p.get("path").map_or("", String::as_str);
+            let mut out = newteam::project_check(path);
+            if out["ok"] == true {
+                out["running_team"] = json!(running.running_in(path));
+            }
+            Ok(out)
+        }),
+    ));
+    table.push(("team.presets", Box::new(|_, _| Ok(newteam::presets(None)))));
+    let start_team = {
+        let remember = previews.clone();
+        typed(move |p: StartTeam| {
+            let (mut roles, mut skipped) = (p.roles, vec![]);
+            if let Some(o) = &p.origin {
+                (roles, skipped) = bringover::not_running(&roles, &o.tool);
+            }
+            let scripts = p.scripts.unwrap_or_default();
+            let mut got = starter.start(
+                &p.project,
+                &p.task,
+                &newteam::one_lead(&roles),
+                &p.practices,
+                p.name.as_deref(),
+                Some(&scripts),
+                &p.allow_scripts,
+            )?;
+            let team_name = got["team"].as_str().unwrap_or("").to_string();
+            tasks::fresh(&team_name, &p.task); // a new team, a new board; restarting a saved team keeps its cards
+            if !p.task.trim().is_empty() {
+                // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
+                let lead = roles
+                    .iter()
+                    .find(|r| r["parent"].as_str().is_none_or(str::is_empty))
+                    .and_then(|r| r["name"].as_str());
+                let _ = tasks::add_once(&team_name, p.task.trim(), lead);
+            }
+            if let Some(o) = &p.origin {
+                let origin = json!({"tool": o.tool, "label": o.label});
+                bringover::started(
+                    got["team"].as_str().unwrap_or(""),
+                    &p.project,
+                    &roles,
+                    &p.cards,
+                    &scripts,
+                    &origin,
+                    &|a, b| remember.remember(a, b),
+                );
+            }
+            if !skipped.is_empty() {
+                got["skipped"] = skipped.into();
+            }
+            Ok(got)
+        })
+    };
+    table.push(("team.start", start_team));
+    table.push((
+        "team.allow_script",
+        typed(|p: BTreeMap<String, String>| {
+            let get = |k: &str| p.get(k).map_or("", String::as_str);
+            scripts::allow(get("team"), get("which"), get("line")).map(|()| Value::Null)
+        }),
+    ));
+    table.push((
+        "bringover.find",
+        typed(|p: BTreeMap<String, Option<String>>| Ok(bringover::find(p.get("folder").and_then(|f| f.as_deref())))),
+    ));
+    table.push((
+        "bringover.workspaces",
+        typed(|p: BTreeMap<String, String>| bringover::workspaces(p.get("id").map_or("", String::as_str))),
+    ));
+    #[derive(Deserialize)]
+    struct Suggest {
+        project: String,
+        size: Value,
+        review: Value,
+        budget: Value,
+        #[serde(default)]
+        task: String,
+        models: Option<Value>,
+    }
+    table.push((
+        "team.suggest",
+        typed(|p: Suggest| {
+            Ok(newteam::suggest(&p.project, &p.size, &p.review, &p.budget, &p.task, p.models.as_ref())?)
+        }),
+    ));
+    table.push((
+        "team.improve_brief",
+        typed(|p: BTreeMap<String, Value>| {
+            Ok(newteam::improve_brief(p["project"].as_str().unwrap_or(""), &p["role"])?)
+        }),
+    ));
+    table.push((
+        "team.edit_draft",
+        typed(|p: BTreeMap<String, Value>| {
+            let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+            let roles = p.get("roles").and_then(Value::as_array).cloned().unwrap_or_default();
+            let agent = Some(text("agent")).filter(|a| !a.is_empty());
+            Ok(newteam::edit_draft(text("project"), text("task"), &roles, text("words"), agent)?)
+        }),
+    ));
+    table.push((
+        "team.rule_draft",
+        typed(|p: BTreeMap<String, String>| {
+            Ok(newteam::rule_draft(
+                p.get("project").map_or("", String::as_str),
+                p.get("words").map_or("", String::as_str),
+            )?)
+        }),
+    ));
+    table.extend(teammap::Brain::handlers(brain.clone()));
+    let note_reviews = reviews.clone();
+    table.extend(review::Review::handlers(reviews));
+    table.extend(crate::mcptools::Tools::handlers(tools));
+    table.extend(tasks::Board::handlers(board));
+    table.extend(schedule::Scheduler::handlers(sched.clone()));
+    table.extend(connect::handlers());
+    table.extend(menubar::Menubar::handlers(menu));
+    table.extend(setup::handlers(rt.clone()));
+    table.extend(preview::Previews::handlers(previews.clone()));
+    table.extend(remote::Remotes::handlers(remotes.clone()));
+    let mut table = remote::Remotes::wrap(remotes.clone(), table);
+    table.extend(remote::remote_handlers()); // what a Mac's brain asks of this one
+    // hook signals, never routed to another machine: `wrap` would look up the machines on every hook
+    let signals =
+        Arc::new(crate::signals::Signals::on_disk(crate::signals::file_path(), crate::signals::SIGNALS_FILE_MAX));
+    table.extend(crate::signals::Signals::handlers(signals));
+    // the gate hook, before each tool call: in memory only, and never routed either
+    table.extend(crate::gate::Gate::handlers(gate.clone()));
+    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
+        reviews: note_reviews,
+    })));
+
+    // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
+    let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();
+    let fill = |extra: Handlers| {
+        let mut methods = crate::methods();
+        for (name, h) in &shared {
+            let h = h.clone();
+            methods.insert(name, Box::new(move |p, c| h(p, c)));
+        }
+        extra.into_iter().for_each(|(name, h)| methods.insert(name, tracked(h)));
+        Arc::new(methods)
+    };
+    let methods = fill(actions::handlers(fill(vec![])));
+    bridge::start(methods.clone(), "127.0.0.1"); // container agents' team tools
+    let _ = settings::migrate(None); // a settings problem must not stop the brain
+    crate::panes::lost_answers(); // answers held when the brain last stopped never went
+
+    let mut steps = Loop::default();
+    let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
+    let (c, x, w) = (claude, codex, watching.clone());
+    steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
+    let (b, w) = (brain, watching.clone());
+    steps.step("brain", Box::new(move || drop(b.tick(None, (!w()).then_some(&live::notify as &Notify)))));
+    steps.step(
+        "machine",
+        Box::new(|| {
+            let _ = machine::tick(status::now_utc(), None);
+        }),
+    );
+    // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
+    // notifications or the steps below.
+    let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
+    let mut ladder = Loop::default();
+    ladder.step(
+        "shadow",
+        Box::new(move || {
+            let now = status::now_utc();
+            drop(shadow.tick(&shadow::agents_now(&shadow_claude, &shadow_codex, now), now, None));
+        }),
+    );
+    let s = sched;
+    steps.step("schedule", Box::new(move || s.tick()));
+    steps.step("briefs", Box::new(team::rearm)); // briefs a brain stopped before sending
+    steps.step("previews", Box::new(move || previews.sweep()));
+    let w = watching;
+    steps.step("remotes", Box::new(move || remotes.tick(w())));
+    let (r, awake) = (rt.clone(), Mutex::new(None));
+    steps.step("awake", Box::new(move || keep_awake(&r, &awake)));
+    steps.step(
+        "tickets",
+        Box::new(move || {
+            // no core: nothing is running, and nothing is pruned until one answers
+            if let Ok(rows) = team::status(&rt, None) {
+                bridge::prune(
+                    &rows
+                        .iter()
+                        .filter(|r| r["state"] == "live")
+                        .filter_map(|r| r["address"].as_str().map(String::from))
+                        .collect(),
+                );
+            }
+        }),
+    );
+    (methods, steps, ladder)
+}
+
+/// Keep Mac awake (Settings › General): `caffeinate -i` while a team runs. `-w` ties it to the brain, so it never
+/// outlives it.
+fn keep_awake(rt: &Runtime, held: &Mutex<Option<std::process::Child>>) {
+    let running = || team::status(rt, None).is_ok_and(|rows| rows.iter().any(|r| r["state"] == "live"));
+    let want = settings::load(None)["keep_awake"] == true && running();
+    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    if held.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+        *held = None; // it ended by itself
+    }
+    match (want, held.take()) {
+        (true, None) => {
+            *held = std::process::Command::new("/usr/bin/caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .spawn()
+                .ok();
+        }
+        (false, Some(mut c)) => {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        (_, keep) => *held = keep,
+    }
+}
+
+/// One round of the serve tick: plain notifications (only when the app isn't showing its own) and held quiet notes.
+fn notify_and_deliver(claude: &Path, codex: &Path, announcing: bool) {
+    let now = status::now_utc();
+    let agents = crate::ladder::not_staged(status::LIVE.get(claude, codex, now, std::time::Instant::now()).to_vec());
+    let st = settings::load(None);
+    let paused = crate::model::parse_ts(&st["notify_paused_until"]).is_some_and(|p| p > now);
+    if announcing && !paused {
+        live::announce(
+            &status::owner_queue(&agents, now),
+            &status::stalls(&agents, now),
+            now,
+            None,
+            Some(&st["notify"]),
+        );
+    }
+    quiet::deliver(
+        &agents,
+        None,
+        Some(&move |notes: &[Value], why: &str| drop(live::record_delivery(notes, why, Some(now)))),
+        Some(&move |notes: &[Value]| drop(live::record_given_up(notes, Some(now)))),
+    );
+}

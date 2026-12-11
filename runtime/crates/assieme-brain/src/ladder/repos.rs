@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 /// Steps before a repository's normal is used.
-pub const REPO_WARMUP: u64 = 50;
+const REPO_WARMUP: u64 = 50;
 /// Weight of a new step once past 1,000 steps.
-pub const REPO_EWMA: f64 = 1.0 / 1000.0;
+const REPO_EWMA: f64 = 1.0 / 1000.0;
 
 /// `cwd` without the worktree folder a Claude Code or Assieme worktree sits in: it is often deleted before its log is
 /// replayed (and a container role's is a clone of its own), so live and offline both start from the project.

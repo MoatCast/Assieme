@@ -10,7 +10,7 @@ use super::turn::{self, Read, Session, Turn};
 use crate::ladder::{events, window};
 use crate::prelude::*;
 use crate::review::NoteBranch;
-use crate::server::Handler;
+use crate::server::{Handler, typed};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::mpsc;
@@ -273,13 +273,13 @@ fn row_time(rows: &[Map<String, Value>], row: usize) -> Option<Timestamp> {
 }
 
 /// A row cited, with its step number, time and command name for "Step N · HH:MM · pytest". The name is the program
-/// the call's scrubbed command runs (`detect::program`); null when the row holds no command.
+/// the call's scrubbed command runs (`crate::shell::program`); null when the row holds no command.
 fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
     if let Some(row) = v["row"].as_u64().map(|r| r as usize) {
         v["step"] = json!(turn::step_number(rows, row));
         v["at"] = hh_mm(row_time(rows, row));
         let command = calls.iter().find(|c| c.row == row).map(|c| window::scrub_secrets(&c.command));
-        v["command"] = json!(command.as_deref().and_then(crate::detect::program));
+        v["command"] = json!(command.as_deref().and_then(crate::shell::program));
     }
 }
 
@@ -583,22 +583,16 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         row: Option<usize>,
         retry: bool,
     }
-    let read = |p: &Value| serde_json::from_value::<P>(p.clone()).map_err(|e| BrainError::new(e.to_string()));
     let r = reviews.clone();
-    let note: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
-        live(&r, &p.team, &p.role, &p.tip, p.retry)
-    });
+    let note = typed(move |p: P| live(&r, &p.team, &p.role, &p.tip, p.retry));
     let r = reviews.clone();
-    let step: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
+    let step = typed(move |p: P| {
         let row = p.row.ok_or_else(|| BrainError::new("Which step? The row is missing."))?;
         let main = newest(&r, &p.team, &p.role, &p.tip)?;
         Ok(self::step(&turn::rows(&[&main]), main.source, row))
     });
     let r = reviews.clone();
-    let head: Handler = Box::new(move |p, _| {
-        let p = read(&p)?;
+    let head = typed(move |p: P| {
         let b = r.note_branch(&p.team, &p.role)?;
         let stored = r.stored_tests(&b.project, &b.tip);
         let home = PathBuf::from(crate::rules::home());
@@ -890,7 +884,7 @@ mod tests {
 
     #[test]
     fn a_cite_names_the_program_not_its_prefix() {
-        let p = crate::detect::program;
+        let p = crate::shell::program;
         assert_eq!(p("pytest -q").as_deref(), Some("pytest"));
         assert_eq!(p("FOO=1 BAR=2 pytest tests/").as_deref(), Some("pytest"));
         assert_eq!(p("cd /wt/app && npm test").as_deref(), Some("npm"));

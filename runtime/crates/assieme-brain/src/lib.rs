@@ -6,6 +6,11 @@ mod prelude;
 pub mod server;
 pub mod util;
 
+/// The test helpers every module's tests share.
+#[cfg(test)]
+#[path = "../tests/testkit/mod.rs"]
+pub(crate) mod testkit;
+
 pub mod actions;
 pub mod activity;
 pub mod adapters;
@@ -58,12 +63,14 @@ pub mod scripts;
 pub mod serve;
 pub mod settings;
 pub mod setup;
+pub mod shell;
 pub mod signals;
 pub mod status;
 pub mod tasks;
 pub mod team;
 pub mod teammap;
 pub mod tools;
+pub mod wiring;
 pub mod worktree;
 
 use std::ffi::OsString;
@@ -71,18 +78,14 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Every socket method; each module replaces its `not_ported` entries.
+/// The method list the app may call (checked against methods.json), each answering "not ported" until a module
+/// registers its handler.
 pub fn methods() -> server::Methods {
     let mut methods = server::Methods::default();
     for &name in method_names::METHOD_NAMES {
         methods.insert(name, server::not_ported(name));
     }
     methods
-}
-
-/// The steps of the 15-second loop; each session adds its own.
-pub fn steps() -> server::Loop {
-    server::Loop::default()
 }
 
 /// `asm brain <args>`: the exit code.
@@ -159,7 +162,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         std::process::exit(0);
     });
-    let (methods, steps, ladder) = cli::brain();
+    let (methods, steps, ladder) = wiring::brain();
     steps.start(Duration::from_secs(15));
     ladder.start(Duration::from_secs(15));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");

@@ -1,7 +1,6 @@
 //! Adapters: turn one tool's local logs into Sessions. Each takes (root, since, show_text) and yields Sessions.
 //! Wake markers (Assieme's `asm`, herdr `hc`, Claude Code Agent Teams, task notifications) are shared: any adapter
 //! whose transport carries user-turn text runs it through [`wake_sender`].
-#![allow(clippy::todo)]
 use crate::detect;
 use crate::model::{HUMAN, parse_ts};
 use crate::prelude::*;
@@ -54,7 +53,7 @@ pub fn wake_sender(text: &str) -> (String, String) {
 
 /// The program a shell command runs. Never a leading `API_KEY=...`: that can be a secret.
 pub fn program(command: &str) -> String {
-    util::words(command).into_iter().find(|w| !ASSIGNMENT.is_match(w)).map(basename).unwrap_or_default().into()
+    util::words(command).into_iter().find(|w| !ASSIGNMENT.is_match(w)).map(util::base_name).unwrap_or_default().into()
 }
 
 /// A refused call -> a short label. Only the program name unless show_text: arguments can hold secrets.
@@ -71,10 +70,6 @@ pub fn command_label(tool: &str, command: &str, show_text: bool) -> String {
 }
 
 /// The last part of a path.
-pub(crate) fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
-}
-
 /// A file's text: bytes that are not UTF-8 are dropped.
 pub(crate) fn decode_ignore(bytes: &[u8]) -> String {
     bytes.utf8_chunks().map(|c| c.valid()).collect()
@@ -294,12 +289,19 @@ pub(crate) fn output_text(out: Option<&Value>) -> Read<String> {
     }
 }
 
+/// The folder name Claude Code keeps a project's logs under, in `~/.claude/projects`: every character but A-Z, a-z
+/// and 0-9 becomes `-`.
+/// shortcut: assumes Claude Code's folder naming; if it changes, a folder's logs are not found (and a copied
+/// conversation starts afresh with its brief) until this follows.
+pub(crate) fn claude_project_name(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
 /// Project folder names -> short agent names. `-Users-me-src-team-a`, `-Users-me-src-team-b` -> `a`, `b`. Folders
 /// are grouped by their first two parts below the home folder, so one unrelated project doesn't stop a team's names
 /// from shortening. A project alone in its group keeps its last two parts.
 pub(crate) fn strip_common_prefix(names: &[String]) -> BTreeMap<String, String> {
-    static NOT_ALNUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9]").unwrap());
-    let home = format!("{}-", NOT_ALNUM.replace_all(&home().to_string_lossy(), "-"));
+    let home = format!("{}-", claude_project_name(&home().to_string_lossy()));
     let base = |n: &String| -> String {
         let cut = n.strip_prefix(home.as_str()).unwrap_or(n).trim_matches('-');
         if cut.is_empty() { n.clone() } else { cut.into() }
@@ -502,7 +504,7 @@ fn claude_session(
     let mut s = Session { agent: agent.into(), source: "claude-code".into(), ..Session::default() };
     let rows = rows_iter(path).map_err(|_| Bad)?;
     let (mut seen, mut tools) = (BTreeSet::<String>::new(), BTreeMap::<String, ClaudeTool>::new());
-    let (mut cwd, mut jobs, mut refused_at) = (None::<String>, BTreeMap::<String, usize>::new(), None);
+    let (mut cwd, mut jobs) = (None::<String>, BTreeMap::<String, usize>::new());
     for o in rows {
         if let Some(c) = o.get("cwd").filter(|v| util::is_set(v)) {
             cwd = Some(as_text(c));
@@ -548,7 +550,6 @@ fn claude_session(
                         fpath.as_deref(),
                     );
                     s.refusals.add((label, why.clone()), 1);
-                    refused_at = Some((why.clone(), ts));
                     if !note.is_empty() {
                         s.rule_notes.insert(why, note);
                     }
@@ -566,9 +567,6 @@ fn claude_session(
                 }
             }
         } else if kind == Some("assistant") && get_true(msg, "usage") {
-            if let Some((why, at)) = refused_at.take() {
-                s.refusal_seconds.add(why, secs(ts, at) as i64);
-            }
             let mid = id_of(get(msg, "id"));
             if seen.insert(mid) {
                 let u = or_obj(get(msg, "usage"))?;
@@ -710,7 +708,7 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
                 get(sub, "other").filter(|v| util::is_set(v)).map(as_text).unwrap_or_default()
             };
             let cwd = get(p, "cwd").filter(|v| util::is_set(v)).map(as_text);
-            let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
+            let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
             s.agent = format!("codex:{folder}") + &if kind.is_empty() { String::new() } else { format!("/{kind}") };
             s.cwd = get(p, "cwd").and_then(Value::as_str).map(String::from);
             branch = or_obj(get(p, "git"))?.and_then(|g| g.get("branch")).and_then(Value::as_str).map(String::from);
@@ -748,7 +746,7 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(Bad)?;
                 let cmd = codex_command(p)?;
-                let inner = detect::commands_of(Some(&cmd));
+                let inner = crate::shell::commands_of(Some(&cmd));
                 let name = p.get("name").filter(|v| util::is_set(v)).map_or("?".into(), as_text);
                 let id = id_of(p.get("call_id"));
                 labels.insert(id.clone(), command_label(&name, inner.first().unwrap_or(&cmd), show_text));
@@ -803,7 +801,7 @@ pub fn gemini(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
     for path in recent(util::glob(&root.join("tmp/*/chats/*.jsonl")), since) {
         let project = path.parent().and_then(Path::parent).and_then(Path::file_name);
         let cwd = project.and_then(|p| folders.get(&*p.to_string_lossy())).cloned();
-        let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
         let mut s = Session { agent: format!("gemini:{folder}"), source: "gemini".into(), cwd, ..Session::default() };
         let mut messages: Vec<(String, Map<String, Value>)> = vec![];
         for o in rows(&path) {
@@ -857,7 +855,7 @@ fn opencode_read(db: &Path, since: Timestamp, show_text: bool) -> rusqlite::Resu
         .collect::<rusqlite::Result<_>>()?;
     let mut out = vec![];
     for (sid, cwd, parent) in sessions {
-        let folder = cwd.as_deref().map(basename).filter(|b| !b.is_empty()).unwrap_or("?");
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
         let agent = format!("opencode:{folder}") + if parent.is_some() { "/subagent" } else { "" };
         let mut s = Session { agent, source: "opencode".into(), cwd: cwd.clone(), ..Session::default() };
         let rows: Vec<(String, i64, String)> = con

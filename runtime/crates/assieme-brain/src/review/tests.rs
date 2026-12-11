@@ -1,0 +1,786 @@
+use super::*;
+use crate::testkit::{self, FakeCore, Temp};
+
+#[test]
+fn tests_that_cant_start_say_why_and_what_to_do() {
+    let cmd: Vec<String> = ["python3", "-m", "pytest", "-q"].map(String::from).into();
+    let got = test_result(&cmd, 1, "/usr/bin/python3: No module named pytest\n");
+    assert_eq!(got["text"], "Couldn't run the tests");
+    let detail = got["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("`python3 -m pytest -q` didn't start: /usr/bin/python3: No module named pytest"),
+        "{detail}"
+    );
+    assert!(detail.ends_with("open Review again to run the tests again."), "{detail}");
+}
+
+#[test]
+fn a_container_agents_unsaved_changes_show_their_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = std::fs::canonicalize(tmp.path()).unwrap();
+    sh(&p, &["init", "-q", "-b", "main"]);
+    sh(&p, &["config", "user.name", "T"]);
+    sh(&p, &["config", "user.email", "t@t"]);
+    commit(&p, "é.txt", "one\n");
+    let project = p.to_string_lossy().into_owned();
+    let tm = Team { name: "t".into(), project, ..Team::default() };
+    let r = Role { name: "dev".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = worktree::ensure(&tm, &r).unwrap();
+    std::fs::write(format!("{clone}/é.txt"), "two\n").unwrap();
+    let diff = Review::plain_diff(&clone, &["HEAD"]);
+    assert!(diff.contains("diff --git a/é.txt b/é.txt") && diff.contains("+two"), "{diff}");
+}
+
+#[test]
+fn container_work_tests_do_not_run() {
+    let w = world("ct-at", false);
+    let project = w.project.to_string_lossy().into_owned();
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = worktree::ensure(&tm, &r).unwrap();
+    let marker = w.project.join("RAN");
+    let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
+    std::fs::write(format!("{clone}/package.json"), script).unwrap();
+    std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
+    let got = w.review.tests_check("t", &tm.project, &clone, "tip", &[], false, true);
+    assert_eq!(got["state"], "none");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn a_copy_git_wont_read_is_left_in_place_by_archive() {
+    let w = world("arch-at", false);
+    let project = w.project.to_string_lossy().into_owned();
+    let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+    let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = worktree::ensure(&tm, &r).unwrap();
+    // a valid branch name the brain won't read HEAD for, and work not committed yet
+    sh(Path::new(&clone), &["checkout", "-q", "-b", "fix@2"]);
+    std::fs::write(format!("{clone}/wip.txt"), "unsaved").unwrap();
+    let branch = format!("assieme/{}/box", w.team);
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
+    assert!(Path::new(&clone).join("wip.txt").is_file());
+}
+
+/// A saved container team with one role `box`, and its clone; `box` has a commit the project doesn't know.
+fn container_world(team: &str) -> (World, String, String, String) {
+    let w = world(team, false);
+    let project = w.project.to_string_lossy().into_owned();
+    let toml = format!(
+        "name = {team:?}\nproject = {project:?}\n[[role]]\nname = \"box\"\nagent = \"claude\"\ncontainer = true\n"
+    );
+    std::fs::write(w.review.teams.join(team).join("team.toml"), toml).unwrap();
+    std::fs::write(w.review.teams.join(team).join("box.md"), "Work.\n").unwrap();
+    let tm = Team { name: team.into(), project, ..Team::default() };
+    let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = worktree::ensure(&tm, &r).unwrap();
+    let branch = format!("assieme/{team}/box");
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    sh(Path::new(&clone), &["config", "user.name", "t"]);
+    sh(Path::new(&clone), &["config", "user.email", "t@t"]);
+    commit(Path::new(&clone), "late.txt", "late\n");
+    (w, clone, branch, tip)
+}
+
+#[test]
+fn archive_fetches_a_clone_commit_made_after_the_last_sync() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (w, clone, branch, tip) = container_world("arch-late");
+    let project = w.project.to_string_lossy().into_owned();
+    let head = sh(Path::new(&clone), &["rev-parse", "HEAD"]);
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    assert!(said.as_deref().is_some_and(|s| s.contains("committed after you looked")), "{said:?}");
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/assieme/archive/"]);
+    let prefix = format!("refs/assieme/archive/{}/box/", w.team);
+    assert!(kept.lines().any(|l| l.starts_with(&prefix) && l.contains("-late ") && l.ends_with(&head)), "{kept}");
+    assert!(!Path::new(&clone).exists());
+}
+
+#[test]
+fn archive_keeps_a_clone_whose_commits_cannot_be_fetched() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (w, clone, branch, tip) = container_world("arch-skip");
+    let project = w.project.to_string_lossy().into_owned();
+    sh(&w.project, &["branch", "-m", &branch, "elsewhere"]); // sync skips a role whose branch is gone
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    assert_eq!(said.as_deref(), Some("Its copy has commits Assieme couldn't bring back, so it was left in place."));
+    assert!(Path::new(&clone).is_dir());
+}
+
+#[test]
+fn a_container_copys_archive_script_does_not_run() {
+    let w = world("arch-sc", false);
+    let project = w.project.to_string_lossy().into_owned();
+    let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+    let r = Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() };
+    let clone = worktree::ensure(&tm, &r).unwrap();
+    let marker = w.project.join("RAN");
+    let line = format!("touch {}", marker.display());
+    let state = w._tmp.0.join("state");
+    let _env = crate::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+    scripts::allow(&w.team, "archive", &line).unwrap();
+    assert!(scripts::allowed(&w.team, "archive", &line), "the yes was not kept");
+    let toml = format!("project = {:?}\n[scripts]\narchive = {line:?}\n", project);
+    std::fs::write(w.review.teams.join(&w.team).join("team.toml"), toml).unwrap();
+    w.review.archive_script(&project, &w.team, "box", &clone);
+    assert!(!marker.exists());
+}
+
+#[test]
+fn plain_python_tests_get_pytest_and_a_folder_without_tests_gets_none() {
+    let d = std::env::temp_dir().join(format!("plain-pytest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("tests")).unwrap();
+    std::fs::write(d.join("calc.py"), "").unwrap();
+    assert_eq!(test_command(&d), None);
+    std::fs::write(d.join("tests/test_calc.py"), "").unwrap();
+    assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
+    std::fs::remove_file(d.join("tests/test_calc.py")).unwrap();
+    std::fs::write(d.join("test_calc.py"), "").unwrap();
+    assert_eq!(test_command(&d).unwrap().join(" "), "python3 -m pytest -q");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_missing_copy_has_no_status() {
+    let d = tempfile::tempdir().unwrap();
+    assert_eq!(status(&d.path().join("gone").to_string_lossy()), None);
+    sh(d.path(), &["init", "-q"]);
+    assert_eq!(status(&d.path().to_string_lossy()), Some(false));
+    std::fs::write(d.path().join("a"), "x").unwrap();
+    assert_eq!(status(&d.path().to_string_lossy()), Some(true));
+    assert!(dirty(&d.path().to_string_lossy()));
+}
+
+#[test]
+fn the_test_command_nearest_the_changed_files_runs() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let write = |f: &str, text: &str| {
+        std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+        std::fs::write(p.join(f), text).unwrap();
+    };
+    write("runtime/Cargo.toml", "[workspace]\n");
+    write("runtime/crates/brain/replay/labelling.py", "");
+    write("runtime/crates/brain/replay/test_labelling.py", "");
+    write("runtime/crates/brain/src/a.rs", "");
+    write("tools/justfile", "set shell := [\"sh\"]\ncheck: lint\n\techo ok\n");
+    write("tools/x.sh", "");
+    let near = |files: &[&str]| {
+        let (runs, blocked) = nearest_test(p, &files.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+        let runs: Vec<(String, String)> =
+            runs.into_iter().map(|(dir, cmd)| (dir.to_string_lossy().into_owned(), cmd.join(" "))).collect();
+        (runs, blocked.iter().map(|b| b.to_string_lossy().into_owned()).collect::<Vec<_>>())
+    };
+    let run = |dir: &str, cmd: &str| (dir.to_string(), cmd.to_string());
+    let pytest = run("runtime/crates/brain/replay", "python3 -m pytest -q");
+    assert_eq!(near(&["runtime/crates/brain/replay/labelling.py"]), (vec![pytest.clone()], vec![]));
+    let both = near(&["runtime/crates/brain/replay/labelling.py", "runtime/crates/brain/src/a.rs"]);
+    assert_eq!(both, (vec![run("runtime", "cargo test"), pytest], vec![]), "each file's own command runs");
+    assert_eq!(near(&["tools/x.sh"]), (vec![run("tools", "just check")], vec![]));
+    assert_eq!(near(&["README.md", "../elsewhere/a.rs"]), (vec![], vec![]));
+    write("justfile", "test := \"x\"\n");
+    assert_eq!(near(&["README.md"]), (vec![], vec![]), "an assignment is not a recipe");
+    write("justfile", "[unix]\ntest *args:\n\tcargo test\ncheck: test\n");
+    assert_eq!(near(&["README.md"]), (vec![run("", "just test")], vec![]));
+}
+
+#[test]
+fn the_projects_own_test_recipe_runs_with_build_limits() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let write = |f: &str, text: &str| {
+        std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+        std::fs::write(p.join(f), text).unwrap();
+    };
+    write("runtime/Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write("runtime/justfile", "[unix]\ntest: (_test \"\")\n\n_test packages:\n\tcargo nextest run\n");
+    write("runtime/.config/nextest.toml", "[profile.light]\ntest-threads = 4\n");
+    write("runtime/crates/brain/Cargo.toml", "[package]\nname = \"brain\"\n");
+    let (runs, _) = nearest_test(p, &["runtime/crates/brain/src/a.rs".to_string()]);
+    assert_eq!(runs, [(PathBuf::from("runtime"), vec!["just".to_string(), "test".to_string()])]);
+    assert_eq!(test_command(&p.join("runtime")), Some(vec!["just".to_string(), "test".to_string()]));
+    assert_eq!(run_limits(&p.join("runtime")), [("CARGO_BUILD_JOBS", "4"), ("NEXTEST_PROFILE", "light")]);
+    assert_eq!(run_limits(&p.join("runtime/crates/brain")), [("CARGO_BUILD_JOBS", "4")]);
+    // a Tauri crate checked out without its built frontend didn't run, it didn't fail
+    let tauri = "error: proc macro panicked\n  = help: message: The `frontendDist` configuration is set to \
+                 `\"../dist\"` but this path doesn't exist\nerror: could not compile `app`";
+    let r = test_result(&["cargo".into(), "test".into()], 101, tauri);
+    assert_eq!((r["state"].as_str(), r["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
+}
+
+#[test]
+fn each_changed_package_is_tested_or_named() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let write = |f: &str, text: &str| {
+        std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+        std::fs::write(p.join(f), text).unwrap();
+    };
+    write("Cargo.toml", "[package]\nname = \"top\"\n");
+    write("app/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
+    std::fs::create_dir_all(p.join("app/node_modules")).unwrap();
+    write("app/src-tauri/Cargo.toml", "[package]\nname = \"app\"\n");
+    write("web/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
+    let files = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+    let (runs, blocked) = nearest_test(p, &files(&["app/src/x.tsx", "app/src-tauri/src/lib.rs"]));
+    let dirs: Vec<&Path> = runs.iter().map(|(d, _)| d.as_path()).collect();
+    assert_eq!(dirs, [Path::new("app"), Path::new("app/src-tauri")]);
+    assert!(blocked.is_empty());
+    // web's tests can't run without node_modules: the top folder's cargo test doesn't stand in for them
+    let (runs, blocked) = nearest_test(p, &files(&["web/src/y.ts"]));
+    assert!(runs.is_empty());
+    assert_eq!(blocked, [PathBuf::from("web")]);
+    let ok = |text: &str| check("ok", text, "");
+    let both = combine(
+        vec![(PathBuf::from("app"), ok("Tests pass, 3 of 3")), ("app/src-tauri".into(), ok("Tests pass"))],
+        &[],
+    );
+    assert_eq!(both["text"], "Tests pass in app, app/src-tauri");
+    let failed = combine(
+        vec![
+            (PathBuf::from("app"), ok("Tests pass")),
+            ("app/src-tauri".into(), check("bad", "Tests fail, 1 of 4", "")),
+        ],
+        &[],
+    );
+    assert_eq!(
+        (failed["state"].as_str(), failed["text"].as_str()),
+        (Some("bad"), Some("app/src-tauri: Tests fail, 1 of 4"))
+    );
+    let partly = combine(vec![(PathBuf::new(), ok("Tests pass"))], &[PathBuf::from("web")]);
+    assert_eq!((partly["state"].as_str(), partly["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
+    assert!(partly["detail"].as_str().unwrap().starts_with("Tests pass in the top folder. web has a package.json"));
+    assert_eq!(combine(vec![(PathBuf::new(), ok("Tests pass"))], &[])["text"], "Tests pass");
+}
+
+fn sh(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn commit(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).unwrap();
+    sh(dir, &["add", file]);
+    sh(dir, &["commit", "-q", "-m", file]);
+}
+
+/// A project with a team `team` whose agent `dev` has a worktree and a branch, and a core with `dev` live or not.
+struct World {
+    _tmp: Temp,
+    core: FakeCore,
+    review: Review,
+    project: PathBuf,
+    dev: PathBuf,
+    team: String,
+}
+
+fn world(team: &str, live: bool) -> World {
+    world_as(team, if live { Some("idle") } else { None })
+}
+
+/// `state`: the agent's terminal is live and in that state, or there is none.
+fn world_as(team: &str, state: Option<&str>) -> World {
+    world_with(team, state, true)
+}
+
+/// A world whose core has no `terminal.list` answer (it replies "no method"): the core "does not answer".
+fn world_core_down(team: &str) -> World {
+    world_with(team, None, false)
+}
+
+fn world_with(team: &str, state: Option<&str>, lists: bool) -> World {
+    let tmp = Temp::new();
+    let (project, teams, sock) = (tmp.git_repo("proj"), tmp.0.join("teams"), tmp.0.join("core.sock"));
+    std::fs::create_dir_all(teams.join(team)).unwrap();
+    std::fs::write(teams.join(team).join("team.toml"), format!("project = {:?}\n", project.display())).unwrap();
+    let dev = project.join(".assieme/worktrees/dev");
+    sh(&project, &["worktree", "add", "-q", "-b", &format!("assieme/{team}/dev"), dev.to_str().unwrap()]);
+    let labels = json!({TEAM: team, ROLE: "dev"});
+    let rows = match state {
+        Some(s) => json!([{"address": "t1", "labels": labels, "state": "live", "status": {"state": s}}]),
+        None => json!([]),
+    };
+    let mut answers = std::collections::HashMap::from([("terminal.kill", json!(null))]);
+    if lists {
+        answers.insert("terminal.list", json!({"terminals": rows}));
+    }
+    let core = FakeCore::start(&sock, answers);
+    sh(&project, &["config", "user.name", "t"]);
+    sh(&project, &["config", "user.email", "t@t"]);
+    let mut review = Review::new(Runtime::new("t", Some(sock)), teams);
+    review.log = Some(tmp.0.join("actions.jsonl"));
+    review.team_tests = tmp.0.join("team-tests.json");
+    World { _tmp: tmp, core, review, project, dev, team: team.into() }
+}
+
+impl World {
+    fn tip(&self) -> String {
+        sh(&self.project, &["rev-parse", &format!("refs/heads/assieme/{}/dev", self.team)])
+    }
+    fn main(&self) -> String {
+        sh(&self.project, &["rev-parse", "refs/heads/main"])
+    }
+    fn merge(&self) -> Result<Value, ReviewError> {
+        let key = (self.project.display().to_string(), self.tip());
+        lock(&self.review.state).tests.entry(key).or_insert_with(|| json!({"state": "good"}));
+        self.review.merged(&self.team, "dev", &self.tip(), false)
+    }
+    fn branch_exists(&self) -> bool {
+        has_branch(self.project.to_str().unwrap(), &format!("assieme/{}/dev", self.team))
+    }
+}
+
+/// The app asks every 3 seconds: while no ref moves, one git call answers; a new commit or a merged branch shows.
+#[test]
+fn waiting_reuses_its_answer_until_a_ref_moves() {
+    let w = world("t1", false);
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    commit(&w.dev, "a.txt", "a\n");
+    let first = w.review.waiting();
+    assert_eq!((first.len(), &first[0]["ahead"]), (1, &json!(1)));
+    assert_eq!(
+        (&first[0]["files"], &first[0]["tests"]),
+        (&json!(["a.txt"]), &Value::Null),
+        "files for the merge order"
+    );
+    calls();
+    assert_eq!(w.review.waiting(), first);
+    assert_eq!(calls(), 1);
+    commit(&w.dev, "b.txt", "b\n");
+    assert_eq!(w.review.waiting()[0]["ahead"], 2);
+    sh(&w.project, &["merge", "-q", "--ff-only", &format!("assieme/{}/dev", w.team)]);
+    assert_eq!(w.review.waiting(), Vec::<Value>::new());
+}
+
+/// No test command in the project: the Review asks once per team, and the chosen command then runs (§15).
+#[test]
+fn a_teams_chosen_test_command_runs_in_place_of_none() {
+    let w = world("t1", false);
+    commit(&w.dev, "a.txt", "a\n");
+    let (project, dev, tip) = (w.project.display().to_string(), w.dev.display().to_string(), w.tip());
+    let none = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+    assert_eq!((&none["state"], &none["ask"]), (&json!("none"), &json!(true)));
+    assert!(w.review.set_test_command("t1", "npm test | tail").is_err(), "a pipe needs a shell");
+    w.review.set_test_command("t1", "true").unwrap();
+    assert_eq!(w.review.test_command("t1").unwrap()["set"]["argv"], json!(["true"]));
+    let first = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+    assert_eq!(first["state"], "running", "the stored could-not-run result went with the new command");
+    let at = std::time::Instant::now();
+    while w.review.stored_tests(&project, &tip).is_some_and(|t| t["state"] == "running") {
+        assert!(at.elapsed() < Duration::from_secs(30), "the run never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let done = w.review.stored_tests(&project, &tip).unwrap();
+    assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("true")));
+    let refused = w.review.run_agent_tests("t1", "dev", "", &["rm".into(), "-rf".into(), "x".into()]);
+    assert!(refused.is_err(), "Run the tests now runs only a test command");
+}
+
+/// A merge that cannot go through is refused with a sentence, and leaves main, the branch and the folder as they were.
+#[test]
+fn refuses_what_would_hurt() {
+    // (name, how the world is made unsafe, what the refusal says)
+    type Setup = fn(&World);
+    let cases: [(&str, Setup, &str); 5] = [
+        (
+            "conflict",
+            |w| {
+                commit(&w.dev, "README", "dev\n");
+                commit(&w.project, "README", "main\n");
+            },
+            "conflicts with main in README",
+        ),
+        (
+            "dirty",
+            |w| {
+                commit(&w.dev, "a", "a\n");
+                std::fs::write(w.dev.join("loose"), "x").unwrap();
+            },
+            "uncommitted changes",
+        ),
+        (
+            "local",
+            |w| {
+                commit(&w.dev, "README", "dev\n");
+                std::fs::write(w.project.join("README"), "mine\n").unwrap();
+            },
+            "uncommitted changes in the same files",
+        ),
+        ("nothing", |_| {}, "nothing new to merge"),
+        (
+            "busy",
+            |w| {
+                commit(&w.dev, "a", "a\n");
+                std::fs::write(w.project.join(".git/MERGE_HEAD"), w.main()).unwrap();
+            },
+            "in the middle of a merge",
+        ),
+    ];
+    for (name, unsafe_, says) in cases {
+        let w = world(&format!("refuse-{name}"), false);
+        unsafe_(&w);
+        let (main, tip) = (w.main(), w.tip());
+        let e = w.merge().unwrap_err();
+        assert!(e.message.contains(says), "{name}: {}", e.message);
+        let head = sh(&w.project, &["rev-parse", "HEAD"]);
+        assert_eq!((w.main(), w.tip(), head), (main.clone(), tip, main), "{name}: main moved");
+        assert!(w.branch_exists() && w.dev.is_dir(), "{name}: the agent's copy went");
+        let marker = w.project.join(".git/MERGE_HEAD");
+        assert_eq!(marker.exists(), name == "busy", "{name}: a half-done merge was left");
+    }
+}
+
+/// Set them aside and merge: the person's own changes go to the stash and the merge goes through; the views
+/// show the conflicts, another agent's overlap and the copy's unsaved changes.
+#[test]
+fn sets_local_changes_aside_and_shows_the_three_views() {
+    let w = world("aside", false);
+    commit(&w.dev, "README", "dev\n");
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    let p = w.project.to_str().unwrap();
+    std::fs::write(w.project.join(".git/MERGE_HEAD"), w.main()).unwrap();
+    let e = set_aside(p, "main", "dev", || w.merge()).unwrap_err();
+    assert!(e.message.contains("middle of a merge"), "{}", e.message);
+    assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "mine\n", "nothing was set aside");
+    std::fs::remove_file(w.project.join(".git/MERGE_HEAD")).unwrap();
+    let out = set_aside(p, "main", "dev", || w.merge()).unwrap();
+    assert!(out["stash"].as_str().unwrap().contains("dev"));
+    assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "dev\n");
+    assert_eq!(sh(&w.project, &["stash", "list"]).lines().count(), 1);
+
+    let w = world("views", false);
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.project, "README", "main\n");
+    std::fs::write(w.dev.join("loose"), "x\n").unwrap();
+    commit(&w.dev, "a", "a\n");
+    sh(&w.dev, &["mv", "a", "ça.txt"]);
+    let c = w.review.conflict_view("views", "dev").unwrap();
+    assert_eq!(c["files"], json!(["README"]));
+    assert!(c["diff"].as_str().unwrap().contains("<<<<<<<"), "{c}");
+    let u = w.review.unsaved_view("views", "dev").unwrap();
+    assert_eq!(u["files"], json!(["ça.txt", "loose"]), "a rename's old path is not a file");
+    assert!(w.review.compare_view("views", "dev", "nobody").is_err());
+}
+
+/// A git that hangs (a slow hook, a prompt) is stopped, so the merge lock is let go.
+#[test]
+fn a_hanging_git_does_not_hold_the_merge_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("hang", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+    commit(&w.dev, "a", "a\n");
+    let hooks = tempfile::tempdir().unwrap();
+    let hook = hooks.path().join("pre-merge-commit");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sh(&w.project, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]);
+    let main = w.main();
+    GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(2))));
+    let start = std::time::Instant::now();
+    let e = w.merge().unwrap_err();
+    GIT_LIMIT.with(|l| l.set(None));
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?} {}", start.elapsed(), e.message);
+    assert!(w.review.get(&w.team, "dev", false, false).is_ok());
+    assert_eq!(w.main(), main, "the killed merge moved the base branch");
+    assert!(!w.project.join(".git/MERGE_HEAD").exists(), "a killed merge left MERGE_HEAD");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "", "a killed merge left files staged");
+}
+
+/// A merge stopped in a slow `post-merge` hook was already made: it counts as merged, with its Undo.
+#[test]
+fn a_merge_killed_in_post_merge_still_counts_as_merged() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("post", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+    commit(&w.dev, "a", "a\n");
+    let hooks = tempfile::tempdir().unwrap();
+    let hook = hooks.path().join("post-merge");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 30 & sleep 30\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sh(&w.project, &["config", "core.hooksPath", &hooks.path().to_string_lossy()]);
+    let main = w.main();
+    GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(2))));
+    let done = w.merge();
+    GIT_LIMIT.with(|l| l.set(None));
+    let done = done.unwrap();
+    assert_ne!(w.main(), main, "the base branch did not move");
+    let uid = done["undo"].as_str().unwrap();
+    assert!(lock(&w.review.state).undos.contains_key(uid), "no Undo record");
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
+    assert!(!w.project.join(".git/MERGE_HEAD").exists(), "the stopped merge left MERGE_HEAD");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "", "the stopped merge left changes");
+}
+
+/// A commit added after the person looked is never merged unseen.
+#[test]
+fn refuses_a_tip_it_was_not_shown() {
+    let w = world("stale", false);
+    commit(&w.dev, "a", "a\n");
+    let seen = w.tip();
+    commit(&w.dev, "b", "b\n");
+    let e = w.review.merged(&w.team, "dev", &seen, false).unwrap_err();
+    assert!(e.message.contains("added commits since you looked"));
+    assert_eq!(sh(&w.project, &["rev-list", "--count", "main"]), "1");
+}
+
+/// Merge, then undo: main is back where it was, and the agent's branch and folder with its work.
+#[test]
+fn merges_and_undoes_with_main_checked_out_or_not() {
+    for detached in [false, true] {
+        let w = world(&format!("undo-{detached}"), true);
+        commit(&w.dev, "a.txt", "a\n");
+        let (before, tip) = (w.main(), w.tip());
+        if detached {
+            sh(&w.project, &["checkout", "-q", "--detach"]); // main is checked out nowhere
+        }
+        let done = w.merge().unwrap();
+        assert_eq!(done["problem"], Value::Null, "{done}");
+        assert_eq!(sh(&w.project, &["rev-list", "--parents", "-n1", "main"]).split(' ').count(), 3, "a merge commit");
+        assert_eq!(sh(&w.project, &["show", "main:a.txt"]), "a");
+        assert!(!w.branch_exists() && !w.dev.exists(), "archived");
+        assert_eq!(w.core.calls("terminal.kill"), [json!({"terminal": "t1"})], "its agent was stopped");
+        let uid = done["undo"].as_str().unwrap();
+        let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+        assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
+        // a brain restart: the record survives only in the logged row, which undo reads back
+        lock(&w.review.state).undos.clear();
+        sh(&w.project, &["update-ref", "refs/remotes/origin/main", &before]); // pushed before, not since
+
+        let (out, team) = w.review.undone(uid).unwrap();
+        assert_eq!((out["role"].as_str(), team.as_str()), (Some("dev"), w.team.as_str()));
+        assert_eq!((w.main(), w.tip()), (before, tip));
+        assert!(w.dev.join("a.txt").is_file(), "its copy is back with its work");
+        assert!(w.review.undone(uid).is_err(), "an undo is used once");
+    }
+}
+
+/// An undo that would take someone else's work with it, rewrite what was pushed, or run into a restarted agent,
+/// is refused.
+#[test]
+fn refuses_to_undo_over_later_changes() {
+    let (w, again, pushed) = (world("moved", false), world("restarted", false), world("pushed", false));
+    for (w, make_later, says) in [
+        (&w, (|w: &World| commit(&w.project, "later", "x\n")) as fn(&World), "moved on"),
+        (&again, |w| drop(sh(&w.project, &["branch", &format!("assieme/{}/dev", w.team)])), "started again"),
+        (&pushed, |w| drop(sh(&w.project, &["update-ref", "refs/remotes/origin/main", "main"])), "reached origin"),
+    ] {
+        commit(&w.dev, "a", "a\n");
+        let uid = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        make_later(w);
+        let after = w.main();
+        let e = w.review.undone(&uid).unwrap_err();
+        assert!(e.message.contains(says), "{}", e.message);
+        assert_eq!(w.main(), after, "main was left alone");
+    }
+}
+
+/// Failed or running tests and a working agent hold a merge back, unless the person merges anyway.
+#[test]
+fn waits_for_tests_and_the_agent_unless_forced() {
+    for (name, state, tests, says) in [
+        ("bad", None, Some("bad"), "tests have not passed"),
+        ("running", None, Some("running"), "tests have not passed"),
+        ("working", Some("working"), None, "still working"),
+    ] {
+        let w = world_as(&format!("hold-{name}"), state);
+        commit(&w.dev, "a", "a\n");
+        if let Some(t) = tests {
+            lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), json!({"state": t}));
+        }
+        let main = w.main();
+        let e = w.merge().unwrap_err();
+        assert!(e.message.contains(says), "{name}: {}", e.message);
+        assert_eq!(w.main(), main, "{name}: main moved");
+        w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
+        assert_ne!(w.main(), main, "{name}: merge anyway");
+    }
+}
+
+/// The merge takes the commit the person saw, whichever way main is merged into.
+#[test]
+fn merge_takes_the_seen_commit_not_a_later_one() {
+    for checked_out in [true, false] {
+        let w = world(&format!("seen-{checked_out}"), true);
+        commit(&w.dev, "a", "a\n");
+        let seen = w.tip();
+        commit(&w.dev, "b", "b\n");
+        if !checked_out {
+            sh(&w.project, &["checkout", "-q", "--detach"]);
+        }
+        let branch = format!("assieme/{}/dev", w.team);
+        w.review.do_merge(w.project.to_str().unwrap(), "main", &branch, &seen, "dev").unwrap();
+        let parents = sh(&w.project, &["rev-parse", "main^1", "main^2"]);
+        assert_eq!(parents.lines().nth(1), Some(seen.as_str()), "checked_out={checked_out}");
+        assert_ne!(seen, w.tip());
+    }
+}
+
+fn unrun_world(name: &str) -> World {
+    let w = world(name, true);
+    commit(&w.dev, "a", "a\n");
+    w
+}
+
+#[test]
+fn merge_refuses_when_tests_never_ran() {
+    let w = unrun_world("untested");
+    let main = w.main();
+    let e = w.review.merged(&w.team, "dev", &w.tip(), false).unwrap_err();
+    assert_eq!(e.message, "The tests have not run on this commit yet. Open Review to run them, then merge.");
+    assert_eq!(w.main(), main);
+}
+
+#[test]
+fn container_work_merges_after_review_opens() {
+    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let (w, _clone, _branch, _tip) = container_world("ct-merge");
+    w.review.get(&w.team, "box", false, true).unwrap();
+    let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();
+    let out = w.review.merged(&w.team, "box", &tip, false).unwrap();
+    assert_eq!(out["tests"], "none", "{out}");
+}
+
+#[test]
+fn merge_with_force_skips_missing_tests() {
+    let w = unrun_world("forced-untested");
+    let out = w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
+    assert_eq!(out["tests"], Value::Null);
+}
+
+#[test]
+fn merge_allows_tests_none() {
+    let w = unrun_world("tests-none");
+    lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), json!({"state": "none"}));
+    assert_eq!(w.merge().unwrap()["tests"], "none");
+}
+
+/// Discarding keeps the work under refs/assieme before it removes anything, even from a dirty folder.
+#[test]
+fn discard_keeps_the_tip_and_stops_the_preview() {
+    let w = world("discard", true);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("loose"), "x").unwrap();
+    let (tip, main) = (w.tip(), w.main());
+    let stopped = Arc::new(Mutex::new(vec![]));
+    let seen = stopped.clone();
+    w.review.set_on_archive(Box::new(move |t, r| {
+        seen.lock().unwrap().push(format!("{t}/{r}"));
+        json!({"stopped": true})
+    }));
+    let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
+    assert_eq!(out["problem"], Value::Null, "{out}");
+    assert_eq!(*stopped.lock().unwrap(), ["discard/dev"]);
+    assert!(!w.branch_exists() && !w.dev.exists());
+    assert_eq!(w.main(), main);
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/discard/dev/"]);
+    assert_eq!(kept, tip, "the work is still in git");
+    assert_eq!(w.core.calls("terminal.kill").len(), 1);
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    assert!(logged.contains(&format!("\"tip\":\"{tip}\"")), "the discard row names the tip: {logged}");
+}
+
+/// A commit the agent makes after the person looked (between the tip check and the stop) is kept too.
+#[test]
+fn a_commit_made_after_the_check_is_kept() {
+    let w = world("late", true);
+    commit(&w.dev, "a", "a\n");
+    let tip = w.tip();
+    let dev = w.dev.clone();
+    w.review.set_on_archive(Box::new(move |_, _| {
+        commit(&dev, "b", "b\n");
+        json!({})
+    }));
+    let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
+    assert!(out["problem"].as_str().is_some_and(|p| p.contains("committed after you looked")), "{out}");
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/archive/late/dev/"]);
+    assert_eq!(kept.lines().count(), 2, "the looked-at tip and the late commit: {kept}");
+    assert!(kept.lines().any(|k| k == tip), "{kept}");
+}
+
+/// A core that does not answer is not "the agent is not running": merge (forced or not) and discard refuse.
+#[test]
+fn refuses_when_core_does_not_answer() {
+    let unknown = UNKNOWN.replace("{role}", "dev");
+    for force in [false, true] {
+        let w = world_core_down(&format!("down-{force}"));
+        commit(&w.dev, "a.txt", "a\n");
+        let (main, tip) = (w.main(), w.tip());
+        let e = w.review.merged(&w.team, "dev", &tip, force).unwrap_err();
+        assert_eq!(e.message, unknown, "force={force}");
+        assert_eq!(w.main(), main);
+        assert!(w.dev.exists() && w.branch_exists());
+    }
+    let w = world_core_down("down-discard");
+    commit(&w.dev, "a.txt", "a\n");
+    let tip = w.tip();
+    assert_eq!(w.review.discarded(&w.team, "dev", &tip).unwrap_err().message, unknown);
+    assert!(w.dev.exists() && w.branch_exists());
+}
+
+/// The detail view still carries a readable agent (not running) when the core does not answer.
+#[test]
+fn detail_shows_agent_not_running_when_core_does_not_answer() {
+    let w = world_core_down("down-get");
+    commit(&w.dev, "a.txt", "a\n");
+    let got = w.review.get(&w.team, "dev", false, false).unwrap();
+    assert_eq!(got["agent"], json!({"live": false, "working": false, "address": null}));
+}
+
+fn with_makefile(w: &World) {
+    std::fs::write(w.dev.join("Makefile"), "test:\n\ttrue\n").unwrap();
+    commit(&w.dev, "a.txt", "a\n");
+}
+
+#[test]
+fn card_does_not_start_tests() {
+    let w = world("no-start", false);
+    with_makefile(&w);
+    let tests = w.review.card(&w.team, "dev").unwrap()["tests"].clone();
+    assert_eq!((tests["state"].as_str(), tests["text"].as_str()), (Some("none"), Some("Not tested yet")), "{tests}");
+    assert!(w.review.state.lock().unwrap().tests.is_empty());
+    let got = w.review.get(&w.team, "dev", false, false).unwrap();
+    assert_eq!(got["checks"][0]["text"], "Not tested yet");
+}
+
+#[test]
+fn get_with_run_tests_starts_them() {
+    let w = world("do-start", false);
+    with_makefile(&w);
+    let got = w.review.get(&w.team, "dev", false, true).unwrap();
+    assert_eq!(got["checks"][0]["state"], "running");
+}
+
+#[test]
+fn a_test_run_that_panics_ends_as_bad() {
+    let w = world("panics", false);
+    with_makefile(&w);
+    let (project, path) = (w.project.to_string_lossy().into_owned(), w.dev.to_string_lossy().into_owned());
+    let tip = sh(&w.dev, &["rev-parse", "HEAD"]);
+    let key = (project.clone(), tip.clone());
+    w.review.state.lock().unwrap().tests.insert(key.clone(), check("running", "Running the tests…", ""));
+    run_guarded(&w.review.state, &project, &tip, || panic!("boom"));
+    let got = w.review.state.lock().unwrap().tests[&key].clone();
+    assert_eq!(got["state"], "bad");
+    assert_eq!(got["text"], "Couldn't finish the tests");
+    assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
+    assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
+}
+
+#[test]
+fn preview_refuses_a_container_copy() {
+    let World { _tmp, review, project, dev, team, .. } = world("prev-clone", false);
+    let dev = dev.to_string_lossy().into_owned();
+    sh(&project, &["worktree", "remove", "--force", &dev]);
+    sh(&project, &["clone", "-q", ".", &dev]);
+    let previews = crate::preview::Previews::new(Arc::new(review));
+    let e = previews.start(&team, "dev", None, false, None).unwrap_err();
+    assert_eq!(e.0, "dev works in a container, so its preview can't run on this Mac.");
+}

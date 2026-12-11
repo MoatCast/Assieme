@@ -172,7 +172,7 @@ impl Builder {
             self.heavy = Some((cwd, extra));
         }
         let extra = &self.heavy.as_ref().unwrap().1;
-        detect::commands_of(Some(command))
+        crate::shell::commands_of(Some(command))
             .iter()
             .any(|c| detect::heavy_runs(c, extra).iter().any(|run| run.0 == "test"))
     }
@@ -365,7 +365,7 @@ fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
                 let command = adapters::codex_command(p)?;
                 let tool = get_str(Some(p), "name").unwrap_or("").to_string();
                 let edits = if tool == "apply_patch" || command.contains("apply_patch") {
-                    patched(&detect::commands_of(Some(&command)).join("\n"))
+                    patched(&crate::shell::commands_of(Some(&command)).join("\n"))
                 } else {
                     vec![]
                 };

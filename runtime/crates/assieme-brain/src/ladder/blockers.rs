@@ -11,7 +11,7 @@ pub enum Blocker {
 }
 
 /// Characters of output read, from the end: a failure is reported last.
-pub const BLOCKER_TAIL: usize = 2000;
+const BLOCKER_TAIL: usize = 2000;
 
 const PERMISSION: &str =
     r"permission denied|operation not permitted|EACCES|sudo: a (terminal|password) is required|must be run as root";

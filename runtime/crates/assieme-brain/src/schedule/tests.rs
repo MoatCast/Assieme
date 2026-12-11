@@ -31,7 +31,7 @@ fn matches_the_recorded_answers() {
     }
 }
 
-use crate::review::testkit;
+use crate::testkit;
 
 /// A scheduler on a core that answers nothing but "no method", with one saved schedule that is running.
 fn scheduler_on_a_silent_core(tag: &str, starting: Vec<Value>) -> (testkit::Temp, testkit::FakeCore, Scheduler) {

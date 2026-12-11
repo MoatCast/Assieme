@@ -96,7 +96,7 @@ fn row_cite(row: usize) -> Cite {
 /// One program, or programs joined by `&&` (`cd sub && pytest`), with no pipe, `;`, `||`, redirect or background `&`.
 /// Its exit status is then 0 only if the test program's was (`npm test | tail` reports tail's).
 pub fn plain_chain(command: &str) -> bool {
-    !command.contains('>') && crate::detect::and_chain(command)
+    !command.contains('>') && crate::shell::and_chain(command)
 }
 
 /// Whether the Claude Code call on `row` for `command` asked to run in the background.

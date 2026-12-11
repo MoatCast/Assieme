@@ -1,7 +1,6 @@
 //! First-run setup: Apple's developer tools, where the agents are installed, and whether they are signed in.
-// `agent_path` is the foundation's and is still declared with `todo!()`; its owner removes this allow.
-#![allow(clippy::todo, unused_variables)]
 use crate::prelude::*;
+use crate::server::{Method, arg, on_all};
 use regex::Regex;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -308,6 +307,7 @@ pub fn too_broad(project: &str) -> bool {
 }
 
 /// Runs git; returns (stdout bytes, stderr text). Optional locks off, so a read never refreshes the index.
+/// Not `worktree::git`: these reads keep locks off and may pass input on stdin, which that runner does not offer.
 fn git(cwd: &str, args: &[&str], timeout: Duration, stdin: Option<Vec<u8>>) -> Result<(Vec<u8>, String), SetupError> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0");
@@ -715,36 +715,24 @@ fn container_open() -> Value {
 
 /// The `setup.*` methods.
 pub fn handlers(rt: Runtime) -> Handlers {
-    let rt = Arc::new(rt);
-    let text =
-        |p: &Value, k: &str| p[k].as_str().map(String::from).ok_or_else(|| BrainError::new(format!("Missing {k}.")));
-    let mut out: Handlers = vec![];
-    let mut add = |name: &'static str, f: Box<dyn Fn(Value) -> Result<Value, BrainError> + Send + Sync>| {
-        out.push((name, Box::new(move |p, _| f(p))));
-    };
-    add("setup.commands", Box::new(|_| Ok(agents())));
-    let r = rt.clone();
-    add("setup.install_agent", Box::new(move |p| Ok(install_agent(&r, &text(&p, "agent")?)?)));
-    let r = rt.clone();
-    add("setup.signin_agent", Box::new(move |p| signin(&r, &text(&p, "agent")?)));
-    let r = rt.clone();
-    add("setup.terminal_state", Box::new(move |p| Ok(terminal_state(&r, &text(&p, "address")?)?)));
-    let r = rt.clone();
-    add("setup.install_stop", Box::new(move |p| Ok(install_stop(&r, &text(&p, "address")?)?)));
-    let r = rt.clone();
-    add("setup.connect_antigravity", Box::new(move |_| Ok(crate::antigravity::connect(&r)?)));
-    add("setup.status", Box::new(|_| Ok(status())));
-    let r = rt.clone();
-    add("setup.signin_outcome", Box::new(move |p| Ok(signin_outcome(&r, &text(&p, "agent")?, &text(&p, "address")?))));
-    add("setup.install_tools", Box::new(|_| Ok(install_tools())));
-    add("setup.folder_preview", Box::new(move |p| Ok(folder_preview(&text(&p, "project")?)?)));
-    add("setup.folder_save", Box::new(move |p| Ok(folder_save(&text(&p, "project")?)?)));
-    add("setup.folder_create", Box::new(move |p| Ok(folder_create(&text(&p, "path")?)?)));
-    add("container.status", Box::new(move |p| Ok(container_status(&text(&p, "agent")?)?)));
-    let r = rt;
-    add("container.build", Box::new(move |p| Ok(container_build(&r, &text(&p, "agent")?)?)));
-    add("container.open", Box::new(|_| Ok(container_open())));
-    out
+    let table: [(&'static str, Method<Runtime>); 15] = [
+        ("setup.commands", |_, _| Ok(agents())),
+        ("setup.install_agent", |r, p| Ok(install_agent(r, arg(p, "agent")?)?)),
+        ("setup.signin_agent", |r, p| signin(r, arg(p, "agent")?)),
+        ("setup.terminal_state", |r, p| Ok(terminal_state(r, arg(p, "address")?)?)),
+        ("setup.install_stop", |r, p| Ok(install_stop(r, arg(p, "address")?)?)),
+        ("setup.connect_antigravity", |r, _| Ok(crate::antigravity::connect(r)?)),
+        ("setup.status", |_, _| Ok(status())),
+        ("setup.signin_outcome", |r, p| Ok(signin_outcome(r, arg(p, "agent")?, arg(p, "address")?))),
+        ("setup.install_tools", |_, _| Ok(install_tools())),
+        ("setup.folder_preview", |_, p| Ok(folder_preview(arg(p, "project")?)?)),
+        ("setup.folder_save", |_, p| Ok(folder_save(arg(p, "project")?)?)),
+        ("setup.folder_create", |_, p| Ok(folder_create(arg(p, "path")?)?)),
+        ("container.status", |_, p| Ok(container_status(arg(p, "agent")?)?)),
+        ("container.build", |r, p| Ok(container_build(r, arg(p, "agent")?)?)),
+        ("container.open", |_, _| Ok(container_open())),
+    ];
+    on_all(&Arc::new(rt), table)
 }
 
 #[cfg(test)]

@@ -85,10 +85,6 @@ fn bash_match(rule_body: &str, part: &str) -> bool {
     }
 }
 
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// Refusal text -> (why, note). why names the source; note is the advice, or "".
 pub fn explain(
     text: &str,
@@ -152,8 +148,8 @@ fn text_only_note(body: &str, part: &str) -> String {
     }
     let spaced = body.replace(":*", " ").replace('*', " ");
     let words = util::words(&spaced);
-    let program = util::words(part).first().map_or("", |w| basename(w));
-    if words.is_empty() || program == basename(words[0]) {
+    let program = util::words(part).first().map_or("", |w| util::base_name(w));
+    if words.is_empty() || program == util::base_name(words[0]) {
         return String::new();
     }
     format!(
