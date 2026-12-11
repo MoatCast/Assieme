@@ -270,7 +270,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
 
   const checking = fixes.find((r) => r.outcome === "checking");
   const p = pv.of(team, role);
-  const holding = work?.part ? `holding up ${work.part}` : waiters.length ? `holding up ${waiters.join(" and ")}` : "";
+  const holding = waiters.length ? `holding up ${waiters.join(" and ")}` : work?.task ? `holding up ${work.task}` : "";
 
   const card = (() => {
     if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;

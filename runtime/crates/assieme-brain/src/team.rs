@@ -254,6 +254,13 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
+    // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
+    // menu answer; without that choice on screen it is waited out (it closes itself after 30 s), never given the brief
+    if screen.contains("Install this LSP plugin?") {
+        const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        let no = crate::prompts::menu(screen).into_iter().find(|(_, l)| l == "No" || l.starts_with("Not now"));
+        return no.and_then(|(n, _)| DIGITS.get(n as usize)).map_or(Step::Wait, |d| Step::Keys(vec![d]));
+    }
     if status["state"] == "blocked" {
         return Step::Blocked;
     }
@@ -504,6 +511,11 @@ mod tests {
         assert_eq!(next_step("Accept the terms?", &json!({"state": "blocked"})), Step::Blocked);
         assert_eq!(next_step("Choose your color scheme:", &json!({"state": "blocked"})), Step::Keys(vec!["enter"]));
         assert_eq!(next_step("> ", &json!({"state": "idle"})), Step::Brief);
+        let lsp = "Install this LSP plugin?\n❯ 1. Yes, install\n  2. Not now\n  3. Never\n  4. Disable all LSP recommendations";
+        assert_eq!(next_step(lsp, &json!({"state": "idle"})), Step::Keys(vec!["2"]));
+        assert_eq!(next_step(lsp, &json!({"state": "blocked"})), Step::Keys(vec!["2"]));
+        let unknown = "Install this LSP plugin?\n❯ 1. Yes, install\n  2. Never for this plugin";
+        assert_eq!(next_step(unknown, &json!({"state": "idle"})), Step::Wait, "no decline on screen: wait it out");
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
     }
