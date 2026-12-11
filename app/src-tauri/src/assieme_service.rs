@@ -1,4 +1,4 @@
-//! Assieme's service after the cutover: the login job `dev.assieme.service` runs `asm server start` once at login,
+//! Assieme's service: the login job `dev.assieme.service` runs `asm server start` once at login,
 //! and the `assieme` core starts the brain because it finds `brain.json`. Install and health check, seen from the app.
 use crate::bridge;
 use std::io::{BufRead, BufReader, Write};
@@ -42,7 +42,7 @@ impl Layout {
     }
 
     pub fn core_socket(&self) -> PathBuf {
-        self.state.join("asm.sock")
+        bridge::assieme_core_socket(&self.state)
     }
 
     /// PATH for the job, the brain and every `asm` the app runs: the quiet-send stand-in, the app's asm-bin, the login PATH.
@@ -55,7 +55,8 @@ impl Layout {
     }
 }
 
-/// The allow-listed environment, never the app's own.
+/// The allow-listed environment, never the app's own. The core passes its brain a similar list (`environment` in
+/// runtime/crates/assieme-core/src/brain.rs).
 pub fn environment(
     layout: &Layout,
     login_path: &str,
@@ -115,7 +116,8 @@ pub fn plist(layout: &Layout, env: &[(String, String)]) -> String {
     )
 }
 
-/// `brain.json`: the PATH the core gives its brain.
+/// `brain.json`: the PATH the core gives its brain. The core reads it as `BrainJson` in
+/// runtime/crates/assieme-core/src/brain.rs (the app does not depend on the core crate): change both together.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BrainJson {
     path: String,
@@ -788,7 +790,8 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), ["server.stop"]);
         let got = std::fs::read_to_string(&log).unwrap();
         assert!(
-            got.starts_with("launchctl bootout gui/") && got.trim_end().ends_with("/dev.assieme.service"),
+            got.starts_with("launchctl bootout gui/")
+                && got.trim_end().ends_with("/dev.assieme.service"),
             "{got}"
         );
         assert!(!l.plist().exists());

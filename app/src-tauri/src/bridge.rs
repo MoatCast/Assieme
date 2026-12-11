@@ -1,5 +1,5 @@
-//! The bridge between the page and the two local services: the brain (`assieme serve`) and Assieme's runtime
-//! (`asm`). Plain functions over Unix sockets, so they are tested without Tauri; `lib.rs` wraps them as commands.
+//! The bridge between the page and the two local services: the brain, which the `assieme` core starts, and Assieme's
+//! runtime (`asm`). Plain functions over Unix sockets, so they are tested without Tauri; `lib.rs` wraps them as commands.
 //! Terminals in the person's own herdr-core sessions are only ever read, never attached.
 use crate::frame::{self, CLOSE, CREDIT, DATA, RESIZE};
 use serde_json::{Value, json};
@@ -36,10 +36,15 @@ pub fn brain_socket() -> PathBuf {
     state_home().join("assieme/brain.sock")
 }
 
+/// The `assieme` core's socket in Assieme's state folder (`Layout::state`, or `$XDG_STATE_HOME/assieme`).
+pub fn assieme_core_socket(state: &Path) -> PathBuf {
+    state.join("asm.sock")
+}
+
 /// Assieme's runtime socket for the `assieme` session, or the person's own herdr-core socket for another.
 pub fn core_socket(session: &str) -> PathBuf {
     if session == "assieme" {
-        state_home().join("assieme/asm.sock")
+        assieme_core_socket(&state_home().join("assieme"))
     } else {
         state_home().join(format!("herdr-core/{session}/{session}.sock"))
     }
@@ -60,7 +65,8 @@ pub fn call_at_with(
     let mut req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     // The brain changes state only for callers holding the key it writes at each start.
     if sock == brain_socket() {
-        let key = std::fs::read_to_string(state_home().join("assieme/brain.key")).unwrap_or_default();
+        let key =
+            std::fs::read_to_string(state_home().join("assieme/brain.key")).unwrap_or_default();
         if !key.trim().is_empty() {
             req["key"] = key.trim().into();
         }
