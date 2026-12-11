@@ -32,10 +32,10 @@ export function useTeamMap(team: string | null, pollMs: number) {
       again = false;
       clearTimeout(timer);
       try {
-        const [m, w] = await Promise.all([teamMap(team), reviewWaiting().catch(() => [] as ReviewWaiting[])]);
+        const [m, w] = await Promise.all([teamMap(team), reviewWaiting().catch(() => null)]);
         if (!stopped) {
           setGot({ team, map: m, at: Date.now() });
-          setWaiting([...w.filter((x) => x.team === team), ...w.filter((x) => x.team !== team)]);
+          if (w) setWaiting([...w.filter((x) => x.team === team), ...w.filter((x) => x.team !== team)]); // else the last list stays
           setOffline(false);
         }
       } catch (e) {

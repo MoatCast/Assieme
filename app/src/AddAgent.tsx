@@ -281,7 +281,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             </div>
           )}
           <p className="sp-note-line">{many
-            ? `They start with the standard ${kind} instructions and the team rules. Your choices stay for the next Add agent in this team.`
+            ? `They start with the standard ${kind} instructions and the team rules. The coding agent, model and Reports to stay for the next Add agent in this team.`
             : `It starts with the standard ${kind} instructions and the team rules.`}</p>
         </div>
       </SidePanel>

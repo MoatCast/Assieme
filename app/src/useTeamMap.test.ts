@@ -16,3 +16,13 @@ test("a refresh asked for while a poll is out polls again as soon as it answers,
   await act(async () => { answer({ team: "shop", panes: [] }); });
   await act(() => vi.waitFor(() => expect(b.teamMap).toHaveBeenCalledTimes(2), { timeout: 1000 })); // the interval is 100 s
 });
+
+test("work waiting for review stays listed when only that call fails", async () => {
+  const item = { team: "shop", project: "checkout", role: "tester", branch: "b", ahead: 3 };
+  b.teamMap.mockResolvedValue({ team: "shop", panes: [] });
+  b.reviewWaiting.mockResolvedValueOnce([item]).mockRejectedValue("review.waiting timed out");
+  const { result } = renderHook(() => useTeamMap("shop", 100000));
+  await act(async () => {});
+  await act(async () => result.current.refresh());
+  expect(result.current.waiting).toEqual([item]);
+});
