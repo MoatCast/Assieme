@@ -17,6 +17,9 @@ pub struct Config {
     /// Notes to parent agents and `<asm>` tags on messages between agents, on
     /// or off (default on). Off: asm types nothing on its own.
     pub notes: Option<bool>,
+    /// A blocked child (a permission or other dialog) is a note to its parent too (default off): only the person
+    /// answers such a dialog, so Assieme shows it to them rather than to the parent agent.
+    pub notes_blocked: Option<bool>,
     /// Seconds of quiet before a note (default 3); after Enter or a clear it goes in at once.
     #[serde(default, deserialize_with = "seconds")]
     pub notes_quiet: Option<Duration>,

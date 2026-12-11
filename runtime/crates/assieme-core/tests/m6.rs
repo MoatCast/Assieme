@@ -14,6 +14,15 @@ fn session() -> Session {
     s
 }
 
+/// A session whose core also tells parents of blocked children (`notes_blocked`; Assieme's default is off).
+fn session_noting_blocked() -> Session {
+    let s = session();
+    let config = s.root.join("config/assieme-core/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "notes_blocked = true\n").unwrap();
+    s
+}
+
 /// `r <report>` sends OSC 7501, `w <name>` waits for a file in the session root.
 fn run(s: &Session, extra: &[&str], body: &str) -> String {
     let script = script(s, body);
@@ -75,7 +84,7 @@ fn invalid_config_keeps_pending_parent_notes_responsive_and_uses_the_default_hol
 
 #[test]
 fn a_parent_note_waits_for_a_draft_and_survives_a_dialog_while_waiting() {
-    let mut s = session();
+    let mut s = session_noting_blocked();
     s.env.push(("ASM_DRAFT_MS".into(), "3000".into()));
     let p = run(
         &s,
@@ -157,7 +166,7 @@ fn children_end_with_their_parent_unless_they_asked_to_outlive_it() {
 
 #[test]
 fn only_a_blocked_errored_or_exited_child_is_a_note() {
-    let s = session();
+    let s = session_noting_blocked();
     let p = run(&s, &[], "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done");
     let kid = run(
         &s,
@@ -182,6 +191,21 @@ fn only_a_blocked_errored_or_exited_child_is_a_note() {
         text(&s, &p).contains(&format!("parent-got:<asm>{kid} reviewer exited (exit 3). Read: asm read {kid}</asm>"))
     });
     assert_eq!(text(&s, &p).matches("is blocked").count(), 1, "each piece of news once");
+}
+
+/// Assieme's default: a blocked child is the person's to answer, so its parent hears only of its error and its end.
+#[test]
+fn by_default_a_blocked_child_is_no_note_but_its_end_is() {
+    let s = session();
+    let p = run(&s, &[], "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done");
+    let kid = run(&s, &["--parent", &p], "r state=working; w b; r state=blocked:kind=permission; w c; exit 3");
+    touch(&s, "b");
+    wait_until("blocked", || get(&s, &kid)["status"]["state"] == "blocked");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!text(&s, &p).contains("is blocked"), "{}", text(&s, &p));
+    touch(&s, "c");
+    wait_until("exit note", || text(&s, &p).contains(&format!("parent-got:<asm>{kid} exited (exit 3)")));
+    assert!(!text(&s, &p).contains("is blocked"), "{}", text(&s, &p));
 }
 
 #[test]
@@ -213,7 +237,7 @@ fn a_plain_programs_end_is_a_note_with_its_last_lines_unless_the_parent_saw_it()
 
 #[test]
 fn notes_reach_a_working_parent_but_never_a_blocked_one() {
-    let s = session();
+    let s = session_noting_blocked();
     // Echo stays on while it is blocked, so anything typed early shows at once.
     let p = run(
         &s,
