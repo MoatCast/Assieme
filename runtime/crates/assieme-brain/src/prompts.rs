@@ -185,15 +185,22 @@ pub fn asked_in(text: &str) -> Option<String> {
 }
 
 /// The last sentence of a paragraph that asks, even with more text after it; none in code. A `?` must end a sentence
-/// (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital ("e.g. this" goes on).
+/// (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital, never after an abbreviation
+/// ("e.g. Redis", "Redis vs. Postgres" go on).
 fn question_in(p: &str) -> Option<String> {
+    const ABBREVIATIONS: [&str; 4] = ["e.g.", "i.e.", "vs.", "etc."];
     if p.contains("```") || p.lines().all(|l| l.starts_with("    ") || l.starts_with('\t')) {
         return None;
     }
     let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
     let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'));
     let end = p.match_indices('?').map(|(at, _)| at).filter(|&at| ends(p[at + 1..].chars().next())).last()?;
-    let opens = |at: usize| p[at..].trim_start_matches(['*', '_']).starts_with(char::is_uppercase);
+    let abbreviated = |at: usize| {
+        let word = p[..=at].rsplit(' ').next().unwrap_or("").trim_start_matches(['(', '*', '_']).to_lowercase();
+        ABBREVIATIONS.contains(&word.as_str())
+    };
+    let opens =
+        |at: usize| !abbreviated(at - 2) && p[at..].trim_start_matches(['*', '_']).starts_with(char::is_uppercase);
     let start = p[..end]
         .char_indices()
         .filter(|&(at, c)| matches!(c, '.' | '!' | '?') && p[at + 1..].starts_with(' ') && opens(at + 2))
@@ -261,6 +268,18 @@ mod tests {
             asked_in(&format!("Is the cache warm? Yes.\n\n{own}")).as_deref(),
             Some("Should I keep the old flag, e.g. for the nightly runs, or remove it?")
         );
+    }
+
+    /// An abbreviation followed by a capital doesn't start a sentence.
+    #[test]
+    fn a_question_is_not_cut_at_an_abbreviation() {
+        for q in ["Should I use Redis vs. Postgres for the queue?", "Should I pick a store, e.g. Redis, for the queue?"]
+        {
+            assert_eq!(
+                asked_in(&format!("The tests pass. {q} Both work.\n\nThat one is your call.")).as_deref(),
+                Some(q)
+            );
+        }
     }
 
     /// Only the paragraph just above counts, and never code or a link's `?`.
