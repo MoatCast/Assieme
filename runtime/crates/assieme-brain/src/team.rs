@@ -313,7 +313,7 @@ struct Claim(#[allow(dead_code)] std::fs::File);
 
 /// Ok(None): another holds it (only when not `wait`ing).
 fn claim(dir: &Path, key: &str, wait: bool) -> std::io::Result<Option<Claim>> {
-    let name: String = Sha256::digest(key.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let name = crate::util::hex(&Sha256::digest(key.as_bytes())[..12]);
     std::fs::create_dir_all(dir)?;
     let file = std::fs::File::create(dir.join(format!("{name}.lock")))?;
     let how = if wait { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };

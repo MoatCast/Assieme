@@ -241,7 +241,7 @@ pub fn codex_hook_hash(event: &str, command: &str) -> String {
     let mut ident = json!({"event_name": event, "hooks": [{"type": "command", "command": command, "timeout": 600, "async": false}]});
     ident.sort_all_objects(); // as Codex does: this crate's serde_json keeps insertion order
     let digest = Sha256::digest(ident.to_string());
-    format!("sha256:{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    format!("sha256:{}", crate::util::hex(&digest))
 }
 
 fn toml_key(name: &str) -> String {

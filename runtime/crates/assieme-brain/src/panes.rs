@@ -60,7 +60,7 @@ fn without_tips(text: &str) -> String {
 
 /// A short stable id. Never stored: a button is only ever compared with the ones on the pane right now.
 pub fn id(parts: &[&str]) -> String {
-    Sha1::digest(parts.join("\u{1f}")).iter().take(5).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&Sha1::digest(parts.join("\u{1f}"))[..5])
 }
 
 fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'static str {

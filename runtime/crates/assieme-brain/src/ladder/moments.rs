@@ -41,7 +41,7 @@ const OTHER_EVERY_S: f64 = 60.0;
 
 /// sha1 of a text, first 10 hex digits: `ladder.py`'s `text_id`.
 pub fn text_id(text: &str) -> String {
-    Sha1::digest(text.as_bytes()).iter().take(5).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&Sha1::digest(text.as_bytes())[..5])
 }
 
 /// One log's moments. `source` is `status::Agent::source`.

@@ -226,7 +226,7 @@ fn whole(command: &str) -> String {
 /// What a deny matches: a hash of the whole normalised command, so commands sharing a long prefix (heredocs,
 /// patches) are told apart; [`normalise`] keeps the cut form for display.
 pub fn command_key(command: &str) -> String {
-    Sha256::digest(whole(command)).iter().take(12).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&Sha256::digest(whole(command))[..12])
 }
 
 // --- stages ---------------------------------------------------------------------------------------------------------
@@ -305,7 +305,7 @@ pub fn wording_hash() -> String {
     }
     h.update(deny_reason("repeat_same", &e).as_bytes());
     h.update(NOTICE.as_bytes());
-    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&h.finalize()[..8])
 }
 
 /// What Activity says a nudge was for.
@@ -471,7 +471,7 @@ pub struct Tracker {
 
 fn sid(agent: &str, at: Timestamp, detector: &str) -> String {
     let d = Sha256::digest(format!("{agent}\u{1f}{}\u{1f}{detector}", at.as_millisecond()));
-    d.iter().take(6).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&d[..6])
 }
 
 /// The decision log, `shadow-nudge.jsonl` in the state folder `dir`: ids, names, arms, numbers and times, no text.

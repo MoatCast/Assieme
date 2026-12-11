@@ -2,7 +2,17 @@
 //! patterns and programs on PATH. Checked by `tests/util.rs` on the recorded cases in `tests/data/util.json`.
 use jiff::Timestamp;
 use serde_json::Value;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
+
+/// Two lowercase hexadecimal digits per byte.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut out, "{byte:02x}").unwrap();
+    }
+    out
+}
 
 /// Whether a JSON value says something: not null, false, zero, an empty text, list or object.
 pub fn is_set(v: &Value) -> bool {

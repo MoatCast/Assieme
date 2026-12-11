@@ -821,11 +821,8 @@ impl Review {
                     continue;
                 };
                 let (file, text) = (text_of(&n["file"]), text_of(&n["text"]));
-                let id = sha1::Sha1::digest(format!("{author}\0{file}\0{line}\0{text}"))
-                    .iter()
-                    .take(5)
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>();
+                let digest = sha1::Sha1::digest(format!("{author}\0{file}\0{line}\0{text}"));
+                let id = crate::util::hex(&digest[..5]);
                 let note = json!({"author": author, "file": file, "line": line, "text": text, "id": id});
                 if !text.trim().is_empty() && !ignored.contains(&id) && !out.contains(&note) {
                     out.push(note);

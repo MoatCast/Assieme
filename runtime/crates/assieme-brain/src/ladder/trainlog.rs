@@ -830,7 +830,7 @@ fn sha256_of(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest as _, Sha256};
     let mut hash = Sha256::new();
     std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::util::hex(&hash.finalize()))
 }
 
 fn files_of(inputs: &[Input]) -> Vec<LogFile> {

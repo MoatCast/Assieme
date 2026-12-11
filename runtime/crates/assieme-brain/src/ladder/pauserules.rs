@@ -193,7 +193,7 @@ impl Pauses {
         let id = {
             use sha2::{Digest, Sha256};
             let d = Sha256::digest(format!("{}\u{1f}{}\u{1f}{}", f.agent.display(), f.at.as_millisecond(), f.rule));
-            d.iter().take(6).map(|b| format!("{b:02x}")).collect::<String>()
+            crate::util::hex(&d[..6])
         };
         let row = json!({"at": f.at.to_string(), "logged": now.to_string(), "agent": f.agent.to_string_lossy(),
             "id": id, "rule": f.rule, "value": (f.value * 100.0).round() / 100.0, "bound": bound, "stage": stage,

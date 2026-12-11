@@ -19,6 +19,12 @@ fn check(name: &str, got: impl Fn(&Value) -> Value) {
 }
 
 #[test]
+fn hex_encodes_lowercase_byte_pairs() {
+    assert_eq!(util::hex(&[0x00, 0x0f, 0x10, 0xab, 0xff]), "000f10abff");
+    assert_eq!(util::hex(&[]), "");
+}
+
+#[test]
 fn timestamp() {
     check("timestamp", |c| json!(util::timestamp(c["in"].as_str().unwrap()).map(|t| t.as_nanosecond().to_string())));
 }

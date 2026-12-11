@@ -142,7 +142,7 @@ fn short_id() -> String {
         let n = Timestamp::now().as_nanosecond() as u64 ^ (std::process::id() as u64) << 32;
         b.copy_from_slice(&n.to_le_bytes()[..6]);
     }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::hex(&b)
 }
 
 /// One Activity row. `extra` is what Undo needs (see activity.UNDO). Returns the entry. An empty `agent` is written

@@ -43,7 +43,7 @@ pub fn root(cwd: &str) -> String {
 /// sha1(salt ++ root), first 16 hex characters.
 pub fn repo_id(root: &str, salt: &[u8]) -> String {
     let digest = Sha1::new().chain_update(salt).chain_update(root.as_bytes()).finalize();
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+    crate::util::hex(&digest[..8])
 }
 
 /// Salts that could not be written, by folder: one per process, so agents do not split a repository's normal.

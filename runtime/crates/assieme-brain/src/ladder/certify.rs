@@ -85,7 +85,7 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
 pub fn file_hash(path: &Path) -> Result<String, String> {
     use sha1::{Digest, Sha1};
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Sha1::digest(bytes).iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::util::hex(&Sha1::digest(bytes)))
 }
 
 pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {

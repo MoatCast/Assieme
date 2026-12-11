@@ -342,7 +342,7 @@ pub fn freeze(triggers: &Path, out: &Path) -> Result<Value, String> {
     let sha = {
         use sha2::{Digest as _, Sha256};
         let hash = Sha256::digest(std::fs::read(&file).map_err(|e| e.to_string())?);
-        hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        crate::util::hex(&hash)
     };
     let report = json!({"built": crate::status::now_utc().to_string(), "count": probes.len(), "sha256": sha});
     open(&out.join("manifest.json"))?.write_all(report.to_string().as_bytes()).map_err(|e| e.to_string())?;
