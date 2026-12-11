@@ -741,6 +741,33 @@ fn short(command: &Value, show_text: bool) -> String {
     if show_text { util::words(&command).join(" ") } else { program(&command) }
 }
 
+/// What Claude Code's `<task-notification>` tells, by its summary ("Background command …", "Agent …", "Monitor …"):
+/// a background shell, subagent or watch ended or reported. Without a summary, a subagent's carries its `<result>`.
+fn notice(text: &str) -> String {
+    let tag = |t: &str| {
+        let (_, rest) = text.split_once(&format!("<{t}>"))?;
+        rest.split_once(&format!("</{t}>")).map(|(v, _)| v.trim())
+    };
+    let summary = tag("summary").unwrap_or("");
+    let ended = match tag("status") {
+        Some("failed") => "failed",
+        Some("killed" | "stopped") => "stopped",
+        _ => "finished",
+    };
+    if summary.starts_with("Monitor") || text.contains("<event>") {
+        return if tag("status").is_some() {
+            format!("Background watch {ended}")
+        } else {
+            "Background watch sent an update".into()
+        };
+    }
+    let agent = summary.starts_with("Agent ") || summary.starts_with("Background agent");
+    if agent || (summary.is_empty() && text.contains("<result>")) {
+        return if ended == "finished" { "Took a note from subagent".into() } else { format!("Subagent {ended}") };
+    }
+    format!("Background command {ended}")
+}
+
 /// An agent's last few commands and edits, newest first, as (time, plain words). Program and file names only unless
 /// show_text: arguments can hold secrets. Messages are never included.
 pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> Vec<(Timestamp, String)> {
@@ -762,10 +789,15 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 let cmd = args
                     .as_object()
                     .and_then(|a| [a.get("cmd"), a.get("command")].into_iter().flatten().find(|v| util::is_set(v)));
+                let name = p.get("name").and_then(Value::as_str);
                 if let Some(cmd) = cmd {
                     out.push((ts, format!("Ran {}", short(cmd, show_text))));
-                } else if p.get("name").and_then(Value::as_str) == Some("apply_patch") {
+                } else if name == Some("apply_patch") {
                     out.push((ts, "Edited files".into()));
+                } else if let (Some("exec"), Some(Value::String(js))) = (name, raw) {
+                    // Codex code mode: one JavaScript script per call; the commands it runs are what it did
+                    let ran = if js.contains("tools.") { detect::commands_of(Some(js)) } else { vec![] };
+                    out.extend(ran.into_iter().map(|c| (ts, format!("Ran {}", short(&Value::String(c), show_text)))));
                 }
             }
             continue;
@@ -797,8 +829,10 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
             }
         } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             let Ok(text) = user_text(content) else { return vec![] };
-            let (sender, _) = wake_sender(&text);
-            if !text.is_empty() && sender != HUMAN {
+            let (sender, channel) = wake_sender(&text);
+            if channel == "notify" {
+                out.push((ts, notice(&text)));
+            } else if !text.is_empty() && sender != HUMAN {
                 out.push((ts, format!("Took a note from {sender}")));
             }
             for b in &blocks {
@@ -1797,5 +1831,57 @@ mod reader_tests {
             "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": js}});
         read_codex(&mut a, &rows(&[row]), false, &RefCell::new(vec![])).unwrap();
         assert_eq!(a.cmds, [js], "a string that is not passed as cmd is no command");
+    }
+
+    fn actions(source: &str, lines: &[Value]) -> Vec<String> {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("log.jsonl");
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        recent_actions(&path, source, false, 10).into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// Row 45: Codex 0.174 logs each command inside a JavaScript `exec` script; the list shows those commands.
+    #[test]
+    fn a_codex_code_mode_script_lists_the_commands_it_ran() {
+        let js = "const a = await tools.exec_command({cmd: \"cargo fmt --check\"});\n\
+                  const b = await tools.exec_command({cmd: \"ls src\"});\ntext(a.output + b.output);";
+        let row = |input: &str| {
+            json!({"type": "response_item", "timestamp": "2026-03-02T09:10:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1", "input": input}})
+        };
+        assert_eq!(actions("codex", &[row(js)]), ["Ran ls", "Ran cargo"]);
+        assert_eq!(actions("codex", &[row("text('no commands here');")]), Vec::<String>::new());
+    }
+
+    /// Row 48: a background shell's notice is no note from a subagent; a stopped or failed one says so.
+    #[test]
+    fn a_task_notice_says_which_kind_of_task_ended_and_how() {
+        let note = |summary: &str, status: &str, extra: &str| {
+            json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z",
+            "message": {"content": format!("<task-notification>\n<task-id>k7</task-id>\n<status>{status}</status>\n\
+                <summary>{summary}</summary>\n{extra}</task-notification>")}})
+        };
+        let shell = "Background command \"Run the slow suite\" completed (exit code 0)";
+        let agent = "Agent \"Draft the changelog\" completed";
+        let cases = [
+            (note(shell, "completed", ""), "Background command finished"),
+            (note("Background shell \"Watch the build\" was stopped", "killed", ""), "Background command stopped"),
+            (
+                note("Background command \"Run the slow suite\" failed with exit code 1", "failed", ""),
+                "Background command failed",
+            ),
+            (note(agent, "completed", "<result>Drafted.</result>\n"), "Took a note from subagent"),
+            (note("Agent \"Draft the changelog\" was stopped", "killed", ""), "Subagent stopped"),
+            (note("Agent \"Draft the changelog\" failed", "failed", ""), "Subagent failed"),
+            (note("Background agent \"Draft\" was stopped", "stopped", ""), "Subagent stopped"),
+            (
+                json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z", "message": {"content":
+                "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: \"Watch the queue\"</summary>\n<event>3 jobs left</event>\n</task-notification>"}}),
+                "Background watch sent an update",
+            ),
+        ];
+        for (row, want) in cases {
+            assert_eq!(actions("claude-code", &[row.clone()]), [want], "{row}");
+        }
     }
 }
