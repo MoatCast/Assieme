@@ -89,19 +89,44 @@ fn block(screen: &str) -> (Vec<(u32, String)>, usize, Vec<&str>) {
     }
 }
 
+/// Codex's tool approval, whose last option can be below the fold.
+const CODEX_TOOL_APPROVAL: [&str; 4] = ["Allow", "Allow for this session", "Always allow", "Cancel"];
+/// Codex's count under a list cut to fit: "option 1/4".
+static OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*option \d+/(\d)\s*$").unwrap());
+
 /// The numbered menu at the bottom of the screen as [(n, label)], or [] when there is none: only the last block
-/// counts, it must show the selection pointer, and there are 2 to 9 items numbered from 1.
+/// counts, it must show the selection pointer, and there are 2 to 9 items numbered from 1. A label is its option's
+/// name, without the description Codex sets beside it; options Codex lists below the fold are kept.
 pub fn menu(screen: &str) -> Vec<(u32, String)> {
-    let items: Vec<_> = block(screen)
-        .0
+    let (found, first, lines) = block(screen);
+    let mut items: Vec<(u32, String)> = found
         .into_iter()
+        .map(|(n, l)| (n, l.split("  ").next().unwrap_or("").to_string()))
         .filter(|(_, l)| !META.contains(&l.as_str()))
+        .collect();
+    let shown = items.last().map_or(0, |i| i.0);
+    let of = lines[first..].iter().rev().find_map(|l| OF.captures(l)).and_then(|c| c[1].parse::<u32>().ok());
+    if let Some(of) = of.filter(|of| *of > shown && shown > 0) {
+        let codex = items.iter().all(|(n, l)| CODEX_TOOL_APPROVAL.get(*n as usize - 1) == Some(&l.as_str()));
+        for n in shown + 1..=of {
+            let known = CODEX_TOOL_APPROVAL.get(n as usize - 1).filter(|_| codex);
+            items.push((n, known.map_or_else(|| format!("Option {n}"), |l| l.to_string())));
+        }
+    }
+    let items: Vec<_> = items
+        .into_iter()
         .map(|(n, l)| match l.chars().count() > LABEL_MAX {
             true => (n, l.chars().take(LABEL_MAX - 1).chain(['…']).collect()),
             false => (n, l),
         })
         .collect();
     if items.len() >= 2 { items } else { vec![] }
+}
+
+/// What a menu asks, from the text above it: its last line that is a question, else its last line (Codex sets a
+/// detail such as "App: Assieme" under its question).
+pub fn menu_question(about: &str) -> &str {
+    about.lines().rev().find(|l| l.ends_with('?')).or_else(|| about.lines().last()).unwrap_or("")
 }
 
 /// An agent's permission menu in Assieme's words: Allow once, Always allow for this agent, Block; {} for other menus.
@@ -184,9 +209,9 @@ pub fn asked_in(text: &str) -> Option<String> {
         })
 }
 
-/// The last sentence of a paragraph that asks, even with more text after it; none in code. A `?` must end a sentence
-/// (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital, never after an abbreviation
-/// ("e.g. Redis", "Redis vs. Postgres" go on).
+/// The last question of a paragraph, with the questions asked just before it, even with more text after it; none in
+/// code. A `?` must end a sentence (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital,
+/// never after an abbreviation ("e.g. Redis", "Redis vs. Postgres" go on).
 fn question_in(p: &str) -> Option<String> {
     const ABBREVIATIONS: [&str; 4] = ["e.g.", "i.e.", "vs.", "etc."];
     if p.contains("```") || p.lines().all(|l| l.starts_with("    ") || l.starts_with('\t')) {
@@ -201,9 +226,11 @@ fn question_in(p: &str) -> Option<String> {
     };
     let opens =
         |at: usize| !abbreviated(at - 2) && p[at..].trim_start_matches(['*', '_']).starts_with(char::is_uppercase);
+    // questions asked one after another are one ("A, or B? Or C?"): it starts after the last sentence that isn't one
     let start = p[..end]
         .char_indices()
         .filter(|&(at, c)| matches!(c, '.' | '!' | '?') && p[at + 1..].starts_with(' ') && opens(at + 2))
+        .filter(|&(_, c)| c != '?')
         .map(|(at, _)| at + 2)
         .next_back()
         .unwrap_or(0);
@@ -268,6 +295,32 @@ mod tests {
             asked_in(&format!("Is the cache warm? Yes.\n\n{own}")).as_deref(),
             Some("Should I keep the old flag, e.g. for the nightly runs, or remove it?")
         );
+    }
+
+    /// Bug 67: questions asked one after another are one question; the last of them alone drops the main choice.
+    #[test]
+    fn questions_asked_one_after_another_stay_together() {
+        let q = "Do you want me to revert `9761486` on this branch, or keep it and have you accept the exception? Or \
+                 should I rerun the note task as written?";
+        let screen = "⏺ Stopped: this brief repeats the first task I already finished.\n\n  - Working tree: clean.\n\n  \
+                      Do you want me to revert `9761486` on this branch, or keep it and have you accept the\n  exception? \
+                      Or should I rerun the note task as written?\n\n  Status: needs a decision.\n\n✻ Baked for 3s\n❯ \n";
+        assert_eq!(question(screen).as_deref(), Some(q));
+        assert_eq!(
+            asked_in(&format!("The tests pass. {q} Either works.\n\nThis one is your call.")).as_deref(),
+            Some(q)
+        );
+    }
+
+    /// An option below the fold of another Codex list is kept by its number.
+    #[test]
+    fn an_option_below_the_fold_is_kept() {
+        let screen =
+            "  Pick a model\n\n› 1. Fast      Quick answers\n  2. Careful   Slower, more thorough\n  option 1/3\n";
+        let want = [(1, "Fast"), (2, "Careful"), (3, "Option 3")].map(|(n, l)| (n, l.to_string()));
+        assert_eq!(menu(screen), want);
+        assert_eq!(menu_question("Server: x\nAllow it?\nApp: Assieme"), "Allow it?");
+        assert_eq!(menu_question("Bash command\nls"), "ls");
     }
 
     /// An abbreviation followed by a capital doesn't start a sentence.

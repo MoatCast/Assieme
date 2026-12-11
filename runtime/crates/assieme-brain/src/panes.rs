@@ -73,14 +73,23 @@ pub fn id(parts: &[&str]) -> String {
     crate::util::hex(&Sha1::digest(parts.join("\u{1f}"))[..5])
 }
 
-fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'static str {
+/// A new prompt's row reaches the log within seconds of its hook's "working".
+const PROMPT_LAG_MS: i64 = 15_000;
+
+fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>, now: Timestamp) -> &'static str {
     let mut hook = r["status"]["state"].as_str();
     let log = a.map_or("", |a| a.state.as_str());
     // a hook's "working" sent before the log showed the turn end is stale: its Stop report can go missing (bug 46),
     // and a turn that ended with a shell left in the background then never turned stuck. The time of its last word,
-    // not of the last change: a new prompt's "working" repeats the word (an older core gives only the change).
+    // not of the last change: a new prompt's "working" repeats the word (an older core gives only the change). One
+    // said after the end is a new prompt only while the log can still be behind it (bug 69: a "working" the log never
+    // followed kept a turn that ended with a silent background command working for good).
     let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64());
-    let stale = |a: &Agent| a.ended.zip(said).is_some_and(|(end, said)| said < end.as_millisecond());
+    let stale = |a: &Agent| {
+        a.ended
+            .zip(said)
+            .is_some_and(|(end, said)| said < end.as_millisecond() || now.as_millisecond() - said > PROMPT_LAG_MS)
+    };
     if hook == Some("working") && log == status::IDLE && a.is_some_and(stale) {
         hook = None;
     }
@@ -393,7 +402,7 @@ pub fn view(
         let role = role_of(r);
         let address = r["address"].as_str().unwrap_or("");
         let a = matched.get(address);
-        let mut state = state_of(r, a, &roots);
+        let mut state = state_of(r, a, &roots, now);
         // between turns with a shell still running in the background: working, or stuck once it has long been silent
         let mut silent_shell = None;
         if let (Some((cmd, silent)), IDLE) = (a.and_then(|a| background(a, ms(r), now)), state) {
@@ -501,7 +510,7 @@ pub fn view(
                 "Waiting for you".into()
             });
             let ask_kind = a.map(|a| a.ask_kind.as_str()).unwrap_or("");
-            let text = [q.as_deref().unwrap_or(""), about.lines().last().unwrap_or(""), ask_kind, "Waiting for you"]
+            let text = [q.as_deref().unwrap_or(""), prompts::menu_question(&about), ask_kind, "Waiting for you"]
                 .into_iter()
                 .find(|t| !t.is_empty())
                 .unwrap_or("");
@@ -874,6 +883,26 @@ mod trust_tests {
         );
     }
 
+    /// Bug 56: Codex's tool approval. Its question is the heading, not the line under it; each option is named
+    /// without its description; the option below the fold is kept.
+    #[test]
+    fn a_codex_tool_approval_asks_its_question_with_every_option() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked", "kind": "permission"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder-5", team::KIND: "codex"}, "argv": ["codex"]});
+        let screen = "• Checking team context (environment local)\n\n  Field 1/1\n  Server: cua_repl (environment local)\n\n  \
+            Allow Computer Use to use \u{201c}Assieme\u{201d}?\n  App: Assieme\n\n\
+            › 1. Allow                   Run the tool and continue.\n  \
+            2. Allow for this session  Run the tool and remember this choice for this session.\n  \
+            3. Always allow            Run the tool and remember this choice for future tool calls.\n  option 1/4\n";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let fix = &v["panes"][0]["fix"];
+        assert_eq!(fix["text"], "Allow Computer Use to use \u{201c}Assieme\u{201d}?", "{v}");
+        let labels: Vec<&str> = fix["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
+        assert_eq!(labels, ["Allow", "Allow for this session", "Always allow", "Cancel", "Reply"], "{v}");
+        let sends: Vec<&str> = fix["buttons"].as_array().unwrap().iter().filter_map(|b| b["send"].as_str()).collect();
+        assert_eq!(sends, ["1", "2", "3", "4"], "{v}");
+    }
+
     fn ago(now: Timestamp, s: i64) -> Timestamp {
         Timestamp::from_second(now.as_second() - s).unwrap()
     }
@@ -1005,6 +1034,51 @@ mod trust_tests {
             "working",
             "a new prompt, not in the log yet"
         );
+    }
+
+    /// Bug 69: the turn ended with only a silent background command left, and the terminal's hook word read
+    /// "working" said after the turn's end, with no new turn in the log since. After the quiet limit it is stuck, and at
+    /// 20 min the rerun is offered.
+    #[test]
+    fn a_working_word_the_log_never_follows_does_not_hide_a_silent_background_command() {
+        let rows = [
+            json!({"type": "user", "timestamp": at(1500), "cwd": "$CWD", "message": {"content": "Build the cache."}}),
+            json!({"type": "assistant", "timestamp": at(1490), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "npm run check:slow", "run_in_background": true}}]}}),
+            json!({"type": "user", "timestamp": at(1489), "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running in the background"}]}}),
+            json!({"type": "assistant", "timestamp": at(1480), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "Committed, and the slow check runs in the background."}]}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&rows, &[]);
+        let p = hooked("claude", &cwd, &agents, 1300, Some(1300));
+        assert_eq!(p["state"], "stuck", "{p}");
+        assert!(p["why"].as_str().unwrap().starts_with("`npm` runs in the background with no output"), "{p}");
+        assert_eq!(p["fix"]["buttons"][0]["label"], "Tell it to stop and rerun", "{p}");
+        // the same word said a few seconds ago is a new prompt the log hasn't shown yet
+        assert_eq!(hooked("claude", &cwd, &agents, 1300, Some(3))["state"], "working");
+    }
+
+    /// Bug 65: a turn that ends asking the person is in Needs you, whatever its background shells and hook say.
+    #[test]
+    fn a_turn_that_ends_with_a_question_asks_whatever_runs_in_the_background() {
+        let rows = [
+            json!({"type": "user", "timestamp": at(900), "cwd": "$CWD", "message": {"content": "Wait on a slow command."}}),
+            json!({"type": "assistant", "timestamp": at(890), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "sleep 1080; echo finished", "run_in_background": true}}]}}),
+            json!({"type": "user", "timestamp": at(889), "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running in the background"}]}}),
+            json!({"type": "assistant", "timestamp": at(880), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "Waiting for the background command."}]}}),
+            json!({"type": "user", "timestamp": at(40), "message": {"content": "New task from the person, card 10 on the board: delete build/"}}),
+            json!({"type": "assistant", "timestamp": at(10), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "Stopped: `rm -rf build` was denied.\n\nStatus: needs a decision. Do you want me to try the `build/` deletion again, or will you remove it yourself?"}]}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&rows, &[]);
+        for said in [Some(40), Some(3), None] {
+            let p = hooked("claude", &cwd, &agents, 40, said);
+            assert_eq!(p["state"], "asking", "{said:?} {p}");
+        }
     }
 
     /// Esc ends a Claude Code turn without a Stop hook: the hook's "working" from the prompt is stale.
