@@ -93,7 +93,7 @@ test("Write a reply on a stuck card opens a focused field under it that sends th
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the flaky test");
   expect(props.onChanged).toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:36. builder-3 is working again");
+  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:36.");
 });
 
 test("Write a reply while Assieme fixes a stuck agent opens the same field", async () => {
@@ -105,7 +105,40 @@ test("Write a reply while Assieme fixes a stuck agent opens the same field", asy
   fireEvent.change(field, { target: { value: "Run it alone" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run it alone");
-  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:40. builder-3 is working again");
+  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:40.");
+});
+
+const STUCK = { id: "s1", text: "Seems stuck", buttons: [{ id: "r", label: "Reply", kind: "reply" as const }] };
+const writeReply = () => fireEvent.click(within(screen.getByTestId("card")).getByRole("button", { name: "Write a reply" }));
+const replyField = () => screen.queryByLabelText("A reply to builder-3") as HTMLInputElement | null;
+
+test("a still stuck agent takes another reply, and the sent line goes once it moves on", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:36" });
+  const { rerender, props } = await show(pane("builder-3", { state: "stuck", fix: STUCK }));
+  writeReply();
+  fireEvent.change(replyField()!, { target: { value: "Skip it" } });
+  await act(async () => { fireEvent.keyDown(replyField()!, { key: "Enter" }); });
+  expect(screen.getByText(/Sent your reply at 14:36/)).toBeTruthy();
+  writeReply();
+  expect(replyField()!.value).toBe("");
+  fireEvent.keyDown(replyField()!, { key: "Escape" });
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "working" })} />);
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "stuck", fix: STUCK })} />);
+  expect(screen.queryByText(/Sent your reply/)).toBeNull();
+});
+
+test("a stuck agent Assieme can't reach gets no reply field", async () => {
+  await show(pane("builder-3", { state: "stuck", fix: STUCK, reachable: false }));
+  writeReply();
+  expect(replyField()).toBeNull();
+});
+
+test("a reply being written stays when Assieme's card gives way to the stuck card", async () => {
+  const { rerender, props } = await show(pane("builder-3", { state: "stuck" }), { fixes: [fixRow("builder-3", "checking", "14:22")] });
+  writeReply();
+  fireEvent.change(replyField()!, { target: { value: "Run it al" } });
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "stuck", fix: STUCK })} fixes={[]} />);
+  expect(replyField()?.value).toBe("Run it al");
 });
 
 test("after an answer the card says what was sent, until the agent moves on", async () => {

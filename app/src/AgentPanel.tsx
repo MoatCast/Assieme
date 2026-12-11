@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
 import AgentDetail, { AgentMoreMenu, Recent } from "./AgentDetail";
-import FixButtons, { ReplyField } from "./FixButtons";
+import FixButtons, { AgentReply, ReplySent, type Reply } from "./FixButtons";
 import FixRow, { didText } from "./FixRow";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
@@ -44,10 +44,10 @@ function problem(row: ActivityRow) {
 }
 
 /** Paper "Assieme fixing an agent": what Assieme saw, what it did, how long it keeps checking. */
-function AssiemeCard({ team, role, row, onChanged }: { team: string; role: string; row: ActivityRow; onChanged: () => void }) {
+function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
+  team: string; role: string; row: ActivityRow; replyHere?: Reply; onTerminal: () => void; onChanged: () => void;
+}) {
   const [shown, setShown] = useState(false);
-  const [replying, setReplying] = useState(false);
-  const [replied, setReplied] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [stopping, setStopping] = useState(false);
   const noticed = row.measured?.minutes != null ? before(row.at, row.measured.minutes) : null;
@@ -79,15 +79,15 @@ function AssiemeCard({ team, role, row, onChanged }: { team: string; role: strin
       {note && <p className="card-note" role="alert">{note}</p>}
       <div className="card-buttons">
         <TextAction className="soft" disabled={stopping} onClick={() => void stop()}>Stop the fix</TextAction>
-        <TextAction className="reply" onClick={() => setReplying(true)}>Write a reply</TextAction>
+        <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft(replyHere.draft ?? "") : onTerminal())}>Write a reply</TextAction>
         <span className="grow" />
         <span className="card-aside">
           {row.sent && !shown && <button type="button" className="card-link" onClick={() => setShown(true)}>Show the message Assieme sent ›</button>}
           {row.check_until && <small>Assieme keeps checking until {row.check_until} after you reply.</small>}
         </span>
       </div>
-      {replying && !replied && <ReplyField reply team={team} role={role} onCancel={() => setReplying(false)} onSent={(at) => { setReplied(at); onChanged(); }} />}
-      {replied && <p className="panel-said sent" role="status"><span className="ok">✓ Sent your reply at {replied}. <code>{role}</code> is working again</span></p>}
+      {replyHere && replyHere.draft !== null ? <AgentReply team={team} role={role} replyHere={replyHere} />
+        : replyHere?.sentAt && <ReplySent at={replyHere.sentAt} />}
     </div>
   );
 }
@@ -200,6 +200,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
   const [hinted, setHinted] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [repliedAt, setRepliedAt] = useState<string | null>(null);
   const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -239,6 +241,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
     if (first.current === was) return;
     first.current = was;
     setHinted(null);
+    setRepliedAt(null);
     setSaid(null);
   }, [was]);
   // An answer sent from the command palette shows here as if pressed on the card. Only a new one: the panel remounts
@@ -252,6 +255,8 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
   }, [answered]);
 
   const reply = () => term.current?.focus();
+  const replyHere: Reply | undefined = pane.reachable === false ? undefined
+    : { draft, setDraft, sentAt: repliedAt, sent: (at) => { setDraft(null); setRepliedAt(at); onChanged(); } };
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
     try {
       const r = await call();
@@ -314,7 +319,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} onHinted={setHinted} />
         </div>
       );
-    if (pane.state === "stuck" && checking) return <AssiemeCard team={team} role={role} row={checking} onChanged={onChanged} />;
+    if (pane.state === "stuck" && checking) return <AssiemeCard team={team} role={role} row={checking} replyHere={replyHere} onTerminal={reply} onChanged={onChanged} />;
     if (pane.fix) {
       const asking = pane.state === "asking" && !pane.fix.budget;
       const who = pane.fix.budget ? "Paused at the daily limit"
@@ -327,7 +332,7 @@ export default function AgentPanel({ team, pane, fixes, waiters, failed, review,
           {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
           {pane.command && <pre className="card-code">{pane.command}</pre>}
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
-          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyField={pane.state === "stuck"}
+          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
             onSent={(label, held) => setSent({ label, at: held?.at ?? hhmm(new Date()), held, was })} />
         </div>
       );
