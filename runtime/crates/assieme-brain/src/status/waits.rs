@@ -45,7 +45,7 @@ pub(super) fn wait_edges(agents: &mut [Agent], alias: &BTreeMap<String, usize>) 
         }
     }
     for a in 0..agents.len() {
-        let cmd = agents[a].tool().map(|t| t.2.clone()).unwrap_or_default();
+        let cmd = agents[a].tool().map(|t| t.command.clone()).unwrap_or_default();
         let waited: Vec<String> = message_targets(&cmd, "wait")
             .iter()
             .filter_map(|t| alias.get(t))

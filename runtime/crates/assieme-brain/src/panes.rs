@@ -34,6 +34,7 @@ fn role_of(r: &Value) -> &str {
 }
 
 use crate::quiet::stamp;
+use crate::status::BackgroundShell;
 
 /// Terminal address -> the most recent log agent started in that terminal's folder. Not the folder it is in now: a
 /// Claude Code log follows the shell's `cd` (bug 42), and the person's own session in a folder inside a terminal's
@@ -109,8 +110,8 @@ static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
 /// The newest background shell started in this terminal's run that is still open and not a server or watcher: (its
 /// command, seconds since its log or its output last moved).
 fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
-    let open = |b: &&(String, Timestamp, String, String)| b.1.as_millisecond() >= start_ms && !SERVES.is_match(&b.2);
-    let (_, at, cmd, out) = a.background.iter().rfind(open)?;
+    let open = |b: &&BackgroundShell| b.at.as_millisecond() >= start_ms && !SERVES.is_match(&b.command);
+    let BackgroundShell { at, command: cmd, output: out, .. } = a.background.iter().rfind(open)?;
     let wrote = std::fs::metadata(out).and_then(|m| m.modified()).ok().and_then(|t| Timestamp::try_from(t).ok());
     let moved = [Some(*at), a.last, wrote].into_iter().flatten().max()?;
     Some((cmd, (now - moved).as_secs_f64().max(0.0)))
@@ -280,8 +281,8 @@ fn refusal_pair(a: &Agent, now: Timestamp) -> Option<(&str, &str)> {
     let recent: Vec<(&str, &str)> = a
         .refused
         .iter()
-        .filter(|x| (now - x.0).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
-        .map(|x| (x.1.as_str(), x.2.as_str()))
+        .filter(|x| (now - x.at).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
+        .map(|x| (x.label.as_str(), x.why.as_str()))
         .collect();
     recent.iter().find(|r| recent.iter().filter(|x| x == r).count() >= 2).copied()
 }
@@ -420,7 +421,11 @@ pub fn view(
         }
         let refusals: Vec<Value> = a.map_or(vec![], |a| {
             let window = (live::REFUSAL_WINDOW + fixes::CHECK_S) as f64;
-            a.refused.iter().filter(|x| (now - x.0).as_secs_f64() <= window).map(|x| json!([stamp(x.0), x.1])).collect()
+            a.refused
+                .iter()
+                .filter(|x| (now - x.at).as_secs_f64() <= window)
+                .map(|x| json!([stamp(x.at), x.label]))
+                .collect()
         });
         let mut p = json!({
             "role": role, "agent": kind, "address": address, "state": state, "since_s": since(r, a, state, now),
@@ -905,7 +910,12 @@ mod trust_tests {
         let now = status::now_utc();
         let at = |s| Agent {
             last: Some(ago(now, s)),
-            background: vec![("bjg".into(), ago(now, s), "cargo test -p assieme-brain".into(), String::new())],
+            background: vec![BackgroundShell {
+                task_id: "bjg".into(),
+                at: ago(now, s),
+                command: "cargo test -p assieme-brain".into(),
+                output: String::new(),
+            }],
             ..Agent::new("b", "claude", Path::new("/x.jsonl"))
         };
         assert_eq!(one(now, 7200, at(60))["state"], "working");
@@ -917,7 +927,13 @@ mod trust_tests {
         assert_eq!(p["cause"], "are silent: `cargo` runs in the background with no output", "{p}");
         assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
         for server in ["npm run dev", "python3 -m http.server 8000", "cargo watch -x test", "npx vite"] {
-            let a = Agent { background: vec![("s".into(), ago(now, 60), server.into(), String::new())], ..at(60) };
+            let shell = BackgroundShell {
+                task_id: "s".into(),
+                at: ago(now, 60),
+                command: server.into(),
+                output: String::new(),
+            };
+            let a = Agent { background: vec![shell], ..at(60) };
             assert_eq!(one(now, 7200, a)["state"], "idle", "{server} runs until stopped: not work in progress");
         }
     }

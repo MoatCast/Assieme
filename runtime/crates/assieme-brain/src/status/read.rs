@@ -94,14 +94,14 @@ pub(super) fn note_heavy(agent: &mut Agent, command: &str, ts: Timestamp, call_i
     let extra = detect::project_heavy(agent.cwd.as_deref());
     for c in crate::shell::commands_of(Some(command)) {
         for (kind, full, label) in detect::heavy_runs(&c, &extra) {
-            agent.heavy.push((ts, kind, full, label, call_id.into()));
+            agent.heavy.push(HeavyRun { at: ts, kind, full, label, call_id: call_id.into() });
         }
     }
 }
 
 pub(super) fn note_failure(agent: &mut Agent, text: &str, ts: Timestamp, label: &str) {
     if let Some(sig) = detect::failure_sig(text) {
-        agent.failures.push((ts, sig, agent.turn_start, label.into()));
+        agent.failures.push(Failure { at: ts, sig, turn_start: agent.turn_start, label: label.into() });
     }
 }
 
@@ -319,7 +319,7 @@ pub fn transcripts(
 /// Claude Code's notes that background shells ended (`<task-id>…</task-id>`, one or more) close them.
 pub(super) fn shells_ended(agent: &mut Agent, text: &str) {
     for id in text.split("<task-id>").skip(1).filter_map(|t| t.split_once("</task-id>")).map(|t| t.0) {
-        agent.background.retain(|t| t.0 != id);
+        agent.background.retain(|t| t.task_id != id);
     }
 }
 
@@ -395,9 +395,12 @@ pub(super) fn read_claude(
                 if matches!(name, Some("TaskStop" | "KillShell" | "KillBash")) {
                     let input = or_obj(b.get("input"))?;
                     let task = get_str(input, "task_id").or(get_str(input, "shell_id")).unwrap_or("");
-                    agent.background.retain(|t| t.0 != task);
+                    agent.background.retain(|t| t.task_id != task);
                 }
-                agent.open(id.clone(), (name.unwrap_or("").into(), label, cmd.unwrap_or("").into()));
+                agent.open(
+                    id.clone(),
+                    Call { name: name.unwrap_or("").into(), label, command: cmd.unwrap_or("").into() },
+                );
                 if let Some(cmd) = cmd.filter(|c| !c.is_empty()) {
                     agent.cmds.push(cmd.into());
                     let targets = message_targets(cmd, "send");
@@ -433,19 +436,26 @@ pub(super) fn read_claude(
                 let tool = agent.pop(&id);
                 agent.heavy_end.insert(id, ts);
                 let result = or_obj(o.get("toolUseResult")).ok().flatten();
-                if let (Some(task), Some((_, _, cmd))) = (get_str(result, "backgroundTaskId"), &tool) {
+                if let (Some(task), Some(Call { command: cmd, .. })) = (get_str(result, "backgroundTaskId"), &tool) {
                     let out = get_str(result, "backgroundOutputPath").unwrap_or("");
-                    agent.background.push((task.into(), ts, cmd.clone(), out.into()));
+                    agent.background.push(BackgroundShell {
+                        task_id: task.into(),
+                        at: ts,
+                        command: cmd.clone(),
+                        output: out.into(),
+                    });
                 }
                 let out = match b.get("content") {
                     Some(Value::String(t)) => t.clone(),
                     other => other.unwrap_or(&Value::Null).to_string(),
                 };
-                let Some((name, label, cmd)) = tool.filter(|_| get_true(Some(b), "is_error")) else { continue };
+                let Some(Call { name, label, command: cmd }) = tool.filter(|_| get_true(Some(b), "is_error")) else {
+                    continue;
+                };
                 if crate::rules::REFUSED.is_match(&out) {
                     let rules = rules_for(agent.cwd.as_deref().unwrap_or(""));
                     let (why, advice) = crate::rules::explain(&out, &name, &cmd, &rules, None);
-                    agent.refused.push((ts, label, why, advice));
+                    agent.refused.push(Refusal { at: ts, label, why, advice });
                 } else if name == "Bash" {
                     note_failure(agent, &out, ts, &label);
                 }
@@ -511,7 +521,8 @@ pub(super) fn read_codex(
             }
             Some(k) if k.contains("approval_request") || k.contains("request_user_input") => {
                 (agent.state, agent.ended) = (WORKING.into(), None);
-                agent.pending = vec![("ask".into(), (k.into(), "approval".into(), String::new()))];
+                agent.pending =
+                    vec![("ask".into(), Call { name: k.into(), label: "approval".into(), command: String::new() })];
                 agent.ask_since = Some(ts);
             }
             Some("function_call" | "custom_tool_call") => {
@@ -521,7 +532,7 @@ pub(super) fn read_codex(
                 let label = command_label(name.as_deref().unwrap_or("?"), &cmd, show_text);
                 let id = id_of(p.get("call_id"));
                 let tool_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                agent.pending = vec![(id.clone(), (tool_name, label, cmd.clone()))];
+                agent.pending = vec![(id.clone(), Call { name: tool_name, label, command: cmd.clone() })];
                 if !cmd.is_empty() {
                     // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
                     let inner =
@@ -537,9 +548,14 @@ pub(super) fn read_codex(
                 let tool = agent.pop(&id);
                 agent.heavy_end.insert(id, ts);
                 let out = output_text(get(p, "output"))?;
-                let Some((_, label, cmd)) = tool else { continue };
+                let Some(Call { label, command: cmd, .. }) = tool else { continue };
                 if crate::adapters::CODEX_REFUSED.is_match(&out) {
-                    agent.refused.push((ts, label, "Codex sandbox or approval".into(), String::new()));
+                    agent.refused.push(Refusal {
+                        at: ts,
+                        label,
+                        why: "Codex sandbox or approval".into(),
+                        advice: String::new(),
+                    });
                 } else if detect::codex_failed(&out) {
                     let inner = crate::shell::commands_of(Some(&cmd));
                     let label = inner.first().map_or(label, |c| command_label("Bash", c, show_text));

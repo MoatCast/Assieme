@@ -320,7 +320,7 @@ pub fn suggest(
         // A5: the second refusal of the same command is the moment to stop the loop
         type Refusal<'a> = ((&'a str, &'a str), (usize, &'a str)); // (label, why) -> (count, advice)
         let mut recent: Vec<Refusal> = vec![];
-        for (ts, label, why, advice) in &a.refused {
+        for status::Refusal { at: ts, label, why, advice } in &a.refused {
             if secs(now, *ts) <= REFUSAL_WINDOW as f64 {
                 match recent.iter_mut().find(|(k, _)| *k == (label.as_str(), why.as_str())) {
                     Some((_, v)) => *v = (v.0 + 1, advice),

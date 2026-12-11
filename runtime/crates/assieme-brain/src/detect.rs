@@ -729,7 +729,9 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let active: Vec<&Agent> = agents.iter().filter(|a| a.state != crate::status::EXITED).collect();
     let memory_full = crate::settings::threshold("memory_full"); // read once, not per agent
     for a in &active {
-        for x in loops(&a.failures).iter().filter(|x| secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {
+        let failures: Vec<_> =
+            a.failures.iter().map(|f| (f.at, f.sig.clone(), f.turn_start, f.label.clone())).collect();
+        for x in loops(&failures).iter().filter(|x| secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {
             let message = format!(
                 "assieme: `{}` has failed the same way {} times. Stop retrying it. Say what you have \
                                    tried, then try a different approach.",
@@ -739,10 +741,8 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
             out.push(loop_finding(&a.name, x, json!({"label": "Tell it to change approach", "message": message})));
         }
         let mut full: Vec<(&str, Vec<f64>)> = vec![];
-        for (ts, _, _, label, call) in
-            a.heavy.iter().filter(|h| h.2 && h.0 >= now - jiff::SignedDuration::from_hours(1))
-        {
-            slot(&mut full, label.as_str()).push(secs(a.heavy_end.get(call).copied().unwrap_or(now), *ts));
+        for h in a.heavy.iter().filter(|h| h.full && h.at >= now - jiff::SignedDuration::from_hours(1)) {
+            slot(&mut full, h.label.as_str()).push(secs(a.heavy_end.get(&h.call_id).copied().unwrap_or(now), h.at));
         }
         for (label, times) in
             full.iter().filter(|(_, t)| t.len() >= FULL_REPEATS && t.iter().sum::<f64>() >= REPEAT_MIN_SECONDS)
@@ -788,7 +788,10 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let mut running: Vec<(Timestamp, &Agent, &str)> = active
         .iter()
         .flat_map(|a| {
-            a.heavy.iter().filter(|h| a.pending.iter().any(|(id, _)| *id == h.4)).map(move |h| (h.0, *a, h.3.as_str()))
+            a.heavy
+                .iter()
+                .filter(|h| a.pending.iter().any(|(id, _)| *id == h.call_id))
+                .map(move |h| (h.at, *a, h.label.as_str()))
         })
         .collect();
     running.sort_by_key(|r| r.0);

@@ -45,9 +45,8 @@ pub struct Agent {
     pub last: Option<Timestamp>,
     pub turn_start: Option<Timestamp>,
     pub detail: String,
-    /// The calls still open, in the order they started: tool id -> (tool name, label, command). A missing id or
-    /// name is "", a missing label "?".
-    pub pending: Vec<(String, (String, String, String))>,
+    /// The calls still open, in the order they started, by tool id. A missing id or name is "", a missing label "?".
+    pub pending: Vec<(String, Call)>,
     pub cmds: Vec<String>,
     /// (time, target) messages this agent sent
     pub sends: Vec<(Timestamp, String)>,
@@ -69,20 +68,62 @@ pub struct Agent {
     pub ask_kind: String,
     pub ask_since: Option<Timestamp>,
     pub context: i64,
-    /// (time, label, why, advice)
-    pub refused: Vec<(Timestamp, String, String, String)>,
+    pub refused: Vec<Refusal>,
     pub context_limit: Option<i64>,
-    /// (time, kind, full suite?, label, tool id)
-    pub heavy: Vec<(Timestamp, String, bool, String, String)>,
+    pub heavy: Vec<HeavyRun>,
     pub heavy_end: BTreeMap<String, Timestamp>,
-    /// (time, fingerprint, when its turn began, label)
-    pub failures: Vec<(Timestamp, String, Option<Timestamp>, String)>,
+    pub failures: Vec<Failure>,
     pub samples: Vec<(Timestamp, i64)>,
-    /// Claude Code's shells still running in the background: (task id, when it went there, command, output file).
-    pub background: Vec<(String, Timestamp, String, String)>,
+    /// Claude Code's shells still running in the background.
+    pub background: Vec<BackgroundShell>,
     /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
+}
+
+/// A tool call still open: the tool's name, its label and its command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub name: String,
+    pub label: String,
+    pub command: String,
+}
+
+/// A refused call: when, its label, who refused it and the advice they gave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub at: Timestamp,
+    pub label: String,
+    pub why: String,
+    pub advice: String,
+}
+
+/// A heavy job the agent started: its kind (test, build, ...), whether it ran the full suite, and its tool id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeavyRun {
+    pub at: Timestamp,
+    pub kind: String,
+    pub full: bool,
+    pub label: String,
+    pub call_id: String,
+}
+
+/// A failed call: its fingerprint, and when its turn began.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub at: Timestamp,
+    pub sig: String,
+    pub turn_start: Option<Timestamp>,
+    pub label: String,
+}
+
+/// A Claude Code shell sent to the background: when it went there, its command and its output file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundShell {
+    pub task_id: String,
+    pub at: Timestamp,
+    pub command: String,
+    pub output: String,
 }
 
 /// The hooks' `session_id` of an agent's log: Claude Code names its log after it, Codex writes it as the thread id.
@@ -122,17 +163,17 @@ impl Agent {
     }
 
     /// The first call still open.
-    fn tool(&self) -> Option<&(String, String, String)> {
+    fn tool(&self) -> Option<&Call> {
         self.pending.first().map(|(_, t)| t)
     }
 
-    fn pop(&mut self, id: &str) -> Option<(String, String, String)> {
+    fn pop(&mut self, id: &str) -> Option<Call> {
         let i = self.pending.iter().position(|(k, _)| k == id)?;
         Some(self.pending.remove(i).1)
     }
 
     /// `pending[id] = tool`: a known id keeps its place.
-    fn open(&mut self, id: String, tool: (String, String, String)) {
+    fn open(&mut self, id: String, tool: Call) {
         match self.pending.iter_mut().find(|(k, _)| *k == id) {
             Some(slot) => slot.1 = tool,
             None => self.pending.push((id, tool)),
@@ -160,7 +201,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
     let age = agent.last.map_or(0.0, |l| secs(now, l));
     let tool = agent.tool().cloned();
     match &tool {
-        Some((name, label, _)) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
+        Some(Call { name, label, .. }) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
             agent.state = WAITING_ON_YOU.into();
             agent.detail = format!("asked {} ago", ago(age));
             agent.ask_kind = match name.as_str() {
@@ -171,11 +212,11 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
             .into();
             agent.ask_since = agent.last;
         }
-        Some((_, _, cmd)) if WAIT.is_match(cmd) => agent.detail = "waiting".into(), // never "stuck" by silence
+        Some(Call { command, .. }) if WAIT.is_match(command) => agent.detail = "waiting".into(), // never "stuck" by silence
         _ if age > stuck_after => {
             agent.state = STUCK.into();
             agent.detail = match &tool {
-                Some((_, label, _)) => format!("silent {}, last {label}", ago(age)),
+                Some(Call { label, .. }) => format!("silent {}, last {label}", ago(age)),
                 None => format!("no reply for {} (stuck, or the session closed)", ago(age)),
             };
         }
@@ -183,9 +224,9 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
             && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
         {
             agent.state = STUCK.into();
-            agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.1));
+            agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.label));
         }
-        Some((_, label, _)) => agent.detail = format!("running {label}"),
+        Some(Call { label, .. }) => agent.detail = format!("running {label}"),
         None => agent.detail = "thinking".into(),
     }
 }
@@ -747,7 +788,7 @@ mod collect_cache_tests {
         write(&p, &[user(&cwd), bash("zzqx-frob x"), refusal]);
         codex(d.path(), "rollout-1.jsonl", &cwd, "th1", json!("cli"));
         let why = |agents: Vec<Agent>| {
-            agents.iter().find(|a| a.source == "claude-code").unwrap().refused.iter().map(|r| r.2.clone()).collect()
+            agents.iter().find(|a| a.source == "claude-code").unwrap().refused.iter().map(|r| r.why.clone()).collect()
         };
         let first: Vec<String> = why(run(d.path(), None));
         assert!(first[0].starts_with("deny rule `Bash(zzqx-frob:*)`"), "{first:?}");
@@ -940,7 +981,10 @@ mod reader_tests {
         let a = claude(&moved("2026-12-08T21:41:48Z", "bjg"));
         assert_eq!(a.state, "idle");
         assert_eq!(a.background.len(), 1, "{a:?}");
-        assert_eq!((a.background[0].0.as_str(), a.background[0].2.as_str()), ("bjg", "cargo test -p brain"));
+        assert_eq!(
+            (a.background[0].task_id.as_str(), a.background[0].command.as_str()),
+            ("bjg", "cargo test -p brain")
+        );
 
         let done = json!({"type": "user", "timestamp": "2026-12-08T22:18:54Z",
             "message": {"content": "<task-notification>\n<task-id>bjg</task-id>\n<status>completed</status>"}});

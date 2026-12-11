@@ -38,17 +38,17 @@ fn session(s: &Session) -> Value {
 fn agent(a: &Agent) -> Value {
     json!({"name": a.name, "source": a.source, "path": a.path, "state": a.state, "last": ot(a.last),
            "turn_start": ot(a.turn_start), "detail": a.detail,
-           "pending": a.pending.iter().map(|(k, (n, l, c))| json!([k, n, l, c])).collect::<Vec<_>>(), "cmds": a.cmds,
+           "pending": a.pending.iter().map(|(k, c)| json!([k, c.name, c.label, c.command])).collect::<Vec<_>>(), "cmds": a.cmds,
            "sends": a.sends.iter().map(|(x, y)| json!([t(*x), y])).collect::<Vec<_>>(), "sent_at": ot(a.sent_at),
            "wakes": a.wakes.iter().map(|(x, y)| json!([t(*x), y])).collect::<Vec<_>>(), "waits_on": a.waits_on,
            "peers": a.peers, "thread": a.thread, "parent_thread": a.parent_thread,
            "children": a.children.iter().map(agent).collect::<Vec<_>>(), "cwd": a.cwd, "asked": a.asked,
            "turn_by": a.turn_by, "ask_kind": a.ask_kind, "ask_since": ot(a.ask_since), "context": a.context,
-           "refused": a.refused.iter().map(|(x, l, w, ad)| json!([t(*x), l, w, ad])).collect::<Vec<_>>(),
+           "refused": a.refused.iter().map(|r| json!([t(r.at), r.label, r.why, r.advice])).collect::<Vec<_>>(),
            "context_limit": a.context_limit,
-           "heavy": a.heavy.iter().map(|(x, k, f, l, c)| json!([t(*x), k, f, l, c])).collect::<Vec<_>>(),
+           "heavy": a.heavy.iter().map(|h| json!([t(h.at), h.kind, h.full, h.label, h.call_id])).collect::<Vec<_>>(),
            "heavy_end": a.heavy_end.iter().map(|(k, v)| json!([k, t(*v)])).collect::<Vec<_>>(),
-           "failures": a.failures.iter().map(|(x, s, turn, l)| json!([t(*x), s, ot(*turn), l])).collect::<Vec<_>>(),
+           "failures": a.failures.iter().map(|f| json!([t(f.at), f.sig, ot(f.turn_start), f.label])).collect::<Vec<_>>(),
            "samples": a.samples.iter().map(|(x, n)| json!([t(*x), n])).collect::<Vec<_>>()})
 }
 
