@@ -36,8 +36,9 @@ pub fn turns(rows: &[Map<String, Value>], source: &str, repo: &str) -> Vec<Turn>
         else {
             continue;
         };
-        let interrupted =
-            steps.iter().any(|s| s.what == What::Aborted && s.at.is_some_and(|t| t >= start && before_next(t)));
+        let interrupted = steps
+            .iter()
+            .any(|s| matches!(s.what, What::Aborted { .. }) && s.at.is_some_and(|t| t >= start && before_next(t)));
         let tokens = stream.events.iter().filter(|e| e.at >= start && before_next(e.at)).map(|e| e.tokens).sum();
         out.push(Turn { repo: repo.into(), start, end, tokens, interrupted });
     }

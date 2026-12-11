@@ -713,7 +713,7 @@ pub(crate) fn score(
     }
     let interrupted = steps
         .iter()
-        .filter(|s| s.what == What::Aborted)
+        .filter(|s| s.what == What::Aborted { at_tool: false })
         .filter_map(|s| s.at.map(seconds))
         .find(|a| (seconds(since)..=to).contains(a));
     let before = |t: f64| t - flagged <= window && interrupted.is_none_or(|a| a > t);
@@ -1459,6 +1459,28 @@ mod tests {
         assert_eq!(scored(vec![], 400), None, "still inside its window");
         let interrupted = vec![user(300, json!("[Request interrupted by user]")), user(310, json!("stop"))];
         assert_eq!(scored(interrupted, 400), Some(Outcome::Failed));
+    }
+
+    #[test]
+    fn nudge_outcomes_ignore_a_declined_permission_prompt() {
+        let refused = || {
+            let refusal = "The user doesn't want to proceed with this tool use. The tool use was rejected";
+            vec![call(290, "r", "Bash", json!({"command": "rm x"})), result(295, "r", true, refusal)]
+        };
+        let mut stopped = refused();
+        stopped.extend([user(300, json!("[Request interrupted by user for tool use]")), user(310, json!("stop"))]);
+        let mut unstopped = refused();
+        unstopped.push(user(310, json!("stop")));
+        assert_eq!(scored(stopped, 400), scored(unstopped.clone(), 400));
+        assert_ne!(scored(unstopped, 400), Some(Outcome::Failed));
+    }
+
+    #[test]
+    fn esc_on_a_running_call_is_an_interruption_and_failed() {
+        let marker = "[Request interrupted by user for tool use]";
+        let mut esc = vec![call(290, "r", "Bash", json!({"command": "sleep 60"})), result(300, "r", true, marker)];
+        esc.extend([user(300, json!(marker)), user(310, json!("stop"))]);
+        assert_eq!(scored(esc, 400), Some(Outcome::Failed));
     }
 
     #[test]
