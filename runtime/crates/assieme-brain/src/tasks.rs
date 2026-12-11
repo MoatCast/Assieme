@@ -132,6 +132,44 @@ pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, Br
     open.map_or_else(|| add(team, title, role, "you", None), Ok)
 }
 
+/// The agent's own part of a First task given to several agents at once ("…by your name: builder-1 wrap.js,
+/// builder-2 csv.js"): what follows its name up to the next comma, semicolon or line, after the words before the colon.
+fn part_for(task: &str, role: &str) -> Option<String> {
+    let named = regex::Regex::new(&format!(r"(?:^|[^A-Za-z0-9-])({})(?:[^A-Za-z0-9-]|$)", regex::escape(role))).ok()?;
+    let start = named.captures(task)?.get(1)?.start();
+    let rest = &task[start..];
+    let part = rest[..rest.find([',', ';', '\n']).unwrap_or(rest.len())].trim().trim_end_matches('.');
+    // a list is what is split; a name followed only by a comma ("builder-1, fix login") is not a part
+    if part == role || !task.contains([',', ';', '\n']) {
+        return None;
+    }
+    let lead = task[..start].find(':').map(|i| task[..i].trim()).filter(|l| !l.is_empty());
+    Some(lead.map_or_else(|| part.to_string(), |l| format!("{l}: {part}")))
+}
+
+/// Add agent's First task as its card. Given to several agents at once, each card holds that agent's own part; a text
+/// that can't be split is one card they share, nobody's in particular, that any of them moves.
+pub fn add_for(team: &str, task: &str, role: &str) -> Result<Value, BrainError> {
+    if let Some(part) = part_for(task, role) {
+        return add(team, &part, Some(role), "you", None);
+    }
+    let want = clip(task, MAX_TITLE);
+    let shared = edit(team, |b| {
+        let open = b["cards"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|c| c["title"] == want.as_str() && c["status"] == "todo");
+        Ok(open.map(|c| {
+            if c["role"] != role {
+                c["role"] = Value::Null;
+            }
+            c.clone()
+        }))
+    })?;
+    shared.map_or_else(|| add(team, task, Some(role), "you", None), Ok)
+}
+
 /// Set a card's status. `note` None keeps the note it has.
 pub fn r#move(
     team: &str,
@@ -271,6 +309,24 @@ pub fn unmerged(team: &str, undo: &str, now: Option<Timestamp>) {
     });
 }
 
+/// The agent finished after a commit made since its card was made or last moved: its To do and Doing cards are in
+/// Review, whether or not it said so (row 63). Whether one moved.
+pub fn committed(team: &str, role: &str, commit_ms: i64, now: Option<Timestamp>) -> bool {
+    let open = |c: &Value| c["status"] == "todo" || c["status"] == "doing";
+    edit(team, |b| {
+        let mut moved = false;
+        for c in b["cards"].as_array_mut().into_iter().flatten() {
+            if c["role"] == role && open(c) && c["moved_ms"].as_i64().unwrap_or(0) <= commit_ms {
+                (c["status"], c["note"], c["needs_you"], c["moved_ms"]) =
+                    (json!("review"), json!("Committed. Ready to review."), json!(false), json!(ms(now)));
+                moved = true;
+            }
+        }
+        Ok(moved)
+    })
+    .unwrap_or(false)
+}
+
 pub fn discarded(team: &str, role: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
@@ -317,6 +373,7 @@ impl Board {
     pub fn get(&self, team: &str) -> Result<Value, BrainError> {
         let built = self.brain.map(team)?;
         let panes = built["panes"].as_array().cloned().unwrap_or_default();
+        self.finished_to_review(team, &panes);
         let b = board(team);
         let cards: Vec<Value> = b["cards"]
             .as_array()
@@ -341,6 +398,29 @@ impl Board {
             .collect();
         Ok(json!({"team": team, "title": b["title"], "cards": cards, "spend": built["spend"],
                   "spend_ready": built.get("spend_ready").unwrap_or(&json!(true))}))
+    }
+
+    /// Cards of agents that committed and finished go to Review, as their branch shows (row 63).
+    fn finished_to_review(&self, team: &str, panes: &[Value]) {
+        let cards = board(team)["cards"].as_array().cloned().unwrap_or_default();
+        let open: BTreeSet<&str> = cards
+            .iter()
+            .filter(|c| c["status"] == "todo" || c["status"] == "doing")
+            .filter_map(|c| c["role"].as_str())
+            .collect();
+        let done = |role: &str| {
+            panes
+                .iter()
+                .any(|p| p["role"] == role && [crate::panes::IDLE, crate::panes::EXITED].contains(&s_of(p, "state")))
+        };
+        if open.iter().any(|r| done(r)) {
+            for w in self.reviews.waiting().iter().filter(|w| w["team"] == team) {
+                if let Some(role) = w["role"].as_str().filter(|r| open.contains(r) && done(r)) {
+                    // a commit's time is in seconds: one made in the card's own second counts
+                    committed(team, role, w["at"].as_i64().unwrap_or(0) * 1000 + 999, None);
+                }
+            }
+        }
     }
 
     /// Send a running agent `text` about a card. Whether it was told.

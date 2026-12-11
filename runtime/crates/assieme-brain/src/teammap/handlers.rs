@@ -96,7 +96,7 @@ impl Brain {
                 }
                 let got = b.starter.add_agent(team_name, &role)?;
                 if !task.is_empty() {
-                    tasks::add(team_name, task, role["name"].as_str(), "you", None)?;
+                    tasks::add_for(team_name, task, role["name"].as_str().unwrap_or(""))?;
                 }
                 Ok(got)
             }),
