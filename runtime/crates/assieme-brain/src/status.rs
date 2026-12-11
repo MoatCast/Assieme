@@ -743,7 +743,7 @@ fn short(command: &Value, show_text: bool) -> String {
 
 /// What Claude Code's `<task-notification>` tells, by its summary ("Background command …", "Agent …", "Monitor …"):
 /// a background shell, subagent or watch ended or reported. Without a summary, a subagent's carries its `<result>`.
-fn notice(text: &str) -> String {
+fn notice(text: &str, monitors: &BTreeSet<String>) -> String {
     let tag = |t: &str| {
         let (_, rest) = text.split_once(&format!("<{t}>"))?;
         rest.split_once(&format!("</{t}>")).map(|(v, _)| v.trim())
@@ -754,8 +754,9 @@ fn notice(text: &str) -> String {
         Some("killed" | "stopped") => "stopped",
         _ => "finished",
     };
-    if summary.starts_with("Monitor") || text.contains("<event>") {
-        return if tag("status").is_some() {
+    let watch = tag("tool-use-id").is_some_and(|id| monitors.contains(id)); // a Monitor call's, whatever its summary
+    if watch || summary.starts_with("Monitor") || text.contains("<event>") {
+        return if tag("status").is_some() || !text.contains("<event>") {
             format!("Background watch {ended}")
         } else {
             "Background watch sent an update".into()
@@ -774,6 +775,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
     let Ok(rows) = tail_rows(path, TAIL_BYTES) else { return vec![] };
     let mut out: Vec<(Timestamp, String)> = vec![];
     let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    let mut monitors: BTreeSet<String> = BTreeSet::new();
     for o in &rows {
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
         if source == "codex" {
@@ -813,6 +815,9 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
             for b in blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")) {
                 let Ok(inp) = or_obj(b.get("input")) else { return vec![] };
                 let name = b.get("name").and_then(Value::as_str).unwrap_or("");
+                if name == "Monitor" {
+                    monitors.insert(id_of(b.get("id")));
+                }
                 if name == "Bash" {
                     out.push((ts, format!("Ran {}", short(get(inp, "command").unwrap_or(&Value::Null), show_text))));
                 } else if EDITS.contains(&name) {
@@ -831,7 +836,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
             let Ok(text) = user_text(content) else { return vec![] };
             let (sender, channel) = wake_sender(&text);
             if channel == "notify" {
-                out.push((ts, notice(&text)));
+                out.push((ts, notice(&text, &monitors)));
             } else if !text.is_empty() && sender != HUMAN {
                 out.push((ts, format!("Took a note from {sender}")));
             }
@@ -1883,5 +1888,11 @@ mod reader_tests {
         for (row, want) in cases {
             assert_eq!(actions("claude-code", &[row.clone()]), [want], "{row}");
         }
+        // a Monitor call's notice with no status and no event, whose summary doesn't name it
+        let watch = json!({"type": "assistant", "timestamp": "2026-03-02T09:13:00Z", "message": {"content": [
+            {"type": "tool_use", "id": "w9", "name": "Monitor", "input": {"command": "tail -f queue.log"}}]}});
+        let quiet = json!({"type": "user", "timestamp": "2026-03-02T09:14:00Z", "message": {"content":
+            "<task-notification>\n<task-id>m2</task-id>\n<tool-use-id>w9</tool-use-id>\n<summary>Watch \"queue\" timed out</summary>\n</task-notification>"}});
+        assert_eq!(actions("claude-code", &[watch, quiet]), ["Background watch finished"]);
     }
 }
