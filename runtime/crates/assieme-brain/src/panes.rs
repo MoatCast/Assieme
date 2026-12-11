@@ -26,12 +26,14 @@ fn role_of(r: &Value) -> &str {
 
 use crate::quiet::stamp;
 
-/// Terminal address -> the most recent log agent working in that terminal's folder.
+/// Terminal address -> the most recent log agent working in that terminal's folder. A log whose newest row is older
+/// than the terminal tells of an earlier run (the agent was started again), so it is none.
 pub fn matching(rows: &[Value], agents: &[Agent]) -> BTreeMap<String, Agent> {
     let mut out: BTreeMap<String, Agent> = BTreeMap::new();
     for r in rows {
         let here = real(r["cwd"].as_str());
         let best = agents.iter().filter(|a| a.cwd.is_some() && real(a.cwd.as_deref()) == here).max_by_key(|a| a.last);
+        let best = best.filter(|a| a.last.is_none_or(|l| l.as_millisecond() >= ms(r)));
         if let (Some(a), Some(address)) = (best, r["address"].as_str()) {
             out.insert(address.into(), a.clone());
         }
@@ -75,10 +77,19 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'stati
     }
 }
 
-/// The newest background shell started in this terminal's run that is still open: (its command, seconds since its
-/// log or its output last moved).
+/// Commands that run until stopped: a preview server or a watcher left running is no work in progress.
+static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview|watch)\b|\bvite(\s+(dev|serve|preview)\b|\s*$)|--watch\b|\bhttp\.server\b|\bnext\s+(dev|start)\b|\b(nodemon|watchexec|serve)\b|\bcargo\s+watch\b|\btauri\s+dev\b|\btail\s+-[fF]\b",
+    )
+    .expect("a fixed pattern")
+});
+
+/// The newest background shell started in this terminal's run that is still open and not a server or watcher: (its
+/// command, seconds since its log or its output last moved).
 fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
-    let (_, at, cmd, out) = a.background.iter().rfind(|b| b.1.as_millisecond() >= start_ms)?;
+    let open = |b: &&(String, Timestamp, String, String)| b.1.as_millisecond() >= start_ms && !SERVES.is_match(&b.2);
+    let (_, at, cmd, out) = a.background.iter().rfind(open)?;
     let wrote = std::fs::metadata(out).and_then(|m| m.modified()).ok().and_then(|t| Timestamp::try_from(t).ok());
     let moved = [Some(*at), a.last, wrote].into_iter().flatten().max()?;
     Some((cmd, (now - moved).as_secs_f64().max(0.0)))
@@ -195,8 +206,7 @@ pub fn view(
     for r in &rows {
         let role = role_of(r);
         let address = r["address"].as_str().unwrap_or("");
-        // a log whose newest row is older than this terminal tells of an earlier run (the agent was started again)
-        let a = matched.get(address).filter(|a| a.last.is_none_or(|l| l.as_millisecond() >= ms(r)));
+        let a = matched.get(address);
         let mut state = state_of(r, a, &roots);
         // between turns with a shell still running in the background: working, or stuck once it has long been silent
         let mut silent_shell = None;
@@ -627,8 +637,12 @@ mod trust_tests {
             ..Agent::new("b", "claude", Path::new("/x.jsonl"))
         };
         assert_eq!(one(now, 3600, a.clone())["state"], "stuck", "before the start it still counts");
-        let p = one(now, 5, a);
+        let p = one(now, 5, a.clone());
         assert_eq!(p["state"], "idle", "{p}");
+        // every reader of the match agrees (the team map's waits, the menu bar's alarms)
+        let row = json!({"address": "t1", "created_ms": ago(now, 5).as_millisecond(), "cwd": std::env::temp_dir()});
+        let a = Agent { cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()), ..a };
+        assert!(matching(&[row], &[a]).is_empty());
     }
 
     #[test]
@@ -645,6 +659,10 @@ mod trust_tests {
         assert_eq!(p["command"], "cargo", "{p}");
         assert!(p["detail"].as_str().unwrap().contains("waiting on background cargo"), "{p}");
         assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
+        for server in ["npm run dev", "python3 -m http.server 8000", "cargo watch -x test", "npx vite"] {
+            let a = Agent { background: vec![("s".into(), ago(now, 60), server.into(), String::new())], ..at(60) };
+            assert_eq!(one(now, 7200, a)["state"], "idle", "{server} runs until stopped: not work in progress");
+        }
     }
 
     #[test]
