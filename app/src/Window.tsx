@@ -107,7 +107,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   /** The palette's "Stop team…": Shell's stop sheet. */
   onStopTeam?: () => void;
 }) {
-  const { map, waiting, offline, refresh } = useTeamMap(team, pollMs);
+  const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -371,7 +371,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   return (
     <div className="window">
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}>
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} answeredAt={offline ? undefined : answeredAt}>
           <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
       </div>
       <div ref={panel} className="window-panel">

@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { serviceInstall } from "./bridge";
 import { Key } from "./ui";
 
-/** Shown while the background service doesn't answer: a short drop stays quiet, a long one offers the fix.
+/** Whether a failed call means the service is gone: its socket can't be reached (bridge.rs `connect`). A call that timed
+ *  out or came back with an error did reach it, so the last view stays as it is. */
+export const brainGone = (e: unknown) => /cannot reach .*brain\.sock: /.test(String(e));
+
+/** Shown while the background service is gone: a short drop stays quiet, a long one offers the fix.
  *  team: a running team is on this screen, so it says that nothing is watching it. */
 export default function Offline({ afterMs = 15000, team = false }: { afterMs?: number; team?: boolean }) {
   const [long, setLong] = useState(afterMs === 0);

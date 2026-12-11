@@ -94,6 +94,17 @@ function Section({ team, label, cls, items, selected, onSelect, at }: {
   );
 }
 
+/** "Updated 40 s ago": the age of the view, shown once the brain is 10 seconds late with a newer one. */
+function Updated({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.floor((now - at) / 1000);
+  return s < 10 ? null : <div className="list-updated">Updated {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`} ago</div>;
+}
+
 /** How long rows keep their places after the pointer last moved over them. */
 export const HOLD_MS = 1500;
 
@@ -128,7 +139,7 @@ function doneSummary(done: (Row | Group)[]) {
   return { count: rows.length, names, review };
 }
 
-export default function AgentList({ team, model, selected, views, onSelect, children, empty }: {
+export default function AgentList({ team, model, selected, views, onSelect, children, empty, answeredAt }: {
   team?: string | null;
   model: ListModel;
   selected: Selection;
@@ -140,6 +151,8 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
   children?: ReactNode;
   /** In place of the sections: Recent teams when no team runs. */
   empty?: ReactNode;
+  /** When the brain last answered with this list. */
+  answeredAt?: number;
 }) {
   const sections = useRef<HTMLDivElement>(null);
   const doneAt = useRef<HTMLDivElement>(null);
@@ -182,6 +195,7 @@ export default function AgentList({ team, model, selected, views, onSelect, chil
             </span>
           </div>
         )}
+        {answeredAt !== undefined && <Updated at={answeredAt} />}
         {children}
       </div>
       {empty ?? (

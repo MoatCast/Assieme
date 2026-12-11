@@ -107,3 +107,15 @@ test("another team's list shows at once, even while the pointer holds the rows",
   rerender(<AgentList team="docs" model={team(["writer"])} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />);
   expect(screen.getByRole("button", { name: /^writer/ })).toBeTruthy();
 });
+
+test("a view the brain hasn't renewed says how old it is, from 10 seconds, counting up", () => { // suggestion §6
+  vi.useFakeTimers();
+  render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} answeredAt={Date.now()} />);
+  act(() => { vi.advanceTimersByTime(9000); });
+  expect(screen.queryByText(/^Updated/)).toBeNull();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.getByText("Updated 10 s ago")).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(30000); });
+  expect(screen.getByText("Updated 40 s ago")).toBeTruthy();
+  vi.useRealTimers();
+});

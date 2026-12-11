@@ -1,9 +1,10 @@
 // One poll feeds the list and the panel: the team's map and every team's work to review (this team's first).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reviewWaiting, teamMap, type ReviewWaiting, type TeamMap } from "./bridge";
+import { brainGone } from "./Offline";
 
 export function useTeamMap(team: string | null, pollMs: number) {
-  const [got, setGot] = useState<{ team: string; map: TeamMap } | null>(null);
+  const [got, setGot] = useState<{ team: string; map: TeamMap; at: number } | null>(null);
   const [waiting, setWaiting] = useState<ReviewWaiting[]>([]);
   const [offline, setOffline] = useState(false);
   const refresh = useRef<() => void>(() => {});
@@ -33,12 +34,12 @@ export function useTeamMap(team: string | null, pollMs: number) {
       try {
         const [m, w] = await Promise.all([teamMap(team), reviewWaiting().catch(() => [] as ReviewWaiting[])]);
         if (!stopped) {
-          setGot({ team, map: m });
+          setGot({ team, map: m, at: Date.now() });
           setWaiting([...w.filter((x) => x.team === team), ...w.filter((x) => x.team !== team)]);
           setOffline(false);
         }
-      } catch {
-        if (!stopped) setOffline(true); // the last map stays: rows keep their strength (Review Focus 3)
+      } catch (e) {
+        if (!stopped) setOffline(brainGone(e)); // the last map stays: rows keep their strength (Review Focus 3)
       }
       busy = false;
       if (!stopped) timer = setTimeout(poll, again ? 0 : pollMs);
@@ -52,6 +53,6 @@ export function useTeamMap(team: string | null, pollMs: number) {
   }, [team, pollMs]);
 
   // Another team's map never shows under this team's name, even for the moment before the new poll answers.
-  const map = got && got.team === team ? got.map : null;
-  return { map, waiting, offline, refresh: useCallback(() => refresh.current(), []) };
+  const mine = got && got.team === team ? got : null;
+  return { map: mine?.map ?? null, answeredAt: mine?.at, waiting, offline, refresh: useCallback(() => refresh.current(), []) };
 }

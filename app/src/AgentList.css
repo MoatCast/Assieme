@@ -13,6 +13,9 @@
 .list-assieme-lines .said { cursor: default; }
 .list-assieme-lines .nowrap { white-space: nowrap; }
 .list-assieme-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 17px; }
+/* Paper "the last view under load": a dot and the view's age. */
+.list-updated { display: flex; align-items: center; gap: var(--spacing-1_5); padding-top: var(--spacing-1); color: var(--color-text-mute); }
+.list-updated::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
 
 .agent-sections { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .list-section { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
