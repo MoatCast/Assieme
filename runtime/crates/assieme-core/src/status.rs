@@ -104,6 +104,9 @@ pub fn apply(t: &mut Terminal, r: &StatusReport) -> Change {
     let (was_working, was_word) = (working(t), word(t));
     let was = stuck(t).map(String::from);
     t.reported = true;
+    if r.id.is_empty() {
+        t.report_ms = Some(crate::runtime::now_ms());
+    }
     if r.state == "clear" {
         if r.id.is_empty() {
             t.status = None;
@@ -211,6 +214,17 @@ mod tests {
         t.status_ms = Some(1);
         reset(&mut t);
         assert!(t.status_ms > Some(1), "exiting clears the word");
+    }
+
+    #[test]
+    fn the_report_time_moves_with_every_word_of_its_own_even_the_same_again() {
+        let mut t = terminal();
+        apply(&mut t, &report("working", ""));
+        t.report_ms = Some(1);
+        apply(&mut t, &report("done", "sub"));
+        assert_eq!(t.report_ms, Some(1), "a child record is not its word");
+        apply(&mut t, &report("working", ""));
+        assert!(t.report_ms > Some(1), "a new turn says working again: the time a stale word can't fake");
     }
 
     #[test]

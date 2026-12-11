@@ -64,8 +64,16 @@ pub fn id(parts: &[&str]) -> String {
 }
 
 fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>) -> &'static str {
-    let hook = r["status"]["state"].as_str();
+    let mut hook = r["status"]["state"].as_str();
     let log = a.map_or("", |a| a.state.as_str());
+    // a hook's "working" sent before the log showed the turn end is stale: its Stop report can go missing (bug 46),
+    // and a turn that ended with a shell left in the background then never turned stuck. The time of its last word,
+    // not of the last change: a new prompt's "working" repeats the word (an older core gives only the change).
+    let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64());
+    let stale = |a: &Agent| a.ended.zip(said).is_some_and(|(end, said)| said < end.as_millisecond());
+    if hook == Some("working") && log == "idle" && a.is_some_and(stale) {
+        hook = None;
+    }
     if r["state"] == "finished" {
         "exited"
     } else if hook == Some("blocked") || log == "waiting on you" {
@@ -667,6 +675,103 @@ mod trust_tests {
             let a = Agent { background: vec![("s".into(), ago(now, 60), server.into(), String::new())], ..at(60) };
             assert_eq!(one(now, 7200, a)["state"], "idle", "{server} runs until stopped: not work in progress");
         }
+    }
+
+    /// Log rows as the brain reads them: Claude Code's under `claude/`, Codex's under `codex/`, in a temp folder that is
+    /// also the one they ran in.
+    fn read_logs(claude: &[Value], codex: &[Value]) -> (tempfile::TempDir, String, Vec<Agent>) {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let cwd = cwd.to_string_lossy().into_owned();
+        let fill = |rows: &[Value]| {
+            rows.iter().map(|r| format!("{}\n", r.to_string().replace("$CWD", &cwd))).collect::<String>()
+        };
+        for (dir, rows) in [("claude/-work", claude), ("codex/2026", codex)].into_iter().filter(|(_, r)| !r.is_empty())
+        {
+            std::fs::create_dir_all(d.path().join(dir)).unwrap();
+            std::fs::write(d.path().join(dir).join("log.jsonl"), fill(rows)).unwrap();
+        }
+        let agents = status::collect(
+            &d.path().join("claude"),
+            &d.path().join("codex"),
+            status::now_utc(),
+            12.0,
+            false,
+            None,
+            None,
+        );
+        (d, cwd, agents)
+    }
+
+    /// The pane of an agent's terminal whose hook last said "working": the word changed `changed` seconds ago and
+    /// was last said `said` seconds ago (None: a core that keeps only the change).
+    fn hooked(kind: &str, cwd: &str, agents: &[Agent], changed: i64, said: Option<i64>) -> Value {
+        let now = status::now_utc();
+        let mut row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 3000).as_millisecond(),
+            "status": {"state": "working"}, "status_ms": ago(now, changed).as_millisecond(), "cwd": cwd,
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: kind}, "argv": [kind]});
+        if let Some(s) = said {
+            row["report_ms"] = json!(ago(now, s).as_millisecond());
+        }
+        view("shop", &[row], agents, now, &|_: &str| String::new(), &Answers::new(), false)["panes"][0].clone()
+    }
+
+    fn at(s: i64) -> String {
+        ago(status::now_utc(), s).to_string()
+    }
+
+    /// Bug 46: the turn ended with a shell left in the background, the Stop hook's "idle" never landed, then long
+    /// silence: stuck. A prompt typed since (the same word again, its row not in the log yet) is working.
+    #[test]
+    fn a_missed_stop_report_does_not_hide_a_silent_background_shell() {
+        let rows = [
+            json!({"type": "user", "timestamp": at(1500), "cwd": "$CWD", "message": {"content": "Run the slow suite."}}),
+            json!({"type": "assistant", "timestamp": at(1490), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "pytest -x tests/slow", "run_in_background": true}}]}}),
+            json!({"type": "user", "timestamp": at(1489), "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running in the background"}]}}),
+            json!({"type": "assistant", "timestamp": at(1480), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "The suite runs in the background; I will report once it ends."}]}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&rows, &[]);
+        let p = hooked("claude", &cwd, &agents, 1500, Some(1500));
+        assert_eq!(p["state"], "stuck", "{p}");
+        assert!(p["detail"].as_str().unwrap().contains("waiting on background pytest"), "{p}");
+        assert_eq!(hooked("claude", &cwd, &agents, 1500, None)["state"], "stuck", "an older core: the change's time");
+        assert_eq!(
+            hooked("claude", &cwd, &agents, 1500, Some(2))["state"],
+            "working",
+            "a new prompt, not in the log yet"
+        );
+    }
+
+    /// Esc ends a Claude Code turn without a Stop hook: the hook's "working" from the prompt is stale.
+    #[test]
+    fn a_turn_stopped_with_esc_is_idle_though_the_hook_still_says_working() {
+        let rows = [
+            json!({"type": "user", "timestamp": at(600), "cwd": "$CWD", "message": {"content": "Build the docs."}}),
+            json!({"type": "assistant", "timestamp": at(590), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "mdbook build"}}]}}),
+            json!({"type": "user", "timestamp": at(500), "message": {"content": "[Request interrupted by user for tool use]"}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&rows, &[]);
+        assert_eq!(hooked("claude", &cwd, &agents, 600, Some(600))["state"], "idle");
+    }
+
+    /// A long Codex turn: its task_started is above the part of the log read, so the log alone says "idle" while
+    /// its calls keep coming. Only a turn end the log shows makes the hook's "working" stale.
+    #[test]
+    fn a_long_codex_turn_whose_start_is_out_of_reach_stays_working() {
+        let rows = [
+            json!({"type": "session_meta", "timestamp": at(4000), "payload": {"id": "th1", "cwd": "$CWD"}}),
+            json!({"type": "response_item", "timestamp": at(10), "payload": {"type": "function_call", "name": "exec_command",
+                "call_id": "c1", "arguments": "{\"cmd\": \"cargo build\"}"}}),
+            json!({"type": "response_item", "timestamp": at(5), "payload": {"type": "function_call_output", "call_id": "c1", "output": "ok"}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&[], &rows);
+        assert_eq!(agents.len(), 1, "{agents:?}");
+        assert_eq!(hooked("codex", &cwd, &agents, 900, Some(900))["state"], "working");
     }
 
     #[test]

@@ -176,7 +176,31 @@ pub fn asked_in(text: &str) -> Option<String> {
         .filter(|p| lines(strip(p)).len() == 1 && !strip(p).starts_with('#'))
         .map(|p| bare(&flat(p)))
         .find(|p| p.ends_with('?'))
-        .or_else(|| paragraphs.iter().rev().map(|p| bare(&flat(p))).find(|p| DECIDE.is_match(p)))
+        .or_else(|| {
+            let i = paragraphs.iter().rposition(|p| DECIDE.is_match(&flat(p)))?;
+            // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
+            let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
+            Some(asked.unwrap_or_else(|| bare(&flat(paragraphs[i]))))
+        })
+}
+
+/// The last sentence of a paragraph that asks, even with more text after it; none in code. A `?` must end a sentence
+/// (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital ("e.g. this" goes on).
+fn question_in(p: &str) -> Option<String> {
+    if p.contains("```") || p.lines().all(|l| l.starts_with("    ") || l.starts_with('\t')) {
+        return None;
+    }
+    let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'));
+    let end = p.match_indices('?').map(|(at, _)| at).filter(|&at| ends(p[at + 1..].chars().next())).last()?;
+    let opens = |at: usize| p[at..].trim_start_matches(['*', '_']).starts_with(char::is_uppercase);
+    let start = p[..end]
+        .char_indices()
+        .filter(|&(at, c)| matches!(c, '.' | '!' | '?') && p[at + 1..].starts_with(' ') && opens(at + 2))
+        .map(|(at, _)| at + 2)
+        .last()
+        .unwrap_or(0);
+    Some(p[start..=end].trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_')).to_string())
 }
 
 #[cfg(test)]
@@ -218,6 +242,39 @@ mod tests {
         let live = "Reviewer: I sent commit 8b5bd0b to the reviewer.\n\nDone, with the pytest run blocked on the missing \
                     package. Needs a decision: install pytest here, or accept the stdlib run as the evidence.";
         assert!(asked_in(live).is_some_and(|q| q.starts_with("Done, with the pytest run")));
+    }
+
+    /// Bug 47: the card quoted the reply's closing decision line, not the question asked just above it.
+    #[test]
+    fn a_decision_line_gives_the_question_asked_just_above_it() {
+        let q = "Should I rerun the slow benchmark, or keep the numbers from this morning?";
+        let reply = format!(
+            "The fix is committed as 4f2a9c1.\n\nThe benchmark ran once. **{q}** Either works for me.\n\nThis one is your call."
+        );
+        assert_eq!(asked_in(&reply).as_deref(), Some(q));
+        let screen = "⏺ The fix is committed as 4f2a9c1.\n\n  The benchmark ran once. Should I rerun the slow benchmark, or keep\n  \
+                      the numbers from this morning? Either works for me.\n\n  This one is your call.\n\n✻ Cogitated for 4s\n❯ \n";
+        assert_eq!(question(screen).as_deref(), Some(q));
+        // a question inside the decision paragraph itself comes first; "e.g." doesn't start a sentence
+        let own = "Should I keep the old flag, e.g. for the nightly runs, or remove it? That one needs your decision.";
+        assert_eq!(
+            asked_in(&format!("Is the cache warm? Yes.\n\n{own}")).as_deref(),
+            Some("Should I keep the old flag, e.g. for the nightly runs, or remove it?")
+        );
+    }
+
+    /// Only the paragraph just above counts, and never code or a link's `?`.
+    #[test]
+    fn a_decision_line_never_quotes_an_old_question_or_code() {
+        let decide = "This one is your call.";
+        for above in [
+            "Why does the import fail? The path was wrong, so I fixed it.\n\nAll tests pass now.",
+            "```rust\nlet n = parse(s)?;\n```",
+            "    let n = parse(s)?;\n    total += n;",
+            "The log is at https://ci.example.test/run?id=42 for now.",
+        ] {
+            assert_eq!(asked_in(&format!("{above}\n\n{decide}")).as_deref(), Some(decide), "{above}");
+        }
     }
 
     #[test]

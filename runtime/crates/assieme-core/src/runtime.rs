@@ -555,7 +555,8 @@ impl Core {
             } else {
                 // A crash tail repeats reports we already counted: take its final word,
                 // but count at most the one turn that may have ended while we were down.
-                let (turn, was, since) = (rec.turn, rec.status.as_ref().map(|s| s.state.clone()), rec.status_ms);
+                let (turn, was, since, said) =
+                    (rec.turn, rec.status.as_ref().map(|s| s.state.clone()), rec.status_ms, rec.report_ms);
                 let facts = |t: &crate::terminals::Terminal| (t.status.clone(), t.records.clone(), t.reported);
                 let heard = facts(rec);
                 for r in &reports {
@@ -564,7 +565,7 @@ impl Core {
                 let now = rec.status.as_ref().map(|s| s.state.clone());
                 rec.turn = turn + (was.as_deref() == Some("working") && now.as_deref() != Some("working")) as u64;
                 if now == was {
-                    rec.status_ms = since;
+                    (rec.status_ms, rec.report_ms) = (since, said);
                 }
                 // Only a changed final word/turn proves new activity in a crash replay.
                 // A repeated done, or done -> idle, entirely during downtime can remain unobservable.
