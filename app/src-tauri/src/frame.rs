@@ -1,4 +1,4 @@
-//! herdr-core's framed mode: `[channel u32 LE][kind u8][len u32 LE][payload]`. Channel 0 is JSON-RPC.
+//! The core's framed mode, as runtime/crates/assieme-core/src/wire.rs writes it (change both together): `[channel u32 LE][kind u8][len u32 LE][payload]`. Channel 0 is JSON-RPC.
 use std::io::{self, Read};
 
 pub const DATA: u8 = 0;
