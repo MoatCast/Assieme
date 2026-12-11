@@ -101,22 +101,24 @@ pub fn export(logs: &[(PathBuf, &str, bool)], trainlog: &Path, probes: &Path, ou
         .flat_map(|(root, source, public)| adapters::glob_deep(root).into_iter().map(move |p| (p, *source, *public)))
         .collect();
     read += files.len() as u64;
-    // each log's labelled public stretches with their raw windows; scrubbing and counting stay serial, in input order
-    let windows = stretches::par_logs(&files, |path, source, public| {
-        let found: Vec<_> = stretches::with_alarm_rows(path, source, public)
-            .into_iter()
-            .filter(|(s, _)| s.public && s.label.is_some())
-            .collect();
-        let steps = if found.is_empty() { vec![] } else { window::steps(&adapters::rows(path)) };
-        found.into_iter().map(|(s, row)| (s, window::text(&steps, row))).collect::<Vec<_>>()
-    });
-    for (s, raw) in windows.into_iter().flatten() {
-        let label = if s.label.as_deref() == Some("stuck") { "stuck" } else { "progress" };
-        let text = counts.scrub(&raw);
-        let prompt = prompt(&s.kind, Some(&s.detector), &s.features, &text);
-        let line = json!({"session": s.session, "kind": s.kind, "at": s.at, "label": label, "prompt": prompt});
-        writeln!(eval, "{line}")?;
-        counts.add("eval", label);
+    // each chunk's labelled public stretches with their raw windows; scrubbing and counting stay serial, in input order
+    for chunk in files.chunks(stretches::CHUNK_LOGS) {
+        let windows = stretches::par_logs(chunk, |path, source, public| {
+            let found: Vec<_> = stretches::with_alarm_rows(path, source, public)
+                .into_iter()
+                .filter(|(s, _)| s.public && s.label.is_some())
+                .collect();
+            let steps = if found.is_empty() { vec![] } else { window::steps(&adapters::rows(path)) };
+            found.into_iter().map(|(s, row)| (s, window::text(&steps, row))).collect::<Vec<_>>()
+        });
+        for (s, raw) in windows.into_iter().flatten() {
+            let label = if s.label.as_deref() == Some("stuck") { "stuck" } else { "progress" };
+            let text = counts.scrub(&raw);
+            let prompt = prompt(&s.kind, Some(&s.detector), &s.features, &text);
+            let line = json!({"session": s.session, "kind": s.kind, "at": s.at, "label": label, "prompt": prompt});
+            writeln!(eval, "{line}")?;
+            counts.add("eval", label);
+        }
     }
     eval.flush()?;
     let mut train = private_file(&out.join("train.jsonl"))?;

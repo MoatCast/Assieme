@@ -281,12 +281,42 @@ pub(crate) fn with_alarm_rows(path: &Path, source: &str, public: bool) -> Vec<(S
     rows_of(&log.stream.events, &log.event_rows, &log.steps, log.last, log.codex, &base)
 }
 
-/// `f` over every log, on one worker per core, results in input order. Each worker holds only the log it reads.
+/// Most logs read at once, and the file bytes allowed in flight: one parsed log peaks near six times its size.
+const MAX_WORKERS: usize = 4;
+const BUDGET_BYTES: u64 = 256 * 1024 * 1024;
+/// Logs an export reads before it writes and folds their results, so results never pile up.
+pub(crate) const CHUNK_LOGS: usize = 64;
+
+/// `f` over every log on up to `MAX_WORKERS` workers, results in input order. A worker waits before reading a log
+/// until its file fits `BUDGET_BYTES` beside the logs in flight (a log over the budget runs alone).
 /// `logs` is (path, `status::Agent::source`, public).
 pub(crate) fn par_logs<T: Send>(logs: &[(PathBuf, &str, bool)], f: impl Fn(&Path, &str, bool) -> T + Sync) -> Vec<T> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_WORKERS);
+    par_logs_with(logs, f, workers, BUDGET_BYTES)
+}
+
+fn par_logs_with<T: Send>(
+    logs: &[(PathBuf, &str, bool)],
+    f: impl Fn(&Path, &str, bool) -> T + Sync,
+    workers: usize,
+    budget: u64,
+) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, MutexGuard};
+    /// Holds a log's bytes in flight; dropping it (also on a panic) frees them and wakes the waiting workers.
+    struct Held<'a>(&'a (Mutex<u64>, Condvar), u64);
+    fn locked(m: &Mutex<u64>) -> MutexGuard<'_, u64> {
+        m.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    impl Drop for Held<'_> {
+        fn drop(&mut self) {
+            *locked(&self.0.0) -= self.1;
+            self.0.1.notify_all();
+        }
+    }
+    let gate = (Mutex::new(0u64), Condvar::new());
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(logs.len().max(1));
+    let workers = workers.min(logs.len().max(1));
     let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
@@ -295,6 +325,14 @@ pub(crate) fn par_logs<T: Send>(logs: &[(PathBuf, &str, bool)], f: impl Fn(&Path
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some((path, source, public)) = logs.get(i) else { break };
+                        let size = std::fs::metadata(path).map_or(0, |m| m.len());
+                        let mut flying = locked(&gate.0);
+                        while *flying != 0 && *flying + size > budget {
+                            flying = gate.1.wait(flying).unwrap_or_else(|e| e.into_inner());
+                        }
+                        *flying += size;
+                        drop(flying);
+                        let _held = Held(&gate, size);
                         mine.push((i, f(path, source, *public)));
                     }
                     mine
@@ -310,6 +348,18 @@ pub(crate) fn par_logs<T: Send>(logs: &[(PathBuf, &str, bool)], f: impl Fn(&Path
 /// Writes the stretches of every log under `logs` (folder, `status::Agent::source`, public) to `out`, one JSON line
 /// each, and returns counts, never text: rows and sessions per label, kind and public.
 pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Value> {
+    export_chunked(logs, out, CHUNK_LOGS)
+}
+
+// Records the largest batch of results an export holds at once (tests only).
+#[cfg(test)]
+thread_local!(pub(crate) static MOST_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+pub(crate) fn held(_batch: usize) {
+    #[cfg(test)]
+    MOST_HELD.with(|m| m.set(m.get().max(_batch)));
+}
+
+fn export_chunked(logs: &[(PathBuf, &str, bool)], out: &Path, chunk_logs: usize) -> std::io::Result<Value> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
@@ -323,18 +373,22 @@ pub fn export(logs: &[(PathBuf, &str, bool)], out: &Path) -> std::io::Result<Val
         .flat_map(|(root, source, public)| adapters::glob_deep(root).into_iter().map(move |p| (p, *source, *public)))
         .collect();
     read += files.len();
-    for found in par_logs(&files, stretches) {
-        for row in found {
-            writeln!(writer, "{}", serde_json::to_string(&row)?)?;
-            let cell = format!(
-                "{}|{}|{}",
-                row.label.as_deref().unwrap_or("unsettled"),
-                row.kind,
-                if row.public { "public" } else { "owner" }
-            );
-            let (rows, sessions) = cells.entry(cell).or_default();
-            *rows += 1;
-            sessions.insert(row.session);
+    for chunk in files.chunks(chunk_logs) {
+        let batch = par_logs(chunk, stretches);
+        held(batch.len());
+        for found in batch {
+            for row in found {
+                writeln!(writer, "{}", serde_json::to_string(&row)?)?;
+                let cell = format!(
+                    "{}|{}|{}",
+                    row.label.as_deref().unwrap_or("unsettled"),
+                    row.kind,
+                    if row.public { "public" } else { "owner" }
+                );
+                let (rows, sessions) = cells.entry(cell).or_default();
+                *rows += 1;
+                sessions.insert(row.session);
+            }
         }
     }
     writer.flush()?;
@@ -755,5 +809,78 @@ mod tests {
         let serial: Vec<_> = logs.iter().map(|(p, s, b)| f(p, s, *b)).collect();
         assert_eq!(par_logs(&logs, f), serial);
         assert!(par_logs(&[], f).is_empty());
+    }
+
+    #[test]
+    fn par_logs_respects_the_byte_budget() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let sizes = [40u64, 40, 40, 40, 150, 10, 30, 60, 150, 20];
+        let logs: Vec<(PathBuf, &str, bool)> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let p = dir.path().join(format!("{i}.jsonl"));
+                std::fs::write(&p, vec![b'x'; *n as usize]).unwrap();
+                (p, "claude-code", false)
+            })
+            .collect();
+        let flying = AtomicU64::new(0);
+        let peak = AtomicU64::new(0);
+        let f = |p: &Path, _: &str, _: bool| {
+            let size = std::fs::metadata(p).unwrap().len();
+            let now = flying.fetch_add(size, Ordering::SeqCst) + size;
+            // over the budget only when this log alone is over it
+            assert!(now <= 100 || now == size, "{now} bytes in flight");
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            flying.fetch_sub(size, Ordering::SeqCst);
+            size
+        };
+        assert_eq!(par_logs_with(&logs, f, 4, 100), sizes);
+        assert!(peak.load(Ordering::SeqCst) > 40, "logs never overlapped");
+    }
+
+    #[test]
+    fn par_logs_runs_at_most_the_workers_and_more_than_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let logs: Vec<(PathBuf, &str, bool)> = (0..24)
+            .map(|i| {
+                let p = dir.path().join(format!("{i}.jsonl"));
+                std::fs::write(&p, b"x").unwrap();
+                (p, "claude-code", false)
+            })
+            .collect();
+        let (running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let f = |_: &Path, _: &str, _: bool| {
+            peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            running.fetch_sub(1, Ordering::SeqCst);
+        };
+        par_logs_with(&logs, f, 3, u64::MAX);
+        let peak = peak.load(Ordering::SeqCst);
+        assert!((2..=3).contains(&peak), "peak {peak}");
+    }
+
+    #[test]
+    fn export_in_small_chunks_matches_one_chunk_and_holds_at_most_a_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("logs");
+        std::fs::create_dir_all(&folder).unwrap();
+        fixture_logs(&folder);
+        let logs = [(folder, "claude-code", true)];
+        let out = dir.path().join("out.jsonl");
+        let run = |chunk| {
+            MOST_HELD.with(|m| m.set(0));
+            let counts = export_chunked(&logs, &out, chunk).unwrap();
+            (counts, std::fs::read(&out).unwrap(), MOST_HELD.with(|m| m.get()))
+        };
+        let (whole, whole_bytes, held_whole) = run(100);
+        let (small, small_bytes, held_small) = run(2);
+        assert!(!whole_bytes.is_empty());
+        assert_eq!((whole, whole_bytes), (small, small_bytes));
+        assert_eq!(held_whole, 6);
+        assert_eq!(held_small, 2);
     }
 }

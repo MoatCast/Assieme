@@ -122,6 +122,15 @@ pub(crate) fn points(log: &Log, every: usize, public: bool) -> Vec<(Point, usize
 /// each, and returns counts, never text: rows and sessions per label, kind and public, and points per how and end.
 /// Logs are read on every core; lines are written in input order, so the file is the same on every run.
 pub fn export(logs: &[(PathBuf, &str, bool)], every: usize, out: &Path) -> std::io::Result<Value> {
+    export_chunked(logs, every, out, stretches::CHUNK_LOGS)
+}
+
+fn export_chunked(
+    logs: &[(PathBuf, &str, bool)],
+    every: usize,
+    out: &Path,
+    chunk_logs: usize,
+) -> std::io::Result<Value> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     assert!(every > 0, "every must be positive");
@@ -134,19 +143,22 @@ pub fn export(logs: &[(PathBuf, &str, bool)], every: usize, out: &Path) -> std::
         .iter()
         .flat_map(|(root, source, public)| adapters::glob_deep(root).into_iter().map(move |p| (p, *source, *public)))
         .collect();
-    let found = stretches::par_logs(&files, |path, source, public| {
-        stretches::read_log(path, source).map(|log| points(&log, every, public)).unwrap_or_default()
-    });
     let mut cells: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
     let mut ends: BTreeMap<String, u64> = BTreeMap::new();
-    for (point, _) in found.into_iter().flatten() {
-        writeln!(writer, "{}", serde_json::to_string(&point)?)?;
-        let label = point.label.as_deref().unwrap_or("censored");
-        let cell = format!("{label}|{}|{}", point.kind, if point.public { "public" } else { "owner" });
-        let (rows, sessions) = cells.entry(cell).or_default();
-        *rows += 1;
-        sessions.insert(point.session);
-        *ends.entry(format!("{}|{}", point.how, point.end)).or_default() += 1;
+    for chunk in files.chunks(chunk_logs) {
+        let found = stretches::par_logs(chunk, |path, source, public| {
+            stretches::read_log(path, source).map(|log| points(&log, every, public)).unwrap_or_default()
+        });
+        stretches::held(found.len());
+        for (point, _) in found.into_iter().flatten() {
+            writeln!(writer, "{}", serde_json::to_string(&point)?)?;
+            let label = point.label.as_deref().unwrap_or("censored");
+            let cell = format!("{label}|{}|{}", point.kind, if point.public { "public" } else { "owner" });
+            let (rows, sessions) = cells.entry(cell).or_default();
+            *rows += 1;
+            sessions.insert(point.session);
+            *ends.entry(format!("{}|{}", point.how, point.end)).or_default() += 1;
+        }
     }
     writer.flush()?;
     let counts: Map<String, Value> =
@@ -390,5 +402,30 @@ mod tests {
         assert_eq!(counts["ends"]["progress|log_end"], 1);
         assert_eq!(counts["ends"]["censored|prompt"], 1);
         assert!(!counts.to_string().contains("cargo"));
+    }
+
+    #[test]
+    fn export_in_small_chunks_matches_one_chunk_and_holds_at_most_a_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            let mut rows = five_fails(5);
+            rows.push(person(250, "p1"));
+            write(&claude, &format!("{name}.jsonl"), &rows);
+        }
+        let logs = [(claude, "claude-code", true)];
+        let out = dir.path().join("points.jsonl");
+        let run = |chunk| {
+            stretches::MOST_HELD.with(|m| m.set(0));
+            let counts = export_chunked(&logs, EVERY, &out, chunk).unwrap();
+            (counts, std::fs::read(&out).unwrap(), stretches::MOST_HELD.with(|m| m.get()))
+        };
+        let (whole, whole_bytes, held_whole) = run(100);
+        let (small, small_bytes, held_small) = run(2);
+        assert!(!whole_bytes.is_empty());
+        assert_eq!((whole, whole_bytes), (small, small_bytes));
+        assert_eq!(held_whole, 5);
+        assert_eq!(held_small, 2);
     }
 }
