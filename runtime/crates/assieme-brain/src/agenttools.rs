@@ -145,3 +145,70 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     });
     Ok(json!({"ok": true, "detail": ""}))
 }
+
+/// The task an agent gets when it carries on another kind's work in its own copy.
+const CARRY_ON: &str = "Carry on with the work in this copy. It was started by an agent of another kind that stopped \
+                        before it finished, as its plan was close to its limit. Read `git status` and `git log` to see \
+                        where it got to, then finish the task in your brief.";
+
+/// §16 "Move remaining work to Claude Code": each running agent of kind `from` in the team carries on as Claude Code
+/// in the same copy and branch. Its saved kind changes (model and effort cleared) and it starts fresh, as there is no
+/// conversation of the new kind to pick up. Logged once per agent.
+pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Result<Value, BrainError> {
+    let folder = newteam::team_folder(teams, team_name)?;
+    let tm = preset::load(&folder, true)?;
+    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), true).unwrap_or_default();
+    let live: Vec<&Value> = rows.iter().filter(|r| r["state"] == "live").collect();
+    let moving: Vec<&Role> = tm
+        .roles
+        .iter()
+        .filter(|r| r.agent == from && live.iter().any(|x| x["labels"][team::ROLE] == r.name.as_str()))
+        .collect();
+    let Some(first) = moving.first() else {
+        return Ok(
+            json!({"ok": false, "detail": format!("No {} agent of {team_name} is running.", launch::name_of(from))}),
+        );
+    };
+    let claude = Role { agent: "claude".into(), container: false, ..(*first).clone() };
+    if let Some(cli) = launch::missing_clis(std::slice::from_ref(&claude)).first() {
+        return Err(BrainError::new(format!("not installed: {cli}. Install it, then move the work.")));
+    }
+    let names: Vec<String> = moving.iter().map(|r| r.name.clone()).collect();
+    let change = json!({"agent": "claude", "model": null, "effort": null});
+    for name in &names {
+        newteam::rewrite_role(&folder, name, change.as_object().expect("an object"))?;
+    }
+    let mut tm = preset::load(&folder, true)?;
+    tm.roles.iter_mut().for_each(|r| r.cont = false);
+    for name in &names {
+        for row in live.iter().filter(|r| r["labels"][team::ROLE] == name.as_str()) {
+            let _ = rt.kill(row["address"].as_str().unwrap_or(""));
+        }
+        let title = json!({"title": format!("Moved {name}'s remaining work to Claude Code")});
+        crate::live::record(Record {
+            action: "move_kind",
+            agent: name,
+            reason: &format!("You moved it off {} before its plan's limit.", launch::name_of(from)),
+            team: Some(team_name),
+            extra: title.as_object().cloned().unwrap_or_default(),
+            ..Record::default()
+        });
+    }
+    let (rt, team_name) = (rt.clone(), team_name.to_string());
+    std::thread::spawn(move || {
+        for name in &names {
+            if let Err(err) = team::start(&tm, Some(CARRY_ON), &rt, &|_| true, Some(name)) {
+                let reason = format!("It didn't start as Claude Code: {}", err.message);
+                crate::live::record(Record {
+                    action: "move_kind",
+                    agent: name,
+                    reason: &reason,
+                    failed: true,
+                    team: Some(&team_name),
+                    ..Record::default()
+                });
+            }
+        }
+    });
+    Ok(json!({"ok": true, "detail": ""}))
+}

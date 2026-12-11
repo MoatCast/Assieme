@@ -492,7 +492,10 @@ fn build(
                 .and_then(|t| Timestamp::from_second(t as i64).ok())
                 .map(|t| local(t).strftime("%H:%M").to_string());
             let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(s(p, "agent"), |k| k.1);
-            p["detail"] = json!(format!("{name} limit{}", back.map_or(String::new(), |b| format!(" · back at {b}"))));
+            p["detail"] = json!(format!(
+                "Stopped: {name} plan limit reached{}",
+                back.map_or(String::new(), |b| format!(", back at {b}"))
+            ));
             (p["state"], n["state"], p["fix"]) = (json!("at-limit"), json!("at-limit"), Value::Null);
             strip.retain(|x| x["role"] != p["role"]);
         }
@@ -1809,6 +1812,10 @@ impl Brain {
                 b.starter.forget(arg(p, "team")?, arg(p, "role")?); // Try again on a failed start
                 agenttools::restart(&teams_dir(), &b.rt, arg(p, "team")?, arg(p, "role")?)
             }),
+        );
+        add(
+            "team.move_kind",
+            Box::new(move |b, p| agenttools::move_kind(&teams_dir(), &b.rt, arg(p, "team")?, arg(p, "from")?)),
         );
         add(
             "agent.remove",
