@@ -4,6 +4,7 @@
 //! one plain sentence per kind with the agents it is about, instead of being dropped. A team running in herdr is no
 //! longer read (it needed `hc`, which is trimmed from the port).
 use crate::prelude::*;
+use crate::rules::home;
 use regex::Regex;
 use serde_json::json;
 use std::cell::Cell;
@@ -33,10 +34,6 @@ fn valued(kind: &str, a: &str) -> bool {
 /// One word of a command line; None where it is only known when the script runs.
 pub(crate) type Word = Option<String>;
 type Vars = BTreeMap<String, Word>;
-
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
 
 fn config_dir() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")

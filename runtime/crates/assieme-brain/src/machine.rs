@@ -46,7 +46,7 @@ pub fn tick(now: Timestamp, file: Option<&Path>) -> bool {
     }
     let write = || -> Option<()> {
         let mut row = sample()?;
-        row["at"] = json!(now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
+        row["at"] = json!(crate::quiet::stamp(now));
         std::fs::create_dir_all(file.parent()?).ok()?;
         if std::fs::metadata(&file).is_ok_and(|m| m.len() >= MAX_BYTES) {
             // Keep the newest half, from the next whole line.

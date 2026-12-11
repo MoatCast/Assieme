@@ -302,7 +302,7 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
     if f.role.is_empty() {
         return Err(err("the team has no roles ([[role]] tables)".into()));
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::rules::home();
     let project = f.project.as_deref().unwrap_or(".");
     let project = absolute(
         &folder.join(project.strip_prefix("~/").map_or_else(|| PathBuf::from(project), |r| Path::new(&home).join(r))),

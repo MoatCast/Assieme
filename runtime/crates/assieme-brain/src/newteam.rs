@@ -111,13 +111,9 @@ impl From<worktree::WorktreeError> for NewTeamError {
     }
 }
 
-fn state_dir() -> PathBuf {
-    crate::quiet::state_dir()
-}
-
 /// The built-in team presets, as a folder: written out of the binary (see `presets_dir`), so `preset::load` reads
 /// them like any saved team.
-pub static PRESETS_DIR: LazyLock<PathBuf> = LazyLock::new(|| state_dir().join("presets"));
+pub static PRESETS_DIR: LazyLock<PathBuf> = LazyLock::new(|| crate::quiet::state_dir().join("presets"));
 
 /// `PRESETS_DIR` with every built-in file in it: what is missing or has changed is written again.
 fn presets_dir() -> PathBuf {
@@ -132,7 +128,7 @@ fn presets_dir() -> PathBuf {
 }
 
 pub fn teams_dir() -> PathBuf {
-    state_dir().join("teams")
+    crate::quiet::state_dir().join("teams")
 }
 
 pub fn kind_brief(kind: &str) -> String {

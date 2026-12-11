@@ -785,7 +785,7 @@ fn summary(items: &[Found]) -> String {
 /// What the sheet lists: one row per tool and project. `folder`: a project the person chose, looked in even when no
 /// agent history points at it.
 pub fn find(folder: Option<&str>) -> Value {
-    let home = real(&std::env::var("HOME").unwrap_or_default());
+    let home = real(&crate::rules::home());
     let teams = crate::newteam::teams_dir();
     let home_path = Path::new(&home);
     let sessions =

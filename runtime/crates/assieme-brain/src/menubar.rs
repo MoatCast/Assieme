@@ -711,8 +711,7 @@ impl Menubar {
 
     pub fn pause(&self) -> Value {
         let until = status::now_utc() + jiff::SignedDuration::from_secs(PAUSE_S);
-        let _ =
-            settings::set_value("notify_paused_until", &json!(until.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()), None);
+        let _ = settings::set_value("notify_paused_until", &json!(crate::quiet::stamp(until)), None);
         self.state()
     }
 

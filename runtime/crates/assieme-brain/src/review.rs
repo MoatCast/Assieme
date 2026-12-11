@@ -976,7 +976,7 @@ impl Review {
     }
 
     fn write_log(&self, mut entry: Value) {
-        entry["at"] = json!(status::now_utc().strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
+        entry["at"] = json!(crate::quiet::stamp(status::now_utc()));
         entry["by"] = json!("you");
         entry["ok"] = json!(true);
         live::log(&self.log.clone().unwrap_or_else(live::log_path), &entry);
