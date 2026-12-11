@@ -93,12 +93,9 @@ pub struct Log<'a> {
 
 /// The Claude labels by moment id. A missing file gives none.
 pub fn claude_labels(path: &Path) -> HashMap<String, ClaudeLabel> {
-    let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
-    text.lines()
-        .filter_map(|l| {
-            let v: Value = serde_json::from_str(l).ok()?;
-            Some((v.get("id")?.as_str()?.to_string(), serde_json::from_value(v).ok()?))
-        })
+    crate::adapters::rows(path)
+        .into_iter()
+        .filter_map(|v| Some((v.get("id")?.as_str()?.to_string(), serde_json::from_value(Value::Object(v)).ok()?)))
         .collect()
 }
 
@@ -1175,6 +1172,17 @@ mod tests {
     use serde_json::json;
 
     const SALT: &[u8] = b"salt";
+
+    #[test]
+    fn claude_labels_after_a_line_that_is_not_text_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("claude-labels.jsonl");
+        let row = |id: &str| json!({"id": id, "label": "stuck"}).to_string();
+        std::fs::write(&file, [row("m1").as_bytes(), b"\n\xff\xfe\n", row("m2").as_bytes()].concat()).unwrap();
+        let mut ids: Vec<_> = claude_labels(&file).into_keys().collect();
+        ids.sort();
+        assert_eq!(ids, ["m1", "m2"]);
+    }
     fn at(s: i64) -> String {
         Timestamp::from_second(1_795_600_800 + s).unwrap().to_string()
     }

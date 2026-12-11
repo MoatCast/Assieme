@@ -53,14 +53,12 @@ fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The first of a file's first 50 lines that is an object with a timestamp, and the first line's object; the file is
+/// The first of a file's first 50 rows that has a timestamp, and the first row; the file is
 /// never read whole.
 fn head(path: &Path) -> (Option<Map<String, Value>>, Option<Timestamp>) {
-    use std::io::BufRead;
-    let Ok(file) = std::fs::File::open(path) else { return (None, None) };
+    let Ok(rows) = adapters::rows_iter(path) else { return (None, None) };
     let mut first = None;
-    for line in std::io::BufReader::new(file).lines().take(50).map_while(Result::ok) {
-        let Some(row) = serde_json::from_str(&line).ok().and_then(adapters::into_object) else { continue };
+    for row in rows.take(50) {
         let at = row.get("timestamp").and_then(crate::model::parse_ts);
         let first = first.get_or_insert(row.clone());
         if at.is_some() {
@@ -437,6 +435,17 @@ mod tests {
     fn write(path: &Path, rows: &[Value]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, rows.iter().map(|r| r.to_string() + "\n").collect::<String>()).unwrap();
+    }
+    #[test]
+    fn head_reads_past_a_line_that_is_not_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("s.jsonl");
+        let (first, timed) = (json!({"type": "summary"}), json!({"type": "user", "timestamp": "2026-11-25T10:00:00Z"}));
+        std::fs::write(&file, [first.to_string().as_bytes(), b"\n\xff\xfe\n", timed.to_string().as_bytes()].concat())
+            .unwrap();
+        let (got, at) = head(&file);
+        assert_eq!(got.map(Value::Object), Some(first));
+        assert_eq!(at, Some("2026-11-25T10:00:00Z".parse().unwrap()));
     }
     fn old() -> Timestamp {
         "2026-01-01T00:00:00Z".parse().unwrap()

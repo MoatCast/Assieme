@@ -177,9 +177,7 @@ pub fn log_mark(file: &Path, p: &Value, now: Timestamp) -> Value {
 /// `{kind: {useful, not_useful}}` over the marks kept in `file`: each key counts once, by its last mark.
 pub fn mark_counts(file: &Path) -> Value {
     let mut last = BTreeMap::new();
-    for row in
-        std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-    {
+    for row in crate::adapters::rows(file).into_iter().map(Value::Object) {
         let (Some(key), Some(kind), Some(useful)) =
             (row["key"].as_str(), row["kind"].as_str(), row["useful"].as_bool())
         else {
@@ -1000,6 +998,15 @@ mod tests {
         for (key, useful) in [("a", true), ("a", false), ("b", true), ("a", true)] {
             log_mark(&file, &json!({"key": key, "kind": "progress", "useful": useful}), now());
         }
+        assert_eq!(mark_counts(&file), json!({"progress": {"useful": 2, "not_useful": 0}}));
+    }
+
+    #[test]
+    fn mark_counts_read_past_a_line_that_is_not_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("marks.jsonl");
+        let row = |key: &str| json!({"key": key, "kind": "progress", "useful": true}).to_string();
+        std::fs::write(&file, [row("a").as_bytes(), b"\n\xff\xfe\n", row("b").as_bytes(), b"\n"].concat()).unwrap();
         assert_eq!(mark_counts(&file), json!({"progress": {"useful": 2, "not_useful": 0}}));
     }
 
