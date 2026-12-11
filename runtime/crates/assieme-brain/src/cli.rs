@@ -241,6 +241,10 @@ enum ReaderCmd {
         /// The frozen `probes.jsonl` (default: `<state>/ladder/probes/probes.jsonl`).
         #[arg(long, value_name = "FILE")]
         probes: Option<PathBuf>,
+        /// Train on turn points of public sessions instead of the training log: up to N stuck and 4 × N progress,
+        /// and every prompt without the alarm.
+        #[arg(long, value_name = "N")]
+        turns: Option<usize>,
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
     },
@@ -687,7 +691,9 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Cmd::LadderReader { cmd: ReaderCmd::Export { claude_dir, codex_dir, public_dir, trainlog, probes, out } } => {
+        Cmd::LadderReader {
+            cmd: ReaderCmd::Export { claude_dir, codex_dir, public_dir, trainlog, probes, turns, out },
+        } => {
             let codex = codex_dir
                 .map(|d| vec![d])
                 .unwrap_or_else(|| vec![home.join(".codex/sessions"), home.join(".codex/archived_sessions")]);
@@ -698,7 +704,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 logs.push((d.join("codex"), "codex", true));
             }
             let probes = probes.unwrap_or_else(|| crate::quiet::state_dir().join("ladder/probes/probes.jsonl"));
-            match reader::export(&logs, &trainlog, &probes, &out) {
+            match reader::export(&logs, &trainlog, &probes, turns, &out) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
                     0
