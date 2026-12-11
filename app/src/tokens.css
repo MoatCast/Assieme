@@ -151,7 +151,7 @@ body {
   font-synthesis: none;
 }
 
-/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Remove in Wave 3. */
+/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Screens not yet on ui/Key still use them. */
 .btn-primary, .btn-secondary { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
   font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
 .btn-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }

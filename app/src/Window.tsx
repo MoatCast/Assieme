@@ -94,8 +94,6 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   /** A merge from the panel's review: the app-wide notice with Undo. */
   onMerged: (m: MergeResult) => void;
   onDiscarded: (text: string) => void;
-  /** Kept for Shell; Paper's no-team screen has no "Bring your team over". */
-  onBringOver?: () => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
@@ -193,8 +191,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     last.current = { map, model };
   }, [map, model]);
 
-  // ⌘L leaves the terminal for the list. Escape is left alone: agents use it to interrupt. (⌘1–⌘9 go to agents and the
-  // views to the ⌘K palette in the power-tools build.) A sheet open on top keeps its keys.
+  // ⌘L leaves the terminal for the list. Escape is left alone: agents use it to interrupt. The other shortcuts
+  // are bound below. A sheet open on top keeps its keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.altKey || e.ctrlKey || document.querySelector("[aria-modal='true']")) return;
