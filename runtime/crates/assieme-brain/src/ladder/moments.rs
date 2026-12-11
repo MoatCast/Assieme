@@ -1486,29 +1486,37 @@ mod tests {
         assert!(found.iter().all(|m| m.source == "log" && !m.staged));
     }
 
-    /// `real_loop` with a refused call and then `marker` 120 s after the alarm (91), and a new prompt after it.
-    fn stopped_loop(marker: &str) -> Vec<Moment> {
-        real_loop(vec![
-            bash(200, "r"),
-            result(210, "r", true, REFUSAL),
-            user(211, json!(marker)),
-            user(220, json!("do it another way")),
-        ])
+    /// `real_loop` with a call whose result is `out` (none for `None`), then `marker` 120 s after the alarm (91), and a
+    /// new prompt after it.
+    fn stopped_loop(out: Option<&str>, marker: &str) -> Vec<Moment> {
+        let mut more = vec![bash(200, "r")];
+        more.extend(out.map(|o| result(210, "r", true, o)));
+        more.extend([user(211, json!(marker)), user(220, json!("do it another way"))]);
+        real_loop(more)
     }
     fn any_stuck(found: &[Moment]) -> bool {
         found.iter().any(|m| m.label.as_deref() == Some(STUCK))
     }
+    const AT_TOOL: &str = "[Request interrupted by user for tool use]";
 
     #[test]
-    fn a_stop_at_a_tool_call_does_not_settle_stuck() {
-        // a no at a permission prompt, or Esc on a running command: neither says the loop was stuck
-        let found = stopped_loop("[Request interrupted by user for tool use]");
+    fn a_declined_permission_prompt_does_not_settle_stuck() {
+        let found = stopped_loop(Some(REFUSAL), AT_TOOL);
         assert!(!any_stuck(&found), "{:?}", states(&found));
     }
 
     #[test]
+    fn esc_on_a_running_call_settles_stuck_as_an_interruption() {
+        // the result carries the interruption message, or the log has none
+        for out in [Some(AT_TOOL), None] {
+            let found = stopped_loop(out, AT_TOOL);
+            assert!(any_stuck(&found), "{out:?}: {:?}", states(&found));
+        }
+    }
+
+    #[test]
     fn a_plain_interruption_still_settles_stuck() {
-        let found = stopped_loop("[Request interrupted by user]");
+        let found = stopped_loop(Some(REFUSAL), "[Request interrupted by user]");
         assert!(any_stuck(&found), "{:?}", states(&found));
     }
 

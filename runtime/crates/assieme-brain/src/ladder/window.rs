@@ -41,8 +41,8 @@ pub(crate) enum What {
     Limit,
     /// The turn's end: Claude Code's `end_turn`, Codex's task complete.
     End,
-    /// The person stopped the turn; `at_tool` when at a tool call, which the log writes the same for a no at a
-    /// permission prompt and for Esc on a running command.
+    /// The person stopped the turn; `at_tool` only when they declined a permission prompt (the turn's last call was
+    /// refused, with nothing said after it). Esc on a running call is a plain interruption.
     Aborted {
         at_tool: bool,
     },
@@ -187,10 +187,23 @@ impl Builder {
     fn prompt(&mut self, text: &str, from_agent: bool) {
         let person = !from_agent && adapters::wake_sender(text).0 == crate::model::HUMAN;
         let what = match text.strip_prefix("[Request interrupted") {
-            Some(rest) => What::Aborted { at_tool: rest.starts_with(" by user for tool use]") },
+            Some(rest) => What::Aborted { at_tool: rest.starts_with(" by user for tool use]") && self.declined() },
             None => What::Prompt,
         };
         self.said(what, if person { "person" } else { "team" }, text);
+    }
+
+    /// The turn's last call was refused by the person and the agent said nothing after it: a stop there is a no at a
+    /// permission prompt, not Esc on a running call.
+    fn declined(&self) -> bool {
+        (self.steps.iter().rev())
+            .take_while(|s| s.what != What::Prompt)
+            .find_map(|s| match s.what {
+                What::Call { refused, .. } => Some(refused),
+                What::Say => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 
     fn error(&mut self, what: What, text: &str) {
@@ -341,18 +354,7 @@ impl Builder {
             }
             Some("task_started") => self.push(What::Prompt, String::new()),
             Some("task_complete") => self.push(What::End, TURN_ENDS.into()),
-            Some("turn_aborted") => {
-                // stopped at a tool call when the turn's last call was refused and the agent said nothing after it
-                let at_tool = (self.steps.iter().rev())
-                    .take_while(|s| s.what != What::Prompt)
-                    .find_map(|s| match s.what {
-                        What::Call { refused, .. } => Some(refused),
-                        What::Say => Some(false),
-                        _ => None,
-                    })
-                    .unwrap_or(false);
-                self.push(What::Aborted { at_tool }, String::new())
-            }
+            Some("turn_aborted") => self.push(What::Aborted { at_tool: self.declined() }, String::new()),
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(adapters::Bad)?;
                 let tool = get_str(Some(p), "name").unwrap_or("?");
@@ -525,6 +527,25 @@ mod tests {
                 "pending call AskUserQuestion: Which one?",
             ]
         );
+    }
+
+    #[test]
+    fn claude_marker_is_at_a_tool_only_after_a_refused_call_with_nothing_said_after_it() {
+        const MARKER: &str = "[Request interrupted by user for tool use]";
+        let aborted = |before: &[Value]| {
+            let mut v = vec![user(json!("fix it")), call("c1", "Bash", json!({"command": "rm x"}))];
+            v.extend_from_slice(before);
+            v.push(user(json!(MARKER)));
+            steps(&rows(&v)).last().map(|s| s.what.clone())
+        };
+        let declined =
+            result("c1", true, json!("The user doesn't want to proceed with this tool use. The tool use was rejected"));
+        assert_eq!(aborted(std::slice::from_ref(&declined)), Some(What::Aborted { at_tool: true }));
+        // Esc on a running call: its result carries the interruption message, or there is none
+        assert_eq!(aborted(&[result("c1", true, json!(MARKER))]), Some(What::Aborted { at_tool: false }));
+        assert_eq!(aborted(&[]), Some(What::Aborted { at_tool: false }));
+        assert_eq!(aborted(&[declined.clone(), say("I will not")]), Some(What::Aborted { at_tool: false }));
+        assert_eq!(aborted(&[declined, user(json!("try again"))]), Some(What::Aborted { at_tool: false }));
     }
 
     #[test]

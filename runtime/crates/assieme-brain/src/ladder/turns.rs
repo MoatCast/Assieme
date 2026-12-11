@@ -258,11 +258,19 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_at_a_tool_call_is_censored_a_plain_interruption_is_stuck() {
-        let mut rows = five_fails(5);
-        rows.push(said_by_person(200, "[Request interrupted by user for tool use]"));
-        let p = only(&got(&rows)).clone();
+    fn a_declined_prompt_is_censored_esc_or_a_plain_interruption_is_stuck() {
+        let marker = "[Request interrupted by user for tool use]";
+        let stopped = |out: &str| {
+            let mut rows = five_fails(5);
+            let [call, mut result] = failure(190, 6);
+            result["message"]["content"][0]["content"] = json!(out);
+            rows.extend([call, result, said_by_person(200, marker)]);
+            only(&got(&rows)).clone()
+        };
+        let p = stopped("The user doesn't want to proceed with this tool use. The tool use was rejected");
         assert_eq!((p.label, p.how.as_str(), p.observed), (None, "censored", 150.0));
+        let p = stopped(marker);
+        assert_eq!((p.label.as_deref(), p.how.as_str(), p.observed), (Some("stuck"), "interrupted", 150.0));
         let mut rows = five_fails(5);
         rows.push(said_by_person(200, "[Request interrupted by user]"));
         let p = only(&got(&rows)).clone();
