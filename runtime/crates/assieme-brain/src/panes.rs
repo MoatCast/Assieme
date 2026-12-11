@@ -277,9 +277,22 @@ fn refusal_pair(a: &Agent, now: Timestamp) -> Option<(&str, &str)> {
     recent.iter().find(|r| recent.iter().filter(|x| x == r).count() >= 2).copied()
 }
 
-/// The card for a hung background command: "Tell it to stop and rerun", run by itself unless `earlier` (Assieme's
-/// own rerun a short while ago) hung too. The button carries its Activity title and what marks it a rerun.
-fn rerun_fix(role: &str, program: &str, earlier: Option<&Value>, why: &str) -> Value {
+/// Assieme's own rerun of `team/role` that this hang came after: within the last 3 h, and before the silence began
+/// (one that came after the silence began is the rerun for this same hang, which the agent hasn't acted on yet).
+fn earlier_rerun(rows: Vec<Value>, team: &str, role: &str, now: Timestamp, silent_since: Timestamp) -> Option<Value> {
+    rows.into_iter().rev().find(|e| {
+        e["by"] == "auto"
+            && e["team"] == team
+            && e["agent"] == role
+            && e["rerun"].is_string()
+            && status::parse_ts(&e["at"]).is_some_and(|t| (now - t).as_secs_f64() <= RERUN_AGAIN_S && silent_since > t)
+    })
+}
+
+/// The card for a hung background command: "Tell it to stop and rerun", run by itself only when its CPU reads idle
+/// (`idle`) and `earlier` (Assieme's own rerun a short while ago) is none. The button carries its Activity title and
+/// what marks it a rerun.
+fn rerun_fix(role: &str, program: &str, earlier: Option<&Value>, why: &str, idle: bool) -> Value {
     let mut b = button(role, "action", "Tell it to stop and rerun", Some(live::RERUN), "");
     b["action"] = json!("nudge");
     b["title"] = json!(format!("Told {role} to stop and rerun its hung `{program}`"));
@@ -289,6 +302,8 @@ fn rerun_fix(role: &str, program: &str, earlier: Option<&Value>, why: &str) -> V
         b["ask"] = json!(true); // run_automatic leaves it to the person
         let at = status::parse_ts(&e["at"]).map(hhmm).unwrap_or_default();
         why.push_str(&format!(" It hung again after Assieme told it to rerun at {at}."));
+    } else if !idle {
+        b["ask"] = json!(true); // no CPU reading: the command may have ended, so the person decides
     }
     let mut f = fix(role, vec![b, button(role, "reply", "Reply", None, "")], &format!("Its `{program}` is hung"), None);
     f["why"] = json!(why);
@@ -535,7 +550,7 @@ pub fn view(
                         if idle { " and no CPU" } else { "" }
                     );
                     if silent >= HUNG_S && cpu.is_none_or(|c| c < 1.0) {
-                        hung = Some((cmd, why.clone()));
+                        hung = Some((cmd, why.clone(), silent, idle));
                     }
                     (
                         why,
@@ -579,17 +594,12 @@ pub fn view(
                 b["action"] = json!(action);
                 p["fix"] = fix(role, vec![b], &said, None);
             }
-            if let (Some((cmd, why)), "stuck") = (hung, state) {
+            if let (Some((cmd, why, silent, idle)), "stuck") = (hung, state) {
                 // §20: one automatic "stop and rerun"; a second hang soon after goes to the person
                 let program = adapters::program(cmd);
-                let earlier = live::recent_actions(None, 500).into_iter().rev().find(|e| {
-                    e["by"] == "auto"
-                        && e["team"] == team_name
-                        && e["agent"] == role
-                        && e["rerun"].is_string()
-                        && status::parse_ts(&e["at"]).is_some_and(|t| (now - t).as_secs_f64() <= RERUN_AGAIN_S)
-                });
-                p["fix"] = rerun_fix(role, &program, earlier.as_ref(), &why);
+                let since = now - jiff::SignedDuration::from_secs_f64(silent);
+                let earlier = earlier_rerun(live::recent_actions(None, 500), team_name, role, now, since);
+                p["fix"] = rerun_fix(role, &program, earlier.as_ref(), &why, idle);
                 p["why"] = p["fix"]["why"].take();
             }
         }
@@ -1061,7 +1071,8 @@ mod needs_tests {
 
     #[test]
     fn a_hung_background_command_gets_one_automatic_rerun() {
-        let f = rerun_fix("builder-2", "cargo", None, "`cargo` runs in the background with no output since 14:20.");
+        let f =
+            rerun_fix("builder-2", "cargo", None, "`cargo` runs in the background with no output since 14:20.", true);
         let b = &f["buttons"][0];
         assert_eq!(
             (b["label"].as_str(), b["action"].as_str(), b["send"].as_str()),
@@ -1076,9 +1087,42 @@ mod needs_tests {
             "cargo",
             Some(&earlier),
             "`cargo` runs in the background with no output since 14:20.",
+            true,
         );
         assert_eq!(f["buttons"][0]["ask"], true, "a second hang goes to the person");
         assert!(f["why"].as_str().unwrap().contains(" It hung again after Assieme told it to rerun at "), "{f}");
+    }
+
+    #[test]
+    fn only_a_silence_that_began_after_assiemes_rerun_is_a_second_hang() {
+        let ts = |s: &str| s.parse::<Timestamp>().unwrap();
+        let rows = || {
+            vec![
+                json!({"by": "auto", "team": "shop", "agent": "builder-2", "rerun": "cargo", "at": "2026-12-11T14:42:00Z"}),
+                json!({"by": "auto", "team": "shop", "agent": "builder-3", "rerun": "cargo", "at": "2026-12-11T14:45:00Z"}),
+            ]
+        };
+        let now = ts("2026-12-11T15:15:00Z");
+        let same = earlier_rerun(rows(), "shop", "builder-2", now, ts("2026-12-11T14:20:00Z"));
+        assert!(same.is_none(), "the rerun at 14:42 was for this same silence, begun at 14:20");
+        let again = earlier_rerun(rows(), "shop", "builder-2", now, ts("2026-12-11T14:50:00Z"));
+        assert_eq!(
+            again.map(|e| e["at"].clone()),
+            Some(json!("2026-12-11T14:42:00Z")),
+            "a silence begun at 14:50 is again"
+        );
+        let late = ts("2026-12-11T18:00:00Z");
+        assert!(earlier_rerun(rows(), "shop", "builder-2", late, ts("2026-12-11T17:30:00Z")).is_none(), "3 h passed");
+    }
+
+    #[test]
+    fn a_hang_without_a_cpu_reading_asks_the_person_first() {
+        let f =
+            rerun_fix("builder-2", "cargo", None, "`cargo` runs in the background with no output since 14:20.", false);
+        let b = &f["buttons"][0];
+        assert_eq!(b["label"], "Tell it to stop and rerun", "still offered");
+        assert_eq!(b["ask"], true, "the command may have ended: never run by itself");
+        assert!(!f["why"].as_str().unwrap().contains("hung again"), "{f}");
     }
 
     #[test]
