@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow } from "./bridge";
 
-const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: () => false }));
+const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
 vi.mock("./bridge", () => b);
 
 import Activity from "./Activity";
@@ -102,6 +102,14 @@ test("Send now on a held row sends the held messages and says how many", async (
   await act(async () => {});
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");
   expect(screen.getByText("12 held messages sent.")).toBeTruthy();
+});
+
+test("a refusal that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
+  b.heldSendNow.mockRejectedValue("no method held.send_now");
+  await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await act(async () => {});
+  expect(screen.getByText("no method held.send_now")).toBeTruthy();
 });
 
 test("a checking fix shows its end time, and the agent filter narrows the rows", async () => {

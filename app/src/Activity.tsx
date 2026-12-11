@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
-import { activityList, heldSendNow, isNotAvailableYet, type ActivityRow } from "./bridge";
+import { activityList, heldSendNow, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
+import { errorText } from "./format";
 import { tokens } from "./listModel";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented } from "./ui";
@@ -93,7 +94,7 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
       note(r, sent === 1 ? "1 held message sent." : `${sent} held messages sent.`);
       setTick((t) => t + 1);
     } catch (e) {
-      note(r, isNotAvailableYet(e) || e instanceof Error ? (e as Error).message : String(e));
+      note(r, errorText(e));
     }
   };
 

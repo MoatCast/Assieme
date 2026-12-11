@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
 
-const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: () => false }));
+const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
 vi.mock("./bridge", () => b);
 
 import TodayTimeline, { legendItems, marksFor, place } from "./TeamMap";
@@ -52,6 +52,12 @@ test("an error shows empty strips and its message", async () => {
   render(<TodayTimeline team="t" map={map} />);
   expect(await screen.findByText("no method team.timeline")).toBeTruthy();
   expect(screen.getAllByRole("img")).toHaveLength(2);
+});
+
+test("an error that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
+  b.teamTimeline.mockRejectedValue("no method team.timeline");
+  render(<TodayTimeline team="t" map={map} />);
+  expect(await screen.findByText("no method team.timeline")).toBeTruthy();
 });
 
 test("an agent that stops working reloads the strips at once, not on the next 15 s tick", async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { answerUndo, fixStop, isNotAvailableYet, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
+import { answerUndo, fixStop, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
+import { errorText } from "./format";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
 import Terminal from "./Terminal";
@@ -23,7 +24,6 @@ const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 /** Paper tile header time: "12 min", "now". */
 const since = (s: number | null) => (s === null ? "" : s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`);
 const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const say = (e: unknown) => (isNotAvailableYet(e) && e instanceof Error ? e.message : String(e));
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
@@ -136,7 +136,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       if (r.ok && r.held) setHeld(r.held);
       refresh.current();
     } catch (e) {
-      setNotes((n) => ({ ...n, [p.role]: say(e) }));
+      setNotes((n) => ({ ...n, [p.role]: errorText(e) }));
     } finally {
       setPending(null);
     }
@@ -153,7 +153,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       setNotes((n) => ({ ...n, [role]: r.ok ? "" : r.detail }));
       refresh.current();
     } catch (e) {
-      setNotes((n) => ({ ...n, [role]: say(e) }));
+      setNotes((n) => ({ ...n, [role]: errorText(e) }));
     }
   };
 
@@ -165,7 +165,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       const r = await answerUndo(h.id);
       if (!r.ok) setNotes((n) => ({ ...n, [h.role]: r.detail }));
     } catch (e) {
-      setNotes((n) => ({ ...n, [h.role]: say(e) }));
+      setNotes((n) => ({ ...n, [h.role]: errorText(e) }));
     }
     refresh.current();
   };

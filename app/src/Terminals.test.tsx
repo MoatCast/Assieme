@@ -106,6 +106,14 @@ test("a refused press shows its message", async () => {
   expect(within(screen.getByTestId("pane-perm")).getByText("This question changed. Take a look.")).toBeTruthy();
 });
 
+test("a press that fails shows the error's message, without the \"Error:\" prefix", async () => {
+  await show();
+  b.paneAct.mockRejectedValue(new Error("That terminal is gone."));
+  fireEvent.click(within(screen.getByTestId("pane-planner")).getByRole("button", { name: "To main" }));
+  await flush();
+  expect(within(screen.getByTestId("pane-planner")).getByText("That terminal is gone.")).toBeTruthy();
+});
+
 test("clicking a tile selects its agent, and ✎ selects it to reply", async () => {
   await show();
   fireEvent.click(within(screen.getByTestId("pane-builder-1")).getByText("builder-1"));
