@@ -177,7 +177,8 @@ fn no_brain_still_reports_state_fast() {
         }
         let runs: Vec<_> =
             (0..20).map(|_| (hook_with(&env, "idle", STOP, &T3), hook_with(&control, "idle", STOP, &[]))).collect();
-        assert!(runs.iter().all(|(r, _)| r.out == IDLE), "stale file: {stale}");
+        let wrong: Vec<_> = runs.iter().filter(|(r, _)| r.out != IDLE).map(|(r, _)| (&r.out, r.wall)).collect();
+        assert!(wrong.is_empty(), "stale file: {stale}, runs that wrote something else: {wrong:?}");
         let best = runs.iter().map(|(r, _)| r.cpu).min().unwrap();
         assert!(best < Duration::from_millis(20), "stale file: {stale}, {best:?}");
         // a wait on the stale file costs no CPU: it shows only against a control run that sends nothing
@@ -200,7 +201,8 @@ fn a_stalled_brain_never_holds_the_hook() {
     // each run beside a control with no brain at all, so the machine's load falls on both alike
     let runs: Vec<_> =
         (0..50).map(|_| (hook_with(&env, "idle", done, &T3), hook_with(&no_brain, "idle", done, &T3))).collect();
-    assert!(runs.iter().all(|(r, _)| r.out == IDLE));
+    let wrong: Vec<_> = runs.iter().filter(|(r, _)| r.out != IDLE).map(|(r, _)| (&r.out, r.wall)).collect();
+    assert!(wrong.is_empty(), "runs that wrote something else: {wrong:?}");
     let slowest = runs.iter().map(|(r, _)| r.cpu).max().unwrap();
     let waited = waited(&runs);
     eprintln!("hook slowest of 50 with a stalled brain, with its shell: {slowest:?} CPU; waited {waited:?} more");
