@@ -170,11 +170,12 @@ impl Core {
     /// been told, or isn't already waiting for.
     fn unseen(&self, st: &State, address: &str) -> Vec<u32> {
         let address = address.to_string();
+        let blocked_too = self.notes_blocked();
         st.reg
             .terminals
             .values()
             .filter(|t| t.parent.as_deref() == Some(address.as_str()) && t.notify)
-            .filter(|t| t.news > t.seen.max(t.noted) && (stuck(t) || !t.is_live()))
+            .filter(|t| t.news > t.seen.max(t.noted) && ((stuck(t) && (blocked_too || !blocked(t))) || !t.is_live()))
             .filter(|t| !st.waiting.contains_key(&(address.clone(), t.id())))
             .map(Terminal::id)
             .collect()
@@ -248,6 +249,11 @@ impl Core {
     /// Types notes into `parent` whenever it can take them, until there are none.
     fn notes_on(&self) -> bool {
         crate::config::load(&self.paths.config).map(|c| c.notes.unwrap_or(true)).unwrap_or(true)
+    }
+
+    /// Whether a blocked child is news for its parent (`notes_blocked`, default off).
+    fn notes_blocked(&self) -> bool {
+        crate::config::load(&self.paths.config).ok().and_then(|c| c.notes_blocked).unwrap_or(false)
     }
 
     async fn deliver_notes(self: Arc<Self>, parent: u32) {

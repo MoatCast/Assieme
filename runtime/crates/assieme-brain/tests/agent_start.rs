@@ -522,3 +522,19 @@ fn restart_refuses_a_missing_coding_agent_before_stopping() {
     assert!(err.message.starts_with("not installed: codex."), "{err:?}");
     assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
 }
+
+/// §16: "Move remaining work to Claude Code" turns each running Codex agent into Claude Code in its own copy, and
+/// leaves the others alone.
+#[test]
+fn moving_codex_work_to_claude_code_restarts_only_the_codex_agents() {
+    let roles = "[[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\n\n\
+                 [[role]]\nname = \"codex-1\"\nagent = \"codex\"\nmodel = \"gpt-5-codex\"\njob = \"builds\"\nparent = \"builder\"\n";
+    let k = kit(roles, &[("builder", "Build."), ("codex-1", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true), live("codex-1", "t-codex", true)], "");
+    assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap()["ok"], true);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-codex"})]);
+    let moved = load(&k.teams).roles.into_iter().find(|r| r.name == "codex-1").unwrap();
+    assert_eq!((moved.agent.as_str(), moved.model), ("claude", None));
+    restarted(&core);
+    assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "gemini").unwrap()["ok"], false, "none of that kind runs");
+}

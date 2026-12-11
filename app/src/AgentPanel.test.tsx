@@ -5,7 +5,7 @@ import { Q, fixRow, pane, waitingFor } from "./windowFixtures";
 
 const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), agentStop: vi.fn(),
   agentHint: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), agentSignin: vi.fn(), signinOutcome: vi.fn(), agentBringIn: vi.fn(), heldSendNow: vi.fn(),
-  openLink: vi.fn(), activityUndo: vi.fn() }));
+  openLink: vi.fn(), activityUndo: vi.fn(), needsDismiss: vi.fn(), teamMoveKind: vi.fn() }));
 vi.mock("./bridge", () => b);
 vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
@@ -58,7 +58,7 @@ test("a question: who waits, the question, numbered answers and a reply link", a
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Asking you for 12 min, holding up builder-1 and reviewer")).toBeTruthy();
+  expect(within(card).getByText("planner is asking you · 12 min · holding up builder-1 and reviewer")).toBeTruthy();
   expect(within(card).getByText("“Ship the retry change behind a flag, or straight to main?”")).toBeTruthy();
   const [one, two] = [within(card).getByRole("button", { name: "Behind a flag" }), within(card).getByRole("button", { name: "To main" })];
   expect(one.className).toContain("primary");
@@ -70,10 +70,10 @@ test("a question: who waits, the question, numbered answers and a reply link", a
 test("holding up names the agents waiting, else the board card's title, never its id", async () => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: "10", summary: null, finished_at: null });
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
-  expect(within(screen.getByTestId("card")).getByText("Asking you for 12 min, holding up Retry with backoff")).toBeTruthy();
+  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min · holding up Retry with backoff")).toBeTruthy();
   cleanup();
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters: ["builder-1"] });
-  expect(within(screen.getByTestId("card")).getByText("Asking you for 12 min, holding up builder-1")).toBeTruthy();
+  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min · holding up builder-1")).toBeTruthy();
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {
@@ -372,4 +372,105 @@ test("Open full size hides the list", async () => {
   const { props } = await show(pane("builder-3"));
   fireEvent.click(screen.getByRole("button", { name: "Open full size ↗" }));
   expect(props.onFullSize).toHaveBeenCalledWith(true);
+});
+
+const STUCK_FIX = { id: "s-2", text: "Its test run is hung", buttons: [{ id: "rerun", label: "Tell it to stop and rerun", kind: "action" as const },
+  { id: "r", label: "Reply", kind: "reply" as const }] };
+
+test("a Needs you card gives its reason in one line, and Not a problem closes it as the owner's label", async () => {
+  b.needsDismiss.mockResolvedValue({ ok: true, detail: "" });
+  const { props } = await show(pane("builder-2", { state: "stuck", since_s: 720, detail: "Its test run has been silent for 12 min", fix: STUCK_FIX,
+    why: "`cargo test --workspace` runs in the background with no output and no CPU since 14:20.", key: "stuck|1765460400" }));
+  const card = screen.getByTestId("card");
+  expect(within(card).getByText("builder-2 looks stuck · 12 min")).toBeTruthy();
+  expect(within(card).getByText("Its test run has been silent for 12 min.")).toBeTruthy();
+  const why = card.querySelector(".card-why")!;
+  expect(why.textContent).toBe("Why: cargo test --workspace runs in the background with no output and no CPU since 14:20.");
+  expect(why.querySelector("code")?.textContent).toBe("cargo test --workspace");
+  expect(within(card).getByRole("button", { name: "Tell it to stop and rerun" })).toBeTruthy();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Not a problem" })); });
+  expect(b.needsDismiss).toHaveBeenCalledWith("shop", "builder-2", "stuck|1765460400");
+  expect(props.onChanged).toHaveBeenCalled();
+});
+
+const CAUSE = "can’t build: the sandbox blocks Zig’s cache and temporary files";
+const blocked = (role: string, cause = CAUSE) => pane(role, { agent: "codex", state: "stuck", since_s: 600, cause, key: `k-${role}`,
+  fix: { id: `f-${role}`, text: "Refused", buttons: [{ id: `try-${role}`, label: "Ask it to try another way", kind: "action" }, { id: "r", label: "Reply", kind: "reply" }] } });
+
+test("agents stopped by one cause share one card: one answer and one reply go to all of them", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:40" });
+  b.needsDismiss.mockResolvedValue({ ok: true, detail: "" });
+  const panes = [blocked("codex-1"), blocked("codex-2"), blocked("codex-3"), pane("builder")];
+  await show(panes[0], { panes });
+  const card = screen.getByTestId("card");
+  expect(card.querySelector(".card-who")!.textContent).toMatch(/^3 agents stopped for one reason · since \d\d:\d\d$/);
+  expect(within(card).getByText("3 Codex agents can’t build: the sandbox blocks Zig’s cache and temporary files.")).toBeTruthy();
+  expect(within(card).getByText("codex-1, codex-2 and codex-3 each stopped the same way. One answer goes to all three.")).toBeTruthy();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Ask it to try another way" })); });
+  expect(b.paneAct.mock.calls.map((c) => c[0])).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ({ team: "shop", role: r, fix: `f-${r}`, button: `try-${r}` })));
+  expect(within(card).getByText(/Sent “Ask it to try another way” to all three/)).toBeTruthy();
+  fireEvent.click(within(card).getByRole("button", { name: "Write one reply to all three" }));
+  const field = within(card).getByRole("textbox");
+  fireEvent.change(field, { target: { value: "Build outside the sandbox" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(b.agentHint.mock.calls).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ["shop", r, "Build outside the sandbox"]));
+  expect(within(card).getByText("✓ Sent your reply to all three at 14:40.")).toBeTruthy();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Not a problem" })); });
+  expect(b.needsDismiss.mock.calls).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ["shop", r, `k-${r}`]));
+});
+
+test("different causes, or a cause alone, keep their own cards", async () => {
+  const panes = [blocked("codex-1"), blocked("codex-2", "can’t run `npm install`: no network")];
+  await show(panes[0], { panes });
+  expect(within(screen.getByTestId("card")).getByText("codex-1 looks stuck · 10 min")).toBeTruthy();
+});
+
+test("a plan near its limit names the agents on it and moves their work to Claude Code", async () => {
+  localStorage.clear();
+  b.teamMoveKind.mockResolvedValue({ ok: true, detail: "" });
+  const resets = new Date(2026, 11, 11, 17, 0).getTime() / 1000;
+  const panes = [pane("codex-1", { agent: "codex" }), pane("codex-2", { agent: "codex" }), pane("builder")];
+  const limits = { codex: { used: 82, reached: false, resets_at: resets, per_hour: 24 } };
+  const { props } = await show(panes[0], { panes, limits });
+  const card = screen.getByTestId("usage");
+  expect(within(card).getByText("Codex plan at 82% · resets at 17:00")).toBeTruthy();
+  expect(within(card).getByText("2 agents on the Codex plan may stop mid-change.")).toBeTruthy();
+  expect(within(card).getByText("codex-1 and codex-2 use it. At today’s rate it runs out in about 45 min.")).toBeTruthy();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Move remaining work to Claude Code" })); });
+  expect(b.teamMoveKind).toHaveBeenCalledWith("shop", "codex");
+  expect(props.onChanged).toHaveBeenCalled();
+  cleanup();
+  await show(panes[0], { panes, limits });
+  fireEvent.click(within(screen.getByTestId("usage")).getByRole("button", { name: "Keep going on Codex" }));
+  expect(screen.queryByTestId("usage")).toBeNull();
+  cleanup();
+  await show(panes[2], { panes, limits }); // a Claude Code agent: not on that plan
+  expect(screen.queryByTestId("usage")).toBeNull();
+  cleanup();
+  await show(panes[0], { panes, limits: { codex: { used: 100, reached: true, resets_at: resets + 1 } } });
+  expect(screen.queryByTestId("usage")).toBeNull();
+});
+
+test("every agent's panel has a field to tell it something", async () => {
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:41" });
+  await show(pane("builder-3"));
+  const field = screen.getByRole("textbox", { name: "Tell builder-3" }) as HTMLInputElement;
+  expect(field.placeholder).toBe("Tell builder-3…");
+  fireEvent.change(field, { target: { value: "Run the slow tests last" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run the slow tests last");
+  expect(screen.getByText("✓ Sent your reply at 14:41.")).toBeTruthy();
+  cleanup();
+  await show(pane("builder-3", { state: "exited" }));
+  expect(screen.queryByRole("textbox", { name: "Tell builder-3" })).toBeNull();
+});
+
+test("what it did sets the program in code and leaves named steps plain", async () => {
+  b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Ran git 4 times" }, { at: "14:12", text: "Ran the tests: 708 passed" },
+    { at: "14:13", text: "Committed" }] }));
+  await show(pane("builder-3"));
+  const did = screen.getByTestId("agent-did");
+  expect([...did.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["git"]);
+  expect(did.textContent).toContain("Ran git 4 times");
+  expect(did.textContent).toContain("Ran the tests: 708 passed");
 });

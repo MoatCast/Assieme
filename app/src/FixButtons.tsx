@@ -2,7 +2,7 @@
 // fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
 import { useState, type ReactNode } from "react";
-import { agentHint, paneAct, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
+import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)); // NotAvailableYet carries its plain message
@@ -85,10 +85,14 @@ export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: s
 
 /** Paper "action results": Give it a hint (a paused agent), and Write a reply (a stuck agent). Both go through
  *  agent.hint, which types the text into the agent's terminal and lets a paused agent carry on. */
-function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCancel }: {
+export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCancel, send: sendTo, label }: {
   team: string;
   role: string;
   reply?: boolean;
+  /** Sends to several agents at once (one reply to a group): the default sends to `role`. */
+  send?: (text: string) => Promise<Done & { at: string }>;
+  /** The note beside Cancel, in place of the one for `role`. */
+  label?: ReactNode;
   /** The words, when the caller keeps them. */
   draft?: string;
   onDraft?: (text: string) => void;
@@ -104,7 +108,7 @@ function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCance
     if (!text.trim() || pending) return;
     setPending(true);
     try {
-      const r = await agentHint(team, role, text.trim());
+      const r = await (sendTo ?? ((t: string) => agentHint(team, role, t)))(text.trim());
       if (r.ok) onSent(r.at);
       else setNote(r.detail);
     } catch (e) {
@@ -119,11 +123,40 @@ function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCance
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
       <div className="fix-hint-foot">
-        <span className="fix-hint-note">{reply ? <>Sends your reply to <code>{role}</code> as if typed in its terminal.</>
-          : <>Sends the hint and resumes <code>{role}</code>. Assieme keeps checking.</>}</span>
+        <span className="fix-hint-note">{label ?? (reply ? <>Sends your reply to <code>{role}</code> as if typed in its terminal.</>
+          : <>Sends the hint and resumes <code>{role}</code>. Assieme keeps checking.</>)}</span>
         <TextAction onClick={onCancel}>Cancel</TextAction>
         <Key kind="primary" disabled={!text.trim() || pending} onClick={() => void send()}>{reply ? "Send" : "Send and resume"}</Key>
       </div>
+      {note && <p className="card-note" role="alert">{note}</p>}
+    </div>
+  );
+}
+
+/** The field under every agent's terminal: "Tell builder-2…" types a message into its terminal, whatever it is doing. */
+export function TellField({ team, role }: { team: string; role: string }) {
+  const [text, setText] = useState("");
+  const [pending, setPending] = useState(false);
+  const [sentAt, setSentAt] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const send = async () => {
+    if (!text.trim() || pending) return;
+    setPending(true);
+    try {
+      const r = await agentHint(team, role, text.trim());
+      if (r.ok) { setText(""); setSentAt(r.at); setNote(""); } else setNote(r.detail);
+    } catch (e) {
+      setNote(message(e));
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="tell">
+      <input {...PLAIN_TEXT} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
+        onChange={(e) => { setText(e.target.value); setSentAt(null); }}
+        onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); setText(""); } }} />
+      {sentAt && !text && <ReplySent at={sentAt} />}
       {note && <p className="card-note" role="alert">{note}</p>}
     </div>
   );

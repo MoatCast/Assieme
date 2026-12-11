@@ -125,8 +125,9 @@ Ask children to write long answers to a file and send its path. If you receive:
 ```
 
 Report with `asm send t3 "<result or blocker>"` when done or stuck, not just to
-acknowledge. asm itself notifies you when a child cannot report (blocked,
-error, exited); inspect its screen.
+acknowledge. asm itself notifies you when a child cannot report (error,
+exited; blocked too with `notes_blocked = true` in the config, as a blocked
+child waits for a person); inspect its screen.
 
 ## Run programs
 

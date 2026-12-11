@@ -769,6 +769,53 @@ fn notice(text: &str, monitors: &BTreeSet<String>) -> String {
     format!("Background command {ended}")
 }
 
+/// A step in the panel's words: "Committed" and "Ran the tests" by name, any other command by its program.
+fn step(command: &Value, show_text: bool) -> String {
+    static COMMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b").unwrap());
+    let full = match command {
+        Value::Array(a) => a.iter().map(as_text).collect::<Vec<_>>().join(" "),
+        v => as_text(v),
+    };
+    if COMMIT.is_match(&full) {
+        "Committed".into()
+    } else if detect::heavy_runs(&full, &[]).iter().any(|h| h.0 == "test") {
+        TESTS.into()
+    } else {
+        format!("Ran {}", short(command, show_text))
+    }
+}
+
+const TESTS: &str = "Ran the tests";
+
+/// "708 passed" or "706 passed, 2 failed" from a test run's output: cargo's `test result:` lines add up; other
+/// runners end with their own total (vitest and jest list files or suites before tests).
+fn test_counts(output: &str) -> Option<String> {
+    static PASSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) passed").unwrap());
+    static FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) failed").unwrap());
+    let n = |re: &Regex, l: &str| re.captures(l).and_then(|c| c[1].parse::<u64>().ok()).unwrap_or(0);
+    let cargo: Vec<&str> = output.lines().filter(|l| l.contains("test result:")).collect();
+    let lines =
+        if cargo.is_empty() { output.lines().rfind(|l| PASSED.is_match(l)).into_iter().collect() } else { cargo };
+    if lines.is_empty() {
+        return None;
+    }
+    let (passed, failed): (u64, u64) =
+        lines.iter().map(|l| (n(&PASSED, l), n(&FAILED, l))).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    Some(if failed > 0 { format!("{passed} passed, {failed} failed") } else { format!("{passed} passed") })
+}
+
+/// Repeats in a row fold into one line: "Ran git 4 times", at the newest one's time.
+fn fold(steps: Vec<(Timestamp, String)>) -> Vec<(Timestamp, String)> {
+    let mut out: Vec<(Timestamp, String, usize)> = vec![];
+    for (ts, text) in steps {
+        match out.last_mut() {
+            Some(last) if last.1 == text => (last.0, last.2) = (ts, last.2 + 1),
+            _ => out.push((ts, text, 1)),
+        }
+    }
+    out.into_iter().map(|(ts, t, n)| (ts, if n > 1 { format!("{t} {n} times") } else { t })).collect()
+}
+
 /// An agent's last few commands and edits, newest first, as (time, plain words). Program and file names only unless
 /// show_text: arguments can hold secrets. Messages are never included.
 pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> Vec<(Timestamp, String)> {
@@ -793,14 +840,21 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                     .and_then(|a| [a.get("cmd"), a.get("command")].into_iter().flatten().find(|v| util::is_set(v)));
                 let name = p.get("name").and_then(Value::as_str);
                 if let Some(cmd) = cmd {
-                    out.push((ts, format!("Ran {}", short(cmd, show_text))));
+                    out.push((ts, step(cmd, show_text)));
+                    by_id.insert(id_of(p.get("call_id")), out.len() - 1);
                 } else if name == Some("apply_patch") {
                     out.push((ts, "Edited files".into()));
                 } else if let (Some("exec"), Some(Value::String(js))) = (name, raw) {
                     // Codex code mode: one JavaScript script per call; the commands it runs are what it did
                     let ran = if js.contains("tools.") { detect::commands_of(Some(js)) } else { vec![] };
-                    out.extend(ran.into_iter().map(|c| (ts, format!("Ran {}", short(&Value::String(c), show_text)))));
+                    out.extend(ran.into_iter().map(|c| (ts, step(&Value::String(c), show_text))));
                 }
+            } else if let (Some("function_call_output"), Some(p)) = (kind, p)
+                && let Some(&i) = by_id.get(&id_of(p.get("call_id")))
+                && out[i].1 == TESTS
+                && let Some(counts) = test_counts(&as_text(p.get("output").unwrap_or(&Value::Null)))
+            {
+                out[i].1 = format!("{TESTS}: {counts}");
             }
             continue;
         }
@@ -819,7 +873,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                     monitors.insert(id_of(b.get("id")));
                 }
                 if name == "Bash" {
-                    out.push((ts, format!("Ran {}", short(get(inp, "command").unwrap_or(&Value::Null), show_text))));
+                    out.push((ts, step(get(inp, "command").unwrap_or(&Value::Null), show_text)));
                 } else if EDITS.contains(&name) {
                     let file = [get(inp, "file_path"), get(inp, "notebook_path")]
                         .into_iter()
@@ -841,16 +895,29 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 out.push((ts, format!("Took a note from {sender}")));
             }
             for b in &blocks {
-                if b.get("type").and_then(Value::as_str) == Some("tool_result")
-                    && get_true(Some(b), "is_error")
-                    && let Some(&i) = b.get("tool_use_id").map(|v| id_of(Some(v))).as_ref().and_then(|id| by_id.get(id))
-                {
-                    out[i].1.push_str(", failed");
+                let Some(&i) = b.get("tool_use_id").map(|v| id_of(Some(v))).as_ref().and_then(|id| by_id.get(id))
+                else {
+                    continue;
+                };
+                if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                    continue;
+                }
+                let text = match b.get("content") {
+                    Some(Value::Array(parts)) => {
+                        parts.iter().map(|x| as_text(&x["text"])).collect::<Vec<_>>().join("\n")
+                    }
+                    Some(v) => as_text(v),
+                    None => String::new(),
+                };
+                match (out[i].1 == TESTS, test_counts(&text)) {
+                    (true, Some(counts)) => out[i].1 = format!("{TESTS}: {counts}"),
+                    _ if get_true(Some(b), "is_error") => out[i].1.push_str(", failed"),
+                    _ => {}
                 }
             }
         }
     }
-    out.into_iter().rev().take(n).collect()
+    fold(out).into_iter().rev().take(n).collect()
 }
 
 /// Read recent logs -> agents with health states. `rules_for`: the deny rules for a folder; None reads each folder's and the person's.
@@ -1843,6 +1910,51 @@ mod reader_tests {
         let path = d.path().join("log.jsonl");
         std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         recent_actions(&path, source, false, 10).into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// §25: repeats fold, and commits and test runs are named, with the test run's count from its output.
+    #[test]
+    fn steps_fold_and_name_commits_and_test_runs() {
+        let ts = "2026-12-11T14:00:00Z";
+        let call = |id: &str, cmd: &str| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": cmd}}]}})
+        };
+        let result = |id: &str, text: &str| {
+            json!({"type": "user", "timestamp": ts, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": text}]}})
+        };
+        let edit = |id: &str, file: &str| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Edit", "input": {"file_path": file}}]}})
+        };
+        let lines = [
+            call("a", "git status"),
+            call("b", "git diff"),
+            call("c", "git log -3"),
+            call("d", "git add -A"),
+            edit("e", "/w/a.rs"),
+            edit("f", "/w/b.rs"),
+            call("g", "cargo test -p brain"),
+            result("g", "test result: ok. 700 passed; 0 failed\ntest result: ok. 8 passed; 0 failed"),
+            call("h", "git commit -m 'Fold steps'"),
+        ];
+        assert_eq!(
+            actions("claude", &lines),
+            ["Committed", "Ran the tests: 708 passed", "Edited b.rs", "Edited a.rs", "Ran git 4 times"]
+        );
+        assert_eq!(
+            test_counts("Test Files  12 passed (12)\n      Tests  706 passed | 2 failed (708)").as_deref(),
+            Some("706 passed, 2 failed")
+        );
+        assert_eq!(test_counts("no tests ran"), None);
+        let codex = [
+            json!({"timestamp": ts, "type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                "call_id": "c1", "arguments": "{\"cmd\": \"npm test\"}"}}),
+            json!({"timestamp": ts, "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1",
+                "output": "Tests: 1 failed, 41 passed, 42 total"}}),
+        ];
+        assert_eq!(actions("codex", &codex), ["Ran the tests: 41 passed, 1 failed"]);
     }
 
     /// Row 45: Codex 0.174 logs each command inside a JavaScript `exec` script; the list shows those commands.
