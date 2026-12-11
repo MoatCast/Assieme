@@ -1,6 +1,4 @@
 //! First-run setup: Apple's developer tools, where the agents are installed, and whether they are signed in.
-// `agent_path` is the foundation's and is still declared with `todo!()`; its owner removes this allow.
-#![allow(clippy::todo, unused_variables)]
 use crate::prelude::*;
 use regex::Regex;
 use serde_json::json;

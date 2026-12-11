@@ -964,7 +964,7 @@ struct StartTeam {
     origin: Option<Origin>,
 }
 
-/// The brain's methods and its 15-second loop, as `serve` ran them. `asm brain` takes these at the cutover.
+/// The brain's methods and its 15-second loop, which `asm brain` serves.
 pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let home = PathBuf::from(crate::rules::home());
     let (claude, codex) = (home.join(".claude/projects"), home.join(".codex/sessions"));

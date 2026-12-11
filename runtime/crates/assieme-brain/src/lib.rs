@@ -71,18 +71,14 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Every socket method; each module replaces its `not_ported` entries.
+/// The method list the app may call (checked against methods.json), each answering "not ported" until a module
+/// registers its handler.
 pub fn methods() -> server::Methods {
     let mut methods = server::Methods::default();
     for &name in method_names::METHOD_NAMES {
         methods.insert(name, server::not_ported(name));
     }
     methods
-}
-
-/// The steps of the 15-second loop; each session adds its own.
-pub fn steps() -> server::Loop {
-    server::Loop::default()
 }
 
 /// `asm brain <args>`: the exit code.

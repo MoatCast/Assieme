@@ -1,7 +1,6 @@
 //! F1 live health and F2 stall alarm: what each agent is doing right now, read from its own logs.
 //! States: working, stuck, waiting on subagents, waiting on you, idle with work waiting, idle, exited. Only the tail of
-//! each log is read, so polling stays cheap on large sessions. The person's own herdr is not read.
-#![allow(clippy::todo)]
+//! each log is read, so polling stays cheap on large sessions.
 use crate::adapters::{
     Bad, Read, as_text, basename, command_label, decode_ignore, get, get_str, get_true, id_of, int, loads, or_obj,
     output_text, program, secs, wake_sender,
@@ -158,12 +157,9 @@ pub(crate) fn rows_between(path: &Path, start: u64) -> std::io::Result<(Vec<Map<
     }
 }
 
-/// A file's inode; 0 off unix.
+/// A file's inode.
 pub(crate) fn ino(m: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::ino(m);
-    #[cfg(not(unix))]
-    0
+    std::os::unix::fs::MetadataExt::ino(m)
 }
 
 const FIRST_ROW_MAX: u64 = 8 * 1024 * 1024;
@@ -1461,7 +1457,7 @@ pub fn to_text(agents: &[Agent], now: Timestamp) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The agents as columns. The person's own herdr is not read any more, so its column is gone.
+/// The agents as columns.
 pub fn table(agents: &[Agent], now: Timestamp) -> Vec<String> {
     let mut rows = vec![["STATE".to_string(), "AGENT".into(), "FOR".into(), "DETAIL".into()]];
     for a in agents {

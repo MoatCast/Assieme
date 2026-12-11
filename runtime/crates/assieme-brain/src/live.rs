@@ -1,6 +1,4 @@
-//! What the live view was built on: suggestions for each alert, the Activity log, and notifications. The terminal
-//! view itself and `assieme watch` are not here.
-#![allow(clippy::todo, unused_variables)]
+//! Suggestions for each alert, the Activity log, and notifications.
 use crate::adapters::secs;
 use crate::prelude::*;
 use crate::quiet::isoformat;

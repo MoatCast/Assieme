@@ -1,7 +1,6 @@
 //! Adapters: turn one tool's local logs into Sessions. Each takes (root, since, show_text) and yields Sessions.
 //! Wake markers (Assieme's `asm`, herdr `hc`, Claude Code Agent Teams, task notifications) are shared: any adapter
 //! whose transport carries user-turn text runs it through [`wake_sender`].
-#![allow(clippy::todo)]
 use crate::detect;
 use crate::model::{HUMAN, parse_ts};
 use crate::prelude::*;
