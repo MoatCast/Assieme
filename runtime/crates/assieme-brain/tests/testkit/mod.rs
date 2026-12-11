@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Looks every 25 ms until `ready` holds; fails naming `what` once `limit` has passed.
+pub fn wait_until(what: &str, limit: std::time::Duration, mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + limit;
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "{what} took over {limit:?}");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
 /// Held by every unit test that sets `XDG_STATE_HOME`, so two of them never change it under each other.
 pub static ENV: Mutex<()> = Mutex::new(());
 

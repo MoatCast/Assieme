@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
+use std::time::Duration;
 
 struct Kit {
     _env: MutexGuard<'static, ()>,
@@ -131,13 +132,7 @@ fn reports_to_nobody_saves_no_parent_and_a_taken_name_is_refused() {
 }
 
 fn wait_done(starter: &Starter) {
-    for _ in 0..200 {
-        if starter.records().iter().all(|r| r["done"] == true) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("the start never finished: {:?}", starter.records());
+    testkit::wait_until("the start", Duration::from_secs(10), || starter.records().iter().all(|r| r["done"] == true));
 }
 
 /// Row 22: an added agent whose start fails stays in team.toml, so Try again has an agent to start.
@@ -185,13 +180,7 @@ fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
 
 /// The restart's own thread has listed the team's terminals: past that it only decides, so the test may end.
 fn restarted(core: &testkit::FakeCore) {
-    for _ in 0..200 {
-        if core.calls("terminal.list").len() >= 2 {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    panic!("the restart never started the agent again");
+    testkit::wait_until("starting the agent again", Duration::from_secs(5), || core.calls("terminal.list").len() >= 2);
 }
 
 /// Row 16: one that can't start in its copy (never briefed, so it starts fresh) is refused before it is stopped.
@@ -246,12 +235,9 @@ fn an_agent_that_asks_before_its_brief_keeps_running_for_the_person() {
 
 const REVIEW: &str = "Hooks need review\n 3 hooks are new or changed.";
 
-/// The briefs sent to `address`, once `want` have gone or 20 s have passed.
+/// The briefs sent to `address`, once `want` texts have gone there (at most 20 s).
 fn briefs_to(core: &testkit::FakeCore, address: &str, want: usize) -> Vec<String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while texts_to(core, address).len() < want && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    testkit::wait_until("the briefs", Duration::from_secs(20), || texts_to(core, address).len() >= want);
     texts_to(core, address).into_iter().filter(|t| t.contains("Your assieme tools")).collect()
 }
 
@@ -299,7 +285,7 @@ fn a_brief_still_goes_after_the_core_failed_to_answer() {
     let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
     at_review(&k, &core, &rt);
     core.forget("terminal.get"); // an error, as a core timing out
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(5)); // the outage: the watcher looks every 2 s, so two looks fail
     core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}}));
     core.answer("terminal.read", json!({"text": "> "}));
     assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
@@ -316,9 +302,9 @@ fn an_agent_briefed_elsewhere_gets_no_second_brief() {
         json!({"state": "live", "status": {"state": "idle"}, "labels": {"assieme.briefed": "1"}}),
     );
     core.answer("terminal.read", json!({"text": "> "}));
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    // a brief would be typed before its entry goes, so none has gone once the entry has
+    testkit::wait_until("dropping the entry", Duration::from_secs(20), || team::pending_brief(&rt, "t-new").is_none());
     assert!(texts_to(&core, "t-new").is_empty());
-    assert_eq!(team::pending_brief(&rt, "t-new"), None, "the window no longer says a brief is coming");
 }
 
 /// Review of row 44, 5: the brief is the one saved when it goes, not when the start stopped.
@@ -370,9 +356,9 @@ fn a_brief_left_for_an_earlier_terminal_of_that_id_is_not_sent_to_a_new_one() {
     core.answer("terminal.read", json!({"text": "> "}));
     leave_pending(&rt.sock, &k.teams.join("shop"), json!({"created_ms": 1}));
     team::rearm();
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    // a brief would be typed before its entry goes, so none has gone once the entry has
+    testkit::wait_until("dropping the entry", Duration::from_secs(20), || team::pending_brief(&rt, "t-new").is_none());
     assert!(texts_to(&core, "t-new").is_empty());
-    assert_eq!(team::pending_brief(&rt, "t-new"), None, "dropped");
 }
 
 /// Second review of row 44, 2: a new start of that id replaces the earlier terminal's entry, and gets its brief.
@@ -396,11 +382,8 @@ fn a_brief_for_a_core_that_is_gone_is_dropped() {
     leave_pending(&gone, &k.teams.join("shop"), json!({}));
     let rt = Runtime::new("t", Some(gone));
     team::rearm();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(80); // after a minute without it
-    while team::pending_brief(&rt, "t-new").is_some() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    assert_eq!(team::pending_brief(&rt, "t-new"), None);
+    // after a minute without its socket
+    testkit::wait_until("dropping the entry", Duration::from_secs(80), || team::pending_brief(&rt, "t-new").is_none());
 }
 
 /// Third review of row 44, 1: a core starting again (an update) has no socket for a moment; its agents live on,
@@ -411,7 +394,7 @@ fn a_brief_still_goes_after_its_core_started_again() {
     let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
     at_review(&k, &core, &rt);
     std::fs::remove_file(&rt.sock).unwrap(); // the core stops
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(5)); // the outage: the watcher looks every 2 s and finds no socket
     let again = testkit::FakeCore::start(&rt.sock, answers(vec![live("builder", "t-lead", true)]));
     assert_eq!(briefs_to(&again, "t-new", 1).len(), 1);
     drop(core);
@@ -440,7 +423,8 @@ fn a_typed_brief_stays_recorded_however_long_its_label_fails() {
     let rt = Runtime::new("t", Some(sock.clone()));
     leave_pending(&sock, &k.teams.join("shop"), json!({"sent": true, "since_ms": 0}));
     team::rearm();
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    // nothing to wait for: a day-old entry's first look is 5 minutes away, and a wrong drop would come at once
+    std::thread::sleep(Duration::from_secs(4));
     assert_eq!(team::pending_brief(&rt, "t-new"), Some(true));
     team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
     assert!(texts_to(&core, "t-new").is_empty());

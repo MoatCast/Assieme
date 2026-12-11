@@ -1,7 +1,8 @@
 # `just test` runs the tests with cargo-nextest, every test as its own process, one per core (nextest's default).
 [profile.default]
 # A test still running after a minute is named as slow; after three it is ended and fails, so a hang has a name
-# instead of holding the run. The slowest test takes about 25 s on a busy Mac (9 Dec 2026), so none needs longer.
+# instead of holding the run. The slowest, agent_start's a_brief_for_a_core_that_is_gone_is_dropped, waits out the
+# brain's 60 s without a socket (11 Dec 2026), so none needs three minutes.
 slow-timeout = { period = "60s", terminate-after = 3 }
 
 # NEXTEST_PROFILE=light just test: four tests at a time (and four build jobs), for agents and sessions that test
