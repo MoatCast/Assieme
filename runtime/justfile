@@ -76,5 +76,5 @@ linux:
     [ -x "$zig" ] || { echo "error: Zig 0.16 not found at $zig; set ZIG"; exit 1; }
     command -v cargo-zigbuild > /dev/null || { echo "error: cargo-zigbuild not found; cargo install --locked cargo-zigbuild"; exit 1; }
     for t in aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-        ZIG="$zig" CARGO_ZIGBUILD_ZIG_PATH="$zig" cargo zigbuild --locked --release -p assieme-core -p asm --target "$t"
+        ZIG="$zig" CARGO_ZIGBUILD_ZIG_PATH="$zig" cargo zigbuild --locked --release -p asm --target "$t"
     done
