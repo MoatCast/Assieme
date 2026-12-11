@@ -43,7 +43,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("team.rule_draft", "Turns plain words into a permission rule for a team.", &[("project", "full path"), ("words", "the rule in plain words")], false),
     ("groups.set", "Saves how a large team groups its agents on the map.", &[("groups", "groups by team")], true),
     ("agent.detail", "Shows one agent: what is wrong, how full its memory is and who wakes it.", &[("team", "team name"), ("role", "agent name in the team")], false),
-    ("agent.remove", "Removes an agent that couldn't start. Its branch and files stay.", &[("team", "team name"), ("role", "agent name in the team")], true),
+    ("agent.remove", "Removes an agent from the team and stops it. Its branch and files stay.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.restart", "Restarts an agent with its saved choice. Whatever it is doing stops.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.stop", "Stops one agent. Its copy and changes stay, ready to review; Start again restarts it.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("fix.stop", "Stops Assieme's fix on one agent; the agent is left as it is.", &[("team", "team name"), ("role", "agent name in the team")], true),

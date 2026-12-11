@@ -778,7 +778,7 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), team_name) {
         let _ = newteam::forget_role(&folder, role);
     }
-    let reason = "You removed it after it couldn't start. Its branch and files stay.";
+    let reason = "You removed it from the team. Its branch and files stay.";
     live::record(live::Record {
         action: "stop_agent",
         agent: role,
