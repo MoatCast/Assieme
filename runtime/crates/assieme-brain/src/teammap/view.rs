@@ -1,0 +1,504 @@
+//! The team map and view: `build` and the helpers that turn panes, sessions and records into what the window shows.
+use super::*;
+
+pub(super) fn word(n: usize) -> String {
+    WORDS.get(n).map_or(n.to_string(), |w| w.to_string())
+}
+
+pub(super) fn local(t: Timestamp) -> jiff::ZonedDateTime {
+    t.to_zoned_datetime(TimeZone::system())
+}
+
+/// "14:40" today, "14:40 on 28 Nov" another day: when a team stopped. Empty when it is unknown.
+pub(super) fn stopped_at(ms: i64, now: Timestamp) -> String {
+    let Some(t) = Some(ms).filter(|ms| *ms > 0).and_then(|ms| Timestamp::from_millisecond(ms).ok()).map(local) else {
+        return String::new();
+    };
+    t.strftime(if t.date() == local(now).date() { "%H:%M" } else { "%H:%M on %-d %b" }).to_string()
+}
+
+/// Today's sessions, refreshed by the brain's tick at most once per `REFRESH_S`.
+pub struct Today {
+    claude_dir: PathBuf,
+    codex_dir: PathBuf,
+    /// (sessions, when last read, whether any read finished)
+    pub(super) got: Mutex<(Arc<Vec<Session>>, Option<Timestamp>, bool)>,
+    claude_reuse: adapters::ClaudeReuse,
+    codex_reuse: adapters::CodexReuse,
+}
+
+impl Today {
+    pub(super) fn new(claude_dir: &Path, codex_dir: &Path) -> Today {
+        Today {
+            claude_dir: claude_dir.into(),
+            codex_dir: codex_dir.into(),
+            got: Mutex::default(),
+            claude_reuse: Default::default(),
+            codex_reuse: Default::default(),
+        }
+    }
+
+    /// Reads outside the lock: readers keep the last sessions meanwhile, and the time set first stops a second refresh.
+    pub(super) fn refresh(&self, now: Timestamp) {
+        {
+            let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
+            if got.1.is_some_and(|at| (now - at).as_secs_f64() < REFRESH_S) {
+                return;
+            }
+            got.1 = Some(now);
+        }
+        let since = midnight(now);
+        let (gemini, opencode) =
+            (adapters::home().join(".gemini"), adapters::home().join(".local/share/opencode/opencode.db"));
+        let mut all = vec![];
+        if self.claude_dir.is_dir() {
+            let reuse = Some(&self.claude_reuse);
+            all.extend(adapters::claude_code(&self.claude_dir, since, false, None, None, &[], reuse));
+        }
+        if self.codex_dir.is_dir() {
+            all.extend(adapters::codex(&self.codex_dir, since, false, Some(&self.codex_reuse)));
+        }
+        if gemini.join("tmp").is_dir() {
+            all.extend(adapters::gemini(&gemini, since, false));
+        }
+        if opencode.is_file() {
+            all.extend(adapters::opencode(&opencode, since, false));
+        }
+        *self.got.lock().unwrap_or_else(|e| e.into_inner()) = (Arc::new(all), Some(now), true);
+    }
+
+    pub(super) fn sessions(&self) -> Arc<Vec<Session>> {
+        self.got.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.got.lock().unwrap_or_else(|e| e.into_inner()).2
+    }
+}
+
+/// Every name a sender is tagged with: its terminal's address, its terminal's name, its role.
+pub(super) fn aliases(rows: &[Value]) -> BTreeMap<String, String> {
+    let role = |r: &Value| {
+        r["labels"][team::ROLE].as_str().filter(|s| !s.is_empty()).unwrap_or(text(r, "address")).to_string()
+    };
+    rows.iter()
+        .flat_map(|r| {
+            ["address", "name"].map(|k| (text(r, k).to_string(), role(r))).into_iter().chain([(role(r), role(r))])
+        })
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
+/// `report::aggregate` on this team's sessions, with agents and senders named by role. A folder belongs to one role.
+pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
+    let mine = sessions_of(rows, today);
+    let hours = ((now - midnight(now)).as_secs_f64() / 3600.0).max(1.0);
+    report::aggregate(&mine, Some(now), Some(hours), &[], &[])
+}
+
+/// Today's sessions of a team's agents, each named by its role.
+pub(super) fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
+    let alias = aliases(rows);
+    let mut by_cwd: BTreeMap<String, &String> = BTreeMap::new();
+    for r in rows {
+        if let (Some(c), Some(role)) = (real(r["cwd"].as_str()), alias.get(text(r, "address"))) {
+            by_cwd.entry(c).or_insert(role);
+        }
+    }
+    today
+        .iter()
+        .filter_map(|x| {
+            let role = by_cwd.get(&real(x.cwd.as_deref())?)?;
+            let mut x = x.clone();
+            x.agent = role.to_string();
+            x.turns.iter_mut().for_each(|t| t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone());
+            Some(x)
+        })
+        .collect()
+}
+
+/// Busy spans of one agent today: each turn from its start to its last call before the next turn, joined when
+/// close. Times as epoch ms.
+pub(super) fn busy_spans(sessions: &[&Session], since: Timestamp) -> Vec<(i64, i64)> {
+    let mut starts: Vec<i64> =
+        sessions.iter().flat_map(|x| x.turns.iter().filter_map(|t| t.ts)).map(|t| t.as_millisecond()).collect();
+    let mut calls: Vec<i64> = sessions.iter().flat_map(|x| x.samples.iter().map(|(t, _)| t.as_millisecond())).collect();
+    starts.sort_unstable();
+    calls.sort_unstable();
+    let mut out: Vec<(i64, i64)> = vec![];
+    for (i, &start) in starts.iter().enumerate() {
+        let next = starts.get(i + 1).copied().unwrap_or(i64::MAX);
+        let end = calls.iter().copied().filter(|&c| c >= start && c < next).max().unwrap_or(start);
+        let (start, end) = (start.max(since.as_millisecond()), end.max(start));
+        if end < since.as_millisecond() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if start - last.1 <= SPAN_GAP_S * 1000 => last.1 = last.1.max(end),
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
+pub(super) fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {
+    let num = |e: &Value, k: &str| e[k].as_i64().unwrap_or(0);
+    objects(rep, "edges")
+        .iter()
+        .filter(|e| roles.contains(text(e, "from")) && roles.contains(text(e, "to")) && e["from"] != e["to"])
+        .map(|e| {
+            let noisy = num(e, "last_hour") >= report::NOISY_LAST_HOUR && num(e, "empty") * 2 > num(e, "wakes");
+            json!({"from": e["from"], "to": e["to"], "wakes": e["wakes"], "empty": e["empty"],
+                   "noisy": noisy.then(|| json!({"per_hour": e["last_hour"]}))})
+        })
+        .collect()
+}
+
+/// Groups for a big team, or None. A role's own `group` wins, then a lead and those reporting to it, then the first
+/// word of the name.
+pub fn groups(nodes: &[Value], edges: &[Value]) -> Option<Vec<Value>> {
+    if nodes.len() <= GROUPS_ABOVE {
+        return None;
+    }
+    let parent: BTreeMap<&str, &str> = nodes.iter().map(|n| (text(n, "role"), text(n, "parent"))).collect();
+    let has_children: BTreeSet<&str> = parent.values().copied().filter(|p| !p.is_empty()).collect();
+    let mut leads: BTreeSet<&str> = parent
+        .iter()
+        .filter(|(_, p)| p.is_empty() || !parent.contains_key(*p))
+        .map(|(r, _)| *r)
+        .filter(|r| has_children.contains(r))
+        .collect();
+    if let (1, Some(&boss)) = (leads.len(), leads.iter().next()) {
+        // one coordinator over several leads: each of them is a group, and it stands alone
+        let under: BTreeSet<&str> =
+            parent.iter().filter(|(r, p)| **p == boss && has_children.contains(*r)).map(|(r, _)| *r).collect();
+        if !under.is_empty() {
+            leads = under.into_iter().chain([boss]).collect();
+        }
+    }
+    let key = |n: &Value| -> String {
+        if !text(n, "group").is_empty() {
+            return text(n, "group").into();
+        }
+        let (mut r, mut seen) = (text(n, "role"), BTreeSet::new());
+        while !r.is_empty() && seen.insert(r) {
+            if leads.contains(r) {
+                return r.into();
+            }
+            r = parent.get(r).copied().unwrap_or("");
+        }
+        text(n, "role").split('-').next().unwrap_or("").into()
+    };
+    let (mut out, mut where_): (Vec<(String, Value)>, BTreeMap<&str, String>) = (vec![], BTreeMap::new());
+    for n in nodes {
+        let k = key(n);
+        where_.insert(text(n, "role"), k.clone());
+        let at = out.iter().position(|g| g.0 == k).unwrap_or_else(|| {
+            out.push((k.clone(), json!({"name": k, "roles": [], "states": {}, "need_you": 0, "edges": []})));
+            out.len() - 1
+        });
+        let g = &mut out[at].1;
+        g["roles"].as_array_mut()?.push(n["role"].clone());
+        g["states"][text(n, "role")] = n["state"].clone();
+        g["need_you"] = json!(g["need_you"].as_i64()? + NEEDS_YOU.iter().any(|x| n["state"] == *x) as i64);
+    }
+    let mut summed: Vec<((String, String), Value)> = vec![];
+    for e in edges {
+        let (Some(a), Some(b)) = (where_.get(text(e, "from")), where_.get(text(e, "to"))) else { continue };
+        if a == b {
+            continue;
+        }
+        let at = summed.iter().position(|x| x.0 == (a.clone(), b.clone())).unwrap_or_else(|| {
+            summed.push(((a.clone(), b.clone()), json!({"to": b, "wakes": 0, "noisy": null})));
+            summed.len() - 1
+        });
+        let t = &mut summed[at].1;
+        t["wakes"] = json!(t["wakes"].as_i64()? + e["wakes"].as_i64().unwrap_or(0));
+        if !e["noisy"].is_null()
+            && (t["noisy"].is_null() || e["noisy"]["per_hour"].as_i64() > t["noisy"]["per_hour"].as_i64())
+        {
+            t["noisy"] = e["noisy"].clone();
+        }
+    }
+    for ((a, _), t) in summed {
+        out.iter_mut().find(|g| g.0 == a)?.1["edges"].as_array_mut()?.push(t);
+    }
+    Some(out.into_iter().map(|g| g.1).collect())
+}
+
+pub(super) fn subtitle(pane_list: &[Value], groups: &Option<Vec<Value>>, need: usize) -> String {
+    let (total, mut rest) = (pane_list.len(), pane_list.len() - need);
+    if need == 0 {
+        let working = pane_list.iter().filter(|p| p["state"] == panes::WORKING).count();
+        rest = total - working;
+        let head = match (working, rest) {
+            (w, r) if w > 0 && r > 0 => format!("{} working, {} idle or done.", word(w), word(r).to_lowercase()),
+            (w, _) if w > 0 => format!("{} working.", word(w)),
+            (_, r) if r > 0 => format!("{} idle or done.", word(r)),
+            _ => String::new(),
+        };
+        return format!("{head} You'll get a notification if one needs you.").trim().into();
+    }
+    match (groups, rest) {
+        (Some(g), _) => format!("{total} agents in {} groups. The other {rest} are working or done.", g.len()),
+        (_, 0) => String::new(),
+        (_, 1) => "The other one is working or done.".into(),
+        _ => format!("The other {} are working or done.", word(rest).to_lowercase()),
+    }
+}
+
+/// Minutes since the first live agent started.
+pub(super) fn running_min(rows: &[Value], now: Timestamp) -> Value {
+    started_ms(rows).map_or(Value::Null, |f| json!((now.as_millisecond() - f).max(0) / 60_000))
+}
+
+/// The team's latest Activity row. While it runs, only one from this run: a new team named like an old one would
+/// otherwise read "Last on 8 Nov" until it does something. Rows carry minutes, so the start's own minute counts.
+/// A running team with no start Assieme knows (one it only watches) shows only a row from today (`today_ms`).
+pub(super) fn last_row<'a>(every: &'a [Value], rows: &[Value], stopped: bool, today_ms: i64) -> Option<&'a Value> {
+    let first = every.first()?;
+    match (stopped, started_ms(rows), row_ms(first)) {
+        (false, Some(start), Some(at)) if at < start - 60_000 => None,
+        (false, None, Some(at)) if at < today_ms => None,
+        _ => Some(first),
+    }
+}
+
+/// A stopped team's last run: from its first agent's start to its last agent's stop, with the fixes and the board
+/// cards finished inside it (not every card the board ever finished, nor today's fixes before it).
+pub(super) fn run_of(rows: &[Value], done: &[Value], team_name: &str) -> Value {
+    let run = panes::current_run(rows);
+    let starts: Vec<i64> = run.iter().filter_map(|r| r["created_ms"].as_i64()).filter(|m| *m != 0).collect();
+    let ends: Vec<i64> = run
+        .iter()
+        .filter_map(|r| r["status_ms"].as_i64().filter(|m| *m != 0).or(r["created_ms"].as_i64().filter(|m| *m != 0)))
+        .collect();
+    let (Some(&start), Some(&end)) = (starts.iter().min(), ends.iter().max()) else { return Value::Null };
+    let inside = |ms: Option<i64>| ms.is_some_and(|ms| start - 60_000 < ms && ms <= end); // rows are to the minute
+    let fixed = done
+        .iter()
+        .filter(|r| r["by"] == "auto" && (r["outcome"] == "fixed" || r["action"] == "quiet") && inside(row_ms(r)))
+        .count();
+    let finished = objects(&tasks::board(team_name), "cards")
+        .iter()
+        .filter(|c| c["status"] == "done" && inside(c["moved_ms"].as_i64()))
+        .count();
+    let stopped_at = Timestamp::from_millisecond(end).map_or(String::new(), |t| local(t).strftime("%H:%M").to_string());
+    json!({"minutes": ((end - start) / 60_000).max(0), "fixed": fixed, "tasks_done": finished, "stopped_at": stopped_at})
+}
+
+/// A role taken out of the saved team (Remove, or an added agent's Undo) leaves its finished terminal in the core's
+/// list: it isn't the team's to start again, so it isn't shown. A team with no saved folder keeps every row.
+pub(super) fn forget_removed(panes: &mut Vec<Value>, roster: &BTreeMap<String, Value>) {
+    if !roster.is_empty() {
+        panes.retain(|p| p["state"] != panes::EXITED || roster.contains_key(text(p, "role")));
+    }
+}
+
+/// The window's data for one team.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build(
+    team_name: &str,
+    rows: &[Value],
+    agents: &[Agent],
+    now: Timestamp,
+    read: &dyn Fn(&str) -> String,
+    answers: &Answers,
+    today: &Today,
+    st: &Value,
+    found: bool,
+    roster: &BTreeMap<String, Value>,
+    plan_limits: &Value,
+) -> Value {
+    let v = panes::view(team_name, rows, agents, now, read, answers, st["show_commands"] == true);
+    let alias = aliases(rows);
+    let by_address: BTreeMap<&str, &Value> = rows.iter().map(|r| (text(r, "address"), r)).collect();
+    let log_of = panes::matching(rows, agents);
+    let log_name: BTreeMap<&str, &String> =
+        log_of.iter().filter_map(|(t, a)| Some((a.name.as_str(), alias.get(t)?))).collect();
+    let mut pane_list = objects(&v, "panes");
+    forget_removed(&mut pane_list, roster);
+    let mut strip = objects(&v, "strip");
+    let mut nodes: Vec<Value> = vec![];
+    for p in &mut pane_list {
+        let r = by_address.get(text(p, "address")).copied().unwrap_or(&Value::Null);
+        p["reachable"] = json!(!text(p, "address").starts_with("log:"));
+        p["session"] = json!(if found { "default" } else { "assieme" });
+        if r.is_object() {
+            p["briefed"] = json!(r["labels"][team::BRIEFED] == "1"); // a start can end before the brief (row 44)
+        }
+        if p["reachable"] == false && !p["fix"].is_null() {
+            p["fix"]["buttons"] = json!([]);
+        }
+        let group = roster.get(text(p, "role")).map(|x| x["group"].clone()).unwrap_or(Value::Null);
+        nodes.push(json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "agent": p["agent"],
+                          "parent": r["parent"].as_str().and_then(|x| alias.get(x)), "group": group}));
+    }
+    let roles: BTreeSet<String> = nodes.iter().map(|n| text(n, "role").to_string()).collect();
+    let rep = team_report(rows, &today.sessions(), now);
+    let edges = edges_of(&rep, &roles);
+    let waits: Vec<Value> = log_of
+        .values()
+        .flat_map(|a| {
+            a.waits_on
+                .iter()
+                .filter_map(|w| Some(json!({"from": log_name.get(a.name.as_str())?, "to": log_name.get(w.as_str())?})))
+        })
+        .collect();
+    let map_groups = groups(&nodes, &edges);
+    let tokens_of = |role: &str| rep["agents"][role]["tokens"].as_i64().unwrap_or(0);
+    let total: i64 =
+        rep["agents"].as_object().map_or(0, |a| a.values().map(|x| x["tokens"].as_i64().unwrap_or(0)).sum());
+    let cwd: BTreeMap<&str, &str> =
+        rows.iter().filter_map(|r| Some((alias.get(text(r, "address"))?.as_str(), r["cwd"].as_str()?))).collect();
+    let mut tips = vec![];
+    if !found {
+        for x in objects(&rep, "send_less") {
+            let (a, b) = (text(&x, "from"), text(&x, "to"));
+            if let (true, true, Some(ca), Some(cb)) = (roles.contains(a), roles.contains(b), cwd.get(a), cwd.get(b))
+                && !quiet::is_quiet(ca, cb)
+            {
+                tips.push(json!({"id": format!("{a}>{b}"), "from": a, "to": b, "share": x["share"], "from_cwd": ca, "to_cwd": cb}));
+            }
+        }
+    }
+    let mut bud = Value::Null;
+    if !found {
+        // agents found on this Mac get no limit: their messages can't be held
+        let used = nodes.iter().map(|n| (text(n, "role").to_string(), tokens_of(text(n, "role")))).collect();
+        bud = budget::view(team_name, &used, total, now);
+        for ai in 0..objects(&bud, "asks").len() {
+            let ask = bud["asks"][ai].clone();
+            for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
+                if !ask["roles"].as_array().is_some_and(|r| r.contains(&p["role"]))
+                    || p["state"] == panes::ASKING
+                    || p["state"] == panes::EXITED
+                {
+                    continue;
+                }
+                let role = text(p, "role").to_string();
+                let mut b = panes::button(&role, "budget", text(&ask, "label"), ask["scope"].as_str(), "");
+                b["add"] = ask["add"].clone();
+                let mut f = panes::fix(&role, vec![b], text(&ask, "text"), None);
+                f["budget"] = ask["scope"].clone();
+                f["who"] = ask["who"].clone();
+                f["detail"] = ask["detail"].clone();
+                p["detail"] = json!("Paused at today’s limit");
+                n["paused"] = json!(true);
+                let a = &mut bud["asks"][ai];
+                a["fix"] = a.get("fix").cloned().unwrap_or(f["id"].clone());
+                a["role"] = a.get("role").cloned().unwrap_or(json!(role));
+                a["buttons"] = a.get("buttons").cloned().unwrap_or(f["buttons"].clone());
+                p["fix"] = f;
+            }
+        }
+    }
+    for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
+        // paused after a fix that didn't work; a budget pause wins
+        let role = text(p, "role").to_string();
+        let card = if n["paused"] == true || p["state"] == panes::ASKING || p["state"] == panes::EXITED {
+            None
+        } else {
+            fixes::pane_fix(team_name, &role, now)
+        };
+        p["paused_by_fix"] = json!(card.is_some());
+        if let Some(card) = card {
+            // after Esc it usually reads idle, yet it is waiting for the person
+            (p["fix"], p["detail"], n["paused"]) = (card, json!("Paused: still stuck after a fix"), json!(true));
+            strip.retain(|x| x["role"] != role.as_str());
+            strip.push(
+                json!({"role": role, "state": panes::STUCK, "text": format!("{role} is paused: still stuck after a fix")}),
+            );
+        }
+    }
+    strip.sort_by_key(|x| panes::NEEDS_YOU.iter().position(|u| x["state"] == *u));
+    for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
+        // at its plan's limit an agent waits for the reset: the person can do nothing about it
+        let lim = &plan_limits[text(p, "agent")];
+        if lim["reached"] == true
+            && (p["state"] == panes::WORKING || p["state"] == panes::STUCK)
+            && p["paused_by_fix"] != true
+            && p["fix"]["budget"].is_null()
+        {
+            let back = lim["resets_at"]
+                .as_f64()
+                .and_then(|t| Timestamp::from_second(t as i64).ok())
+                .map(|t| local(t).strftime("%H:%M").to_string());
+            let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(text(p, "agent"), |k| k.1);
+            p["detail"] = json!(format!(
+                "Stopped: {name} plan limit reached{}",
+                back.map_or(String::new(), |b| format!(", back at {b}"))
+            ));
+            (p["state"], n["state"], p["fix"]) = (json!(panes::AT_LIMIT), json!(panes::AT_LIMIT), Value::Null);
+            strip.retain(|x| x["role"] != p["role"]);
+        }
+    }
+    let need = pane_list.iter().filter(|p| needs_you(p)).count();
+    let (mut title, mut sub) = (
+        if need == 0 {
+            "All quiet".to_string()
+        } else {
+            format!(
+                "{} agent{} need{} you",
+                word(need),
+                if need == 1 { "" } else { "s" },
+                if need == 1 { "s" } else { "" }
+            )
+        },
+        subtitle(&pane_list, &map_groups, need),
+    );
+    let asks = objects(&bud, "asks");
+    if !asks.is_empty() && need == 0 {
+        let who: Vec<&str> = asks.iter().map(|a| text(a, "who")).collect();
+        let covered: BTreeSet<String> =
+            asks.iter().flat_map(|a| a["roles"].as_array().into_iter().flatten()).map(Value::to_string).collect();
+        title = "Paused at today’s limit".into();
+        sub = if asks.iter().any(|a| a["scope"] == budget::TEAM) {
+            "The agents stopped where they were. Nothing is lost, and nothing was closed.".into()
+        } else {
+            format!(
+                "{} stopped where {}.{}",
+                who.join(" and "),
+                if asks.len() == 1 { "it was" } else { "they were" },
+                if nodes.len() > covered.len() { " The others carry on." } else { "" }
+            )
+        };
+    }
+    let today_date = local(now).strftime("%Y-%m-%d").to_string();
+    let every = objects(&activity::list_rows(Some(team_name), "all", None, Some(now)), "rows");
+    let done: Vec<Value> =
+        every.iter().filter(|r| DONE_FOR_YOU.iter().any(|a| r["action"] == *a)).take(DONE_ROWS).cloned().collect();
+    let mine: Vec<&Value> = done.iter().filter(|r| text(r, "day") == today_date && r["by"] == "auto").collect();
+    let fixes_today = json!({"fixed": mine.iter().filter(|r| r["outcome"] == "fixed" || r["action"] == "quiet").count(),
+                             "checking": mine.iter().filter(|r| r["outcome"] == "checking").count()});
+    let stopped = !rows.iter().any(|r| r["state"] == "live");
+    let today_ms = local(now).start_of_day().map_or(0, |d| d.timestamp().as_millisecond());
+    let last = last_row(&every, rows, stopped, today_ms);
+    let open_tasks = objects(&tasks::board(team_name), "cards").iter().filter(|c| c["status"] != "done").count();
+    let shares: Map<String, Value> = if total == 0 {
+        Map::new()
+    } else {
+        roles.iter().map(|r| (r.clone(), json!((100.0 * tokens_of(r) as f64 / total as f64).round() as i64))).collect()
+    };
+    let spend = (total != 0).then(|| {
+        let waste = rep["empty_tokens"].as_f64().unwrap_or(0.0) / total as f64;
+        json!({"tokens": total, "waste_share": (waste * 1e4).round() / 1e4})
+    });
+    let mut out = json!({
+        "team": team_name, "found": found, "stopped": stopped, "fixes_today": fixes_today,
+        "last_at": last.map_or(Value::Null, |r| r["at"].clone()),
+        "last_day": last.map_or(Value::Null, |r| r["day"].clone()),
+        "running_min": if stopped { Value::Null } else { running_min(rows, now) },
+        "started_ms": if stopped { None } else { started_ms(rows) },
+        "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
+        "title": title, "subtitle": sub, "budget": bud, "panes": pane_list, "strip": strip, "nodes": nodes, "edges": edges,
+        "waits": waits, "groups": map_groups, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
+        "spend_ready": today.ready(),
+        // brain-only (Brain::map strips it): the sessions with a tool call still open, for a pause's tool boundary
+        "open_calls": agents.iter().filter(|a| !a.pending.is_empty()).map(status::session_id).collect::<Vec<_>>(),
+    });
+    if found {
+        out["run_by_assieme"] = json!(st["run_found"][team_name] == true);
+    }
+    out
+}
