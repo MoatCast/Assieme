@@ -294,7 +294,7 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
         .collect();
     let chosen = picker::pick("assieme-core", &orders).ok_or_else(cancelled)?;
     let address = if chosen.is_empty() {
-        // Our shell if we have one, else the machine's own (Windows has no $SHELL).
+        // Our shell if we have one, else the machine's own.
         let argv: Vec<String> = std::env::var("SHELL").into_iter().filter(|s| !s.is_empty()).collect();
         let r = call(paths, "terminal.run", json!({"argv": argv, "cwd": here()}))?;
         r["address"].as_str().unwrap_or_default().to_string()
@@ -540,16 +540,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             if let ServerCmd::Restart { fresh } = action {
                 restart(&paths, fresh)?;
             }
-            let r = if crate::platform::status_may_start_core() {
-                call("server.status", json!({}))?
-            } else {
-                let stream = if matches!(action, ServerCmd::Status) {
-                    client::require_existing(&paths)?
-                } else {
-                    client::connect_or_start_explicit(&paths)?
-                };
-                client::call(&stream, "server.status", json!({}))?
-            };
+            let r = call("server.status", json!({}))?;
             let id = r["core"]["id"].as_str().unwrap_or("?");
             let human = format!(
                 "core {} ({}) running, pid {}, up {}s",

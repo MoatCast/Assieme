@@ -1,6 +1,5 @@
 //! Scheduled runs start only while the app is open: a due slot waits for its heartbeat, then starts once.
 //! One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{runtime::Runtime, schedule};
 use serde_json::json;

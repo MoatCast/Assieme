@@ -70,12 +70,6 @@ impl Reach<'_> {
             return cmd;
         }
         let mut cmd = ssh(paths, self.target, extra);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // A pipe from the detached core must not open a console of its own.
-            cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        }
         if std::env::var_os("ASM_SSH").is_none() {
             cmd.arg("-T");
         }
@@ -147,7 +141,7 @@ pub fn default_name(target: &str, taken: impl Fn(&str) -> bool) -> Option<String
 pub fn check_target(to: Reach) -> Result<(), RpcError> {
     let target = to.target;
     if to.via {
-        if cfg!(windows) || target.trim().is_empty() || target.chars().any(char::is_control) {
+        if target.trim().is_empty() || target.chars().any(char::is_control) {
             return Err(RpcError::invalid_params(format!("bad command {target:?}: one line, run by sh here")));
         }
         return Ok(());
@@ -160,7 +154,6 @@ pub fn check_target(to: Reach) -> Result<(), RpcError> {
 
 /// One login per target, shared: a person logs in once in a terminal (codes,
 /// passwords), and the core's connections ride that login. Short, private path.
-#[cfg(unix)]
 fn control_path(paths: &crate::paths::Paths, target: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -178,13 +171,8 @@ fn ssh(paths: &crate::paths::Paths, target: &str, extra: &[&str]) -> std::proces
         return std::process::Command::new(fake);
     }
     let mut ssh = std::process::Command::new("ssh");
-    #[cfg(unix)]
-    {
-        let master = if extra.iter().any(|o| o.starts_with("ControlPersist")) { "auto" } else { "no" };
-        ssh.arg("-S").arg(control_path(paths, target)).args(["-o", &format!("ControlMaster={master}")]);
-    }
-    #[cfg(windows)]
-    let _ = (paths, target); // Windows OpenSSH has no ControlMaster support.
+    let master = if extra.iter().any(|o| o.starts_with("ControlPersist")) { "auto" } else { "no" };
+    ssh.arg("-S").arg(control_path(paths, target)).args(["-o", &format!("ControlMaster={master}")]);
     for option in extra {
         ssh.args(["-o", option]);
     }
@@ -197,7 +185,7 @@ fn ssh(paths: &crate::paths::Paths, target: &str, extra: &[&str]) -> std::proces
 pub fn login(paths: &crate::paths::Paths, to: Reach) -> Result<(), RpcError> {
     check_target(to)?;
     let target = to.target;
-    if to.via || cfg!(windows) {
+    if to.via {
         return Ok(());
     }
     paths.create_dirs().map_err(|e| RpcError::internal(e.to_string()))?;
@@ -213,7 +201,7 @@ pub fn login(paths: &crate::paths::Paths, to: Reach) -> Result<(), RpcError> {
 /// Ends the shared login to `target`, if one is up (a forgotten machine).
 pub fn logout(paths: &crate::paths::Paths, to: Reach) {
     let target = to.target;
-    if cfg!(unix) && std::env::var_os("ASM_SSH").is_none() && !to.via {
+    if std::env::var_os("ASM_SSH").is_none() && !to.via {
         let mut cmd = ssh(paths, target, &[]);
         cmd.args(["-O", "exit", target])
             .stdin(std::process::Stdio::null())
@@ -223,34 +211,13 @@ pub fn logout(paths: &crate::paths::Paths, to: Reach) {
     }
 }
 
-/// Targets found to be Windows, so redials go straight.
-static WINDOWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-fn is_windows(target: &str) -> bool {
-    WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|t| t == target)
-}
-
-/// Where install.ps1 puts asm, from the home folder an ssh session starts in.
-/// Not PATH: sessions riding a shared login keep the PATH from before an
-/// install. `.\` reads the same in cmd and PowerShell.
-const WINDOWS_ASM: &str = r".\AppData\Local\Programs\assieme-core\assieme-core.exe";
-
 /// The pipe to the core there: `assieme-core connect`, found on PATH, else in
-/// ~/.local/bin. On Windows, whose shell may be cmd or PowerShell, one line
-/// both read alike; the installer put asm on PATH. Never prompts: a login a
-/// person must type fails fast.
-fn pipe(paths: &crate::paths::Paths, to: Reach, session: Option<&str>, windows: bool) -> tokio::process::Command {
-    let remote = if windows {
-        let session = session.map(|s| format!(" --session {s}")).unwrap_or_default();
-        format!(
-            "cmd /d /c \"if exist {WINDOWS_ASM} ({WINDOWS_ASM} connect{session}) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
-        )
-    } else {
-        let session = session.map(|s| format!("ASM_SESSION={s} ")).unwrap_or_default();
-        format!(
-            "sh -c 'p=$(command -v assieme-core) || p=$HOME/.local/bin/assieme-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; {session}exec \"$p\" connect'"
-        )
-    };
+/// ~/.local/bin. Never prompts: a login a person must type fails fast.
+fn pipe(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) -> tokio::process::Command {
+    let session = session.map(|s| format!("ASM_SESSION={s} ")).unwrap_or_default();
+    let remote = format!(
+        "sh -c 'p=$(command -v assieme-core) || p=$HOME/.local/bin/assieme-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; {session}exec \"$p\" connect'"
+    );
     let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
     let mut cmd = tokio::process::Command::from(to.command(paths, &options, &remote));
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
@@ -300,27 +267,8 @@ pub async fn dial(
     session: Option<&str>,
     hello: Value,
 ) -> Result<Dialed, RpcError> {
-    let mut probe_windows = false;
-    match dial_once(paths, to, session, hello.clone(), is_windows(to.target), &mut probe_windows).await {
-        Err(e) if probe_windows => match dial_once(paths, to, session, hello, true, &mut probe_windows).await {
-            Err(_) if !is_windows(to.target) => Err(e),
-            result => result,
-        },
-        other => other,
-    }
-}
-
-async fn dial_once(
-    paths: &crate::paths::Paths,
-    to: Reach<'_>,
-    session: Option<&str>,
-    hello: Value,
-    windows: bool,
-    probe_windows: &mut bool,
-) -> Result<Dialed, RpcError> {
     let target = to.target;
-    let mut child =
-        pipe(paths, to, session, windows).spawn().map_err(|e| unreachable(to, &format!("cannot run it: {e}")))?;
+    let mut child = pipe(paths, to, session).spawn().map_err(|e| unreachable(to, &format!("cannot run it: {e}")))?;
     let (mut stdin, stdout, mut stderr) =
         (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let mut params = json!({"generation": crate::api::GENERATION});
@@ -357,15 +305,6 @@ async fn dial_once(
             .await
             .ok()
             .flatten();
-            if !windows {
-                // Windows may find Git's sh but fail in its shim or mangle
-                // the script's quoting. Only our marker proves the script ran.
-                *probe_windows = status != Some(255) && !err.contains(NOT_HERE) && !wants_login(&err);
-            }
-            let missing_windows = windows && err.contains(NOT_HERE);
-            if missing_windows && !is_windows(target) {
-                WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).push(target.to_string());
-            }
             // Some connection wrappers collapse all remote failures to exit code 1.
             if status == Some(127) || err.contains(NOT_HERE) {
                 return Err(RpcError::new(
@@ -375,13 +314,6 @@ async fn dial_once(
                 ));
             }
             if wants_login(&err) {
-                if cfg!(windows) && !to.via {
-                    return Err(RpcError::new(
-                        "needs_login",
-                        format!("SSH authentication to {target} failed"),
-                        format!("check that `ssh {target}` logs in without a password prompt (keys or an agent)"),
-                    ));
-                }
                 return Err(RpcError::new(
                     "needs_login",
                     format!("{target} wants a login typed by a person (a password or a code)"),
@@ -392,9 +324,6 @@ async fn dial_once(
             return Err(unreachable(to, why.trim()));
         }
     };
-    if windows && !is_windows(target) {
-        WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).push(target.to_string());
-    }
     match reply.get("error") {
         Some(e) if e["data"]["kind"] == "unsupported_generation" => Err(RpcError::new(
             "incompatible",
@@ -471,21 +400,7 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     }
     let probe = run_raw(paths, to, "uname -sm", b"")?;
     let there = platform(&last_line(&probe.stdout));
-    let windows = if probe.status.success() {
-        there.starts_with("windows ")
-    } else {
-        let native = run_raw(paths, to, "cmd /d /c \"echo assieme-core-windows\"", b"")?;
-        native.status.success() && last_line(&native.stdout) == "assieme-core-windows"
-    };
-    if windows {
-        if to.via {
-            return Err(RpcError::new(
-                "install_failed",
-                format!("{target} runs Windows"),
-                "install asm there yourself",
-            ));
-        }
-        WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).push(target.to_string());
+    if probe.status.success() && there.starts_with("windows ") {
         return Err(RpcError::new("install_failed", format!("{target} runs Windows"), "install asm there yourself"));
     }
     if !probe.status.success() {
@@ -673,7 +588,7 @@ mod tests {
         assert_eq!(super::default_name("rohan", |name| name == "rohan"), Some("rohan-2".into()));
         let ssh = |target| Reach { target, via: false };
         assert!(check_target(ssh("-oProxyCommand=x")).is_err() && check_target(ssh("a b")).is_err());
-        assert!(check_target(Reach { target: "fly ssh console -C", via: true }).is_ok() || cfg!(windows));
+        assert!(check_target(Reach { target: "fly ssh console -C", via: true }).is_ok());
         assert_eq!(platform("Darwin arm64"), "macos aarch64");
         assert_eq!(platform("Linux x86_64"), "linux x86_64");
         assert_eq!(platform("MINGW64_NT-10.0 x86_64"), "windows x86_64");
@@ -691,18 +606,5 @@ mod tests {
             );
         }
         assert_eq!(default_name("t14!", |_| false), None);
-    }
-
-    #[test]
-    fn a_windows_box_gets_one_line_cmd_and_powershell_read_alike() {
-        let paths = crate::paths::Paths::from_env().unwrap();
-        let cmd = pipe(&paths, Reach { target: "winbox", via: false }, Some("s1"), true);
-        let line = cmd.as_std().get_args().last().unwrap().to_string_lossy().into_owned();
-        assert_eq!(
-            line,
-            format!(
-                "cmd /d /c \"if exist {WINDOWS_ASM} ({WINDOWS_ASM} connect --session s1) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
-            )
-        );
     }
 }

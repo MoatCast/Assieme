@@ -152,7 +152,8 @@ impl Drop for Session {
         // Never panic here: a panic during cleanup aborts every other test's cleanup.
         let _ = self.try_asm(&["server", "status"]);
         let _ = self.try_asm(&["server", "stop"]);
-        // Anything still running from this session is a bug; never leave it behind.
+        // Anything still running from this session is a bug; never leave it behind. Linux only: on macOS procs_with
+        // finds nothing, so this check passes there whatever runs; ghosts.rs covers leftovers on macOS.
         let mut leaks = Vec::new();
         let ours = format!("XDG_STATE_HOME={}\0", self.root.join("state").display());
         // A process in the act of exiting is not a leak: give stragglers a moment.

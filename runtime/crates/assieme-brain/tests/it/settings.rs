@@ -1,5 +1,4 @@
 //! `src/settings.rs` on the recorded answers in `tests/data/settings.json`.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{settings, util};
 use serde_json::{Value, json};

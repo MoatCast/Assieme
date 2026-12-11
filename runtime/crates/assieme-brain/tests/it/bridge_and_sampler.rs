@@ -1,5 +1,4 @@
 //! The bridge's tickets, the sampler's spacing and cap, and a call routed to another machine's brain.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::runtime::Runtime;
 use assieme_brain::server::{By, Call, Methods};

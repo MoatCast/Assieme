@@ -1,5 +1,4 @@
 //! Every method answers from Rust, and every call the app makes reaches its handler's parameters.
-#![cfg(unix)]
 use crate::common;
 use common::{Env, isolated};
 use serde_json::{Value, json};

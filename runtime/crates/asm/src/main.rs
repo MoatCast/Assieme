@@ -8,7 +8,6 @@ fn main() {
     std::process::exit(assieme_core::cli::main());
 }
 
-#[cfg(unix)]
 fn brain_commands(args: Vec<std::ffi::OsString>) -> Option<i32> {
     let words =
         |from: usize| -> Vec<String> { args[from..].iter().map(|a| a.to_string_lossy().into_owned()).collect() };
@@ -20,13 +19,5 @@ fn brain_commands(args: Vec<std::ffi::OsString>) -> Option<i32> {
         "cli" => assieme_brain::cli::main(words(1)),
         "shim" => assieme_brain::quiet::shim_main(&words(1), None, None),
         _ => return None,
-    })
-}
-
-#[cfg(not(unix))]
-fn brain_commands(args: Vec<std::ffi::OsString>) -> Option<i32> {
-    args.first().is_some_and(|a| a == "brain").then(|| {
-        eprintln!("The brain runs on macOS and Linux only.");
-        1
     })
 }

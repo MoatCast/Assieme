@@ -153,7 +153,7 @@ const RELINK_GAP: Duration = Duration::from_secs(5);
 const RELINK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 
 /// Past `RELINK_WAIT` without the holder's welcome and tails, `stream` is cut,
-/// which ends the wait (no read timeouts on Windows). Drop the returned sender
+/// which ends the wait. Drop the returned sender
 /// once they are in: only the handshake is timed, what follows is ours, however slow.
 fn handshake_deadline(stream: &UnixStream) -> mpsc::Sender<()> {
     let (answered, waiting) = mpsc::channel::<()>();

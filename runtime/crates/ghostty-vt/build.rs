@@ -18,18 +18,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ZIG");
 
     let (target, host) = (std::env::var("TARGET").unwrap(), std::env::var("HOST").unwrap());
-    let windows = target.contains("windows");
-    let mut zig = PathBuf::from(std::env::var("ZIG").unwrap_or_else(|_| "zig".into()));
-    // Zig on Windows fails starting its helpers when PATH holds certain links
-    // (the folder junctions some installers make): it only
-    // needs Windows itself and its own folder.
-    let mut clean_path = None;
-    if cfg!(windows) {
-        zig = which(&zig).unwrap_or_else(|| panic!("{zig:?} not found on PATH (Zig 0.16 required; or set ZIG)"));
-        let root = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-        clean_path =
-            Some(std::env::join_paths([zig.parent().unwrap().to_path_buf(), root.join("System32"), root]).unwrap());
-    }
+    let zig = PathBuf::from(std::env::var("ZIG").unwrap_or_else(|_| "zig".into()));
     let mut build = Command::new(&zig);
     // Baseline CPU, never this machine's: asm is copied to other machines
     // (releases, `asm machine add`), whose CPUs may lack this one's features.
@@ -41,19 +30,16 @@ fn main() {
         "-Doptimize=ReleaseFast",
         "-Dcpu=baseline",
     ]);
-    if let Some(path) = clean_path {
-        build.env("PATH", path);
-    }
     // Building for another target than this machine (the static musl Linux
-    // release), or for Windows (its libc must be named): Zig must build for it too.
-    if target != host || windows {
+    // release): Zig must build for it too.
+    if target != host {
         build.arg(format!("-Dtarget={}", zig_target(&target)));
     }
     // Keep only the static archive in the search path so the linker can't pick
-    // the shared one. On Windows (MSVC) the static one has its own name.
+    // the shared one.
     let lib = out.join("lib");
     std::fs::create_dir_all(&lib).unwrap();
-    let name = if windows { "ghostty-vt-static.lib" } else { "libghostty-vt.a" };
+    let name = "libghostty-vt.a";
     // Built once per machine: Zig's global cache serves other target folders of this checkout, but Zig keys it by the
     // sources' full paths, so other checkouts and worktrees take the finished library kept beside it, one per Ghostty
     // commit, Zig version and build options. A build publishes its copy by a rename: builds running at the same time
@@ -83,26 +69,19 @@ fn main() {
         }
     }
     println!("cargo:rustc-link-search=native={}", lib.display());
-    println!("cargo:rustc-link-lib=static={}", if windows { "ghostty-vt-static" } else { "ghostty-vt" });
+    println!("cargo:rustc-link-lib=static=ghostty-vt");
 }
 
 /// Cargo's target triple as Zig names it: `x86_64-unknown-linux-musl` ->
-/// `x86_64-linux-musl`, `aarch64-apple-darwin` -> `aarch64-macos`,
-/// `x86_64-pc-windows-msvc` -> `x86_64-windows-msvc`.
+/// `x86_64-linux-musl`, `aarch64-apple-darwin` -> `aarch64-macos`.
 fn zig_target(triple: &str) -> String {
     let arch = triple.split('-').next().unwrap_or("native");
-    let os = if triple.contains("apple") {
-        "macos"
-    } else if triple.contains("windows") {
-        "windows"
-    } else {
-        "linux"
-    };
-    let abi = ["musl", "gnu", "msvc"].into_iter().find(|abi| triple.ends_with(abi));
+    let os = if triple.contains("apple") { "macos" } else { "linux" };
+    let abi = ["musl", "gnu"].into_iter().find(|abi| triple.ends_with(abi));
     abi.map_or(format!("{arch}-{os}"), |abi| format!("{arch}-{os}-{abi}"))
 }
 
-/// A field of `zig env` (ZON: a string has its backslashes escaped, as in Windows paths).
+/// A field of `zig env` (ZON: a string has its backslashes escaped).
 fn zig_env(zig: &Path, field: &str) -> Option<String> {
     let env = String::from_utf8(Command::new(zig).arg("env").output().ok()?.stdout).ok()?;
     let value = env.lines().find_map(|l| l.trim().strip_prefix(&format!(".{field} = ")))?;
@@ -123,15 +102,4 @@ fn shared_key(src: &Path, zig: &Path, build: &Command) -> Option<String> {
     let mut hash = std::hash::DefaultHasher::new();
     (commit, zig_env(zig, "version"), build.get_args().collect::<Vec<_>>()).hash(&mut hash);
     Some(format!("{:016x}", hash.finish()))
-}
-
-/// A program's full path, as the shell would find it.
-fn which(program: &PathBuf) -> Option<PathBuf> {
-    if program.components().count() > 1 {
-        return Some(program.clone());
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| [dir.join(program), dir.join(program).with_extension("exe")])
-        .find(|p| p.is_file())
 }

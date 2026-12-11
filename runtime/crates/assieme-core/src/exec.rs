@@ -1,6 +1,6 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 //! `machine.exec`: one program without a terminal, and exactly what it wrote.
-//! Nothing it started outlives it: its own process group (a job on Windows)
+//! Nothing it started outlives it: its own process group
 //! and scope token, swept whenever it ends. The token is kept in the state dir
 //! until swept, so a core that crashed mid-exec sweeps it at its next start.
 
@@ -152,13 +152,6 @@ pub async fn run(core: &Arc<Core>, p: ExecParams, from_afar: bool) -> Result<Exe
         .and_then(|()| std::fs::write(&file, b""))
         .map_err(|e| RpcError::internal(format!("cannot note the exec: {e}")))?;
     let mut cmd = tokio::process::Command::new(&argv[0]);
-    #[cfg(windows)]
-    if crate::platform::is_shell_line(&argv) {
-        cmd.args(&argv[1..4]).raw_arg(format!("\"{}\"", argv[4]));
-    } else {
-        cmd.args(&argv[1..]);
-    }
-    #[cfg(unix)]
     cmd.args(&argv[1..]);
     cmd.current_dir(&cwd)
         .env_clear()

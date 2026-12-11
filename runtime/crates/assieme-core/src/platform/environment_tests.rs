@@ -79,20 +79,6 @@ fn a_fresh_ssh_environment_uses_normal_service_filtering_but_direct_keeps_its_se
     }
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_path_keys_are_matched_without_case() {
-    let env = super::restored_environment(
-        [("home".into(), "old".into()), ("asm_scope".into(), "old".into()), ("Path".into(), "saved".into())],
-        [("HOME".into(), "new".into()), ("Path".into(), "caller".into())],
-        false,
-    );
-    assert!(!env.contains_key(std::ffi::OsStr::new("home")));
-    assert!(!env.contains_key(std::ffi::OsStr::new("asm_scope")));
-    assert_eq!(env.get(std::ffi::OsStr::new("HOME")), Some(&std::ffi::OsString::from("new")));
-    assert_eq!(env.get(std::ffi::OsStr::new("Path")), Some(&std::ffi::OsString::from("saved")));
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn a_restart_refreshes_only_a_dead_saved_ssh_agent_socket() {

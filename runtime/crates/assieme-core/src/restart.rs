@@ -49,7 +49,7 @@ fn current_environment() -> Vec<(OsString, OsString)> {
 
 fn replacement_environment(env: BTreeMap<String, String>) -> io::Result<Vec<(OsString, OsString)>> {
     let vars: Vec<(OsString, OsString)> = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-    if !vars.iter().any(|(k, _)| crate::platform::environment_key_eq(k, "PATH")) {
+    if !vars.iter().any(|(k, _)| k == "PATH") {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "replacement environment must include PATH"));
     }
     validate(&vars).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
@@ -96,7 +96,7 @@ fn load(paths: &Paths) -> io::Result<Option<Environment>> {
     // Decode and validate everything before touching the process environment.
     let mut env: Environment =
         serde_json::from_slice(&bytes).map_err(|_| io::Error::other("invalid restart environment"))?;
-    // cmd.exe's per-drive working directories are not variables set_var can restore.
+    // A key starting with `=` is not a variable set_var can restore.
     env.vars.retain(|(key, _)| !key.as_encoded_bytes().starts_with(b"="));
     let age = now_ms()?.checked_sub(env.written_ms);
     if env.machine_id != crate::platform::machine_id()
@@ -113,7 +113,6 @@ fn validate(vars: &[(OsString, OsString)]) -> io::Result<()> {
     if vars.iter().any(|(key, value)| !valid_key(key) || value.as_encoded_bytes().contains(&0)) {
         return Err(io::Error::other("invalid restart environment entry"));
     }
-    // Command uses the OS's key comparison, including Windows' case-insensitive keys.
     let mut unique = std::process::Command::new("unused");
     unique.env_clear().envs(vars.iter().cloned());
     if unique.get_envs().count() != vars.len() {

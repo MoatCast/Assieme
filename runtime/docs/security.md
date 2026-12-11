@@ -25,10 +25,6 @@ Keep custom socket paths in directories only your account can enter.
 There is no separate API password or per-client permission check.
 Other programs running as your account are part of the trust boundary.
 
-On Windows, core uses named pipes. Their access rules allow the current account and SYSTEM.
-The integrity label prevents a lower-integrity process from controlling an elevated core.
-State files use the filesystem's directory permissions; core does not install a separate Windows state-directory ACL.
-
 Do not expose the socket or forward the raw API to people you would not trust with a shell on that machine.
 
 ## Sessions
@@ -61,17 +57,14 @@ See [machines](machines.md).
 
 | Item | Default |
 | --- | --- |
-| Unix state | `~/.local/state/assieme-core/<session>/` |
-| Unix config | `~/.config/assieme-core/config.toml` |
-| Windows state | `%LOCALAPPDATA%\assieme-core\<session>\` |
-| Windows config | `%APPDATA%\assieme-core\config.toml` |
+| State | `~/.local/state/assieme-core/<session>/` |
+| Config | `~/.config/assieme-core/config.toml` |
 | Templates | A templates directory beside the config file |
 
-`XDG_STATE_HOME` and `XDG_CONFIG_HOME` override the state and config homes on both platforms.
-On Unix, sockets live under `$XDG_RUNTIME_DIR/assieme-core/` when set.
+`XDG_STATE_HOME` and `XDG_CONFIG_HOME` override the state and config homes.
+Sockets live under `$XDG_RUNTIME_DIR/assieme-core/` when set.
 Otherwise core uses `/run/user/<uid>/assieme-core/` if that runtime directory exists, then falls back to the session's state directory.
 The client socket is named `<session>.sock`; holder sockets sit beside it.
-On Windows, pipe names include the account name and session.
 
 `ASM_SOCKET` overrides the client endpoint. Otherwise the socket setting in config can override it.
 A custom endpoint does not move the state directory.

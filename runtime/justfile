@@ -1,47 +1,31 @@
 # Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 # Format, clippy, the whole suite: what CI runs on Linux.
 check: lint test
 
 # Refresh or check the help reference and command examples (no core is started).
-[unix]
 docs:
     sh scripts/docs.sh --write
 
-[windows]
-docs:
-    $env:ASM_UPDATE_DOCS='1'; cargo test --locked -p assieme-core --test it cli_docs::
-
-[unix]
 docs-check:
     sh scripts/docs.sh --check
-
-[windows]
-docs-check:
-    Remove-Item Env:ASM_UPDATE_DOCS -ErrorAction SilentlyContinue; cargo test --locked -p assieme-core --test it cli_docs::
 
 # cargo-nextest (brew install cargo-nextest) runs every test in its own process, in parallel. It is needed: each crate's
 # integration tests are one program (tests/it), and tests that set the environment rely on a process of their own.
 # NEXTEST_PROFILE=light runs four tests at a time with four build jobs: what agents and sessions use.
 # The tests never reach an Assieme running on this Mac: their own state, config and socket folders, no installed asm
 # on PATH (the app's asm-bin, the brain's stand-in folder), and none of an Assieme terminal's variables.
-[unix]
 test: (_test "")
 
 # The brain's tests alone, with the same isolation.
-[unix]
 test-brain: (_test "-p assieme-brain")
 
 # The core's tests alone, with the same isolation.
-[unix]
 test-core: (_test "-p assieme-core")
 
 # asm's tests alone, with the same isolation (a program only: it has no documentation tests).
-[unix]
 test-asm: (_test "-p asm" "")
 
-[unix]
 _test packages doc="--doc":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -56,20 +40,7 @@ _test packages doc="--doc":
     cargo nextest run --locked {{packages}}
     [ -z "{{doc}}" ] || cargo test --locked --doc {{packages}}
 
-# Windows' own ConPTY swallows answers to programs: asm's tests need the one it ships.
-[windows]
-test:
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-conpty.ps1 -Dest target/debug
-    cargo test --locked
-
 # Format and clippy only (seconds once built).
-[unix]
-lint:
-    cargo fmt --all -- --check
-    cargo deny check
-    cargo clippy --locked --all-targets -- -D warnings
-
-[windows]
 lint:
     cargo fmt --all -- --check
     cargo deny check
@@ -79,21 +50,14 @@ fmt:
     cargo fmt --all
 
 # After a dependency change: the licenses asm carries (`asm --licenses`).
-[unix]
 notices:
     scripts/notices
 
 # Build and install this checkout; running terminals are kept.
-[unix]
 install:
     sh scripts/install-local.sh
 
-[windows]
-install:
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1
-
 # Before a release: every check, then what changed since the last release, to review by hand.
-[unix]
 pre-release: check docs-check
     #!/usr/bin/env bash
     set -euo pipefail
@@ -109,7 +73,6 @@ pre-release: check docs-check
     echo "review: skills/assieme-core/SKILL.md only says when to use asm; change it only if that changed."
 
 # Bump the version, refresh the schema snapshots, commit. Tags nothing.
-[unix]
 release-prepare version:
     @printf '%s\n' "{{version}}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "error: version must look like 0.1.5, no v"; exit 1; }
     @awk 'index($0, "## [{{version}}] - ") == 1 { found = 1 } END { exit !found }' CHANGELOG.md || { echo "error: write release notes in CHANGELOG.md under ## [{{version}}] - YYYY-MM-DD first"; exit 1; }
@@ -127,7 +90,6 @@ release-prepare version:
     @echo "v{{version}} prepared. Review it, then: just release-publish {{version}}"
 
 # Push master, wait for its CI to pass, then push the tag (starts the release). Red CI publishes nothing.
-[unix]
 release-publish version:
     @[ -z "$(git status --porcelain)" ] || { echo "error: working tree must be clean"; exit 1; }
     @grep -q '^version = "{{version}}"' Cargo.toml || { echo "error: this checkout is not {{version}}; run just release-prepare {{version}}"; exit 1; }
@@ -145,7 +107,6 @@ release-publish version:
     @echo "v{{version}} tagged: the release workflow builds and publishes it"
 
 # Static Linux builds for both CPUs, copied by `machine add` from the Mac app (needs Zig 0.16 and cargo-zigbuild).
-[unix]
 linux:
     #!/usr/bin/env bash
     set -euo pipefail

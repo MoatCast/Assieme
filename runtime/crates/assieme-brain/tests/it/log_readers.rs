@@ -2,7 +2,6 @@
 //! limits, the log adapters, status's log reading, recent actions and detect's command readers. Each case's folder
 //! tree is rebuilt in a scratch folder with the same file times, and every call uses paths relative to it, as the
 //! recording did. One test: it changes the process's folder and environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::model::Session;
 use assieme_brain::status::Agent;

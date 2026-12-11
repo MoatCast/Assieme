@@ -1,14 +1,11 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-//! What differs between Unix (Linux, macOS) and Windows, behind one small
-//! surface: connections, terminals, process trees, the console, files.
-//! Everything above it is shared.
+//! What differs between macOS and Linux, behind one small surface: connections,
+//! terminals, process trees, the console, files. Everything above it is shared.
 
 mod session;
 pub use session::{LoginSession, holder_current};
 
-#[cfg(unix)]
 mod unix;
-#[cfg(unix)]
 pub use unix::*;
 
 #[cfg(target_os = "linux")]
@@ -53,11 +50,6 @@ pub fn logout_linger() -> (Option<bool>, Option<String>) {
 pub fn start_logout_linger() {
     #[cfg(target_os = "linux")]
     systemd::start_logout_linger();
-}
-
-/// Whether foreground observations can distinguish a shell from its jobs.
-pub fn foreground_tracks_jobs() -> bool {
-    cfg!(unix)
 }
 
 /// Run before threads or runtime setup: a launchd launcher forks the core here.
@@ -121,7 +113,6 @@ pub fn holder_can_start_core(session: Option<LoginSession>) -> bool {
 
 /// Daemons must not keep launchd's 256-fd or systemd's 1024-fd soft limit.
 pub(crate) fn raise_nofile_limit() {
-    #[cfg(unix)]
     if let Err(error) = unix::raise_nofile_limit() {
         eprintln!("cannot raise open file limit; using inherited limit: {error}");
     }
@@ -254,32 +245,13 @@ pub fn monitor_host_shutdown() -> impl Sized {
     }
 }
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use windows::*;
-#[cfg(windows)]
-mod windows_exec;
-#[cfg(windows)]
-pub use windows_exec::*;
-#[cfg(windows)]
-mod windows_env;
-#[cfg(windows)]
-mod windows_session;
-
-/// Whether the host is shutting down (Windows also includes logout).
+/// Whether the host is shutting down.
 pub fn host_shutdown_in_progress() -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
-        // Keep USER32 statically linked: first loading it during shutdown can interrupt exit recording.
-        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
-    }
     #[cfg(target_os = "macos")]
     {
         macos_shutdown::in_progress()
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     {
         false
     }
@@ -291,10 +263,6 @@ pub const SSH_LOGIN: &[&str] = &["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
 /// This process's environment, without what isn't UTF-8.
 pub fn utf8_vars() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-}
-
-pub(crate) fn environment_key_eq(key: &std::ffi::OsStr, name: &str) -> bool {
-    if cfg!(windows) { key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)) } else { key == name }
 }
 
 /// Application settings survive a restart; session paths and lifecycle marks do not move.
@@ -329,7 +297,7 @@ pub(crate) fn restored_environment(
     // An SSH launcher's agent is forwarded: it ends with that connection.
     #[cfg(target_os = "macos")]
     let forwarded = SSH_LOGIN.iter().any(|name| current.contains_key(OsStr::new(name)));
-    let named = environment_key_eq;
+    let named = |key: &OsStr, name: &str| key == name;
     let local = |key: &OsStr| {
         let paths = [
             "HOME",
@@ -389,17 +357,6 @@ pub async fn program_env() -> std::collections::BTreeMap<String, String> {
             systemd::apply_session(&mut env, &manager);
         }
     }
-    #[cfg(windows)]
-    {
-        env = tokio::task::spawn_blocking(move || {
-            if let Err(error) = windows_env::refresh(&mut env) {
-                eprintln!("cannot refresh Windows environment; using inherited settings: {error}");
-            }
-            env
-        })
-        .await
-        .expect("environment reader panicked");
-    }
     #[cfg(target_os = "macos")]
     env.remove("XPC_FLAGS");
     env.retain(|k, _| !SSH_LOGIN.contains(&k.as_str()));
@@ -414,8 +371,7 @@ pub fn random_hex() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Signal numbers as the holder protocol carries them (the Unix ones; the
-/// Windows holder maps them onto its own means).
+/// Signal numbers as the holder protocol carries them.
 pub mod signal {
     pub const HUP: i32 = 1;
     pub const INT: i32 = 2;

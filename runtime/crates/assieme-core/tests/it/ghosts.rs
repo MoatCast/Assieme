@@ -2,8 +2,6 @@
 //! Normal terminal ends spare detached programs; losing the holder still
 //! cleans up its abandoned programs, including those ignoring hangup.
 
-#![cfg(unix)] // Windows: windows.rs
-
 use crate::common;
 
 use common::*;

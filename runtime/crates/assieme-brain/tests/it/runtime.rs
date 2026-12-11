@@ -1,6 +1,5 @@
 //! `src/runtime.rs` on the recorded answers in `tests/data/runtime.json`: the
 //! requests reach a fake core, and its replies give the same results and errors.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::runtime::{Runtime, RuntimeError, clean_env};
 use serde_json::{Value, json};

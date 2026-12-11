@@ -1,5 +1,4 @@
 //! What may happen without the person: the ask hook's answers, and the one-off question run read-only.
-#![cfg(unix)]
 use assieme_brain::{ask, askhook};
 use serde_json::json;
 

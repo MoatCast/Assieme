@@ -1,6 +1,5 @@
 //! Money and limits: a daily token limit pauses once, the person's extra raises today's allowance, and a bad limit is
 //! refused. One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;

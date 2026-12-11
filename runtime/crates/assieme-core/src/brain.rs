@@ -158,14 +158,8 @@ fn spawn(path: &str, dir: &Path, core_socket: &Path) -> std::io::Result<tokio::p
     cmd.spawn()
 }
 
-#[cfg(unix)]
 fn answers(sock: &Path) -> bool {
     std::os::unix::net::UnixStream::connect(sock).is_ok()
-}
-
-#[cfg(not(unix))]
-fn answers(_: &Path) -> bool {
-    false
 }
 
 enum Ended {

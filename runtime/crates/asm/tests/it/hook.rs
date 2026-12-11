@@ -3,7 +3,6 @@
 //!
 //! The budget is held against the hook's own time, the CPU time of its shell and itself, and waiting against a
 //! control run at the same moment: on a busy Mac wall time measures the other programs, not the hook.
-#![cfg(unix)]
 use crate::common;
 use assieme_brain::signals::{GATE_TIMEOUT, HOOK_PAYLOAD_MAX};
 use common::{Env, isolated};

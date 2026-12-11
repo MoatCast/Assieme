@@ -1,8 +1,6 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 //! file read, write, edit: an agent's hands on files, here or on a machine.
 
-#![cfg(unix)]
-
 use crate::common;
 
 use common::*;

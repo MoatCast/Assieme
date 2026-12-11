@@ -1,5 +1,4 @@
 //! Every socket method is in the table, and a method with no handler answers "Not ported yet".
-#![cfg(unix)]
 use crate::testkit;
 
 use testkit::recorded as data;

@@ -1,6 +1,5 @@
 //! The screen readers on the recorded answers in `tests/data/screen_readers.json`: the screen
 //! readers of `prompts` and the Activity rows. The HH:MM columns follow the machine's time zone and are left out.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{activity, prompts, util};
 use serde_json::{Value, json};

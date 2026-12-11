@@ -398,7 +398,6 @@ async fn label_and_kill_reply_with_the_record_observed_before_flushing() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_blocked_registry_write_does_not_hold_the_core_lock() {
     use std::os::unix::ffi::OsStrExt;
@@ -479,7 +478,6 @@ fn host_shutdown_is_lost_without_overriding_explicit_actions() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_new_holder_of_another_build_reports_both_identities() {
     let root = crate::test_tmp().join(format!("asm-holder-build-{}", platform::random_hex()));
@@ -517,13 +515,11 @@ fn a_new_holder_of_another_build_reports_both_identities() {
 }
 
 /// A frame no core can read: the reader of a link that gets it fails.
-#[cfg(unix)]
 const GARBAGE: [u8; 9] = [proto::OUTPUT, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
 
 /// A core with one live terminal on a fake holder. Each connection's hello is
 /// answered as told ("welcome", "garbage", or both), and the fake reports
 /// what it saw: connection number, then "hello", "no hello" or "closed".
-#[cfg(unix)]
 fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, mpsc::Receiver<String>) {
     let paths = Paths {
         state: root.join("state"),
@@ -585,7 +581,6 @@ fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, 
     (core, id, reports)
 }
 
-#[cfg(unix)]
 fn reported(reports: &mpsc::Receiver<String>, n: usize) -> Vec<String> {
     let mut seen: Vec<String> = (0..n).map_while(|_| reports.recv_timeout(Duration::from_secs(5)).ok()).collect();
     seen.sort();
@@ -593,12 +588,10 @@ fn reported(reports: &mpsc::Receiver<String>, n: usize) -> Vec<String> {
 }
 
 /// Live and not ended by losing its holder: left for whoever adopts it next.
-#[cfg(unix)]
 fn still_live(core: &Core, id: u32) -> bool {
     core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live() && t.reason.is_none())
 }
 
-#[cfg(unix)]
 #[test]
 fn a_link_whose_reading_fails_reconnects_but_not_twice_in_a_row() {
     let root = crate::test_tmp().join(format!("asm-holder-relink-{}", platform::random_hex()));
@@ -614,7 +607,6 @@ fn a_link_whose_reading_fails_reconnects_but_not_twice_in_a_row() {
     remove_root(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_reconnect_the_holder_never_answers_gives_up_and_frees_holder_start() {
     let root = crate::test_tmp().join(format!("asm-holder-relink-{}", platform::random_hex()));
@@ -630,7 +622,6 @@ fn a_reconnect_the_holder_never_answers_gives_up_and_frees_holder_start() {
     remove_root(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_reconnect_whose_handshake_is_done_is_not_cut_however_slow_the_rest() {
     let root = crate::test_tmp().join(format!("asm-holder-relink-{}", platform::random_hex()));
@@ -652,7 +643,6 @@ fn a_reconnect_whose_handshake_is_done_is_not_cut_however_slow_the_rest() {
     remove_root(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_reconnect_that_fails_leaves_the_holders_terminals_live() {
     let root = crate::test_tmp().join(format!("asm-holder-relink-{}", platform::random_hex()));
@@ -664,7 +654,6 @@ fn a_reconnect_that_fails_leaves_the_holders_terminals_live() {
     remove_root(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn startup_skips_a_holder_that_never_answers_or_speaks_another_protocol_version() {
     let root = crate::test_tmp().join(format!("asm-holder-skip-{}", platform::random_hex()));
@@ -707,7 +696,6 @@ fn startup_skips_a_holder_that_never_answers_or_speaks_another_protocol_version(
     remove_root(&root);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn waiting_for_holder_start_does_not_block_the_core_executor() {
     let root = crate::test_tmp().join(format!("asm-holder-start-{}", platform::random_hex()));

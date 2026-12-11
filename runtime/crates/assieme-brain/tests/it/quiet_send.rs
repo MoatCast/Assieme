@@ -1,6 +1,5 @@
 //! Quiet send end to end with a fake `asm`: a note on a quiet pair is held, an urgent one and a `--now` one go through,
 //! and the deliverer sends the held notes as one batch once the receiver is busy. One test: it sets the environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{quiet, status::Agent};
 

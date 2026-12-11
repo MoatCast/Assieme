@@ -57,7 +57,6 @@ For a script, `asm machine add user@host --name box --install` allows that copy 
 When the OS and CPU match, it copies your current build. Otherwise it stops and asks you to install asm there yourself: there are no release downloads.
 
 SSH passwords, codes, and host-key prompts need a person at a terminal.
-On Windows, use SSH keys or an SSH agent; asm does not share interactive password logins there.
 
 To reach a separate core session on the same host:
 
@@ -139,7 +138,7 @@ Repeat old/new pairs for several edits; all succeed or none do.
 ## When something goes wrong
 
 - Check `asm machine ls` first. It shows the connection state and the last observed asm version.
-- If SSH needs a password or code again, run `asm machine login box` in a terminal. On Windows, fix the keys first and use login to reconnect.
+- If SSH needs a password or code again, run `asm machine login box` in a terminal.
 - If asm is missing or incompatible, use `asm machine update box` to copy this asm there and restart that core. Its terminals keep running.
 - If the connection closes at once, check that the remote login prints no extra text to stdout. The connection carries a byte protocol, not a terminal session.
 - With a custom connection, check that it passes bytes unchanged and does not prompt. Do not request a remote PTY.

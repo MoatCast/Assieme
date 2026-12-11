@@ -1,6 +1,5 @@
 //! `Runtime::ensure_core` starting a core: `asm server start` with the allow-listed environment and quiet send's
 //! folder first on PATH. Its own file: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::runtime::Runtime;
 

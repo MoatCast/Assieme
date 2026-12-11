@@ -1,5 +1,4 @@
 //! quiet's state files on the recorded answers in `tests/data/quiet.json`, and the lock. One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::quiet;
 use serde_json::json;

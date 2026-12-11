@@ -1,6 +1,5 @@
 //! Adding, starting and restarting one agent against a fake core (bug log of 8 December 2026, rows 12, 16, 17, 22,
 //! 23 and 24). Its own file: each test points HOME, XDG_STATE_HOME and PATH at its own folder, one at a time.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::newteam::Starter;
 use assieme_brain::runtime::Runtime;

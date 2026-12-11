@@ -245,12 +245,7 @@ pub(super) fn line_state(m: &Value) -> String {
     let why = m["why"].as_str().map(|w| format!(" ({w})")).unwrap_or_default();
     match m["state"].as_str() {
         Some("needs_login") => {
-            let keys = if cfg!(windows) { "set up its SSH keys, then " } else { "" };
-            format!(
-                "needs login{}: {keys}asm machine login {}",
-                since.unwrap_or_default(),
-                m["name"].as_str().unwrap_or("?")
-            )
+            format!("needs login{}: asm machine login {}", since.unwrap_or_default(), m["name"].as_str().unwrap_or("?"))
         }
         Some("needs_update") => {
             format!("needs an asm update: asm machine update {}", m["name"].as_str().unwrap_or("?"))

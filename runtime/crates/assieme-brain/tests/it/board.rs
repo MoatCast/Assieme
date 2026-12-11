@@ -1,5 +1,4 @@
 //! The person's board changes: Edit…, Remove and their Undo. One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::tasks;
 

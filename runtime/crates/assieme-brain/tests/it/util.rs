@@ -1,5 +1,4 @@
 //! `src/util.rs` on the recorded cases in `tests/data/util.json`.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::util;
 use serde_json::{Value, json};

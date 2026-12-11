@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use crate::common;
 use common::{Env, isolated};
 use std::io::{BufRead, BufReader, Write};

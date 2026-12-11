@@ -1,6 +1,5 @@
 //! A built view with no panes means the view could not be built, not that every agent left: pauses stay.
 //! One test: it sets the process environment.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::{budget, runtime::Runtime};
 use jiff::Timestamp;

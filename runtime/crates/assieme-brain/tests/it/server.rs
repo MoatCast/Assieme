@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::server::{BrainError, By, Loop, Methods, serve, set_key};
 use serde_json::{Value, json};

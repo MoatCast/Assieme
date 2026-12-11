@@ -1,5 +1,4 @@
 //! The testkit itself: the fake core logs sends, kills and spawns; the repository has its commit.
-#![cfg(unix)]
 use crate::testkit;
 use assieme_brain::runtime::Runtime;
 use serde_json::json;
