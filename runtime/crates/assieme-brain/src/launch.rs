@@ -267,6 +267,8 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     c(format!("approvals_reviewer=\"{}\"", if role.ask { "user" } else { "auto_review" }));
     let mut trust = vec![];
     for (e, s, label) in CODEX_EVENTS {
+        // Codex runs PermissionRequest hooks before its auto reviewer answers: only an asking role waits for the person
+        let s = if s == "blocked" && !role.ask { "event" } else { s };
         // A JSON string is a valid TOML basic string.
         c(format!("hooks.{e}=[{{hooks=[{{type=\"command\",command={}}}]}}]", json!(hook_command(s, exe))));
         let key = json!(format!("/<session-flags>/config.toml:{label}:0:0"));
@@ -872,6 +874,16 @@ mod tests {
         assert!(claude(&asks, None, Some("asm")).join(" ").contains("--permission-mode default"));
         let asks = Role { ask: true, ..Role::new("b", "codex") };
         assert!(codex(&asks, Some("asm"), None).join(" ").contains("approvals_reviewer=\"user\""));
+    }
+
+    #[test]
+    fn a_codex_escalation_its_auto_reviewer_answers_is_not_a_question_for_the_person() {
+        let hook = |role: &Role| {
+            let a = codex(role, Some("asm"), None);
+            a.into_iter().find(|x| x.starts_with("hooks.PermissionRequest=")).unwrap()
+        };
+        assert!(hook(&Role::new("b", "codex")).contains("asm hook event"));
+        assert!(hook(&Role { ask: true, ..Role::new("b", "codex") }).contains("asm hook blocked"));
     }
 
     #[test]

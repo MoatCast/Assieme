@@ -67,6 +67,15 @@ test("a question: who waits, the question, numbered answers and a reply link", a
   expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
 });
 
+test("holding up names the agents waiting, else the board card's title, never its id", async () => {
+  b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: "10", summary: null, finished_at: null });
+  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
+  expect(within(screen.getByTestId("card")).getByText("Asking you for 12 min, holding up Retry with backoff")).toBeTruthy();
+  cleanup();
+  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters: ["builder-1"] });
+  expect(within(screen.getByTestId("card")).getByText("Asking you for 12 min, holding up builder-1")).toBeTruthy();
+});
+
 test("Write a reply puts the cursor in this panel's terminal", async () => {
   await show(pane("planner", { state: "asking", fix: Q("Go?") }));
   fireEvent.click(screen.getByRole("button", { name: "Write a reply" }));
