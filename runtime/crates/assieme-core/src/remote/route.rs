@@ -157,12 +157,7 @@ fn line_lost(e: &RpcError) -> bool {
 /// A wait there outlives a dropped line: once the line is back it waits
 /// again, until its own deadline. A run is found again by a label it was
 /// started with; its output is read once it is done.
-async fn forward_waiting(
-    core: &Core,
-    m: &Machine,
-    method: &str,
-    mut params: Value,
-) -> Result<Value, RpcError> {
+async fn forward_waiting(core: &Core, m: &Machine, method: &str, mut params: Value) -> Result<Value, RpcError> {
     let deadline = tokio::time::Instant::now() + deadline_for(core, method, &params);
     let mark = (method == "terminal.run").then(crate::platform::random_hex);
     if let Some(mark) = &mark {
