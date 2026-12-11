@@ -61,3 +61,25 @@ export function TerminalFrame({ title = "Terminal", aside, children }: { title?:
 
 /** Assieme's "A", beside the lines Assieme says. */
 export const AssiemeBadge = () => <span className="ui-badge" role="img" aria-label="Assieme">A</span>;
+
+/** The notice from Paper "v2 — Board: after merge": a raised card with a tick. It goes by itself after `ms`. */
+export function Notice({ children, ms, onDone, action }: {
+  children: ReactNode;
+  ms: number;
+  onDone: () => void;
+  action?: ReactNode;
+}) {
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const t = setTimeout(() => done.current(), ms);
+    return () => clearTimeout(t);
+  }, [ms]); // a new message gets a new `key`; a re-render must not restart the wait
+  return (
+    <div className="notice" role="status">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="var(--color-working)" strokeWidth="2" strokeLinecap="round" /></svg>
+      <div className="notice-text">{children}</div>
+      {action}
+    </div>
+  );
+}

@@ -45,6 +45,9 @@ vi.mock("./Review", () => ({
       <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
     </div>
   ),
+}));
+vi.mock("./ui", async (orig) => ({
+  ...(await orig<typeof import("./ui")>()),
   Notice: ({ children, ms, onDone, action }: { children: React.ReactNode; ms: number; onDone: () => void; action?: React.ReactNode }) => (
     <div>
       <span data-testid="notice">{children}</span>{action}

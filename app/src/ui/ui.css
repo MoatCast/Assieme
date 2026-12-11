@@ -153,3 +153,15 @@
 .modal-empty { margin: 0; font-size: var(--text-sm); color: var(--color-text-soft); }
 .modal-error { margin: 0; font-size: var(--text-sm); color: var(--color-needs-you-text); }
 .modal .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+/* A toast from Review or the window: Paper's raised card, a tick, the words, then Undo. */
+.notice { position: fixed; left: 50%; bottom: var(--spacing-6); transform: translateX(-50%); z-index: 40; width: 440px; max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box;
+  display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3_5) var(--spacing-4); border-radius: var(--radius-card);
+  background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-menu); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.notice svg { flex-shrink: 0; }
+.notice .notice-text { flex: 1 1 0; min-width: 0; }
+.notice .notice-text strong, .notice code { font-family: var(--font-code); font-weight: 400; }
+.notice button { flex-shrink: 0; font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); border: 0; background: none; padding: 0; cursor: pointer; color: var(--color-text);
+  text-decoration: underline 1px; text-underline-position: from-font; }
+.notice button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.notice button:disabled { color: var(--color-text-mute); cursor: default; }

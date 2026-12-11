@@ -1,19 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  computeNewLineNumber, computeOldLineNumber, Decoration, Diff, getChangeKey, getCollapsedLinesCountBetween, Hunk, isDelete,
-  isInsert, parseDiff, type ChangeData, type HunkData,
-} from "react-diff-view";
-import "react-diff-view/style/index.css";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { parseDiff } from "react-diff-view";
 import {
   agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
   reviewSetAsideAndMerge, reviewUnsaved, reviewerStep,
-  type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView,
+  type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { EvidenceNote } from "./EvidenceNote";
+import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
-import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Sheet, Spinner, TextAction } from "./ui";
+import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction } from "./ui";
 import "./Review.css";
 import { errorText, NOT_YET, plural } from "./format";
 import { usePoll } from "./usePoll";
@@ -23,28 +20,6 @@ const Refused = ({ text }: { text: string }) => {
   return <div className="refused">{message} <Details text={detail} /></div>;
 };
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
-
-/** The dark notice from Paper "v2 — Board: after merge". It goes by itself after `ms`. */
-export function Notice({ children, ms, onDone, action }: {
-  children: ReactNode;
-  ms: number;
-  onDone: () => void;
-  action?: ReactNode;
-}) {
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    const t = setTimeout(() => done.current(), ms);
-    return () => clearTimeout(t);
-  }, [ms]); // a new message gets a new `key`; a re-render must not restart the wait
-  return (
-    <div className="notice" role="status">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="var(--color-working)" strokeWidth="2" strokeLinecap="round" /></svg>
-      <div className="notice-text">{children}</div>
-      {action}
-    </div>
-  );
-}
 
 /** Paper marks a check that was not run, like a note, with "!"; a running one shows the spinner. */
 const MARKS: Record<ReviewCheck["state"], ReactNode> = { ok: "✓", bad: "✕", warn: "!", running: <Spinner label={null} />, none: "!" };
@@ -58,7 +33,7 @@ function rich(id: string, text: string): ReactNode {
   return text;
 }
 
-function CheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
+function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
   return (
     <>
       <div className={`check check-${check.state}`}>
@@ -70,185 +45,6 @@ function CheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode
   );
 }
 
-function NoteCard({ note, role, away, busy, onAct }: {
-  note: ReviewNote;
-  role: string;
-  away: boolean;
-  busy: boolean;
-  onAct: (id: string, action: "fix" | "ignore") => void;
-}) {
-  return (
-    <div className="note">
-      <div className="note-head"><span className="mono">{note.author}</span> on line {note.line}{away ? ", which this change no longer includes" : ""}</div>
-      <div className="note-text">{note.text}</div>
-      <div className="note-actions">
-        <Key size="sm" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</Key>
-        <TextAction className="note-ignore" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Ignore</TextAction>
-      </div>
-    </div>
-  );
-}
-
-/** One line number per row, as in Paper: deleted lines keep their old number, the rest show their new one. */
-function gutter({ change, side }: { change: ChangeData; side: "old" | "new" }) {
-  if (side === "old") return null;
-  return isDelete(change) ? computeOldLineNumber(change) : computeNewLineNumber(change);
-}
-
-function firstLine(hunks: HunkData[]): number | undefined {
-  const changes = hunks.flatMap((h) => h.changes);
-  return computeNewLineNumber(changes.find(isInsert) ?? changes[0]) || undefined;
-}
-
-/** Git ends a path that has spaces with a tab on its ---/+++ lines. */
-const samePath = (a: string, b: string) => a.trimEnd() === b;
-const fileIn = (files: ReturnType<typeof parseDiff>, path: string) =>
-  files.find((f) => samePath(f.newPath, path)) ?? files.find((f) => samePath(f.oldPath, path));
-
-function DiffTable({ file, hunks, widgets, selected = [] }: {
-  file: ReturnType<typeof parseDiff>[number];
-  hunks: HunkData[];
-  widgets: Record<string, ReactNode>;
-  selected?: string[];
-}) {
-  return (
-    <Diff viewType="unified" diffType={file.type} hunks={hunks} widgets={widgets} renderGutter={gutter} selectedChanges={selected}
-          className="review-diff">
-          {(hs) => hs.flatMap((h, i) => {
-            const hidden = i ? getCollapsedLinesCountBetween(hs[i - 1], h) : 0;
-            return [
-              ...(hidden > 0 ? [
-                <Decoration key={`gap-${h.content}`} className="unchanged">
-                  <span className="unchanged-mark">⋯</span>
-                  <span>{plural(hidden, "unchanged line")}</span>
-                </Decoration>,
-              ] : []),
-              <Hunk key={h.content} hunk={h} />,
-            ];
-          })}
-    </Diff>
-  );
-}
-
-/** A check's view (conflicts, a comparison, unsaved changes): git's diff, file by file. */
-function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => void }) {
-  const files = useMemo(() => {
-    try {
-      return parseDiff(view.diff);
-    } catch {
-      return [];
-    }
-  }, [view.diff]);
-  return (
-    <>
-      <div className="view-head"><strong>{view.title}</strong><span className="grow" /><TextAction onClick={onBack}>Back to the changes</TextAction></div>
-      {view.files.length > 0 && <p className="view-files">{view.files.join(", ")}</p>}
-      <div className="diff-area">
-        {files.length === 0 ? <p className="diff-message">This change has no lines to show.</p> : files.map((f) => (
-          <div key={`${f.oldPath}>${f.newPath}`}>
-            <div className="file-head"><span className="file-name">{f.newPath === "/dev/null" ? f.oldPath : f.newPath}</span></div>
-            <DiffTable file={f} hunks={f.hunks} widgets={{}} />
-          </div>
-        ))}
-      </div>
-    </>
-  );
-}
-
-/** A step a note's citation opened: its number and time, what it did, and the end of its output. */
-type OpenStep = ReviewerStep & { n: number; when: string | null };
-const RAN = ["Bash", "exec_command"];
-const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
-
-/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
-function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void }) {
-  const back = useRef(onBack);
-  back.current = onBack;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // a sheet or menu open over the review owns Esc
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
-      back.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  const title = step.title === undefined ? null
-    : RAN.includes(step.title) ? "Ran a command" : EDITED.includes(step.title) ? "Edited a file" : step.title;
-  return (
-    <>
-      <div className="step-head">
-        <button type="button" className="step-back" onClick={onBack}>‹ Changes</button>
-        <span className="crumb-sep">/</span>
-        <strong>Step {step.n}</strong>
-        {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
-      </div>
-      <div className="step-area">
-        {title === null ? <p className="step-missing">Assieme could not find this step</p> : (
-          <>
-            <div className="step-title">
-              <h2>{title}</h2>
-              {step.command && <code>{step.command}</code>}
-            </div>
-            {step.output && <pre className="step-output">{step.output}</pre>}
-          </>
-        )}
-        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.</p>
-      </div>
-    </>
-  );
-}
-
-function FileDiff({ data, path, line, busy, onNote }: {
-  data: ReviewData;
-  path: string;
-  line?: number; // a citation's line: marked and scrolled to
-  busy: boolean;
-  onNote: (id: string, action: "fix" | "ignore") => void;
-}) {
-  const area = useRef<HTMLDivElement>(null);
-  const parsed = useMemo(() => {
-    try {
-      return parseDiff(data.diff);
-    } catch {
-      return null; // the file list and Open in editor still work
-    }
-  }, [data.diff]);
-  const file = parsed ? fileIn(parsed, path) : undefined;
-  const notes = data.notes.filter((n) => n.file === path);
-  const hunks = file?.hunks ?? [];
-  const changes = hunks.flatMap((h) => h.changes);
-  const widgets: Record<string, ReactNode> = {};
-  const away: ReviewNote[] = [];
-  for (const note of notes) {
-    const change = changes.find((c) => !isDelete(c) && computeNewLineNumber(c) === note.line);
-    if (!change) away.push(note);
-  }
-  for (const change of changes) {
-    const here = isDelete(change) ? [] : notes.filter((n) => n.line === computeNewLineNumber(change));
-    if (here.length)
-      widgets[getChangeKey(change)] = here.map((n) => <NoteCard key={n.id} note={n} role={data.role} away={false} busy={busy} onAct={onNote} />);
-  }
-  // a new line first; a deleted file has only old lines
-  const cited = !line ? undefined : changes.find((c) => !isDelete(c) && computeNewLineNumber(c) === line)
-    ?? changes.find((c) => isDelete(c) && computeOldLineNumber(c) === line);
-  const selected = cited ? [getChangeKey(cited)] : [];
-  useEffect(() => {
-    area.current?.querySelector(".diff-code-selected")?.scrollIntoView?.({ block: "center" });
-  }, [path, line]);
-  const info = data.files.find((f) => f.path === path);
-  const message = !parsed ? "This diff couldn't be read. Open the file in your editor."
-    : info?.binary ? "This is a binary file, so its changes can’t be shown here."
-    : !hunks.length ? "No lines changed in this file." : null;
-  return (
-    <div className="diff-area" ref={area}>
-      {away.map((n) => <NoteCard key={n.id} note={n} role={data.role} away busy={busy} onAct={onNote} />)}
-      {message ? <p className="diff-message">{message}</p> : file && (
-        <DiffTable file={file} hunks={hunks} widgets={widgets} selected={selected} />
-      )}
-    </div>
-  );
-}
 
 type Dialog = "ask" | "discard" | "merge" | null;
 
@@ -409,11 +205,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             {data.checks.map((c) => c.id === "own-files" && c.state === "warn"
               ? c.text.split("; ").map((seg) => {
                 const other = seg.match(/^(\S+) also changed/)?.[1];
-                return <CheckRow key={seg} check={{ ...c, text: seg }}
+                return <ReviewCheckRow key={seg} check={{ ...c, text: seg }}
                   links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
               })
               : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
-              : <CheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />)}
+              : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />)}
             {open > 0 && (
               <div className="check check-warn">
                 <span className="check-mark">!</span>
