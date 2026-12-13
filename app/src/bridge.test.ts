@@ -11,6 +11,15 @@ vi.mock("@tauri-apps/api/core", () => ({
 const dialogOpen = vi.fn();
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...a: unknown[]) => dialogOpen(...a) }));
 
+type Drag = { payload: { type: string; paths?: string[]; position?: { x: number; y: number } } };
+const page = vi.hoisted(() => ({ drag: (_: unknown): unknown => undefined }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    scaleFactor: async () => 2,
+    onDragDropEvent: async (f: (e: unknown) => unknown) => { page.drag = f; return () => {}; },
+  }),
+}));
+
 import * as bridge from "./bridge";
 
 beforeEach(() => {
@@ -59,8 +68,8 @@ test("typed input is sent one call at a time, in order, each keystroke on its ow
 });
 
 test("readTerminal names the session", async () => {
-  invoke.mockResolvedValue("text");
-  expect(await bridge.readTerminal("default", "t1")).toBe("text");
+  invoke.mockResolvedValue({ text: "text" });
+  expect(await bridge.readTerminal("default", "t1")).toEqual({ text: "text" });
   expect(invoke).toHaveBeenCalledWith("terminal_read", { session: "default", address: "t1" });
 });
 
@@ -111,6 +120,8 @@ test("setup calls use the brain's method names and arguments", async () => {
     [() => bridge.installAgent("codex"), "setup.install_agent", { agent: "codex" }],
     [() => bridge.signinAgent("claude"), "setup.signin_agent", { agent: "claude" }],
     [() => bridge.terminalState("t9"), "setup.terminal_state", { address: "t9" }],
+    [() => bridge.terminalHasFiles("t9", ["a.ts"]), "terminal.has_files", { terminal: "t9", paths: ["a.ts"] }],
+    [() => bridge.terminalOpenFile("t9", "a.ts", 4), "terminal.open_file", { terminal: "t9", path: "a.ts", line: 4 }],
     [() => bridge.installStop("t9"), "setup.install_stop", { address: "t9" }],
   ];
   for (const [call, method, params] of calls) {
@@ -222,4 +233,20 @@ test("the setup and settings calls use the brain's method names", async () => {
     params: { team: "t", role: { ...role, tools_off: ["x"], tools_new: false }, task: "Fix it" }, timeoutS: 120 });
   await bridge.diagnostics();
   expect(invoke).toHaveBeenLastCalledWith("diagnostics");
+});
+
+test("a drop is reported in the page's own points, zoomed or not, and only once it lands", async () => {
+  const run = vi.fn();
+  await bridge.onFileDrop(run);
+  const drag = (type: string) => page.drag({ payload: { type, paths: ["/a.png"], position: { x: 300, y: 150 } } } satisfies Drag);
+  vi.stubGlobal("devicePixelRatio", 2);
+  await drag("enter");
+  await drag("over");
+  expect(run).not.toHaveBeenCalled();
+  await drag("drop");
+  expect(run).toHaveBeenLastCalledWith(["/a.png"], 300, 150);
+  vi.stubGlobal("devicePixelRatio", 3); // ⌘+ to 150%
+  await drag("drop");
+  expect(run).toHaveBeenLastCalledWith(["/a.png"], 200, 100);
+  vi.unstubAllGlobals();
 });

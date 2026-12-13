@@ -318,7 +318,7 @@ fn world_with(team: &str, state: Option<&str>, lists: bool) -> World {
     sh(&project, &["worktree", "add", "-q", "-b", &format!("assieme/{team}/dev"), dev.to_str().unwrap()]);
     let labels = json!({TEAM: team, ROLE: "dev"});
     let rows = match state {
-        Some(s) => json!([{"address": "t1", "labels": labels, "state": "live", "status": {"state": s}}]),
+        Some(s) => json!([{"address": "t1", "labels": labels, "cwd": dev, "state": "live", "status": {"state": s}}]),
         None => json!([]),
     };
     let mut answers = std::collections::HashMap::from([("terminal.kill", json!(null))]);
@@ -349,6 +349,37 @@ impl World {
     fn branch_exists(&self) -> bool {
         has_branch(self.project.to_str().unwrap(), &format!("assieme/{}/dev", self.team))
     }
+}
+
+/// A path in a terminal's output opens only when it is a file inside the agent's copy or the project.
+#[test]
+fn a_terminals_paths_stay_inside_the_copy_and_the_project() {
+    let w = world("t1", true);
+    std::fs::create_dir(w.dev.join("src")).unwrap();
+    std::fs::write(w.dev.join("src/a b.ts"), "a\n").unwrap();
+    std::fs::write(w.project.join("only-main.txt"), "m").unwrap();
+    let outside = w.project.parent().unwrap().join("secret.txt");
+    std::fs::write(&outside, "s").unwrap();
+    std::os::unix::fs::symlink(&outside, w.dev.join("link.txt")).unwrap();
+    let (inside, outside) = (w.dev.join("src/a b.ts"), outside.display().to_string());
+    let paths = [
+        ("src/a b.ts", true),
+        (inside.to_str().unwrap(), true),
+        ("../../../only-main.txt", true),
+        ("src", false),
+        ("src/missing.ts", false),
+        ("link.txt", false),
+        (outside.as_str(), false),
+        ("../../../../secret.txt", false),
+        ("/dev/null", false),
+        ("", false),
+    ];
+    let named: Vec<String> = paths.iter().map(|(p, _)| p.to_string()).collect();
+    let want: Vec<bool> = paths.iter().map(|(_, ok)| *ok).collect();
+    assert_eq!(w.review.has_files("t1", &named).unwrap()["found"], json!(want));
+    let refused = w.review.open_file("t1", &outside, Some(1)).unwrap_err();
+    assert!(refused.message.contains("isn't a file in this agent's copy"), "{}", refused.message);
+    assert!(w.review.has_files("t9", &named).is_err(), "a terminal that isn't a team's");
 }
 
 /// The app asks every 3 seconds: while no ref moves, one git call answers; a new commit or a merged branch shows.

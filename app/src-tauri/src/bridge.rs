@@ -1,7 +1,7 @@
 //! The bridge between the page and the two local services: the brain, which the `assieme` core starts, and Assieme's
 //! runtime (`asm`). Plain functions over Unix sockets, so they are tested without Tauri; `lib.rs` wraps them as commands.
 //! Terminals in the person's own herdr-core sessions are only ever read, never attached.
-use crate::frame::{self, CLOSE, CREDIT, DATA, RESIZE};
+use crate::frame::{self, CLOSE, CREDIT, DATA, FOCUS, RESIZE};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -90,18 +90,22 @@ pub fn call_at(sock: &Path, method: &str, params: Value) -> Result<Value, String
     call_at_with(sock, method, params, std::time::Duration::from_secs(20))
 }
 
-/// A terminal's screen and history as text: the only access to sessions other than `assieme`.
-pub fn read_text_at(sock: &Path, address: &str) -> Result<String, String> {
-    let r = call_at(
+/// A terminal's screen and history as `text`, and `how` it was read: the only access to sessions other than `assieme`.
+pub fn read_text_at(sock: &Path, address: &str) -> Result<Value, String> {
+    call_at_with(
         sock,
         "terminal.read",
         json!({"terminal": address, "lines": 2000}),
-    )?;
-    Ok(r.get("text")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string())
+        READ_WAIT,
+    )
 }
+
+/// The core scrolls a full-screen agent to read its history: up to 15 s, then up to 30 s to put a slow one back
+/// (`limit` and `SLOW_RESTORE_MAX` in stitch.rs).
+const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// History lines a terminal shows above its screen; `HISTORY` in Terminal.tsx keeps as many.
+const HISTORY: usize = 10_000;
 
 /// How long opening a terminal stream waits for each of the core's answers.
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -139,7 +143,7 @@ impl Stream {
         r.read_line(&mut line).map_err(|e| e.to_string())?;
         reply_result(serde_json::from_str(&line).map_err(|e| format!("bad hello reply: {e}"))?)?;
         let attach = json!({"jsonrpc": "2.0", "id": 2, "method": "terminal.attach",
-            "params": {"terminal": address, "cols": cols, "rows": rows, "observe": observe}});
+            "params": {"terminal": address, "cols": cols, "rows": rows, "observe": observe, "history": HISTORY}});
         w.write_all(&frame::encode(0, DATA, attach.to_string().as_bytes()))
             .map_err(|e| e.to_string())?;
         let channel = loop {
@@ -214,8 +218,13 @@ impl Stream {
             .map_err(|_| "the terminal stream has closed".to_string())
     }
 
+    /// What the terminal sends: typing, or its own report that it gained or lost the keyboard, which no person typed.
     pub fn input(&self, data: &[u8]) -> Result<(), String> {
-        self.send(DATA, data)
+        match data {
+            b"\x1b[I" => self.send(FOCUS, &[1]),
+            b"\x1b[O" => self.send(FOCUS, &[0]),
+            _ => self.send(DATA, data),
+        }
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
@@ -233,7 +242,7 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{self, CLOSE, CREDIT, DATA, RESIZE};
+    use crate::frame::{self, CLOSE, CREDIT, DATA, FOCUS, RESIZE};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::{Arc, Mutex, mpsc};
@@ -316,9 +325,10 @@ mod tests {
         assert_eq!(
             (
                 attach["params"]["terminal"].as_str(),
-                attach["params"]["observe"].as_bool()
+                attach["params"]["observe"].as_bool(),
+                attach["params"]["history"].as_u64()
             ),
-            (Some("t1"), Some(true))
+            (Some("t1"), Some(true), Some(10_000))
         );
         let mut credited = 0;
         while credited < 300 * 1024 {
@@ -332,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn resize_frame_is_cols_then_rows_le() {
+    fn resize_typing_and_focus_frames() {
         let sock = temp_sock("resize");
         let rx = fake_core(&sock, 0);
         let (s, _, _) = open(&sock, false);
@@ -347,6 +357,14 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             (1, DATA, b"hi".to_vec())
         );
+        // A focus report as typing would stop a history read and hold agents' messages back.
+        for (report, focused) in [(b"\x1b[O", 0), (b"\x1b[I", 1)] {
+            s.input(report).unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                (1, FOCUS, vec![focused])
+            );
+        }
         s.close();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, CLOSE);
     }
@@ -499,7 +517,7 @@ mod tests {
         assert!(core_socket("assieme").ends_with("assieme/asm.sock"));
         let sock = temp_sock("read");
         let rx = fake_line_server(&sock, "{\"id\":1,\"result\":{\"text\":\"hello\"}}\n");
-        assert_eq!(read_text_at(&sock, "t4").unwrap(), "hello");
+        assert_eq!(read_text_at(&sock, "t4").unwrap()["text"], "hello");
         let req: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
         assert_eq!(
             (req["method"].as_str(), req["params"]["terminal"].as_str()),
@@ -514,6 +532,17 @@ mod real {
     use super::*;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
+
+    /// Point it at a slow full-screen agent with a long history: the app must still be waiting when the read ends.
+    #[test]
+    #[ignore]
+    fn real_core_long_read() {
+        let address = std::env::var("ASSIEME_REAL_TERMINAL").expect("set ASSIEME_REAL_TERMINAL");
+        let started = std::time::Instant::now();
+        let mut r = read_text_at(&core_socket("assieme"), &address).unwrap();
+        let rows = r["text"].take().as_str().unwrap().lines().count();
+        println!("{rows} rows in {:?}: {r}", started.elapsed());
+    }
 
     #[test]
     #[ignore]

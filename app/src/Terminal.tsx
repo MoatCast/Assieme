@@ -5,12 +5,20 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
 import "./Terminal.css";
-import { openTerminal, readTerminal, type TerminalHandle } from "./bridge";
+import { onFileDrop, openTerminal, readTerminal, type TerminalHandle } from "./bridge";
+import { linkHandler, linkProvider, shellPaths } from "./terminalLinks";
+import TerminalFind from "./TerminalFind";
 
 /** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text. */
 type Props = { session: string; address: string; typing?: boolean; onText?: (text: string) => void };
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+const NOTE_MS = 6000;
+const REPAINT_MS = 1000;
+/** Lines kept above the screen; the bridge asks the core for as many (HISTORY in bridge.rs). */
+const HISTORY = 10_000;
+/** Empties the screen and the history: the next bytes bring both again. */
+const CLEAR = "\x1b[?1049l\x1b[H\x1b[2J\x1b[3J";
 
 /** One agent's terminal. `assieme` agents stream live (watch first, "Type here" to type); others are read-only. */
 // The terminal's own palette lives in tokens.css (--color-ansi-*). Its ground and text are --color-terminal and
@@ -34,18 +42,56 @@ export default function Terminal({ session, address, typing: startTyping = false
   const [slowDrawing, setSlowDrawing] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [note, setNote] = useState("");
+  const [link, setLink] = useState(""); // where the link under the pointer goes: an agent's words can hide it
+  const xterm = useRef<Xterm>(null);
+  const [finding, setFinding] = useState<Xterm | null>(null); // the terminal ⌘F was pressed in
   const live = session === "assieme";
   const typingNow = useRef(startTyping);
   typingNow.current = typing;
 
   useEffect(() => {
+    if (!note) return;
+    const gone = setTimeout(() => setNote(""), NOTE_MS);
+    return () => clearTimeout(gone);
+  }, [note]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+      const sheet = document.querySelector("[aria-modal='true']");
+      const all = [...(sheet ?? document).querySelectorAll(".terminal:not(.xterm)")];
+      // the one being used; else the only one; else, among the tiles of All terminals, the one under the pointer
+      const meant = all.find((t) => t.contains(document.activeElement)) ?? (all.length === 1 ? all[0] : all.find((t) => t.matches(":hover")));
+      if (!meant || meant !== outer.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFinding(xterm.current);
+      meant.querySelector<HTMLInputElement>(".terminal-find input")?.select(); // open already: type the next words
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  useEffect(() => {
+    const calls = { hint: setLink, say: setNote };
     const term = new Xterm({
       fontFamily: '"IBM Plex Mono", ui-monospace, monospace', fontSize: 12.5, convertEol: false, theme: theme(),
+      scrollback: HISTORY, linkHandler: linkHandler(calls),
+      allowProposedApi: true, // find marks its matches through it
       screenReaderMode: true, // VoiceOver reads what the agent prints
     });
+    xterm.current = term;
+    if (live) term.registerLinkProvider(linkProvider(term, address, calls));
+    // Shift-Return is a new line in the prompt, not Return: Esc then Return, which Claude Code, Codex and zsh all read so.
     // ⌘L leaves the terminal, which otherwise keeps Tab, Shift-Tab and Escape for the agent. (In the main window,
     // Window's own ⌘L takes it first and goes to the list.)
     term.attachCustomKeyEventHandler((e) => {
+      if (e.key === "Enter" && e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey && !e.isComposing) {
+        e.preventDefault();
+        if (e.type === "keydown") term.input("\x1b\r");
+        return false;
+      }
       if (e.type !== "keydown" || !e.metaKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== "l") return true;
       e.preventDefault();
       term.blur();
@@ -53,13 +99,27 @@ export default function Terminal({ session, address, typing: startTyping = false
       return false;
     });
     const decoder = new TextDecoder();
+    let again = false; // a reconnect: its first bytes paint the history again
     const write = (b: Uint8Array) => {
+      if (again) {
+        term.write(CLEAR);
+        // xterm takes the emptied history for the person scrolling up, and stops there.
+        // shortcut: a fixed second, upgrade if a slow machine's history takes longer to arrive.
+        setTimeout(() => !stopped && term.scrollToBottom(), REPAINT_MS);
+      }
+      again = false;
       term.write(b);
       said.current?.(decoder.decode(b, { stream: true }));
     };
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(box.current!);
+    // xterm has just heard it here for links; further out it would report it to the agent as a plain click, without the ⌘.
+    box.current!.querySelector<HTMLElement>(".xterm-screen")!.addEventListener("mousedown", (e) => {
+      if (!e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
     const useCanvas = () => {
       term.loadAddon(new CanvasAddon());
       setSlowDrawing(true);
@@ -95,6 +155,7 @@ export default function Terminal({ session, address, typing: startTyping = false
           if (stopped) return;
           void handle?.close(); // release the bridge's side of the lost stream
           handle = null;
+          again = true;
           setReconnecting(true);
           retry = setTimeout(connect, BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]);
         });
@@ -109,9 +170,9 @@ export default function Terminal({ session, address, typing: startTyping = false
         if (String(e).includes("finished")) {
           setReconnecting(false);
           setFinished(true); // nothing to reattach to: stop retrying
-          // A pane opened after the agent quit still shows how it ended.
-          void readTerminal(session, address)
-            .then((text) => !stopped && term.write(text.replace(/\r?\n/g, "\r\n")))
+          // A pane opened after the agent quit still shows how it ended. One with history has more than this reads.
+          if (term.buffer.active.baseY === 0) void readTerminal(session, address)
+            .then(({ text }) => !stopped && term.write(CLEAR + text.replace(/\r?\n/g, "\r\n")))
             .catch(() => {});
           return;
         }
@@ -119,8 +180,16 @@ export default function Terminal({ session, address, typing: startTyping = false
         retry = setTimeout(connect, BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]);
       }
     };
+    const drops = live ? onFileDrop((paths, x, y) => {
+      if (!box.current?.contains(document.elementFromPoint(x, y)) || !handle) return;
+      if (address.includes("/")) return setNote("Files on this Mac can’t be dropped into an agent on another machine.");
+      if (paths.some((p) => /\p{Cc}/u.test(p))) return setNote("That file’s name has characters a prompt can’t take.");
+      setTyping(typingNow.current = true);
+      term.paste(shellPaths(paths)); // never sent: the person adds words and presses Return
+      term.focus();
+    }) : null;
     if (live) void connect();
-    else void readTerminal(session, address).then((text) => term.write(text.replace(/\r?\n/g, "\r\n")));
+    else void readTerminal(session, address).then(({ text }) => term.write(text.replace(/\r?\n/g, "\r\n")));
 
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       try {
@@ -137,8 +206,11 @@ export default function Terminal({ session, address, typing: startTyping = false
       clearTimeout(retry);
       observer?.disconnect();
       input.dispose();
+      void drops?.then((off) => off());
       void handle?.close();
       term.dispose();
+      setLink("");
+      setFinding(null);
     };
   }, [session, address, live]);
 
@@ -152,9 +224,15 @@ export default function Terminal({ session, address, typing: startTyping = false
         )}
         {reconnecting && <span className="terminal-note">Reconnecting…</span>}
         {finished && <span className="terminal-note">This agent has finished.</span>}
+        {note && <span className="terminal-note" role="status">{note}</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}
       </div>
-      <div ref={box} className="terminal-screen" />
+      <div className="terminal-view">
+        <div ref={box} className="terminal-screen" />
+        {finding && <TerminalFind term={finding} history={() => readTerminal(session, address)}
+          onClose={() => { setFinding(null); finding.focus(); }} />}
+        {link && <span className="terminal-link">⌘-click to open {link}</span>}
+      </div>
     </div>
   );
 }

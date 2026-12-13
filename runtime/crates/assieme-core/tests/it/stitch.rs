@@ -240,3 +240,68 @@ fn viewers_never_see_the_scrolling_and_a_persons_key_wins() {
     v.shows("keys=x");
     assert!(v.text().contains("line 050"), "the view was restored first:\n{}", v.text());
 }
+
+#[test]
+fn an_agent_that_starts_working_stops_the_read_and_is_put_back() {
+    let s = session();
+    let t = app(&s, &["--lines", "30", "--slow", "60", "--wakes", "6"]);
+    let r = read(&s, &t);
+    assert_eq!((r["how"].as_str(), r["why"].as_str()), (Some("screen"), Some("working")), "{r}");
+    wait_until("put back", || screen(&s, &t).contains("line 030"));
+    let now = screen(&s, &t);
+    assert!(now.trim_end().ends_with("keys="), "a read must not type: {now}");
+}
+
+/// Claude Code scrolls further per notch when the wheel turns quickly: soon a whole page per step.
+#[test]
+fn an_app_that_scrolls_faster_and_faster_is_read_whole() {
+    let s = session();
+    let t = app(&s, &["--lines", "120", "--accelerates"]);
+    let r = read(&s, &t);
+    assert_eq!((r["how"].as_str(), r["complete"].as_bool()), (Some("stitched"), Some(true)), "{r}");
+    assert!(whole(r["text"].as_str().unwrap(), 120), "{}", r["text"]);
+    wait_until("put back", || screen(&s, &t).contains("line 120"));
+}
+
+/// The screen never looks like the start again, so waiting for that would hold a person's keys for ten seconds.
+#[test]
+fn an_agent_that_prints_during_a_read_never_holds_a_persons_keys_for_long() {
+    let s = session();
+    // Mid-read, reported or not; in the first step; at the top of the history; and on the way back down.
+    for flags in [
+        &["--slow", "8", "--wakes", "30"][..],
+        &["--slow", "8", "--wakes", "30", "--silent"],
+        &["--slow", "8", "--wakes", "30", "--accelerates"],
+        &["--slow", "8", "--wakes", "1"],
+        &["--slow", "8", "--wakes", "1", "--silent"],
+        &["--slow", "2", "--wakes-resting", "300"],
+        &["--slow", "2", "--wakes-resting", "300", "--silent"],
+        &["--slow", "2", "--wakes", "300"],
+        &["--slow", "2", "--wakes", "300", "--silent"],
+    ] {
+        let mut all = vec!["--lines", "300", "--prints", "50"];
+        all.extend_from_slice(flags);
+        let t = app(&s, &all);
+        let mut v = Viewer::attach(&s, &t, 100, 30, json!({}));
+        v.shows("line 300");
+        let reader = {
+            let mut cmd = s.cmd();
+            cmd.args(["--json", "read", &t, "--lines", "1000"]);
+            std::thread::spawn(move || serde_json::from_slice::<Value>(&cmd.output().unwrap().stdout).unwrap())
+        };
+        wait_until("printing", || !screen(&s, &t).contains("new=0"));
+        let typed = std::time::Instant::now();
+        for key in [b"a", b"b", b"c"] {
+            v.typed(key);
+        }
+        wait_until("the keys went in", || screen(&s, &t).contains("keys=abc"));
+        let held = typed.elapsed();
+        assert!(held < std::time::Duration::from_secs(2), "{flags:?}: keys held {held:?}");
+        assert_eq!(reader.join().unwrap()["how"], "screen", "{flags:?}");
+        // The newest line is the last row above the status row only at the bottom.
+        let now = screen(&s, &t);
+        let newest = now.split("new=").nth(1).unwrap().trim();
+        assert!(now.contains(&format!("new {newest}\n")), "{flags:?}: not at the bottom:\n{now}");
+        v.shows("keys=abc");
+    }
+}

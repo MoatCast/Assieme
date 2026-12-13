@@ -363,6 +363,21 @@
   "keys": []
  },
  {
+  "method": "terminal.has_files",
+  "keys": [
+   "paths",
+   "terminal"
+  ]
+ },
+ {
+  "method": "terminal.open_file",
+  "keys": [
+   "line",
+   "path",
+   "terminal"
+  ]
+ },
+ {
   "method": "tip.apply",
   "keys": [
    "team",

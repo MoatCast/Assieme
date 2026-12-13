@@ -163,6 +163,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "teams.clear_recent",
     "teams.list",
     "teams.recent",
+    "terminal.has_files",
+    "terminal.open_file",
     "tip.apply",
     "tools.find",
     "tools.suggest",
