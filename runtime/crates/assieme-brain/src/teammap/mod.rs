@@ -635,7 +635,9 @@ impl Brain {
     }
 
     pub fn teams(&self) -> Value {
-        let (_, groups) = self.found(status::now_utc());
+        // off (the default): no team to find, so the app's regular call reads no logs
+        let show = settings::load(None)["show_found_teams"] == true;
+        let groups = if show { self.found(status::now_utc()).1 } else { vec![] };
         let mut out: Vec<Value> = vec![];
         for r in self.assieme_rows(None) {
             let name = text(&r["labels"], team::TEAM);

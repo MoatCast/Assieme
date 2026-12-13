@@ -265,7 +265,7 @@ pub fn collect(
     let mut agents: Vec<Agent> = vec![];
 
     let mut latest: Vec<(String, PathBuf)> = vec![];
-    for p in util::glob(&claude_dir.join("*/*.jsonl")) {
+    for p in crate::adapters::claude_logs(claude_dir) {
         if mtime(&p) < cutoff {
             continue;
         }

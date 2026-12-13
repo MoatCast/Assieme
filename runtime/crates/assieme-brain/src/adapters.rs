@@ -349,6 +349,48 @@ fn recent(paths: Vec<PathBuf>, since: Timestamp) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| mtime(p).is_some_and(|t| t >= cutoff)).collect()
 }
 
+#[cfg(test)]
+thread_local!(static LISTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// A folder's modification time, when its names may be kept, and its paths with the wanted ending, sorted.
+type Listed = (Option<SystemTime>, Vec<PathBuf>);
+
+/// `dir`'s paths ending in `end`, dot names skipped. `before` is used while the folder's modification time is the same:
+/// adding, removing or renaming a file changes it.
+fn list(dir: &Path, end: &str, before: Option<Listed>) -> Listed {
+    let changed = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+    if let Some(b) = before.filter(|b| b.0.is_some() && b.0 == changed) {
+        return b;
+    }
+    // Some file systems keep coarse times: a second change in the same step wouldn't show, so wait until it is past.
+    let settled = changed.filter(|t| t.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(2)));
+    #[cfg(test)]
+    LISTS.with(|c| c.set(c.get() + 1));
+    let read = std::fs::read_dir(dir).and_then(|d| d.map(|e| e.map(|e| e.path())).collect::<std::io::Result<Vec<_>>>());
+    let Ok(mut paths) = read else { return (None, vec![]) };
+    paths.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.') && n.ends_with(end)));
+    paths.sort();
+    (settled, paths)
+}
+
+/// Every `<project>/<session>.jsonl` below `root` (`~/.claude/projects`), sorted. Polls ask for it all the time and
+/// there can be thousands of folders, so only the folders that changed since the last call are listed again.
+pub(crate) fn claude_logs(root: &Path) -> Vec<PathBuf> {
+    static KEPT: LazyLock<Mutex<HashMap<PathBuf, HashMap<PathBuf, Listed>>>> = LazyLock::new(Mutex::default);
+    let mut kept = util::lock(&KEPT);
+    let mut before = kept.remove(root).unwrap_or_default();
+    let top = list(root, "", before.remove(root));
+    let (mut now, mut out) = (HashMap::new(), vec![]);
+    for folder in &top.1 {
+        let logs = list(folder, ".jsonl", before.remove(folder));
+        out.extend(logs.1.iter().cloned());
+        now.insert(folder.clone(), logs);
+    }
+    now.insert(root.into(), top);
+    kept.insert(root.into(), now);
+    out
+}
+
 /// Files called `name` at any depth below `root`, the top included; dot entries skipped.
 pub(crate) fn glob_deep(root: &Path) -> Vec<PathBuf> {
     let options = glob::MatchOptions { require_literal_leading_dot: true, ..Default::default() };
@@ -1039,6 +1081,39 @@ pub(crate) mod tests {
 
     fn claude(d: &Path, since: Timestamp, reuse: Option<&ClaudeReuse>) -> Vec<Session> {
         claude_code(&d.join("claude"), since, false, Some(&d.join("user.json")), None, &[], reuse)
+    }
+
+    #[test]
+    fn claude_logs_lists_only_changed_folders_again() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("projects");
+        for f in ["a/1.jsonl", "b/2.jsonl", "b/.hidden.jsonl", "b/2/subagents/3.jsonl", "b/note.txt", ".c/4.jsonl"] {
+            put(&root.join(f), "");
+        }
+        let names = || {
+            LISTS.with(|c| c.set(0));
+            let got = claude_logs(&root);
+            assert_eq!(got, util::glob(&root.join("*/*.jsonl")));
+            let got = got.iter().map(|p| p.strip_prefix(&root).unwrap().to_str().unwrap().to_string());
+            (got.collect::<Vec<_>>().join(" "), LISTS.with(|c| c.get()))
+        };
+        let settle = || {
+            let old = SystemTime::now() - std::time::Duration::from_secs(60);
+            for dir in [root.clone(), root.join("a"), root.join("b")] {
+                std::fs::File::open(dir).unwrap().set_modified(old).unwrap();
+            }
+        };
+        assert_eq!(names(), ("a/1.jsonl b/2.jsonl".into(), 3));
+        assert_eq!(names().1, 3, "just changed: a second change could have the same time");
+        settle();
+        assert_eq!(names().1, 3);
+        assert_eq!(names(), ("a/1.jsonl b/2.jsonl".into(), 0), "no folder changed");
+        put(&root.join("b/5.jsonl"), "");
+        assert_eq!(names(), ("a/1.jsonl b/2.jsonl b/5.jsonl".into(), 1), "a new session in a known folder");
+        put(&root.join("d/6.jsonl"), "");
+        assert!(names().0.ends_with(" d/6.jsonl"), "a new folder");
+        std::fs::remove_dir_all(root.join("b")).unwrap();
+        assert_eq!(names().0, "a/1.jsonl d/6.jsonl");
     }
 
     #[test]
