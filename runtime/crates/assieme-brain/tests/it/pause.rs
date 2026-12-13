@@ -114,6 +114,29 @@ fn the_card_names_its_rule() {
     assert_eq!(card["text"], "No progress for 10 min after Assieme asked it to try another way.");
 }
 
+/// Row 90: a message that did not arrive leaves the agent paused, with what was held for it.
+#[test]
+fn a_failed_resume_keeps_the_pause_and_its_messages() {
+    let s = scratch("failed");
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    assert!(request(Reason::HighTokens, None, &log));
+    fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
+    assert!(fixes::hold("shop", "dev", "lead", "one more task"));
+    let before = paused_entry();
+    let gone = Runtime::new("t", Some(s.dir.join("no-core.sock")));
+    let reply = fixes::resume("shop", "dev", &gone, Some(&log), Some(t0()), "you");
+    assert_eq!(reply["ok"], false);
+    assert!(
+        reply["detail"].as_str().unwrap().starts_with("dev didn't get the message, so it stays paused: "),
+        "{reply}"
+    );
+    assert_eq!(paused_entry(), before);
+    assert_eq!(fixes::resume("shop", "dev", &rt, Some(&log), Some(t0()), "you")["ok"], true);
+    assert!(paused_entry().is_null());
+}
+
 #[test]
 fn a_second_request_while_queued_or_paused_is_refused() {
     let s = scratch("second");

@@ -317,7 +317,16 @@ fn send_all(rt: &Runtime, x: &Value, texts: &[String]) -> (bool, String) {
     }
 }
 
-/// Let it carry on: RESUME, then the messages held for it.
+/// Its message did not arrive: the pause comes back with the messages held for it, unless a new one took its place.
+fn put_back(team: &str, role: &str, x: &Value) {
+    let _one = lock(&LOCK);
+    let mut st = state();
+    paused(&mut st).entry(format!("{team}/{role}")).or_insert_with(|| x.clone());
+    save(&st);
+}
+
+/// Let it carry on: RESUME, then the messages held for it. Sent after the lock, so the pause is taken out first (a
+/// second press finds none) and put back when the send fails.
 pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>, by: &str) -> Value {
     let now = now.unwrap_or_else(crate::status::now_utc);
     let x = {
@@ -329,7 +338,11 @@ pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Opt
         save(&st);
         x
     };
-    let (ok, detail) = send_all(rt, &x, &[vec![RESUME.to_string()], held(&x)].concat());
+    let (ok, mut detail) = send_all(rt, &x, &[vec![RESUME.to_string()], held(&x)].concat());
+    if !ok {
+        put_back(team, role, &x);
+        detail = format!("{role} didn't get the message, so it stays paused: {detail}");
+    }
     live::record(Record {
         action: "fix_resume",
         agent: role,
@@ -613,6 +626,10 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
     for (team, role, x) in carried {
         // sent after the lock, as resume does
         let (ok, detail) = send_all(rt, &x, &held(&x));
+        if !ok {
+            put_back(&team, &role, &x); // the next look tries again, or logs that they were not delivered
+            continue;
+        }
         live::record(Record {
             action: "fix_resume",
             agent: &role,
