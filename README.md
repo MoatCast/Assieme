@@ -74,6 +74,12 @@ runs while the app is open, and teams brought over from other tools.
 2. **Open it.** Assieme finds the coding agents you already use, with their own sign-ins and plans.
 3. **Choose a project, describe the task and start the team.**
 
+Or let your coding agent install it. Paste this into Claude Code or Codex:
+
+```text
+Install Assieme on this Mac. Follow https://raw.githubusercontent.com/MoatCast/assieme/main/install.md
+```
+
 You need a Mac with Apple silicon and at least one coding agent:
 [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex),
 [Antigravity](https://antigravity.google), [Gemini CLI](https://github.com/google-gemini/gemini-cli),
