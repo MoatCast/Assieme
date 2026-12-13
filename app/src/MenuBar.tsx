@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import {
   activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
   listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, stopTeam, teamsByMachine, windowOpen,
-  type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
+  type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam, type TeamListing,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
-import StopTeamSheet from "./StopTeamSheet";
+import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import { Key, Sheet, TextAction } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
@@ -116,6 +116,8 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [ending, setEnding] = useState<{ team: string; agents: number; asking: string[]; others: string[] } | null>(null); // Stop team asks
+  const [endingAll, setEndingAll] = useState<TeamListing[] | null>(null); // Stop all teams asks
+  const asking = !!ending || !!endingAll;
   const panel = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(() => {
@@ -128,14 +130,14 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); setEnding(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
   }, [pollMs, refresh]);
 
   useLayoutEffect(() => {
-    if (panel.current && !quitting && !ending) void menuFit(panel.current.scrollHeight).catch(() => {});
+    if (panel.current && !quitting && !asking) void menuFit(panel.current.scrollHeight).catch(() => {});
   });
 
   const press: Press = async (team, item, b) => {
@@ -197,14 +199,29 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       setNote(errorText(e));
     }
   };
-  const closeStop = useCallback(() => { setEnding(null); void quitSheet(false); }, []);
+  const askStopAll = async () => {
+    setNote("");
+    try {
+      const { teams } = await listTeams();
+      if (!assiemeTeams(teams).here.length) return refresh(); // they stopped meanwhile
+      await quitSheet(true);
+      setEndingAll(teams);
+    } catch (e) {
+      setNote(errorText(e));
+    }
+  };
+  const closeStop = useCallback(() => { setEnding(null); setEndingAll(null); void quitSheet(false); }, []);
   // Escape closes the panel, like any menu; with a sheet open it closes the sheet first.
   useEffect(() => {
     if (quitting) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") ending ? closeStop() : void menuHide().catch(() => {}); };
+    const onKey = (e: KeyboardEvent) => { 
+      if (e.key !== "Escape") return;
+      if (!asking) void menuHide().catch(() => {});
+      else if (panel.current?.querySelector("button:not(:disabled)")) closeStop(); // not while teams are being stopped
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [quitting, ending, closeStop]);
+  }, [quitting, asking, closeStop]);
   useEffect(() => {
     if (!quitting) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !stopping) keepRunning(); };
@@ -234,6 +251,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
 
   if (ending)
     return <div ref={panel}><StopTeamSheet {...ending} stop={async () => { await stopTeam(ending.team); closeStop(); }} onClose={closeStop} /></div>;
+  if (endingAll) return <div ref={panel}><StopAllSheet teams={endingAll} onClose={closeStop} /></div>;
 
   return (
     <div className="mb-panel" ref={panel}>
@@ -274,6 +292,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       {line && <div className="mb-foot">{line}</div>}
       <div className="mb-line" />
       {!off && here.map((t) => <button type="button" className="mb-item" key={t.name} onClick={() => void askStop(t.name)}>Stop <Code>{t.name}</Code>…</button>)}
+      {!off && here.length > 1 && <button type="button" className="mb-item" onClick={() => void askStopAll()}>Stop all teams…</button>}
       <button type="button" className="mb-item" onClick={() => void quit()}>Quit Assieme…</button>
     </div>
   );

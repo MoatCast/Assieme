@@ -96,6 +96,10 @@ b.onOpen.mockImplementation(async (run: typeof opened) => { opened = run; return
 b.onOpenSettings.mockImplementation(async (run: () => void) => { settingsAsked = run; return () => {}; });
 b.onNewTeam.mockImplementation(async (run: () => void) => { newTeamAsked = run; return () => {}; });
 b.onPalette.mockResolvedValue(() => {});
+const file: Record<string, () => void> = {}; // the File menu's stop items
+for (const item of ["onStopTeam", "onStopAll"] as const) b[item].mockImplementation(async (run: () => void) => { file[item] = run; return () => {}; });
+b.stopMenu.mockResolvedValue(undefined);
+const pressFile = (item: "onStopTeam" | "onStopAll") => act(() => file[item]());
 beforeEach(() => {
   b.setSetting.mockReset();
   b.setSetting.mockResolvedValue({});
@@ -177,11 +181,11 @@ test("teams on another machine are grouped under it, after this Mac", async () =
   expect(groups[1].textContent).toContain("Keeps working while this Mac sleeps");
 });
 
-test("Stop team asks first, from the menu or ⌘.; keeping one agent running is the ivory key", async () => {
+test("Stop team asks first, from the window's menu or File's; keeping one agent running is the ivory key", async () => {
   const b = await import("./bridge") as unknown as { stopTeam: ReturnType<typeof vi.fn> };
   render(<Shell />);
   await flush();
-  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  pressFile("onStopTeam");
   const sheet = screen.getByRole("dialog", { name: "Stop beta?" });
   expect(sheet.textContent).toContain("1 agent stops. Its work stays in its own copy, ready to review, and b’s question waits for you.");
   expect(screen.getByRole("button", { name: "Keep it running" }).className).toContain("primary");
@@ -194,12 +198,54 @@ test("Stop team asks first, from the menu or ⌘.; keeping one agent running is 
   expect(b.stopTeam).toHaveBeenCalledWith("beta");
 });
 
+test("File's stop items are greyed out until a team runs here, and under a sheet", async () => {
+  snap.current = SNAP([]);
+  const first = render(<Shell />);
+  await flush();
+  expect(b.stopMenu).toHaveBeenLastCalledWith(false, false);
+  first.unmount();
+  snap.current = SNAP([row("alpha", "a")]);
+  render(<Shell />);
+  await flush();
+  expect(b.stopMenu).toHaveBeenLastCalledWith(true, true);
+  pressFile("onStopTeam");
+  expect(b.stopMenu).toHaveBeenLastCalledWith(false, false);
+});
+
+test("Stop All Teams… asks for every team on this Mac; one that can't be stopped stays on the sheet, with why", async () => {
+  const listed = { teams: [{ name: "alpha", kind: "assieme", agents: 5, asking: ["planner"] }, { name: "beta", kind: "assieme", agents: 3, asking: [] },
+    { name: "mine", kind: "found", agents: 2 }, { name: "ml", kind: "assieme", agents: 2, host: "gpu-box" }], found_agents: [] };
+  b.listTeams.mockResolvedValueOnce(listed).mockResolvedValueOnce(listed); // the window's own poll, then the question
+  b.stopTeam.mockImplementation((t: string) => (t === "alpha" ? Promise.reject(new Error("The service didn’t answer.")) : Promise.resolve({ stopped: 3 })));
+  render(<Shell />);
+  await flush();
+  b.stopTeam.mockClear();
+  pressFile("onStopAll");
+  await flush();
+  const sheet = screen.getByRole("dialog", { name: "Stop all teams on this Mac?" });
+  expect(sheet.textContent).toContain("8 agents in alpha and beta stop. Their work stays in their own copies, ready to review, and planner’s question waits for you.");
+  expect(sheet.textContent).toContain("ml keeps running on gpu-box.");
+  expect(sheet.textContent).not.toContain("mine");
+  expect(document.activeElement?.textContent).toBe("Keep them running");
+  expect(b.stopTeam).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
+  await flush();
+  expect(b.stopTeam.mock.calls).toEqual([["alpha"], ["beta"]]);
+  expect(screen.getByRole("alert").textContent).toBe("alpha couldn’t be stopped. The service didn’t answer.");
+  expect(sheet.textContent).toContain("5 agents in alpha stop.");
+  b.stopTeam.mockReset().mockResolvedValue({ stopped: 5 });
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await flush();
+  expect(b.stopTeam.mock.calls).toEqual([["alpha"]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("who needs you comes from the service: a question it found counts though the terminal shows no prompt", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("beta", "b2")]);
   b.listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", asking: ["b2"] }, { name: "alpha", asking: [] }], found_agents: [] });
   render(<Shell />);
   await flush();
-  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  pressFile("onStopTeam");
   expect(screen.getByRole("dialog", { name: "Stop beta?" }).textContent).toContain("2 agents stop. Their work stays in their own copies, ready to review, and b2’s question waits for you.");
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   fireEvent.click(switcher());

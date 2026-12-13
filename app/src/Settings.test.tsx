@@ -226,7 +226,7 @@ test("notifications: all three switches work", async () => {
   expect(b.setSetting).toHaveBeenCalledWith("notify.finished", false);
 });
 
-test("Stop asks first; Keep it running changes nothing", async () => {
+test("Stop asks the window's own question; Keep them running changes nothing", async () => {
   b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 6, need: 1, roles: ["planner", "builder"] }, { name: "docs", kind: "found", agents: 2 },
     { name: "ml", kind: "assieme", agents: 2, host: "gpu-box" }], found_agents: [] });
   b.stopTeam.mockResolvedValue({ stopped: 6 });
@@ -239,11 +239,11 @@ test("Stop asks first; Keep it running changes nothing", async () => {
   expect(screen.queryByRole("button", { name: "Stop docs" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Stop ml" })).toBeNull(); // a team on another machine is stopped there
   fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
-  fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   expect(b.stopTeam).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
-  expect(screen.getByText(/ends its 6 agents/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Stop the team" }));
+  expect(screen.getByRole("dialog", { name: "Stop shop?" }).textContent).toContain("6 agents stop. Their work stays in their own copies, ready to review. docs keeps running on this Mac.");
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
   await flush();
   expect(b.stopTeam).toHaveBeenCalledWith("shop");
 });

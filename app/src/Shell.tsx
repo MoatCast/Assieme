@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
+import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
@@ -12,7 +12,7 @@ import { NewTask } from "./Board";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
 import Settings from "./Settings";
-import StopTeamSheet from "./StopTeamSheet";
+import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import TeamBrief from "./TeamBrief";
 import Window from "./Window";
 import type { OpenLink } from "./useWindowSelection";
@@ -89,6 +89,7 @@ export default function Shell() {
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
   const [connecting, setConnecting] = useState(false);
   const musicians = useMusicianMode();
   // First run's setup steps cover the window: its Settings strip behind them takes no Tab stop.
@@ -176,7 +177,7 @@ export default function Shell() {
   );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || adding || briefing || tasking || settings || stopping || connecting;
+  const covered = creating || adding || briefing || tasking || settings || stopping || !!stoppingAll || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? askingByTeam[team] : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
@@ -184,12 +185,24 @@ export default function Shell() {
   // Another team needs you: a coral dot by the machine name (Paper "another team needs you").
   const otherNeeds = teamsByMachine(snap, names, askingByTeam).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
   const canStop = shown === "window" && started && !away && !covered;
+  const canStopAll = !covered && (snap?.teams ?? []).some((t) => t.state === "live" && !t.machine);
+  useEffect(() => { void stopMenu(canStop, canStopAll).catch(() => {}); }, [canStop, canStopAll]);
+  const askStopAll = async () => {
+    try {
+      const { teams } = await listTeams();
+      if (assiemeTeams(teams).here.length) setStoppingAll(teams);
+      else setNotice("No team is running on this Mac.");
+    } catch (e) {
+      setNotice(errorText(e));
+    }
+  };
+  // The File menu's items: greyed out while they can't be used, but a press can be under way as that changes.
+  const menu = useRef({ one: () => {}, all: () => {} });
+  menu.current = { one: () => { if (canStop) setStopping(true); }, all: () => { if (canStopAll) void askStopAll(); } };
   useEffect(() => {
-    if (!canStop) return;
-    const onKey = (e: KeyboardEvent) => e.metaKey && e.key === "." && (e.preventDefault(), setStopping(true));
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [canStop]);
+    const offs = [onStopTeam(() => menu.current.one()), onStopAll(() => menu.current.all())];
+    return () => offs.forEach((off) => void off.then((f) => f()));
+  }, []);
   const stop = async () => {
     setStopping(false);
     try {
@@ -296,6 +309,7 @@ export default function Shell() {
       {stopping && team && (
         <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} stop={stop} onClose={() => setStopping(false)} />
       )}
+      {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(
         <ConnectMachine onClose={() => setConnecting(false)} onUse={() => setConnecting(false)} />, document.body,
       )}

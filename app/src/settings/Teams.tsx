@@ -4,6 +4,7 @@ import { guessSeat } from "../band";
 import { listTeams, setSetting, setTeamDefaults, stopTeam, type AgentKind, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
 import { agentsCount, errorText } from "../format";
 import { PLAIN_TEXT, Key, Segmented, Sheet, Toggle } from "../ui";
+import StopTeamSheet from "../StopTeamSheet";
 import { Head, Row } from "./parts";
 
 /** One line for a team: where it started and who is on it. */
@@ -63,18 +64,6 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
   const showFound = (on: boolean) => {
     void setSetting("show_found_teams", on).then((v) => { onValues(v); setError(""); void load(); }).catch((e) => setError(String(e)));
   };
-  const [stoppingNow, setStoppingNow] = useState(false);
-  const stop = async () => {
-    setStoppingNow(true);
-    try {
-      await stopTeam(stopping!.name);
-    } catch (e) {
-      setError(String(e));
-    }
-    setStoppingNow(false);
-    setStopping(null);
-    void load();
-  };
   const defaults = values?.defaults ?? { agent: null, model: null, level: null, container: false };
   return (
     <>
@@ -123,10 +112,9 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
       {error && <p className="set-error">{error}</p>}
       {editing && <DefaultsSheet field={editing} current={defaults} onClose={() => setEditing(null)} onSaved={(v) => { onValues(v); setEditing(null); }} />}
       {stopping && (
-        <Sheet title={`Stop ${stopping.name}?`} onClose={() => setStopping(null)}
-          actions={<><Key onClick={() => setStopping(null)}>Keep it running</Key><Key kind="primary" disabled={stoppingNow} onClick={stop}>Stop the team</Key></>}>
-          <p className="set-empty">This ends its {agentsCount(stopping.agents)} and anything they’re doing right now. Their copies and files stay, so no committed or saved work is lost.</p>
-        </Sheet>
+        <StopTeamSheet team={stopping.name} agents={stopping.agents} asking={stopping.asking ?? []}
+          others={(teams ?? []).filter((t) => !t.host && t.name !== stopping.name).map((t) => t.name)}
+          stop={async () => { await stopTeam(stopping.name); setStopping(null); void load(); }} onClose={() => setStopping(null)} />
       )}
     </>
   );

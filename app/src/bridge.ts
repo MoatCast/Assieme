@@ -846,6 +846,10 @@ export const onOpenSettings = (run: () => void) => listen("assieme-settings", ()
 export const onNewTeam = (run: () => void) => listen("assieme-new-team", () => run());
 /** Command Palette (⌘K) in the View menu. */
 export const onPalette = (run: () => void) => listen("assieme-palette", () => run());
+/** Stop Team… (⌘.) and Stop All Teams… in the File menu; `stopMenu` says which of them can be chosen now. */
+export const onStopTeam = (run: () => void) => listen("assieme-stop-team", () => run());
+export const onStopAll = (run: () => void) => listen("assieme-stop-all", () => run());
+export const stopMenu = (team: boolean, all: boolean) => invoke<void>("stop_menu", { team, all });
 export const notificationsPause = () => call<MenuState>("notifications.pause");
 export const notificationsResume = () => call<MenuState>("notifications.resume");
 export const notificationsOff = () => invoke<boolean>("notifications_off");

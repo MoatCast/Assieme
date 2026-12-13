@@ -304,8 +304,20 @@ async fn notification_settings_open() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The Mac's standard menu, plus Settings… (⌘,) under About, New Team (⌘N) at the top of File, where Mac apps keep them,
-/// and Command Palette… (⌘K) at the top of View. The window's other keys (⌘1–⌘9, ⌘J) stay in the page: as menu keys
+/// File's Stop Team… and Stop All Teams…: the page says when each can be chosen.
+struct StopItems(
+    tauri::menu::MenuItem<tauri::Wry>,
+    tauri::menu::MenuItem<tauri::Wry>,
+);
+
+#[tauri::command]
+fn stop_menu(items: tauri::State<StopItems>, team: bool, all: bool) -> Result<(), String> {
+    items.0.set_enabled(team).map_err(|e| e.to_string())?;
+    items.1.set_enabled(all).map_err(|e| e.to_string())
+}
+
+/// The Mac's standard menu, plus Settings… (⌘,) under About, New Team (⌘N), Stop Team… (⌘.) and Stop All Teams… at the top
+/// of File, where Mac apps keep them, and Command Palette… (⌘K) at the top of View. The window's other keys (⌘1–⌘9, ⌘J) stay in the page: as menu keys
 /// they would fire while a text field or a terminal has focus.
 fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
@@ -338,7 +350,15 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                 &MenuItem::with_id(app, "new-team", "New Team", true, Some("CmdOrCtrl+N"))?,
                 0,
             )?;
-            sub.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+            let one =
+                MenuItem::with_id(app, "stop-team", "Stop Team…", false, Some("CmdOrCtrl+."))?;
+            let all = MenuItem::with_id(app, "stop-all", "Stop All Teams…", false, None::<&str>)?;
+            let line = PredefinedMenuItem::separator(app)?;
+            sub.insert_items(
+                &[&line, &one, &all, &PredefinedMenuItem::separator(app)?],
+                1,
+            )?;
+            app.manage(StopItems(one, all));
         } else if sub.text()? == "View" {
             sub.insert(
                 &MenuItem::with_id(
@@ -428,6 +448,8 @@ pub fn run() {
                 "settings" => "assieme-settings",
                 "new-team" => "assieme-new-team",
                 "palette" => "assieme-palette",
+                "stop-team" => "assieme-stop-team",
+                "stop-all" => "assieme-stop-all",
                 _ => return,
             };
             menubar::open_window(app, None, None, None);
@@ -460,6 +482,7 @@ pub fn run() {
             notifications_ask,
             window_open,
             menu_fit,
+            stop_menu,
             notifications_off,
             notification_settings_open,
             cli_status,
