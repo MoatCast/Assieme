@@ -49,7 +49,7 @@ test("the container line names the unavailable action only when it is given one"
 
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
   const style = document.createElement("style");
-  style.textContent = boardCss; // its .field is a column of label and input
+  style.textContent = boardCss; // it stacks its fields in a column
   document.head.append(style);
   render(<AgentKindPicker look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
   const btn = screen.getByRole("button", { name: /Agent: Claude Code/ });

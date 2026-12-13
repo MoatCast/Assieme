@@ -85,7 +85,7 @@ function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: s
   return (
     <Sheet title="Give it to…" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
-      <label className="field">
+      <label className="board-field">
         <span>{card.title}</span>
         <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="">Not assigned yet</option>
@@ -112,7 +112,7 @@ const TitleField = forwardRef<HTMLInputElement, { title: string; setTitle: (t: s
       setMoved(true);
     };
     return (
-      <label className="field">
+      <label className="board-field">
         <span>What needs doing</span>
         <input {...PLAIN_TEXT} ref={ref} value={title} aria-label="What needs doing" onChange={(e) => { setMoved(false); change(e.target.value); }} />
         {(title.length >= MAX_TITLE - 20 || moved) && (
@@ -130,7 +130,7 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
     <Sheet title="Edit task" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={!title.trim()} onClick={() => onSave({ title: title.trim(), note })}>Save</Key></>}>
       <TitleField title={title} setTitle={setTitle} setNote={setNote} />
-      <label className="field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <label className="board-field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Sheet>
   );
 }
@@ -181,7 +181,7 @@ export function NewTask({ team, roles, onClose }: {
       </>}>
       <form id="new-task" className="new-task" onSubmit={add}>
         <TitleField ref={first} title={title} setTitle={setTitle} setNote={setNote} />
-        <label className="field">
+        <label className="board-field">
           <span>Give it to</span>
           <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">Not assigned yet</option>
@@ -189,7 +189,7 @@ export function NewTask({ team, roles, onClose }: {
           </select>
           <small>Or choose “Not assigned yet”. The planner, or you, can hand it out later.</small>
         </label>
-        <label className="field">
+        <label className="board-field">
           <span>Notes <em>Optional</em></span>
           <textarea {...PLAIN_TEXT} rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
         </label>

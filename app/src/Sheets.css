@@ -29,10 +29,6 @@
 .wakers span { padding: 6px 10px; background: var(--color-ground); border-radius: var(--radius-key); color: var(--color-text-soft); }
 .wakers code { font-family: var(--font-code); font-size: var(--text-sm); }
 
-.field { display: flex; flex-direction: column; gap: 6px; }
-.field > span, .field > div.label { font-weight: 500; }
-.field input, .field select, .field textarea { padding: 8px 12px; border: 1px solid var(--color-control-edge); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; line-height: 18px; }
-.field textarea { resize: vertical; line-height: 19px; }
 /* Team brief, from Paper "v2 — Team: team brief". */
 
 .decision { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
@@ -43,7 +39,6 @@
 .decision code { font-family: var(--font-code); }
 .decision .link { flex-shrink: 0; padding: 0; background: none; border: 0; color: var(--color-text-soft); line-height: 18px; }
 .decisions .none { margin: 0; padding: 10px 0; border-top: 1px solid var(--color-border); color: var(--color-text-soft); }
-.field input.mono, .field select.mono { font-family: var(--font-code); }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pills button { padding: 6px 12px; background: none; border: 1px solid var(--color-border-strong); border-radius: var(--radius-key); color: var(--color-text); line-height: 16px; }
 .pills button.on { background: var(--color-text); border-color: var(--color-text); color: var(--color-key-text); font-weight: 500; }
@@ -56,7 +51,7 @@
 .detail-instrument { display: flex; flex-direction: column; gap: 10px; }
 .instrument-tiles { display: flex; gap: 6px; flex-wrap: wrap; }
 .instrument-tiles button { width: 44px; height: 56px; display: flex; align-items: center; justify-content: center; padding: 0;
-  border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); cursor: pointer; }
+  border: 1px solid var(--color-border); border-radius: var(--radius-row); background: var(--color-surface); cursor: pointer; }
 .instrument-tiles button.on { border: 2px solid var(--color-text); background: var(--color-raised); }
 .instrument-tiles button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -89,7 +84,7 @@ textarea.sp-input { resize: vertical; }
   border: 0; border-radius: var(--radius-key-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer;
   color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
 .sp-pick.mono { font-family: var(--font-code); }
-.sp-pick.sp-field { border-radius: var(--radius-row); } /* not "field": Board.css stacks a .field in a column (bug 7) */
+.sp-pick.sp-field { border-radius: var(--radius-row); }
 .sp-pick[aria-expanded="true"] { box-shadow: var(--color-text) 0 0 0 1px inset; }
 .sp-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .sp-pick:disabled { color: var(--color-text-mute); cursor: default; }
