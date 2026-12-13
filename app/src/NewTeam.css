@@ -4,6 +4,9 @@
 .setup-page > :not(.setup-stage) { position: relative; z-index: 1; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
 .setup-page > :not(.setup-stage):has(.ui-menu) { z-index: 2; }
+/* The page scrolls under its bar: Back, Cancel and the window's own buttons stay clear of the text. */
+.setup-page > .setup-bar { position: sticky; top: 0; z-index: 3; }
+.setup-page > .setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
 .setup-page code { font-family: var(--font-code); }
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }

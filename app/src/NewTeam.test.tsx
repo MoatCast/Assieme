@@ -193,6 +193,23 @@ test("own words change the team, report it with Undo, and Undo puts the agents b
   expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
 });
 
+test("a change that fails says so right under the field, above the last change's list, and scrolls into view (row 84)", async () => {
+  const into = vi.fn();
+  Element.prototype.scrollIntoView = into;
+  b.draftEdit.mockResolvedValueOnce({ roles: [r("builder", { kind: "builder" })], why: "", questions: [] }).mockRejectedValueOnce(new Error("Claude Code gave no answer"));
+  await open();
+  await toTeam();
+  const words = screen.getByLabelText("Change the team in your own words");
+  for (const value of ["one builder", "add a tester"]) {
+    fireEvent.change(words, { target: { value } });
+    fireEvent.keyDown(words, { key: "Enter" });
+    await flush();
+  }
+  const error = screen.getByRole("alert");
+  expect(error.previousElementSibling).toHaveClass("own-words");
+  expect(into.mock.contexts).toContain(error);
+});
+
 test("with Claude Code and Codex installed, the person picks who changes the team, and the pick is remembered", async () => {
   localStorage.removeItem("assieme.team-editor");
   b.draftEdit.mockResolvedValue({ roles: [r("builder", { kind: "builder" })], why: "", questions: [] });

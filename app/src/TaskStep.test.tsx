@@ -71,3 +71,12 @@ test("the task field leaves macOS autocorrect off, so calc.py stays calc.py", as
   expect(f).toHaveAttribute("autocorrect", "off");
   expect(f).toHaveAttribute("autocapitalize", "off");
 });
+
+test("the bar covers the page's text once it scrolls (row 86)", () => {
+  show();
+  const page = document.querySelector(".setup-page")!, bar = page.querySelector(".setup-bar")!;
+  expect(bar).not.toHaveClass("over");
+  page.scrollTop = 40;
+  fireEvent.scroll(page);
+  expect(bar).toHaveClass("over");
+});

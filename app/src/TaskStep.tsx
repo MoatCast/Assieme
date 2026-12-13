@@ -12,10 +12,11 @@ const STARTERS = ["Review the code for bugs", "Add missing tests", "Bring the RE
 export function SetupPage({ stage, onBack, onCancel, children, footer, className = "" }: {
   stage?: ReactNode; onBack?: () => void; onCancel?: () => void; children: ReactNode; footer?: ReactNode; className?: string;
 }) {
+  const [scrolled, setScrolled] = useState(false); // at the top the bar is clear, so the stage shows behind it
   return (
-    <div className={`setup-page ${className}`.trim()}>
+    <div className={`setup-page ${className}`.trim()} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
       {stage}
-      <div className="setup-bar" data-tauri-drag-region>
+      <div className={`setup-bar${scrolled ? " over" : ""}`} data-tauri-drag-region>
         {onBack && <button type="button" className="setup-bar-action" onClick={onBack}>‹ Back</button>}
         {onCancel && <button type="button" className="setup-bar-action cancel" onClick={onCancel}>Cancel</button>}
       </div>

@@ -42,6 +42,8 @@ const WHY: Record<string, string> = {
   full: "a planner splits the work for 3 builders, a reviewer and a tester.",
 };
 type Page = "task" | "team" | "other" | "rules" | "bring";
+/** A message below the visible part of the page scrolls into view when it appears. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 const REVIEW = [["every", "Every change"], ["end", "At the end"], ["decide", "Decide for me"]] as const;
 const PRIORITY = [["lean", "Fewer tokens"], ["fast", "Faster"], ["decide", "Decide for me"]] as const;
 
@@ -514,8 +516,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                     : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
                   <span className="own-words-hint">{"  Return ↵"}</span></>}
               </div>
+              {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
               {report && <ChangeList by={report.by} changes={report.changes} onUndo={edits.undoChange} />}
-              {changeError && <p className="row-error" role="alert">{changeError}</p>}
               {!report && (
                 <div className="team-questions">
                   <b>Or answer two questions, and Assieme adjusts the team</b>
