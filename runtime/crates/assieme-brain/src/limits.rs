@@ -8,16 +8,15 @@
 use crate::adapters::{mtime_or_zero, seconds};
 use crate::prelude::*;
 use crate::status::tail_rows;
-use crate::util;
 use serde_json::json;
 
 const NEWEST: usize = 5; // logs per kind read: the account's latest state is in the newest ones
 const TAIL: u64 = 128 * 1024;
 
-fn newest(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.sort_by(|a, b| mtime_or_zero(b).total_cmp(&mtime_or_zero(a))); // stable: equal times keep their order
-    paths.truncate(NEWEST);
-    paths
+fn newest(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut timed: Vec<(f64, PathBuf)> = paths.into_iter().map(|p| (mtime_or_zero(&p), p)).collect();
+    timed.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: equal times keep their order
+    timed.into_iter().take(NEWEST).map(|(_, p)| p).collect()
 }
 
 /// (seconds since 1970, row) for every timed row in the tails of these logs, oldest first.
@@ -133,7 +132,7 @@ fn claude(paths: &[PathBuf], now: f64) -> Option<Value> {
 pub fn read(claude_dir: &Path, codex_dir: &Path, now: Timestamp) -> Result<Value, BrainError> {
     let now = seconds(now);
     let mut out = Map::new();
-    if let Some(c) = claude(&newest(util::glob(&claude_dir.join("*/*.jsonl"))), now) {
+    if let Some(c) = claude(&newest(crate::adapters::claude_logs(claude_dir)), now) {
         out.insert("claude".into(), c);
     }
     if let Some(c) = codex(&newest(crate::adapters::glob_deep(codex_dir)), now) {

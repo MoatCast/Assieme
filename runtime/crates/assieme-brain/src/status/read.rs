@@ -295,7 +295,7 @@ pub fn transcripts(
     let rules = |cwd: &str| rules_stamped(cwd, &user);
     let recent = |p: &PathBuf| crate::adapters::mtime_or_zero(p) >= cutoff;
     let mut out = vec![];
-    for p in util::glob(&claude_dir.join("*/*.jsonl")).into_iter().filter(recent) {
+    for p in crate::adapters::claude_logs(claude_dir).into_iter().filter(recent) {
         if let Ok((a, _)) = claude_log(&p, false, true, &rules)
             && a.last.is_some()
         {
