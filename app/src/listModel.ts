@@ -50,9 +50,10 @@ function askedTo(fix: ActivityRow, role: string) {
   return m ? m[1].replace(/\.$/, "") : "checking its fix";
 }
 
-/** The question in a few words: its first sentence after a "Status: needs a decision.", cut at 40 characters. */
+/** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
 function short(q: string) {
-  const first = q.replace(/^status: [^.?!]*\.\s+/i, "").split(/(?<=[?.!])\s/)[0].trim();
+  const all = q.split(/(?<=[?.!])\s/);
+  const first = (all.find((s) => s.trim().endsWith("?")) ?? all[0]).trim();
   return first.length > 40 ? `${first.slice(0, 39).trimEnd()}…` : first;
 }
 
