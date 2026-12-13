@@ -72,6 +72,11 @@ impl Today {
         lock(&self.got).0.clone()
     }
 
+    /// The sessions, when their read began, and whether one has finished, all of the same read.
+    pub(super) fn last(&self) -> (Arc<Vec<Session>>, Option<Timestamp>, bool) {
+        lock(&self.got).clone()
+    }
+
     pub fn ready(&self) -> bool {
         lock(&self.got).2
     }
@@ -140,6 +145,14 @@ pub(super) fn busy_spans(sessions: &[&Session], since: Timestamp) -> Vec<(i64, i
         }
     }
     out
+}
+
+/// The bar of an agent at work whose session isn't in the last read of the logs (they are read every `REFRESH_S`): it
+/// had done nothing by then, so it has worked since that read, or since it started if that was later.
+pub(super) fn unread_span(started_ms: Option<f64>, read_at: Option<Timestamp>, now: Timestamp) -> Vec<(i64, i64)> {
+    let Some(started) = started_ms else { return vec![] };
+    let now = now.as_millisecond();
+    vec![((started as i64).max(read_at.map_or(0, |t| t.as_millisecond())).min(now), now)]
 }
 
 pub(super) fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {
@@ -417,8 +430,8 @@ fn limit_pauses(pane_list: &mut [Value], nodes: &mut [Value], strip: &mut Vec<Va
 }
 
 /// The window's title and the line under it.
-fn headline(pane_list: &[Value], map_groups: &Option<Vec<Value>>, bud: &Value) -> (String, String) {
-    let need = pane_list.iter().filter(|p| needs_you(p)).count();
+pub(super) fn headline(pane_list: &[Value], map_groups: &Option<Vec<Value>>, bud: &Value) -> (String, String) {
+    let need = pane_list.iter().filter(|p| waits_for_you(p)).count();
     let (mut title, mut sub) = (
         if need == 0 {
             "All quiet".to_string()
@@ -433,7 +446,7 @@ fn headline(pane_list: &[Value], map_groups: &Option<Vec<Value>>, bud: &Value) -
         subtitle(pane_list, map_groups, need),
     );
     let asks = objects(bud, "asks");
-    if !asks.is_empty() && need == 0 {
+    if !asks.is_empty() && !pane_list.iter().any(needs_you) {
         let who: Vec<&str> = asks.iter().map(|a| text(a, "who")).collect();
         let covered: BTreeSet<String> =
             asks.iter().flat_map(|a| a["roles"].as_array().into_iter().flatten()).map(Value::to_string).collect();

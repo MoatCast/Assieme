@@ -241,7 +241,7 @@ impl Tools {
         for t in self.brain.teams()["teams"].as_array().into_iter().flatten() {
             let name = t["name"].as_str().unwrap_or("");
             for p in self.brain.map(name)?["panes"].as_array().into_iter().flatten() {
-                if crate::teammap::needs_you(p) || p["fix"]["budget"].as_bool().unwrap_or(false) {
+                if crate::teammap::waits_for_you(p) {
                     let mut row = pane(p);
                     row["team"] = name.into();
                     out.push(row);

@@ -182,6 +182,26 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
     json!({"rows": rows})
 }
 
+/// `list_rows` without Stop on an added agent that has stopped. When the core doesn't answer the button stays, and
+/// pressing it says why it can't.
+pub fn without_stopped(mut out: Value, rt: &Runtime) -> Value {
+    let added = |r: &Value| r["action"] == "add_agent" && !r["undo"].is_null();
+    let rows = out["rows"].as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
+    if rows.iter().any(added)
+        && let Ok(running) = rt.list(&BTreeMap::new(), false)
+    {
+        for r in rows.iter_mut().filter(|r| added(r)) {
+            let same = |t: &Value| {
+                t["state"] == "live" && t["labels"][team::TEAM] == r["team"] && t["labels"][team::ROLE] == r["agent"]
+            };
+            if !running.iter().any(same) {
+                r["undo"] = Value::Null;
+            }
+        }
+    }
+    out
+}
+
 pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>) -> Value {
     let now = now.unwrap_or_else(status::now_utc);
     let entries = live::recent_actions(path, MAX_ROWS);

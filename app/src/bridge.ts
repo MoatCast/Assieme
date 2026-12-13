@@ -381,7 +381,7 @@ export type TeamMap = {
 export const teamMap = (team: string) => call<TeamMap>("team.map", { team }, 60);
 /** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
 export type Span = { from: string; to: string | null; state: "busy" | "waiting" };
-export const teamTimeline = (team: string) => call<{ roles: { role: string; spans: Span[] }[] }>("team.timeline", { team });
+export const teamTimeline = (team: string) => call<{ roles: { role: string; spans: Span[] }[]; ready?: boolean }>("team.timeline", { team });
 /** Step 31: each role's instrument and colours (runtime/crates/assieme-brain/src/musicians.rs); {} for a team with no saved folder. */
 /** chosen_for: why the rule picked the instrument ("the third builder"), null once the person picked another. */
 export type Band = Record<string, { musician: import("./instruments").Instrument; palette: 0 | 1; chosen_for?: string | null }>;

@@ -37,6 +37,12 @@ pub fn needs_you(p: &Value) -> bool {
     NEEDS_YOU.iter().any(|s| p["state"] == *s) || p["paused_by_fix"] == true
 }
 
+/// `needs_you`, or stopped at a daily limit: every agent the window lists under "Needs you". The menu bar counts a
+/// limit's pause once, from the budget's own question, and so asks `needs_you`.
+pub fn waits_for_you(p: &Value) -> bool {
+    needs_you(p) || !p["fix"]["budget"].is_null()
+}
+
 fn midnight(now: Timestamp) -> Timestamp {
     local(now).start_of_day().map_or(now, |z| z.timestamp())
 }
@@ -320,7 +326,8 @@ impl Brain {
         let now = status::now_utc();
         let built = self.map(team_name)?;
         let rows = self.assieme_rows(Some(team_name));
-        let sessions = sessions_of(&rows, &self.today.sessions());
+        let (sessions, read_at, ready) = self.today.last();
+        let sessions = sessions_of(&rows, &sessions);
         let iso = |ms: i64| Timestamp::from_millisecond(ms).map_or(Value::Null, |t| json!(t.to_string()));
         let out: Vec<Value> = objects(&built, "panes")
             .iter()
@@ -329,6 +336,8 @@ impl Brain {
                 let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == role).collect();
                 let busy = busy_spans(&mine, midnight(now));
                 let open = p["state"] == panes::WORKING;
+                let started = rows.iter().find(|r| r["address"] == p["address"]).and_then(|r| r["created_ms"].as_f64());
+                let busy = if open && busy.is_empty() { unread_span(started, read_at, now) } else { busy };
                 let mut spans: Vec<Value> = busy
                     .iter()
                     .enumerate()
@@ -344,7 +353,7 @@ impl Brain {
                 json!({"role": role, "spans": spans})
             })
             .collect();
-        Ok(json!({"roles": out}))
+        Ok(json!({"roles": out, "ready": ready}))
     }
 
     /// Send the notes held for an agent now, instead of with its next turn.
@@ -643,7 +652,7 @@ impl Brain {
             // the This Mac menu and the menu bar: who needs the person, and the roles running; a team started outside
             // Assieme too, so the window's "another team needs you" dot agrees with the menu bar
             let panes = self.map(text(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
-            let asking: Vec<&Value> = panes.iter().filter(|p| needs_you(p)).map(|p| &p["role"]).collect();
+            let asking: Vec<&Value> = panes.iter().filter(|p| waits_for_you(p)).map(|p| &p["role"]).collect();
             t["need"] = json!(asking.len());
             t["asking"] = json!(asking); // the stop sheet names whose question waits
             t["roles"] =
@@ -1029,6 +1038,17 @@ mod timeline_tests {
         assert_eq!(busy_spans(&[&x], t("00:00")), vec![(ms("10:00"), ms("10:20")), (ms("11:00"), ms("11:00"))]);
         assert_eq!(busy_spans(&[&x], t("10:30")), vec![(ms("11:00"), ms("11:00"))], "before `since` is left out");
     }
+
+    /// Row 82: an agent at work whose log hasn't been read yet still has a bar.
+    #[test]
+    fn a_working_agent_with_no_read_log_is_busy_since_the_later_of_its_start_and_the_last_read() {
+        let t = |hm: &str| -> Timestamp { format!("2026-11-28T{hm}:00Z").parse().unwrap() };
+        let ms = |hm: &str| t(hm).as_millisecond();
+        let started = Some(ms("10:05") as f64);
+        assert_eq!(unread_span(started, Some(t("10:04")), t("10:06")), vec![(ms("10:05"), ms("10:06"))]);
+        assert_eq!(unread_span(started, Some(t("10:20")), t("10:21")), vec![(ms("10:20"), ms("10:21"))]);
+        assert_eq!(unread_span(None, None, t("10:21")), vec![], "no start known: no bar is made up");
+    }
 }
 
 #[cfg(test)]
@@ -1075,5 +1095,25 @@ mod today_tests {
             today.sessions();
         });
         assert!(today.ready());
+    }
+}
+
+#[cfg(test)]
+mod headline_tests {
+    use super::*;
+
+    /// Row 83: an agent paused at a daily limit counts in the title, as it does in the window's list. Alone, the pause
+    /// is the title.
+    #[test]
+    fn the_title_counts_an_agent_paused_at_its_limit() {
+        let pane = |role: &str, state: &str| json!({"role": role, "state": state});
+        let mut paused = pane("tester", panes::IDLE);
+        paused["fix"] = json!({"budget": "tester"});
+        let bud = json!({"asks": [{"who": "tester", "scope": "tester", "roles": ["tester"]}]});
+        let all = [pane("dev", panes::ASKING), paused.clone(), pane("lead", panes::IDLE)];
+        let (title, sub) = view::headline(&all, &None, &bud);
+        assert_eq!((title.as_str(), sub.as_str()), ("Two agents need you", "The other one is working or done."));
+        let (title, _) = view::headline(&[paused, pane("lead", panes::IDLE)], &None, &bud);
+        assert_eq!(title, "Paused at today’s limit");
     }
 }

@@ -37,6 +37,8 @@ fn forget_first_task(role: &Role) {
 /// After start, and again after answering a trust prompt; and for a screen still settling when the first status arrives.
 const WAIT: Duration = Duration::from_secs(60);
 const TAIL_LINES: usize = 8;
+/// How long a program that is being replaced (Claude Code and Codex update themselves) may be away.
+const UPDATE_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TeamError(pub String);
@@ -65,6 +67,13 @@ fn tail(rt: &Runtime, t: &str) -> String {
     let screen = rt.read(t, 0).unwrap_or_default();
     let lines: Vec<&str> = screen.trim_end().lines().collect();
     lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+}
+
+/// Whether a start ended because its program wasn't there: `env: claude: No such file or directory`, which a narrow
+/// terminal may wrap.
+fn program_gone(s: &Started) -> bool {
+    let note = s.note.replace('\n', "");
+    s.state == "exited" && note.contains("env: ") && note.contains("No such file or directory")
 }
 
 /// The team row of a terminal, or None when it is in no team.
@@ -751,8 +760,19 @@ pub fn start(
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);
                 // one agent that can't start doesn't stop the rest: its row says why
-                let s = start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name], &run)
-                    .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+                let mut go = || {
+                    start_role(tm, rt, ask, role, mine, &mut trusted, parent, &cwds[&role.name], &run)
+                        .unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)))
+                };
+                let mut s = go();
+                if program_gone(&s) {
+                    // it was there when the team started: it is replacing itself, so one more try once it is back
+                    let until = Instant::now() + UPDATE_WAIT;
+                    while !launch::missing_clis(std::slice::from_ref(role)).is_empty() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    s = go();
+                }
                 let waits = task.is_none() && !has_own_task(role) && !role.cont;
                 if let (Some(p), true) = (parent, only.is_some() && waits && s.state == "running") {
                     // an agent added to a running team: its parent's first message is long gone. The parent may

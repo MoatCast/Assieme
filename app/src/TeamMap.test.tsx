@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -79,4 +79,20 @@ test("a reload that fails keeps the bars already drawn (bug 62)", async () => {
   rerender(<TodayTimeline team="t" map={at("idle")} />);
   expect(await screen.findByText("the service did not answer")).toBeTruthy();
   expect(screen.getByRole("img", { name: /^planner: working 11:30 to 12:40/ })).toBeTruthy();
+});
+
+test("while the service still reads today's logs the strips say so, and reload after 2 s (row 82)", async () => {
+  vi.useFakeTimers();
+  try {
+    b.teamTimeline.mockReset();
+    b.teamTimeline.mockResolvedValueOnce({ roles: [], ready: false }).mockResolvedValue({ roles: [], ready: true });
+    render(<TodayTimeline team="t" map={map} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    screen.getByText("Reading today’s logs…");
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(b.teamTimeline).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Reading today’s logs…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

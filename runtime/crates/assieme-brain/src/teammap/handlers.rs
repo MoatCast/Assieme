@@ -109,8 +109,9 @@ impl Brain {
         add("teams.list", Box::new(|b, _| Ok(b.teams())));
         add(
             "activity.list",
-            Box::new(|_, p| {
-                Ok(activity::list_rows(p["team"].as_str(), p["filter"].as_str().unwrap_or("all"), None, None))
+            Box::new(|b, p| {
+                let rows = activity::list_rows(p["team"].as_str(), p["filter"].as_str().unwrap_or("all"), None, None);
+                Ok(activity::without_stopped(rows, &b.rt))
             }),
         );
         add("activity.undo", Box::new(|b, p| Ok(activity::undo(arg(p, "id")?, &b.rt, None, None))));

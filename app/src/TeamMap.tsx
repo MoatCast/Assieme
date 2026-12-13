@@ -52,6 +52,7 @@ type Row = { role: string; spans: Span[] };
 /** "Today, agent by agent": one strip per agent, busy and waiting spans, Assieme's fixes as ticks. */
 export default function TodayTimeline({ team, map, lines }: { team: string; map: TeamMap; lines?: Record<string, string> }) {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // An agent's state changing (working → done) reloads at once: a 15 s wait left its bar open and growing after it finished.
@@ -60,16 +61,20 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
   useEffect(() => setRows(null), [team]); // another team's bars never carry over; a failed reload of this team's keeps its own (bug 62)
 
   usePoll(async (live) => {
+    let next: number | undefined;
     try {
       const t = await teamTimeline(team);
       if (!live()) return;
       setRows(t.roles);
       setProblem(null);
+      setReading(t.ready === false);
+      if (t.ready === false) next = 2000; // the service has just started and is still reading today's logs
     } catch (e) {
       if (!live()) return;
       setProblem(errorText(e));
     }
     setNow(Date.now());
+    return next;
   }, 15000, [team, states]);
 
   const strips = map.nodes.map((n) => {
@@ -90,7 +95,7 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
           ))}
         </div>
       </div>
-      {problem && <p className="today-note">{problem}</p>}
+      {problem ? <p className="today-note">{problem}</p> : reading && <p className="today-note">Reading today’s logs…</p>}
       <div className="today-rows">
         {strips.map((s) => (
           <div className="today-row" key={s.role}>

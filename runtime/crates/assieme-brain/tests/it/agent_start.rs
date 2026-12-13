@@ -510,3 +510,32 @@ fn moving_codex_work_to_claude_code_restarts_only_the_codex_agents() {
     restarted(&core);
     assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "gemini").unwrap()["ok"], false, "none of that kind runs");
 }
+
+/// Row 80: an agent whose program was away for a moment (Claude Code replacing itself) is started once more; one that
+/// ends for another reason isn't.
+#[test]
+fn an_agent_whose_program_was_being_replaced_is_started_once_more() {
+    for (screen, starts) in [("env: claude: No such file or dir\nectory", 2), ("Invalid API key", 1)] {
+        let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+        let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+        core.answer("terminal.get", json!({"state": "finished"}));
+        core.answer("terminal.read", json!({"text": screen}));
+        let got = team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+        assert_eq!(got[0].state, "exited", "{got:?}");
+        assert_eq!(core.calls("terminal.run").len(), starts, "{screen}");
+    }
+}
+
+/// Row 81: Activity offers Stop on an added agent only while it runs.
+#[test]
+fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (_core, rt) = core(&k, vec![live("builder-2", "t-2", true)], "");
+    let row = |agent: &str| json!({"team": "shop", "agent": agent, "action": "add_agent", "undo": {"label": "Stop"}});
+    let rows = json!({"rows": [row("builder-2"), row("builder-3")]});
+    let got = assieme_brain::activity::without_stopped(rows.clone(), &rt);
+    assert_eq!(got["rows"][0]["undo"]["label"], "Stop");
+    assert!(got["rows"][1]["undo"].is_null(), "{got}");
+    let gone = Runtime::new("t", Some(k.t.0.join("gone.sock")));
+    assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
+}
