@@ -69,7 +69,8 @@ runs while the app is open, and teams brought over from other tools.
 ## Get started
 
 1. **[Download Assieme](https://github.com/MoatCast/assieme/releases/latest)**, open the `.dmg` and drag it to
-   Applications. It is signed and notarised by Apple, and updates itself.
+   Applications, or run `brew install --cask moatcast/assieme/assieme`. It is signed and notarised by Apple, and
+   updates itself.
 2. **Open it.** Assieme finds the coding agents you already use, with their own sign-ins and plans.
 3. **Choose a project, describe the task and start the team.**
 
