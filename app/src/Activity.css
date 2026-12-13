@@ -25,5 +25,5 @@
 .activity-tag.fixed { color: var(--color-working); }
 .activity-tag.still_stuck { color: var(--color-needs-you-text); }
 .activity-tag.stopped { color: var(--color-text-mute); }
-.activity-actions { width: 96px; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--spacing-1_5); }
+.activity-actions { min-width: 96px; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--spacing-1_5); }
 .undo-ask { display: flex; flex-direction: column; align-items: flex-end; max-width: 240px; font: var(--text-xs)/var(--leading-xs) var(--font-ui); color: var(--color-text-soft); text-align: right; }
