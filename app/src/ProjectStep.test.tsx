@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ pickFolder: vi.fn(), pickNewFolder: vi.fn(), folderCreate: vi.fn() }));
-vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 const rm = vi.hoisted(() => ({ remoteRepos: vi.fn() }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 import ProjectStep from "./ProjectStep";

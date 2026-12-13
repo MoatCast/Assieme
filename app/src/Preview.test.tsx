@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Preview } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ openLink: vi.fn(), previewList: vi.fn(), previewStart: vi.fn(), previewStop: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { PreviewGroup, usePreviews } from "./Preview";
 import { flush } from "./test/helpers";

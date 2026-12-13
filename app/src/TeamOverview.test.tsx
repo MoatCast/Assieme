@@ -3,10 +3,10 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
 import { MAP, fixRow, pane, waitingFor } from "./test/fixtures/window";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ getSettings: vi.fn(), setSetting: vi.fn(), runFound: vi.fn(), teamTask: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), teamBand: vi.fn() }));
 const stage = vi.hoisted(() => ({ shown: true, setShown: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Stage", () => ({
   default: ({ onSelect }: { onSelect: (role: string) => void }) => <div data-testid="band"><button type="button" onClick={() => onSelect("b")}>musician b</button></div>,
   useStageShown: () => [stage.shown, stage.setShown],

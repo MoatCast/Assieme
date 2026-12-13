@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Pane, PaneButton, TeamView } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ teamView: vi.fn(), paneAct: vi.fn(), reviewWaiting: vi.fn(), openLink: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), isNotAvailableYet: () => false, previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({
   default: ({ address, typing }: { address: string; typing?: boolean }) => (
     <div data-testid={`term-${address}`}>{typing ? "typing" : "watching"}</div>
@@ -45,6 +45,7 @@ beforeEach(() => {
   b.teamView.mockResolvedValue(VIEW);
   b.paneAct.mockResolvedValue({ ok: true, detail: "sent" });
   b.reviewWaiting.mockResolvedValue([]);
+  b.previewList.mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();

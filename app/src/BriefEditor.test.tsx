@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { RoleDraft } from "./bridge";
 import { KINDS, TABLE } from "./test/fixtures/editors";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ improveBrief: vi.fn(), ruleDraft: vi.fn() }));
-vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import BriefEditor from "./BriefEditor";
 import PermissionsEditor from "./PermissionsEditor";

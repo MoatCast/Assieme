@@ -1,10 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ agentDetail: vi.fn(), paneAct: vi.fn(), teamMap: vi.fn(), tipApply: vi.fn(), activityUndo: vi.fn(),
-  agentTools: vi.fn(), agentSetTools: vi.fn(), agentRestart: vi.fn(), teamBand: vi.fn(), agentSetMusician: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import AgentDetail from "./AgentDetail";
 import { forgetBand } from "./band";

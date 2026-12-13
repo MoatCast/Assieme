@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ getSettings: vi.fn(), keepAwake: vi.fn(), isNotAvailableYet: vi.fn(() => false) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import type { AssistantApp } from "./bridge";
 import PhoneGuide from "./PhoneGuide";

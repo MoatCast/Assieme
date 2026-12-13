@@ -1,10 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BoardCard, BoardData } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ boardGet: vi.fn(), boardMove: vi.fn(), boardRemove: vi.fn(), boardAdd: vi.fn(), boardMoveTell: vi.fn(), boardAssign: vi.fn(),
-  boardEdit: vi.fn(), boardUndo: vi.fn(), paneAct: vi.fn(), openLink: vi.fn(), previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(), }));
-vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Board, { NewTask, cardState } from "./Board";
 import { flush } from "./test/helpers";

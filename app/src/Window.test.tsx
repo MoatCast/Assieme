@@ -3,9 +3,9 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
 import { MAP, Q, fixRow, pane } from "./test/fixtures/window";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ teamMap: vi.fn(), reviewWaiting: vi.fn(), paneAct: vi.fn(), heldSendNow: vi.fn(), recentTeams: vi.fn(), teamStartAgain: vi.fn(), clearRecentTeams: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 // The panels have their own tests; here each one only says which it is.
 vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview }: { team: string; pane: { role: string }; fixes: unknown[]; onReview: (t: string, r: string) => void }) => (
   <><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>

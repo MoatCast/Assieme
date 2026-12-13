@@ -2,12 +2,9 @@ import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SetupStatus, SigninOutcome } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  setupCommands: vi.fn(), setupStatus: vi.fn(), installAgent: vi.fn(), signinAgent: vi.fn(),
-  terminalState: vi.fn(), installStop: vi.fn(), openLink: vi.fn(), signinOutcome: vi.fn(),
-}));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 const printed = vi.hoisted(() => ({ say: (_t: string) => {} }));
 vi.mock("./Terminal", () => ({
   default: ({ session, address, typing, onText }: { session: string; address: string; typing?: boolean; onText?: (t: string) => void }) => {

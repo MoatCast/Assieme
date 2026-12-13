@@ -2,11 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail, Pane } from "./bridge";
 import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), agentStop: vi.fn(),
-  agentHint: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), agentSignin: vi.fn(), signinOutcome: vi.fn(), agentBringIn: vi.fn(), heldSendNow: vi.fn(),
-  openLink: vi.fn(), activityUndo: vi.fn(), needsDismiss: vi.fn(), teamMoveKind: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
@@ -40,6 +38,7 @@ beforeEach(() => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.agentRestart.mockResolvedValue({ ok: true, detail: "" });
   b.agentRemove.mockResolvedValue({ ok: true, detail: "" });
+  b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline")); // the headline's own tests are in FinishedCard.test.tsx
   preview.current = null;
 });
 

@@ -1,20 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
 const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {} }));
-const b = vi.hoisted(() => ({
-  menuState: vi.fn(), menuHide: vi.fn(() => Promise.resolve()), paneAct: vi.fn(), windowOpen: vi.fn(), menuFit: vi.fn(() => Promise.resolve()),
-  notificationsOff: vi.fn(() => Promise.resolve(false)), notificationSettingsOpen: vi.fn(() => Promise.resolve()),
-  notificationsPause: vi.fn(), notificationsResume: vi.fn(),
-  quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()), quitSheet: vi.fn(() => Promise.resolve()),
-  activityList: vi.fn((..._: unknown[]) => Promise.resolve({ rows: [] as unknown[] })),
-  teamsByMachine: vi.fn(() => Promise.resolve({ machines: [] as unknown[] })),
-  listTeams: vi.fn(), stopTeam: vi.fn(),
-  onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
-  onQuitAsk: vi.fn((run: () => void) => { pushed.quit = run; return Promise.resolve(() => {}); }),
-  onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
-}));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import MenuBar, { QuitText } from "./MenuBar";
 import type { MenuTeam } from "./bridge";
@@ -32,6 +21,13 @@ const STATE = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const f of [b.menuHide, b.menuFit, b.notificationSettingsOpen, b.quitApp, b.serviceInstall, b.quitSheet]) f.mockResolvedValue(undefined);
+  b.notificationsOff.mockResolvedValue(false);
+  b.activityList.mockResolvedValue({ rows: [] });
+  b.teamsByMachine.mockResolvedValue({ machines: [] });
+  b.onMenuOpened.mockResolvedValue(() => {});
+  b.onQuitAsk.mockImplementation(async (run: () => void) => { pushed.quit = run; return () => {}; });
+  b.onMenuState.mockImplementation(async (run: (m: unknown) => void) => { pushed.run = run; return () => {}; });
   b.menuState.mockResolvedValue(STATE);
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
 });

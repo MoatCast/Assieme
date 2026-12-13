@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ listTeams: vi.fn(), teamImprove: vi.fn(), teamImproveApply: vi.fn(), activityUndo: vi.fn(), herdrImport: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ImproveTeam from "./ImproveTeam";
 import { flush } from "./test/helpers";

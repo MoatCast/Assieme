@@ -1,12 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BringOverFound, TeamDraft } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  bringOverFind: vi.fn(), bringOverWorkspaces: vi.fn(), bringOverImport: vi.fn(), herdrImport: vi.fn(),
-  pickScript: vi.fn(), pickFolder: vi.fn(),
-}));
-vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import BringOver from "./BringOver";
 import { flush } from "./test/helpers";
