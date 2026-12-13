@@ -142,7 +142,7 @@ fn checkout(cwd: &str) -> (String, Option<String>) {
             return (cwd.to_string(), None);
         };
         let path = String::from_utf8_lossy(&common.stdout).trim().to_string();
-        if base_name(&path) == ".git" { dir_name(&path) } else { path }
+        crate::worktree::checkout_of(&path).unwrap_or(path)
     };
     let branch = git(&["branch", "--show-current"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())

@@ -53,7 +53,7 @@ fn scheduler_on_a_silent_core(tag: &str, starting: Vec<Value>) -> (testkit::Temp
 
 #[test]
 fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-tick", vec![]);
     sched.app_tick();
     let s = &load()[0];
@@ -65,7 +65,7 @@ fn tick_keeps_a_running_schedule_when_core_does_not_answer() {
 
 #[test]
 fn run_now_refuses_when_core_does_not_answer() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-run", vec![]);
     let err = sched.run_now("s1").unwrap_err();
     let said =
@@ -75,7 +75,7 @@ fn run_now_refuses_when_core_does_not_answer() {
 
 #[test]
 fn a_start_in_progress_is_going_even_when_core_does_not_answer() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-start", vec![json!({"team": "silent-start"})]);
     assert_eq!(sched.going("silent-start"), Some(true));
     assert_eq!(sched.going("other"), None);
@@ -83,7 +83,7 @@ fn a_start_in_progress_is_going_even_when_core_does_not_answer() {
 
 #[test]
 fn a_removed_schedule_is_kept_when_core_does_not_answer() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (_tmp, _core, sched) = scheduler_on_a_silent_core("silent-removed", vec![]);
     update("s1", json!({"removed": true, "done": true}));
     sched.app_tick();

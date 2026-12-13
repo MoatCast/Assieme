@@ -3,6 +3,7 @@
 //! Starting one agent: its worktree, the agent with our status hook, the folder-trust prompt (asked once per
 //! project, answered with explicit keys), then its first status report, and only then its brief and task.
 use crate::prelude::*;
+use crate::util::lock;
 use crate::{brief, launch, preset, worktree};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -417,12 +418,12 @@ pub fn rearm() {
 }
 
 fn watch(dir: PathBuf, k: String) {
-    if !WATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone()) {
+    if !lock(&WATCHED).insert(k.clone()) {
         return;
     }
     std::thread::spawn(move || {
         follow(&dir, &k);
-        WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&k);
+        lock(&WATCHED).remove(&k);
     });
 }
 
@@ -444,7 +445,7 @@ fn other_terminal(a: Option<u64>, b: Option<u64>) -> bool {
 }
 
 /// How long a core's socket may be missing (a core starting again, for an update) before its agents count as gone.
-const NO_SOCKET: Duration = Duration::from_secs(60);
+const NO_SOCKET: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 /// Drops `read`, unless a newer start replaced it meanwhile.
 fn drop_if_same(dir: &Path, k: &str, read: &Pending) {
@@ -837,7 +838,7 @@ mod tests {
     #[test]
     fn a_start_leaves_a_brief_under_way_to_its_sender() {
         use crate::testkit::{ENV, FakeCore, Temp};
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         tmp.set_env();
         let sock = tmp.0.join("core.sock");
@@ -861,11 +862,27 @@ mod tests {
         assert_eq!(pending_brief(&rt, "t1"), Some(false), "left to nobody");
     }
 
+    /// Second review of row 44, 2: an entry for a core that is gone (its socket missing for `NO_SOCKET`) ends, not
+    /// after a day.
+    #[test]
+    fn a_brief_for_a_core_that_is_gone_is_dropped() {
+        use crate::testkit::{ENV, Temp, wait_until};
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let rt = Runtime::new("t", Some(tmp.0.join("gone.sock")));
+        pending(&briefs_dir(), |all| drop(all.insert(key(&rt, "t-new"), Pending::of(&rt, "t-new"))));
+        let began = Instant::now();
+        rearm();
+        wait_until("dropping the entry", Duration::from_secs(20), || pending_brief(&rt, "t-new").is_none());
+        assert!(began.elapsed() >= NO_SOCKET, "dropped at its first look");
+    }
+
     /// Third review of row 44, 3: a watcher drops only the entry it read, never a newer start's.
     #[test]
     fn a_watcher_drops_only_the_entry_it_read() {
         use crate::testkit::{ENV, Temp};
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let dir = tmp.0.join("briefs");
         let read = Pending { address: "t1".into(), since_ms: 1, ..Pending::default() };

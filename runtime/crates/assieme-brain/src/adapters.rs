@@ -429,7 +429,7 @@ pub fn claude_code(
     let mut paths = util::glob(&root.join("*/*.jsonl"));
     paths.extend(util::glob(&root.join("*/*/subagents/*.jsonl")));
     let paths = recent(paths, since);
-    let mut kept = reuse.map(|r| r.0.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut kept = reuse.map(|r| util::lock(&r.0));
     if let Some(kept) = kept.as_mut() {
         let seen: HashSet<&PathBuf> = paths.iter().collect();
         kept.retain(|p, _| !p.starts_with(root) || seen.contains(p));
@@ -609,7 +609,7 @@ pub(crate) fn id_of(v: Option<&Value>) -> String {
 /// unchanged logs' readings between calls.
 pub fn codex(root: &Path, since: Timestamp, show_text: bool, reuse: Option<&CodexReuse>) -> Vec<Session> {
     let paths = recent(glob_deep(root), since);
-    let mut kept = reuse.map(|r| r.0.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut kept = reuse.map(|r| util::lock(&r.0));
     if let Some(kept) = kept.as_mut() {
         let seen: HashSet<&PathBuf> = paths.iter().collect();
         kept.retain(|p, _| !p.starts_with(root) || seen.contains(p));

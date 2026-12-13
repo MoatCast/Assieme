@@ -3,7 +3,7 @@
 //! Undo exists only where it really undoes something. A message already delivered, or memory already freed, has none.
 //! The brain checks the time limit, never the app.
 use crate::prelude::*;
-use crate::util::{is_set, text};
+use crate::util::{is_set, lock, text};
 use crate::{launch, live, newteam, permissions, preset, quiet, settings, status, team};
 use serde_json::json;
 
@@ -39,7 +39,7 @@ const OWN_FILES: [&str; 3] = [permissions::RULES_FILE, permissions::GEMINI_POLIC
 static MERGES: Mutex<Option<Arc<Review>>> = Mutex::new(None);
 
 pub fn register_merge(review: Arc<Review>) {
-    *MERGES.lock().unwrap_or_else(|e| e.into_inner()) = Some(review);
+    *lock(&MERGES) = Some(review);
 }
 
 /// The ids of entries an undo already took back.
@@ -83,7 +83,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
     match action {
         "quiet" => Some(("Stop", None)),
         "add_agent" => Some(("Stop", Some(UNDO_S))),
-        "merge" => MERGES.lock().unwrap_or_else(|e| e.into_inner()).is_some().then_some(("Undo", Some(UNDO_S))),
+        "merge" => lock(&MERGES).is_some().then_some(("Undo", Some(UNDO_S))),
         "tools" | "bringover" | "fix_mode" | "run_found" | "practice" | "improve" => Some(("Undo", Some(UNDO_S))),
         _ => None,
     }
@@ -256,7 +256,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
             }
         }
         "merge" => {
-            let review = MERGES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let review = lock(&MERGES).clone();
             review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo(s("id"))?;
         }
         _ => return Err(BrainError::new("This can't be undone.")),

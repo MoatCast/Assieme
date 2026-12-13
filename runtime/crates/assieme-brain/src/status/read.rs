@@ -1,5 +1,6 @@
 //! Reading an agent's own log: the row readers, the Claude and Codex parsers, and the cache that skips unchanged files.
 use super::*;
+use crate::util::lock;
 
 /// The JSON objects in the last `size` bytes of a log. The first line is dropped when the file is bigger: it is cut.
 pub(crate) fn tail_rows(path: &Path, size: u64) -> std::io::Result<Vec<Map<String, Value>>> {
@@ -218,9 +219,7 @@ pub(super) fn kept(
     let key = (path.to_path_buf(), show_text);
     let mtime = m.modified().ok().filter(|_| cache);
     if let Some(mtime) = mtime
-        && let Some(k) = READ
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        && let Some(k) = lock(&READ)
             .get_mut(&key)
             .filter(|k| (k.mtime, k.len, k.ino) == (mtime, m.len(), ino) && unchanged(&k.stamp))
     {
@@ -241,7 +240,7 @@ pub(super) fn kept(
             meta: meta.clone(),
             used: Instant::now(),
         };
-        READ.lock().unwrap_or_else(|e| e.into_inner()).insert(key, k);
+        lock(&READ).insert(key, k);
     }
     Ok((agent, meta))
 }

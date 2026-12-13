@@ -8,7 +8,7 @@ use crate::panes::NEEDS_YOU;
 use crate::prelude::*;
 use crate::server::on;
 use crate::teammap::{KIND_NAMES, needs_you};
-use crate::util::text;
+use crate::util::{lock, text};
 use crate::{live, panes, quiet, review, settings, status};
 use regex::Regex;
 use serde_json::json;
@@ -658,7 +658,7 @@ impl Menubar {
             found.extend(Self::progress(teams, &tails(&dir.join("shadow.jsonl"), now)));
         }
         found.extend(Self::limits(teams, plan_limits));
-        let _lock = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = lock(&self.lock);
         let mut seen = self.load();
         let before: BTreeSet<String> = seen.keys().cloned().collect();
         let (stamp, forget) = (iso(now), iso(now - jiff::SignedDuration::from_secs(FORGET_S)));
@@ -693,7 +693,7 @@ impl Menubar {
     /// The app's regular call: the count for the icon and what to pop up.
     pub fn poll(&self) -> Value {
         let now = status::now_utc();
-        *self.polled.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+        *lock(&self.polled) = Some(now);
         let st = settings::load(None);
         let (teams, agents) =
             self.brain.one_view(|| (self.teams(now), crate::ladder::not_staged(self.brain.collect(now))));
@@ -714,7 +714,7 @@ impl Menubar {
 
     /// The app polled recently, so it shows notifications itself.
     pub fn app_watching(&self, now: Option<Timestamp>) -> bool {
-        let polled = *self.polled.lock().unwrap_or_else(|e| e.into_inner());
+        let polled = *lock(&self.polled);
         polled.is_some_and(|p| (now.unwrap_or_else(status::now_utc) - p).as_secs_f64() < APP_GONE_S)
     }
 
@@ -908,7 +908,7 @@ mod tests {
 
     #[test]
     fn a_tail_notifies_a_team_of_one_once() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn a_tail_for_an_agent_outside_assieme_is_skipped() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/other.jsonl", 42);
@@ -943,7 +943,7 @@ mod tests {
 
     #[test]
     fn tails_respect_the_needs_you_switch() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_pane_already_stuck_gets_no_tail_notification() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "stuck");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn a_tail_older_than_five_minutes_does_not_notify() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn judgment_notifications_carry_the_mark_buttons() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
         tail_row(&tmp, "/logs/solo.jsonl", 42);

@@ -3,6 +3,7 @@
 //! Asked once per question in a background thread, so the Terminals view never waits; cached in memory for a day.
 //! Any failure means no answers (the pane still offers Reply), and the same question isn't asked again that day.
 use crate::prelude::*;
+use crate::util::lock;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -32,21 +33,21 @@ impl Answers {
 
     /// The suggestion for `key`, or None while it is being fetched (or when asking failed).
     pub fn get(&self, key: &str, question: &str) -> Option<Value> {
-        let lock = |c: &Mutex<Cache>| c.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned();
-        if let Some((found, at)) = lock(&self.cache)
+        let kept = lock(&self.cache).get(key).cloned();
+        if let Some((found, at)) = kept
             && at.elapsed() <= KEEP
         {
             return found;
         }
-        if !self.running.lock().unwrap_or_else(|e| e.into_inner()).insert(key.into()) {
+        if !lock(&self.running).insert(key.into()) {
             return None;
         }
         let (cache, running, key, question) =
             (self.cache.clone(), self.running.clone(), key.to_string(), question.to_string());
         std::thread::spawn(move || {
             let found = fetch(&question);
-            cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), (found, Instant::now()));
-            running.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            lock(&cache).insert(key.clone(), (found, Instant::now()));
+            lock(&running).remove(&key);
         });
         None
     }

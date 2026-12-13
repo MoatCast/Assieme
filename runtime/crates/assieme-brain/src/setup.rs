@@ -1,6 +1,7 @@
 //! First-run setup: Apple's developer tools, where the agents are installed, and whether they are signed in.
 use crate::prelude::*;
 use crate::server::{Method, arg, on_all};
+use crate::util::lock;
 use regex::Regex;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -43,7 +44,7 @@ impl SetupError {
 pub fn agent_path(name: &str) -> Option<PathBuf> {
     static LOGIN: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
     agent_path_with(name, &|| {
-        let mut cache = LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = lock(&LOGIN);
         match &*cache {
             Some((at, value)) if at.elapsed() < LOGIN_PATH_TTL => value.clone(),
             _ => cache.insert((std::time::Instant::now(), login_path())).1.clone(),
@@ -621,7 +622,7 @@ static SIGNIN_STARTED: LazyLock<Mutex<BTreeMap<String, std::time::Instant>>> = L
 pub fn signin(rt: &Runtime, agent: &str) -> Result<Value, BrainError> {
     let got = signin_agent(rt, agent)?;
     let address = got["address"].as_str().unwrap_or("").to_string();
-    SIGNIN_STARTED.lock().unwrap_or_else(|e| e.into_inner()).entry(address).or_insert_with(std::time::Instant::now);
+    lock(&SIGNIN_STARTED).entry(address).or_insert_with(std::time::Instant::now);
     Ok(got)
 }
 
@@ -655,7 +656,7 @@ fn signed_in_email(path: &Path, name: &str) -> Option<String> {
 pub fn signin_outcome(rt: &Runtime, agent: &str, address: &str) -> Value {
     let (state, email, detail) = match rt.get(address) {
         Ok(info) if info["state"] == "live" => {
-            let since = SIGNIN_STARTED.lock().unwrap_or_else(|e| e.into_inner()).get(address).copied();
+            let since = lock(&SIGNIN_STARTED).get(address).copied();
             match since.filter(|t| t.elapsed().as_secs() >= SIGNIN_WAIT_S) {
                 Some(_) => ("timed_out", None, String::new()),
                 None => ("waiting", None, String::new()),

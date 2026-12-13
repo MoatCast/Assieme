@@ -382,15 +382,13 @@ pub(crate) fn slot<K: PartialEq, V: Default>(list: &mut Vec<(K, V)>, key: K) -> 
     &mut list[i].1
 }
 
-/// Sessions -> `{findings, agents: new columns per agent, detectors: each one's count and why it is quiet}`.
-/// Machine samples are not read here: `machine` only shows in the detector line.
-pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], machine: &[Value]) -> Value {
-    let mut findings: Vec<Value> = vec![];
-    let mut per: Vec<(&str, Vec<&Session>)> = vec![];
-    for s in sessions {
-        slot(&mut per, &s.agent).push(s);
-    }
-    // F5
+/// F5: context growth, idle wake-ups and one agent's share of the last hour. Returns the new columns per agent and
+/// the tokens everyone used in the last hour.
+fn context_findings(
+    per: &[(&str, Vec<&Session>)],
+    now: Option<Timestamp>,
+    findings: &mut Vec<Value>,
+) -> (Map<String, Value>, i64) {
     let hour_ago = now.map(|n| n - jiff::SignedDuration::from_hours(1));
     let in_hour = |ss: &Vec<&Session>| -> i64 {
         ss.iter().flat_map(|s| &s.samples).filter(|(t, _)| hour_ago.is_some_and(|h| *t >= h)).map(|x| x.1).sum()
@@ -461,11 +459,13 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             json!({}),
         ));
     }
+    (agents, everyone)
+}
 
-    // F6
-    let mut jobs = unique_jobs(sessions);
+/// F6: heavy jobs (by start time) that overlapped, and full suites repeated within an hour. Returns the number of
+/// overlaps, the most full runs in one hour, and the minutes of the costliest hour of them.
+fn heavy_findings(jobs: &[(&str, &Job)], findings: &mut Vec<Value>) -> (usize, usize, f64) {
     let mut laps: Vec<(Timestamp, i64, String)> = vec![];
-    jobs.sort_by_key(|(_, j)| j.start);
     for (i, (who, a)) in jobs.iter().enumerate() {
         for (other, b) in jobs[i + 1..].iter().take_while(|(_, b)| b.start < end(a)) {
             let seconds = secs(end(a).min(end(b)), b.start);
@@ -492,7 +492,7 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
         ));
     }
     let mut full: Vec<((&str, &str), Vec<&Job>)> = vec![];
-    for (who, j) in &jobs {
+    for (who, j) in jobs {
         for (_, _, label) in j.runs.iter().filter(|r| r.1) {
             slot(&mut full, (*who, label.as_str())).push(*j);
         }
@@ -514,10 +514,19 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             ));
         }
     }
+    (laps.len(), worst_repeat, worst_minutes)
+}
 
-    // F7
+/// F7: the same failure coming back, review rounds, and fix cycles. Returns the number of failed commands, and the
+/// most rounds and most cycles on one branch.
+fn loop_findings(
+    sessions: &[Session],
+    per: &[(&str, Vec<&Session>)],
+    jobs: &[(&str, &Job)],
+    findings: &mut Vec<Value>,
+) -> (usize, usize, i64) {
     let mut fail_total = 0;
-    for (name, ss) in &per {
+    for (name, ss) in per {
         let rows: Vec<_> = ss.iter().flat_map(|s| s.failures.iter().cloned()).collect();
         fail_total += rows.len();
         findings.extend(loops(&rows).iter().map(|x| loop_finding(name, x, json!({}))));
@@ -534,7 +543,7 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             }
         }
     }
-    for (who, j) in &jobs {
+    for (who, j) in jobs {
         slot(&mut round_times, ("", who, j.branch.as_deref()))
             .extend(j.runs.iter().filter(|r| r.0 == "review").map(|_| j.start));
     }
@@ -571,8 +580,23 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             json!({"count": n}),
         ));
     }
+    let most_rounds = rounds.iter().map(|r| r.1).max().unwrap_or(0);
+    (fail_total, most_rounds, cycles.iter().map(|c| c.1).max().unwrap_or(0))
+}
 
-    // F10
+/// Sessions -> `{findings, agents: new columns per agent, detectors: each one's count and why it is quiet}`.
+/// Machine samples are not read here: `machine` only shows in the detector line.
+pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], machine: &[Value]) -> Value {
+    let mut findings: Vec<Value> = vec![];
+    let mut per: Vec<(&str, Vec<&Session>)> = vec![];
+    for s in sessions {
+        slot(&mut per, &s.agent).push(s);
+    }
+    let mut jobs = unique_jobs(sessions);
+    jobs.sort_by_key(|(_, j)| j.start);
+    let (agents, everyone) = context_findings(&per, now, &mut findings);
+    let (overlaps, worst_repeat, worst_minutes) = heavy_findings(&jobs, &mut findings);
+    let (fail_total, most_rounds, most_cycles) = loop_findings(sessions, &per, &jobs, &mut findings);
     findings.extend(box_findings(boxes));
 
     let fired = |kind: &str| findings.iter().filter(|f| f["kind"] == kind).count();
@@ -621,7 +645,7 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
                 "{} heavy jobs, {} overlaps of {OVERLAP_MIN} s or more; background jobs look \
             instant",
                 jobs.len(),
-                laps.len()
+                overlaps
             ),
         ),
         (
@@ -656,17 +680,14 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             "review",
             format!(
                 "most on one branch {}; flags past {REVIEW_ROUNDS}; on main, within {} h",
-                rounds.iter().map(|r| r.1).max().unwrap_or(0),
+                most_rounds,
                 LOOP_WINDOW / 3600.0
             ),
         ),
         (
             "F7 fix cycles",
             "cycles",
-            format!(
-                "most on one branch {}; flags past {FIX_CYCLES}; main is not counted",
-                cycles.iter().map(|c| c.1).max().unwrap_or(0)
-            ),
+            format!("most on one branch {most_cycles}; flags past {FIX_CYCLES}; main is not counted"),
         ),
         (
             "F10 paid compute",

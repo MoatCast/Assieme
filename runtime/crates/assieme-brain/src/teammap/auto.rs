@@ -1,5 +1,6 @@
 //! Automatic holds and fixes: tips held straight away, and what the ladder and the fixes do without the person.
 use super::*;
+use crate::util::lock;
 
 pub(super) fn hold_pair(
     team_name: &str,
@@ -147,7 +148,7 @@ pub(super) fn run_automatic(
     tokens: &Tokens,
 ) -> Vec<Value> {
     let mut out = vec![];
-    let _one = fixes::LOCK.lock().unwrap_or_else(|e| e.into_inner()); // a failed try counts as the attempt too
+    let _one = lock(&fixes::LOCK); // a failed try counts as the attempt too
     let mut entries = live::recent_actions(None, 500);
     let stages = crate::ladder::nudge::load_stages(&quiet::state_dir());
     for (name, built) in views {
@@ -239,7 +240,7 @@ impl Brain {
         outbox.set_terminals(terminals.clone());
         let on = settings::ladder_on(st, "nudges");
         gate.set_off(!on);
-        let mut hinted = self.hinted.lock().unwrap_or_else(|e| e.into_inner());
+        let mut hinted = lock(&self.hinted);
         for act in outbox.take() {
             let (session, id) = match &act {
                 Act::Hint { session, id, .. }

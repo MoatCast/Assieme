@@ -2,6 +2,7 @@
 //! brain also listens on 127.0.0.1 for the eight calls an agent's tools make. Each container agent gets its own ticket,
 //! which stands for its terminal: the call is made as that agent, whatever address it sends.
 use crate::prelude::*;
+use crate::util::lock;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 
@@ -34,7 +35,7 @@ fn save(tickets: &BTreeMap<String, String>) -> std::io::Result<()> {
 
 /// From now on `ticket` speaks for the agent in terminal `address`.
 pub fn bind(ticket: &str, address: &str) {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock(&LOCK);
     let mut tickets = load();
     tickets.insert(ticket.into(), address.into());
     let _ = save(&tickets);
@@ -51,7 +52,7 @@ pub fn port() -> Option<u16> {
 }
 
 fn keep_if(keep: impl Fn(&str) -> bool) {
-    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = lock(&LOCK);
     let tickets = load();
     let left: BTreeMap<_, _> = tickets.iter().filter(|(_, a)| keep(a)).map(|(t, a)| (t.clone(), a.clone())).collect();
     if left != tickets {

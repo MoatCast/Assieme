@@ -4,6 +4,7 @@ use crate::ladder::shadow;
 use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop, typed};
+use crate::util::lock;
 use crate::{
     actions, activity, bridge, bringover, connect, live, machine, menubar, newteam, preview, quiet, remote, review,
 };
@@ -299,7 +300,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
 fn keep_awake(rt: &Runtime, held: &Mutex<Option<std::process::Child>>) {
     let running = || team::status(rt, None).is_ok_and(|rows| rows.iter().any(|r| r["state"] == "live"));
     let want = settings::load(None)["keep_awake"] == true && running();
-    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = lock(held);
     if held.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
         *held = None; // it ended by itself
     }

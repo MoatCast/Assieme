@@ -8,6 +8,7 @@ use crate::live::{self, Record};
 use crate::model::parse_ts;
 use crate::prelude::*;
 use crate::quiet;
+use crate::util::lock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -202,7 +203,7 @@ pub fn check(
         }));
         announce.iter().for_each(|f| f(title, reason));
     };
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     let before = b.clone();
     // A live team always has panes, so none means the view could not be built: keep the pauses.
@@ -294,7 +295,7 @@ pub fn check(
 
 /// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> bool {
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return false };
     x.notes.push(Note { from: sender.into(), text: text.into() });
@@ -377,7 +378,7 @@ pub fn resume(
     by: &str,
     log: Option<&Path>,
 ) -> Value {
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     if !b.paused.contains_key(scope) {
         return json!({"ok": false, "detail": GONE});
@@ -411,7 +412,7 @@ pub fn set_limits(
             _ => return Err(BrainError::new("A limit is a number of tokens above zero.")),
         };
     }
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     let changed = (&b.limits, &b.at_limit) != (&clean, &at_limit.to_string());
     (b.limits, b.at_limit, b.told) = (clean.clone(), at_limit.into(), BTreeMap::new());
@@ -456,7 +457,7 @@ pub fn set_warn_at(team: &str, percent: Option<i64>) -> Result<(), BrainError> {
     if percent.is_some_and(|p| !(1..=99).contains(&p)) {
         return Err(BrainError::new("Choose a share between 1 and 99 %."));
     }
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     (b.warn_at, b.warned) = (percent, BTreeMap::new());
     save(team, &b);
@@ -476,7 +477,7 @@ pub fn allow_more(
         return Err(BrainError::new("Add a number of tokens above zero."));
     }
     let now = now.unwrap_or_else(crate::status::now_utc);
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&LOCK);
     let mut b = get(team);
     if !b.limits.contains_key(scope) {
         return Err(BrainError::new(format!("{} has no daily limit.", who(team, scope))));

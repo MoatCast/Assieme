@@ -3,7 +3,7 @@ use crate::live::{self, Record};
 use crate::model::parse_ts;
 use crate::prelude::*;
 use crate::quiet;
-use crate::util::is_set;
+use crate::util::{is_set, lock};
 use serde_json::json;
 
 pub const CHECK_S: i64 = 600;
@@ -42,10 +42,6 @@ impl Reason {
 
 /// One fix decision at a time across the brain.
 pub static LOCK: Mutex<()> = Mutex::new(());
-
-fn lock() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 pub(crate) fn obj(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
@@ -127,7 +123,7 @@ pub fn nudged(team: &str, role: &str, detector: &str) -> bool {
 
 /// Keeps a failed ladder nudge for good: that agent is never nudged for `detector` again. False if one was kept.
 pub fn keep_failed_nudge(team: &str, role: &str, detector: &str, id: &str, now: Timestamp) -> bool {
-    let _one = lock();
+    let _one = lock(&LOCK);
     let mut st = state();
     let agent = format!("{team}/{role}");
     if st["failed_nudges"][&agent][detector].is_object() {
@@ -166,7 +162,7 @@ pub fn request_pause(
     now: Timestamp,
     log: Option<&Path>,
 ) -> bool {
-    let _one = lock();
+    let _one = lock(&LOCK);
     let mut st = state();
     let queued = queue(&mut st, team, role, address, session, reason, of, measured, now);
     if queued {
@@ -214,7 +210,7 @@ fn queue(
 /// refuse its question), or with no open call in its transcript; or [`BOUNDARY_WAIT_S`] after it was queued. A queued
 /// pause whose agent exited, or whose terminal now holds another agent, is dropped.
 pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<&Path>) {
-    let _one = lock();
+    let _one = lock(&LOCK);
     let mut st = state();
     let before = st.clone();
     for (k, x) in pending(&mut st).clone() {
@@ -287,7 +283,7 @@ fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, lo
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> bool {
-    let _one = lock();
+    let _one = lock(&LOCK);
     let mut st = state();
     let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else { return false };
     if !x["notes"].is_array() {
@@ -325,7 +321,7 @@ fn send_all(rt: &Runtime, x: &Value, texts: &[String]) -> (bool, String) {
 pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>, by: &str) -> Value {
     let now = now.unwrap_or_else(crate::status::now_utc);
     let x = {
-        let _one = lock();
+        let _one = lock(&LOCK);
         let mut st = state();
         let Some(x) = paused(&mut st).remove(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
             return json!({"ok": false, "detail": GONE});
@@ -453,7 +449,7 @@ pub fn start_tokens(
     tokens_now: Option<i64>,
     now: Timestamp,
 ) -> Option<i64> {
-    let _one = lock();
+    let _one = lock(&LOCK);
     let mut st = state();
     if !st["starts"].is_object() {
         st["starts"] = json!({});
@@ -475,7 +471,7 @@ pub fn check_until(now: Timestamp) -> String {
 /// neither judged nor followed by a pause. How many it ended.
 pub fn stop_checking(team: &str, role: &str, log: Option<&Path>, now: Option<Timestamp>) -> usize {
     let now = now.unwrap_or_else(crate::status::now_utc);
-    let _one = lock();
+    let _one = lock(&LOCK);
     let entries = live::recent_actions(log, 500);
     let done: BTreeSet<&str> =
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| e["of"].as_str()).collect();
@@ -515,7 +511,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
     let now = now.unwrap_or_else(crate::status::now_utc);
     let (mut out, mut carried, mut failed) = (vec![], vec![], vec![]);
     {
-        let _one = lock();
+        let _one = lock(&LOCK);
         let mut st = state();
         let before = st.clone();
         let p = paused(&mut st);

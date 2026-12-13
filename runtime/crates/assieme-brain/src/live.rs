@@ -457,10 +457,11 @@ pub fn record_given_up(notes: &[Value], now: Option<Timestamp>) -> Option<Value>
 mod tests {
     use super::*;
     use crate::testkit::{ENV, Temp};
+    use crate::util::lock;
 
     #[test]
     fn a_new_stall_of_the_same_agents_is_announced() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -479,7 +480,7 @@ mod tests {
 
     #[test]
     fn state_files_share_the_state_folder() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_STATE_HOME"));
         let home_dir = format!("{}/home/", tmp.state().display());
@@ -516,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_home_with_a_trailing_slash_names_the_same_folders() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_STATE_HOME"));
         let bare = tmp.home().display().to_string();
