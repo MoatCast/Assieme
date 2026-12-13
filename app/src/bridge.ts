@@ -293,6 +293,20 @@ export async function openTerminal(
 
 export const readTerminal = (session: string, address: string) =>
   invoke<string>("terminal_read", { session, address });
+/** Which of the paths in a terminal's output are files in that agent's copy or project. */
+export const terminalHasFiles = (terminal: string, paths: string[]) =>
+  call<{ found: boolean[] }>("terminal.has_files", { terminal, paths });
+/** Open one of them in the person's editor. */
+export const terminalOpenFile = (terminal: string, path: string, line?: number) =>
+  call<{ ok: boolean }>("terminal.open_file", { terminal, path, line });
+/** Files dropped from Finder on this window, and where in the page. Tauri calls the position physical, but on the Mac it
+ *  is in points; a zoomed page (⌘+) has fewer of its own. (WebKit answers 0 for `outerWidth` here.) */
+export const onFileDrop = (run: (paths: string[], x: number, y: number) => void) =>
+  getCurrentWindow().onDragDropEvent(async ({ payload: p }) => {
+    if (p.type !== "drop" || !p.paths.length) return;
+    const points = (await getCurrentWindow().scaleFactor()) / window.devicePixelRatio;
+    run(p.paths, p.position.x * points, p.position.y * points);
+  });
 
 // ---- A team
 export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | "action" | "reply" | "budget" };

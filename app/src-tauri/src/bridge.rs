@@ -103,6 +103,9 @@ pub fn read_text_at(sock: &Path, address: &str) -> Result<String, String> {
         .to_string())
 }
 
+/// History lines a terminal shows above its screen; `HISTORY` in Terminal.tsx keeps as many.
+const HISTORY: usize = 10_000;
+
 /// How long opening a terminal stream waits for each of the core's answers.
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -139,7 +142,7 @@ impl Stream {
         r.read_line(&mut line).map_err(|e| e.to_string())?;
         reply_result(serde_json::from_str(&line).map_err(|e| format!("bad hello reply: {e}"))?)?;
         let attach = json!({"jsonrpc": "2.0", "id": 2, "method": "terminal.attach",
-            "params": {"terminal": address, "cols": cols, "rows": rows, "observe": observe}});
+            "params": {"terminal": address, "cols": cols, "rows": rows, "observe": observe, "history": HISTORY}});
         w.write_all(&frame::encode(0, DATA, attach.to_string().as_bytes()))
             .map_err(|e| e.to_string())?;
         let channel = loop {
@@ -316,9 +319,10 @@ mod tests {
         assert_eq!(
             (
                 attach["params"]["terminal"].as_str(),
-                attach["params"]["observe"].as_bool()
+                attach["params"]["observe"].as_bool(),
+                attach["params"]["history"].as_u64()
             ),
-            (Some("t1"), Some(true))
+            (Some("t1"), Some(true), Some(10_000))
         );
         let mut credited = 0;
         while credited < 300 * 1024 {

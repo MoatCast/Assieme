@@ -457,6 +457,38 @@ impl Review {
         if !Path::new(&full).is_file() {
             return Err(err("This file was deleted on this branch."));
         }
+        Self::launch_editor(full, line)
+    }
+
+    /// The real paths of the files a terminal's output names, each from the agent's own folder. None for a path that
+    /// is not a file inside that folder or the team's project, wherever a link or `..` leads: output is not trusted.
+    fn terminal_files(&self, terminal: &str, paths: &[String]) -> Result<Vec<Option<PathBuf>>, ReviewError> {
+        let rows = self.rows(None)?;
+        let gone = || err("This terminal has no files on this Mac.");
+        let row = rows.iter().find(|r| r["address"] == terminal).ok_or_else(gone)?;
+        let cwd = PathBuf::from(row["cwd"].as_str().filter(|c| !c.is_empty()).ok_or_else(gone)?);
+        let project = self.project(row["labels"][TEAM].as_str().unwrap_or_default()).ok().map(PathBuf::from);
+        let roots: Vec<PathBuf> =
+            [Some(cwd.clone()), project].into_iter().flatten().filter_map(|r| r.canonicalize().ok()).collect();
+        let real = |p: &String| {
+            let full = cwd.join(crate::quiet::expanduser(p)).canonicalize().ok()?;
+            (full.is_file() && roots.iter().any(|r| full.starts_with(r))).then_some(full)
+        };
+        Ok(paths.iter().map(real).collect())
+    }
+
+    pub fn has_files(&self, terminal: &str, paths: &[String]) -> Result<Value, ReviewError> {
+        let found = self.terminal_files(terminal, &paths[..paths.len().min(50)])?;
+        Ok(json!({"found": found.iter().map(Option::is_some).collect::<Vec<_>>()}))
+    }
+
+    pub fn open_file(&self, terminal: &str, path: &str, line: Option<i64>) -> Result<Value, ReviewError> {
+        let full = self.terminal_files(terminal, &[path.to_string()])?.remove(0);
+        let full = full.ok_or_else(|| err(format!("{path} isn't a file in this agent's copy or project.")))?;
+        Self::launch_editor(full.to_string_lossy().into_owned(), line)
+    }
+
+    fn launch_editor(full: String, line: Option<i64>) -> Result<Value, ReviewError> {
         let where_ = match line.filter(|l| *l > 0) {
             Some(l) => format!("{full}:{l}"),
             None => full.clone(),
@@ -499,6 +531,9 @@ impl Review {
             command: String,
             dir: String,
             argv: Vec<String>,
+            terminal: String,
+            path: String,
+            paths: Vec<String>,
         }
         let h = |f: fn(&Review, P) -> Result<Value, ReviewError>| -> Handler {
             let this = this.clone();
@@ -532,6 +567,8 @@ impl Review {
             ("review.test_command", h(|r, p| r.test_command(&p.team))),
             ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
             ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.dir, &p.argv))),
+            ("terminal.has_files", h(|r, p| r.has_files(&p.terminal, &p.paths))),
+            ("terminal.open_file", h(|r, p| r.open_file(&p.terminal, &p.path, p.line))),
         ]
     }
 }
