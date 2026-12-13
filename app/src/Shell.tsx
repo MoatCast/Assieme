@@ -1,17 +1,18 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, reviewUndo, setSetting, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft } from "./bridge";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "./musicianMode";
-import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Notice, Sheet } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Notice } from "./ui";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
 import { NewTask } from "./Board";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
 import Settings from "./Settings";
+import StopTeamSheet from "./StopTeamSheet";
 import TeamBrief from "./TeamBrief";
 import Window, { type OpenLink } from "./Window";
 import "./Shell.css";
@@ -55,9 +56,6 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], asking: A
   }
   return [...groups].sort(([a], [b]) => (a === HERE ? -1 : b === HERE ? 1 : a.localeCompare(b)));
 }
-
-/** "a", "a and b", "a, b and c" with each name as its own node. */
-const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 0 && (i === items.length - 1 ? " and " : ", ")}{n}</Fragment>);
 
 /** The app's frame: the top bar with its team picker, the one window (list and panel), and First run until
  * "Open my team" is pressed. */
@@ -295,11 +293,7 @@ export default function Shell() {
           }} />
       )}
       {stopping && team && (
-        <Sheet title={<>Stop <code>{team}</code>?</>} onClose={() => setStopping(false)}
-          actions={<><Key onClick={() => void stop()}>Stop team</Key><Key kind="primary" onClick={() => setStopping(false)}>{agentsHere === 1 ? "Keep it running" : "Keep them running"}</Key></>}>
-          <p>{agentsHere === 1 ? "1 agent stops. Its work stays in its own copy" : `${agentsCount(agentsHere)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {list(asking.map((r) => <code key={r}>{r}</code>))}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
-            {others.length > 0 && <> {list(others.map((t) => <code key={t}>{t}</code>))} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
-        </Sheet>
+        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} stop={stop} onClose={() => setStopping(false)} />
       )}
       {connecting && createPortal(
         <ConnectMachine onClose={() => setConnecting(false)} onUse={() => setConnecting(false)} />, document.body,

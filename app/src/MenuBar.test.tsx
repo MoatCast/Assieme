@@ -9,6 +9,7 @@ const b = vi.hoisted(() => ({
   quitCheck: vi.fn(), quitApp: vi.fn(() => Promise.resolve()), serviceInstall: vi.fn(() => Promise.resolve()), quitSheet: vi.fn(() => Promise.resolve()),
   activityList: vi.fn((..._: unknown[]) => Promise.resolve({ rows: [] as unknown[] })),
   teamsByMachine: vi.fn(() => Promise.resolve({ machines: [] as unknown[] })),
+  listTeams: vi.fn(), stopTeam: vi.fn(),
   onMenuOpened: vi.fn(() => Promise.resolve(() => {})),
   onQuitAsk: vi.fn((run: () => void) => { pushed.quit = run; return Promise.resolve(() => {}); }),
   onMenuState: vi.fn((run: (m: unknown) => void) => { pushed.run = run; return Promise.resolve(() => {}); }),
@@ -47,11 +48,11 @@ test("shows what needs you, every team, and today's spend", async () => {
 });
 
 test("a team with nobody waiting but changes ready to review says so instead of all quiet", async () => {
-  b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [{ name: "flow-demo", where: "This Mac", need: 0, items: [], review: 1 },
+  b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [{ name: "flow-demo", where: "This Mac", need: 0, items: [], review: 7 },
     { name: "docs-site", where: "This Mac", need: 0, items: [], review: 0 }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText(/: 1 change to review/)).toBeInTheDocument();
+  expect(screen.getByText(/: 7 to review$/)).toBeInTheDocument();
   expect(screen.getByText(/: all quiet/)).toBeInTheDocument();
 });
 
@@ -258,4 +259,52 @@ test("what Assieme is checking, a paused agent and a team on another machine eac
   expect(screen.getByText("Give it a hint ›")).toBeInTheDocument();
   expect(screen.getByText(/2 agents working/)).toBeInTheDocument();
   expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeInTheDocument();
+});
+
+const HERE = { machine: null, label: "This Mac", reachable: true, teams: [
+  { name: "checkout-service", running: true, agents: 2, need: 1 }, { name: "docs-site", running: true, agents: 1, need: 0 }, { name: "old", running: false, agents: 0, need: 0 }] };
+const LISTED = { teams: [{ name: "checkout-service", kind: "assieme", agents: 2, asking: ["planner"] }, { name: "docs-site", kind: "assieme", agents: 1, asking: [] },
+  { name: "ml-pipeline", kind: "assieme", agents: 2, machine: "gpu-box" }], found_agents: [] };
+
+test("Stop team asks with the window's own question, and only its Stop team key stops the team", async () => { // bug 70
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockResolvedValue({ stopped: 2 });
+  render(<MenuBar />);
+  await flush();
+  expect(screen.getAllByRole("button", { name: /^Stop / }).map((x) => x.textContent)).toEqual(["Stop checkout-service…", "Stop docs-site…"]);
+  fireEvent.click(screen.getByRole("button", { name: "Stop checkout-service…" }));
+  await flush();
+  expect(b.quitSheet).toHaveBeenCalledWith(true);
+  expect(screen.getByRole("dialog", { name: "Stop checkout-service?" }).textContent).toContain(
+    "2 agents stop. Their work stays in their own copies, ready to review, and planner’s question waits for you. docs-site keeps running on this Mac.");
+  expect(document.activeElement?.textContent).toBe("Keep them running");
+  fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
+  await flush();
+  expect(b.quitSheet).toHaveBeenLastCalledWith(false);
+  expect(b.stopTeam).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Stop checkout-service…" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  expect(b.stopTeam.mock.calls).toEqual([["checkout-service"]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a stop that fails says why on the sheet, and Escape keeps the team running", async () => {
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockRejectedValue(new Error("The service didn’t answer."));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop docs-site…" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("The service didn’t answer.");
+  (document.activeElement as HTMLElement | null)?.blur();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(b.menuHide).not.toHaveBeenCalled();
 });
