@@ -1,5 +1,6 @@
 //! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it.
 use crate::prelude::*;
+pub use assieme_core::brain::dir as state_dir;
 use serde_json::json;
 use std::process::{Command, Stdio};
 
@@ -436,14 +437,6 @@ pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> 
         json!({"held": true, "for": target, "note": "quiet send: delivered with its next turn, not waking it now"})
     );
     0
-}
-
-/// `$XDG_STATE_HOME/assieme`, else `~/.local/state/assieme`.
-pub fn state_dir() -> PathBuf {
-    match std::env::var_os("XDG_STATE_HOME").filter(|x| !x.is_empty()) {
-        Some(base) => PathBuf::from(base).join("assieme"),
-        None => PathBuf::from(format!("{}/.local/state/assieme", crate::rules::home())),
-    }
 }
 
 pub fn uninstall() {

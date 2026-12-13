@@ -26,9 +26,6 @@ const MARKERS: [&str; 13] = [
     "CODEX_THREAD_ID",
 ];
 
-/// What a core started by the brain inherits besides its session, socket and PATH (the spec's allow-list).
-const KEPT_FOR_CORE: [&str; 4] = ["HOME", "USER", "LANG", "XDG_STATE_HOME"];
-
 /// An error from the core (or from starting it), with its error kind and a hint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeError {
@@ -131,7 +128,7 @@ impl Runtime {
         let path = format!("{}:{}", shim.display(), std::env::var("PATH").unwrap_or_default());
         let mut cmd = std::process::Command::new("asm");
         cmd.args(["server", "start"]).env_clear();
-        for key in KEPT_FOR_CORE {
+        for key in assieme_core::brain::KEPT_ENV {
             if let Some(v) = std::env::var_os(key) {
                 cmd.env(key, v);
             }

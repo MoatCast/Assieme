@@ -813,11 +813,6 @@ fn refuse<T>(why: impl Into<String>) -> std::io::Result<T> {
     Err(std::io::Error::other(why.into()))
 }
 
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
-}
-
 fn sha256_of(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest as _, Sha256};
     let mut hash = Sha256::new();
@@ -928,7 +923,7 @@ pub fn build(b: &Build) -> std::io::Result<Value> {
     if dir.exists() {
         return refuse("a build of this second exists");
     }
-    private_dir(&dir)?;
+    assieme_core::platform::private_dir(&dir)?;
     let mut guard = Unfinished(Some(dir.clone()));
     let tmp = dir.join("rows.tmp");
     let mut writer = std::io::BufWriter::new(assieme_core::paths::replace_private(&tmp)?);

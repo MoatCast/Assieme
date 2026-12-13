@@ -38,12 +38,15 @@ fn set(state: &str, pid: Option<u32>) {
     *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = Some(BrainStatus { state: state.into(), pid });
 }
 
-/// `$XDG_STATE_HOME/assieme`, else `~/.local/state/assieme`: the brain's own folder.
+/// What passes between the core and the brain besides the session, socket and PATH, whichever starts the other.
+pub const KEPT_ENV: [&str; 4] = ["HOME", "USER", "LANG", "XDG_STATE_HOME"];
+
+/// `$XDG_STATE_HOME/assieme`, else `~/.local/state/assieme`: the brain's own folder, also when HOME is unset.
 pub fn dir() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"))
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".local/state"))
         .join("assieme")
 }
 
@@ -115,7 +118,7 @@ fn environment(path: &str, core_socket: &Path, var: impl Fn(&str) -> Option<Stri
         ("ASM_SESSION".into(), SESSION.into()),
         ("ASM_SOCKET".into(), core_socket.display().to_string()),
     ];
-    for name in ["HOME", "USER", "LANG", "XDG_STATE_HOME"] {
+    for name in KEPT_ENV {
         if let Some(value) = var(name).filter(|v| !v.is_empty()) {
             env.push((name.into(), value));
         }
