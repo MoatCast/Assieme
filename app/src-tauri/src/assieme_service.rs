@@ -4,8 +4,8 @@ use crate::bridge;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const LABEL: &str = "dev.assieme.service";
 const BOOTSTRAP_TRIES: u32 = 20; // half a second apart: bootout returns while the old job is still stopping
@@ -183,6 +183,21 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(at)
 }
 
+/// `brain.json` and the login job, both holding the PATH in `env`.
+fn write_environment(layout: &Layout, env: &[(String, String)]) -> Result<(), String> {
+    let path = env
+        .iter()
+        .find(|(k, _)| k == "PATH")
+        .expect("PATH is in the list")
+        .1
+        .clone();
+    write(
+        &layout.state.join("brain.json"),
+        &serde_json::to_vec(&BrainJson { path }).expect("plain strings"),
+    )?;
+    write(&layout.plist(), plist(layout, env).as_bytes())
+}
+
 /// The core's brain is up or on its way: `starting` and `waiting` count as running, so a normal start never asks.
 fn brain_ok(status: &serde_json::Value) -> bool {
     matches!(
@@ -224,6 +239,7 @@ pub fn restart_if_outdated(
         return Ok(false);
     }
     let env = environment(layout, login_path, var);
+    write_environment(layout, &env)?; // the new brain and the next login get today's PATH, not the install's
     run(
         &layout.program(),
         &["server".as_ref(), "restart".as_ref()],
@@ -391,17 +407,38 @@ fn redact(text: &str, home: &Path) -> String {
         .collect()
 }
 
+/// Marks the PATH line among whatever the person's rc files print.
+const PATH_MARK: &str = "__assieme_path__=";
+
+/// The PATH the login shell prints, or None when it fails, prints none or takes over 5 seconds.
+fn shell_path(shell: &str) -> Option<String> {
+    // -i too, as the brain's setup.rs does: nvm, with npm and node, loads in .zshrc.
+    let mut child = Command::new(shell)
+        .args(["-ilc", &format!("echo {PATH_MARK}$PATH")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().ok()?.is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (_, path) = text.lines().rev().find_map(|l| l.split_once(PATH_MARK))?;
+    Some(path.trim().to_string()).filter(|p| !p.is_empty())
+}
+
 /// The PATH a login shell has. An app opened from Finder only has /usr/bin:/bin:..., which would hide
-/// claude, codex and herdr from the background brain.
+/// claude, codex, npm and herdr from the background brain.
 pub fn login_path(shell: &str, current: &str) -> String {
-    let from_shell = Command::new(shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|p| !p.is_empty());
-    from_shell.unwrap_or_else(|| {
+    shell_path(shell).unwrap_or_else(|| {
         let home = std::env::var("HOME").unwrap_or_default();
         format!("{current}:/opt/homebrew/bin:/usr/local/bin:{home}/.local/bin:{home}/.cargo/bin")
     })
@@ -491,21 +528,11 @@ pub fn install(
         ],
         &env,
     )?;
-    let path = env
-        .iter()
-        .find(|(k, _)| k == "PATH")
-        .expect("PATH is in the list")
-        .1
-        .clone();
-    write(
-        &layout.state.join("brain.json"),
-        &serde_json::to_vec(&BrainJson { path }).expect("plain strings"),
-    )?;
     let log = layout.state.join("service.log");
     if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_LIMIT) {
         let _ = std::fs::rename(&log, layout.state.join("service.log.1"));
     }
-    write(&layout.plist(), plist(layout, &env).as_bytes())?;
+    write_environment(layout, &env)?;
     let domain = gui_domain()?;
     let _ = Command::new(launchctl)
         .args(["bootout", &format!("{domain}/{LABEL}")])
@@ -795,6 +822,14 @@ mod tests {
             let got = std::fs::read_to_string(&log).unwrap_or_default();
             assert_eq!(got.lines().collect::<Vec<_>>(), want, "{name}: {got}");
             assert_eq!(*calls.lock().unwrap(), ["server.status"]);
+            for file in [l.state.join("brain.json"), l.plist()] {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                assert_eq!(
+                    text.contains("asm-bin:/usr/bin"),
+                    restarted,
+                    "{name}: {text}"
+                );
+            }
             let _ = std::fs::remove_dir_all(&r);
         }
     }
@@ -1069,11 +1104,16 @@ mod tests {
         let shell = r.join("loginsh");
         script(
             &shell,
-            r#"[ "$1" = -lc ] && printf '/opt/homebrew/bin:/Users/me/.local/bin:/usr/bin'"#,
+            // an rc file that prints a line of its own, before and after
+            r#"[ "$1" = -ilc ] || exit 1
+echo "Welcome back"
+PATH=/opt/homebrew/bin:/Users/me/.nvm/bin:/usr/bin
+eval "$2"
+echo "Bye""#,
         );
         assert_eq!(
             login_path(shell.to_str().unwrap(), "/usr/bin:/bin"),
-            "/opt/homebrew/bin:/Users/me/.local/bin:/usr/bin"
+            "/opt/homebrew/bin:/Users/me/.nvm/bin:/usr/bin"
         );
     }
 
