@@ -181,6 +181,18 @@ fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[Stri
     Some(FromFile { run: state, row: read.row, file, passed, failed })
 }
 
+/// Node's runner piped into `tail`: the kept end of its output is the runner's own summary, so the run is judged from
+/// it. Only `node --test` itself: a script behind `npm test` may run more than the summary covers.
+fn from_tail(turn: &Turn, call: &turn::Call, extra: &[String]) -> Option<Run> {
+    let piped = runs::test_run(&call.command, extra)?.out == Out::Pipe("tail".into());
+    let node = crate::detect::heavy_runs(&call.command, extra).iter().any(|r| r.2 == "node --test");
+    if !piped || !node || background(&turn.rows[call.row], &call.command) {
+        return None;
+    }
+    let (passed, failed) = runs::summary(&call.result.as_ref()?.0)?;
+    if failed > 0 { Some(Run::Failed) } else { (passed > 0).then_some(Run::Passed) }
+}
+
 /// Why a test call can't be read, as a state key and its file or program: the run went to a file never read, its
 /// output went through a pipe, or it ran in the background.
 fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static str, Vec<String>) {
@@ -215,7 +227,7 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         .map(|c| match run_state(turn, c) {
             Run::Unclean => match from_file(turn, &calls, c, extra) {
                 Some(read) => (c, read.run, Some(read)),
-                None => (c, Run::Unclean, None),
+                None => (c, from_tail(turn, c, extra).unwrap_or(Run::Unclean), None),
             },
             s => (c, s, None),
         })
@@ -235,14 +247,21 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
             }
         };
         // a result read from the file the run wrote: the read is cited, with its counts
-        return match runs.iter().find(|(c, ..)| c.row == row).and_then(|(.., r)| r.as_ref()) {
-            Some(r) => Fact {
+        let cited = runs.iter().find(|(c, ..)| c.row == row);
+        if let Some(r) = cited.and_then(|(.., r)| r.as_ref()) {
+            return Fact {
                 files: vec![r.file.clone()],
                 passed: Some(r.passed),
                 total: Some(r.passed + r.failed),
                 ..make(mark, state, r.row)
-            },
-            None => make(mark, state, row),
+            };
+        }
+        // a run whose own output ends on a summary (Node, Bun) says its counts there
+        let counted = cited.and_then(|(c, ..)| c.result.as_ref()).and_then(|(out, _)| runs::summary(out));
+        return Fact {
+            passed: counted.map(|(passed, _)| passed),
+            total: counted.map(|(passed, failed)| passed + failed),
+            ..make(mark, state, row)
         };
     }
     match after().rfind(|c| class(&c.command, "project")) {
@@ -458,6 +477,42 @@ mod tests {
         s[1]["message"]["content"][0]["content"] = json!(out);
         s
     }
+    #[test]
+    fn a_node_test_run_is_counted_from_its_own_output() {
+        for (command, out) in [
+            ("node --test test/csv.test.js", "\u{2139} tests 5\n\u{2139} pass 5\n\u{2139} fail 0\n"),
+            ("node --test test/csv.test.js", "1..5\n# tests 5\n# pass 5\n# fail 0\n"),
+            ("bun test", " 5 pass\n 0 fail\n"),
+        ] {
+            let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
+            assert_eq!((f.state.as_str(), f.passed, f.total), ("passed", Some(5), Some(5)), "{command}");
+        }
+    }
+
+    #[test]
+    fn node_piped_into_tail_is_judged_from_its_summary() {
+        let of = |command: &str, out: &str| {
+            let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
+            (f.state, f.passed, f.total)
+        };
+        let piped = "node --test test/csv.test.js 2>&1 | tail -12";
+        let summary = "\u{2139} tests 5\n\u{2139} pass 5\n\u{2139} fail 0\n\u{2139} cancelled 0\n";
+        assert_eq!(of(piped, summary), ("passed".into(), Some(5), Some(5)));
+        assert_eq!(of("node --test test/*.test.js | tail -12", summary).0, "passed");
+        for bad in ["# pass 4\n# fail 1\n# cancelled 0\n", "# pass 4\n# fail 0\n# cancelled 1\n"] {
+            assert_eq!(of(piped, bad), ("failed".into(), Some(4), Some(5)), "{bad}");
+        }
+        for (command, out) in [
+            (piped, "\u{2139} todo 0\n\u{2139} duration_ms 30\n"),
+            (piped, "# pass 5\n# fail 0\n# pass 2\n# fail 0\n"),
+            ("node --test a.test.js | head -20", summary),
+            ("npm test 2>&1 | tail -12", summary),
+            ("bun test 2>&1 | tail -12", " 5 pass\n 0 fail\n"),
+        ] {
+            assert_eq!(of(command, out).0, "piped", "{command}: {out}");
+        }
+    }
+
     fn codex_turn(out: &str, command: &str) -> Turn {
         let item = |p: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": p});
         let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** End Patch";

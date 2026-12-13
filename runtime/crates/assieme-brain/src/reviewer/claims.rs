@@ -2,6 +2,7 @@
 //! fixed kinds with a sentence number, the brain drops bad items, and each kept claim is checked against the facts and
 //! the diff. The model never judges and its text is never shown. Sentence numbers are 1-based, as the model sees them.
 use super::facts::{self, Fact, FactKind, Mark};
+use super::runs;
 use super::turn::{self, Turn};
 use crate::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -348,6 +349,23 @@ pub struct Branch<'a> {
     pub extra: &'a [String],
     /// The agent's copy: a claimed absolute path, or a `cd` to one, is read against it.
     pub worktree: &'a str,
+    /// The closing message's sentences, which a claim's number points into.
+    pub sentences: &'a [String],
+}
+
+/// Whether the sentence only reports the run of `command`: it starts with that test command, and every word after it
+/// is about the result. "All tests pass with …" claims more than one narrowed run shows.
+fn reports(sentence: &str, command: &str, extra: &[String]) -> bool {
+    let Some(run) = runs::test_run(command, extra).and_then(|r| r.command) else { return false };
+    let said = sentence.replace(['`', '*'], "");
+    let said = said.trim_start_matches(['-', ' ']);
+    let said = said.strip_prefix("Ran ").unwrap_or(said);
+    said.strip_prefix(&run.argv.join(" ")).is_some_and(|rest| {
+        rest.chars().next().is_none_or(|c| " :,;.(".contains(c))
+            && rest
+                .split(|c: char| !c.is_alphabetic())
+                .all(|w| matches!(w, "" | "test" | "tests" | "pass" | "passes" | "passed" | "fail" | "failed"))
+    })
 }
 
 pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Checked {
@@ -370,12 +388,14 @@ pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Che
             };
             let row = fact.cites.first().and_then(|c| c.row);
             let calls = turn::raw(&turn.rows[..=turn.end]).calls;
-            let full = calls
-                .iter()
-                .filter(|c| Some(c.row) == row) // a Codex script runs several commands in one step
-                .any(|c| crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1));
+            let said = claim.sentence.checked_sub(1).and_then(|i| branch.sentences.get(i));
+            // the full suite, or the very run the sentence reports. A Codex script runs several commands in one step
+            let shown = calls.iter().filter(|c| Some(c.row) == row).any(|c| {
+                crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1)
+                    || said.is_some_and(|s| reports(s, &c.command, extra))
+            });
             match fact.mark {
-                Mark::Matches if full => done(Mark::Matches, row),
+                Mark::Matches if shown => done(Mark::Matches, row),
                 // no test ran: no step shows the claim either way; a failed run is still a mismatch
                 Mark::Mismatch if fact.state != "none_ran" => done(Mark::Mismatch, row),
                 _ => done(Mark::CannotTell, None),
@@ -445,7 +465,7 @@ mod tests {
     }
     const WT: &str = "/Users/me/p/.assieme/worktrees/codex-3";
     fn at(diff: Option<&str>) -> Branch<'_> {
-        Branch { diff, changed: &[], ahead: 0, uncommitted: Some(false), extra: &[], worktree: WT }
+        Branch { diff, changed: &[], ahead: 0, uncommitted: Some(false), extra: &[], worktree: WT, sentences: &[] }
     }
     fn claim(kind: ClaimKind, path: Option<&str>) -> Claim {
         Claim { kind, sentence: 1, path: path.map(String::from) }
@@ -530,6 +550,34 @@ mod tests {
         let t = turn(&[edit(0), bash(1, "ls", false)]);
         let none = check(&claim(ClaimKind::TestsPass, None), &[facts::tests(&t, &[])], &t, &at(None));
         assert_eq!((none.mark, none.row), (Mark::CannotTell, None));
+    }
+
+    #[test]
+    fn a_claim_that_only_reports_the_narrow_run_it_names_matches_it() {
+        let t = turn(&[edit(0), bash(1, "node --test test/wrap.test.js", false)]);
+        let facts = [facts::tests(&t, &[])];
+        let mark = |sentence: &str| {
+            let said = [sentence.to_string()];
+            let branch = Branch { sentences: &said, ..at(None) };
+            check(&claim(ClaimKind::TestsPass, None), &facts, &t, &branch).mark
+        };
+        for said in [
+            "node --test test/wrap.test.js: 2 tests, 2 pass, 0 fail",
+            "- `node --test test/wrap.test.js` (5 pass, 0 fail).",
+            "Ran `node --test test/wrap.test.js`: 2 tests passed.",
+        ] {
+            assert_eq!(mark(said), Mark::Matches, "{said}");
+        }
+        for said in [
+            "All tests pass.",
+            "All tests pass with node --test test/wrap.test.js",
+            "node --test test/wrap.test.js passes, and so does the rest of the suite.",
+            "node --test test/wrap.test.js test/csv.test.js: 4 tests pass",
+            "node --test test/wrap.test.js.bak: 2 tests pass",
+            "node --test test/csv.test.js: 2 tests pass",
+        ] {
+            assert_eq!(mark(said), Mark::CannotTell, "{said}");
+        }
     }
 
     #[test]

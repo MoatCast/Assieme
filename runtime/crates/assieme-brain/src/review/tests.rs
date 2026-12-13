@@ -158,6 +158,20 @@ fn a_missing_copy_has_no_status() {
 }
 
 #[test]
+fn a_package_without_dependencies_needs_no_node_modules() {
+    let d = tempfile::tempdir().unwrap();
+    let write = |json: &str| std::fs::write(d.path().join("package.json"), json).unwrap();
+    write(r#"{"scripts": {"test": "node --test test/*.test.js"}, "dependencies": {}}"#);
+    assert_eq!(test_command(d.path()).unwrap().join(" "), "npm test --silent");
+    let needs_install =
+        [r#""dependencies": {"x": "1"}"#, r#""devDependencies": {"vitest": "3"}"#, r#""workspaces": ["a"]"#];
+    for more in needs_install {
+        write(&format!(r#"{{"scripts": {{"test": "node --test"}}, {more}}}"#));
+        assert_eq!(test_command(d.path()), None, "{more}");
+    }
+}
+
+#[test]
 fn the_test_command_nearest_the_changed_files_runs() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
@@ -226,7 +240,7 @@ fn each_changed_package_is_tested_or_named() {
     write("app/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
     std::fs::create_dir_all(p.join("app/node_modules")).unwrap();
     write("app/src-tauri/Cargo.toml", "[package]\nname = \"app\"\n");
-    write("web/package.json", r#"{"scripts": {"test": "vitest run"}}"#);
+    write("web/package.json", r#"{"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "3"}}"#);
     let files = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
     let (runs, blocked) = nearest_test(p, &files(&["app/src/x.tsx", "app/src-tauri/src/lib.rs"]));
     let dirs: Vec<&Path> = runs.iter().map(|(d, _)| d.as_path()).collect();
