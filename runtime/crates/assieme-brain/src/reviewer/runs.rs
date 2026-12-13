@@ -83,13 +83,12 @@ fn is_test(words: &[String], extra: &[String]) -> bool {
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
 }
 
-/// Whether `command` has exactly one test segment, and that one is `node --test`.
-pub fn only_node_test(command: &str, extra: &[String]) -> bool {
-    let mut tests = parts(command).unwrap_or_default().into_iter().filter(|(words, _)| is_test(words, extra));
+/// The words of `command`'s test segment when it has exactly one, whatever the runner: only then can a summary or a log
+/// speak for the whole command.
+pub fn only_test(command: &str, extra: &[String]) -> Option<Vec<String>> {
+    let mut tests = parts(command)?.into_iter().filter(|(words, _)| is_test(words, extra));
     let (first, second) = (tests.next(), tests.next());
-    second.is_none()
-        && first
-            .is_some_and(|(words, _)| detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.2 == "node --test"))
+    first.filter(|_| second.is_none()).map(|(words, _)| words)
 }
 
 /// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.
