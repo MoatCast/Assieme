@@ -3,6 +3,7 @@
 //! turns), or a new one replaces it. A teammate's note isn't the person's answer, so a turn it wakes doesn't count.
 use crate::prelude::*;
 use crate::quiet;
+use crate::util::lock;
 use serde_json::json;
 
 /// What the panes show.
@@ -39,7 +40,7 @@ pub fn save(
     if SHOWN.contains(&state) && note.is_empty() {
         return Err(BrainError::new("Say in one line what is wrong or what needs deciding."));
     }
-    let _held = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = lock(&WRITE);
     let mut reports = all();
     let key = format!("{team}/{role}");
     let had = reports.remove(&key).is_some_and(|r| crate::util::is_set(&r));
@@ -68,7 +69,7 @@ pub fn running_turn(row: &Value) -> Option<i64> {
 
 /// A teammate's note is on its way to this agent: the turn it wakes leaves the report standing.
 pub fn noted(team: &str, role: &str) {
-    let _held = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = lock(&WRITE);
     let mut reports = all();
     if let Some(Value::Object(rep)) = reports.get_mut(&format!("{team}/{role}")) {
         let n = rep.get("noted").and_then(Value::as_i64).unwrap_or(0);
@@ -109,7 +110,7 @@ pub fn finish(team: &str, role: &str, note: &str, now: Option<Timestamp>, turn: 
     if note.is_empty() {
         return;
     }
-    let _held = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = lock(&WRITE);
     let mut all = match quiet::read_json(&finished_file(), json!({})) {
         Value::Object(o) => o,
         _ => Map::new(),

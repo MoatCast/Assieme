@@ -599,10 +599,11 @@ fn base(id: &str) -> &str {
 mod tests {
     use super::*;
     use crate::testkit::{ENV, FakeCore, Temp};
+    use crate::util::lock;
 
     #[test]
     fn stop_agent_keeps_the_role_saved() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -673,7 +674,7 @@ mod tests {
 
     #[test]
     fn question_reports_the_current_fix() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let (tools, _core, _tmp) = asking();
         let id = tools.reach("crew", "b").unwrap()["fix"]["id"].clone();
         let q = tools.question("crew", "b").unwrap();
@@ -686,7 +687,7 @@ mod tests {
     /// keeps it for start_draft, starting a team in its folder forgets it, and a day-old one is gone.
     #[test]
     fn a_kept_draft_lasts_until_its_folder_starts_a_team_or_a_day() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let (tools, _core, _tmp) = asking();
         for (id, project) in [("abc123", "/p"), ("def456", "/q"), ("old789", "/r")] {
             let draft = json!({"id": id, "project": project, "task": "t", "roles": []});
@@ -710,7 +711,7 @@ mod tests {
 
     #[test]
     fn answer_refuses_a_changed_question() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let (tools, core, _tmp) = asking();
         let got = tools.answer("crew", "b", "yes", Some("old-id")).unwrap();
         assert_eq!(got, json!({"ok": false, "detail": "b's question changed since you were asked. Look again."}));

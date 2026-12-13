@@ -87,7 +87,7 @@ fn container_world(team: &str) -> (World, String, String, String) {
 
 #[test]
 fn archive_fetches_a_clone_commit_made_after_the_last_sync() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (w, clone, branch, tip) = container_world("arch-late");
     let project = w.project.to_string_lossy().into_owned();
     let head = sh(Path::new(&clone), &["rev-parse", "HEAD"]);
@@ -101,7 +101,7 @@ fn archive_fetches_a_clone_commit_made_after_the_last_sync() {
 
 #[test]
 fn archive_keeps_a_clone_whose_commits_cannot_be_fetched() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (w, clone, branch, tip) = container_world("arch-skip");
     let project = w.project.to_string_lossy().into_owned();
     sh(&w.project, &["branch", "-m", &branch, "elsewhere"]); // sync skips a role whose branch is gone
@@ -120,7 +120,7 @@ fn a_container_copys_archive_script_does_not_run() {
     let marker = w.project.join("RAN");
     let line = format!("touch {}", marker.display());
     let state = w._tmp.0.join("state");
-    let _env = crate::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&crate::testkit::ENV);
     // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
     unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
     scripts::allow(&w.team, "archive", &line).unwrap();
@@ -654,7 +654,7 @@ fn merge_refuses_when_tests_never_ran() {
 
 #[test]
 fn container_work_merges_after_review_opens() {
-    let _env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = lock(&testkit::ENV);
     let (w, _clone, _branch, _tip) = container_world("ct-merge");
     w.review.get(&w.team, "box", false, true).unwrap();
     let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();

@@ -7,6 +7,7 @@ use crate::ladder::moments::{self, Settled};
 use crate::ladder::score;
 use crate::ladder::window::{self, Step};
 use crate::prelude::*;
+use crate::util::lock;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashSet;
@@ -304,15 +305,12 @@ fn par_logs_with<T: Send>(
     budget: u64,
 ) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Condvar, Mutex, MutexGuard};
+    use std::sync::{Condvar, Mutex};
     /// Holds a log's bytes in flight; dropping it (also on a panic) frees them and wakes the waiting workers.
     struct Held<'a>(&'a (Mutex<u64>, Condvar), u64);
-    fn locked(m: &Mutex<u64>) -> MutexGuard<'_, u64> {
-        m.lock().unwrap_or_else(|e| e.into_inner())
-    }
     impl Drop for Held<'_> {
         fn drop(&mut self) {
-            *locked(&self.0.0) -= self.1;
+            *lock(&self.0.0) -= self.1;
             self.0.1.notify_all();
         }
     }
@@ -328,7 +326,7 @@ fn par_logs_with<T: Send>(
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some((path, source, public)) = logs.get(i) else { break };
                         let size = std::fs::metadata(path).map_or(0, |m| m.len());
-                        let mut flying = locked(&gate.0);
+                        let mut flying = lock(&gate.0);
                         while *flying != 0 && *flying + size > budget {
                             flying = gate.1.wait(flying).unwrap_or_else(|e| e.into_inner());
                         }

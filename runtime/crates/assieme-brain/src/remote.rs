@@ -9,7 +9,7 @@
 //! Machines there run `asm`: `machine add` copies it, and the setup's `assieme` step writes the launcher for it.
 use crate::prelude::*;
 use crate::server::{Handler, Method, on_all};
-use crate::util::{is_set, text};
+use crate::util::{is_set, lock, text};
 use assieme_core::put;
 use regex::Regex;
 use serde_json::json;
@@ -256,7 +256,7 @@ impl Remotes {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner)
     }
 
     fn save(&self, st: &Inner) {

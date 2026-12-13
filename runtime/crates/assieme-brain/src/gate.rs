@@ -6,6 +6,7 @@
 //! `panes::matching` maps every terminal in one folder to the same transcript, so a terminal alone can name the
 //! wrong agent.
 use crate::prelude::*;
+use crate::util::lock;
 use serde_json::json;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,7 +72,7 @@ pub fn printable(v: &Value) -> bool {
 
 impl Gate {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.0)
     }
 
     /// Adds a hint or a deny for `session`, replacing one with the same id.

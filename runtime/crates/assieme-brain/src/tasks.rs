@@ -8,7 +8,7 @@ use crate::live::{self, Record};
 use crate::prelude::*;
 use crate::quiet;
 use crate::server::{Method, on_all};
-use crate::util::{lines, text, words};
+use crate::util::{lines, lock, text, words};
 use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
@@ -38,7 +38,7 @@ pub fn board(team: &str) -> Value {
 
 /// Change one team's board. Nothing is written when the change fails, or changes nothing.
 fn edit<T>(team: &str, change: impl FnOnce(&mut Value) -> Result<T, BrainError>) -> Result<T, BrainError> {
-    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&WRITE);
     let mut everything = all();
     let mut b = of(&everything, team);
     let got = change(&mut b)?;

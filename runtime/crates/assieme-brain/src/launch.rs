@@ -4,6 +4,7 @@
 //!
 //! What the permission, tool and container modules (session D2) give a command line comes through [`d2`].
 use crate::prelude::*;
+use crate::util::lock;
 use regex::Regex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -491,7 +492,7 @@ static OPENCODE_MAJOR: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new()
 
 /// OpenCode's major version from `--version` ("opencode v2.3.0" or "1.19.5"); 1 when it can't tell.
 fn opencode_major(path: &str) -> u32 {
-    if let Some(v) = OPENCODE_MAJOR.lock().unwrap_or_else(|p| p.into_inner()).get(path) {
+    if let Some(v) = lock(&OPENCODE_MAJOR).get(path) {
         return *v;
     }
     let (tx, rx) = mpsc::channel();
@@ -509,7 +510,7 @@ fn opencode_major(path: &str) -> u32 {
             Regex::new(r"(\d+)\.\d+").ok()?.captures(&out)?[1].parse().ok()
         })
         .unwrap_or(1);
-    OPENCODE_MAJOR.lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_string(), major);
+    lock(&OPENCODE_MAJOR).insert(path.to_string(), major);
     major
 }
 

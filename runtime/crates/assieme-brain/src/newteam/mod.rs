@@ -535,7 +535,7 @@ mod edit_tests {
     #[test]
     fn running_in_names_the_live_team_of_that_project_only() {
         use crate::testkit::{ENV, FakeCore, Temp};
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -579,7 +579,7 @@ mod edit_tests {
     /// keeps its briefs only for that task.
     #[test]
     fn the_last_team_names_its_project_and_task() {
-        let _env = crate::testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&crate::testkit::ENV);
         let root = std::env::temp_dir().join(format!("last-project-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it

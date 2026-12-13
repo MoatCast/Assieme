@@ -8,6 +8,7 @@ use super::stuck::{self, Stuck};
 use super::ticket;
 use crate::model::parse_ts;
 use crate::prelude::*;
+use crate::util::lock;
 use crate::{quiet, status, teammap};
 use serde_json::json;
 use std::io::Write as _;
@@ -332,17 +333,17 @@ impl Runner {
     /// Feed each agent's new events; log alarms and turn-end verdicts. Returns the decisions written. An agent's
     /// history, as first seen, only warms the counters up.
     pub fn tick(&self, agents: &[(PathBuf, String)], now: Timestamp, file: Option<&Path>) -> Vec<Decision> {
-        let mut watched = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        let mut watched = lock(&self.agents);
         let (mut out, mut stuck) = (vec![], vec![]);
         // the repository normals and their salt sit beside the shadow log
         let dir = file.and_then(Path::parent).map_or_else(quiet::state_dir, Path::to_path_buf);
         let normals_file = dir.join("ladder-repos.json");
-        let mut loaded = self.normals.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loaded = lock(&self.normals);
         let normals = loaded.get_or_insert_with(|| Normals::load(&normals_file));
         let mut salted = None;
-        let mut tracker = self.nudging.as_ref().map(|t| t.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut tracker = self.nudging.as_ref().map(|t| lock(t));
         let mut stages = None;
-        let mut pauses = self.pauses.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pauses = lock(&self.pauses);
         let mut settings = None;
         let mut closed = vec![]; // (closed at, repository, tokens, first sight), from every agent this tick
         let mut take = |w: &mut Watched, first: bool| match &w.repo {

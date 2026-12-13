@@ -240,7 +240,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
 /// every fix asking.
 pub fn load(file: Option<&Path>) -> Value {
     let file = file.map_or_else(path, Path::to_path_buf);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = util::lock(&LAST);
     match read(&file) {
         Ok(Some(raw)) => {
             let s = clean(&raw);
@@ -254,7 +254,7 @@ pub fn load(file: Option<&Path>) -> Value {
 
 /// Once, for an install from before fixes ran themselves: switch every fix to automatic and owe the notice.
 pub fn migrate(file: Option<&Path>) -> bool {
-    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _write = util::lock(&WRITE);
     let file = file.map_or_else(path, Path::to_path_buf);
     let Ok(Some(raw)) = read(&file) else { return false };
     let mut s = clean(&raw);
@@ -270,7 +270,7 @@ pub fn migrate(file: Option<&Path>) -> bool {
 
 pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value, BrainError> {
     let (top, sub) = check(key, value)?;
-    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _write = util::lock(&WRITE);
     let at = file.map_or_else(path, Path::to_path_buf);
     // never write over a file that could not be read
     if read(&at).is_err() {

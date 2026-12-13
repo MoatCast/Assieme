@@ -11,6 +11,7 @@ use crate::ladder::{events, window};
 use crate::prelude::*;
 use crate::review::NoteBranch;
 use crate::server::{Handler, typed};
+use crate::util::lock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::mpsc;
@@ -146,7 +147,7 @@ impl Queue {
     /// Holding `queued` while reading the cache means a job that just ended has written it: the worker writes before
     /// it gives the key up.
     fn cached_or_queue(&self, job: Job, retry: bool) -> Option<Entry> {
-        let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queued = lock(&self.queued);
         if queued.contains(&job.key) {
             return None;
         }
@@ -157,7 +158,7 @@ impl Queue {
             return Some(e);
         }
         queued.insert(job.key.clone());
-        let mut send = self.send.lock().unwrap_or_else(|e| e.into_inner());
+        let mut send = lock(&self.send);
         let tx = send.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel::<Job>();
             let queued = self.queued.clone();
@@ -168,7 +169,7 @@ impl Queue {
                         // stored as failed, so the next poll does not call the model again
                         store(&cache, Entry::new(&key, Some("failed"), vec![]));
                     }
-                    queued.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    lock(&queued).remove(&key);
                 }
             });
             tx
@@ -188,7 +189,7 @@ impl Queue {
 
 /// The claim listing of one job, stored in the cache unless the tip moved while it ran.
 fn run(job: Job) {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&ONE);
     if let Some(entry) = list(&job) {
         store(&job.env.cache, entry);
     }
@@ -437,7 +438,7 @@ pub(crate) fn wrong_at(file: &Path, p: &Value, staged: bool, now: Timestamp) -> 
     }
     let line = json!({"team": team, "role": role, "tip": tip, "line": p["line"], "mark": p["mark"], "row": row,
                       "staged": staged});
-    let _one = WRONG.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&WRONG);
     let same = |r: &Map<String, Value>| line.as_object().is_some_and(|l| l.iter().all(|(k, v)| r.get(k) == Some(v)));
     if crate::adapters::rows(file).iter().any(same) {
         return Ok(());

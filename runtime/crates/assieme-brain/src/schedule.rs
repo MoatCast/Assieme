@@ -5,7 +5,7 @@
 use crate::live::Record;
 use crate::prelude::*;
 use crate::server::Method;
-use crate::util::text;
+use crate::util::{lock, text};
 use jiff::{Span, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::json;
@@ -68,10 +68,6 @@ fn save_all(items: &[Value]) {
     let _ = crate::quiet::write_json(&file(), &Value::Array(items.to_vec()));
 }
 
-fn lock() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// Sets fields of one schedule.
 fn put(s: &mut Value, fields: Value) {
     if let (Some(o), Value::Object(f)) = (s.as_object_mut(), fields) {
@@ -81,7 +77,7 @@ fn put(s: &mut Value, fields: Value) {
 
 /// Changes one schedule under the lock, so an edit from the app and the tick never undo each other.
 fn update(id: &str, fields: Value) -> Option<Value> {
-    let _lock = lock();
+    let _lock = lock(&LOCK);
     let mut items = load();
     let s = items.iter_mut().find(|x| x["id"] == id)?;
     put(s, fields);
@@ -358,16 +354,16 @@ impl Scheduler {
 
     /// The app's heartbeat (`schedule.tick`, each minute while it is open): then a due run starts.
     pub fn app_tick(&self) -> Value {
-        *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::SystemTime::now());
+        *lock(&APP_SEEN) = Some(std::time::SystemTime::now());
         self.tick();
         json!({"ok": true})
     }
 
     pub fn tick(&self) {
-        let _one = TICK.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = lock(&TICK);
         let (now, tz) = (Timestamp::now(), TimeZone::system());
         // Runs start only while Assieme is open; a slot missed meanwhile starts once when it opens or the Mac wakes.
-        let seen = *APP_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = *lock(&APP_SEEN);
         let open = seen.and_then(|t| t.elapsed().ok()).is_some_and(|d| d < APP_OPEN);
         for s in load() {
             let (id, team) = (text(&s, "id"), text(&s, "team"));
@@ -399,7 +395,7 @@ impl Scheduler {
             }
             if flag(&s, "removed") {
                 if known.is_some() && !going {
-                    let _lock = lock();
+                    let _lock = lock(&LOCK);
                     save_all(&load().into_iter().filter(|x| x["id"] != s["id"]).collect::<Vec<_>>());
                 }
                 continue;
@@ -519,7 +515,7 @@ impl Scheduler {
         if roster.get(role)?.get("parent").is_some_and(crate::util::is_set) {
             return None;
         }
-        let _lock = lock();
+        let _lock = lock(&LOCK);
         let mut items = load();
         let mine: Vec<&mut Value> = items.iter_mut().filter(|s| s["team"] == team && flag(s, "running")).collect();
         let hit = !mine.is_empty();
@@ -556,7 +552,7 @@ impl Scheduler {
         }
         folder(&self.teams, preset)?;
         let (team, old) = {
-            let _lock = lock();
+            let _lock = lock(&LOCK);
             let mut items = load();
             let old = id.and_then(|id| items.iter().position(|x| x["id"] == id));
             if id.is_some() && old.is_none() {

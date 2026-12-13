@@ -4,6 +4,7 @@
 //! matched by worktree folder, the same suggestions as the command-line live view (`live::suggest`), the menu on the
 //! agent's screen, and suggested answers to a plain-word question (`Answers`).
 use crate::prelude::*;
+use crate::util::lock;
 use crate::{adapters, brief, budget, fixes, launch, live, prompts, reports, settings, status, team};
 use serde_json::json;
 use sha1::{Digest, Sha1};
@@ -714,7 +715,7 @@ fn held_file() -> PathBuf {
 
 /// Change the waiting answers under the lock; what `f` returns.
 fn with_held<T>(f: impl FnOnce(&mut Map<String, Value>) -> T) -> T {
-    let _one = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&HELD);
     let mut all = match crate::quiet::read_json(&held_file(), json!({})) {
         Value::Object(o) => o,
         _ => Map::new(),

@@ -1,5 +1,6 @@
 //! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it.
 use crate::prelude::*;
+use crate::util::lock;
 pub use assieme_core::brain::dir as state_dir;
 use serde_json::json;
 use std::process::{Command, Stdio};
@@ -236,7 +237,7 @@ pub fn deliver(
     on_batch: Option<&OnBatch>,
     on_give_up: Option<&OnGiveUp>,
 ) -> Vec<Value> {
-    let _one = DELIVERING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&DELIVERING);
     let now = epoch(now);
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
@@ -452,7 +453,7 @@ pub fn urgent(text: &str) -> bool {
 
 /// Send every note held for the agents in `to_cwd` now, whether or not they are busy. How many notes went.
 pub fn send_now(to_cwd: &str) -> usize {
-    let _one = DELIVERING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock(&DELIVERING);
     let Some(asm) = real_asm() else { return 0 };
     let notes = held().remove(to_cwd).unwrap_or_default();
     let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new();

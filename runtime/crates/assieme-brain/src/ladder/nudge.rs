@@ -4,6 +4,7 @@ use super::blockers::Blocker;
 use super::events::{self, CallText};
 use super::ticket::blocker_of;
 use crate::prelude::*;
+use crate::util::lock;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -378,32 +379,32 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn put(&self, act: Act) {
-        self.acts.lock().unwrap_or_else(|e| e.into_inner()).push(act);
+        lock(&self.acts).push(act);
     }
 
     pub fn take(&self) -> Vec<Act> {
-        std::mem::take(&mut *self.acts.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *lock(&self.acts))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.acts.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        lock(&self.acts).is_empty()
     }
 
     /// The brain could not act on `id`: `why` is logged beside its decision.
     pub fn refuse(&self, id: &str, why: &str) {
-        self.refused.lock().unwrap_or_else(|e| e.into_inner()).push((id.into(), why.into()));
+        lock(&self.refused).push((id.into(), why.into()));
     }
 
     pub fn refused(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut *self.refused.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *lock(&self.refused))
     }
 
     pub fn set_terminals(&self, t: BTreeMap<String, (String, String)>) {
-        *self.terminals.lock().unwrap_or_else(|e| e.into_inner()) = t;
+        *lock(&self.terminals) = t;
     }
 
     pub fn team_of(&self, terminal: &str) -> Option<(String, String)> {
-        self.terminals.lock().unwrap_or_else(|e| e.into_inner()).get(terminal).cloned()
+        lock(&self.terminals).get(terminal).cloned()
     }
 }
 

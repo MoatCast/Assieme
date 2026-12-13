@@ -7,6 +7,7 @@ use super::shadow::{Decision, SHADOW_MAX_BYTES, append_capped};
 use super::stretches::{self, features};
 use crate::prelude::*;
 use crate::quiet;
+use crate::util::lock;
 use serde_json::json;
 
 const KINDS: [&str; 2] = ["claude", "codex"];
@@ -78,7 +79,7 @@ impl Stuck {
         if !super::moments::LOOPS.contains(&alarm.detector) {
             return None;
         }
-        let mut model = self.model.lock().unwrap_or_else(|e| e.into_inner());
+        let mut model = lock(&self.model);
         let model = model.get_or_insert_with(|| self.load()).as_ref()?;
         let codex = source == "codex";
         // polling is never trained or certified on (the export drops it): logged, never acted on

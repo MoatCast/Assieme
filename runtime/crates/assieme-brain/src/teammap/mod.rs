@@ -7,7 +7,7 @@ use crate::panes::NEEDS_YOU;
 use crate::prelude::*;
 use crate::quiet::real_opt as real;
 use crate::server::arg;
-use crate::util::{self, text};
+use crate::util::{self, lock, text};
 use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};
 use crate::{settings, status, tasks, team};
 use jiff::tz::TimeZone;
@@ -53,7 +53,7 @@ struct Unwatch(String);
 
 impl Drop for Unwatch {
     fn drop(&mut self) {
-        SIGNIN_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        lock(&SIGNIN_WATCHED).remove(&self.0);
     }
 }
 
@@ -549,7 +549,7 @@ impl Brain {
         let opened = crate::setup::signin(&self.rt, &kind)?;
         let address = opened["address"].as_str().unwrap_or("").to_string();
         let key = format!("{team_name}/{role}");
-        if !SIGNIN_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+        if !lock(&SIGNIN_WATCHED).insert(key.clone()) {
             return Ok(opened); // Sign in pressed again: the watcher already running restarts it, once
         }
         let (brain, team_name, role) = (self.clone(), team_name.to_string(), role.to_string());
@@ -941,7 +941,7 @@ mod press_tests {
     /// A poll reuses the shared reading for 5 s; a press right after it reads the logs again.
     #[test]
     fn a_press_reads_fresh() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -981,7 +981,7 @@ mod briefed_tests {
     /// Row 44: the window can tell an agent that never had its brief from one that waits for its parent.
     #[test]
     fn each_team_pane_says_whether_it_had_its_brief() {
-        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = lock(&ENV);
         let tmp = Temp::new();
         // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };

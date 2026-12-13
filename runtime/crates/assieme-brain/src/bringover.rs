@@ -7,7 +7,7 @@
 //! Everything here only reads. It never writes, moves or deletes the other tool's files, opens databases read-only, and
 //! never sends to or stops another tool's terminals.
 use crate::prelude::*;
-use crate::util::{base_name, dir_name};
+use crate::util::{base_name, dir_name, lock};
 use rusqlite::types::Value as Sql;
 use serde::Serialize;
 use serde_json::json;
@@ -854,7 +854,7 @@ pub fn find(folder: Option<&str>) -> Value {
     }
     let order = |tool: &str| ORDER.iter().position(|t| *t == tool).unwrap_or(ORDER.len());
     groups.sort_by(|a, b| (order(&a.0.0), &a.0.1).cmp(&(order(&b.0.0), &b.0.1)));
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = lock(&LAST);
     last.clear();
     let mut projects = vec![];
     for ((tool, project), mut its) in groups {
@@ -900,11 +900,7 @@ pub fn find(folder: Option<&str>) -> Value {
 }
 
 fn group(id: &str) -> Result<Arc<Group>, BrainError> {
-    LAST.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(id)
-        .cloned()
-        .ok_or_else(|| BrainError::new("That project isn't in the list any more. Look again."))
+    lock(&LAST).get(id).cloned().ok_or_else(|| BrainError::new("That project isn't in the list any more. Look again."))
 }
 
 fn becomes(f: &Found, n: usize) -> String {

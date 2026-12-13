@@ -3,6 +3,7 @@
 
 use crate::model::parse_ts;
 use crate::prelude::Timestamp;
+use crate::util::lock;
 use crate::worktree::git_env;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -55,7 +56,7 @@ pub fn salt(dir: &Path) -> Vec<u8> {
     {
         return bytes;
     }
-    let mut unwritten = UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut unwritten = lock(&UNWRITTEN);
     if let Some(kept) = unwritten.get(dir) {
         return kept.clone();
     }

@@ -1,5 +1,6 @@
 //! The team map and view: `build` and the helpers that turn panes, sessions and records into what the window shows.
 use super::*;
+use crate::util::lock;
 
 pub(super) fn word(n: usize) -> String {
     WORDS.get(n).map_or(n.to_string(), |w| w.to_string())
@@ -41,7 +42,7 @@ impl Today {
     /// Reads outside the lock: readers keep the last sessions meanwhile, and the time set first stops a second refresh.
     pub(super) fn refresh(&self, now: Timestamp) {
         {
-            let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
+            let mut got = lock(&self.got);
             if got.1.is_some_and(|at| (now - at).as_secs_f64() < REFRESH_S) {
                 return;
             }
@@ -64,15 +65,15 @@ impl Today {
         if opencode.is_file() {
             all.extend(adapters::opencode(&opencode, since, false));
         }
-        *self.got.lock().unwrap_or_else(|e| e.into_inner()) = (Arc::new(all), Some(now), true);
+        *lock(&self.got) = (Arc::new(all), Some(now), true);
     }
 
     pub(super) fn sessions(&self) -> Arc<Vec<Session>> {
-        self.got.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+        lock(&self.got).0.clone()
     }
 
     pub fn ready(&self) -> bool {
-        self.got.lock().unwrap_or_else(|e| e.into_inner()).2
+        lock(&self.got).2
     }
 }
 

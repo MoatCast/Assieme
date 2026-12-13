@@ -419,9 +419,7 @@ pub fn collect(
     wait_edges(&mut agents, &alias);
     let rank = |s: &str| ORDER.iter().position(|o| *o == s).unwrap_or(ORDER.len());
     agents.sort_by(|a, b| (rank(&a.state), &a.name).cmp(&(rank(&b.state), &b.name)));
-    READ.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
+    util::lock(&READ).retain(|_, k| k.used.elapsed() < std::time::Duration::from_secs(3600));
     agents
 }
 
@@ -484,7 +482,7 @@ impl LiveCollect {
     /// The kept reading of these dirs when it is younger than `ttl` at `at`, else a new one. The lock is held while
     /// reading, so callers at the same moment wait for one reading instead of each running `ps` and `lsof`.
     pub(crate) fn get(&self, claude: &Path, codex: &Path, now: Timestamp, at: Instant) -> Arc<Vec<Agent>> {
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = util::lock(&self.slot);
         if let Some(((c, x), when, got)) = slot.as_ref()
             && c == claude
             && x == codex

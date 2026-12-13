@@ -13,6 +13,7 @@ use crate::ladder::window::{self, Step, What, scrub_secrets};
 use crate::prelude::*;
 use crate::signals::Signal;
 use crate::status;
+use crate::util::lock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -256,7 +257,7 @@ fn worktree_root(cwd: &str) -> String {
 pub fn repo(cwd: Option<&str>, session: &str, salt: &[u8]) -> String {
     let Some(cwd) = cwd.filter(|c| !generic(c)) else { return format!("none:{session}") };
     let found = {
-        let mut cache = GIT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = lock(&GIT_ROOTS);
         cache.entry(cwd.to_string()).or_insert_with(|| repos::git_root(cwd)).clone()
     };
     let key = match found {

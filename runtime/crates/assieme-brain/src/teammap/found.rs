@@ -1,5 +1,6 @@
 //! Teams started outside Assieme: agents found running in a repository, grouped by its main checkout.
 use super::*;
+use crate::util::lock;
 
 /// The found team an agent belongs to: the person's choice, else its repository (a worktree counts as the project it
 /// was made from), else its folder.
@@ -21,7 +22,7 @@ pub fn group_of(a: &Agent, st_groups: &Map<String, Value>) -> String {
 /// answer until the brain restarts.
 pub(super) fn repository(cwd: &str) -> String {
     static KNOWN: LazyLock<Mutex<BTreeMap<String, String>>> = LazyLock::new(Mutex::default);
-    if let Some(hit) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(cwd) {
+    if let Some(hit) = lock(&KNOWN).get(cwd) {
         return hit.clone();
     }
     let asked = (!cwd.is_empty() && Path::new(cwd).is_dir())
@@ -41,7 +42,7 @@ pub(super) fn repository(cwd: &str) -> String {
         None => None,
     };
     let got = got.unwrap_or_else(|| cwd.to_string());
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(cwd.into(), got.clone());
+    lock(&KNOWN).insert(cwd.into(), got.clone());
     got
 }
 

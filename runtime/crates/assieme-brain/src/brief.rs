@@ -50,7 +50,7 @@ pub fn load(team: &str) -> Value {
 
 /// Reads the brief, lets `edit` change it (false: it did not), and writes it back.
 fn change(team: &str, edit: impl FnOnce(&mut Value) -> bool) -> Result<Option<Value>, BrainError> {
-    let _one = WRITE.lock().unwrap_or_else(|p| p.into_inner());
+    let _one = util::lock(&WRITE);
     let mut b = load(team);
     if !edit(&mut b) {
         return Ok(None);
