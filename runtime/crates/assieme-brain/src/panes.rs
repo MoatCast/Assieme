@@ -618,6 +618,9 @@ pub fn view(
                 let mut b = button(role, "action", label, s["message"].as_str(), "");
                 b["action"] = json!(action);
                 p["fix"] = fix(role, vec![b], &said, None);
+            } else if shell.is_some() && state == STUCK && note.is_none() {
+                // until the rerun below takes over, its card says why and takes a reply
+                p["fix"] = fix(role, vec![button(role, "reply", "Reply", None, "")], detail, None);
             }
             if let (Some((cmd, why, silent, idle)), STUCK) = (hung, state) {
                 // §20: one automatic "stop and rerun"; a second hang soon after goes to the person
@@ -956,6 +959,9 @@ mod trust_tests {
         assert_eq!(p["detail"], "Its test run has been silent for 60 min", "{p}");
         assert!(p["why"].as_str().unwrap().starts_with("`cargo` runs in the background with no output"), "{p}");
         assert_eq!(p["cause"], "are silent: `cargo` runs in the background with no output", "{p}");
+        let early = one(now, 7200, at(1000)); // past the quiet limit, before the rerun
+        assert_eq!(early["fix"]["text"], early["detail"], "its card says why it needs you: {early}");
+        assert_eq!(early["fix"]["buttons"][0]["kind"], "reply", "{early}");
         assert_eq!(one(now, 60, at(3600))["state"], "idle", "a shell from before the agent was started again is gone");
         for server in ["npm run dev", "python3 -m http.server 8000", "cargo watch -x test", "npx vite"] {
             let shell = BackgroundShell {
