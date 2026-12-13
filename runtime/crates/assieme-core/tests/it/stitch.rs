@@ -240,3 +240,14 @@ fn viewers_never_see_the_scrolling_and_a_persons_key_wins() {
     v.shows("keys=x");
     assert!(v.text().contains("line 050"), "the view was restored first:\n{}", v.text());
 }
+
+#[test]
+fn an_agent_that_starts_working_stops_the_read_and_is_put_back() {
+    let s = session();
+    let t = app(&s, &["--lines", "30", "--slow", "60", "--wakes", "6"]);
+    let r = read(&s, &t);
+    assert_eq!((r["how"].as_str(), r["why"].as_str()), (Some("screen"), Some("working")), "{r}");
+    wait_until("put back", || screen(&s, &t).contains("line 030"));
+    let now = screen(&s, &t);
+    assert!(now.trim_end().ends_with("keys="), "a read must not type: {now}");
+}

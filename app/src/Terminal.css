@@ -1,12 +1,27 @@
 /* One terminal: a thin bar of notes above the xterm screen. Colours from tokens only. */
-.terminal { position: relative; flex: 1; display: flex; flex-direction: column; gap: var(--spacing-1_5); min-height: 0; }
+.terminal { flex: 1; display: flex; flex-direction: column; gap: var(--spacing-1_5); min-height: 0; }
 .terminal-bar { display: flex; gap: var(--spacing-2_5); align-items: center; min-height: var(--size-hit); }
 .terminal-bar button { padding: 3px var(--spacing-2_5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
   background: var(--color-surface); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); cursor: pointer; }
 .terminal-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.terminal-screen { flex: 1; min-height: 0; padding: var(--spacing-2) var(--spacing-2_5); background: var(--color-terminal); border-radius: var(--radius-md); }
+.terminal-view { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.terminal-screen { isolation: isolate; flex: 1; min-height: 0; padding: var(--spacing-2) var(--spacing-2_5); background: var(--color-terminal); border-radius: var(--radius-md); }
 /* Over the corner, as in a browser: a line of its own would move the terminal under the pointer. */
 .terminal-link { position: absolute; left: 0; bottom: 0; max-width: 100%;
   box-sizing: border-box; padding: 3px var(--spacing-2_5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text);
   font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+/* ⌘F (Paper "Terminal: find bar, ⌘F"): over the output, so the agent's terminal keeps its size. */
+.terminal-past { position: absolute; inset: 0; overflow: hidden; }
+.terminal-find { position: absolute; top: var(--spacing-2); right: var(--spacing-3_5); box-sizing: border-box; width: 332px;
+  max-width: calc(100% - 2 * var(--spacing-3_5)); display: flex; align-items: center; gap: var(--spacing-1);
+  padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-radius: var(--radius-row);
+  background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.terminal-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.terminal-find span { color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: nowrap; }
+.terminal-find button { flex: none; display: flex; align-items: center; justify-content: center; width: var(--size-hit); height: var(--size-hit);
+  padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text-soft); cursor: pointer; }
+.terminal-find button:hover:not(:disabled) { color: var(--color-text); }
+.terminal-find button:disabled { opacity: 0.4; cursor: default; }
+.terminal-find svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

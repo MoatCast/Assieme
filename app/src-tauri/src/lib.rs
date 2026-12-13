@@ -106,7 +106,7 @@ async fn terminal_close(streams: State<'_, Streams>, id: u32) -> Result<(), Stri
 
 /// Read-only text of a terminal in any session: the only access to sessions other than `assieme`.
 #[tauri::command]
-async fn terminal_read(session: String, address: String) -> Result<String, String> {
+async fn terminal_read(session: String, address: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         bridge::read_text_at(&bridge::core_socket(&session), &address)
     })

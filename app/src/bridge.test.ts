@@ -68,8 +68,8 @@ test("typed input is sent one call at a time, in order, each keystroke on its ow
 });
 
 test("readTerminal names the session", async () => {
-  invoke.mockResolvedValue("text");
-  expect(await bridge.readTerminal("default", "t1")).toBe("text");
+  invoke.mockResolvedValue({ text: "text" });
+  expect(await bridge.readTerminal("default", "t1")).toEqual({ text: "text" });
   expect(invoke).toHaveBeenCalledWith("terminal_read", { session: "default", address: "t1" });
 });
 

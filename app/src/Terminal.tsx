@@ -7,6 +7,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./Terminal.css";
 import { onFileDrop, openTerminal, readTerminal, type TerminalHandle } from "./bridge";
 import { linkHandler, linkProvider, shellPaths } from "./terminalLinks";
+import TerminalFind from "./TerminalFind";
 
 /** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text. */
 type Props = { session: string; address: string; typing?: boolean; onText?: (text: string) => void };
@@ -43,6 +44,8 @@ export default function Terminal({ session, address, typing: startTyping = false
   const [finished, setFinished] = useState(false);
   const [note, setNote] = useState("");
   const [link, setLink] = useState(""); // where the link under the pointer goes: an agent's words can hide it
+  const xterm = useRef<Xterm>(null);
+  const [finding, setFinding] = useState<Xterm | null>(null); // the terminal ⌘F was pressed in
   const live = session === "assieme";
   const typingNow = useRef(startTyping);
   typingNow.current = typing;
@@ -54,12 +57,31 @@ export default function Terminal({ session, address, typing: startTyping = false
   }, [note]);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+      const sheet = document.querySelector("[aria-modal='true']");
+      const all = [...(sheet ?? document).querySelectorAll(".terminal:not(.xterm)")];
+      // the one being used; else the only one; else, among the tiles of All terminals, the one under the pointer
+      const meant = all.find((t) => t.contains(document.activeElement)) ?? (all.length === 1 ? all[0] : all.find((t) => t.matches(":hover")));
+      if (!meant || meant !== outer.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFinding(xterm.current);
+      meant.querySelector<HTMLInputElement>(".terminal-find input")?.select(); // open already: type the next words
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  useEffect(() => {
     const calls = { hint: setLink, say: setNote };
     const term = new Xterm({
       fontFamily: '"IBM Plex Mono", ui-monospace, monospace', fontSize: 12.5, convertEol: false, theme: theme(),
       scrollback: HISTORY, linkHandler: linkHandler(calls),
+      allowProposedApi: true, // find marks its matches through it
       screenReaderMode: true, // VoiceOver reads what the agent prints
     });
+    xterm.current = term;
     if (live) term.registerLinkProvider(linkProvider(term, address, calls));
     // Shift-Return is a new line in the prompt, not Return: Esc then Return, which Claude Code, Codex and zsh all read so.
     // ⌘L leaves the terminal, which otherwise keeps Tab, Shift-Tab and Escape for the agent. (In the main window,
@@ -150,7 +172,7 @@ export default function Terminal({ session, address, typing: startTyping = false
           setFinished(true); // nothing to reattach to: stop retrying
           // A pane opened after the agent quit still shows how it ended. One with history has more than this reads.
           if (term.buffer.active.baseY === 0) void readTerminal(session, address)
-            .then((text) => !stopped && term.write(CLEAR + text.replace(/\r?\n/g, "\r\n")))
+            .then(({ text }) => !stopped && term.write(CLEAR + text.replace(/\r?\n/g, "\r\n")))
             .catch(() => {});
           return;
         }
@@ -167,7 +189,7 @@ export default function Terminal({ session, address, typing: startTyping = false
       term.focus();
     }) : null;
     if (live) void connect();
-    else void readTerminal(session, address).then((text) => term.write(text.replace(/\r?\n/g, "\r\n")));
+    else void readTerminal(session, address).then(({ text }) => term.write(text.replace(/\r?\n/g, "\r\n")));
 
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       try {
@@ -188,6 +210,7 @@ export default function Terminal({ session, address, typing: startTyping = false
       void handle?.close();
       term.dispose();
       setLink("");
+      setFinding(null);
     };
   }, [session, address, live]);
 
@@ -204,8 +227,12 @@ export default function Terminal({ session, address, typing: startTyping = false
         {note && <span className="terminal-note" role="status">{note}</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}
       </div>
-      <div ref={box} className="terminal-screen" />
-      {link && <span className="terminal-link">⌘-click to open {link}</span>}
+      <div className="terminal-view">
+        <div ref={box} className="terminal-screen" />
+        {finding && <TerminalFind term={finding} history={() => readTerminal(session, address)}
+          onClose={() => { setFinding(null); finding.focus(); }} />}
+        {link && <span className="terminal-link">⌘-click to open {link}</span>}
+      </div>
     </div>
   );
 }

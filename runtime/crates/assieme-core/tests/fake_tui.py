@@ -11,6 +11,7 @@ screen, scrolled by the mouse wheel, with a status row at the bottom.
   --chatty         keep changing the title, so output never goes quiet
   --no-mouse       never ask for mouse reports
   --working        report status working instead of idle
+  --wakes N        report status working once N wheel notches came in
   --blink MS       repaint a clock on the status row
   --fixed          ignore wheel scrolling, like a permission prompt
   --blocked        report a permission prompt
@@ -96,6 +97,8 @@ try:
                 button = int(m.group(1))
                 if button in (64, 65):
                     wheels += 1
+                    if wheels == value("--wakes", 0):
+                        out("\x1b]7501;state=working\x1b\\")
                     step = 1 if button == 64 else -1
                     if not flag("--fixed"):
                         offset = min(max(0, offset + step), max(0, len(lines) - view))

@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
     }
     open(box: HTMLElement) {
       const element = box.appendChild(document.createElement("div"));
+      element.className = "terminal xterm"; // xterm's own class is the same as ours
       element.addEventListener("mousedown", (e) => this.reported.push(e.metaKey ? "⌘" : "plain"));
       element.appendChild(document.createElement("div")).className = "xterm-screen";
     }
@@ -44,7 +45,7 @@ const h = vi.hoisted(() => {
       this.dataHandler(`<paste>${d}</paste>`);
     }
     registerLinkProvider() {}
-    focus() {}
+    focus = vi.fn();
     scrollToBottom = vi.fn();
     buffer = { active: { baseY: 0 } };
     blurred = false;
@@ -76,10 +77,13 @@ b.openTerminal.mockImplementation(async (_a: string, _c: number, _r: number, obs
   lastOpen = { observe, onData, onClose };
   return handle;
 });
-b.readTerminal.mockResolvedValue("herdr screen");
+b.readTerminal.mockResolvedValue({ text: "herdr screen" });
 let drop: (paths: string[], x: number, y: number) => void = () => {};
 b.onFileDrop.mockImplementation(async (f: typeof drop) => { drop = f; return () => { drop = () => {}; }; });
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
+
+vi.mock("./TerminalFind", () => ({ default: ({ onClose }: { onClose: () => void }) =>
+  <div className="terminal-find"><input defaultValue="old words" aria-label="find" /><button onClick={onClose}>close</button></div> }));
 
 import Terminal from "./Terminal";
 import { flush } from "./test/helpers";
@@ -198,7 +202,7 @@ test("typing prop opens ready to type", async () => {
 
 test("a pane opened after its agent finished shows the last screen", async () => {
   b.openTerminal.mockRejectedValueOnce("t9 has finished");
-  b.readTerminal.mockResolvedValueOnce("last words\nError: boom");
+  b.readTerminal.mockResolvedValueOnce({ text: "last words\nError: boom" });
   render(<Terminal session="assieme" address="t9" />);
   await flush();
   await flush();
@@ -334,4 +338,41 @@ test("files can't be dropped into an agent on another machine", async () => {
   act(() => drop(["/a.png"], 1, 2));
   expect(handle.input).not.toHaveBeenCalled();
   expect(screen.getByRole("status")).toHaveTextContent("another machine");
+});
+
+const cmdF = (more: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent("keydown", { key: "f", metaKey: true, bubbles: true, cancelable: true, ...more });
+  act(() => void (document.activeElement ?? document.body).dispatchEvent(e));
+  return e;
+};
+
+test("⌘F opens find in the only terminal, again selects its words, and closing returns to the terminal", async () => {
+  render(<Terminal session="assieme" address="t3" typing />);
+  await flush();
+  expect(cmdF({ shiftKey: true }).defaultPrevented).toBe(false);
+  expect(screen.queryByLabelText("find")).toBeNull();
+  expect(cmdF().defaultPrevented).toBe(true);
+  const words = screen.getByLabelText<HTMLInputElement>("find");
+  cmdF();
+  expect([words.selectionStart, words.selectionEnd]).toEqual([0, "old words".length]);
+  fireEvent.click(screen.getByText("close"));
+  expect(screen.queryByLabelText("find")).toBeNull();
+  expect(xterms[0].focus).toHaveBeenCalled();
+});
+
+test("with several terminals, ⌘F opens find in the one in use, and in none when that isn't clear", async () => {
+  const { container } = render(<><Terminal session="assieme" address="t1" /><Terminal session="assieme" address="t2" /></>);
+  await flush();
+  expect(cmdF().defaultPrevented).toBe(false);
+  const second = container.querySelectorAll<HTMLElement>(".terminal:not(.xterm)")[1];
+  second.focus();
+  cmdF();
+  expect(screen.getAllByLabelText("find")).toHaveLength(1);
+  expect(second).toContainElement(screen.getByLabelText("find"));
+});
+
+test("⌘F stays away from a terminal behind a sheet", async () => {
+  render(<><Terminal session="assieme" address="t1" /><div aria-modal="true" /></>);
+  await flush();
+  expect(cmdF().defaultPrevented).toBe(false);
 });

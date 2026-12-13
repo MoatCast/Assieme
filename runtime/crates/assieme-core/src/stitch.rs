@@ -144,6 +144,11 @@ fn limit() -> Duration {
     Duration::from_millis(std::env::var("ASM_STITCH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(15_000))
 }
 
+/// Scrolling would disturb it: it works, asks, or shows an error.
+fn busy(t: &crate::terminals::Terminal) -> bool {
+    t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"))
+}
+
 /// What a stitched read captured: the rows (history, then the screen), how
 /// many of them are the screen, and whether it reached the top.
 pub struct Capture {
@@ -175,8 +180,7 @@ impl Core {
         let ready = |st: &crate::runtime::State| -> Result<Option<(String, bool)>, ()> {
             let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or(())?;
             let screen = st.screens.get(&id).ok_or(())?;
-            let busy = t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"));
-            if !screen.alt_screen() || busy || screen.wheel(true).is_empty() {
+            if !screen.alt_screen() || busy(t) || screen.wheel(true).is_empty() {
                 return Err(());
             }
             Ok(st
@@ -321,9 +325,10 @@ impl Core {
         self.lock().screens.get(&id).map(|s| s.screen_rows())
     }
 
-    /// A person pressed a key: stop scrolling (the key goes in after we put the view back).
+    /// A person pressed a key (it goes in after we put the view back), or the agent started working: stop scrolling.
     fn interrupted(&self, id: u32) -> bool {
-        self.lock().gates.get(&id).is_some_and(|g| g.has_held())
+        let st = self.lock();
+        st.gates.get(&id).is_some_and(|g| g.has_held()) || st.reg.terminals.get(&id).is_some_and(busy)
     }
 
     /// The screen once output has gone quiet.

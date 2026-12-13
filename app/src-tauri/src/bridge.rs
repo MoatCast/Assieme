@@ -90,17 +90,13 @@ pub fn call_at(sock: &Path, method: &str, params: Value) -> Result<Value, String
     call_at_with(sock, method, params, std::time::Duration::from_secs(20))
 }
 
-/// A terminal's screen and history as text: the only access to sessions other than `assieme`.
-pub fn read_text_at(sock: &Path, address: &str) -> Result<String, String> {
-    let r = call_at(
+/// A terminal's screen and history as `text`, and `how` it was read: the only access to sessions other than `assieme`.
+pub fn read_text_at(sock: &Path, address: &str) -> Result<Value, String> {
+    call_at(
         sock,
         "terminal.read",
         json!({"terminal": address, "lines": 2000}),
-    )?;
-    Ok(r.get("text")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string())
+    )
 }
 
 /// History lines a terminal shows above its screen; `HISTORY` in Terminal.tsx keeps as many.
@@ -503,7 +499,7 @@ mod tests {
         assert!(core_socket("assieme").ends_with("assieme/asm.sock"));
         let sock = temp_sock("read");
         let rx = fake_line_server(&sock, "{\"id\":1,\"result\":{\"text\":\"hello\"}}\n");
-        assert_eq!(read_text_at(&sock, "t4").unwrap(), "hello");
+        assert_eq!(read_text_at(&sock, "t4").unwrap()["text"], "hello");
         let req: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
         assert_eq!(
             (req["method"].as_str(), req["params"]["terminal"].as_str()),

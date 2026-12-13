@@ -291,8 +291,10 @@ export async function openTerminal(
   };
 }
 
+/** `how` is "stitched" for a full-screen agent whose history was read by scrolling it: only while it waits, at most 1,000
+ *  lines, and `complete` is false when older ones are missing. */
 export const readTerminal = (session: string, address: string) =>
-  invoke<string>("terminal_read", { session, address });
+  invoke<{ text: string; how?: string; complete?: boolean }>("terminal_read", { session, address });
 /** Which of the paths in a terminal's output are files in that agent's copy or project. */
 export const terminalHasFiles = (terminal: string, paths: string[]) =>
   call<{ found: boolean[] }>("terminal.has_files", { terminal, paths });
