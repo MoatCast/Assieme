@@ -263,7 +263,7 @@ pub fn check(
             "budget_pause",
             &who,
             &format!("Paused {who} at today’s limit"),
-            &format!("{spent} Nothing was closed: it carries on when you say so."),
+            &format!("{spent} Terminals stay open, and it carries on when you say so."),
         );
     }
     for entry in b.paused.values_mut() {

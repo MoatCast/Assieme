@@ -37,7 +37,7 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
         (&json!("budget_pause"), &json!("t"), &json!("t"), &json!("auto"))
     );
     assert_eq!(row["title"], "Paused t at today’s limit");
-    assert_eq!(row["reason"], "It used 1K of its 1K tokens today. Nothing was closed: it carries on when you say so.");
+    assert_eq!(row["reason"], "It used 1K of its 1K tokens today. Terminals stay open, and it carries on when you say so.");
     assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty(), "a pause is made once");
     assert!(budget::hold("t", "dev", "qa", "hello") && !budget::hold("t", "nobody", "qa", "hello"));
 
