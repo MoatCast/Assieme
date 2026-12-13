@@ -54,6 +54,10 @@ static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?m)^(?:\s*\d+[\t→])?(?:(?:#|ℹ) (pass|fail|cancelled) (\d+)|\s*(\d+) (pass|fail))\s*$").unwrap()
 });
 
+/// Lines that name one of Node's tests, which can say "3 passed" without being a result.
+static TEST_NAME: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?m)^\s*(?:\d+[\t→]\s*)?(?:[✔✖▶﹣]|(?:not )?ok \d|# Subtest:).*$").unwrap());
+
 /// The command's segments, each with the separator after it (`&&`, `|`, `;`, `&`, or "" at the end).
 fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
     let sep = |t: &str| !t.is_empty() && t.chars().all(|c| ";&|()\n".contains(c));
@@ -77,6 +81,15 @@ fn is_test(words: &[String], extra: &[String]) -> bool {
     let just = core.first().is_some_and(|p| crate::util::base_name(p) == "just")
         && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
+}
+
+/// Whether `command` has exactly one test segment, and that one is `node --test`.
+pub fn only_node_test(command: &str, extra: &[String]) -> bool {
+    let mut tests = parts(command).unwrap_or_default().into_iter().filter(|(words, _)| is_test(words, extra));
+    let (first, second) = (tests.next(), tests.next());
+    second.is_none()
+        && first
+            .is_some_and(|(words, _)| detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.2 == "node --test"))
 }
 
 /// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.
@@ -225,15 +238,16 @@ pub fn summary(output: &str) -> Option<(i64, i64)> {
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
 /// total (Vitest's file count comes first).
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
-    if let Some(found) = summary(output) {
-        return found;
-    }
-    let count = |word: &str| -> i64 {
+    let count = |word: &str, text: &str| -> i64 {
         let pattern = regex::Regex::new(&format!(r"(\d+) {word}")).expect("a pattern");
-        let found: Vec<i64> = pattern.captures_iter(output).filter_map(|c| c[1].parse().ok()).collect();
+        let found: Vec<i64> = pattern.captures_iter(text).filter_map(|c| c[1].parse().ok()).collect();
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
-    (count("passed"), count("failed"))
+    let results = |text: &str| (count("passed", text), count("failed", text));
+    let Some((passed, failed)) = summary(output) else { return results(output) };
+    // another runner's results add to Node's or Bun's, so neither hides the other's failures
+    let other = results(&TEST_NAME.replace_all(output, ""));
+    (passed + other.0, failed + other.1)
 }
 
 #[cfg(test)]
@@ -360,6 +374,16 @@ mod tests {
         assert_eq!(counts("npm", "1..2\n# tests 2\n# pass 2\n# fail 0\n"), (2, 0));
         assert_eq!(counts("bun", " 5 pass\n 0 fail\nRan 5 tests across 1 file.\n"), (5, 0));
         assert_eq!(counts("node", "     1\t# pass 2\n     2\t# fail 0\n"), (2, 0), "as Claude Code's Read shows it");
+    }
+
+    #[test]
+    fn a_node_summary_never_hides_another_runners_failures() {
+        let jest = "Tests:       3 failed, 10 passed, 13 total\n# pass 5\n# fail 0\n";
+        assert_eq!(counts("npm", jest), (15, 3));
+        assert_eq!(counts("npm", "Tests  10 passed\n# pass 3\n# fail 2\n"), (13, 2), "nor Node's own");
+        let names = "\u{2714} reads 3 passed rows\n  \u{2714} keeps 2 failed jobs\nok 3 - 4 failed logins\n\
+                     # Subtest: 4 failed logins\n     9\t\u{2714} shows 1 failed step\n# pass 5\n# fail 0\n";
+        assert_eq!(counts("node", names), (5, 0), "a test's name is not a result");
     }
 
     #[test]

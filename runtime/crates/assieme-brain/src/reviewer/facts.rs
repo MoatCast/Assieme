@@ -182,11 +182,11 @@ fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[Stri
 }
 
 /// Node's runner piped into `tail`: the kept end of its output is the runner's own summary, so the run is judged from
-/// it. Only `node --test` itself: a script behind `npm test` may run more than the summary covers.
+/// it. Only when `node --test` itself is the command's one test: a script behind `npm test` may run more than the
+/// summary covers, and another test segment's failure may be cut off or hidden.
 fn from_tail(turn: &Turn, call: &turn::Call, extra: &[String]) -> Option<Run> {
     let piped = runs::test_run(&call.command, extra)?.out == Out::Pipe("tail".into());
-    let node = crate::detect::heavy_runs(&call.command, extra).iter().any(|r| r.2 == "node --test");
-    if !piped || !node || background(&turn.rows[call.row], &call.command) {
+    if !piped || !runs::only_node_test(&call.command, extra) || background(&turn.rows[call.row], &call.command) {
         return None;
     }
     let (passed, failed) = runs::summary(&call.result.as_ref()?.0)?;
@@ -510,6 +510,20 @@ mod tests {
             ("bun test 2>&1 | tail -12", " 5 pass\n 0 fail\n"),
         ] {
             assert_eq!(of(command, out).0, "piped", "{command}: {out}");
+        }
+    }
+
+    #[test]
+    fn tail_is_judged_only_when_node_is_the_one_test_in_the_command() {
+        let out = "test result: FAILED. 3 passed; 2 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
+        for command in [
+            "cargo test 2>&1 | tail -5; node --test a.test.js | tail -12",
+            "just check | tail -3; node --test a.test.js | tail -12",
+            "node --test a.test.js | tail -12; cargo test | tail -3",
+            "node --test a.test.js | tail -2; node --test b.test.js | tail -12",
+        ] {
+            let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
+            assert_eq!(state(&f), (Mark::CannotTell, "piped"), "{command}");
         }
     }
 
