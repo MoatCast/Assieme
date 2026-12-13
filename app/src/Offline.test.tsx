@@ -1,14 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const serviceInstall = vi.hoisted(() => vi.fn());
-vi.mock("./bridge", () => ({ serviceInstall }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Offline from "./Offline";
 
 beforeEach(() => {
   vi.useFakeTimers();
-  serviceInstall.mockReset();
+  b.serviceInstall.mockReset();
 });
 afterEach(() => {
   cleanup();
@@ -23,17 +23,17 @@ test("a short drop only says Reconnecting", async () => {
 });
 
 test("after a while it says what's wrong and offers to start the service", async () => {
-  serviceInstall.mockResolvedValue(undefined);
+  b.serviceInstall.mockResolvedValue(undefined);
   render(<Offline afterMs={15000} />);
   await act(async () => { vi.advanceTimersByTime(15000); });
   expect(screen.getByText("Assieme’s service isn’t running. Start it to continue. Any agents you have running keep going.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start the background service" }));
   await act(async () => {});
-  expect(serviceInstall).toHaveBeenCalledTimes(1);
+  expect(b.serviceInstall).toHaveBeenCalledTimes(1);
 });
 
 test("a failed start shows why and can be tried again", async () => {
-  serviceInstall.mockRejectedValue(new Error("launchctl said no"));
+  b.serviceInstall.mockRejectedValue(new Error("launchctl said no"));
   render(<Offline afterMs={0} />);
   fireEvent.click(screen.getByRole("button", { name: "Start the background service" }));
   await act(async () => {});

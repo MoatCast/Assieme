@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { teamTimeline, type ActivityRow, type Span, type TeamMap } from "./bridge";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 import "./TeamMap.css";
 
 export type Mark = { at: number; kind: "fixed" | "checking" };
@@ -58,18 +59,18 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
 
   useEffect(() => setRows(null), [team]); // another team's bars never carry over; a failed reload of this team's keeps its own (bug 62)
 
-  useEffect(() => {
-    let live = true;
-    const load = () => {
-      teamTimeline(team).then(
-        (t) => { if (live) { setRows(t.roles); setProblem(null); setNow(Date.now()); } },
-        (e) => { if (live) { setProblem(errorText(e)); setNow(Date.now()); } },
-      );
-    };
-    load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
-  }, [team, states]);
+  usePoll(async (live) => {
+    try {
+      const t = await teamTimeline(team);
+      if (!live()) return;
+      setRows(t.roles);
+      setProblem(null);
+    } catch (e) {
+      if (!live()) return;
+      setProblem(errorText(e));
+    }
+    setNow(Date.now());
+  }, 15000, [team, states]);
 
   const strips = map.nodes.map((n) => {
     const spans = rows?.find((r) => r.role === n.role)?.spans ?? [];

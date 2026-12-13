@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
 import FolderNote, { type FolderNoteProps } from "./FolderSetup";
 import { PLAIN_TEXT, Key } from "./ui";
+import "./Setup.css";
 import "./NewTeam.css";
 
 // true of any project: a project whose tests pass was offered "Fix the failing tests"

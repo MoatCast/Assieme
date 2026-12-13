@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 
-vi.mock("./bridge", () => ({}));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: () => null }));
 
 import { signinHints } from "./InstallFlow";

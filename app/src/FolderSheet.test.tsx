@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ folderPreview: vi.fn(), folderSave: vi.fn() }));
-vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import FolderSheet from "./FolderSheet";
 import { flush } from "./test/helpers";

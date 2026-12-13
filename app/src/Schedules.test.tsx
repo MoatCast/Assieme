@@ -1,12 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  scheduleList: vi.fn(), scheduleSave: vi.fn(), schedulePause: vi.fn(), scheduleRemove: vi.fn(), scheduleStop: vi.fn(),
-  scheduleRunNow: vi.fn(), checkProject: vi.fn(), installTools: vi.fn(), pickFolder: vi.fn(),
-  folderPreview: vi.fn(), folderSave: vi.fn(),
-}));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Schedules, { dayWords, nextRun } from "./Schedules";
 import { flush } from "./test/helpers";

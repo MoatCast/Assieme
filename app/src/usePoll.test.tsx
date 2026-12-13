@@ -1,8 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { usePoll } from "./usePoll";
+import { usePoll, useQueuedPoll } from "./usePoll";
 import { flush } from "./test/helpers";
-
 
 test("polls again after each run settles, and stops when the screen goes away", async () => {
   vi.useFakeTimers();
@@ -53,4 +52,25 @@ test("deps restart it, enabled false pauses it, and the returned function polls 
   act(() => result.current());
   await flush();
   expect(fn).toHaveBeenCalledTimes(3);
+});
+
+test("the queued poll never overlaps: asked for while one is out, it polls once more right after", async () => {
+  vi.useFakeTimers();
+  const answer: (() => void)[] = [];
+  const fn = vi.fn(() => new Promise<void>((done) => { answer.push(done); }));
+  const { result, rerender } = renderHook(() => useQueuedPoll(fn, 1000, []));
+  const refresh = result.current;
+  act(() => { refresh(); refresh(); });
+  await flush();
+  expect(fn).toHaveBeenCalledTimes(1); // the first is still out
+  answer[0]();
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(fn).toHaveBeenCalledTimes(2); // two requests, one more poll
+  answer[1]();
+  await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+  expect(fn).toHaveBeenCalledTimes(2); // back on the usual wait
+  act(() => refresh());
+  expect(fn).toHaveBeenCalledTimes(3); // none out: polls now
+  rerender();
+  expect(result.current).toBe(refresh); // safe in an effect's deps
 });

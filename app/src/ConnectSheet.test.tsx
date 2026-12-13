@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ connectAntigravity: vi.fn(), setupStatus: vi.fn(), terminalState: vi.fn(), installStop: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: ({ address }: { address: string }) => <div data-testid="terminal">{address}</div> }));
 
 import ConnectSheet from "./ConnectSheet";

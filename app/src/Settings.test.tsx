@@ -1,15 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  getSettings: vi.fn(), setSetting: vi.fn(), quietPairs: vi.fn(), quietSet: vi.fn(), listTeams: vi.fn(), stopTeam: vi.fn(),
-  serviceInstall: vi.fn(), serviceRunning: vi.fn(), teamPresets: vi.fn(), setGroups: vi.fn(),
-  assistantsStatus: vi.fn(), assistantsInstall: vi.fn(), assistantsRemove: vi.fn(), scheduleList: vi.fn(),
-  cliStatus: vi.fn(), cliInstall: vi.fn(), cliRemove: vi.fn(),
-  keepAwake: vi.fn(), readyCheck: vi.fn(), setTeamDefaults: vi.fn(), isNotAvailableYet: vi.fn(() => false),
-  ladderStatus: vi.fn(),
-}));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
@@ -118,7 +111,6 @@ test("General: Keep this Mac awake saves through keepAwake, and a refusal shows"
   await flush();
   expect(b.keepAwake).toHaveBeenCalledWith(true);
   expect(screen.getByRole("switch", { name: "Keep this Mac awake while agents run" }).getAttribute("aria-checked")).toBe("true");
-  b.isNotAvailableYet.mockReturnValue(true);
   b.keepAwake.mockRejectedValue(new Error("Keeping the Mac awake isn’t available yet."));
   fireEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake while agents run" }));
   await flush();

@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ activityList: vi.fn(), activityUndo: vi.fn(), heldSendNow: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Activity from "./Activity";
 

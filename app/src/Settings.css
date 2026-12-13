@@ -58,8 +58,8 @@
 .set-list > .pair.add-pair:first-child { border-top: 0; }
 
 /* Team rules: a switch per rule, a group's rules nested under it, and the Always on card beside the list. */
-.rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); }
-.rules-layout > .set-list { flex: 1; min-width: 0; }
+.settings-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); width: 1168px; max-width: calc(100% - 56px); }
+.settings-rules-layout > .set-list { flex: 1; min-width: 0; }
 .rule-group > .set-row { border-bottom: 1px solid var(--color-border); }
 .rule-group.closed > .set-row { border-bottom: 0; }
 .rule-count { margin-left: var(--spacing-2); padding: 0; background: none; border: 0; font-size: var(--text-xs); font-weight: 500; color: var(--color-text-mute); }
@@ -152,7 +152,7 @@
 .group-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-shrink: 0; }
 .group-row + .group-row { border-top: 1px solid var(--color-border); }
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
-.group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
+.group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
 /* Fixes › Pause an agent: each rule's evidence line, and the two switches back to the earlier rules */
 .rule-state { display: block; padding-top: var(--spacing-0_5); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
 .rule-state.ready { color: var(--color-working); }

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot } from "./bridge";
+import { b } from "./test/bridgeMock";
 
 const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null as ((s: Snapshot) => void) | null }));
 vi.mock("./FirstRun", async () => {
@@ -15,7 +16,6 @@ vi.mock("./FirstRun", async () => {
     },
   };
 });
-const undo = vi.hoisted(() => vi.fn());
 vi.mock("./Window", () => ({
   default: ({ team, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
     team: string | null; open: { role: string | null; view: string | null } | null; boardKey: number;
@@ -69,21 +69,7 @@ vi.mock("./Board", () => ({
   ),
 }));
 vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
-const setSetting = vi.hoisted(() => vi.fn());
-const takeDraft = vi.hoisted(() => vi.fn());
-const notificationsAsk = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
-const notificationSettingsOpen = vi.hoisted(() => vi.fn());
-let opened: (r: { team: string; role: string | null; view: string | null }) => void = () => {};
-let settingsAsked: () => void = () => {};
-let newTeamAsked: () => void = () => {};
-const listTeams = vi.hoisted(() => vi.fn(() => Promise.resolve({ teams: [] as { name: string; asking?: string[] }[], found_agents: [] })));
-vi.mock("./bridge", () => ({
-  listTeams, setSetting, reviewUndo: undo, stopTeam: vi.fn(() => Promise.resolve({ stopped: 1 })), takeDraft, notificationsAsk, notificationSettingsOpen, windowTheme: () => Promise.resolve(),
-  onOpen: (run: typeof opened) => { opened = run; return Promise.resolve(() => {}); },
-  onOpenSettings: (run: () => void) => { settingsAsked = run; return Promise.resolve(() => {}); },
-  onNewTeam: (run: () => void) => { newTeamAsked = run; return Promise.resolve(() => {}); },
-  onPalette: () => Promise.resolve(() => {}),
-}));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Shell, { liveTeams } from "./Shell";
 import { flush } from "./test/helpers";
@@ -100,9 +86,19 @@ const pick = (name: string) => {
   fireEvent.click(switcher());
   fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) }));
 };
+let opened: (r: { team: string; role: string | null; view: string | null }) => void = () => {};
+let settingsAsked: () => void = () => {};
+let newTeamAsked: () => void = () => {};
+b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
+b.stopTeam.mockResolvedValue({ stopped: 1 });
+b.notificationsAsk.mockResolvedValue(true);
+b.onOpen.mockImplementation(async (run: typeof opened) => { opened = run; return () => {}; });
+b.onOpenSettings.mockImplementation(async (run: () => void) => { settingsAsked = run; return () => {}; });
+b.onNewTeam.mockImplementation(async (run: () => void) => { newTeamAsked = run; return () => {}; });
+b.onPalette.mockResolvedValue(() => {});
 beforeEach(() => {
-  setSetting.mockReset();
-  setSetting.mockResolvedValue({});
+  b.setSetting.mockReset();
+  b.setSetting.mockResolvedValue({});
   snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c")]);
 });
 
@@ -114,7 +110,7 @@ test("opens on First run until it's done, with no top bar", async () => {
   expect(screen.queryByRole("button", { name: /^Team: / })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   await flush();
-  expect(setSetting).toHaveBeenCalledWith("first_run_done", true);
+  expect(b.setSetting).toHaveBeenCalledWith("first_run_done", true);
   expect(screen.getByText("window for none")).toBeInTheDocument();
 });
 
@@ -200,7 +196,7 @@ test("Stop team asks first, from the menu or ⌘.; keeping one agent running is 
 
 test("who needs you comes from the service: a question it found counts though the terminal shows no prompt", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("beta", "b2")]);
-  listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", asking: ["b2"] }, { name: "alpha", asking: [] }], found_agents: [] });
+  b.listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", asking: ["b2"] }, { name: "alpha", asking: [] }], found_agents: [] });
   render(<Shell />);
   await flush();
   fireEvent.keyDown(window, { key: ".", metaKey: true });
@@ -352,7 +348,7 @@ async function openReview() {
 }
 
 test("a merge returns to the window with the notice, and Undo reports back", async () => {
-  undo.mockResolvedValue({ role: "builder-1", base: "main" });
+  b.reviewUndo.mockResolvedValue({ role: "builder-1", base: "main" });
   await openReview();
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
   expect(screen.getByTestId("notice").textContent).toBe("Merged builder-1 into main. Its copy was cleaned up. You can undo it for 24 hours.");
@@ -360,12 +356,12 @@ test("a merge returns to the window with the notice, and Undo reports back", asy
   expect(screen.getByRole("button", { name: "notice ends after 10000" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await act(async () => {});
-  expect(undo).toHaveBeenCalledWith("u1");
+  expect(b.reviewUndo).toHaveBeenCalledWith("u1");
   expect(screen.getByTestId("notice").textContent).toBe("Undone. builder-1's work is back, ready to review.");
 });
 
 test("a refused Undo says why, and an archive problem is shown", async () => {
-  undo.mockRejectedValue("main has moved on since the merge, so it can't be undone here.");
+  b.reviewUndo.mockRejectedValue("main has moved on since the merge, so it can't be undone here.");
   await openReview();
   fireEvent.click(screen.getByRole("button", { name: "merge, archive fails" }));
   expect(screen.getByTestId("notice").textContent).toContain("Couldn't clean up its copy: locked");
@@ -383,14 +379,14 @@ test("a discard returns with its notice, which goes by itself", async () => {
 });
 
 test("an assistant's draft opens in New team, once", async () => {
-  takeDraft.mockReset();
-  takeDraft.mockResolvedValue({ id: "d1", why: "small change" });
+  b.takeDraft.mockReset();
+  b.takeDraft.mockResolvedValue({ id: "d1", why: "small change" });
   snap.current = SNAP([], { draft: "d1" });
   render(<Shell />);
   await act(async () => {});
-  expect(takeDraft).toHaveBeenCalledWith("d1");
+  expect(b.takeDraft).toHaveBeenCalledWith("d1");
   screen.getByText("new team screen, drafted: small change");
-  takeDraft.mockResolvedValue(null); // the brain gave it away already
+  b.takeDraft.mockResolvedValue(null); // the brain gave it away already
   fireEvent.click(screen.getByRole("button", { name: "close new team" }));
   await act(async () => {});
   expect(screen.queryByText(/new team screen/)).toBeNull();
@@ -421,16 +417,16 @@ test("Settings opens a scheduled run's review in the panel", async () => {
 });
 
 test("notifications are asked for at Open my team, once; refused, the window offers macOS's settings", async () => {
-  notificationsAsk.mockResolvedValue(false);
+  b.notificationsAsk.mockResolvedValue(false);
   snap.current = SNAP([], { first_run_done: false });
   render(<Shell />);
   await act(async () => {});
-  expect(notificationsAsk).not.toHaveBeenCalled(); // not at launch
+  expect(b.notificationsAsk).not.toHaveBeenCalled(); // not at launch
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   await act(async () => {});
-  expect(notificationsAsk).toHaveBeenCalledTimes(1);
+  expect(b.notificationsAsk).toHaveBeenCalledTimes(1);
   screen.getByText("Notifications are off, so Assieme can’t tell you when an agent needs you.");
   fireEvent.click(screen.getByRole("button", { name: "Open notification settings" }));
-  expect(notificationSettingsOpen).toHaveBeenCalled();
-  notificationsAsk.mockResolvedValue(true);
+  expect(b.notificationSettingsOpen).toHaveBeenCalled();
+  b.notificationsAsk.mockResolvedValue(true);
 });

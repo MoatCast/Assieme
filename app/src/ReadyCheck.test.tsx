@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { SetupStatus } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ setupStatus: vi.fn(), teamPresets: vi.fn(), installTools: vi.fn(), setupCommands: vi.fn(), openLink: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./InstallSheet", () => ({
   default: ({ agent, start, confirmed, onChoose, onClose }: { agent: string; start: string; confirmed?: boolean; onChoose?: () => void; onClose: () => void }) => (
     <div role="dialog" aria-label="install sheet">

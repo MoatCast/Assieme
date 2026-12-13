@@ -1,9 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ addAgentWith: vi.fn(), teamBand: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), teamPresets: vi.fn(), containerStatus: vi.fn(), containerBuild: vi.fn(),
-  containerOpen: vi.fn(), terminalState: vi.fn(), openLink: vi.fn(), setupStatus: vi.fn(), fieldOf: (e: unknown) => ({ field: "start", message: String((e as Error).message).replace(/^\w+:\d* ?: ?/, "") }) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import AddAgent, { nextName } from "./AddAgent";
 import { forgetBand } from "./band";

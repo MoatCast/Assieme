@@ -1,16 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReviewData } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  agentWork: vi.fn(), reviewGet: vi.fn(), reviewMerge: vi.fn(), reviewDiscard: vi.fn(), reviewAsk: vi.fn(), reviewNote: vi.fn(),
-  reviewEditor: vi.fn(), reviewPullRequest: vi.fn(), openLink: vi.fn(),
-  reviewSetAsideAndMerge: vi.fn(), reviewConflicts: vi.fn(), reviewCompare: vi.fn(), reviewUnsaved: vi.fn(),
-  previewList: vi.fn((): Promise<unknown[]> => Promise.resolve([])), previewStart: vi.fn(), previewStop: vi.fn(),
-  reviewerNote: vi.fn(), reviewerStep: vi.fn(), reviewerWrong: vi.fn(), reviewerSources: vi.fn(), reviewerChoose: vi.fn(), reviewerLater: vi.fn(),
-  reviewTestCommand: vi.fn(), reviewSetTestCommand: vi.fn(), reviewRunTests: vi.fn(),
-}));
-vi.mock("./bridge", () => ({ ...b, isNotAvailableYet: (e: unknown) => /^no method /.test(e instanceof Error ? e.message : String(e)) }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Review from "./Review";
 import { flush } from "./test/helpers";
@@ -73,6 +66,7 @@ const click = async (name: string | RegExp) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  b.previewList.mockResolvedValue([]);
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
   b.reviewGet.mockResolvedValue(DATA);
   b.reviewMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u1" });

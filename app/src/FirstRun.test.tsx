@@ -1,10 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const snapshot = vi.fn<() => Promise<Snapshot>>();
-const serviceInstalling = vi.fn(() => Promise.resolve(false));
-vi.mock("./bridge", () => ({ snapshot: () => snapshot(), serviceInstalling: () => serviceInstalling() }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./ServiceScreen", () => ({ default: ({ phase }: { phase: string }) => <div>{`service ${phase}`}</div> }));
 vi.mock("./ReadyCheck", () => ({
   default: ({ onContinue, onBack, onCancel }: { onContinue: () => void; onBack: () => void; onCancel?: () => void }) => (
@@ -39,9 +38,9 @@ const SNAP: Snapshot = {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  snapshot.mockReset();
-  serviceInstalling.mockReset();
-  serviceInstalling.mockResolvedValue(false);
+  b.snapshot.mockReset();
+  b.serviceInstalling.mockReset();
+  b.serviceInstalling.mockResolvedValue(false);
 });
 afterEach(() => {
   cleanup();
@@ -49,7 +48,7 @@ afterEach(() => {
 });
 
 test("before the first answer it draws only the ground, claiming nothing", async () => {
-  snapshot.mockReturnValue(new Promise(() => {}));
+  b.snapshot.mockReturnValue(new Promise(() => {}));
   const { container } = render(<FirstRun pollMs={5000} />);
   await flush();
   expect(container.querySelector(".setup")?.getAttribute("aria-busy")).toBe("true");
@@ -57,15 +56,15 @@ test("before the first answer it draws only the ground, claiming nothing", async
 });
 
 test("a service that is being installed shows the Getting ready screen, with no offer to start it", async () => {
-  snapshot.mockRejectedValue(new Error("no socket"));
-  serviceInstalling.mockResolvedValue(true);
+  b.snapshot.mockRejectedValue(new Error("no socket"));
+  b.serviceInstalling.mockResolvedValue(true);
   render(<FirstRun pollMs={5000} />);
   await flush();
   screen.getByText("service starting");
 });
 
 test("a service that doesn't answer shows the stopped screen after one quiet retry", async () => {
-  snapshot.mockRejectedValue(new Error("no socket"));
+  b.snapshot.mockRejectedValue(new Error("no socket"));
   render(<FirstRun pollMs={5000} />);
   await flush();
   expect(screen.queryByText("service stopped")).toBeNull();
@@ -74,25 +73,25 @@ test("a service that doesn't answer shows the stopped screen after one quiet ret
 });
 
 test("one snapshot call at a time", async () => {
-  snapshot.mockReturnValue(new Promise(() => {}));
+  b.snapshot.mockReturnValue(new Promise(() => {}));
   render(<FirstRun pollMs={1000} />);
   await flush();
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-  expect(snapshot).toHaveBeenCalledTimes(1);
+  expect(b.snapshot).toHaveBeenCalledTimes(1);
 });
 
 test("the service coming back replaces the stopped screen with Welcome", async () => {
-  snapshot.mockRejectedValue(new Error("no socket"));
+  b.snapshot.mockRejectedValue(new Error("no socket"));
   render(<FirstRun pollMs={1000} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
   screen.getByText("service stopped");
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   screen.getByRole("heading", { name: /Run a team of coding agents/ });
 });
 
 test("Welcome, Why Assieme, Ready check, then New team", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   render(<FirstRun pollMs={5000} />);
   await flush();
   screen.getByText("Setup is a few short pages: why Assieme, what’s on this Mac, the task and the team.");
@@ -109,7 +108,7 @@ test("Welcome, Why Assieme, Ready check, then New team", async () => {
 });
 
 test("closing New team returns to Ready check; starting the team opens the window", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   const open = vi.fn();
   render(<FirstRun pollMs={5000} onOpenTeam={open} />);
   await flush();
@@ -124,7 +123,7 @@ test("closing New team returns to Ready check; starting the team opens the windo
 });
 
 test("Cancel on Ready check only leaves setup: it does not say setup is done", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   const open = vi.fn();
   const leave = vi.fn();
   render(<FirstRun pollMs={5000} onOpenTeam={open} onLeave={leave} />);
@@ -137,21 +136,21 @@ test("Cancel on Ready check only leaves setup: it does not say setup is done", a
 });
 
 test("a service that stops mid-setup shows the stopped screen over the pages, which keep their place", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   render(<FirstRun pollMs={1000} />);
   await flush();
   fireEvent.click(button("Continue"));
-  snapshot.mockRejectedValue(new Error("no socket"));
+  b.snapshot.mockRejectedValue(new Error("no socket"));
   await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
   screen.getByText("service stopped");
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   expect(screen.queryByText("service stopped")).toBeNull();
   screen.getByRole("heading", { name: "Assieme keeps your agents working." });
 });
 
 test("the pages stay mounted while another tab shows, and Show first run starts again at Welcome", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   const { rerender, container } = render(<FirstRun pollMs={5000} shown />);
   await flush();
   fireEvent.click(button("Continue"));
@@ -167,7 +166,7 @@ test("the pages stay mounted while another tab shows, and Show first run starts 
 });
 
 test("Moving from another tool opens the import, then New team from the pick", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   render(<FirstRun pollMs={5000} />);
   await flush();
   fireEvent.click(button("Moving from another tool?"));
@@ -176,7 +175,7 @@ test("Moving from another tool opens the import, then New team from the pick", a
 });
 
 test("Privacy opens Settings at Privacy", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   const settings = vi.fn();
   render(<FirstRun pollMs={5000} onOpenSettings={settings} />);
   await flush();
@@ -185,7 +184,7 @@ test("Privacy opens Settings at Privacy", async () => {
 });
 
 test("it hands the shell each snapshot, and tells it while the setup pages cover the window", async () => {
-  snapshot.mockResolvedValue(SNAP);
+  b.snapshot.mockResolvedValue(SNAP);
   const onSnapshot = vi.fn();
   const covering = vi.fn();
   const { rerender } = render(<FirstRun pollMs={5000} onSnapshot={onSnapshot} onCovering={covering} />);

@@ -8,23 +8,24 @@ afterEach(() => {
   localStorage.clear();
 });
 
-test("default is animated; a bad stored value is animated", () => {
-  expect(savedMusicianMode()).toBe("animated");
-  localStorage.setItem(MUSICIANS_KEY, "loud");
-  expect(savedMusicianMode()).toBe("animated");
-  localStorage.setItem(MUSICIANS_KEY, "off");
-  expect(savedMusicianMode()).toBe("off");
+test.each([
+  ["no stored value", null, "animated"],
+  ["a bad stored value", "loud", "animated"],
+  ["a stored mode", "off", "off"],
+])("%s (%s): the mode is %s", (_, stored, mode) => {
+  if (stored) localStorage.setItem(MUSICIANS_KEY, stored);
+  expect(savedMusicianMode()).toBe(mode);
 });
 
-test("still draws the play pose with no motion, and the hand for needs you", () => {
+test.each([
+  ["the play pose for working", "working", "playing-0"],
+  ["the hand for needs you", "asking", "needs-you"],
+] as const)("still draws %s, with no motion", (_, state, pose) => {
   setMusicianMode("still");
-  render(<Musician instrument="violin" state="working" role="b" />);
+  render(<Musician instrument="violin" state={state} role="b" />);
   const img = screen.getByRole("img");
   expect(img.className).not.toContain("playing");
-  expect(img.querySelector("img")!.getAttribute("src")).toContain("playing-0");
-  cleanup();
-  const { container } = render(<Musician instrument="violin" state="asking" role="b" />);
-  expect(container.querySelector("img")!.getAttribute("src")).toContain("needs-you");
+  expect(img.querySelector("img")!.getAttribute("src")).toContain(pose);
 });
 
 test("off draws the dot, keeps the words for screen readers, and no picture", () => {

@@ -55,15 +55,16 @@
 .task > .ui-key { align-self: flex-start; }
 
 /* The sheets behind "Give it to…" and "Edit…", and the New task panel. */
-.field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.field em { color: var(--color-text-mute); font-style: normal; font-weight: 400; font-size: var(--text-xs); margin-left: var(--spacing-1_5); }
-.field input, .field select, .field textarea { box-sizing: border-box; width: 100%; padding: var(--spacing-3) var(--spacing-3_5); color: var(--color-text);
+.board-field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.board-field > span { font-weight: 500; }
+.board-field em { color: var(--color-text-mute); font-style: normal; font-weight: 400; font-size: var(--text-xs); margin-left: var(--spacing-1_5); }
+.board-field input, .board-field select, .board-field textarea { box-sizing: border-box; width: 100%; padding: var(--spacing-3) var(--spacing-3_5); color: var(--color-text);
   background: var(--color-ground); border: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: none;
   font: 400 var(--text-sm)/var(--leading-prose) var(--font-ui); }
-.field select.mono, .field select option { font-family: var(--font-code); }
-.field textarea { resize: vertical; min-height: 84px; }
-.field input:focus, .field select:focus, .field textarea:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
-.field small { color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.board-field select.mono, .board-field select option { font-family: var(--font-code); }
+.board-field textarea { resize: vertical; min-height: 84px; }
+.board-field input:focus, .board-field select:focus, .board-field textarea:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
+.board-field small { color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .new-task { display: flex; flex-direction: column; gap: var(--spacing-5); }
 .new-task-says { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .new-task .error { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }

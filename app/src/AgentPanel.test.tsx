@@ -2,11 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail, Pane } from "./bridge";
 import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ agentDetail: vi.fn(), agentWork: vi.fn(), paneAct: vi.fn(), agentRestart: vi.fn(), agentRemove: vi.fn(), agentStop: vi.fn(),
-  agentHint: vi.fn(), fixStop: vi.fn(), answerUndo: vi.fn(), agentSignin: vi.fn(), signinOutcome: vi.fn(), agentBringIn: vi.fn(), heldSendNow: vi.fn(),
-  openLink: vi.fn(), activityUndo: vi.fn(), needsDismiss: vi.fn(), teamMoveKind: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
@@ -40,17 +38,18 @@ beforeEach(() => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.agentRestart.mockResolvedValue({ ok: true, detail: "" });
   b.agentRemove.mockResolvedValue({ ok: true, detail: "" });
+  b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline")); // the headline's own tests are in FinishedCard.test.tsx
   preview.current = null;
 });
 
-test("the header names the agent, its kind and its job; its board card replaces the job", async () => {
+test.each([
+  ["its role's job", null, "Claude Code: writes the backoff test"],
+  ["its board card, which replaces the job", "Retry with backoff", "Claude Code: Retry with backoff"],
+])("the header names the agent, its kind and %s", async (_, task, says) => {
+  b.agentWork.mockResolvedValue({ task, part: null, summary: null, finished_at: null });
   await show(pane("builder-3"));
   expect(screen.getByRole("heading", { name: "builder-3" })).toBeInTheDocument();
-  expect(screen.getByText("Claude Code: writes the backoff test")).toBeInTheDocument();
-  cleanup();
-  b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: null, summary: null, finished_at: null });
-  await show(pane("builder-3"));
-  expect(screen.getByText("Claude Code: Retry with backoff")).toBeInTheDocument();
+  expect(screen.getByText(says)).toBeInTheDocument();
 });
 
 test("a question: who waits, the question, numbered answers and a reply link", async () => {
@@ -66,13 +65,13 @@ test("a question: who waits, the question, numbered answers and a reply link", a
   expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
 });
 
-test("holding up names the agents waiting, else the board card's title, never its id", async () => {
+test.each([
+  ["the agents waiting", ["builder-1"], "builder-1"],
+  ["the board card's title, never its id, when none waits", [], "Retry with backoff"],
+])("holding up names %s", async (_, waiters, names) => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: "10", summary: null, finished_at: null });
-  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
-  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min · holding up Retry with backoff")).toBeInTheDocument();
-  cleanup();
-  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters: ["builder-1"] });
-  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min · holding up builder-1")).toBeInTheDocument();
+  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters });
+  expect(within(screen.getByTestId("card")).getByText(`codex-4 is asking you · 12 min · holding up ${names}`)).toBeInTheDocument();
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {

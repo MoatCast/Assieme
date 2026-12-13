@@ -9,6 +9,7 @@ import Terminal from "./Terminal";
 import { CheckRow, Key, Spinner, TextAction } from "./ui";
 import { SheetHead } from "./SetupSheet";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 type Step = "confirm" | "installing" | "failed" | "signin";
 
@@ -177,27 +178,11 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, onAc
 
   // In the sheet a sign-in ends by itself: the agent's own status says signed in, cancelled, timed out or no plan.
   const finished = useRef(false);
-  useEffect(() => {
-    if (step !== "signin" || !address || machine) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      let next: SigninOutcome | null = null;
-      try {
-        next = await signinOutcome(agent, address);
-      } catch {
-        /* the next poll asks again; the status poll still catches a sign-in */
-      }
-      if (stopped) return;
-      if (next) setOutcome(next);
-      if (!next || next.state === "waiting") timer = setTimeout(poll, pollMs);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [step, address, agent, machine, pollMs]);
+  usePoll(async (live) => {
+    const next = await signinOutcome(agent, address!).catch(() => null); // the next poll asks again; the status poll still catches a sign-in
+    if (next && live()) setOutcome(next);
+    return next && next.state !== "waiting" ? false : undefined;
+  }, pollMs, [address, agent], step === "signin" && !!address && !machine);
   // A command that waits for the keyboard before it opens a browser would leave the sheet waiting for nothing:
   // when the terminal has said something but shows no sign-in link after a few seconds, Show details opens itself.
   const saidRef = useRef("");

@@ -3,14 +3,9 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { Preset, RoleDraft } from "./bridge";
 import { KINDS, TABLE } from "./test/fixtures/editors";
 import { PRACTICES } from "./test/fixtures/practices";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({
-  teamPresets: vi.fn(), checkProject: vi.fn(), pickFolder: vi.fn(), suggestTeam: vi.fn(), startTeam: vi.fn(),
-  folderPreview: vi.fn(), folderSave: vi.fn(), installTools: vi.fn(), herdrFind: vi.fn(), herdrImport: vi.fn(),
-  bringOverFind: vi.fn(), containerStatus: vi.fn(), toolsFind: vi.fn(), toolsSuggest: vi.fn(), setupStatus: vi.fn(),
-  getSettings: vi.fn(), draftEdit: vi.fn(), projectBoard: vi.fn(), setTeamDefaults: vi.fn(), containerOpen: vi.fn(),
-}));
-vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), ...b }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), checkProjectOn: vi.fn(), startTeamOn: vi.fn() }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
@@ -44,6 +39,7 @@ beforeEach(() => {
   b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
   b.setTeamDefaults.mockResolvedValue({});
   rm.remoteMachines.mockResolvedValue([]);
+  b.call.mockRejectedValue(new Error("no method remote.repos")); // remoteRepos: the machine lists no repositories
 });
 
 async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {

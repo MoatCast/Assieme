@@ -7,7 +7,7 @@
 
 /* New team's Where step: push buttons (the .option style in NewTeam.css). */
 
-.rm-path, .field .rm-path { min-width: 0; padding: 0; border: 0; outline: none; background: none; font: inherit; color: var(--color-text); }
+.rm-path { min-width: 0; padding: 0; border: 0; outline: none; background: none; font: inherit; color: var(--color-text); }
 
 /* Connect a machine */
 .modal.connect { width: 720px; padding: 24px 28px 0; gap: 16px; border-radius: var(--radius-panel); }

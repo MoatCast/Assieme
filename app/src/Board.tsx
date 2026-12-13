@@ -11,6 +11,7 @@ import { guessSeat, useBand } from "./band";
 import { PLAIN_TEXT, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Sheet, SidePanel, TextAction, Toast } from "./ui";
 import "./Board.css";
 import { errorText, NOT_YET, plural } from "./format";
+import { useQueuedPoll } from "./usePoll";
 
 export const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["review", "Review"], ["done", "Done"]] as const;
 const SAYS: Partial<Record<Pane["state"], string>> = { asking: "is asking you", stuck: "seems stuck", waiting: "has work waiting" };
@@ -85,7 +86,7 @@ function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: s
   return (
     <Sheet title="Give it to…" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
-      <label className="field">
+      <label className="board-field">
         <span>{card.title}</span>
         <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="">Not assigned yet</option>
@@ -112,7 +113,7 @@ const TitleField = forwardRef<HTMLInputElement, { title: string; setTitle: (t: s
       setMoved(true);
     };
     return (
-      <label className="field">
+      <label className="board-field">
         <span>What needs doing</span>
         <input {...PLAIN_TEXT} ref={ref} value={title} aria-label="What needs doing" onChange={(e) => { setMoved(false); change(e.target.value); }} />
         {(title.length >= MAX_TITLE - 20 || moved) && (
@@ -130,7 +131,7 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
     <Sheet title="Edit task" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={!title.trim()} onClick={() => onSave({ title: title.trim(), note })}>Save</Key></>}>
       <TitleField title={title} setTitle={setTitle} setNote={setNote} />
-      <label className="field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <label className="board-field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Sheet>
   );
 }
@@ -181,7 +182,7 @@ export function NewTask({ team, roles, onClose }: {
       </>}>
       <form id="new-task" className="new-task" onSubmit={add}>
         <TitleField ref={first} title={title} setTitle={setTitle} setNote={setNote} />
-        <label className="field">
+        <label className="board-field">
           <span>Give it to</span>
           <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">Not assigned yet</option>
@@ -189,7 +190,7 @@ export function NewTask({ team, roles, onClose }: {
           </select>
           <small>Or choose “Not assigned yet”. The planner, or you, can hand it out later.</small>
         </label>
-        <label className="field">
+        <label className="board-field">
           <span>Notes <em>Optional</em></span>
           <textarea {...PLAIN_TEXT} rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
         </label>
@@ -287,7 +288,6 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const shown = useRef(0); // each toast has its own key, so a second change restarts the wait
   const [giving, setGiving] = useState<BoardCard | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
-  const refresh = useRef<() => void>(() => {});
   const pv = usePreviews(pollMs, onReview);
 
   // Another team: nothing open, no toast, so an Undo can never reach a card of the old team.
@@ -297,36 +297,17 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     setEditing(null);
   }, [team]);
 
-  useEffect(() => {
-    if (!team) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let busy = false;
-    let again = false; // a refresh asked for while a poll was out: that poll may have read the board before the change
-    const poll = async () => {
-      if (busy) { again = true; return; }
-      busy = true;
-      again = false;
-      clearTimeout(timer);
-      try {
-        const d = await boardGet(team);
-        if (!stopped) {
-          setData(d);
-          setOffline(false);
-        }
-      } catch (e) {
-        if (!stopped) setOffline(brainGone(e));
+  const refresh = useQueuedPoll(async (live) => {
+    try {
+      const d = await boardGet(team!);
+      if (live()) {
+        setData(d);
+        setOffline(false);
       }
-      busy = false;
-      if (!stopped) timer = setTimeout(poll, again ? 0 : pollMs);
-    };
-    refresh.current = () => void poll();
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [team, pollMs, refreshKey]);
+    } catch (e) {
+      if (live()) setOffline(brainGone(e));
+    }
+  }, pollMs, [team, refreshKey], !!team);
 
   if (!team) {
     return (
@@ -351,7 +332,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     } catch (e) {
       setToast({ text: words(e), n: ++shown.current });
     }
-    refresh.current();
+    refresh();
   };
   const undo = async () => {
     const id = toast?.card;
@@ -362,7 +343,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     } catch (e) {
       setToast({ text: words(e), n: ++shown.current });
     }
-    refresh.current();
+    refresh();
   };
 
   return (
@@ -382,7 +363,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
             <section key={id} className="board-col" aria-label={label}>
               <h2>{label} <span>{count(id)}</span></h2>
               {cards.filter((c) => c.status === id).map((c) => (
-                <Task key={c.id} team={data.team} card={c} pv={pv} onChanged={() => refresh.current()} onOpenTerminal={onOpenTerminal}
+                <Task key={c.id} team={data.team} card={c} pv={pv} onChanged={refresh} onOpenTerminal={onOpenTerminal}
                   onReview={onReview} run={run} onGive={() => setGiving(c)} onEdit={() => setEditing(c)} />
               ))}
               {id === "todo" && cards.length === 0 && (

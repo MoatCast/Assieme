@@ -5,6 +5,7 @@ import {
 } from "./bridge";
 import { Key, TextAction } from "./ui";
 import { errorText } from "./format";
+import { usePoll } from "./usePoll";
 
 /** How often the panel asks again while the claims are being listed or the agent is still working. */
 const PENDING_MS = 3000;
@@ -242,25 +243,21 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
   told.current = onNote;
   useEffect(() => told.current?.(note), [note]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // the first read after opening asks again when the last check failed: a failure is not kept for the commit
-    let retry = true;
-    const poll = async () => {
-      try {
-        const n = await reviewerNote(team, role, tip, retry);
-        retry = false;
-        if (stopped) return;
-        setNote(n ?? null);
-        if (n?.claims_state === "pending" || n?.state === "working") timer = setTimeout(() => void poll(), PENDING_MS);
-      } catch {
-        if (!stopped) setNote(null); // an older brain, or a failed read: the review works without the note
-      }
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [team, role, tip, asked]);
+  // the first read after opening asks again when the last check failed: a failure is not kept for the commit
+  const retry = useRef(true);
+  useEffect(() => { retry.current = true; }, [team, role, tip, asked]);
+  usePoll(async (live) => {
+    try {
+      const n = await reviewerNote(team, role, tip, retry.current);
+      if (!live()) return;
+      retry.current = false;
+      setNote(n ?? null);
+      return n?.claims_state === "pending" || n?.state === "working" ? undefined : false;
+    } catch {
+      if (live()) setNote(null); // an older brain, or a failed read: the review works without the note
+      return false;
+    }
+  }, PENDING_MS, [team, role, tip, asked]);
 
   if (!note) return null;
   const show = (key: string): ShowStep => (row, step, at) => { setOpened(key); onShowStep(row, step, at); };

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 /** Runs `fn` now and again `ms` after each run settles, until the screen goes away or `deps` change. `fn` is handed
  *  `live()` to check before it sets state, and answers `false` to stop, or a number of ms to wait instead of `ms`
@@ -22,4 +22,22 @@ export function usePoll(fn: (live: () => boolean) => Promise<number | false | vo
     };
   }, [...deps, ms, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   return () => now.current();
+}
+
+/** usePoll whose "poll now" never overlaps the poll that is out: asked for meanwhile, it polls once more right after,
+ *  as that poll may have read the state before the change. */
+export function useQueuedPoll(fn: (live: () => boolean) => Promise<void>, ms: number, deps: unknown[], enabled = true) {
+  const out = useRef<{ again: boolean } | null>(null); // the newest run, while it is out
+  const now = usePoll(async (live) => {
+    const run = (out.current = { again: false });
+    await fn(live).catch(() => undefined);
+    if (out.current === run) out.current = null;
+    return run.again ? 0 : undefined;
+  }, ms, deps, enabled);
+  const poll = useRef(now);
+  poll.current = now;
+  return useCallback(() => {
+    if (out.current) out.current.again = true;
+    else poll.current();
+  }, []);
 }

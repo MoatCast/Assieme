@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ briefGet: vi.fn(), briefSave: vi.fn(), briefRemove: vi.fn(), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import TeamBrief, { when } from "./TeamBrief";
 

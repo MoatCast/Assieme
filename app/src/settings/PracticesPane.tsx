@@ -23,7 +23,7 @@ export function PracticesPane({ values, set, onDraft }: { values: Values; set: (
       {!practices && !error && <p className="set-empty">Loading the rules…</p>}
       {practices && (
         <>
-          <div className="rules-layout">
+          <div className="settings-rules-layout">
             <div className="set-list">
               {practices.groups.map((g) => {
                 const isOpen = open === g.id;

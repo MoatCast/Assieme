@@ -24,7 +24,7 @@ export default function TeamRules({ practices, value, onChange, onDone }: {
           <h1>Team rules</h1>
           <p>{`The ${total} rules you can change, in ${practices.groups.length === 5 ? "five" : practices.groups.length} groups. ${practices.basics.length} more are always on. Changes here apply to this team only. Defaults for new teams are in Settings › Team rules.`}</p>
         </div>
-        <div className="rules-layout">
+        <div className="newteam-rules-layout">
           <div className="rules-card">
             {practices.groups.map((g) => (
               <div key={g.id} className={`rules-group${open === g.id ? " open" : ""}`}>

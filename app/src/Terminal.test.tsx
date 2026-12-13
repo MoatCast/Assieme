@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
 const h = vi.hoisted(() => {
   const state = { webglFails: false };
@@ -55,15 +56,12 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 const handle = { input: vi.fn(), resize: vi.fn(), close: vi.fn() };
 let lastOpen: { observe: boolean; onData: (b: Uint8Array) => void; onClose: (w: string) => void } | null = null;
-const openTerminal = vi.fn(async (_a: string, _c: number, _r: number, observe: boolean, onData: (b: Uint8Array) => void, onClose: (w: string) => void) => {
+b.openTerminal.mockImplementation(async (_a: string, _c: number, _r: number, observe: boolean, onData: (b: Uint8Array) => void, onClose: (w: string) => void) => {
   lastOpen = { observe, onData, onClose };
   return handle;
 });
-const readTerminal = vi.fn(async () => "herdr screen");
-vi.mock("./bridge", () => ({
-  openTerminal: (...a: Parameters<typeof openTerminal>) => openTerminal(...a),
-  readTerminal: (...a: unknown[]) => readTerminal(...(a as [])),
-}));
+b.readTerminal.mockResolvedValue("herdr screen");
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Terminal from "./Terminal";
 import { flush } from "./test/helpers";
@@ -83,7 +81,7 @@ afterEach(() => {
 test("assieme session attaches and writes bytes", async () => {
   render(<Terminal session="assieme" address="t3" />);
   await flush();
-  expect(openTerminal).toHaveBeenCalledTimes(1);
+  expect(b.openTerminal).toHaveBeenCalledTimes(1);
   expect(lastOpen!.observe).toBe(false); // it has to size the terminal, or the agent draws for 200 columns
   act(() => lastOpen!.onData(new TextEncoder().encode("hello")));
   expect(xterms[0].written.join("")).toContain("hello");
@@ -92,8 +90,8 @@ test("assieme session attaches and writes bytes", async () => {
 test("other session never attaches", async () => {
   render(<Terminal session="default" address="t1" />);
   await flush();
-  expect(readTerminal).toHaveBeenCalledWith("default", "t1");
-  expect(openTerminal).not.toHaveBeenCalled();
+  expect(b.readTerminal).toHaveBeenCalledWith("default", "t1");
+  expect(b.openTerminal).not.toHaveBeenCalled();
   expect(xterms[0].written.join("")).toContain("herdr screen");
   expect(screen.queryByText("Type here")).toBeNull();
 });
@@ -120,7 +118,7 @@ test("keys reach the agent only after Type here, on the same stream", async () =
   expect(handle.input).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Type here"));
   await flush();
-  expect(openTerminal).toHaveBeenCalledTimes(1);
+  expect(b.openTerminal).toHaveBeenCalledTimes(1);
   act(() => xterms[xterms.length - 1].dataHandler("x"));
   expect(handle.input).toHaveBeenCalledWith("x");
 });
@@ -134,7 +132,7 @@ test("reattaches after the stream closes", async () => {
   await act(async () => {
     vi.advanceTimersByTime(1000);
   });
-  expect(openTerminal).toHaveBeenCalledTimes(2);
+  expect(b.openTerminal).toHaveBeenCalledTimes(2);
 });
 
 test("a lost stream is released before reconnecting", async () => {
@@ -149,7 +147,7 @@ test("a finished agent stops retrying", async () => {
   vi.useFakeTimers();
   render(<Terminal session="assieme" address="t3" />);
   await flush();
-  openTerminal.mockRejectedValueOnce("t3 has finished");
+  b.openTerminal.mockRejectedValueOnce("t3 has finished");
   act(() => lastOpen!.onClose("lost"));
   await act(async () => {
     vi.advanceTimersByTime(1000);
@@ -160,11 +158,11 @@ test("a finished agent stops retrying", async () => {
   await act(async () => {
     vi.advanceTimersByTime(60000);
   });
-  expect(openTerminal).toHaveBeenCalledTimes(2);
+  expect(b.openTerminal).toHaveBeenCalledTimes(2);
 });
 
 test("an agent started again at another address no longer reads as finished", async () => {
-  openTerminal.mockRejectedValueOnce("t3 has finished");
+  b.openTerminal.mockRejectedValueOnce("t3 has finished");
   const { rerender } = render(<Terminal session="assieme" address="t3" />);
   await flush();
   expect(screen.getByText("This agent has finished.")).toBeInTheDocument();
@@ -181,12 +179,12 @@ test("typing prop opens ready to type", async () => {
 });
 
 test("a pane opened after its agent finished shows the last screen", async () => {
-  openTerminal.mockRejectedValueOnce("t9 has finished");
-  readTerminal.mockResolvedValueOnce("last words\nError: boom");
+  b.openTerminal.mockRejectedValueOnce("t9 has finished");
+  b.readTerminal.mockResolvedValueOnce("last words\nError: boom");
   render(<Terminal session="assieme" address="t9" />);
   await flush();
   await flush();
-  expect(readTerminal).toHaveBeenCalledWith("assieme", "t9");
+  expect(b.readTerminal).toHaveBeenCalledWith("assieme", "t9");
   expect(xterms[0].written.join("")).toContain("Error: boom");
   expect(screen.getByText("This agent has finished.")).toBeInTheDocument();
 });

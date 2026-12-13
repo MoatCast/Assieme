@@ -17,6 +17,7 @@ import Terminal from "./Terminal";
 import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
 import { clock, errorText, sentence, upperFirst } from "./format";
+import { usePoll } from "./usePoll";
 
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
 const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
@@ -106,24 +107,18 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
       setError(errorText(e));
     }
   };
-  useEffect(() => {
-    if (!address) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const got = await signinOutcome(pane.agent, address);
-        if (stopped) return;
-        setOut(got);
-        if (got.state === "waiting") timer = setTimeout(poll, 2000);
-        else onChanged();
-      } catch (e) {
-        if (!stopped) setError(errorText(e));
-      }
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [address, pane.agent, onChanged]);
+  usePoll(async (live) => {
+    try {
+      const got = await signinOutcome(pane.agent, address!);
+      if (!live()) return;
+      setOut(got);
+      if (got.state === "waiting") return;
+      onChanged();
+    } catch (e) {
+      if (live()) setError(errorText(e));
+    }
+    return false;
+  }, 2000, [address, pane.agent, onChanged], !!address);
 
   if (!address && !error) return <Key kind="primary" onClick={() => void start()}>Sign in to {kind}</Key>;
   const again = <TextAction onClick={() => void start()}>Try again</TextAction>;
@@ -216,21 +211,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const pv = usePreviews(3000, onReview);
   const role = pane.role;
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      // each shows as soon as it answers: a slow agent.work held the list back for seconds (bug 49)
-      await Promise.all([
-        // a failed poll leaves the last answer; the list says when the brain is away
-        agentDetail(team, role).then((got) => { if (!stopped) setD(got ?? null); }, () => { if (!stopped) setD((was) => was ?? null); }),
-        agentWork(team, role).catch(() => null).then((w) => { if (!stopped) setWork(w); }),
-      ]);
-      if (!stopped) timer = setTimeout(poll, 5000);
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [team, role]);
+  usePoll(async (live) => {
+    // each shows as soon as it answers: a slow agent.work held the list back for seconds (bug 49)
+    await Promise.all([
+      // a failed poll leaves the last answer; the list says when the brain is away
+      agentDetail(team, role).then((got) => { if (live()) setD(got ?? null); }, () => { if (live()) setD((was) => was ?? null); }),
+      agentWork(team, role).catch(() => null).then((w) => { if (live()) setWork(w); }),
+    ]);
+  }, 5000, [team, role]);
 
   // What the agent is doing now: a new question, pause or state ends "Sent …", "Sent your hint …" and a ••• note.
   const was = `${pane.state}/${pane.fix?.id ?? ""}`;

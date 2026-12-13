@@ -1,10 +1,9 @@
 // Daily limits (moved from the Team tab's tests; the sheet now opens from Team overview's Change).
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ budgetSet: vi.fn(), budgetWarnAt: vi.fn(), budgetAllowMore: vi.fn(), teamMap: vi.fn(), teamBand: vi.fn(),
-  isNotAvailableYet: (e: unknown) => /not available yet/.test(String((e as Error).message)), fieldOf: (e: unknown) => ({ field: "", message: String((e as Error).message) }) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 

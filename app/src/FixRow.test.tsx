@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const heldSendNow = vi.fn();
-vi.mock("./bridge", () => ({ activityUndo: vi.fn(), heldSendNow: (...a: unknown[]) => heldSendNow(...a) }));
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import FixRow from "./FixRow";
 import { fixRow } from "./test/fixtures/window";
 
-afterEach(() => { heldSendNow.mockReset(); });
+afterEach(() => { b.heldSendNow.mockReset(); });
 
 test("a fix row says the problem as measured, then what Assieme did", () => {
   render(<FixRow row={fixRow("builder-3", "checking", "14:22", { title: "Asked builder-3 to try another way" })} />);
@@ -40,11 +40,11 @@ test("a held pair reads as one sentence", () => {
 });
 
 test("Send now on a held-message row sends the held messages and says how many", async () => {
-  heldSendNow.mockResolvedValue({ sent: 2 });
+  b.heldSendNow.mockResolvedValue({ sent: 2 });
   const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1" });
   render(<FixRow row={row} team="shop" />);
   fireEvent.click(screen.getByRole("button", { name: "Send now" }));
   await waitFor(() => expect(screen.getByText("2 messages sent")).toBeTruthy());
-  expect(heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
+  expect(b.heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
 });

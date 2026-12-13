@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ teamTimeline: vi.fn(), isNotAvailableYet: (e: unknown) => /^no method /.test(String(e)) }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import TodayTimeline, { legendItems, marksFor, place } from "./TeamMap";
 

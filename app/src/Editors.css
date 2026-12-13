@@ -11,7 +11,7 @@
 .editor-head.stacked { flex-direction: column; align-items: stretch; }
 .editor-title { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .editor-where { font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); }
-.editor-title h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 28px; letter-spacing: -0.02em; color: var(--color-text); }
+.editor-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 700; line-height: 28px; letter-spacing: -0.02em; color: var(--color-text); }
 .editor-switch { display: flex; padding: 2px; background: var(--color-ground); border-radius: var(--radius-key-sm); }
 .editor-switch button { padding: 4px 10px; border: 0; background: none; border-radius: var(--radius-key-sm); font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
 .editor-switch button.on { background: var(--color-raised); color: var(--color-text); font-weight: 500;
@@ -30,7 +30,7 @@
 .editor-select { appearance: none; -webkit-appearance: none; padding: 8px 28px 8px 10px; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; }
 .editor-select-wrap { position: relative; display: block; }
 .editor-select-wrap svg { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-.editor-text { flex: 1; min-height: 120px; padding: 12px 14px; border-radius: 14px; resize: none; font-size: var(--text-sm); line-height: 20px; }
+.editor-text { flex: 1; min-height: 120px; padding: 12px 14px; border-radius: var(--radius-panel); resize: none; font-size: var(--text-sm); line-height: 20px; }
 .editor-input:focus, .editor-select:focus, .editor-text:focus { outline: 2px solid var(--color-focus); outline-offset: -1px; }
 .editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .editor-chip { padding: 5px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-key-sm); background: none;
@@ -55,7 +55,7 @@
 .owned-input { width: 100%; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-key-sm);
   background: var(--color-surface); color: var(--color-text); font-family: var(--font-code); font-size: var(--text-xs); line-height: 16px; }
 .editor-tip { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--color-assieme-tint);
-  border-radius: 14px; font-size: var(--text-xs); line-height: 17px; color: var(--color-text-soft); }
+  border-radius: var(--radius-panel); font-size: var(--text-xs); line-height: 17px; color: var(--color-text-soft); }
 .editor-tip b { font-weight: 600; line-height: 16px; color: var(--color-text); }
 
 .editor-foot { display: flex; align-items: center; gap: 12px; padding: 14px 28px; border-top: 1px solid var(--color-border); flex-shrink: 0; }
@@ -64,7 +64,7 @@
 /* Permissions */
 .levels { display: flex; gap: 8px; }
 .level { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; text-align: left; background: none;
-  border: 1px solid var(--color-border-strong); border-radius: 14px; cursor: pointer; }
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-panel); cursor: pointer; }
 .level.on { border: 1.5px solid var(--color-text); padding: 9.5px 11.5px; }
 .level b { font-size: var(--text-sm); font-weight: 600; line-height: 16px; color: var(--color-text); }
 .level .rec { font-size: var(--text-xs); font-weight: 400; color: var(--color-working); }
@@ -75,7 +75,7 @@
 .perm-lists h3 { margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: 16px; }
 .perm-lists h3.allowed { color: var(--color-working); }
 .perm-lists h3.blocked { color: var(--color-needs-you-text); }
-.perm-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: 14px; }
+.perm-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-panel); }
 .perm-list li { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: var(--text-sm); line-height: 16px; color: var(--color-text); }
 .perm-list li + li { border-top: 1px solid var(--color-border); }
 .perm-list code { font-size: var(--text-xs); }
@@ -89,7 +89,7 @@
 .perm-becomes { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--color-ground); border-radius: var(--radius-row);
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); }
 .perm-becomes code { color: var(--color-text); }
-.perm-else { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 11px 14px; border: 1px solid var(--color-border); border-radius: 14px;
+.perm-else { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 11px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-panel);
   font-size: var(--text-sm); line-height: 16px; color: var(--color-text); }
 .perm-else .dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 4px; background: var(--color-note-text); }
 .perm-else b { font-weight: 600; }

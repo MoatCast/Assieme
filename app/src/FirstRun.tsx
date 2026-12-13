@@ -6,6 +6,7 @@ import NewTeam from "./NewTeam";
 import ServiceScreen from "./ServiceScreen";
 import SetupPages from "./SetupPages";
 import { TextAction } from "./ui";
+import { usePoll } from "./usePoll";
 import "./Setup.css";
 
 /** First run: the service screens while the background service isn't up, then the setup pages (Welcome, Why Assieme,
@@ -41,39 +42,27 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   const report = useRef(onSnapshot);
   report.current = onSnapshot;
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let misses = 0;
-    // One call at a time: the next poll is scheduled only after this one answers.
-    const poll = async () => {
-      let next = pollMs;
-      try {
-        const s = await snapshot();
-        if (!stopped) {
-          setSnap(s);
-          report.current?.(s);
-          setOffline(false);
-          setReadying(false);
-          misses = 0;
-        }
-      } catch {
-        const installing = await serviceInstalling().catch(() => false);
-        if (stopped) return;
-        setReadying(installing);
-        if (installing) misses = 0;
-        // A first miss retries once on its own before the screen says the service can't be reached.
-        else if (misses++ === 0) next = Math.min(pollMs, 1000);
-        else setOffline(true);
+  const misses = useRef(0);
+  usePoll(async (live) => {
+    try {
+      const s = await snapshot();
+      if (live()) {
+        setSnap(s);
+        report.current?.(s);
+        setOffline(false);
+        setReadying(false);
+        misses.current = 0;
       }
-      if (!stopped) timer = setTimeout(poll, next);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [pollMs]);
+    } catch {
+      const installing = await serviceInstalling().catch(() => false);
+      if (!live()) return;
+      setReadying(installing);
+      if (installing) misses.current = 0;
+      // A first miss retries once on its own before the screen says the service can't be reached.
+      else if (misses.current++ === 0) return Math.min(pollMs, 1000);
+      else setOffline(true);
+    }
+  }, pollMs, []);
 
   const covering = shown && !!snap && !offline;
   const covers = useRef(onCovering);

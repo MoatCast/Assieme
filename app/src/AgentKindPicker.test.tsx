@@ -1,9 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { b } from "./test/bridgeMock";
 
-const b = vi.hoisted(() => ({ setupStatus: vi.fn(), connectAntigravity: vi.fn(), terminalState: vi.fn(), installStop: vi.fn(),
-  containerStatus: vi.fn(), containerBuild: vi.fn(), containerOpen: vi.fn(), openLink: vi.fn() }));
-vi.mock("./bridge", () => b);
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
 import AgentKindPicker from "./AgentKindPicker";
@@ -49,7 +48,7 @@ test("the container line names the unavailable action only when it is given one"
 
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
   const style = document.createElement("style");
-  style.textContent = boardCss; // its .field is a column of label and input
+  style.textContent = boardCss; // it stacks its fields in a column
   document.head.append(style);
   render(<AgentKindPicker look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
   const btn = screen.getByRole("button", { name: /Agent: Claude Code/ });

@@ -3,10 +3,9 @@ import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, checkProject, containerBuild, folderSave, containerOpen, containerStatus, draftEdit, fieldOf, getSettings, herdrFind, installTools, openLink, pickScript,
-  herdrImport, setTeamDefaults, startTeam, suggestTeam, teamPresets, toolsFind, toolsSuggest,
-  type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
-  type ProjectCheck, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
+  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, herdrImport, installTools, openLink, pickScript,
+  setTeamDefaults, startTeam, toolsFind, toolsSuggest,
+  type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
 import BringOver from "./BringOver";
@@ -16,12 +15,13 @@ import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
-import { editReport, startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
+import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
+import { startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
-import { checkProjectOn, remoteCheck, remoteMachines, startTeamOn, suggestTeamOn } from "./remote";
+import { remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
@@ -35,8 +35,6 @@ import "./NewTeam.css";
 import { agentsCount, errorText, lowerFirst } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
-/** Which agent changes a team in your own words, when both are installed: the one picked last. */
-const EDITOR_KEY = "assieme.team-editor";
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
 const WHY: Record<string, string> = {
   "one-agent": "one agent works through the task on its own.",
@@ -64,9 +62,7 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
   return `${kind}-${n}`;
 };
 
-/** The last team started, with the folder it worked in and its task. */
-type LastTeam = Preset & { project?: string; task?: string };
-const lastIn = (l: LastTeam | null, folder: string) => (l && l.project === folder ? l : null);
+const lastIn = <T extends Preset & { project?: string }>(l: T | null, folder: string) => (l && l.project === folder ? l : null);
 
 export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
@@ -74,7 +70,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   /** The project already has a running team: add an agent to it instead (New team closes). */
   onAddAgent?: (team: string) => void;
 }) {
-  const [machine, setMachine] = useState<string | null>(null); // null: this Mac
+  const { machine, setMachine, changeMachine, project, check, checkError, without, setWithout,
+    folderNote, setFolderNote, verify, choose } = useProjectCheck(recheckMs);
   const [machines, setMachines] = useState<string[]>([]);
   const [there, setThere] = useState<Clis | null>(null); // the agents on that machine, once it answers
   const have = machine === null ? clis : there;
@@ -83,23 +80,16 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   haveNow.current = have;
   const setup = useSetupStatus(machine === null);
   const [page, setPage] = useState<Page>("task");
-  const [offline, setOffline] = useState(false);
-  const [presets, setPresets] = useState<Preset[]>([]);
-  const [last, setLast] = useState<LastTeam | null>(null);
-  const [recent, setRecent] = useState<string[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [practices, setPractices] = useState<Practices | null>(null);
-  const [models, setModels] = useState<ModelOptions | null>(null);
-  const [kinds, setKinds] = useState<Record<string, KindInfo>>({});
-  const [perms, setPerms] = useState<PermissionTable | null>(null);
-  const [defaults, setDefaults] = useState<Settings["defaults"]>(undefined);
-  const [project, setProject] = useState("");
-  const [check, setCheck] = useState<ProjectCheck | null>(null);
-  const [checkError, setCheckError] = useState("");
+  const { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults } = useNewTeamOptions(retryMs, (p, s) => {
+    setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
+    if (draft) return apply(draft);
+    const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
+    const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
+    if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
+    if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
+  });
   // the chosen machine didn't answer: kept apart from the folder check, which a chosen folder clears
   const [machineError, setMachineError] = useState("");
-  const [without, setWithout] = useState(false); // Continue without the unsaved files
-  const latest = useRef(0); // only the newest folder check may change what is shown
   const [task, setTask] = useState("");
   const [chosen, setChosen] = useState("");
   const [roles, setRoles] = useState<RoleDraft[]>([]);
@@ -125,15 +115,6 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [briefOf, setBriefOf] = useState<number | null>(null);
   const [rulesOf, setRulesOf] = useState<number | null>(null);
   const [moreOf, setMoreOf] = useState<number | null>(null);
-  const [words, setWords] = useState("");
-  const [changing, setChanging] = useState(false);
-  const [changeError, setChangeError] = useState("");
-  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: { roles: RoleDraft[]; why: string;
-    chosen: string; answers: { review: string; priority: string } } } | null>(null);
-  const [editorPick, setEditorPick] = useState(() => localStorage.getItem(EDITOR_KEY));
-  const [answers, setAnswers] = useState<{ review: string; priority: string }>({ review: "", priority: "" });
-  const [docker, setDocker] = useState<Partial<Record<AgentKind, ContainerState>>>({});
-  const [folderNote, setFolderNote] = useState("");
 
   // Step 32's tool lists, per kind and per where the agent works; each agent without a choice gets its role's suggestion.
   const [tools, setTools] = useState<Record<string, ToolItem[]>>({});
@@ -182,38 +163,6 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       kind: r.kind !== undefined ? r.kind : guessKind(r.name), level: r.level ?? defaultLevel(r) };
   });
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => Promise.all([teamPresets(), Promise.resolve(getSettings()).catch(() => null)]).then(([p, s]) => {
-      if (stopped) return;
-      setOffline(false);
-      setPresets(p.presets);
-      setLast(p.last);
-      setRecent(p.recent ?? []);
-      setPractices(p.practices);
-      setModels(p.models);
-      setKinds(p.kinds ?? {});
-      setPerms(p.permissions ?? null);
-      setDefaults(s?.defaults);
-      setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
-      if (draft) apply(draft);
-      else {
-        const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
-        const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
-        if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
-        if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
-      }
-      setLoaded(true);
-    }, () => {
-      if (stopped) return;
-      setOffline(true);
-      timer = setTimeout(load, retryMs);
-    });
-    void load();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   useEffect(() => { if (have) setRoles((rs) => fit(rs)); }, [have?.claude, have?.codex]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void Promise.resolve(remoteMachines()).then((ms) => setMachines((ms ?? []).map((m) => m.name)), () => {});
@@ -229,19 +178,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     }, (e) => !gone && setMachineError(`${machine} can’t be reached, so its agents can’t be listed. ${errorText(e)}`));
     return () => { gone = true; };
   }, [machine]);
-  // Containers need Docker Desktop running and the container built: asked again every few seconds on Team and start.
-  const boxed = [...new Set(roles.filter((r) => r.container).map((r) => r.agent))].join(",");
-  useEffect(() => {
-    if (!boxed || page !== "team") return;
-    let stopped = false;
-    const ask = () => {
-      for (const k of boxed.split(",") as AgentKind[])
-        Promise.resolve(containerStatus(k)).then((st) => { if (!stopped && st) setDocker((d) => ({ ...d, [k]: st })); }, () => {});
-    };
-    ask();
-    const t = setInterval(ask, recheckMs);
-    return () => { stopped = true; clearInterval(t); };
-  }, [boxed, page, recheckMs]);
+  const docker = useContainers(roles, page === "team", recheckMs);
 
   /** An assistant's draft or an import: the whole form, which opens at Team and start once its folder passes. */
   function apply(d: TeamDraft) {
@@ -249,7 +186,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setRoles(fit(d.roles));
     setChosen("");
     setWhy(d.why);
-    setReport(null);
+    edits.clearReport();
     setRoleErrors({});
     setImported(d.from === "herdr" || d.from === "bringover"
       ? { notes: d.notes ?? [], running: d.running, from: d.from, tool: d.tool, label: d.label, scripts: d.scripts,
@@ -259,48 +196,12 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     else setPage("task");
   }
 
-  /** keep: leave the shown result in place until the new one arrives (after a save). */
-  const verify = async (p: string, keep = false, on = machine): Promise<ProjectCheck | null> => {
-    const id = ++latest.current;
-    setCheckError("");
-    if (!keep) setCheck(null);
-    try {
-      const c = await (on ? checkProjectOn(p, on) : checkProject(p));
-      if (id !== latest.current) return null;
-      setCheck(c);
-      return c;
-    } catch (e) {
-      if (id === latest.current) setCheckError(errorText(e));
-      return null;
-    }
-  };
   /** A folder chosen: checked; a draft's folder opens Team and start once it passes, else stays on Task. */
   const use = async (p: string, toTeam = false) => {
-    setProject(p);
-    setWithout(false);
-    setFolderNote("");
-    const c = await verify(p);
+    const c = await choose(p);
     setPage(toTeam && c && folderMovesOn(c) ? "team" : "task");
   };
   const folder = useFolderSetup(project, machine || undefined, !!check?.setup);
-
-  // Developer tools install in Apple's own window, and a running team is stopped from its menu: ask again until done.
-  useEffect(() => {
-    if (!(check?.tools || check?.running_team) || !project) return;
-    let stopped = false;
-    let asking = false;
-    const timer = setInterval(async () => {
-      if (asking) return;
-      asking = true;
-      const id = latest.current;
-      try {
-        const c = await (machine ? checkProjectOn(project, machine) : checkProject(project));
-        if (!stopped && id === latest.current) setCheck(c);
-      } catch { /* the next tick asks again */ }
-      asking = false;
-    }, recheckMs);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [check?.tools, check?.running_team, project, machine, recheckMs]);
 
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
@@ -389,7 +290,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setChosen(p.id);
     setRoles(fit(p.roles, defaults ?? null));
     setWhy("");
-    setReport(null);
+    edits.clearReport();
     setRoleErrors({});
     setPage("team");
     touched();
@@ -407,56 +308,9 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   // The change list names settings as the agents card's chips do.
   const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
     kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
-  // Who changes the team in your own words: Claude Code or Codex, the one you picked last when both are installed.
-  const editors = installed.filter(([id]) => id === "claude" || id === "codex");
-  const editor = editors.find(([id]) => id === editorPick) ?? editors[0];
-  const pickEditor = (id: string) => { localStorage.setItem(EDITOR_KEY, id); setEditorPick(id); };
-  const undoChange = () => { if (!report) return; const u = report.undo; setRoles(u.roles); setWhy(u.why); setChosen(u.chosen); setAnswers(u.answers); setReport(null); };
-
-  /** 5c: the team changed in the person's own words; the card says what changed, with Undo. */
-  const changeTeam = async () => {
-    if (!words.trim() || changing) return;
-    setChanging(true);
-    setChangeError("");
-    const before = roles;
-    try {
-      const d = await draftEdit(form(), words.trim(), editor?.[0]);
-      // A new agent starts from Settings › Defaults for new teams; an agent already here keeps what the words left it.
-      const after = d.roles.map((x) => fit([x], before.some((o) => o.name === x.name) ? null : defaults ?? null)[0]);
-      setRoles(after);
-      setReport({ ...editReport(before, after, describe), by: editor?.[1] ?? "Assieme", undo: { roles: before, why, chosen, answers } });
-      touched();
-      setWhy(d.why || why);
-      setChosen("");
-    } catch (e) {
-      setChangeError(fieldOf(e).message);
-    } finally {
-      setChanging(false);
-    }
-  };
-  /** 5c's two questions: each answer asks for a team that fits, as Help me choose does. */
-  const answer = async (next: { review: string; priority: string }) => {
-    const was = answers;
-    setAnswers(next);
-    setChanging(true);
-    setChangeError("");
-    const before = roles;
-    try {
-      const a = { project, size: task.trim() ? "" : "feature", review: next.review === "end" ? "end" : "every",
-        budget: next.priority === "fast" ? "fast" : "lean", ...(task.trim() ? { task: task.trim() } : {}) };
-      const s = await (machine ? suggestTeamOn(a, machine) : suggestTeam(a));
-      const after = fit(s.roles, defaults ?? null);
-      setRoles(after);
-      setReport({ ...editReport(before, after, describe), by: "Assieme", undo: { roles: before, why, chosen, answers: was } });
-      setWhy(s.why);
-      touched();
-      setChosen("");
-    } catch (e) {
-      setChangeError(fieldOf(e).message);
-    } finally {
-      setChanging(false);
-    }
-  };
+  const edits = useDraftEdit({ team: { roles, why, chosen }, form, machine, installed, fit, defaults, describe, touched,
+    replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); } });
+  const { words, setWords, changing, changeError, report, changeTeam, answers, answer, editors, editor } = edits;
 
   // Who can't start yet, and why: a coding agent not signed in waits at its sign-in; one that runs in a container
   // can't start without Docker Desktop, so it is left out of this start.
@@ -556,8 +410,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {
           if (m === machine) return;
-          latest.current++; // a check still running for the old machine can't land
-          setMachine(m); setProject(""); setCheck(null); setCheckError(""); touched();
+          changeMachine(m); touched();
         }}
         onUse={(p) => { touched(); leaveLast(p); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
         onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(errorText(e)))} />}
@@ -656,12 +509,12 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
                   <span className="own-words-hint">with</span>
                   {editors.length > 1
                     ? <MenuButton className="chip-button" width={200} ariaLabel={`Changes made by ${editor![1]}`} label={<span className="agent-chip">{editor![1]}<span className="caret">▾</span></span>}>
-                        {editors.map(([id, label]) => <MenuItem key={id} checked={id === editor![0]} onSelect={() => pickEditor(id)}>{label}</MenuItem>)}
+                        {editors.map(([id, label]) => <MenuItem key={id} checked={id === editor![0]} onSelect={() => edits.pickEditor(id)}>{label}</MenuItem>)}
                       </MenuButton>
                     : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
                   <span className="own-words-hint">{"  Return ↵"}</span></>}
               </div>
-              {report && <ChangeList by={report.by} changes={report.changes} onUndo={undoChange} />}
+              {report && <ChangeList by={report.by} changes={report.changes} onUndo={edits.undoChange} />}
               {changeError && <p className="row-error" role="alert">{changeError}</p>}
               {!report && (
                 <div className="team-questions">
