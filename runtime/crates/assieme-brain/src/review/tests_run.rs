@@ -274,7 +274,7 @@ pub(super) fn run_tests(
                     test_result(cmd, o.status.code().unwrap_or(-1), &output)
                 }
                 Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
-                Err(_) => cant(),
+                Err(e) => test_result(cmd, 127, &e.to_string()), // the command itself is missing
             };
             results.push((dir.clone(), one));
         }
