@@ -413,7 +413,7 @@ pub fn claude_code(
     let user_settings = user_settings.map(PathBuf::from).unwrap_or_else(|| home().join(".claude/settings.json"));
     let cache: Mutex<BTreeMap<String, Stamped>> = Mutex::default();
     let rules_for = |cwd: &str| -> Stamped {
-        let mut cache = cache.lock().unwrap();
+        let mut cache = util::lock(&cache);
         cache
             .entry(cwd.into())
             .or_insert_with(|| {
