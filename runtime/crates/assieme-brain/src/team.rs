@@ -444,7 +444,7 @@ fn other_terminal(a: Option<u64>, b: Option<u64>) -> bool {
 }
 
 /// How long a core's socket may be missing (a core starting again, for an update) before its agents count as gone.
-const NO_SOCKET: Duration = Duration::from_secs(60);
+const NO_SOCKET: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 /// Drops `read`, unless a newer start replaced it meanwhile.
 fn drop_if_same(dir: &Path, k: &str, read: &Pending) {
@@ -859,6 +859,22 @@ mod tests {
         assert!(core.calls("terminal.send").is_empty(), "sent twice");
         // third review, 3: should that send fail, a watcher follows up
         assert_eq!(pending_brief(&rt, "t1"), Some(false), "left to nobody");
+    }
+
+    /// Second review of row 44, 2: an entry for a core that is gone (its socket missing for `NO_SOCKET`) ends, not
+    /// after a day.
+    #[test]
+    fn a_brief_for_a_core_that_is_gone_is_dropped() {
+        use crate::testkit::{ENV, Temp, wait_until};
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = Temp::new();
+        tmp.set_env();
+        let rt = Runtime::new("t", Some(tmp.0.join("gone.sock")));
+        pending(&briefs_dir(), |all| drop(all.insert(key(&rt, "t-new"), Pending::of(&rt, "t-new"))));
+        let began = Instant::now();
+        rearm();
+        wait_until("dropping the entry", Duration::from_secs(20), || pending_brief(&rt, "t-new").is_none());
+        assert!(began.elapsed() >= NO_SOCKET, "dropped at its first look");
     }
 
     /// Third review of row 44, 3: a watcher drops only the entry it read, never a newer start's.

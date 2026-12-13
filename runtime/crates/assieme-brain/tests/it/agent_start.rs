@@ -285,7 +285,9 @@ fn a_brief_still_goes_after_the_core_failed_to_answer() {
     let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
     at_review(&k, &core, &rt);
     core.forget("terminal.get"); // an error, as a core timing out
-    std::thread::sleep(Duration::from_secs(5)); // the outage: the watcher looks every 2 s, so two looks fail
+    let before = core.calls("terminal.get").len();
+    // at the second look in the outage, the first has failed
+    testkit::wait_until("two looks", Duration::from_secs(20), || core.calls("terminal.get").len() >= before + 2);
     core.answer("terminal.get", json!({"state": "live", "status": {"state": "idle"}, "labels": {}}));
     core.answer("terminal.read", json!({"text": "> "}));
     assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
@@ -371,19 +373,6 @@ fn a_new_terminal_of_a_reused_id_replaces_the_earlier_entry() {
     at_review(&k, &core, &rt);
     core.answer("terminal.read", json!({"text": "> "}));
     assert_eq!(briefs_to(&core, "t-new", 1).len(), 1);
-}
-
-/// Second review of row 44, 2: an entry for a core that is gone (its socket missing for a minute) ends, not after a
-/// day.
-#[test]
-fn a_brief_for_a_core_that_is_gone_is_dropped() {
-    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
-    let gone = k.t.0.join("gone.sock");
-    leave_pending(&gone, &k.teams.join("shop"), json!({}));
-    let rt = Runtime::new("t", Some(gone));
-    team::rearm();
-    // after a minute without its socket
-    testkit::wait_until("dropping the entry", Duration::from_secs(80), || team::pending_brief(&rt, "t-new").is_none());
 }
 
 /// Third review of row 44, 1: a core starting again (an update) has no socket for a moment; its agents live on,
