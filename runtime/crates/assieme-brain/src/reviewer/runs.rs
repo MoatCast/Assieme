@@ -50,6 +50,14 @@ static REDIRECT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^
 static DUP: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d*>&\d+").unwrap());
 static ASSIGNMENT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\w+=").unwrap());
 
+static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?m)^(?:\s*\d+[\t→])?(?:(?:#|ℹ) (pass|fail|cancelled) (\d+)|\s*(\d+) (pass|fail))\s*$").unwrap()
+});
+
+/// Lines that name one of Node's tests, which can say "3 passed" without being a result.
+static TEST_NAME: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?m)^\s*(?:\d+[\t→]\s*)?(?:[✔✖▶﹣]|(?:not )?ok \d|# Subtest:).*$").unwrap());
+
 /// The command's segments, each with the separator after it (`&&`, `|`, `;`, `&`, or "" at the end).
 fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
     let sep = |t: &str| !t.is_empty() && t.chars().all(|c| ";&|()\n".contains(c));
@@ -73,6 +81,14 @@ fn is_test(words: &[String], extra: &[String]) -> bool {
     let just = core.first().is_some_and(|p| crate::util::base_name(p) == "just")
         && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
+}
+
+/// The words of `command`'s test segment when it has exactly one, whatever the runner: only then can a summary or a log
+/// speak for the whole command.
+pub fn only_test(command: &str, extra: &[String]) -> Option<Vec<String>> {
+    let mut tests = parts(command)?.into_iter().filter(|(words, _)| is_test(words, extra));
+    let (first, second) = (tests.next(), tests.next());
+    first.filter(|_| second.is_none()).map(|(words, _)| words)
 }
 
 /// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.
@@ -196,15 +212,41 @@ pub(crate) fn reads<'a>(turn: &Turn, calls: &'a [turn::Call], row: usize, file: 
     })
 }
 
+/// The counts from the summary lines Node's test runner (`# pass 5` in TAP, `ℹ pass 5` in its spec reporter) and Bun
+/// (` 5 pass`) end with, as printed or as Claude Code's Read numbers them. None without one pass and one fail line, or
+/// with several summaries: one can't stand for the others. A test Node cancelled (timed out) counts as failed.
+pub fn summary(output: &str) -> Option<(i64, i64)> {
+    let (mut passed, mut failed, mut cancelled) = (vec![], vec![], 0);
+    for c in SUMMARY.captures_iter(output) {
+        let (word, n) = match (c.get(1), c.get(2), c.get(3), c.get(4)) {
+            (Some(word), Some(n), ..) | (.., Some(n), Some(word)) => (word.as_str(), n.as_str().parse().ok()),
+            _ => continue,
+        };
+        match word {
+            "pass" => passed.push(n?),
+            "fail" => failed.push(n?),
+            _ => cancelled += n?,
+        }
+    }
+    match (&passed[..], &failed[..]) {
+        ([passed], [failed]) => Some((*passed, failed + cancelled)),
+        _ => None,
+    }
+}
+
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
 /// total (Vitest's file count comes first).
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
-    let count = |word: &str| -> i64 {
+    let count = |word: &str, text: &str| -> i64 {
         let pattern = regex::Regex::new(&format!(r"(\d+) {word}")).expect("a pattern");
-        let found: Vec<i64> = pattern.captures_iter(output).filter_map(|c| c[1].parse().ok()).collect();
+        let found: Vec<i64> = pattern.captures_iter(text).filter_map(|c| c[1].parse().ok()).collect();
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
-    (count("passed"), count("failed"))
+    let results = |text: &str| (count("passed", text), count("failed", text));
+    let Some((passed, failed)) = summary(output) else { return results(output) };
+    // another runner's results add to Node's or Bun's, so neither hides the other's failures
+    let other = results(&TEST_NAME.replace_all(output, ""));
+    (passed + other.0, failed + other.1)
 }
 
 #[cfg(test)]
@@ -309,6 +351,38 @@ mod tests {
         let since: Timestamp = "2026-12-11T00:00:00Z".parse().unwrap();
         let today = most_run(&[copy], since, &claude, &dir.path().join("codex"), &[]);
         assert_eq!(today, Some((cmd("", &["just", "check"]).unwrap(), 2)), "only today's runs count, piped ones too");
+    }
+
+    #[test]
+    fn common_runners_are_test_runs_and_a_narrowed_one_is_not_full() {
+        for c in ["node --test", "node --test test/a.test.js", "bun test", "deno test", "npx vitest run"] {
+            assert!(test_run(c, &[]).is_some(), "{c}");
+        }
+        assert!(test_run("node test/a.js", &[]).is_none() && test_run("node --test-reporter=tap a.js", &[]).is_none());
+        let full = |c: &str| detect::heavy_runs(c, &[])[0].1;
+        assert!(full("node --test") && full("deno test"));
+        for c in ["node --test test/a.test.js", "node --test --test-name-pattern=csv", "node --test --test-only"] {
+            assert!(!full(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn node_and_bun_summaries_are_read() {
+        let spec = "\u{2714} reads 3 passed rows\n\u{2139} tests 6\n\u{2139} pass 5\n\u{2139} fail 1\n";
+        assert_eq!(counts("node", spec), (5, 1));
+        assert_eq!(counts("npm", "1..2\n# tests 2\n# pass 2\n# fail 0\n"), (2, 0));
+        assert_eq!(counts("bun", " 5 pass\n 0 fail\nRan 5 tests across 1 file.\n"), (5, 0));
+        assert_eq!(counts("node", "     1\t# pass 2\n     2\t# fail 0\n"), (2, 0), "as Claude Code's Read shows it");
+    }
+
+    #[test]
+    fn a_node_summary_never_hides_another_runners_failures() {
+        let jest = "Tests:       3 failed, 10 passed, 13 total\n# pass 5\n# fail 0\n";
+        assert_eq!(counts("npm", jest), (15, 3));
+        assert_eq!(counts("npm", "Tests  10 passed\n# pass 3\n# fail 2\n"), (13, 2), "nor Node's own");
+        let names = "\u{2714} reads 3 passed rows\n  \u{2714} keeps 2 failed jobs\nok 3 - 4 failed logins\n\
+                     # Subtest: 4 failed logins\n     9\t\u{2714} shows 1 failed step\n# pass 5\n# fail 0\n";
+        assert_eq!(counts("node", names), (5, 0), "a test's name is not a result");
     }
 
     #[test]

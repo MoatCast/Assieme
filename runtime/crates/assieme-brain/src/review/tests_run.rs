@@ -13,13 +13,19 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
     } else if has("pytest.ini") || has("tox.ini") || has("pyproject.toml") || has("setup.py") {
         cmd(&["python3", "-m", "pytest", "-q"])
     } else if has("package.json") {
-        let script = std::fs::read_to_string(path.join("package.json"))
+        let package = std::fs::read_to_string(path.join("package.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|j| j["scripts"]["test"].as_str().map(String::from))
             .unwrap_or_default();
-        let runnable =
-            !script.is_empty() && !script.contains("no test specified") && path.join("node_modules").is_dir();
+        let script = package["scripts"]["test"].as_str().unwrap_or_default();
+        // only a package that installs nothing runs without node_modules; a workspace root installs its members'
+        let installs = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]
+            .iter()
+            .any(|k| package[k].as_object().is_some_and(|o| !o.is_empty()))
+            || !package["workspaces"].is_null();
+        let runnable = !script.is_empty()
+            && !script.contains("no test specified")
+            && (!installs || path.join("node_modules").is_dir());
         if runnable { cmd(&["npm", "test", "--silent"]) } else { None }
     } else if has("Cargo.toml") {
         cmd(&["cargo", "test"])

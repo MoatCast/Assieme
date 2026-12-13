@@ -248,6 +248,7 @@ fn list(job: &Job) -> Option<Entry> {
         uncommitted: job.uncommitted,
         extra: &job.extra,
         worktree: &job.worktree,
+        sentences: &job.sentences,
     };
     let check = |c| claims::check(c, &job.facts, &job.turn, &branch);
     Some(entry(None, claims::read(&answer, &job.sentences).iter().map(check).collect()))
@@ -552,6 +553,7 @@ pub(crate) fn headline(
             uncommitted: b.uncommitted,
             extra: &extra,
             worktree: &b.path,
+            sentences: &[],
         };
         let claim = claims::Claim { kind: ClaimKind::LintPasses, sentence: 0, path: None };
         lint = claims::check(&claim, &[], &turn, &branch).mark == Mark::Matches;

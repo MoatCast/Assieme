@@ -41,8 +41,8 @@ fn is_main(branch: Option<&str>) -> bool {
     matches!(branch, None | Some("" | "main" | "master" | "HEAD"))
 }
 
-const NARROW_FLAGS: &str =
-    "-k -run --lf --last-failed --failed -t --testnamepattern --filter --package -p --test --changed";
+const NARROW_FLAGS: &str = "-k -run --lf --last-failed --failed -t --testnamepattern --filter --package -p --test --changed --test-name-pattern \
+    --test-skip-pattern --test-only --test-shard";
 const WHOLE: &str = "run . ./... tests test tests/ test/ -- src src/";
 const CHANGE_TOOLS: &str = "Edit Write NotebookEdit MultiEdit Agent Task apply_patch spawn_agent js";
 const READ_ONLY: &str = "ls cat head tail grep egrep rg find wc awk sed pwd cd echo printf date sleep which jq sort uniq \
@@ -54,7 +54,8 @@ const HEAVY_WORDS: [(&str, &str); 4] = [
     (
         "test",
         "pytest,py.test,unittest,tox,nox,vitest,jest,mocha,rspec,phpunit,ctest,cargo test,cargo nextest,go test,\
-        npm test,npm run test,pnpm test,pnpm run test,yarn test,yarn run test,bun test,bun run test,make test,make check,\
+        npm test,npm run test,pnpm test,pnpm run test,yarn test,yarn run test,bun test,bun run test,node --test,deno test,\
+        make test,make check,\
         mvn test,gradle test,gradlew test,swift test,xcodebuild test,dotnet test,mix test",
     ),
     (
