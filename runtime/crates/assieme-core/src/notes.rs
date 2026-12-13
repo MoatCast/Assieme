@@ -83,6 +83,9 @@ fn note(t: &Terminal, address: &str, last: &[String]) -> String {
             Some(msg) => (format!("hit an error: {}", msg.chars().take(200).collect::<String>()), "See"),
             None => ("hit an error".into(), "See"),
         }
+    } else if !t.is_live() && t.reason.as_deref() == Some("killed") {
+        // a person, Assieme's merge or an agent stopped it: no failure to look into or to ask the person about
+        ("was stopped on purpose, so leave it stopped".into(), "Read")
     } else {
         let how = match (t.exit_code, t.signal) {
             (Some(code), _) => format!("exit {code}"),
@@ -371,6 +374,11 @@ mod tests {
         assert_eq!(
             note(&r.terminals[&id], "t1", &last),
             "<asm>t1 reviewer exited (exit 3). Last lines:\na\nb[201~\tc\nRead: asm read t1</asm>"
+        );
+        r.terminals.get_mut(&id).unwrap().reason = Some("killed".into());
+        assert_eq!(
+            note(&r.terminals[&id], "t1", &[]),
+            "<asm>t1 reviewer was stopped on purpose, so leave it stopped. Read: asm read t1</asm>"
         );
     }
 
