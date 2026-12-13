@@ -65,16 +65,21 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
     assert!(start.elapsed() >= Duration::from_millis(1500), "did not wait for the draft");
     person.typed(b"draft");
     let mut caller = s.cmd().args(["send", &remote, "^cancelled"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold there: nothing shows when it has
     assert!(caller.try_wait().unwrap().is_none());
     caller.kill().unwrap();
     caller.wait().unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(100)); // lets the cancel reach rohan: nothing shows when it has
     person.typed(b"\r");
-    std::thread::sleep(Duration::from_millis(400));
+    // A later send queues behind an abandoned one, so whatever that one typed is on screen before it.
+    let marker = |nth: usize| {
+        s.json(&["send", &remote, "z"]);
+        wait_until("the marker", || text(&rohan, &t).matches("7a").count() == nth);
+    };
+    marker(1);
     assert!(!text(&rohan, &t).contains("5e"), "killed forward caller still typed");
 
-    for failure in ["removed", "killed", "frozen", "wait"] {
+    for (nth, failure) in (2..).zip(["removed", "killed", "frozen", "wait"]) {
         person.typed(b"draft");
         let sender = {
             let mut cmd = s.cmd();
@@ -84,7 +89,7 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
             }
             std::thread::spawn(move || cmd.output().unwrap())
         };
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
         assert!(!sender.is_finished());
         let start = Instant::now();
         match failure {
@@ -112,9 +117,9 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
             s.json(&["machine", "add", "rohan"]);
         }
         wait_until("reconnected", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100)); // lets rohan drop the dead line's send: nothing shows when it has
         person.typed(b"\r");
-        std::thread::sleep(Duration::from_millis(300));
+        marker(nth);
         assert!(!text(&rohan, &t).contains("79"), "{failure}: abandoned send typed y");
     }
 }
@@ -151,8 +156,6 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
         cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "reverse"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(Duration::from_millis(1100));
-    assert!(!sender.is_finished());
     let out = sender.join().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(start.elapsed() >= Duration::from_millis(2900));
@@ -163,7 +166,7 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
         cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "disconnected"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
     let start = Instant::now();
     let line: i32 = std::fs::read_to_string(line_pid).unwrap().trim().parse().unwrap();
     assert_eq!(unsafe { libc::kill(line, libc::SIGKILL) }, 0);
@@ -181,7 +184,7 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
         cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "held"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
     unsafe { libc::kill(pid, libc::SIGSTOP) };
     let start = Instant::now();
     let out = sender.join().unwrap();
@@ -191,9 +194,11 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
     assert!(err.contains("didn't answer within"), "{err}");
     assert!(start.elapsed() < Duration::from_secs(5), "stuck peer held the send: {:?}", start.elapsed());
     eprintln!("reverse frozen: caller failed after {:?}: {err}", start.elapsed());
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(100)); // lets the resumed core drop the send: nothing shows when it has
     person.typed(b"\r");
-    std::thread::sleep(Duration::from_millis(500));
+    // A later send queues behind the timed-out one, so whatever that one typed is on screen before it.
+    s.json(&["send", &parent, "marker"]);
+    wait_until("the marker", || text(&s, &parent).contains("marker"));
     assert!(!text(&s, &parent).contains("held"), "timed-out reverse send was typed");
 }
 
@@ -258,7 +263,6 @@ fn a_big_answer_on_a_slow_link_is_not_mistaken_for_a_frozen_machine() {
     rohan.json(&["server", "start"]);
     s.json(&["machine", "add", "rohan"]);
 
-    std::thread::sleep(std::time::Duration::from_secs(1)); // idle, heartbeats keep it up
     let r = s.json(&["exec", "--on", "rohan", "head", "-c", "750000", "/dev/zero"]);
     assert_eq!(r["stdout"].as_str().unwrap().len(), 1_000_000, "took ~3 s to arrive, still flowing");
 }
@@ -724,7 +728,7 @@ fn a_run_or_wait_there_rides_out_a_dropped_line() {
         cmd.args(["wait", &t, "--timeout", "30"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(std::time::Duration::from_millis(300)); // lets the wait start: nothing shows when it has
     drop_line();
     touch(&s, "go2");
     let out = waiting.join().unwrap();

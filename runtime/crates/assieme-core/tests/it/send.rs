@@ -28,6 +28,13 @@ fn status(s: &Session, t: &str) -> Value {
     s.json(&["get", t])["status"]["state"].clone()
 }
 
+/// Returns once the person's quiet period is over and a send that was free to go by then has gone in: agent keys
+/// wait for the quiet but not for a draft, and the second waits its turn behind such a send.
+fn past_the_quiet(s: &Session, t: &str) {
+    s.json(&["keys", t, "m"]);
+    s.json(&["keys", t, "n"]);
+}
+
 #[test]
 fn a_send_into_a_starting_agent_waits_for_its_screen_to_settle() {
     let mut s = session();
@@ -105,7 +112,7 @@ fn heavy_traffic_both_ways_freezes_nothing() {
     let mut conn = s.connect();
     let big = "x".repeat(2 << 20);
     let sending = std::thread::spawn(move || conn.call(1, "terminal.send", json!({"terminal": flood, "text": big})));
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(1500)); // the load under test: 1.5 s of flood with the big send going in
     let (tx, rx) = std::sync::mpsc::channel();
     let mut status = s.cmd();
     status.args(["server", "status"]);
@@ -173,14 +180,16 @@ fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
     s.env.push(("ASM_DRAFT_MS".into(), "2000".into()));
     let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    for clear in [b"\r".as_slice(), b"\x7f\x7f\x7f"] {
+    for (sent, clear) in [b"\r".as_slice(), b"\x7f\x7f\x7f"].into_iter().enumerate() {
         person.typed(b"hey");
         let sender = {
             let mut cmd = s.cmd();
             cmd.args(["send", &t, "x"]);
             std::thread::spawn(move || cmd.output().unwrap())
         };
-        std::thread::sleep(Duration::from_millis(900));
+        past_the_quiet(&s, &t);
+        // BYTES prints one byte per line: `x` is 78.
+        assert_eq!(text(&s, &t).matches("78").count(), sent, "submitted the unfinished draft");
         assert!(!sender.is_finished(), "submitted the unfinished draft");
         let cleared = Instant::now();
         person.typed(clear);
@@ -209,7 +218,7 @@ fn planned_restart_keeps_the_draft_and_its_original_deadline() {
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
     person.typed(b"draft");
     let start = Instant::now();
-    std::thread::sleep(Duration::from_millis(1800));
+    std::thread::sleep(Duration::from_millis(1800)); // part of the draft's time, measured across the restart below
     s.json(&["server", "restart"]);
     let sending = Instant::now();
     s.json(&["send", &t, "x"]);
@@ -270,7 +279,7 @@ fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
     person.typed(b"draft");
     let mut sender = s.cmd().args(["send", &t, "^abandoned"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
     assert!(sender.try_wait().unwrap().is_none());
     let start = Instant::now();
     s.json(&["interrupt", &t]);
@@ -286,18 +295,28 @@ fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
         .to_string()
         .as_bytes(),
     );
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(100)); // lets it start waiting: nothing shows when it has
     caller.send(
         0,
         assieme_core::wire::DATA,
         json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 42}}).to_string().as_bytes(),
     );
-    std::thread::sleep(Duration::from_millis(100));
+    // Its reply comes only once the killed send has let go of the terminal too, so both are cancelled by then.
+    let reply = loop {
+        let (channel, kind, payload) = caller.read(Duration::from_secs(10)).expect("the cancelled send's reply");
+        if channel == 0 && kind == assieme_core::wire::DATA {
+            let reply: Value = serde_json::from_slice(&payload).unwrap();
+            if reply["id"] == 42 {
+                break reply;
+            }
+        }
+    };
+    assert_eq!(reply["error"]["data"]["kind"], "cancelled", "{reply}");
     person.typed(b"\r");
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(!text(&s, &t).contains("5e"), "abandoned send typed its first byte");
+    // A later send goes in behind anything an abandoned one typed.
     s.json(&["send", &t, "z"]);
     shows(&s, &t, "7a");
+    assert!(!text(&s, &t).contains("5e"), "abandoned send typed its first byte");
 }
 
 #[test]
@@ -323,6 +342,7 @@ fn half_closed_callers_keep_their_sends() {
         .unwrap();
         caller.shutdown(Shutdown::Write).unwrap();
         if draft {
+            // lets the core see the half-close while the draft still holds the send: nothing shows when it has
             std::thread::sleep(Duration::from_millis(300));
             person.typed(b"\r");
         }
@@ -344,13 +364,14 @@ fn held_sends_keep_order_and_leave_interrupt_free_during_the_next_draft() {
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
     person.typed(b"draft");
     let mut first = s.cmd().args(["send", &t, "X"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(150)); // lets the first send queue ahead: nothing shows when it has
     let mut second = s.cmd().args(["send", &t, "Y"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(150)); // lets the second send queue: nothing shows when it has
     person.typed(b"\r");
     shows(&s, &t, "58");
     person.typed(b"next draft");
-    std::thread::sleep(Duration::from_millis(300));
+    past_the_quiet(&s, &t);
+    assert!(!text(&s, &t).contains("59"), "second send submitted the next draft");
     assert!(second.try_wait().unwrap().is_none(), "second send submitted the next draft");
     let start = Instant::now();
     s.json(&["interrupt", &t]);
@@ -392,7 +413,7 @@ fn a_program_that_never_reads_its_input_stalls_nobody() {
     let mut conn = s.connect();
     let target = deaf.clone();
     let sender = std::thread::spawn(move || conn.call(1, "terminal.send", json!({"terminal": target, "text": flood})));
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // lets the flood block on the full input: nothing shows when it has
     let started = Instant::now();
     let other =
         s.json(&["run", "--bg", "sh", "-c", "echo still-fine; sleep 100"])["address"].as_str().unwrap().to_string();
@@ -469,7 +490,7 @@ fn next_turn_batch_waits_for_draft() {
     }
     // Due now: the batch tries to go in, and the draft holds it.
     c.call(4, "terminal.status.set", json!({"terminal": t, "state": "working", "source": "test"}));
-    std::thread::sleep(Duration::from_millis(1500));
+    past_the_quiet(&s, &t);
     // BYTES prints one byte per line: `z` is 7a.
     assert!(!text(&s, &t).contains("7a"), "typed into the unfinished draft");
     assert_eq!(get(&s, &t)["held"].as_array().map(Vec::len), Some(2));
