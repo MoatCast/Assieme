@@ -33,6 +33,7 @@ import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
 import { agentsCount, errorText, lowerFirst } from "./format";
+import { usePoll } from "./usePoll";
 
 const NAME = /^[a-z0-9-]+$/;
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */
@@ -182,37 +183,35 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       kind: r.kind !== undefined ? r.kind : guessKind(r.name), level: r.level ?? defaultLevel(r) };
   });
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => Promise.all([teamPresets(), Promise.resolve(getSettings()).catch(() => null)]).then(([p, s]) => {
-      if (stopped) return;
-      setOffline(false);
-      setPresets(p.presets);
-      setLast(p.last);
-      setRecent(p.recent ?? []);
-      setPractices(p.practices);
-      setModels(p.models);
-      setKinds(p.kinds ?? {});
-      setPerms(p.permissions ?? null);
-      setDefaults(s?.defaults);
-      setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
-      if (draft) apply(draft);
-      else {
-        const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
-        const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
-        if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
-        if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
-      }
-      setLoaded(true);
-    }, () => {
-      if (stopped) return;
-      setOffline(true);
-      timer = setTimeout(load, retryMs);
-    });
-    void load();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  usePoll(async (live) => {
+    let p: Awaited<ReturnType<typeof teamPresets>>, s: Settings | null;
+    try {
+      [p, s] = await Promise.all([teamPresets(), Promise.resolve(getSettings()).catch(() => null)]);
+    } catch {
+      if (live()) setOffline(true);
+      return;
+    }
+    if (!live()) return;
+    setOffline(false);
+    setPresets(p.presets);
+    setLast(p.last);
+    setRecent(p.recent ?? []);
+    setPractices(p.practices);
+    setModels(p.models);
+    setKinds(p.kinds ?? {});
+    setPerms(p.permissions ?? null);
+    setDefaults(s?.defaults);
+    setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
+    if (draft) apply(draft);
+    else {
+      const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
+      const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
+      if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
+      if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
+    }
+    setLoaded(true);
+    return false;
+  }, retryMs, []);
 
   useEffect(() => { if (have) setRoles((rs) => fit(rs)); }, [have?.claude, have?.codex]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
