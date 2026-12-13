@@ -136,7 +136,7 @@ fn tail(output: &str) -> String {
 }
 
 /// The strings inside a value scrubbed one by one: written as JSON, a line break would hide where a key starts.
-fn scrubbed(v: &Value) -> Value {
+pub fn scrubbed(v: &Value) -> Value {
     match v {
         Value::String(s) => Value::String(scrub_secrets(s)),
         Value::Array(a) => Value::Array(a.iter().map(scrubbed).collect()),

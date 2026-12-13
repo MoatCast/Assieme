@@ -198,6 +198,11 @@ fn moved_to(asm: &Path, note: &Value, others: &BTreeSet<String>) -> Option<Strin
     (here.len() == 1).then(|| here[0].to_string())
 }
 
+/// A held message as one entry of a list: its other lines are indented, so none reads as an entry from another agent.
+pub fn entry(text: &str) -> String {
+    assieme_core::notes::untagged(text).replace("\r\n", "\n").replace(['\r', '\n'], "\n  ")
+}
+
 fn batch_text(notes: &[Value]) -> String {
     let local = jiff::tz::TimeZone::system();
     let mut text = format!(
@@ -208,8 +213,11 @@ fn batch_text(notes: &[Value]) -> String {
     for n in notes {
         let time = Timestamp::from_millisecond((at(n) * 1000.0) as i64)
             .map_or_else(|_| String::new(), |t| t.to_zoned_datetime(local.clone()).strftime("%H:%M").to_string());
-        text +=
-            &format!("\n- from {} at {time}: {}", n["from"].as_str().unwrap_or(""), n["text"].as_str().unwrap_or(""));
+        text += &format!(
+            "\n- from {} at {time}: {}",
+            n["from"].as_str().unwrap_or(""),
+            entry(n["text"].as_str().unwrap_or(""))
+        );
     }
     text
 }

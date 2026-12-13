@@ -334,7 +334,12 @@ fn carry_on(
         let mut text = RESUME.to_string();
         if !x.notes.is_empty() {
             text += "\n\nMessages that arrived while you were paused:\n";
-            text += &x.notes.iter().map(|n| format!("- from {}: {}", n.from, n.text)).collect::<Vec<_>>().join("\n");
+            text += &x
+                .notes
+                .iter()
+                .map(|n| format!("- from {}: {}", n.from, crate::quiet::entry(&n.text)))
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         if let Err(e) = rt.send(&x.address, &text, 30.0) {
             // the message did not arrive: it stays paused, with its notes, under the same scope

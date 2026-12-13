@@ -141,6 +141,10 @@ fn listing(filter: &str) -> Value {
     }).collect()
 }
 
+/// The reads that show text from a terminal. Only these are scrubbed: a brief or a draft the assistant reads and saves
+/// back must stay exact.
+const FROM_TERMINALS: [&str; 3] = ["team.view", "team.map", "agent.detail"];
+
 /// Carry out one catalogued action through the brain's own handler. Any failure comes back as its plain message.
 fn run(table: &Methods, name: &str, params: &Value, call: &Call) -> Result<Value, BrainError> {
     let Some(action) = CATALOGUE.get(name).filter(|_| table.names().contains(&name)) else {
@@ -158,6 +162,9 @@ fn run(table: &Methods, name: &str, params: &Value, call: &Call) -> Result<Value
     let reply = table.reply_trusted(request.to_string().as_bytes());
     match reply["error"]["message"].as_str() {
         Some(message) => Err(BrainError::new(message)),
+        None if call.by == By::Assistant && FROM_TERMINALS.contains(&name) => {
+            Ok(crate::ladder::window::scrubbed(&reply["result"]))
+        }
         None => Ok(reply["result"].clone()),
     }
 }
@@ -179,6 +186,21 @@ pub fn handlers(table: Arc<Methods>) -> Handlers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 95: terminal text loses its secrets, a brief stays as it was written.
+    #[test]
+    fn only_terminal_text_is_scrubbed_for_the_assistant() {
+        let mut table = Methods::default();
+        for name in ["team.view", "brief.get"] {
+            table.insert(name, Box::new(|_, _| Ok(json!({"text": "password: hunter2222"}))));
+        }
+        let call = Call { by: By::Assistant };
+        let read = |name: &str| run(&table, name, &json!({"team": "t"}), &call).unwrap()["text"].clone();
+        assert_eq!(
+            (read("team.view"), read("brief.get")),
+            (json!("password: <secret>"), json!("password: hunter2222"))
+        );
+    }
 
     #[test]
     fn assistant_cannot_pass_run_tests() {
