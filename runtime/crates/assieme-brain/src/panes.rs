@@ -131,7 +131,9 @@ fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
     if let Some(when) = when {
         return json!((now - when).as_secs_f64().max(0.0) as i64);
     }
-    match r["status_ms"].as_f64().filter(|m| *m != 0.0) {
+    // stopped at its first prompt (trust, a hook review), it has reported no state and has no log: it waits since it started
+    let started = || r["created_ms"].as_f64().filter(|_| state == ASKING);
+    match r["status_ms"].as_f64().filter(|m| *m != 0.0).or_else(started) {
         Some(m) => json!((now.as_millisecond() as f64 / 1000.0 - m / 1000.0).max(0.0) as i64),
         None => Value::Null,
     }
@@ -1111,12 +1113,14 @@ mod trust_tests {
 
     #[test]
     fn a_hook_review_needs_the_person_and_offers_no_answer() {
-        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {},
+        let now = status::now_utc();
+        let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 600).as_millisecond(), "status": {},
             "labels": {team::TEAM: "shop", team::ROLE: "reviewer", team::KIND: "codex"}, "argv": ["codex"]});
         let screen = "Hooks need review\n1 hook is new or changed.\n› 1. Review hooks\n  2. Trust all and continue\n  3. Continue without trusting (hooks won't run)";
-        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let v = view("shop", &[row], &[], now, &|_: &str| screen.to_string(), &Answers::new(), false);
         let p = &v["panes"][0];
         assert_eq!(p["state"], "asking", "{v}");
+        assert_eq!(p["since_s"], 600, "it has waited since it started: {v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
     }
