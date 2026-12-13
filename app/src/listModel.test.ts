@@ -10,6 +10,12 @@ test("an asking agent needs you, with how long it has waited", () => {
   expect(m.needs[0]).toMatchObject({ role: "planner", dot: "needs", line: "Asking: flag or main?", tone: "needs", right: "12 min" });
 });
 
+test("the line skips the status an agent puts before its question", () => {
+  const q = Q("Status: needs a decision. Delete build/, or keep it? Or leave it?");
+  const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: q })] }), [], [], {});
+  expect(m.needs[0].line).toBe("Asking: delete build/, or keep it?");
+});
+
 test("spoken name", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
   expect(m.needs[0].spoken).toBe("planner, needs you, asking: flag or main?, 12 minutes");

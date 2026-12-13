@@ -25,6 +25,19 @@ test("a later team is offered its project's Board cards, and Skip starts without
   expect(c.onSkip).toHaveBeenCalled();
 });
 
+test("cards with the same title are offered once, and go when another project is chosen", async () => {
+  b.projectBoard.mockResolvedValueOnce({ cards: ["1", "2", "3"].map((id) => ({ id, title: "Same task", team: "t" })) });
+  const props = { first: false, task: "", chips: null, folder: null, canContinue: true, stage: null,
+    onTask: vi.fn(), onContinue: vi.fn(), onSkip: vi.fn(), onCancel: vi.fn() };
+  const { rerender } = render(<TaskStep {...props} project="/p/shop" />);
+  await flush();
+  expect(screen.getAllByRole("button", { name: "Same task" })).toHaveLength(1);
+  b.projectBoard.mockResolvedValueOnce({ cards: [] });
+  rerender(<TaskStep {...props} project="/p/other" />);
+  await flush();
+  expect(screen.queryByRole("button", { name: "Same task" })).toBeNull();
+});
+
 test("a Board with no cards falls back to the starters", async () => {
   b.projectBoard.mockResolvedValue({ cards: [] });
   show();

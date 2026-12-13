@@ -178,7 +178,8 @@ pub fn edit_draft(
     let prompt = format!(
         "An agent team for the code in this folder is being set up. Change it as the person asks; keep everything \
          they didn't ask to change, names included.\n\nThe task: {}\n\nThe team now:\n{}\n\nRole kinds you can use:\n{}\n\n\
-         Use 1 to {MAX_ROLES} agents, each one of these, the ones installed: {}. Models on this machine:\n{}\n\n\
+         Use 1 to {MAX_ROLES} agents, or the exact number the person asks for when it is more. Each agent is one of \
+         these, the ones installed: {}. Models on this machine:\n{}\n\n\
          What the person asks, between triple quotes:\n\"\"\"\n{}\n\"\"\"\n\n\
          If it is too unclear to act on, ask at most two short questions instead. Reply with only one JSON object: \
          {{\"roles\": [{{\"name\": \"...\", \"kind\": \"...\", \"agent\": \"...\", \"job\": \"one short line\", \

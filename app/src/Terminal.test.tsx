@@ -163,6 +163,16 @@ test("a finished agent stops retrying", async () => {
   expect(openTerminal).toHaveBeenCalledTimes(2);
 });
 
+test("an agent started again at another address no longer reads as finished", async () => {
+  openTerminal.mockRejectedValueOnce("t3 has finished");
+  const { rerender } = render(<Terminal session="assieme" address="t3" />);
+  await flush();
+  expect(screen.getByText("This agent has finished.")).toBeInTheDocument();
+  rerender(<Terminal session="assieme" address="t4" />);
+  await flush();
+  expect(screen.queryByText("This agent has finished.")).toBeNull();
+});
+
 test("typing prop opens ready to type", async () => {
   render(<Terminal session="assieme" address="t1" typing />);
   await flush();

@@ -102,6 +102,7 @@ export default function Terminal({ session, address, typing: startTyping = false
         else {
           attempt = 0;
           setReconnecting(false);
+          setFinished(false); // this one runs: the agent was started again at another address
         }
       } catch (e) {
         if (stopped) return;

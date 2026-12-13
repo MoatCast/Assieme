@@ -44,7 +44,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
     return () => { gone = true; };
   }, [first, project]);
   const board = !first && !!cards?.length;
-  const starters = board ? cards!.slice(0, 3) : STARTERS;
+  const starters = board ? [...new Set(cards)].slice(0, 3) : STARTERS;
   const go = () => canContinue && task.trim() && onContinue();
 
   return (
