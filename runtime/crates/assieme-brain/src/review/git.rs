@@ -133,6 +133,30 @@ pub(super) fn set_aside(
     }
 }
 
+/// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index
+/// of its own, so the copy stays as it is.
+pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let index = dir.path().join("index");
+    // a copy of its index, not a fresh one: it knows which files Assieme changed for its own use and hides from git
+    let at = git(path, &["rev-parse", "--git-path", "index"]).out;
+    std::fs::copy(Path::new(path).join(at.trim()), &index).map_err(|e| e.to_string())?;
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    let step = |args: &[&str]| {
+        let o = worktree::within(path, args, &env, git_limit(REVIEW_GIT_TIMEOUT)).map_err(|e| e.to_string())?;
+        let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+        if o.status.success() { Ok(said(&o.stdout)) } else { Err(said(&o.stderr)) }
+    };
+    step(&["add", "-A"])?;
+    let tree = step(&["write-tree"])?;
+    let who = ["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"]; // the person may have set none
+    let head = step(&["rev-parse", "HEAD"])?;
+    let made =
+        step(&[&who[..], &["commit-tree", &tree, "-p", &head, "-m", "Unsaved changes, kept by Assieme"]].concat())?;
+    let r = git(project, &["update-ref", keep, &made]);
+    if r.ok() { Ok(()) } else { Err(r.err.trim().to_string()) }
+}
+
 /// None when git can't tell (too old, say), else the conflicting files.
 pub(super) fn conflicts(project: &str, base: &str, branch: &str) -> Option<Vec<String>> {
     let r = git(project, &["merge-tree", "--write-tree", "--name-only", "--no-messages", base, branch]);

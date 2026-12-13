@@ -60,7 +60,7 @@ fn a_copy_git_wont_read_is_left_in_place_by_archive() {
     std::fs::write(format!("{clone}/wip.txt"), "unsaved").unwrap();
     let branch = format!("assieme/{}/box", w.team);
     let tip = sh(&w.project, &["rev-parse", &branch]);
-    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, None);
     assert_eq!(said.as_deref(), Some("Its copy has uncommitted changes, so it was left in place."));
     assert!(Path::new(&clone).join("wip.txt").is_file());
 }
@@ -91,7 +91,7 @@ fn archive_fetches_a_clone_commit_made_after_the_last_sync() {
     let (w, clone, branch, tip) = container_world("arch-late");
     let project = w.project.to_string_lossy().into_owned();
     let head = sh(Path::new(&clone), &["rev-parse", "HEAD"]);
-    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, None);
     assert!(said.as_deref().is_some_and(|s| s.contains("committed after you looked")), "{said:?}");
     let kept = sh(&w.project, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/assieme/archive/"]);
     let prefix = format!("refs/assieme/archive/{}/box/", w.team);
@@ -105,7 +105,7 @@ fn archive_keeps_a_clone_whose_commits_cannot_be_fetched() {
     let (w, clone, branch, tip) = container_world("arch-skip");
     let project = w.project.to_string_lossy().into_owned();
     sh(&w.project, &["branch", "-m", &branch, "elsewhere"]); // sync skips a role whose branch is gone
-    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, false);
+    let said = w.review.archive(&w.team, "box", [&project, &branch, &clone], &tip, None);
     assert_eq!(said.as_deref(), Some("Its copy has commits Assieme couldn't bring back, so it was left in place."));
     assert!(Path::new(&clone).is_dir());
 }
@@ -699,6 +699,86 @@ fn discard_keeps_the_tip_and_stops_the_preview() {
     assert_eq!(w.core.calls("terminal.kill").len(), 1);
     let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
     assert!(logged.contains(&format!("\"tip\":\"{tip}\"")), "the discard row names the tip: {logged}");
+}
+
+/// Row 91: what a discarded copy had not committed stays in git, without the files Assieme hides from it.
+#[test]
+fn discard_keeps_unsaved_changes_in_git() {
+    let w = world("unsaved", false);
+    commit(&w.dev, "a", "a\n");
+    commit(&w.dev, "hidden", "theirs\n");
+    std::fs::write(w.dev.join("a"), "edited\n").unwrap();
+    std::fs::write(w.dev.join("new"), "new\n").unwrap();
+    sh(&w.dev, &["update-index", "--skip-worktree", "hidden"]);
+    std::fs::write(w.dev.join("hidden"), "assieme's\n").unwrap();
+    let tip = w.tip();
+    let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
+    assert_eq!(out["problem"], Value::Null, "{out}");
+    let kept = out["unsaved"].as_str().unwrap();
+    let show = |f: &str| sh(&w.project, &["show", &format!("{kept}:{f}")]);
+    assert_eq!((show("a"), show("new"), show("hidden")), ("edited".into(), "new".into(), "theirs".into()));
+    assert_eq!(sh(&w.project, &["rev-parse", &format!("{kept}^")]), tip);
+    assert!(!w.dev.exists());
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    assert!(logged.contains(kept), "Activity says where: {logged}");
+}
+
+/// Row 88: an agent started from the branch the person has open is compared with it and merged into it, not main.
+#[test]
+fn work_goes_back_to_the_branch_it_started_from() {
+    let w = world("from", false);
+    let project = w.project.to_string_lossy().into_owned();
+    sh(&w.project, &["checkout", "-q", "-b", "feature"]);
+    commit(&w.project, "mine", "not finished\n");
+    let main = w.main();
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let (plain, boxed) = (
+        Role { name: "two".into(), checkout: "branch".into(), ..Role::default() },
+        Role { name: "box".into(), checkout: "branch".into(), container: true, ..Role::default() },
+    );
+    let two = worktree::ensure(&tm, &plain).unwrap();
+    worktree::ensure(&tm, &boxed).unwrap();
+    commit(Path::new(&two), "b", "b\n");
+    for role in ["two", "box"] {
+        assert_eq!(w.review.worktree(&w.team, role).unwrap().1, "feature", "{role}");
+    }
+    let branch = format!("assieme/{}/two", w.team);
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    assert_eq!(w.review.card(&w.team, "two").unwrap()["ahead"], 1, "the person's own commit is not counted");
+    let done = w.review.merged(&w.team, "two", &tip, true).unwrap();
+    assert_eq!((&done["base"], &done["problem"]), (&json!("feature"), &Value::Null), "{done}");
+    assert_eq!(sh(&w.project, &["show", "feature:b"]), "b");
+    assert_eq!(w.main(), main, "main was left alone");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(w.review.worktree(&w.team, "two").unwrap().1, "feature", "undo keeps where it started");
+    sh(&w.project, &["checkout", "-q", "main"]);
+    sh(&w.project, &["branch", "-D", "feature"]);
+    assert_eq!(w.review.worktree(&w.team, "two").unwrap().1, "main", "its branch is gone");
+}
+
+/// Row 89: a stopped team's work can go while another team's agent of the same name works in that folder.
+#[test]
+fn another_teams_copy_is_never_removed() {
+    for discard in [true, false] {
+        let w = world(&format!("old-{discard}"), false);
+        commit(&w.dev, "a", "a\n");
+        let tip = w.tip();
+        sh(&w.project, &["worktree", "remove", w.dev.to_str().unwrap()]);
+        sh(&w.project, &["worktree", "add", "-q", "-b", "assieme/other/dev", w.dev.to_str().unwrap()]);
+        std::fs::write(w.dev.join("theirs"), "unsaved\n").unwrap();
+        let out = if discard {
+            w.review.discarded(&w.team, "dev", &tip).unwrap()
+        } else {
+            w.review.merged(&w.team, "dev", &tip, true).unwrap()
+        };
+        assert_eq!(out["problem"], Value::Null, "{out}");
+        assert!(w.dev.join("theirs").is_file() && !w.branch_exists());
+        if let Some(uid) = out["undo"].as_str() {
+            w.review.undone(uid).unwrap();
+            assert_eq!(w.tip(), tip);
+            assert!(w.dev.join("theirs").is_file());
+        }
+    }
 }
 
 /// A commit the agent makes after the person looked (between the tip check and the stop) is kept too.

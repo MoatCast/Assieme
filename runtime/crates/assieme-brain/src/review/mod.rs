@@ -174,22 +174,48 @@ impl Review {
             return Err(err(format!("{role:?} is not an agent name.")));
         }
         let project = self.project(team)?;
-        let (branch, path) = self
-            .kept(team)
-            .remove(role)
-            .unwrap_or_else(|| (format!("assieme/{team}/{role}"), format!("{project}/.assieme/worktrees/{role}")));
+        let (branch, path) = self.kept(team).remove(role).unwrap_or_else(|| {
+            let (branch, path) = (format!("assieme/{team}/{role}"), format!("{project}/.assieme/worktrees/{role}"));
+            // no folder of its own any more: nothing here may read, or remove, the other team's
+            let path = if self.taken(team, &branch, &path) { String::new() } else { path };
+            (branch, path)
+        });
         self.sync(team);
         if !has_branch(&project, &branch) {
             return Err(err(format!("{role} has no branch to review. It may have been merged or discarded.")));
         }
-        Ok((project.clone(), self.base(&project)?, branch, path))
+        Ok((project.clone(), self.base(&project, &branch)?, branch, path))
+    }
+
+    /// Whether another team's agent of the same name works in `path` now: the folders carry no team name.
+    fn taken(&self, team: &str, branch: &str, path: &str) -> bool {
+        if !Path::new(path).is_dir() {
+            return false;
+        }
+        let on = git(path, &["branch", "--show-current"]).out.trim().to_string();
+        let same =
+            |cwd: &str| std::fs::canonicalize(cwd).ok().is_some_and(|c| std::fs::canonicalize(path).ok() == Some(c));
+        (on != branch && on.starts_with("assieme/") && !on.starts_with(&format!("assieme/{team}/")))
+            // a read-only agent is on no branch
+            || self.rows(None).unwrap_or_default().iter().any(|r| {
+                r["state"] == "live" && r["labels"][TEAM] != team && r["cwd"].as_str().is_some_and(same)
+            })
     }
 
     pub fn team_live(&self, team: &str) -> bool {
         self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
     }
 
-    fn base(&self, project: &str) -> Result<String, ReviewError> {
+    /// The branch the agent's work started from, while it exists. Comparing with another one would show the person's
+    /// own commits as the agent's, and merge them there.
+    fn base(&self, project: &str, branch: &str) -> Result<String, ReviewError> {
+        match worktree::started_from(project, branch).filter(|b| has_branch(project, b)) {
+            Some(b) => Ok(b),
+            None => self.main_branch(project),
+        }
+    }
+
+    fn main_branch(&self, project: &str) -> Result<String, ReviewError> {
         let head = git(project, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
         let head = head.ok().then(|| head.out.trim().strip_prefix("origin/").map(String::from)).flatten();
         let current = git(project, &["branch", "--show-current"]).out.trim().to_string();
@@ -231,7 +257,7 @@ impl Review {
         if r.ok() { r.out.trim().parse().unwrap_or(0) } else { 0 }
     }
 
-    /// Every agent's branch with commits main doesn't have, including those of stopped teams.
+    /// Every agent's branch with commits its base doesn't have, including those of stopped teams.
     pub fn waiting(&self) -> Vec<Value> {
         let (mut out, teams) = (vec![], self.known_teams());
         for (name, project) in &teams {
@@ -258,8 +284,8 @@ impl Review {
                 continue;
             }
             let mut mine = vec![];
-            let Ok(base) = self.base(project) else { continue }; // not a repository any more, or no commits yet
             for (role, branch) in self.team_branches(project, name) {
+                let Ok(base) = self.base(project, &branch) else { continue }; // no branch to compare with
                 let ahead = self.ahead(project, &base, &branch);
                 let last = git(project, &["log", "-1", "--format=%H%n%ct%n%s", &format!("refs/heads/{branch}")]).out;
                 let mut f = last.lines();
@@ -339,7 +365,7 @@ impl Review {
         };
         checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
         let overlaps: Vec<String> = self
-            .overlaps(&project, &base, team, role, &changed)
+            .overlaps(&project, team, role, &changed)
             .into_iter()
             .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
             .collect();

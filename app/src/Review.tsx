@@ -278,7 +278,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           actions={<>
             <Key disabled={busy} onClick={() => act(async () => {
               const r = await reviewDiscard(team, role, data.tip);
-              onDiscarded(r.problem ?? `Discarded ${role}'s work.`);
+              onDiscarded(r.problem ?? `Discarded ${role}'s work.${r.unsaved ? " Its unsaved changes are kept in git." : ""}`);
             })}>Discard</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>

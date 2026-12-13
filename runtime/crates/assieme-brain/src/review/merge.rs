@@ -44,7 +44,16 @@ impl Review {
 
     /// Keep the tip under refs/assieme, stop the agent, remove its folder and branch. Returns what went wrong, if
     /// anything. The branch must go: `worktree::ensure` refuses a role whose branch has no worktree.
-    pub(super) fn archive(&self, name: &str, role: &str, at: [&str; 3], tip: &str, force: bool) -> Option<String> {
+    /// `discard`: the copy goes even with unsaved changes, which are kept under this ref; None leaves such a copy.
+    pub(super) fn archive(
+        &self,
+        name: &str,
+        role: &str,
+        at: [&str; 3],
+        tip: &str,
+        discard: Option<&str>,
+    ) -> Option<String> {
+        let force = discard.is_some();
         let [project, branch, path] = at;
         let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let keep = format!("refs/assieme/archive/{name}/{role}/{secs}");
@@ -84,6 +93,13 @@ impl Review {
                 "Its folder stays in {short}: {} owns it.",
                 worktree::tool_name(path).unwrap_or("the tool it came from")
             ));
+        }
+        // shortcut: not a container agent's, as git never adds files in a copy a container wrote; keep those once a
+        // safe way to read them exists
+        if let Some(keep) = discard.filter(|_| !worktree::is_clone(path) && dirty(path))
+            && let Err(e) = keep_unsaved(project, path, keep)
+        {
+            return Some(format!("Couldn't keep its unsaved changes, so its copy was left in place: {e}"));
         }
         self.archive_script(project, name, role, path);
         if worktree::is_clone(path) {
@@ -271,7 +287,7 @@ impl Review {
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
-        let problem = self.archive(team, role, [&project, &branch, &path], expected, false);
+        let problem = self.archive(team, role, [&project, &branch, &path], expected, None);
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let undo = Undo {
             team: team.into(),
@@ -342,8 +358,11 @@ impl Review {
         }
         if !has_branch(project, branch) {
             git(project, &["branch", branch, &rec.tip]);
+            if branch.starts_with("assieme/") {
+                worktree::set_started_from(project, branch, base); // it went with the branch
+            }
         }
-        if !Path::new(path).is_dir() && !rec.clone {
+        if !path.is_empty() && !Path::new(path).is_dir() && !rec.clone {
             // a container's copy is cloned again when it starts
             let r = git(project, &["worktree", "add", path, branch]);
             if !r.ok() {
@@ -382,13 +401,17 @@ impl Review {
         Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect())
             .map_err(|e| err(e.to_string()))?;
         (lock(&self.on_archive))(team, role);
-        let problem = self.archive(team, role, [&project, &branch, &path], expected, true);
+        let keep = format!("refs/assieme/unsaved/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
+        let problem = self.archive(team, role, [&project, &branch, &path], expected, Some(&keep));
+        let kept = git(&project, &["rev-parse", "--verify", "--quiet", &keep]).ok().then_some(keep);
+        let reason = problem.clone().unwrap_or("Its copy was removed.".into())
+            + &kept.as_ref().map_or(String::new(), |k| format!(" Its unsaved changes are kept in git as {k}."));
         self.write_log(
             json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "discard",
                               "tip": expected, "undo": false, "title": format!("Discarded {role}'s work"),
-                              "reason": problem.as_deref().unwrap_or("Its copy was removed.")}),
+                              "reason": reason}),
         );
-        Ok(json!({"role": role, "problem": problem}))
+        Ok(json!({"role": role, "problem": problem, "unsaved": kept}))
     }
 
     pub fn pull_request(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
@@ -397,6 +420,9 @@ impl Review {
         if !origin.ok() {
             return Err(err("This project has no remote called origin, so there's nowhere to open a pull request."));
         }
+        // a branch that was never pushed can't take a pull request
+        let pushed = git(&project, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{base}")]).ok();
+        let base = if pushed { base } else { self.main_branch(&project)? };
         // a password prompt would hang the brain
         let env = crate::runtime::clean_env(&std::env::vars().collect())
             .into_iter()

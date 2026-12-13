@@ -557,7 +557,7 @@ export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, 
   call<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
 export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
-  call<{ role: string; problem: string | null }>("review.discard", { team, role, tip }, 60);
+  call<{ role: string; problem: string | null; unsaved?: string | null }>("review.discard", { team, role, tip }, 60);
 /** Pushes the branch first, so it may take minutes on a slow connection. */
 export const reviewPullRequest = (team: string, role: string) =>
   call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);

@@ -84,7 +84,12 @@ pub fn git_within(cwd: &str, args: &[&str], limit: std::time::Duration) -> std::
     within(cwd, args, &[], limit)
 }
 
-fn within(cwd: &str, args: &[&str], env: &[(&str, &OsStr)], limit: std::time::Duration) -> std::io::Result<Output> {
+pub(crate) fn within(
+    cwd: &str,
+    args: &[&str],
+    env: &[(&str, &OsStr)],
+    limit: std::time::Duration,
+) -> std::io::Result<Output> {
     let (cmd, _shadow) = git_command(cwd, args, env)?;
     crate::setup::run(cmd, None, limit)?.ok_or_else(|| {
         std::io::Error::new(
@@ -332,6 +337,27 @@ pub fn exclude(project: &str, line: &str) {
     }
 }
 
+/// The branch an agent's work started from, kept in the project's own git config under the agent's branch, so
+/// `git branch -D` removes it too. Review compares with it and merges into it.
+pub fn started_from(project: &str, branch: &str) -> Option<String> {
+    Some(run(project, &["config", "--get", &format!("branch.{branch}.assieme-base")]).out).filter(|b| !b.is_empty())
+}
+
+pub fn set_started_from(project: &str, branch: &str, base: &str) {
+    let r = run(project, &["config", &format!("branch.{branch}.assieme-base"), base]);
+    if !r.ok {
+        eprintln!("brain: {project}: couldn't note that {branch} started from {base}: {}", r.err);
+    }
+}
+
+/// A new branch made from HEAD started from the branch the person has open; a detached HEAD has none.
+fn note_start(project: &str, branch: &str) {
+    let open = run(project, &["branch", "--show-current"]).out;
+    if !open.is_empty() {
+        set_started_from(project, branch, &open);
+    }
+}
+
 /// Where the role works.
 pub fn folder(team: &Team, role: &Role) -> String {
     format!("{}/.assieme/worktrees/{}", team.project, role.name)
@@ -470,6 +496,9 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     if !r.ok {
         return Err(failed(&role.name, &args, &r));
     }
+    if !read_only && start == "HEAD" {
+        note_start(&team.project, &branch);
+    }
     fill_submodules(&team.project, &path);
     Ok(path)
 }
@@ -504,6 +533,7 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
         if !r.ok {
             return Err(failed(name, &args, &r));
         }
+        note_start(project, branch);
     }
     // No hard links: the container must not be able to change the project's own object files.
     let mut args = vec!["clone", "--quiet", "--no-hardlinks"];

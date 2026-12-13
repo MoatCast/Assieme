@@ -104,7 +104,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
       <div className="folder-note warm large" role="alert">
         <div className="folder-note-text">
           <strong className="folder-note-title"><code>{name}</code> has {files(check!.uncommitted!)} unsaved</strong>
-          <span>Agents start from the last saved version. To include these files, Assieme saves them in one commit on main: “Saved before starting a team.”</span>
+          <span>Agents start from the last saved version. To include these files, Assieme saves them in one commit on the project’s current branch: “Saved before starting a team.”</span>
         </div>
         <div className="folder-note-side">
           <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveThen}>{`Save ${files(check!.uncommitted!)}`}</Key>

@@ -119,13 +119,13 @@ impl Review {
     pub(super) fn overlaps(
         &self,
         project: &str,
-        base: &str,
         team: &str,
         role: &str,
         mine: &[String],
     ) -> Vec<(String, Vec<String>)> {
         let mut out = vec![];
         for (other, other_branch) in self.team_branches(project, team).iter().filter(|(o, _)| o != role) {
+            let Ok(base) = self.base(project, other_branch) else { continue };
             let theirs = git(project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
             let shared: BTreeSet<String> =
                 theirs.split('\0').filter(|p| mine.iter().any(|m| m == p)).map(String::from).collect();
@@ -165,8 +165,8 @@ impl Review {
         let Some((_, theirs)) = self.team_branches(&project, team).into_iter().find(|(o, _)| o == other) else {
             return Err(err(format!("{other} has no branch in this team.")));
         };
-        let names = |b: &str| git(&project, &["diff", "--name-only", "-z", &format!("{base}...{b}")]).out;
-        let (mine, them) = (names(&branch), names(&theirs));
+        let names = |base: &str, b: &str| git(&project, &["diff", "--name-only", "-z", &format!("{base}...{b}")]).out;
+        let (mine, them) = (names(&base, &branch), names(&self.base(&project, &theirs)?, &theirs));
         let shared: Vec<&str> =
             mine.split('\0').filter(|p| !p.is_empty() && them.split('\0').any(|t| t == *p)).collect();
         let mut args = vec![theirs.as_str(), branch.as_str(), "--"];
@@ -207,7 +207,7 @@ impl Review {
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
-            shared: self.overlaps(&project, &base, team, role, &changed),
+            shared: self.overlaps(&project, team, role, &changed),
             changed,
             project,
             branch,
