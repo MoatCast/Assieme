@@ -251,3 +251,14 @@ fn an_agent_that_starts_working_stops_the_read_and_is_put_back() {
     let now = screen(&s, &t);
     assert!(now.trim_end().ends_with("keys="), "a read must not type: {now}");
 }
+
+/// Claude Code scrolls further per notch when the wheel turns quickly: soon a whole page per step.
+#[test]
+fn an_app_that_scrolls_faster_and_faster_is_read_whole() {
+    let s = session();
+    let t = app(&s, &["--lines", "120", "--accelerates"]);
+    let r = read(&s, &t);
+    assert_eq!((r["how"].as_str(), r["complete"].as_bool()), (Some("stitched"), Some(true)), "{r}");
+    assert!(whole(r["text"].as_str().unwrap(), 120), "{}", r["text"]);
+    wait_until("put back", || screen(&s, &t).contains("line 120"));
+}

@@ -12,6 +12,7 @@ screen, scrolled by the mouse wheel, with a status row at the bottom.
   --no-mouse       never ask for mouse reports
   --working        report status working instead of idle
   --wakes N        report status working once N wheel notches came in
+  --accelerates    scroll further per notch while wheel input keeps coming quickly, like Claude Code
   --blink MS       repaint a clock on the status row
   --fixed          ignore wheel scrolling, like a permission prompt
   --blocked        report a permission prompt
@@ -30,6 +31,7 @@ cols, rows = os.get_terminal_size()
 view = rows - 1  # the last row is the status row
 offset = 0  # rows scrolled up from the bottom
 wheels = 0
+speed, last_wheel = 1, 0.0
 keys = ""
 blink = value("--blink", 0) / 1000
 last_blink = time.monotonic()
@@ -90,6 +92,9 @@ try:
         if not ready:
             continue
         pending += os.read(fd, 1024)
+        if flag("--accelerates") and b"\x1b[<6" in pending:
+            speed = min(6, speed + 1) if time.monotonic() - last_wheel < 0.05 else 1
+            last_wheel = time.monotonic()
         while pending:
             m = re.match(rb"\x1b\[<(\d+);\d+;\d+[Mm]", pending)
             if m:
@@ -99,7 +104,7 @@ try:
                     wheels += 1
                     if wheels == value("--wakes", 0):
                         out("\x1b]7501;state=working\x1b\\")
-                    step = 1 if button == 64 else -1
+                    step = speed if button == 64 else -speed
                     if not flag("--fixed"):
                         offset = min(max(0, offset + step), max(0, len(lines) - view))
                     time.sleep(slow)

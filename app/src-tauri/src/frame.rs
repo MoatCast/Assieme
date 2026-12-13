@@ -5,6 +5,8 @@ pub const DATA: u8 = 0;
 pub const CREDIT: u8 = 1;
 pub const CLOSE: u8 = 2;
 pub const RESIZE: u8 = 3;
+/// 1 = the terminal gained the keyboard, 0 = it lost it.
+pub const FOCUS: u8 = 4;
 const MAX_PAYLOAD: usize = 16 << 20;
 
 pub fn encode(channel: u32, kind: u8, payload: &[u8]) -> Vec<u8> {

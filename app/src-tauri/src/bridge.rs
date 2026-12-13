@@ -1,7 +1,7 @@
 //! The bridge between the page and the two local services: the brain, which the `assieme` core starts, and Assieme's
 //! runtime (`asm`). Plain functions over Unix sockets, so they are tested without Tauri; `lib.rs` wraps them as commands.
 //! Terminals in the person's own herdr-core sessions are only ever read, never attached.
-use crate::frame::{self, CLOSE, CREDIT, DATA, RESIZE};
+use crate::frame::{self, CLOSE, CREDIT, DATA, FOCUS, RESIZE};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -213,8 +213,13 @@ impl Stream {
             .map_err(|_| "the terminal stream has closed".to_string())
     }
 
+    /// What the terminal sends: typing, or its own report that it gained or lost the keyboard, which no person typed.
     pub fn input(&self, data: &[u8]) -> Result<(), String> {
-        self.send(DATA, data)
+        match data {
+            b"\x1b[I" => self.send(FOCUS, &[1]),
+            b"\x1b[O" => self.send(FOCUS, &[0]),
+            _ => self.send(DATA, data),
+        }
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
@@ -232,7 +237,7 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{self, CLOSE, CREDIT, DATA, RESIZE};
+    use crate::frame::{self, CLOSE, CREDIT, DATA, FOCUS, RESIZE};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::{Arc, Mutex, mpsc};
@@ -332,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn resize_frame_is_cols_then_rows_le() {
+    fn resize_typing_and_focus_frames() {
         let sock = temp_sock("resize");
         let rx = fake_core(&sock, 0);
         let (s, _, _) = open(&sock, false);
@@ -347,6 +352,14 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             (1, DATA, b"hi".to_vec())
         );
+        // A focus report as typing would stop a history read and hold agents' messages back.
+        for (report, focused) in [(b"\x1b[O", 0), (b"\x1b[I", 1)] {
+            s.input(report).unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                (1, FOCUS, vec![focused])
+            );
+        }
         s.close();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, CLOSE);
     }

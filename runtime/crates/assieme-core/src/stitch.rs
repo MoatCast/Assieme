@@ -136,6 +136,9 @@ const NOTCHES: usize = 3;
 const SETTLE: Duration = Duration::from_millis(10);
 /// How long one scroll step may take to show.
 const STEP: Duration = Duration::from_millis(120);
+/// A wheel at rest this long scrolls at its slowest again. Claude Code moves further per notch while steps come
+/// quickly (3 rows, then 7, 12, 18; back to 3 after 60 ms), until two pages no longer overlap.
+const REST: Duration = Duration::from_millis(80);
 const RESTORE_MAX: Duration = Duration::from_secs(10);
 /// The longest a step may stretch to for a slow app.
 const MAX_PACE: Duration = Duration::from_secs(1);
@@ -273,8 +276,11 @@ impl Core {
                     break 'scroll;
                 };
                 match merge_up(&mut history, &previous, &next) {
-                    Merge::Advanced(_) => {
+                    Merge::Advanced(moved) => {
                         (previous, still) = (next, false);
+                        if moved * 4 >= initial.len() {
+                            tokio::time::sleep(REST).await;
+                        }
                         continue 'scroll;
                     }
                     // A slow redraw looks like the top: believe it after two quiet
