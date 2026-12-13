@@ -51,9 +51,15 @@ export const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName
 const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g;
 
 /** The last sign-in link and one-time code a sign-in terminal printed, to repeat as plain text outside it.
- *  shortcut: a link the agent wraps over several lines is cut at the first line end; upgrade if an agent does that. */
+ *  A link the agent wrapped is joined: its line is as wide as the widest line and the next line is one run of link text.
+ *  shortcut: a lone word right after a link that fills the widest line is joined too; upgrade if an agent prints that. */
 export function signinHints(printed: string): { url?: string; code?: string } {
-  const text = printed.replace(ESCAPES, "");
+  const lines = printed.replace(ESCAPES, "").split(/\r*\n/);
+  const width = lines.reduce((w, l) => Math.max(w, l.length), 0);
+  const text = lines.reduce((acc, line, i) =>
+    lines[i - 1].length === width && /https?:\/\/[^\s"'<>]+$/.test(acc) && /^\s*[^\s"'<>]+\s*$/.test(line)
+      ? acc + line.trim()
+      : `${acc}\n${line}`);
   const url = text.match(/https?:\/\/[^\s"'<>]+/g)?.pop();
   const code = text.match(/\b[A-Z0-9]{4,}-[A-Z0-9]{4,}\b/g)?.filter((c) => /\d/.test(c)).pop();
   return { url, code };

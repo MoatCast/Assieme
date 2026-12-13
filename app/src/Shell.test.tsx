@@ -242,14 +242,14 @@ test("Stop All Teams… asks for every team on this Mac; one that can't be stopp
 
 test("who needs you comes from the service: a question it found counts though the terminal shows no prompt", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("beta", "b2")]);
-  b.listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", asking: ["b2"] }, { name: "alpha", asking: [] }], found_agents: [] });
+  b.listTeams.mockResolvedValueOnce({ teams: [{ name: "beta", need: 2, asking: ["b2"] }, { name: "alpha", need: 0, asking: [] }], found_agents: [] });
   render(<Shell />);
   await flush();
   pressFile("onStopTeam");
   expect(screen.getByRole("dialog", { name: "Stop beta?" }).textContent).toContain("2 agents stop. Their work stays in their own copies, ready to review, and b2’s question waits for you.");
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   fireEvent.click(switcher());
-  expect(screen.getByRole("menuitemradio", { name: /^beta/ }).textContent).toContain("1 needs you");
+  expect(screen.getByRole("menuitemradio", { name: /^beta/ }).textContent).toContain("2 need you"); // b is at its daily limit
 });
 
 test("Appearance: Dark only for now, and the musicians' mode", async () => {

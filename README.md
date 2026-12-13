@@ -33,8 +33,9 @@ CLI, OpenCode and Cursor. Each agent works on its own branch and git worktree, i
 working, who has stopped and who needs you. When an agent gets stuck, loops or runs low on memory, Assieme fixes it on
 its own and lists what it did. Questions, merges and money stay yours.
 
-Assieme is built in Rust: one small native program, with no Python or Node runtime to install. It idles at about 35 MB
-of memory, its agent hooks start in under 5 ms, and the whole app is a 30 MB download.
+Assieme is built in Rust: one small native program, with no Python or Node runtime to install. Its
+background service idles at about 35 MB of memory, its agent hooks take a few milliseconds, and the whole app is a
+download of about 30 MB.
 
 **[Download for Mac](https://github.com/MoatCast/assieme/releases/latest)**: needs an Apple silicon Mac and at least
 one coding agent, such as Claude Code or Codex. See [Install](#install) for details.
@@ -59,9 +60,10 @@ one coding agent, such as Claude Code or Codex. See [Install](#install) for deta
   question goes to the top, with how long it has waited and who it is holding up; answer with one click.
 - **It fixes problems on its own.** A stuck agent, a repeated refused command, memory filling up: Assieme acts, checks
   that the fix worked, and pauses the agent and asks you if it did not.
-- **You decide what matters.** Agents never push. You review each branch, then merge, with Undo.
-- **Fast and light.** One Rust program runs the terminals, watches the agents and answers
-  the app. It idles at about 35 MB of memory, its agent hooks start in under 5 ms, and the app is a 30 MB download.
+- **You decide what matters.** Pushing is blocked by default. You review each branch, then merge, with Undo.
+- **Fast and light.** One Rust program runs the terminals, watches the agents and answers the app. Its background
+  service idles at about 35 MB of memory, its agent hooks take a few milliseconds, and the app is a download of about
+  30 MB.
 
 ## Assieme fixes it, then tells you
 
@@ -167,10 +169,13 @@ assieme team stop <team>
 
 ## Safe by default
 
-Assieme never kills an agent without asking, never widens an agent's permissions and never answers a permission
-prompt for you. Pushing is blocked by default; an agent's work stays on its own branch until you merge it.
-Assieme runs on your Mac with no telemetry, and talks only to your agents, your git remote and any assistant you
-connect.
+Assieme never ends an agent without your say. It may pause one that stays stuck, and then asks you how to go on.
+Claude Code and Codex agents run in their own automatic modes, within the permission level you choose, so they don't
+stop at every command. Pushing is blocked at every permission level, and an agent's work stays on its own branch until
+you merge it.
+
+Assieme runs on your Mac with no telemetry and no server of its own. It talks to your agents, your git remote, any
+assistant you connect and any AI model you choose to check reviews, and it looks for updates on GitHub.
 
 ## Questions
 
@@ -187,8 +192,8 @@ conflict at merge time; the review screen checks for conflicts before you merge.
 **Can agents push or open pull requests?** Not by default. Pushing is blocked, and a pull request is
 opened only when you choose it in the review screen.
 
-**Does my code leave my Mac?** Only through the agents you run and the git remote you push to. Assieme has no server of its own
-and no telemetry.
+**Does my code leave my Mac?** Only through the agents you run, the git remote you push to, an assistant you connect
+and an AI model you choose to check reviews. Assieme has no server of its own and no telemetry.
 
 **How is it different from tmux and worktrees by hand?** Assieme also watches the agents. It notices a stuck or
 looping agent, a repeated refused command or memory running low, fixes it, checks the fix, and asks you when the fix

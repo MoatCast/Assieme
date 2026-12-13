@@ -680,6 +680,8 @@ mod tests {
         let q = tools.question("crew", "b").unwrap();
         assert_eq!(q["asking"], true, "{q}");
         assert_eq!(q["id"], id, "{q}");
+        let listed = tools.brain.teams()["teams"][0].clone();
+        assert_eq!((&listed["need"], &listed["asking"]), (&json!(1), &json!(["b"])), "{listed}");
         assert!(q["question"].as_str().unwrap().contains("Do you want to proceed?"), "{q}");
     }
 

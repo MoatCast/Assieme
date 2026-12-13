@@ -431,7 +431,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   );
   else {
     const taskLine = (
-      <p className="team-task">{task.trim() || "No task"}, in <code>{name}</code> on {machine ?? "This Mac"}.{"  "}
+      <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {machine ?? "This Mac"}.{"  "}
         <TextAction onClick={() => setPage("task")}>Edit task</TextAction>{"     "}
         <TextAction onClick={() => setPage("task")}>Change project</TextAction></p>
     );

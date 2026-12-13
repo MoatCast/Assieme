@@ -267,6 +267,20 @@ test("Continue on a kept draft opens where it was closed, with its answers", asy
   screen.getByText(/Add receipts/);
 });
 
+test("Continue on a draft for another machine checks its folder there", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
+  rm.remoteCheck.mockResolvedValue({ ready: true, agents: { claude: { installed: true, signed_in: true } } });
+  rm.checkProjectOn.mockResolvedValue({ ok: true });
+  localStorage.setItem("assieme.newteam.draft", JSON.stringify({ machine: "gpu-box", project: "~/shop", task: "Add receipts",
+    roles: [r("builder", { kind: "builder" })], chosen: "", practices: {}, at: "team", savedAt: Date.now() }));
+  await open();
+  b.checkProject.mockClear();
+  fireEvent.click(within(screen.getByRole("dialog", { name: /Continue setting up/ })).getByRole("button", { name: "Continue" }));
+  await flush();
+  expect(rm.checkProjectOn).toHaveBeenCalledWith("~/shop", "gpu-box");
+  expect(b.checkProject).not.toHaveBeenCalled();
+});
+
 test("Other teams picks a ready-made team; Team rules count what is on", async () => {
   await open();
   await toTeam();

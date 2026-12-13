@@ -662,9 +662,11 @@ impl Brain {
             // the This Mac menu and the menu bar: who needs the person, and the roles running; a team started outside
             // Assieme too, so the window's "another team needs you" dot agrees with the menu bar
             let panes = self.map(text(t, "name")).map(|b| objects(&b, "panes")).unwrap_or_default();
-            let asking: Vec<&Value> = panes.iter().filter(|p| waits_for_you(p)).map(|p| &p["role"]).collect();
-            t["need"] = json!(asking.len());
-            t["asking"] = json!(asking); // the stop sheet names whose question waits
+            t["need"] = json!(panes.iter().filter(|p| waits_for_you(p)).count());
+            // the stop sheet names whose question waits: one stuck or at its daily limit asks none
+            t["asking"] = json!(
+                panes.iter().filter(|p| p["state"] == panes::ASKING).map(|p| p["role"].clone()).collect::<Vec<_>>()
+            );
             t["roles"] =
                 json!(panes.iter().filter(|p| p["state"] != "exited").map(|p| p["role"].clone()).collect::<Vec<_>>());
             t["host"] = Value::Null; // this Mac; a team on another machine carries its machine

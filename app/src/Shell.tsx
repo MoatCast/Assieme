@@ -39,11 +39,11 @@ export function liveTeams(snap: Snapshot | null): { names: string[]; neediest: s
 const HERE = "This Mac";
 
 /** The This Mac menu's teams, grouped by machine (this Mac first), each with what its agents are doing. */
-/** Who needs the person in each team, by the service's own rule (asking, stuck, paused by a fix); a team it doesn't
- *  list falls back to the terminals that show a prompt. */
-export type Asking = Record<string, string[]>;
+/** Each team as the service lists it: how many need the person, by its own rule (asking, stuck, paused by a fix or at a
+ *  limit), and who asks a question. A team it doesn't list falls back to the terminals that show a prompt. */
+export type Listed = Record<string, Pick<TeamListing, "need" | "asking">>;
 
-export function teamsByMachine(snap: Snapshot | null, names: string[], asking: Asking = {}) {
+export function teamsByMachine(snap: Snapshot | null, names: string[], listed: Listed = {}) {
   const rows = (snap?.teams ?? []).filter((t) => t.state === "live");
   const groups = new Map<string, { reachable: boolean; teams: { name: string; agents: number; needs: number; found: boolean }[] }>();
   for (const name of names) {
@@ -51,7 +51,7 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], asking: A
     const machine = mine[0]?.machine ?? HERE;
     const g = groups.get(machine) ?? { reachable: true, teams: [] };
     if (mine.some((t) => t.reachable === false)) g.reachable = false;
-    g.teams.push({ name, agents: mine.length, needs: asking[name]?.length ?? mine.filter((t) => t.status === "blocked").length,
+    g.teams.push({ name, agents: mine.length, needs: listed[name]?.need ?? mine.filter((t) => t.status === "blocked").length,
       found: !mine.length && !!snap?.found_teams?.includes(name) });
     groups.set(machine, g);
   }
@@ -63,11 +63,11 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], asking: A
 export default function Shell() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [askingByTeam, setAskingByTeam] = useState<Asking>({});
+  const [listed, setListed] = useState<Listed>({});
   usePoll(async (live) => {
     try {
       const { teams } = await listTeams();
-      if (live()) setAskingByTeam(Object.fromEntries(teams.filter((t) => t.asking).map((t) => [t.name, t.asking!])));
+      if (live()) setListed(Object.fromEntries(teams.map((t) => [t.name, t])));
     } catch {
       // the next poll tries again
     }
@@ -180,10 +180,10 @@ export default function Shell() {
   const covered = creating || adding || briefing || tasking || settings || stopping || !!stoppingAll || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
-  const asking = (team ? askingByTeam[team] : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
+  const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
   const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
   // Another team needs you: a coral dot by the machine name (Paper "another team needs you").
-  const otherNeeds = teamsByMachine(snap, names, askingByTeam).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
+  const otherNeeds = teamsByMachine(snap, names, listed).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
   const canStop = shown === "window" && started && !away && !covered;
   const canStopAll = !covered && (snap?.teams ?? []).some((t) => t.state === "live" && !t.machine);
   useEffect(() => { void stopMenu(canStop, canStopAll).catch(() => {}); }, [canStop, canStopAll]);
@@ -221,7 +221,7 @@ export default function Shell() {
             <span className="team-name">{team ?? "Choose a team"}</span>
             <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
           </>}>
-            {teamsByMachine(snap, names, askingByTeam).map(([machine, g], i) => (
+            {teamsByMachine(snap, names, listed).map(([machine, g], i) => (
               <div key={machine} role="group" aria-label={`On ${machine}`}>
                 {i > 0 && <MenuDivider />}
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>

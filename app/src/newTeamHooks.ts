@@ -57,7 +57,9 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
 
 /** The team's folder, on this Mac or another machine, and what the check of it says. */
 export function useProjectCheck(recheckMs: number) {
-  const [machine, setMachine] = useState<string | null>(null); // null: this Mac
+  const [machine, showMachine] = useState<string | null>(null); // null: this Mac
+  const on = useRef<string | null>(null); // the machine as of now: a kept draft sets it and checks its folder in one go
+  const setMachine = (m: string | null) => { on.current = m; showMachine(m); };
   const [project, setProject] = useState("");
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [checkError, setCheckError] = useState("");
@@ -71,7 +73,7 @@ export function useProjectCheck(recheckMs: number) {
     setCheckError("");
     if (!keep) setCheck(null);
     try {
-      const c = await (machine ? checkProjectOn(p, machine) : checkProject(p));
+      const c = await (on.current ? checkProjectOn(p, on.current) : checkProject(p));
       if (id !== latest.current) return null;
       setCheck(c);
       return c;
