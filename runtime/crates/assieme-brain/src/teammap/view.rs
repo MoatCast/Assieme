@@ -41,9 +41,14 @@ impl Today {
 
     /// Reads outside the lock: readers keep the last sessions meanwhile, and the time set first stops a second refresh.
     pub(super) fn refresh(&self, now: Timestamp) {
+        self.refresh_after(now, REFRESH_S);
+    }
+
+    /// `refresh`, when the last read is `age_s` old.
+    pub(super) fn refresh_after(&self, now: Timestamp, age_s: f64) {
         {
             let mut got = lock(&self.got);
-            if got.1.is_some_and(|at| (now - at).as_secs_f64() < REFRESH_S) {
+            if got.1.is_some_and(|at| (now - at).as_secs_f64() < age_s) {
                 return;
             }
             got.1 = Some(now);
@@ -147,12 +152,34 @@ pub(super) fn busy_spans(sessions: &[&Session], since: Timestamp) -> Vec<(i64, i
     out
 }
 
-/// The bar of an agent at work whose session isn't in the last read of the logs (they are read every `REFRESH_S`): it
+/// The bar of an agent at work when the last read of the logs (every `REFRESH_S`) shows no work since it started: it
 /// had done nothing by then, so it has worked since that read, or since it started if that was later.
-pub(super) fn unread_span(started_ms: Option<f64>, read_at: Option<Timestamp>, now: Timestamp) -> Vec<(i64, i64)> {
-    let Some(started) = started_ms else { return vec![] };
+pub(super) fn unread_span(
+    busy: &[(i64, i64)],
+    started_ms: Option<f64>,
+    read_at: Option<Timestamp>,
+    now: Timestamp,
+) -> Option<(i64, i64)> {
+    let started = started_ms? as i64;
+    if busy.last().is_some_and(|b| b.1 >= started) {
+        return None;
+    }
     let now = now.as_millisecond();
-    vec![((started as i64).max(read_at.map_or(0, |t| t.as_millisecond())).min(now), now)]
+    Some((started.max(read_at.map_or(0, |t| t.as_millisecond())).min(now), now))
+}
+
+/// Whether an agent has worked and finished since the last read of the logs, with no bar since it started.
+pub(super) fn unread_work(
+    p: &Value,
+    busy: &[(i64, i64)],
+    started_ms: Option<f64>,
+    read_at: Option<Timestamp>,
+    now: Timestamp,
+) -> bool {
+    let (Some(started), Some(read), Some(since)) = (started_ms, read_at, p["since_s"].as_i64()) else { return false };
+    p["state"] != panes::WORKING
+        && busy.last().is_none_or(|b| b.1 < started as i64)
+        && now.as_millisecond() - since * 1000 > read.as_millisecond()
 }
 
 pub(super) fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {

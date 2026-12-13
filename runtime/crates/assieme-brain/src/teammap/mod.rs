@@ -326,18 +326,28 @@ impl Brain {
         let now = status::now_utc();
         let built = self.map(team_name)?;
         let rows = self.assieme_rows(Some(team_name));
-        let (sessions, read_at, ready) = self.today.last();
-        let sessions = sessions_of(&rows, &sessions);
+        let started = |p: &Value| rows.iter().find(|r| r["address"] == p["address"])?["created_ms"].as_f64();
+        let busy_of = |sessions: &[Session], p: &Value| {
+            let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == text(p, "role")).collect();
+            busy_spans(&mine, midnight(now))
+        };
+        let (mut sessions, mut read_at, mut ready) = self.today.last();
+        let mut mine = sessions_of(&rows, &sessions);
+        if objects(&built, "panes").iter().any(|p| unread_work(p, &busy_of(&mine, p), started(p), read_at, now)) {
+            self.today.refresh_after(now, 5.0); // a finished agent would show no bar for up to `REFRESH_S`
+            (sessions, read_at, ready) = self.today.last();
+            mine = sessions_of(&rows, &sessions);
+        }
         let iso = |ms: i64| Timestamp::from_millisecond(ms).map_or(Value::Null, |t| json!(t.to_string()));
         let out: Vec<Value> = objects(&built, "panes")
             .iter()
             .map(|p| {
                 let role = text(p, "role");
-                let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == role).collect();
-                let busy = busy_spans(&mine, midnight(now));
+                let mut busy = busy_of(&mine, p);
                 let open = p["state"] == panes::WORKING;
-                let started = rows.iter().find(|r| r["address"] == p["address"]).and_then(|r| r["created_ms"].as_f64());
-                let busy = if open && busy.is_empty() { unread_span(started, read_at, now) } else { busy };
+                if open {
+                    busy.extend(unread_span(&busy, started(p), read_at, now));
+                }
                 let mut spans: Vec<Value> = busy
                     .iter()
                     .enumerate()
@@ -1045,9 +1055,25 @@ mod timeline_tests {
         let t = |hm: &str| -> Timestamp { format!("2026-11-28T{hm}:00Z").parse().unwrap() };
         let ms = |hm: &str| t(hm).as_millisecond();
         let started = Some(ms("10:05") as f64);
-        assert_eq!(unread_span(started, Some(t("10:04")), t("10:06")), vec![(ms("10:05"), ms("10:06"))]);
-        assert_eq!(unread_span(started, Some(t("10:20")), t("10:21")), vec![(ms("10:20"), ms("10:21"))]);
-        assert_eq!(unread_span(None, None, t("10:21")), vec![], "no start known: no bar is made up");
+        let span = |busy: &[(i64, i64)], read: &str, now: &str| unread_span(busy, started, Some(t(read)), t(now));
+        assert_eq!(span(&[], "10:04", "10:06"), Some((ms("10:05"), ms("10:06"))));
+        assert_eq!(span(&[], "10:20", "10:21"), Some((ms("10:20"), ms("10:21"))));
+        let before = [(ms("09:00"), ms("09:10"))];
+        assert_eq!(span(&before, "10:04", "10:06"), Some((ms("10:05"), ms("10:06"))), "started again: the gap stays");
+        assert_eq!(
+            span(&[(ms("10:05"), ms("10:06"))], "10:20", "10:21"),
+            None,
+            "its own work is read: that bar runs on"
+        );
+        assert_eq!(unread_span(&[], None, None, t("10:21")), None, "no start known: no bar is made up");
+        // one that finished since the read has the logs read again, once: a read after its last activity settles it
+        let unread = |state: &str, busy: &[(i64, i64)], read: &str| {
+            unread_work(&json!({"state": state, "since_s": 60}), busy, started, Some(t(read)), t("10:08"))
+        };
+        assert!(unread(panes::IDLE, &before, "10:04"), "last active 10:07, read 10:04");
+        assert!(!unread(panes::IDLE, &before, "10:08"), "read since");
+        assert!(!unread(panes::IDLE, &[(ms("10:05"), ms("10:06"))], "10:04"), "it has its bar");
+        assert!(!unread(panes::WORKING, &before, "10:04"), "at work: its bar runs on");
     }
 }
 
