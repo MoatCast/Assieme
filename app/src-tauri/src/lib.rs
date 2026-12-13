@@ -146,6 +146,7 @@ fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
     let path = login_path();
     let got = assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok());
     *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = got.as_ref().err().cloned();
+    assieme_service::stop_older(layout);
     got
 }
 
@@ -387,6 +388,7 @@ pub fn run() {
                         }) {
                             eprintln!("assieme: restarting the updated service failed: {e}");
                         }
+                        assieme_service::stop_older(&layout);
                     });
                 }
             }

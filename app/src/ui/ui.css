@@ -38,6 +38,7 @@
 .ui-sheet-title { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .ui-sheet-body { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-prose) var(--font-ui); }
 .ui-sheet-body p { margin: 0; }
+.ui-sheet-body .error { margin-top: var(--spacing-2); color: var(--color-needs-you-text); }
 .ui-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
 
 .ui-side { position: fixed; top: var(--spacing-4); right: var(--spacing-4); bottom: var(--spacing-4); z-index: 21; display: flex; flex-direction: column;

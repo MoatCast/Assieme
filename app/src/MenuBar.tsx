@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
-  menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
+  listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, stopTeam, teamsByMachine, windowOpen,
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
+import StopTeamSheet from "./StopTeamSheet";
 import { Key, Sheet, TextAction } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
@@ -59,7 +60,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
   if (!team.need) {
     return (
       <div className="mb-line-row mb-soft">
-        <Code>{team.name}</Code>{away && <> on <Code>{team.where}</Code></>}: {team.review ? `${team.review} change${team.review === 1 ? "" : "s"} to review` : "all quiet"}
+        <Code>{team.name}</Code>{away && <> on <Code>{team.where}</Code></>}: {team.review ? `${team.review} to review` : "all quiet"}
       </div>
     );
   }
@@ -114,6 +115,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [quitting, setQuitting] = useState<string[] | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [ending, setEnding] = useState<{ team: string; agents: number; asking: string[]; others: string[] } | null>(null); // Stop team asks
   const panel = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(() => {
@@ -126,14 +128,14 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); setEnding(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
   }, [pollMs, refresh]);
 
   useLayoutEffect(() => {
-    if (panel.current && !quitting) void menuFit(panel.current.scrollHeight).catch(() => {});
+    if (panel.current && !quitting && !ending) void menuFit(panel.current.scrollHeight).catch(() => {});
   });
 
   const press: Press = async (team, item, b) => {
@@ -182,13 +184,27 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     setStopping(true);
     try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(errorText(e)); }
   };
-  // Escape closes the panel, like any menu; with the quit sheet open it closes the sheet first.
+  /** Stop team…: the window's question, from the service's own list. */
+  const askStop = async (team: string) => {
+    setNote("");
+    try {
+      const here = (await listTeams()).teams.filter((t) => !(t as { machine?: string }).machine);
+      const t = here.find((x) => x.name === team && x.kind === "assieme");
+      if (!t) return refresh(); // it stopped meanwhile
+      await quitSheet(true);
+      setEnding({ team, agents: t.agents, asking: t.asking ?? [], others: here.filter((x) => x.name !== team).map((x) => x.name) });
+    } catch (e) {
+      setNote(errorText(e));
+    }
+  };
+  const closeStop = useCallback(() => { setEnding(null); void quitSheet(false); }, []);
+  // Escape closes the panel, like any menu; with a sheet open it closes the sheet first.
   useEffect(() => {
     if (quitting) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") void menuHide().catch(() => {}); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") ending ? closeStop() : void menuHide().catch(() => {}); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [quitting]);
+  }, [quitting, ending, closeStop]);
   useEffect(() => {
     if (!quitting) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !stopping) keepRunning(); };
@@ -202,6 +218,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const checking = fixes.filter((r) => r.outcome === "checking" && r.agent && !needing.has(`${r.team}|${r.agent}`));
   const known = new Set((m?.teams ?? []).map((t) => t.name));
   const elsewhere = machines.filter((x) => x.machine !== null && x.reachable).flatMap((x) => x.teams.filter((t) => t.running && !known.has(t.name)).map((t) => ({ ...t, label: x.label })));
+  const here = machines.filter((x) => x.machine === null).flatMap((x) => x.teams.filter((t) => t.running));
   const line = m && today(m, fixed);
   const busy = !!m && (m.teams.length > 0 || elsewhere.length > 0);
 
@@ -214,6 +231,9 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         </Sheet>
       </div>
     );
+
+  if (ending)
+    return <div ref={panel}><StopTeamSheet {...ending} stop={async () => { await stopTeam(ending.team); closeStop(); }} onClose={closeStop} /></div>;
 
   return (
     <div className="mb-panel" ref={panel}>
@@ -253,6 +273,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         : <button type="button" className={`mb-item${off ? " mb-mute" : ""}`} disabled={!m} onClick={() => void pause(notificationsPause)}>Pause notifications for 1 hour</button>}
       {line && <div className="mb-foot">{line}</div>}
       <div className="mb-line" />
+      {!off && here.map((t) => <button type="button" className="mb-item" key={t.name} onClick={() => void askStop(t.name)}>Stop <Code>{t.name}</Code>…</button>)}
       <button type="button" className="mb-item" onClick={() => void quit()}>Quit Assieme…</button>
     </div>
   );

@@ -232,6 +232,34 @@ pub fn restart_if_outdated(
     Ok(true)
 }
 
+/// Cores an older build left running beside the service: `asm` run without ASM_SESSION starts one for its own session,
+/// which `restart_if_outdated` never reaches. Each session's `core.lock` names its socket. Only a core that says it runs
+/// no terminal is stopped (a stop ends terminals), and one of this build is left alone; `asm` starts another on demand.
+pub fn stop_older(layout: &Layout) {
+    let sessions = layout.state.with_file_name("assieme-core");
+    for entry in std::fs::read_dir(sessions).into_iter().flatten().flatten() {
+        let Ok(sock) = std::fs::read_to_string(entry.path().join("core.lock")).map(PathBuf::from)
+        else {
+            continue;
+        };
+        if sock == layout.core_socket() {
+            continue;
+        }
+        let status = bridge::call_at_with(
+            &sock,
+            "server.status",
+            serde_json::json!({}),
+            Duration::from_secs(2),
+        );
+        if !status.is_ok_and(|s| s["outdated"] != false && s["live"] == 0) {
+            continue;
+        }
+        if let Err(e) = bridge::call_at(&sock, "server.stop", serde_json::json!({})) {
+            eprintln!("assieme: stopping an older core failed: {e}");
+        }
+    }
+}
+
 /// The service at `sock` answers within `timeout`: any reply line counts, an error reply included. A service that
 /// launchd has loaded but that is stuck passes `running` and fails this.
 pub fn answers(sock: &Path, timeout: Duration) -> bool {
@@ -508,9 +536,9 @@ pub fn install(
         "server.status",
         serde_json::json!({}),
     )?;
-    if status.get("brain").is_none() {
-        // A core from before the brain moved into it is still running: `start` leaves it be. Restart it on the
-        // `current` core just installed; its terminals keep running.
+    if status.get("brain").is_none() || status["outdated"] == true {
+        // An older build's core is still running, perhaps from before the brain moved into it: `start` leaves it be.
+        // Restart it on the `current` core just installed; its terminals keep running.
         run(&program, &["server".as_ref(), "restart".as_ref()], &env)?;
         status = bridge::call_at(
             &layout.core_socket(),
@@ -769,6 +797,69 @@ mod tests {
             assert_eq!(*calls.lock().unwrap(), ["server.status"]);
             let _ = std::fs::remove_dir_all(&r);
         }
+    }
+
+    /// An install over a running older build (its brain is up, so nothing else restarts it) ends on the new build.
+    #[test]
+    fn install_restarts_a_core_an_update_replaced() {
+        let r = root("replaced");
+        let l = layout(&r, "Assieme.app");
+        std::fs::create_dir_all(&l.state).unwrap();
+        let log = r.join("log");
+        script(&core(&l), "true");
+        script(
+            &l.program(),
+            &format!(r#"echo "asm $*" >> {}"#, log.display()),
+        );
+        let up = |outdated: bool| json!({"brain": {"state": "running"}, "outdated": outdated});
+        fake_core_answers(&l.core_socket(), vec![up(true), up(false)]);
+        install(&l, "/usr/bin", "/usr/bin/true", var).unwrap();
+        let got = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(got, "asm server start\nasm server restart\n");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// Bug 53: `asm ls` without ASM_SESSION had started a core for the `default` session, which no update touched.
+    #[test]
+    fn a_new_build_stops_older_cores_that_run_no_terminal_and_leaves_the_rest() {
+        let r = root("older");
+        let l = layout(&r, "Assieme.app");
+        std::fs::create_dir_all(&l.state).unwrap();
+        let sessions = l.state.parent().unwrap().join("assieme-core");
+        let session = |name: &str, status: Value| {
+            let dir = sessions.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let sock = dir.join("s.sock");
+            std::fs::write(dir.join("core.lock"), sock.display().to_string()).unwrap();
+            fake_core_answers(&sock, vec![status])
+        };
+        let idle = session("default", json!({"outdated": true, "live": 0}));
+        let busy = session("mine", json!({"outdated": true, "live": 2}));
+        let unknown = session("odd", json!({"outdated": true}));
+        let current = session("new", json!({"outdated": false, "live": 0}));
+        let gone = sessions.join("gone");
+        std::fs::create_dir_all(&gone).unwrap();
+        std::fs::write(gone.join("core.lock"), "/nonexistent/s.sock").unwrap();
+        let own = sessions.join("assieme");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("core.lock"), l.core_socket().display().to_string()).unwrap();
+        let service =
+            fake_core_answers(&l.core_socket(), vec![json!({"outdated": true, "live": 0})]);
+
+        stop_older(&l);
+        assert_eq!(*idle.lock().unwrap(), ["server.status", "server.stop"]);
+        for (left, why) in [
+            (busy, "its terminals keep running"),
+            (unknown, "it can't say whether terminals run"),
+            (current, "it is this build"),
+        ] {
+            assert_eq!(*left.lock().unwrap(), ["server.status"], "{why}");
+        }
+        assert!(
+            service.lock().unwrap().is_empty(),
+            "the app's own service is restarted, not stopped"
+        );
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]

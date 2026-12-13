@@ -230,9 +230,14 @@ fn plain(buttons: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Changes ready to review in a team: commits ahead, over all its agents, as the window's list counts them.
-fn to_review(team: &str, waiting: &[Value]) -> i64 {
-    waiting.iter().filter(|w| w["team"] == team).map(|w| w["ahead"].as_i64().unwrap_or(0)).sum()
+/// Changes ready to review in a team, as the window's "7 to review" counts them (`listModel` in app/src/listModel.ts):
+/// its agents in Done whose branch has commits main doesn't have.
+fn to_review(team: &str, built: &Value, waiting: &[Value]) -> usize {
+    panes_of(built)
+        .filter(|p| [panes::IDLE, panes::WAITING, panes::EXITED].iter().any(|s| p["state"] == *s))
+        .filter(|p| p["briefed"] != false || p["state"] == panes::EXITED)
+        .filter(|p| waiting.iter().any(|w| w["team"] == team && w["role"] == p["role"]))
+        .count()
 }
 
 /// Today's tokens, as each team's overview counts them, over the teams Assieme runs. A found team is the person's
@@ -329,7 +334,7 @@ impl Menubar {
                 });
             }
             shown.push(json!({"name": name, "where": "This Mac", "need": items.len(), "items": items,
-                              "review": to_review(name, waiting)}));
+                              "review": to_review(name, built, waiting)}));
         }
         shown.sort_by_key(|t| -t["need"].as_i64().unwrap_or(0)); // stable: what needs you first, otherwise as the Team tab lists them
         json!({"count": shown.iter().map(|t| t["need"].as_i64().unwrap_or(0)).sum::<i64>(), "teams": shown,
@@ -398,7 +403,8 @@ impl Menubar {
         let mut out = vec![];
         for (name, built, _) in teams {
             for a in asks(built) {
-                let key = format!("budget|{name}|{}|{}", text(a, "scope"), text(a, "fix"));
+                // without its fix: the button names an amount, which moves while the last of its use is still read
+                let key = format!("budget|{name}|{}|", text(a, "scope"));
                 out.push((
                     key,
                     event(
@@ -809,15 +815,33 @@ mod tests {
         assert_eq!(ladder.choose("need|shop|dev|waiting|", &e, now), None);
     }
 
+    /// The window's "7 to review" (listModel.ts): agents in Done with a change, not commits, and not one still working
+    /// or already removed (bug 70).
     #[test]
-    fn a_team_counts_the_changes_ready_to_review() {
+    fn a_team_counts_the_agents_with_a_change_to_review_as_the_window_does() {
         let w = [
-            json!({"team": "flow-demo", "ahead": 1}),
-            json!({"team": "flow-demo", "ahead": 2}),
-            json!({"team": "x", "ahead": 5}),
+            json!({"team": "flow", "role": "done", "ahead": 2}),
+            json!({"team": "flow", "role": "stopped", "ahead": 1}),
+            json!({"team": "flow", "role": "busy", "ahead": 3}),
+            json!({"team": "flow", "role": "removed", "ahead": 1}),
+            json!({"team": "x", "role": "nothing-yet", "ahead": 5}),
         ];
-        assert_eq!(to_review("flow-demo", &w), 3);
-        assert_eq!(to_review("shop", &w), 0);
+        let built = json!({"panes": [
+            {"role": "done", "state": "idle"}, {"role": "stopped", "state": "exited"},
+            {"role": "busy", "state": "working"}, {"role": "nothing-yet", "state": "idle"},
+        ]});
+        assert_eq!(to_review("flow", &built, &w), 2);
+        assert_eq!(to_review("shop", &built, &w), 0);
+    }
+
+    /// The amount on a pause's button can move while the pause lasts: that is still one notification.
+    #[test]
+    fn a_pause_whose_amount_changes_notifies_once() {
+        let key = |fix: &str| {
+            let built = json!({"budget": {"asks": [{"scope": "dev", "role": "dev", "fix": fix, "buttons": []}]}});
+            Menubar::budgets(&vec![("t".to_string(), built, BTreeMap::new())])[0].0.clone()
+        };
+        assert_eq!(key("add-267K"), key("add-268K"));
     }
 
     use crate::ladder::shadow::{Decision, record};
