@@ -135,6 +135,7 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             let quarter = (b.limits.get(scope).copied().unwrap_or(0) / 4).max(1);
             let its = if scope == TEAM { "the team’s" } else { "its" };
             let allowed = allowed.unwrap_or(0);
+            let add = if over { u - allowed + quarter } else { 0 }; // past what it already used, then a quarter more
             let detail = if over {
                 format!("{who} used {} of {its} {} tokens. ", words(u), words(allowed))
             } else {
@@ -145,8 +146,8 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
                "title": format!("{who} is paused at today’s limit"),
                "text": if over { "Carry on past today’s limit?" } else { "Carry on?" },
                "detail": detail + "Messages to it wait until you decide.",
-               "label": if over { format!("Add {} and carry on", words(quarter)) } else { "Carry on".into() },
-               "add": if over { u - allowed + quarter } else { 0 },
+               "label": if over { format!("Add {} and carry on", words(add)) } else { "Carry on".into() },
+               "add": add,
                "since_s": parse_ts(&json!(entry.at)).map(|at| (now - at).as_secs().max(0))})
         })
         .collect();

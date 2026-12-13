@@ -398,7 +398,8 @@ impl Menubar {
         let mut out = vec![];
         for (name, built, _) in teams {
             for a in asks(built) {
-                let key = format!("budget|{name}|{}|{}", text(a, "scope"), text(a, "fix"));
+                // without its fix: the button names an amount, which moves while the last of its use is still read
+                let key = format!("budget|{name}|{}|", text(a, "scope"));
                 out.push((
                     key,
                     event(
@@ -818,6 +819,16 @@ mod tests {
         ];
         assert_eq!(to_review("flow-demo", &w), 3);
         assert_eq!(to_review("shop", &w), 0);
+    }
+
+    /// The amount on a pause's button can move while the pause lasts: that is still one notification.
+    #[test]
+    fn a_pause_whose_amount_changes_notifies_once() {
+        let key = |fix: &str| {
+            let built = json!({"budget": {"asks": [{"scope": "dev", "role": "dev", "fix": fix, "buttons": []}]}});
+            Menubar::budgets(&vec![("t".to_string(), built, BTreeMap::new())])[0].0.clone()
+        };
+        assert_eq!(key("add-267K"), key("add-268K"));
     }
 
     use crate::ladder::shadow::{Decision, record};
