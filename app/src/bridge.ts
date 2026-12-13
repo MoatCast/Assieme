@@ -715,7 +715,7 @@ export const scheduleRunNow = (id: string) =>
   call<Schedule[]>("schedule.run_now", { id }, 120);
 
 // ---- Setup
-export type SetupStatus = { git: boolean; agents: Partial<Record<AgentKind, { installed: boolean; signed_in: boolean; connected?: boolean }>> };
+export type SetupStatus = { git: boolean; agents: Partial<Record<AgentKind, { installed: boolean; signed_in: boolean; connected?: boolean; connect_command?: string }>> };
 export type SetupCommands = Record<AgentKind, { name: string; install: string; signin: string; status: string }>;
 // The brain answers status in about 5 s, under the 20 s default call timeout.
 export const setupStatus = () => call<SetupStatus>("setup.status");

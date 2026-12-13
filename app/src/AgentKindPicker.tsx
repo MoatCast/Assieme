@@ -37,13 +37,13 @@ export default function AgentKindPicker({ value, installed, look, container, tea
 }) {
   const here = AGENT_KINDS.filter((k) => installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !installed[k.id]);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState<{ command?: string } | null>(null);
   // Antigravity's team tools come from Assieme's plugin: until it's in, picking it asks to connect first.
   const choose = async (agent: AgentKind) => {
     if (agent !== "antigravity" || agent === value) return onChange({ agent });
-    const connected = await setupStatus().then((s) => !!s.agents.antigravity?.connected, () => false);
-    if (connected) onChange({ agent });
-    else setConnecting(true);
+    const agy = await setupStatus().then((s) => s.agents.antigravity, () => undefined);
+    if (agy?.connected) onChange({ agent });
+    else setConnecting({ command: agy?.connect_command });
   };
   const text = label ?? kindName(value);
 
@@ -78,8 +78,8 @@ export default function AgentKindPicker({ value, installed, look, container, tea
         {children}
       </MenuButton>
       {connecting && createPortal(
-        <ConnectSheet onClose={() => setConnecting(false)}
-          onConnected={() => { setConnecting(false); onChange({ agent: "antigravity" }); }} />, document.body)}
+        <ConnectSheet command={connecting.command} onClose={() => setConnecting(null)}
+          onConnected={() => { setConnecting(null); onChange({ agent: "antigravity" }); }} />, document.body)}
     </>
   );
 }

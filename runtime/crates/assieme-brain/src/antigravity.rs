@@ -49,14 +49,19 @@ pub fn connected(agy: &Path) -> bool {
     serde_json::from_str::<Value>(&text).is_ok_and(|c| c["mcpServers"][NAME]["command"] == program())
 }
 
-/// Install the plugin in a setup terminal the person can watch: the shown command is what runs.
+/// What `connect` runs; the app shows it before the person agrees.
+pub fn connect_command(agy: &Path) -> String {
+    let quote = |s: &Path| {
+        shlex::try_quote(&s.to_string_lossy()).map_or_else(|_| s.to_string_lossy().into_owned(), |q| q.into_owned())
+    };
+    format!("{} plugin install {}", quote(agy), quote(&plugin_dir()))
+}
+
+/// Install the plugin in a setup terminal the person can watch.
 pub fn connect(rt: &Runtime) -> Result<Value, SetupError> {
     let Some(agy) = crate::setup::agent_path("agy") else {
         return Err(SetupError::Failed("Antigravity isn't installed yet.".into()));
     };
-    let plugin = build_plugin(None).map_err(|e| SetupError::Failed(e.to_string()))?;
-    let quote = |s: &Path| {
-        shlex::try_quote(&s.to_string_lossy()).map_or_else(|_| s.to_string_lossy().into_owned(), |q| q.into_owned())
-    };
-    crate::setup::start(rt, "antigravity", "connect", &format!("{} plugin install {}", quote(&agy), quote(&plugin)))
+    build_plugin(None).map_err(|e| SetupError::Failed(e.to_string()))?;
+    crate::setup::start(rt, "antigravity", "connect", &connect_command(&agy))
 }

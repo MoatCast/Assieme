@@ -15,9 +15,9 @@ beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
 
 test("asks first, with the exact command; Not now changes nothing", async () => {
   const onClose = vi.fn();
-  render(<ConnectSheet onConnected={() => {}} onClose={onClose} />);
+  render(<ConnectSheet command="/opt/bin/agy plugin install /state/agy-plugin" onConnected={() => {}} onClose={onClose} />);
   screen.getByRole("heading", { name: "Connect Assieme to Antigravity?" });
-  screen.getByText("agy plugin install ~/.local/state/assieme/agy-plugin");
+  screen.getByText("/opt/bin/agy plugin install /state/agy-plugin");
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(onClose).toHaveBeenCalled();
   expect(b.connectAntigravity).not.toHaveBeenCalled();

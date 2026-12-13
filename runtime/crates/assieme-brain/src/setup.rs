@@ -235,7 +235,7 @@ fn signed_in(path: &Path, name: &str) -> bool {
     }
 }
 
-/// `{git, agents: {name: {installed, signed_in, connected?}}}`.
+/// `{git, agents: {name: {installed, signed_in, connected?, connect_command?}}}`.
 fn status_with(paths: &BTreeMap<&str, Option<PathBuf>>) -> Value {
     // Side by side, so two hanging commands still answer in one timeout.
     let signed: BTreeMap<&str, bool> = std::thread::scope(|s| {
@@ -250,6 +250,7 @@ fn status_with(paths: &BTreeMap<&str, Option<PathBuf>>) -> Value {
     if let Some(agy) = &paths["antigravity"] {
         // its team tools come from Assieme's plugin, installed with the person's OK
         agents["antigravity"]["connected"] = json!(crate::antigravity::connected(agy));
+        agents["antigravity"]["connect_command"] = json!(crate::antigravity::connect_command(agy));
     }
     json!({"git": git_ready(), "agents": agents})
 }

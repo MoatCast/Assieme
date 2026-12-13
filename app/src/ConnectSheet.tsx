@@ -5,12 +5,11 @@ import useModal from "./useModal";
 import { errorText } from "./format";
 import "./ui/ui.css";
 
-// shortcut: the folder as it is with the default state folder; the brain builds it wherever its state lives.
-const COMMAND = "agy plugin install ~/.local/state/assieme/agy-plugin";
-
 /** Paper "v2 — Antigravity: connect Assieme": the person's OK before Assieme's plugin goes into Antigravity, then the
  *  install in a terminal they can watch. Only a fresh status saying it's connected counts as done. */
-export default function ConnectSheet({ onConnected, onClose, pollMs = 1500 }: {
+export default function ConnectSheet({ command, onConnected, onClose, pollMs = 1500 }: {
+  /** What Connect runs, from the background service; left out when it didn't say. */
+  command?: string;
   onConnected: () => void;
   onClose: () => void;
   pollMs?: number;
@@ -75,8 +74,7 @@ export default function ConnectSheet({ onConnected, onClose, pollMs = 1500 }: {
           <div className="sheet-terminal"><Terminal key={address} session="assieme" address={address} /></div>
         ) : (
           <div className="sheet-command">
-            <p>The exact command, if you want to check it</p>
-            <code>{COMMAND}</code>
+            {command && <><p>The exact command, if you want to check it</p><code>{command}</code></>}
             <p>Turn it off any time with agy plugin disable assieme, or remove it with agy plugin uninstall assieme.</p>
           </div>
         )}

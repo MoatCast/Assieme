@@ -15,13 +15,14 @@ const status = (connected: boolean) => ({ git: true, agents: { antigravity: { in
 beforeEach(() => vi.clearAllMocks());
 
 test("Antigravity before it is connected opens Connect, and is picked only once it is", async () => {
-  b.setupStatus.mockResolvedValue(status(false));
+  b.setupStatus.mockResolvedValue({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected: false, connect_command: "/opt/agy plugin install /state/agy-plugin" } } });
   const onChange = vi.fn();
   render(<AgentKindPicker look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
   await flush();
   screen.getByRole("dialog", { name: "Connect Assieme to Antigravity" });
+  screen.getByText("/opt/agy plugin install /state/agy-plugin"); // as the service runs it
   expect(onChange).not.toHaveBeenCalled();
 });
 
