@@ -19,7 +19,8 @@ vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals
 vi.mock("./Board", () => ({ default: () => <div data-testid="panel-board" /> }));
 vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" /> }));
 
-import Window, { initialSelection, lastActivity } from "./Window";
+import Window, { lastActivity } from "./Window";
+import { initialSelection } from "./useWindowSelection";
 import { listModel } from "./listModel";
 import { flush } from "./test/helpers";
 import windowCss from "./Window.css?raw";

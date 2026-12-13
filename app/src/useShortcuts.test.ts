@@ -4,7 +4,7 @@ import { useShortcuts } from "./useShortcuts";
 
 afterEach(() => { document.body.innerHTML = ""; });
 
-const handlers = () => ({ palette: vi.fn(), agent: vi.fn(), needsYou: vi.fn(), newTeam: vi.fn(), settings: vi.fn(), view: vi.fn(), review: vi.fn(), sendHeld: vi.fn() });
+const handlers = () => ({ palette: vi.fn(), list: vi.fn(), agent: vi.fn(), needsYou: vi.fn(), newTeam: vi.fn(), settings: vi.fn(), view: vi.fn(), review: vi.fn(), sendHeld: vi.fn() });
 
 test("⌘⌥1–4, ⌘⌥R and ⌘⇧M act from the list, by physical key", () => {
   const h = handlers();
@@ -17,7 +17,7 @@ test("⌘⌥1–4, ⌘⌥R and ⌘⇧M act from the list, by physical key", () =
   expect(h.sendHeld).toHaveBeenCalled();
 });
 
-test("in a text field or the terminal only ⌘K works: ⌘⇧M and the views stay the field's", () => {
+test("in a text field or the terminal only ⌘K and ⌘L work: ⌘⇧M and the views stay the field's", () => {
   const h = handlers();
   renderHook(() => useShortcuts(h));
   const field = document.body.appendChild(document.createElement("textarea"));
@@ -28,4 +28,6 @@ test("in a text field or the terminal only ⌘K works: ⌘⇧M and the views sta
   expect(h.sendHeld).not.toHaveBeenCalled();
   expect(h.view).not.toHaveBeenCalled();
   expect(h.palette).toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "l", code: "KeyL", metaKey: true });
+  expect(h.list).toHaveBeenCalled();
 });
