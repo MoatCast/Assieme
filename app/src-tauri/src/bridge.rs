@@ -92,12 +92,17 @@ pub fn call_at(sock: &Path, method: &str, params: Value) -> Result<Value, String
 
 /// A terminal's screen and history as `text`, and `how` it was read: the only access to sessions other than `assieme`.
 pub fn read_text_at(sock: &Path, address: &str) -> Result<Value, String> {
-    call_at(
+    call_at_with(
         sock,
         "terminal.read",
         json!({"terminal": address, "lines": 2000}),
+        READ_WAIT,
     )
 }
+
+/// The core scrolls a full-screen agent to read its history: up to 15 s, then up to 30 s to put a slow one back
+/// (`limit` and `SLOW_RESTORE_MAX` in stitch.rs).
+const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// History lines a terminal shows above its screen; `HISTORY` in Terminal.tsx keeps as many.
 const HISTORY: usize = 10_000;
@@ -527,6 +532,17 @@ mod real {
     use super::*;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
+
+    /// Point it at a slow full-screen agent with a long history: the app must still be waiting when the read ends.
+    #[test]
+    #[ignore]
+    fn real_core_long_read() {
+        let address = std::env::var("ASSIEME_REAL_TERMINAL").expect("set ASSIEME_REAL_TERMINAL");
+        let started = std::time::Instant::now();
+        let mut r = read_text_at(&core_socket("assieme"), &address).unwrap();
+        let rows = r["text"].take().as_str().unwrap().lines().count();
+        println!("{rows} rows in {:?}: {r}", started.elapsed());
+    }
 
     #[test]
     #[ignore]

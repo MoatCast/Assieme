@@ -140,6 +140,10 @@ const STEP: Duration = Duration::from_millis(120);
 /// quickly (3 rows, then 7, 12, 18; back to 3 after 60 ms), until two pages no longer overlap.
 const REST: Duration = Duration::from_millis(80);
 const RESTORE_MAX: Duration = Duration::from_secs(10);
+/// The longest a very slow app gets to be put back. `READ_WAIT` in the app's bridge.rs outlasts it and `limit`.
+const SLOW_RESTORE_MAX: Duration = Duration::from_secs(30);
+/// How long a person's keys still wait for the view once the agent works, prints, or they typed.
+const HURRY: Duration = Duration::from_secs(1);
 /// The longest a step may stretch to for a slow app.
 const MAX_PACE: Duration = Duration::from_secs(1);
 
@@ -250,9 +254,9 @@ impl Core {
                 None => {
                     // A key (or the time limit) mid-probe. At the bottom the probe
                     // did nothing; above it, it moved the view down: undo only that.
-                    // A screen that never settles can't be judged: leave it.
-                    let short = Instant::now() + MAX_PACE * 2;
-                    if self.quiet_page(id, short).await.is_some_and(|now| !similar(&now, &initial)) {
+                    // A screen that never settles can't be judged: leave it, and soon, as a key may wait.
+                    let short = Instant::now() + MAX_PACE + STEP * 2;
+                    if self.quiet_page(id, short, false).await.is_some_and(|now| !similar(&now, &initial)) {
                         self.undo_probe(id).await;
                     }
                     return None;
@@ -286,7 +290,9 @@ impl Core {
                     // A slow redraw looks like the top: believe it after two quiet
                     // steps and then a quiet second (wheel events may still be queued).
                     Merge::Unchanged if step_over && still => {
-                        let Some(last) = self.quiet_page(id, deadline).await else {
+                        // An agent that started printing never goes quiet: don't wait for it to the end.
+                        let soon = deadline.min(Instant::now() + MAX_PACE * 4);
+                        let Some(last) = self.quiet_page(id, soon, true).await else {
                             valid = false;
                             break 'scroll;
                         };
@@ -310,14 +316,14 @@ impl Core {
             }
         }
         self.wheel(id, false, ups);
-        let restored = self.put_back(id, &initial, &mut pace, ups).await;
+        let restored = self.put_back(id, &initial, &mut pace, ups, history.len()).await;
         (valid && restored).then_some(Capture { rows: history, screen: initial.len(), top })
     }
 
     /// The probe moved a view someone scrolled up: one notch back, then let it draw.
     async fn undo_probe(&self, id: u32) {
         self.wheel(id, true, 1);
-        let _ = self.quiet_page(id, Instant::now() + MAX_PACE * 2).await;
+        let _ = self.quiet_page(id, Instant::now() + MAX_PACE * 2, false).await;
     }
 
     fn wheel(&self, id: u32, up: bool, notches: usize) {
@@ -393,10 +399,10 @@ impl Core {
 
     /// The screen once a whole `MAX_PACE` passed with nothing printed: every
     /// queued wheel step has been drawn.
-    async fn quiet_page(&self, id: u32, deadline: Instant) -> Option<Vec<String>> {
+    async fn quiet_page(&self, id: u32, deadline: Instant, stoppable: bool) -> Option<Vec<String>> {
         loop {
             let mut quiet = MAX_PACE;
-            if let (rows, true) = self.next_page(id, Instant::now(), &mut quiet, deadline, false).await? {
+            if let (rows, true) = self.next_page(id, Instant::now(), &mut quiet, deadline, stoppable).await? {
                 return Some(rows);
             }
         }
@@ -404,23 +410,37 @@ impl Core {
 
     /// Scrolls down until the screen matches where it started. A slow app gets
     /// as long as its `steps` queued wheel steps take at its pace.
-    async fn put_back(&self, id: u32, initial: &[String], pace: &mut Duration, steps: usize) -> bool {
-        let deadline = Instant::now() + RESTORE_MAX.max(*pace * steps as u32 + MAX_PACE);
+    /// An agent that works or prints may never match again, and a person's keys must not wait for it: then this
+    /// queues enough steps to reach the bottom from `rows` up, and ends soon. Keys queue behind those steps.
+    async fn put_back(&self, id: u32, initial: &[String], pace: &mut Duration, steps: usize, rows: usize) -> bool {
+        let mut deadline = Instant::now() + RESTORE_MAX.max(*pace * steps as u32 + MAX_PACE).min(SLOW_RESTORE_MAX);
+        let start = identities(initial);
+        let (mut back, mut hurry) = (false, false);
         loop {
-            let Some((rows, over)) = self.next_page(id, Instant::now(), pace, deadline, false).await else {
-                return false;
-            };
-            if similar(&rows, initial) {
-                // A slow app may still have wheel events queued: believe it once
-                // a whole second passed with nothing printed.
-                match self.quiet_page(id, deadline).await {
-                    Some(rows) if similar(&rows, initial) => return true,
-                    Some(_) => continue,
-                    None => return false,
+            // A slow app may still have wheel events queued: believe it once
+            // a whole second passed with nothing printed.
+            let mut quiet = MAX_PACE;
+            let wait = if back { &mut quiet } else { &mut *pace };
+            let page = self.next_page(id, Instant::now(), wait, deadline, !hurry).await;
+            let mut newer = false;
+            if let Some((now, over)) = &page {
+                let was_back = std::mem::replace(&mut back, similar(now, initial));
+                // New output pushed the start up: past it, so at the bottom.
+                newer = !back && alignment(&identities(now), &start).is_some();
+                if (hurry && (back || newer)) || (was_back && back && *over) {
+                    return back;
                 }
+                if *over && !back && !hurry {
+                    self.wheel(id, false, (initial.len() / 2).max(1));
+                }
+            } else if hurry || !self.interrupted(id) {
+                return false;
             }
-            if over {
-                self.wheel(id, false, (initial.len() / 2).max(1));
+            if !hurry && (page.is_none() || newer) {
+                hurry = true;
+                deadline = deadline.min(Instant::now() + HURRY);
+                // Each step moves one row or more; past the bottom they do nothing.
+                self.wheel(id, false, rows.saturating_sub(steps));
             }
         }
     }
