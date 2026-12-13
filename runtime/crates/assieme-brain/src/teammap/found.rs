@@ -34,14 +34,9 @@ pub(super) fn repository(cwd: &str) -> String {
         })
         .flatten()
         .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-        .filter(|c| !c.as_os_str().is_empty());
-    let got = match asked {
-        Some(c) if c.file_name().is_some_and(|f| f == ".git") => c.parent().map(|p| p.to_string_lossy().into_owned()),
-        Some(c) => Some(c.to_string_lossy().into_owned()),
-        None => None,
-    };
-    let got = got.unwrap_or_else(|| cwd.to_string());
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|c| !c.is_empty());
+    let got = asked.map_or_else(|| cwd.to_string(), |c| crate::worktree::checkout_of(&c).unwrap_or(c));
     lock(&KNOWN).insert(cwd.into(), got.clone());
     got
 }

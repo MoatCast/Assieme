@@ -364,6 +364,13 @@ pub fn branch_of(team: &Team, role: &Role) -> String {
     }
 }
 
+/// The main checkout that `git rev-parse --git-common-dir`'s answer belongs to; None for a repository without one
+/// above it (a bare one, a submodule). Callers ask git themselves: their time limits, container guard and fallback
+/// differ.
+pub fn checkout_of(common_dir: &str) -> Option<String> {
+    (util::base_name(common_dir) == ".git").then(|| util::dir_name(common_dir))
+}
+
 fn same_repo(project: &str, path: &str) -> bool {
     let common = |p: &str| run(p, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     let (a, b) = (common(project), common(path));
@@ -567,6 +574,19 @@ mod tests {
         assert!(run(&p, &["add", "."]).ok);
         assert!(run(&p, &["commit", "-q", "-m", "first"]).ok);
         (dir, p)
+    }
+
+    #[test]
+    fn the_main_checkout_is_the_folder_above_its_git_folder() {
+        let cases = [
+            ("/p/app/.git", Some("/p/app")),
+            ("/.git", Some("/")),
+            ("/p/app.git", None),              // a bare repository
+            ("/p/app/.git/modules/lib", None), // a submodule
+        ];
+        for (common_dir, main) in cases {
+            assert_eq!(checkout_of(common_dir).as_deref(), main, "{common_dir}");
+        }
     }
 
     #[test]

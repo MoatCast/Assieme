@@ -7,7 +7,7 @@
 //! Everything here only reads. It never writes, moves or deletes the other tool's files, opens databases read-only, and
 //! never sends to or stops another tool's terminals.
 use crate::prelude::*;
-use crate::util::{base_name, dir_name, lock};
+use crate::util::{base_name, lock};
 use rusqlite::types::Value as Sql;
 use serde::Serialize;
 use serde_json::json;
@@ -214,8 +214,7 @@ fn main_checkout(folder: &str, deadline: Instant) -> std::io::Result<Option<Stri
     if !r.status.success() {
         return Ok(None);
     }
-    let common = out(&r);
-    Ok(if base_name(&common) == ".git" { Some(dir_name(&common)) } else { None })
+    Ok(crate::worktree::checkout_of(&out(&r)))
 }
 
 /// The main checkout of each repository the sessions ran in, once each, in the order first seen.
