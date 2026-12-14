@@ -329,6 +329,31 @@ fn planned_restart_restores_the_exact_screen() {
 }
 
 #[test]
+fn a_crash_after_a_planned_restart_still_recovers_the_screen() {
+    let s = Session::new();
+    let go = s.root.join("go");
+    let script = format!("echo before; while [ ! -e {} ]; do sleep 0.02; done; echo after; sleep 100", go.display());
+    let t = run(&s, &["sh", "-c", &script]);
+    wait_text(&s, &t, "before");
+    let old = status(&s)["pid"].as_i64().unwrap();
+
+    let new = s.json(&["server", "restart"])["pid"].as_i64().unwrap();
+    wait_until("old core exit", || !pid_alive(old));
+    wait_until("planned restart restored the screen", || {
+        let text = text(&s, &t);
+        get(&s, &t)["screen"] == "exact" && text.matches("before").count() == 1
+    });
+
+    kill9(new);
+    std::fs::write(&go, "").unwrap();
+    wait_text(&s, &t, "after");
+
+    let text = text(&s, &t);
+    assert_eq!(text.matches("before").count(), 1, "snapshot prefix lost or replayed twice: {text:?}");
+    assert_eq!(text.matches("after").count(), 1, "tail suffix lost or replayed twice: {text:?}");
+}
+
+#[test]
 fn restarting_waits_for_the_old_cores_lock_after_its_connection_closes() {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
@@ -594,6 +619,33 @@ fn a_draining_holder_keeps_its_programs_and_refuses_new_work_after_reconnect() {
     assert_eq!((kind, id), (proto::SPAWN_FAILED, 2));
     assert!(proto::parse::<proto::SpawnFailed>(&payload).unwrap().error.contains("draining"));
     assert!(pid_alive(pid));
+    raw_send(&mut next, proto::json_frame(proto::GOODBYE, 0, &proto::Goodbye::Shutdown));
+    assert_eq!(proto::read(&mut next).unwrap().unwrap().0, proto::BYE);
+}
+
+#[test]
+fn handover_offsets_follow_tail_trimming() {
+    let s = Session::new();
+    let (_holder, socket) = raw_holder(&s, "trimmed-offsets");
+    let (mut core, _) = raw_hello(&socket);
+    let total = (1 << 20) + 5;
+    raw_spawn(&mut core, 1, &["sh", "-c", &format!("head -c {total} /dev/zero | tr '\\0' x; sleep 100")]);
+    let mut received = 0;
+    while received < total {
+        let (kind, _, payload) = proto::read(&mut core).unwrap().unwrap();
+        if kind == proto::OUTPUT {
+            received += payload.len();
+        }
+    }
+    raw_send(&mut core, proto::json_frame(proto::GOODBYE, 0, &proto::Goodbye::Handover));
+    assert_eq!(proto::read(&mut core).unwrap().unwrap().0, proto::BYE);
+
+    let (mut next, welcome) = raw_hello(&socket);
+    let held = &welcome.terminals[0];
+    assert_eq!((held.raw_offset, held.saved_offset), (5, total as u64));
+    let (kind, _, tail) = proto::read(&mut next).unwrap().unwrap();
+    assert_eq!(kind, proto::TAIL);
+    assert_eq!(tail.len(), 1 << 20);
     raw_send(&mut next, proto::json_frame(proto::GOODBYE, 0, &proto::Goodbye::Shutdown));
     assert_eq!(proto::read(&mut next).unwrap().unwrap().0, proto::BYE);
 }

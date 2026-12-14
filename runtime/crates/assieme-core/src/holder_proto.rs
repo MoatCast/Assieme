@@ -99,6 +99,12 @@ pub struct HeldTerminal {
     pub cols: u16,
     pub rows: u16,
     pub exit: Option<Exit>,
+    /// Position in everything the program printed of the first byte in this terminal's `TAIL` frame.
+    #[serde(default)]
+    pub raw_offset: u64,
+    /// Position up to which the screen saved at the last handover covers that output.
+    #[serde(default)]
+    pub saved_offset: u64,
 }
 
 #[derive(Serialize, Deserialize)]

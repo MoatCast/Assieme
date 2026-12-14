@@ -26,6 +26,8 @@ struct Term {
     cols: u16,
     rows: u16,
     tail: VecDeque<u8>,
+    raw_offset: u64,
+    saved_offset: u64,
     exit: Option<Exit>,
     /// Its program was waited for: its pid may belong to someone else now. Set
     /// before `exit`, which waits for the last output.
@@ -211,7 +213,15 @@ impl Holder {
                     .iter()
                     .map(|id| {
                         let t = &st.terms[id];
-                        HeldTerminal { id: *id, pid: t.pid, cols: t.cols, rows: t.rows, exit: t.exit }
+                        HeldTerminal {
+                            id: *id,
+                            pid: t.pid,
+                            cols: t.cols,
+                            rows: t.rows,
+                            exit: t.exit,
+                            raw_offset: t.raw_offset,
+                            saved_offset: t.saved_offset,
+                        }
                     })
                     .collect(),
             };
@@ -290,8 +300,9 @@ impl Holder {
                         return Ok(());
                     }
                     if mode == Goodbye::Handover {
-                        // The core saved screens up to here; the next one replays only what follows.
-                        st.terms.values_mut().for_each(|t| t.tail.clear());
+                        // The core saved screens up to here; the next one replays only what follows. The covered
+                        // output is kept: a core that crashes before its own handover needs it to rebuild the screen.
+                        st.terms.values_mut().for_each(|t| t.saved_offset = t.raw_offset + t.tail.len() as u64);
                     }
                     if mode == Goodbye::Shutdown {
                         // A spawn may have completed after the core gave up waiting.
@@ -368,6 +379,8 @@ impl Holder {
                         cols: spec.cols,
                         rows: spec.rows,
                         tail: VecDeque::new(),
+                        raw_offset: 0,
+                        saved_offset: 0,
                         exit: None,
                         reaped: false,
                         reader_done: false,
@@ -398,6 +411,7 @@ impl Holder {
             t.tail.extend(&buf[..n]);
             let excess = t.tail.len().saturating_sub(TAIL_BYTES);
             t.tail.drain(..excess);
+            t.raw_offset += excess as u64;
             self.to_core(&mut st, &proto::frame(proto::OUTPUT, id, &buf[..n]));
             // A core that falls behind slows its programs, as a PTY nobody reads would.
             let Some(backlog) = st.core.as_ref().map(|c| c.backlog.clone()).filter(|b| b.over(BACKLOG_BYTES)) else {
