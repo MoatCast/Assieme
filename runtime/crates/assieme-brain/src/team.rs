@@ -17,6 +17,8 @@ pub const BRIEFED: &str = "assieme.briefed";
 pub const KIND: &str = "assieme.kind";
 /// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
 pub const RUN: &str = "assieme.run";
+/// The conversation an agent was started in, when Assieme chose it.
+pub const SESSION: &str = "assieme.session";
 
 /// How Add agent's First task begins in the agent's brief: an agent with one starts on it, it doesn't wait for work.
 pub const FIRST_TASK: &str = "Your first task: ";
@@ -102,6 +104,7 @@ pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
         rt.kill(a)?;
     }
     crate::bridge::revoke(&live);
+    crate::comeback::withdraw(name, None);
     Ok(live.len())
 }
 
@@ -357,6 +360,9 @@ struct Pending {
     /// Which terminal of that id: a core that lost its state gives ids again.
     #[serde(default)]
     created_ms: Option<u64>,
+    /// What an agent back in its conversation is told, in place of its brief.
+    #[serde(default)]
+    text: Option<String>,
 }
 
 impl Pending {
@@ -390,6 +396,11 @@ fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTr
 /// its label is still to set. The window says a brief is coming only while one is.
 pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
+}
+
+/// Whether an agent back in its conversation still has to be told to carry on.
+pub fn owes_message(rt: &Runtime, t: &str) -> bool {
+    pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.text.is_some())
 }
 
 /// A start that ended before the brief keeps watching the agent until it is ready, then sends it: answered, Codex's

@@ -212,6 +212,9 @@ impl Signals {
 
     /// Stores one signal with the next seq; the oldest goes past SIGNALS_KEEP. Returns its seq.
     pub fn add(&self, mut s: Signal) -> u64 {
+        if s.event == (Event::Prompt {}) {
+            crate::comeback::prompted(&s.terminal, &s.session, s.at_ms); // its own file lock: never under this one
+        }
         let mut guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (next, kept) = &mut *guard;
         *next += 1;

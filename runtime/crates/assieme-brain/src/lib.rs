@@ -25,6 +25,7 @@ pub mod brief;
 pub mod bringover;
 pub mod budget;
 pub mod cli;
+pub mod comeback;
 pub mod connect;
 pub mod container;
 pub mod detect;

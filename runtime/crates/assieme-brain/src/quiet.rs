@@ -105,9 +105,14 @@ pub fn write_json(path: &Path, data: &Value) -> std::io::Result<()> {
 
 /// Held while changing held.json: shims in several agents and the deliverer take turns.
 pub fn locked() -> std::io::Result<Locked> {
+    lock_file("held.lock")
+}
+
+/// Takes this lock file of the state folder, waiting for it.
+pub(crate) fn lock_file(name: &str) -> std::io::Result<Locked> {
     let dir = state_dir();
     std::fs::create_dir_all(&dir)?;
-    let file = std::fs::File::create(dir.join("held.lock"))?;
+    let file = std::fs::File::create(dir.join(name))?;
     // flock: every process that takes this lock takes the same one.
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -115,7 +120,7 @@ pub fn locked() -> std::io::Result<Locked> {
     Ok(Locked(file))
 }
 
-/// The lock on `held.lock`, released when dropped (closing the file releases it).
+/// A lock file taken, released when dropped (closing the file releases it).
 pub struct Locked(pub std::fs::File);
 
 /// Called with a delivered batch of notes and why it went now.

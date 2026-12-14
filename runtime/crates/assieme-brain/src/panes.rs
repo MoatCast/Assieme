@@ -197,7 +197,7 @@ fn latest(rows: Vec<Value>) -> Vec<Value> {
 }
 
 /// The program an argv runs: past a leading `env` and its KEY=VALUE words (the push block wraps agents in them).
-fn program(argv: &Value) -> String {
+pub(crate) fn program(argv: &Value) -> String {
     let words: Vec<&str> = argv.as_array().map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect());
     let base = |w: &str| Path::new(w).file_name().map_or(String::new(), |f| f.to_string_lossy().into());
     let from = words.iter().position(|w| base(w) != "env" && !w.contains('=')).unwrap_or(words.len().saturating_sub(1));

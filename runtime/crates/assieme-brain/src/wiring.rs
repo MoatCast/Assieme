@@ -54,7 +54,11 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let previews = Arc::new(preview::Previews::new(reviews.clone()));
     previews.stop_left_behind();
     let stopper = previews.clone();
-    reviews.set_on_archive(Box::new(move |team, role| stopper.stop(team, role))); // archiving a review stops its preview
+    // merging or discarding an agent's work stops its preview, and leaves none to bring back
+    reviews.set_on_archive(Box::new(move |team, role| {
+        crate::comeback::withdraw(team, Some(role));
+        stopper.stop(team, role)
+    }));
     let menu = Arc::new(menubar::Menubar::new(brain.clone(), reviews.clone()));
     let watching = {
         let menu = menu.clone();
@@ -244,6 +248,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let methods = fill(actions::handlers(fill(vec![])));
     bridge::start(methods.clone(), "127.0.0.1"); // container agents' team tools
     let _ = settings::migrate(None); // a settings problem must not stop the brain
+    crate::comeback::forget_look(); // its first look settles what was cut off meanwhile
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
     let mut steps = Loop::default();

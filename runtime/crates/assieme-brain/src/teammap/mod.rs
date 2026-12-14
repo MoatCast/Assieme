@@ -8,7 +8,9 @@ use crate::prelude::*;
 use crate::quiet::real_opt as real;
 use crate::server::arg;
 use crate::util::{self, lock, text};
-use crate::{activity, adapters, agenttools, budget, fixes, improve, limits, live, newteam, panes, quiet, report};
+use crate::{
+    activity, adapters, agenttools, budget, comeback, fixes, improve, limits, live, newteam, panes, quiet, report,
+};
 use crate::{settings, status, tasks, team};
 use jiff::tz::TimeZone;
 use serde_json::json;
@@ -88,6 +90,7 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), team_name) {
         let _ = newteam::forget_role(&folder, role);
     }
+    comeback::withdraw(team_name, Some(role));
     let reason = "You removed it from the team. Its branch and files stay.";
     live::record(live::Record {
         action: "stop_agent",
@@ -808,20 +811,23 @@ impl Brain {
         self.act_on_nudges(&st, now);
         let (limited, paused) = (budget::teams(), fixes::paused_teams()); // a pause ends by itself even once every fix asks first
         let auto = st["fixes"].as_object().is_some_and(|f| f.values().any(|v| v == "auto"));
-        if limited.is_empty() && !auto && paused.is_empty() {
-            return vec![];
-        }
-        let names: BTreeSet<String> = self
-            .assieme_rows(None)
+        let listed = status::now_utc().as_millisecond(); // before the list: what is done after it, it doesn't show
+        let Ok(rows) = self.rt.list(&BTreeMap::new(), true) else { return vec![] }; // no answer decides nothing
+        let names: BTreeSet<String> = rows
             .iter()
             .filter(|r| r["state"] == "live")
             .map(|r| text(&r["labels"], team::TEAM).to_string())
+            .filter(|n| !n.is_empty())
             .collect();
-        let views: BTreeMap<String, Value> = names
-            .iter()
-            .filter(|n| auto || limited.contains(*n) || paused.contains(*n))
-            .map(|n| (n.clone(), self.built(n, now).0))
-            .collect();
+        let mut views: BTreeMap<String, Value> = names.iter().map(|n| (n.clone(), self.built(n, now).0)).collect();
+        let boot = assieme_core::platform::boot_id().ok().flatten();
+        let dirs = comeback::Dirs { claude: &self.claude_dir, codex: &self.codex_dir };
+        let at = comeback::Now { ms: listed, boot: boot.as_deref() };
+        comeback::look(&self.rt, &rows, &views, &self.starter.scheduled(), &dirs, &at);
+        if limited.is_empty() && !auto && paused.is_empty() {
+            return vec![];
+        }
+        views.retain(|n, _| auto || limited.contains(n) || paused.contains(n));
         for n in names.intersection(&limited) {
             budget::check(n, &views[n], &self.rt, now, announce, None);
         }

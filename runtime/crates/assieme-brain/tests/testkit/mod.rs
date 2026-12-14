@@ -138,7 +138,11 @@ pub fn listing_core(sock: &Path, rows: Value) -> Arc<Mutex<Vec<(String, String)>
 pub struct FakeCore {
     pub log: Arc<Mutex<Vec<Value>>>,
     answers: Arc<Mutex<HashMap<&'static str, Value>>>,
+    each: Arc<Mutex<HashMap<&'static str, (usize, Each)>>>,
 }
+
+/// Answers the nth request (from 1) for a method, given its params.
+type Each = Box<dyn Fn(usize, &Value) -> Value + Send>;
 
 impl FakeCore {
     pub fn start(sock: &Path, answers: HashMap<&'static str, Value>) -> FakeCore {
@@ -162,6 +166,8 @@ impl FakeCore {
         let kept = log.clone();
         let answers = Arc::new(Mutex::new(answers));
         let shared = answers.clone();
+        let each: Arc<Mutex<HashMap<&'static str, (usize, Each)>>> = Arc::default();
+        let by_turn = each.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let mut conn = BufReader::new(conn);
@@ -170,7 +176,12 @@ impl FakeCore {
                     let req: Value = serde_json::from_str(&line).unwrap();
                     kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
                     let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
-                    let answer = shared.lock().unwrap().get(req["method"].as_str().unwrap_or_default()).cloned();
+                    let method = req["method"].as_str().unwrap_or_default();
+                    let turn = by_turn.lock().unwrap().get_mut(method).map(|(n, f)| {
+                        *n += 1;
+                        f(*n, &req["params"])
+                    });
+                    let answer = turn.or_else(|| shared.lock().unwrap().get(method).cloned());
                     let reply = match answer {
                         Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
                         Some(_) => {
@@ -185,7 +196,13 @@ impl FakeCore {
                 }
             }
         });
-        FakeCore { log, answers }
+        FakeCore { log, answers, each }
+    }
+
+    /// From now on, answer each request for `method` with `f` (its turn from 1, its params): each `terminal.run` gets
+    /// its own address, say.
+    pub fn answer_each(&self, method: &'static str, f: impl Fn(usize, &Value) -> Value + Send + 'static) {
+        self.each.lock().unwrap().insert(method, (0, Box::new(f)));
     }
 
     /// From now on, answer `method` with `result` (a screen that changes, say).

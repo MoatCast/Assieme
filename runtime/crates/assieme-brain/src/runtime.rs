@@ -268,7 +268,9 @@ impl Runtime {
     }
 
     pub fn kill(&self, t: &str) -> Result<(), RuntimeError> {
-        self.call("terminal.kill", json!({"terminal": t})).map(drop)
+        self.call("terminal.kill", json!({"terminal": t}))?;
+        crate::comeback::ended(t); // stopped, not cut off: it is never offered back
+        Ok(())
     }
 
     /// This machine's terminals. Another machine's (`gpu-box/t7`) belong to the brain there.

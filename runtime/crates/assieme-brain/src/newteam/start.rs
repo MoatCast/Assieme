@@ -58,6 +58,11 @@ impl Starter {
         Starter { rt, teams, scheduled, recs: Mutex::default() }
     }
 
+    /// The teams of scheduled runs.
+    pub(crate) fn scheduled(&self) -> BTreeSet<String> {
+        (self.scheduled)()
+    }
+
     pub fn project_of(&self, name: &str) -> Option<String> {
         // None: started from the command line, or the folder is gone
         read_toml(&team_folder(&self.teams, name).ok()?.join("team.toml"))?.get("project")?.as_str().map(String::from)
@@ -77,7 +82,7 @@ impl Starter {
         if starting.is_some() {
             return starting;
         }
-        let sched = (self.scheduled)();
+        let sched = self.scheduled();
         let rows = team::status(&self.rt, None).unwrap_or_default();
         rows.iter()
             .filter(|r| r["state"] == "live")
@@ -120,7 +125,7 @@ impl Starter {
             if st.1.contains_key(&project) || open.iter().any(|r| r["project"] == project.as_str()) {
                 return Err(NewTeamError::new("start", "This team is still starting.").into());
             }
-            let sched = (self.scheduled)();
+            let sched = self.scheduled();
             let mine: BTreeSet<&str> = roles.iter().filter_map(|r| str_of(r, "name")).collect();
             let blocks = |other: &str| {
                 // worktrees are per role name: these would share one; else New team beside New team: one per project
@@ -173,6 +178,7 @@ impl Starter {
         })();
         lock(&self.recs).1.remove(&project);
         let (tm, fresh) = built?;
+        crate::comeback::withdraw(&name, None); // it starts fresh: an earlier team of this name no longer returns
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
             crate::brief::save(&name, Some(""), None)?;

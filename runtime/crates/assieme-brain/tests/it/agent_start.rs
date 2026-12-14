@@ -19,12 +19,17 @@ struct Kit {
 /// A team "shop" in a fresh repository, its roles as `roles` (TOML), and a `claude` and a `gemini` on PATH that do
 /// nothing (no `codex`).
 fn kit(roles: &str, briefs: &[(&str, &str)]) -> Kit {
+    kit_with(roles, briefs, &["claude", "gemini"])
+}
+
+/// [`kit`] with these agents on PATH.
+fn kit_with(roles: &str, briefs: &[(&str, &str)], clis: &[&str]) -> Kit {
     let env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let t = testkit::Temp::new();
     t.set_env();
     let bin = t.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    for cli in ["claude", "gemini"] {
+    for cli in clis {
         std::fs::write(bin.join(cli), "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(bin.join(cli), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
