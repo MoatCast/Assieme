@@ -69,7 +69,7 @@ methods! { Ctx<'_>;
     "server.status" => server_status, Empty => StatusResult,
         "This core's identity, version, pid, uptime, holder and terminal counts, and its brain (assieme session only).",
         errors [];
-    "server.stop" => server_stop, Empty => StopResult,
+    "server.stop" => server_stop, StopParams => StopResult,
         "Stop the core and its programs. Kept terminals remain pending and get new shells when the core next starts.",
         errors [];
     "brain.restart" => brain_restart, Empty => crate::brain::BrainStatus,
@@ -246,12 +246,12 @@ async fn brain_restart(core: Ctx<'_>, _: Empty) -> Result<crate::brain::BrainSta
     crate::brain::restart(&core.paths.state.file_name().unwrap_or_default().to_string_lossy())
 }
 
-async fn server_stop(core: Ctx<'_>, _: Empty) -> Result<StopResult, RpcError> {
+async fn server_stop(core: Ctx<'_>, p: StopParams) -> Result<StopResult, RpcError> {
     if core.restart.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(RpcError::new("unavailable", "the core is restarting", "run it again once it has restarted"));
     }
     crate::restart::discard(&core.paths);
-    if let Err(e) = core.shutdown().await {
+    if let Err(e) = core.shutdown(p.detached).await {
         eprintln!("core: shutdown registry flush failed: {}", e.message);
     }
     Ok(StopResult { stopped: true })

@@ -545,15 +545,25 @@ impl Core {
         self.registry_writer.flush().await
     }
 
-    /// Server stop: end every program, then let the holder exit.
-    pub async fn shutdown(&self) -> Result<(), crate::rpc::RpcError> {
-        let live: Vec<u32> = {
+    /// Server stop: end every program, then let the holder exit. With
+    /// `detached`, also what those programs started that left their terminal.
+    pub async fn shutdown(&self, detached: bool) -> Result<(), crate::rpc::RpcError> {
+        let (live, scopes): (Vec<u32>, Vec<Option<String>>) = {
             let mut st = self.lock();
             st.stopping = true;
-            st.reg.terminals.values().filter(|t| t.is_live()).map(|t| t.id()).collect()
+            st.reg.terminals.values().filter(|t| t.is_live()).map(|t| (t.id(), t.scope.clone())).unzip()
         };
         self.changed.notify_waiters(); // execs end
+        let scopes: Vec<String> = scopes.into_iter().flatten().filter(|_| detached).collect();
+        // Looked up before the kill: some can only be told by a parent that it ends.
+        let (tokens, seen) = tokio::task::spawn_blocking(move || {
+            let seen = crate::sweep::find(&scopes, &[]);
+            (scopes, seen)
+        })
+        .await
+        .unwrap_or_default();
         self.kill(&live).await;
+        let _ = tokio::task::spawn_blocking(move || crate::sweep::sweep_seen(&tokens, &seen)).await;
         crate::exec::wait_all().await;
         self.wait_for_sweeps();
         self.goodbye(Goodbye::Shutdown);

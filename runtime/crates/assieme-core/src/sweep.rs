@@ -1,6 +1,6 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-//! Cleanup for exec requests and terminals abandoned by a lost holder, never
-//! normal terminal ends. Inherited tokens find even detached descendants.
+//! Cleanup for exec requests, terminals abandoned by a lost holder and a server
+//! stop that asks for it, never other terminal ends. Inherited tokens find even detached descendants.
 //! A process that leaves the session and drops its environment escapes.
 
 use std::time::{Duration, Instant};
@@ -55,29 +55,38 @@ fn now() -> u64 {
 /// `tokens`, looking again before each step (they may fork). Returns once none
 /// remain or KILL had its time.
 pub fn sweep(tokens: &[String]) {
+    sweep_seen(tokens, &[]);
+}
+
+/// `sweep`, and what `find` saw before the programs that gave them away ended.
+pub fn sweep_seen(tokens: &[String], seen: &[Found]) {
     for (signal, wait) in [(libc::SIGHUP, 500), (libc::SIGTERM, 500), (libc::SIGKILL, 2000)] {
-        let pids = members(tokens);
-        if pids.is_empty() {
+        let found = find(tokens, seen);
+        if found.is_empty() {
             return;
         }
-        for pid in pids {
+        for (pid, _) in found {
             unsafe { libc::kill(pid, signal) };
         }
         let deadline = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
-            if members(tokens).is_empty() {
+            if find(tokens, seen).is_empty() {
                 return;
             }
         }
     }
 }
 
+/// A process's pid and start: a reused pid starts at another time.
+pub type Found = (i32, u64);
+
 /// Live processes (zombies, us and asm's own processes excluded) whose
 /// environment holds `ASM_SCOPE=<one of tokens>`, plus their descendants:
 /// macOS hides the environment of its own binaries (an agent's `/bin/bash`
-/// tool shell), but not their parents.
-pub fn members(tokens: &[String]) -> Vec<i32> {
+/// tool shell), but not their parents. Those of `seen` still running count too:
+/// once its parent has ended, nothing else tells such a process apart.
+pub fn find(tokens: &[String], seen: &[Found]) -> Vec<Found> {
     if tokens.is_empty() {
         return Vec::new();
     }
@@ -97,6 +106,7 @@ pub fn members(tokens: &[String]) -> Vec<i32> {
             set.insert(pid);
         }
     }
+    set.extend(live.iter().filter(|(pid, _, start)| *start != u64::MAX && seen.contains(&(*pid, *start))).map(|p| p.0));
     loop {
         let before = set.len();
         let children: Vec<i32> = live
@@ -106,7 +116,7 @@ pub fn members(tokens: &[String]) -> Vec<i32> {
             .collect();
         set.extend(children);
         if set.len() == before {
-            return set.into_iter().collect();
+            return live.iter().filter(|(pid, ..)| set.contains(pid)).map(|&(pid, _, start)| (pid, start)).collect();
         }
     }
 }
@@ -163,6 +173,10 @@ fn environ(pid: i32) -> Option<Vec<u8>> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    fn members(tokens: &[String]) -> Vec<i32> {
+        find(tokens, &[]).into_iter().map(|(pid, _)| pid).collect()
+    }
 
     #[test]
     fn finds_only_processes_carrying_the_token() {

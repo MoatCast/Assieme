@@ -307,7 +307,8 @@ paths start at your current folder. Prefer explicit paths for remote work.
 - On Unix, exit, `asm kill`, pane close and server stop do not sweep detached
   processes. They hang up the terminal and end its own program and foreground
   job; deliberately detached programs can survive (background server ports may
-  stay busy). Child terminals still end with their parent unless
+  stay busy; the API's `server.stop` with `detached: true` ends them too).
+  Child terminals still end with their parent unless
   `--outlive-parent`. Unexpected holder loss still sweeps inherited cleanup
   tokens, including detached programs.
   Terminals kept alive through an update retain their old holder's behavior

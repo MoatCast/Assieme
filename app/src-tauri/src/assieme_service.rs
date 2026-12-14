@@ -473,10 +473,11 @@ fn gui_domain() -> Result<String, String> {
 }
 
 /// A complete quit: stops the core and its brain, then removes the login job, so no part of Assieme runs until the app
-/// opens again; that start finds the job missing (`needs_install`) and installs it. Safe to repeat.
+/// opens again; that start finds the job missing (`needs_install`) and installs it. `detached`: what agents left running
+/// outside their terminals ends too (Codex runs each command in its own session). Safe to repeat.
 pub fn remove(layout: &Layout, launchctl: &str) -> Result<(), String> {
     let sock = layout.core_socket();
-    if bridge::call_at(&sock, "server.stop", serde_json::json!({})).is_err()
+    if bridge::call_at(&sock, "server.stop", serde_json::json!({"detached": true})).is_err()
         && answers(&sock, Duration::from_secs(1))
     {
         return Err("Assieme's background service didn't stop. Try Quit Assieme… again.".into());

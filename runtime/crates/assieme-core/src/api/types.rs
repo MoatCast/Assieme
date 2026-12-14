@@ -214,6 +214,14 @@ pub struct RestartParams {
     pub environment: Option<BTreeMap<String, String>>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct StopParams {
+    /// Also end programs that left their terminal's session, such as a server an
+    /// agent started in the background. By default they survive.
+    #[serde(default)]
+    pub detached: bool,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct StopResult {
     pub stopped: bool,

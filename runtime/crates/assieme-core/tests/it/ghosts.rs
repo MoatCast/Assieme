@@ -95,6 +95,29 @@ fn kept_recovery_does_not_sweep_after_a_normal_stop() {
     assert!(survivors.0.iter().all(|p| running(*p)), "recovery killed a detached program");
 }
 
+/// "Stop agents and quit": Codex runs each command in a session of its own, so a normal stop spares it.
+#[test]
+fn a_stop_that_asks_for_it_ends_detached_programs_too() {
+    let s = Session::new();
+    // As Codex runs a command: macOS hides this one's environment, so only its parent, which ends first, gives it away.
+    let codex = format!(
+        "python3 -c 'import subprocess, time; p = subprocess.Popen([\"/bin/sleep\", \"300\"], start_new_session=True); \
+         open(\"{}\", \"w\").write(str(p.pid)); time.sleep(300)'",
+        s.root.join("command").display()
+    );
+    run(&s, &format!("{} exec {codex}", stubborn(&s, "detached", true)));
+    let pids = started(&s, &["detached", "command"]);
+    let left = Survivors(pids);
+    let mut other = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+    let stopped = s.connect().call(1, "server.stop", serde_json::json!({"detached": true}));
+    let spared = other.try_wait().unwrap().is_none();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert_eq!(stopped["result"]["stopped"], true, "{stopped}");
+    assert!(!left.0.iter().any(|p| running(*p)), "stop returned with a detached program alive");
+    assert!(spared, "a program from outside its terminals was ended");
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn closing_detached_terminals_releases_the_holders_pty_masters() {

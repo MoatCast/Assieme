@@ -113,7 +113,18 @@
       "name": "server.stop",
       "description": "Stop the core and its programs. Kept terminals remain pending and get new shells when the core next starts.",
       "paramStructure": "by-name",
-      "params": [],
+      "params": [
+        {
+          "name": "detached",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Also end programs that left their terminal's session, such as a server an\nagent started in the background. By default they survive.",
+            "default": false
+          },
+          "description": "Also end programs that left their terminal's session, such as a server an\nagent started in the background. By default they survive."
+        }
+      ],
       "result": {
         "name": "result",
         "schema": {
@@ -2565,11 +2576,22 @@
   ],
   "components": {
     "schemas": {
-      "Children": {
-        "type": "string",
-        "enum": [
-          "any",
-          "all"
+      "FileResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file written, absolute."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "bytes"
         ]
       },
       "CoreInfo": {
@@ -2680,22 +2702,11 @@
         ],
         "description": "The OS login a process inherited, rather than text restored from its environment."
       },
-      "FileResult": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "The file written, absolute."
-          },
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "path",
-          "bytes"
+      "Children": {
+        "type": "string",
+        "enum": [
+          "any",
+          "all"
         ]
       },
       "StatusResult": {
@@ -2843,17 +2854,6 @@
         ],
         "description": "`server.status.brain`. The state is a plain string so a new one never breaks a client."
       },
-      "StopResult": {
-        "type": "object",
-        "properties": {
-          "stopped": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "stopped"
-        ]
-      },
       "MachineListResult": {
         "type": "object",
         "properties": {
@@ -2866,6 +2866,17 @@
         },
         "required": [
           "machines"
+        ]
+      },
+      "StopResult": {
+        "type": "object",
+        "properties": {
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
         ]
       },
       "Machine": {
@@ -2931,6 +2942,24 @@
           "id",
           "host",
           "version"
+        ]
+      },
+      "PutResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where it landed, as the terminal's machine sees it."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "bytes"
         ]
       },
       "InitialSize": {
@@ -3512,23 +3541,35 @@
           "command"
         ]
       },
-      "KeysResult": {
+      "SubscribeResult": {
         "type": "object",
         "properties": {
-          "status": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "turn": {
+          "seq": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Events after this sequence follow. After a `missed` snapshot, ignore\nevents whose seq is not above the snapshot's."
+          },
+          "terminals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Terminal"
+            },
+            "description": "Matching terminals here and on connected machines (`machine/t7`)."
+          },
+          "channel": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "Framed mode: the channel events arrive on (JSON lines, with credit).\nPlain mode: none; this connection now carries only notifications."
           }
         },
         "required": [
-          "turn"
+          "seq",
+          "terminals"
         ]
       },
       "ListResult": {
@@ -3902,35 +3943,23 @@
         ],
         "description": "A machine as `machine ls` and `ls` show it: its profile and its line now."
       },
-      "SubscribeResult": {
+      "KeysResult": {
         "type": "object",
         "properties": {
-          "seq": {
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "turn": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0,
-            "description": "Events after this sequence follow. After a `missed` snapshot, ignore\nevents whose seq is not above the snapshot's."
-          },
-          "terminals": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Terminal"
-            },
-            "description": "Matching terminals here and on connected machines (`machine/t7`)."
-          },
-          "channel": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint32",
-            "minimum": 0,
-            "description": "Framed mode: the channel events arrive on (JSON lines, with credit).\nPlain mode: none; this connection now carries only notifications."
+            "minimum": 0
           }
         },
         "required": [
-          "seq",
-          "terminals"
+          "turn"
         ]
       },
       "RemoveResult": {
@@ -3944,56 +3973,6 @@
           "removed"
         ]
       },
-      "ExecResult": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Its exit code; null when a signal ended it."
-          },
-          "signal": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The signal that ended it (Unix)."
-          },
-          "stdout": {
-            "type": "string",
-            "description": "What it wrote, base64: the first 8 MB."
-          },
-          "stderr": {
-            "type": "string",
-            "description": "What it wrote, base64: the first 1 MB."
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "It wrote more than was kept (it still ran to its end)."
-          },
-          "timed_out": {
-            "type": "boolean",
-            "description": "It ran out of time and was ended: the output is what came so far."
-          },
-          "ms": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How long it ran, in milliseconds."
-          }
-        },
-        "required": [
-          "stdout",
-          "stderr",
-          "truncated",
-          "timed_out",
-          "ms"
-        ]
-      },
       "DocSetResult": {
         "type": "object",
         "properties": {
@@ -4005,95 +3984,6 @@
         },
         "required": [
           "version"
-        ]
-      },
-      "InterruptResult": {
-        "type": "object",
-        "properties": {
-          "outcome": {
-            "type": "string",
-            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
-          },
-          "key": {
-            "type": "string",
-            "description": "The key sent: esc for programs that report status, else ctrl+c."
-          }
-        },
-        "required": [
-          "outcome",
-          "key"
-        ]
-      },
-      "ReadResult": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "complete": {
-            "type": "boolean",
-            "description": "False when part of what was asked for may be missing."
-          },
-          "how": {
-            "type": "string",
-            "description": "\"screen\", \"history\", or \"stitched\" (a full-screen app, read by scrolling it)."
-          },
-          "why": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why only the screen: \"working\", \"blocked\" or \"error\" (a full-screen app\nis not scrolled in these states)."
-          }
-        },
-        "required": [
-          "text",
-          "complete",
-          "how"
-        ]
-      },
-      "DocGetResult": {
-        "type": "object",
-        "properties": {
-          "value": true,
-          "version": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Zero when never written. Deletions retain their version."
-          }
-        },
-        "required": [
-          "value",
-          "version"
-        ]
-      },
-      "AttachResult": {
-        "type": "object",
-        "properties": {
-          "channel": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0,
-            "description": "Stream channel: first paint, then live bytes. Send keys as DATA on it;\nRESIZE, FOCUS, FACTS, CREDIT and CLOSE frames control it."
-          },
-          "terminal": {
-            "$ref": "#/components/schemas/Terminal"
-          },
-          "resize_notifications": {
-            "type": "boolean",
-            "description": "True only when the entire path sends RESIZE before replacement paints.\nFalse or absent means the observer must track size changes separately."
-          },
-          "automatic_input": {
-            "type": "boolean",
-            "description": "The entire attach path accepts AUTOMATIC_INPUT (kind 6). Absent means use DATA."
-          }
-        },
-        "required": [
-          "channel",
-          "terminal",
-          "resize_notifications",
-          "automatic_input"
         ]
       },
       "FileReadResult": {
@@ -4126,6 +4016,111 @@
           "first",
           "last",
           "lines"
+        ]
+      },
+      "DocGetResult": {
+        "type": "object",
+        "properties": {
+          "value": true,
+          "version": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Zero when never written. Deletions retain their version."
+          }
+        },
+        "required": [
+          "value",
+          "version"
+        ]
+      },
+      "ReadResult": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False when part of what was asked for may be missing."
+          },
+          "how": {
+            "type": "string",
+            "description": "\"screen\", \"history\", or \"stitched\" (a full-screen app, read by scrolling it)."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why only the screen: \"working\", \"blocked\" or \"error\" (a full-screen app\nis not scrolled in these states)."
+          }
+        },
+        "required": [
+          "text",
+          "complete",
+          "how"
+        ]
+      },
+      "InterruptResult": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
+          },
+          "key": {
+            "type": "string",
+            "description": "The key sent: esc for programs that report status, else ctrl+c."
+          }
+        },
+        "required": [
+          "outcome",
+          "key"
+        ]
+      },
+      "AttachResult": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "Stream channel: first paint, then live bytes. Send keys as DATA on it;\nRESIZE, FOCUS, FACTS, CREDIT and CLOSE frames control it."
+          },
+          "terminal": {
+            "$ref": "#/components/schemas/Terminal"
+          },
+          "resize_notifications": {
+            "type": "boolean",
+            "description": "True only when the entire path sends RESIZE before replacement paints.\nFalse or absent means the observer must track size changes separately."
+          },
+          "automatic_input": {
+            "type": "boolean",
+            "description": "The entire attach path accepts AUTOMATIC_INPUT (kind 6). Absent means use DATA."
+          }
+        },
+        "required": [
+          "channel",
+          "terminal",
+          "resize_notifications",
+          "automatic_input"
+        ]
+      },
+      "Edit": {
+        "type": "object",
+        "properties": {
+          "old": {
+            "type": "string",
+            "description": "Exact text, found exactly once in the file as it was."
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "old",
+          "new"
         ]
       },
       "Deliver": {
@@ -4190,38 +4185,54 @@
           "turn"
         ]
       },
-      "Edit": {
+      "ExecResult": {
         "type": "object",
         "properties": {
-          "old": {
-            "type": "string",
-            "description": "Exact text, found exactly once in the file as it was."
+          "code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its exit code; null when a signal ended it."
           },
-          "new": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "old",
-          "new"
-        ]
-      },
-      "PutResult": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Where it landed, as the terminal's machine sees it."
+          "signal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The signal that ended it (Unix)."
           },
-          "bytes": {
+          "stdout": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 8 MB."
+          },
+          "stderr": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 1 MB."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "It wrote more than was kept (it still ran to its end)."
+          },
+          "timed_out": {
+            "type": "boolean",
+            "description": "It ran out of time and was ended: the output is what came so far."
+          },
+          "ms": {
             "type": "integer",
-            "format": "uint",
-            "minimum": 0
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How long it ran, in milliseconds."
           }
         },
         "required": [
-          "path",
-          "bytes"
+          "stdout",
+          "stderr",
+          "truncated",
+          "timed_out",
+          "ms"
         ]
       }
     }
