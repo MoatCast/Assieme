@@ -294,3 +294,39 @@ test("a change not tested yet counts its changes", () => {
   const m = model(MAP({ panes: [pane("tester", { state: "idle" })] }), [{ ...waitingFor("tester", 3), at: 1, files: ["a"] }], [], {});
   expect(m.done[0]).toMatchObject({ line: "3 changes · 1 file", review: 3 });
 });
+
+const WAITS = { notes: [{ from: "builder-1", text: "Tests pass", at: "14:02" }], brief: false };
+const HELD = { line: "Message held: your unsent text", tone: "held" };
+const flat = (rows: (Row | Group)[]) => rows as Row[];
+
+test("a held message leads the line of a working and of a finished agent, and moves neither", () => {
+  const of = (waiting?: typeof WAITS) => model(MAP({ panes: [
+    pane("planner", { detail: "Reading", waiting }), pane("builder-1", { detail: "Editing" }),
+    pane("tester", { state: "idle", detail: "", waiting }), pane("reviewer", { state: "idle", detail: "" }),
+  ] }), [waitingFor("tester", 3)], [], {});
+  const [was, now] = [of(), of(WAITS)];
+  for (const s of ["working", "done"] as const) expect(flat(now[s]).map((r) => r.role)).toEqual(flat(was[s]).map((r) => r.role));
+  expect(flat(now.working)[0]).toMatchObject({ role: "planner", dot: "working", ...HELD });
+  expect(flat(now.done)[0]).toMatchObject({ role: "tester", dot: "done", review: 3, ...HELD });
+  expect([now.needs.length, now.verdict, now.counts]).toEqual([0, was.verdict, was.counts]);
+  expect(flat(now.working)[0].spoken).toBe("planner, working, message held: your unsent text");
+});
+
+test("a held message: a line that needs the person wins, a fix and a shared file give way", () => {
+  const asks = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 60, fix: Q("Flag or main?"), waiting: WAITS })] }), [], [], {});
+  expect(asks.needs[0]).toMatchObject({ line: "Asking: flag or main?", tone: "needs" });
+  const files = (role: string) => ({ ...waitingFor(role, 1), at: 1, files: ["launch.rs"] });
+  const m = model(MAP({ panes: [pane("a", { waiting: WAITS }), pane("b", { state: "idle", waiting: WAITS }), pane("c", { state: "idle" })] }),
+    [files("b"), files("c")], [], { a: "14:20" });
+  expect(flat(m.working)[0]).toMatchObject(HELD);
+  expect(flat(m.done).map((r) => [r.role, r.line, r.share])).toEqual([["b", HELD.line, undefined], ["c", "1 change", "shares launch.rs"]]);
+});
+
+test("a held message keeps an agent that waits for its brief or its parent under Working", () => {
+  const node = (role: string, parent: string | null) => ({ role, state: "idle" as const, since_s: 0, agent: "codex" as const, parent, group: null });
+  const nodes = [node("builder", null), node("codex-1", "builder"), node("codex-2", "builder")];
+  const m = model(MAP({ nodes, panes: [pane("builder"),
+    pane("codex-1", { state: "idle", detail: "", briefed: false, brief_coming: true, waiting: { notes: [], brief: true } }),
+    pane("codex-2", { state: "idle", detail: "", waiting: WAITS })] }), [], [], {});
+  expect(flat(m.working).map((r) => [r.role, r.line])).toEqual([["builder", "Working"], ["codex-1", HELD.line], ["codex-2", HELD.line]]);
+});

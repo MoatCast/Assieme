@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::server::Handler;
 use crate::team::{ROLE, TEAM};
 use crate::util::{self, lock};
-use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, agenttools, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -406,8 +406,13 @@ impl Review {
         self.worktree(team, role)?;
         let agent = self.agent(team, role)?;
         let restarted = agent["live"] == true;
+        let mut out = json!({"restarted": !restarted});
         if restarted {
-            self.rt.send(agent["address"].as_str().unwrap_or(""), text, 30.0).map_err(|e| err(e.message))?;
+            let from = crate::quiet::Sender { name: "you", caller: None };
+            let went = crate::quiet::send_or_hold(&self.rt, agent["address"].as_str().unwrap_or(""), text, &from);
+            if matches!(went.map_err(|e| err(e.message))?, crate::quiet::Went::Held) {
+                out["waiting"] = json!(true);
+            }
         } else {
             let stopped = |m: String, detail: Option<String>| ReviewError {
                 message: format!("{role} has stopped and couldn't start again: {m}"),
@@ -415,8 +420,11 @@ impl Review {
             };
             let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
             let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            let rows = self.rows(Some(team)).map_err(|e| stopped(e.message, None))?;
+            let before = agenttools::addresses(rows.iter().filter(|r| r["labels"][ROLE] == role));
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
                 .map_err(|e| stopped(e.message, e.detail))?;
+            agenttools::notes_follow(&self.rt, team, &before, &started); // also to one that now asks a question
             if let Some(s) = started.first().filter(|s| s.state != "running") {
                 return Err(stopped(if s.note.is_empty() { s.state.clone() } else { s.note.clone() }, None));
             }
@@ -424,7 +432,7 @@ impl Review {
         // never the words: they can be an agent's
         self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "ask-changes",
                               "undo": false, "title": format!("Asked {role} for changes"), "reason": ""}));
-        Ok(json!({"restarted": !restarted}))
+        Ok(out)
     }
 
     pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {
@@ -434,18 +442,26 @@ impl Review {
             .into_iter()
             .find(|x| x["id"] == note)
             .ok_or_else(|| err("This note has changed. Take another look."))?;
+        let mut out = json!({"ok": true});
         match action {
             "fix" => {
                 let (author, file, line, text) =
                     (text_of(&n["author"]), text_of(&n["file"]), text_of(&n["line"]), text_of(&n["text"]));
-                self.ask(team, role, &format!("{author} on {file} line {line}: {text}\n\nPlease fix it and commit."))?;
+                let asked = self.ask(
+                    team,
+                    role,
+                    &format!("{author} on {file} line {line}: {text}\n\nPlease fix it and commit."),
+                )?;
+                if asked["waiting"] == true {
+                    out["waiting"] = json!(true);
+                }
             }
             "ignore" => {}
             _ => return Err(err(format!("Unknown action {action:?}."))),
         }
         let ids = Self::ignored(&project).into_iter().chain([note.to_string()]).collect();
         Self::set_ignored(&project, &ids).map_err(|e| err(e.to_string()))?;
-        Ok(json!({"ok": true}))
+        Ok(out)
     }
 
     pub fn open_editor(&self, team: &str, role: &str, file: &str, line: Option<i64>) -> Result<Value, ReviewError> {

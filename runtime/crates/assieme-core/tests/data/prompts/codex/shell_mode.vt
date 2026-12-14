@@ -1,0 +1,30 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?1000h[?1002h[?1003h[?1004h[?1006h[?1007l[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[1;1H[0m[=5;1u]2;You answer short questions. Do exactly what e... | ben\[?1049h[!p[?1000h[?1002h[?1003h[?1004h[?1006h[?1007l[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[0m[48;2;74;77;84m  [0m[38;2;148;226;213m[48;2;74;77;84m• [0m[48;2;74;77;84mStop and report when a check fails twice, a test would need weakening, a forbidden action is    [0m
+[0m[48;2;74;77;84m    needed, or 3 review rounds pass without a clean verdict.                                        [0m
+[0m[48;2;74;77;84m                                                                                                    [0m
+[0m[48;2;74;77;84m  [0m[38;2;148;226;213m[48;2;74;77;84m• [0m[48;2;74;77;84mBegin every stop report with the word "Stopped:" and the reason, so your owner is told.         [0m
+[0m[48;2;74;77;84m  [0m[38;2;148;226;213m[48;2;74;77;84m• [0m[48;2;74;77;84mLeave 2 CPU cores free when running tests, and install from the lockfile without going online.  [0m
+[0m[48;2;74;77;84m  [0m[38;2;148;226;213m[48;2;74;77;84m• [0m[48;2;74;77;84mWhile iterating, run only the relevant tests; run the full set once, on the final version, as   [0m
+[0m[48;2;74;77;84m    the evidence.                                                                                   [0m
+[0m[48;2;74;77;84m                                                                                                    [0m
+[0m[48;2;74;77;84m  Your job in this team: Answers short questions                                                    [0m
+[0m[48;2;74;77;84m                                                                                                    [0m
+[0m[48;2;74;77;84m  Your assieme tools: message_agent reaches a teammate by name, list_teammates shows who is here.   [0m
+[0m[48;2;74;77;84m  If you are stuck, or only the person can decide, call report and end your turn. Don't use [0m[38;2;166;227;161m[48;2;74;77;84masm[0m[48;2;74;77;84m     [0m
+[0m[48;2;74;77;84m  [0m[38;2;166;227;161m[48;2;74;77;84msend[0m[48;2;74;77;84m.                                                                                             [0m
+[0m[48;2;74;77;84m  Before you ask the person anything, call team_brief: the answer may be there already. When the    [0m
+[0m[48;2;74;77;84m  person answers a question of yours, call record_decision so no teammate asks again.               [0m
+[0m[48;2;74;77;84m  The person follows the work on a board of cards. add_task makes a card for a piece of work;       [0m
+[0m[48;2;74;77;84m  set_task moves one: doing when you start it, review when it is committed, done when there is      [0m
+[0m[48;2;74;77;84m  nothing to review. list_tasks shows the cards.                                                    [0m
+[0m[48;2;74;77;84m                                                                                                    [0m
+ 
+[0m[2m• [0mready
+ 
+[0m[2m  Worked for 2s • 16:04                                                                             [0m
+ 
+[0m[48;2;65;69;76m                                                                                                    [0m
+[0m[1m[38;5;9m[48;2;65;69;76m![0m[48;2;65;69;76m ls plants                                                                                         [0m
+[0m[48;2;65;69;76m                                                                                                    [0m
+  [0m[38;2;246;226;183mGPT-6-Luna low[0m[38;2;169;170;173m · [0m[38;2;171;223;167m/work/example/people/garden/.assieme/worktrees/ben[0m[38;2;169;170;173m · [0m[38;2;116;199;236mYou answer short questions.[0m
+  [0m[38;2;116;199;236mDo exactly what each message sa…[0m
+                                                             [0m[38;5;9mShell mode[0m[38;2;169;170;173m · ⚠ [0m[38;2;196;167;103m8 warnings[0m[38;2;169;170;173m · [0m[1m[38;2;255;255;255mf2[0m[38;2;169;170;173m to view[0m[26;12H[0m[=5;1u]2;You answer short questions. Do exactly what e... | ben\[?9001l]7501;state=idle:app=codex\

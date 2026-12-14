@@ -105,6 +105,8 @@ impl Core {
             t.title.clear();
             t.full_screen = false;
             t.win32_input = false;
+            t.typed = false;
+            t.prompt_read = false;
             t.printed = 0;
             t.screen = "exact".into();
             t.submit = None;
@@ -126,6 +128,7 @@ impl Core {
             });
             screen.set_xtversion(&identity);
             st.screens.insert(id, screen);
+            st.gates.remove(&id); // what was typed went to the program that ended
             // Claim and queue the snapshot before sending: a slow holder never gets a second spawn.
             // If a crash leaves the spawn unrecorded, the next start kills it.
             self.save(&st);

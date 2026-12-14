@@ -68,6 +68,14 @@ impl Drop for Unwatch {
 /// A gap shorter than this between two busy stretches is drawn as one.
 const SPAN_GAP_S: i64 = 120;
 
+/// A message that waits for the person's text, as the app shows it. Its sender is named as it is named now.
+fn waiting_note(n: &Value, rows: &[Value]) -> Value {
+    let sender = rows.iter().find(|r| !n["caller"].is_null() && r["address"] == n["caller"]);
+    let role = sender.map(|r| text(&r["labels"], team::ROLE)).filter(|r| !r.is_empty());
+    let at = Timestamp::from_second(n["at"].as_f64().unwrap_or(0.0) as i64).map_or_else(|_| String::new(), panes::hhmm);
+    json!({"from": role.unwrap_or(text(n, "from")), "text": n["text"], "at": at})
+}
+
 /// When the first live agent started, epoch ms; a row with no start time is left out. The window's "started at"
 /// reads this, never now minus whole minutes, which moves a minute on its own.
 fn started_ms(rows: &[Value]) -> Option<i64> {
@@ -244,6 +252,17 @@ impl Brain {
             match team::pending_brief(&self.rt, text(p, "address")) {
                 Some(true) => p["briefed"] = json!(true), // typed; only its label is still to set
                 coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
+            }
+        }
+        for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["live"] == true) {
+            let mut notes = quiet::draft_notes(&self.rt.session, text(p, "address"));
+            if let Some(row) = rows.iter().find(|r| r["address"] == p["address"]) {
+                notes.retain(|n| quiet::same_terminal(n, row));
+            }
+            let brief = team::brief_waits(&self.rt, text(p, "address"));
+            if brief || !notes.is_empty() {
+                let shown: Vec<Value> = notes.iter().map(|n| waiting_note(n, &rows)).collect();
+                p["waiting"] = json!({"notes": shown, "brief": brief});
             }
         }
         (built, rows, agents)
@@ -468,7 +487,7 @@ impl Brain {
         };
         let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
         let address = util::text(&row, "address");
-        let sent = self.rt.send(address, text, 30.0);
+        let sent = quiet::send_or_hold(&self.rt, address, text, &quiet::Sender { name: "you", caller: None });
         live::record(live::Record {
             action: "hint",
             agent: role,
@@ -479,9 +498,13 @@ impl Brain {
             extra: fixes::obj(json!({"title": format!("Gave {role} a hint")})),
             ..Default::default()
         });
-        sent?;
         let at = status::now_utc().to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
-        Ok(json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at}))
+        Ok(match sent? {
+            quiet::Went::Now(_) => {
+                json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at})
+            }
+            quiet::Went::Held => json!({"ok": true, "detail": quiet::HELD_APP, "at": at, "waiting": true}),
+        })
     }
 
     /// What the agent works on (its card in Doing) and, once it reported done, its own summary.
@@ -1036,6 +1059,73 @@ mod briefed_tests {
         let coming =
             objects(&built, "panes").into_iter().find(|p| p["role"] == "codex-1").unwrap()["brief_coming"].clone();
         assert_eq!(coming, json!(false), "no brief is on its way: the window says to restart it");
+    }
+
+    #[test]
+    fn waiting_messages_are_on_the_pane() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let row = |address: &str, role: &str, briefed: &str| {
+            json!({"address": address, "state": "live", "status": {"state": "idle"}, "cwd": tmp.0,
+                   "labels": {team::TEAM: "crew", team::ROLE: role, team::BRIEFED: briefed}})
+        };
+        let mut again = row("t2", "builder-1", "1"); // its address had another terminal before
+        again["created_ms"] = json!(2);
+        let mut stopped = row("t4", "reviewer", "1");
+        (stopped["state"], stopped["created_ms"]) = (json!("finished"), json!(4));
+        let rows = json!([row("t1", "planner", ""), again, row("t3", "tester", "1"), stopped]);
+        let _core = FakeCore::start(
+            &sock,
+            [("terminal.list", json!({"terminals": rows})), ("terminal.read", json!({"text": "> "}))].into(),
+        );
+        let rt = Runtime::new("t", Some(sock.clone()));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        let note = |to: &str, from: &str, caller: Option<&str>, text: &str, session: &str| {
+            json!({"at": 1_800_000_000.5, "why": "draft", "from": from, "caller": caller, "to": to, "text": text,
+                   "session": session})
+        };
+        let mut next_turn = note("t3", "planner", Some("t1"), "With its next turn", "t");
+        next_turn["why"] = json!(null);
+        let of_terminal = |created_ms: u64, mut n: Value| {
+            n["created_ms"] = json!(created_ms);
+            n
+        };
+        let held = json!([
+            note("t2", "an old name", Some("t1"), "First", "t"), // its sender has another name now
+            note("t2", "gone", Some("t9"), "Second", "t"),       // its sender has left the team
+            of_terminal(1, note("t2", "you", None, "For the terminal before", "t")),
+            of_terminal(2, note("t2", "you", None, "Third", "t")),
+            of_terminal(4, note("t4", "you", None, "For a stopped agent", "t")),
+            note("t3", "you", None, "Another core's t3", "other"),
+            next_turn,
+        ]);
+        quiet::write_json(&quiet::path(&["held.json"]), &held).unwrap();
+        let brief = json!({(format!("t|{}|t1", sock.display())): {"session": "t", "sock": sock, "address": "t1",
+            "folder": tmp.0, "role": "planner", "task": null, "goal": false, "cont": false, "trusted": false,
+            "since_ms": 1, "sent": false, "draft": true}});
+        let pending = quiet::path(&["briefs", ".pending", "pending.json"]);
+        std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+        quiet::write_json(&pending, &brief).unwrap();
+
+        let built = brain.map("crew").unwrap();
+        let pane = |role: &str| objects(&built, "panes").into_iter().find(|p| p["role"] == role).unwrap();
+        let at = panes::hhmm(Timestamp::from_second(1_800_000_000).unwrap());
+        let shown = |from: &str, text: &str| json!({"from": from, "text": text, "at": at});
+        assert_eq!(
+            pane("builder-1")["waiting"],
+            json!({"notes": [shown("planner", "First"), shown("gone", "Second"), shown("you", "Third")], "brief": false})
+        );
+        assert_eq!(pane("planner")["waiting"], json!({"notes": [], "brief": true}));
+        assert_eq!(pane("planner")["brief_coming"], json!(true));
+        assert!(pane("tester").get("waiting").is_none(), "{built}");
+        assert_eq!(pane("reviewer")["live"], json!(false));
+        assert!(pane("reviewer").get("waiting").is_none(), "no text of theirs is in a stopped agent's prompt: {built}");
+        let still = |address: &str| quiet::draft_notes("t", address).len();
+        assert_eq!((still("t2"), still("t4")), (4, 1), "every note stays held");
     }
 }
 

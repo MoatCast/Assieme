@@ -1,6 +1,7 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
 #![allow(dead_code)]
 
+pub mod agent;
 pub mod framed;
 
 use serde_json::Value;

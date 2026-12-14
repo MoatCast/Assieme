@@ -123,7 +123,7 @@ fn a_failed_resume_keeps_the_pause_and_its_messages() {
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::HighTokens, None, &log));
     fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
-    assert!(fixes::hold("shop", "dev", "lead", "one more task"));
+    assert!(fixes::hold("shop", "dev", "lead", "one more task").unwrap());
     let before = paused_entry();
     let gone = Runtime::new("t", Some(s.dir.join("no-core.sock")));
     let reply = fixes::resume("shop", "dev", &gone, Some(&log), Some(t0()), "you");

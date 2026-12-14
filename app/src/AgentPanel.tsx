@@ -7,7 +7,8 @@ import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agen
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
-import FixButtons, { AgentReply, ReplySent, TellField, type Reply } from "./FixButtons";
+import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } from "./FixButtons";
+import { HeldLine, MessageWaiting } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard, withCode } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
 import type { Step } from "./mergeOrder";
@@ -87,7 +88,7 @@ function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
         </span>
       </div>
       {replyHere && replyHere.draft !== null ? <AgentReply team={team} role={role} replyHere={replyHere} />
-        : replyHere?.sentAt && <ReplySent at={replyHere.sentAt} />}
+        : replyHere?.last && <ReplySent {...replyHere.last} />}
     </div>
   );
 }
@@ -199,9 +200,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
-  const [hinted, setHinted] = useState<string | null>(null);
+  const [hinted, setHinted] = useState<Sent | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [repliedAt, setRepliedAt] = useState<string | null>(null);
+  const [replied, setReplied] = useState<Sent | null>(null);
   const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -236,7 +237,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (first.current === was) return;
     first.current = was;
     setHinted(null);
-    setRepliedAt(null);
+    setReplied(null);
     setSaid(null);
   }, [was]);
   // An answer sent from the command palette shows here as if pressed on the card. Only a new one: the panel remounts
@@ -251,7 +252,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   const reply = () => term.current?.focus();
   const replyHere: Reply | undefined = pane.reachable === false ? undefined
-    : { draft, setDraft, sentAt: repliedAt, sent: (at) => { setDraft(null); setRepliedAt(at); onChanged(); } };
+    : { draft, setDraft, last: replied, sent: (s) => { setDraft(null); setReplied(s); onChanged(); } };
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
     try {
       const r = await call();
@@ -301,7 +302,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </p>
       );
     }
-    if (hinted) return <p className="panel-said sent" role="status"><span className="ok">✓ Sent your hint at {hinted}. <code>{role}</code> is working again</span></p>;
+    if (hinted?.waiting) return <div className="panel-said sent"><HeldLine /></div>;
+    if (hinted) return <p className="panel-said sent" role="status"><span className="ok">✓ Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
     if (failed)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
@@ -384,11 +386,12 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
             <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
             <TerminalFrame aside={<span className="term-aside">⌘L to leave
-              <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}>
+              <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}
+              foot={<MessageWaiting key={role} team={team} pane={pane} onChanged={onChanged} />}>
               {terminal}
             </TerminalFrame>
           )}
-          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} />}
+          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} />}
         </div>
         {!full && !watchOnly && (
           <div className="panel-side">

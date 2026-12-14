@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const TEAM: &str = "assieme.team";
 pub const ROLE: &str = "assieme.role";
 pub const BRIEFED: &str = "assieme.briefed";
-pub const KIND: &str = "assieme.kind";
+pub const KIND: &str = assieme_core::prompt::KIND_LABEL;
 /// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
 pub const RUN: &str = "assieme.run";
 /// The conversation an agent was started in, when Assieme chose it.
@@ -299,6 +299,10 @@ fn blocked_hint(role: &Role) -> String {
     )
 }
 
+fn draft_hint(role: &Role) -> String {
+    format!("You have unsent text in {}'s prompt. It gets its brief once you send or clear it.", role.name)
+}
+
 /// A live agent that never got its brief, e.g. after the person answered Codex's hook review: its screen decides,
 /// as at start. Whatever is still on screen stays the person's; Assieme only types the brief into a clear prompt.
 fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team) -> Started {
@@ -316,6 +320,11 @@ fn brief_live(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
         }
         Err(e) => Err(e.into()),
     };
+    if done.as_ref().is_err_and(is_draft) {
+        arm(rt, t, role, task, tm, false);
+        set_draft(&briefs_dir(), &key(rt, t), true);
+        return started(&role.name, Some(t), "needs-you", &draft_hint(role));
+    }
     done.unwrap_or_else(|e: BrainError| started(&role.name, Some(t), "failed", &plain_start_error(&e.message)))
 }
 
@@ -370,6 +379,9 @@ struct Pending {
     /// What an agent back in its conversation is told, in place of its brief.
     #[serde(default)]
     text: Option<String>,
+    /// A person's unsent text was in the prompt at the last try.
+    #[serde(default)]
+    draft: bool,
 }
 
 impl Pending {
@@ -405,6 +417,11 @@ pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
 }
 
+/// Whether its brief waits for a person's unsent text.
+pub fn brief_waits(rt: &Runtime, t: &str) -> bool {
+    pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.draft)
+}
+
 /// Whether an agent back in its conversation still has to be told to carry on.
 pub fn owes_message(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.text.is_some())
@@ -433,6 +450,23 @@ fn arm(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team, truste
     watch(dir, k);
 }
 
+/// Whether the last try met a person's unsent text. Once it has not, the brief has a day again: a question can be next.
+fn set_draft(dir: &Path, k: &str, draft: bool) {
+    pending(dir, |all| {
+        if let Some(p) = all.get_mut(k).filter(|p| p.draft != draft) {
+            p.draft = draft;
+            if !draft {
+                p.since_ms = Timestamp::now().as_millisecond();
+            }
+        }
+    });
+}
+
+/// The core refused to type: a person's unsent text is in the prompt. (A `BrainError` keeps no kind.)
+fn is_draft(e: &BrainError) -> bool {
+    e.message.contains(assieme_core::input::DRAFT)
+}
+
 /// Terminals this process watches: one watcher each.
 static WATCHED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -454,12 +488,13 @@ fn watch(dir: PathBuf, k: String) {
     });
 }
 
-/// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day. A
-/// typed brief stays recorded until its label is set or its terminal ends: after a day, every 5 minutes.
-fn poll_every(waited_ms: i64, sent: bool) -> Option<Duration> {
+/// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day, but
+/// never while a person's unsent text is what it waits for (`draft`). A typed brief stays recorded until its label is
+/// set or its terminal ends: after a day, every 5 minutes.
+fn poll_every(waited_ms: i64, sent: bool, draft: bool) -> Option<Duration> {
     if waited_ms < 600_000 {
         Some(Duration::from_secs(2))
-    } else if waited_ms < 86_400_000 {
+    } else if waited_ms < 86_400_000 || draft {
         Some(Duration::from_secs(30))
     } else {
         sent.then_some(Duration::from_secs(300))
@@ -496,7 +531,9 @@ fn follow(dir: &Path, k: &str) {
     loop {
         let Some(p) = pending(dir, |_| {}).remove(k) else { return }; // briefed, or dropped, elsewhere
         let done = || drop_if_same(dir, k, &p);
-        let Some(every) = poll_every(Timestamp::now().as_millisecond() - p.since_ms, p.sent) else { return done() };
+        let Some(every) = poll_every(Timestamp::now().as_millisecond() - p.since_ms, p.sent, p.draft) else {
+            return done();
+        };
         std::thread::sleep(every);
         let rt = Runtime::new(&p.session, Some(p.sock.clone()));
         let info = match rt.get(&p.address) {
@@ -529,17 +566,19 @@ fn follow(dir: &Path, k: &str) {
             continue;
         }
         let Ok(screen) = rt.read(&p.address, 0) else { continue };
+        let tried = |got: Result<(), BrainError>| set_draft(dir, k, got.is_err_and(|e| is_draft(&e)));
         match next_step(&screen, &info["status"]) {
-            Step::Keys(keys) => drop(rt.keys(&p.address, &keys)),
-            Step::Trust(keys) if p.trusted => drop(rt.keys(&p.address, &keys)),
+            Step::Keys(keys) => tried(rt.keys(&p.address, &keys).map_err(BrainError::from)),
+            Step::Trust(keys) if p.trusted => tried(rt.keys(&p.address, &keys).map_err(BrainError::from)),
             Step::Brief => {
                 let Some((tm, role)) = current(&p) else { return done() }; // removed from its team
                 let goal = brief::load(&tm.name)["goal"].as_str().filter(|g| !g.is_empty()).map(String::from);
                 let task = if p.goal { goal } else { p.task.clone() };
-                // asking again, or the core busy: the next look tries again
-                if send_claimed(&rt, &p.address, &role, task.as_deref(), &tm, dir, k).is_ok() {
+                let sent = send_claimed(&rt, &p.address, &role, task.as_deref(), &tm, dir, k);
+                if sent.is_ok() {
                     return;
                 }
+                tried(sent); // asking again, the person's text, or the core busy: the next look tries again
             }
             _ => {} // the person's prompt is still up, or it is still starting
         }
@@ -702,6 +741,13 @@ fn wait_ready(
             arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
         }
     };
+    // it keeps running: the watcher tries again until the text is gone
+    let behind_text = |trusted: &BTreeSet<String>| {
+        follow_up(trusted);
+        set_draft(&briefs_dir(), &key(rt, &t), true);
+        Ok(started(&role.name, Some(&t), "needs-you", &draft_hint(role)))
+    };
+    let press = |keys: &[&str]| rt.keys(&t, keys).map_err(BrainError::from);
     loop {
         let info = rt.get(&t)?;
         if info["state"] == "finished" {
@@ -710,7 +756,10 @@ fn wait_ready(
         let screen = rt.read(&t, 0)?;
         match next_step(&screen, &info["status"]) {
             Step::Keys(keys) => {
-                rt.keys(&t, &keys)?;
+                match press(&keys) {
+                    Err(e) if is_draft(&e) => return behind_text(trusted),
+                    pressed => pressed?,
+                }
                 deadline = Instant::now() + WAIT;
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
@@ -723,7 +772,10 @@ fn wait_ready(
                     }
                     trusted.insert(tm.project.clone());
                 }
-                rt.keys(&t, &keys)?;
+                match press(&keys) {
+                    Err(e) if is_draft(&e) => return behind_text(trusted),
+                    pressed => pressed?,
+                }
                 deadline = Instant::now() + WAIT;
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
@@ -746,6 +798,7 @@ fn wait_ready(
                         follow_up(trusted);
                         Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
                     }
+                    Err(e) if is_draft(&e) => behind_text(trusted),
                     Err(e) => Err(e),
                 };
             }
@@ -938,7 +991,14 @@ pub fn start(
                         "assieme: {0} now reports to you and waits for work. Reach it with message_agent, as \"{0}\".",
                         role.name
                     );
-                    let _ = rt.send(p, &note, 30.0);
+                    let from = crate::quiet::Sender { name: "Assieme", caller: None };
+                    if let Err(e) = crate::quiet::send_or_hold(rt, p, &note, &from) {
+                        eprintln!(
+                            "assieme: {} was not told about {}: {e}",
+                            role.parent.as_deref().unwrap_or(p),
+                            role.name
+                        );
+                    }
                 }
                 s
             }
@@ -1002,12 +1062,30 @@ mod tests {
 
     #[test]
     fn a_watcher_looks_less_often_after_ten_minutes_and_gives_up_after_a_day() {
-        assert_eq!(poll_every(0, false), Some(Duration::from_secs(2)));
-        assert_eq!(poll_every(600_000, false), Some(Duration::from_secs(30)));
-        assert_eq!(poll_every(86_400_000, false), None);
+        assert_eq!(poll_every(0, false, false), Some(Duration::from_secs(2)));
+        assert_eq!(poll_every(600_000, false, false), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, false, false), None);
         // a typed brief's label is tried for as long as its terminal lives, every 5 minutes after a day
-        assert_eq!(poll_every(600_000, true), Some(Duration::from_secs(30)));
-        assert_eq!(poll_every(86_400_000, true), Some(Duration::from_secs(300)));
+        assert_eq!(poll_every(600_000, true, false), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_000, true, false), Some(Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn a_brief_behind_text_outlives_a_day() {
+        assert_eq!(poll_every(86_400_001, false, true), Some(Duration::from_secs(30)));
+        assert_eq!(poll_every(86_400_001, false, false), None);
+        assert_eq!(poll_every(0, false, true), Some(Duration::from_secs(2)));
+        // once the prompt is free it has a day again: what comes next can be a question
+        use crate::testkit::{ENV, Temp};
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let dir = tmp.0.join("briefs");
+        pending(&dir, |all| drop(all.insert("k".into(), Pending { draft: true, since_ms: 1, ..Pending::default() })));
+        let read = || pending(&dir, |_| {}).remove("k").unwrap();
+        set_draft(&dir, "k", true);
+        assert_eq!(read().since_ms, 1);
+        set_draft(&dir, "k", false);
+        assert!(!read().draft && read().since_ms > 1);
     }
 
     /// Review of row 44, 1: a start doesn't wait for a brief under way (up to 90 s, holding up the team's other

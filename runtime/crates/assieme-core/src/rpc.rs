@@ -65,6 +65,7 @@ impl RpcError {
             "blocked" => 9,
             "status_mismatch" => 10,
             "finished" => 11,
+            "draft" => crate::input::DRAFT_EXIT,
             "cancelled" => 130,
             _ => 1,
         }

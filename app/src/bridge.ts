@@ -18,7 +18,8 @@ export const call = <T>(method: string, params: object = {}, timeoutS?: number) 
 export const isNotAvailableYet = (e: unknown): boolean => /^(no method |Not ported yet: )/.test(errorText(e));
 
 /** Ok/detail, as most changes answer. */
-export type Done = { ok: boolean; detail: string };
+/** `waiting`: the message waits for the person's unsent text in the agent's prompt; `detail` says so. */
+export type Done = { ok: boolean; detail: string; waiting?: boolean };
 
 const FIELD = /^(project|roles|role:\d+|start|suggest): ([\s\S]*)$/;
 
@@ -336,6 +337,8 @@ export type Pane = {
   briefed?: boolean;
   /** With briefed false: Assieme sends the brief once the agent is ready. Without it, a restart does. */
   brief_coming?: boolean;
+  /** Messages, or its brief, that wait for the person's unsent text, oldest first; absent when none does. */
+  waiting?: { notes: { from: string; text: string; at: string }[]; brief: boolean };
   /** `budget` is set on a pause at a daily limit: its scope ("*" is the whole team), who is paused, and the line under the question. */
   /** Needs you: the reason in one line, from evidence ("`cargo test` runs in the background with no output since 14:20."). */
   why?: string;
@@ -438,7 +441,7 @@ export const heldSendNow = (team: string, role: string) => call<{ sent: number }
 
 // ---- One agent
 export const paneAct = (a: { team: string; role: string; fix: string; button: string }) =>
-  call<{ ok: boolean; detail: string; held?: HeldAnswer }>("pane.act", a);
+  call<Done & { held?: HeldAnswer }>("pane.act", a);
 /** An answer sent from the panel is held 5 s before it reaches the agent; `until` is epoch ms. */
 export type HeldAnswer = { id: string; role: string; text: string; at: string; until: number };
 /** pane.act on an answer button also returns `held`; Undo calls this before `until`. */
@@ -592,9 +595,9 @@ export const reviewPullRequest = (team: string, role: string) =>
   call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
-  call<{ restarted: boolean }>("review.ask", { team, role, text }, 90);
+  call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, text }, 90);
 export const reviewNote = (team: string, role: string, note: string, action: "fix" | "ignore") =>
-  call<{ ok: boolean }>("review.note", { team, role, note, action }, 90);
+  call<{ ok: boolean; waiting?: boolean }>("review.note", { team, role, note, action }, 90);
 /** The three views a check links to: a unified diff and the files it touches. */
 export type ReviewView = { title: string; files: string[]; diff: string };
 export const reviewConflicts = (team: string, role: string) => call<ReviewView>("review.conflicts", { team, role }, 60);

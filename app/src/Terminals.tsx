@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { answerUndo, fixStop, openLink, paneAct, reviewWaiting, teamView, type ActivityRow, type HeldAnswer, type Pane, type PaneButton, type ReviewWaiting, type TeamView } from "./bridge";
 import { errorText } from "./format";
+import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
 import Terminal from "./Terminal";
@@ -36,6 +37,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
   const [pending, setPending] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pressed, setPressed] = useState<Set<string>>(new Set()); // fix ids already acted on: no second send
+  const [waits, setWaits] = useState<Set<string>>(new Set()); // those whose message waits for the person's unsent text
   const [offline, setOffline] = useState(false);
   const [held, setHeld] = useState<HeldAnswer | null>(null); // an answer sent, still takeable back
   const refresh = useRef<() => void>(() => {});
@@ -118,6 +120,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       setNotes((n) => ({ ...n, [p.role]: r.ok ? "" : r.detail }));
       if (r.ok) setPressed((s) => new Set(s).add(fix));
       if (r.ok && r.held) setHeld(r.held);
+      if (r.waiting) setWaits((s) => new Set(s).add(fix));
       refresh.current();
     } catch (e) {
       setNotes((n) => ({ ...n, [p.role]: errorText(e) }));
@@ -213,6 +216,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
             )}
             {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}
             {line && <span className="foot-text bad">{line}</span>}
+            {p.fix && waits.has(p.fix.id) && <HeldLine />}
           </div>
         )}
         {!fixing && !answers.length && !reply && !(w || pr) && line && <div className="foot"><span className="foot-text">{line}</span></div>}

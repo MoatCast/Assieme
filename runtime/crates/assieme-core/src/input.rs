@@ -3,6 +3,7 @@
 //! never interleave with each other, and never with a person typing.
 
 use crate::holder_proto as proto;
+use crate::prompt::{self, Prompt};
 use crate::rpc::RpcError;
 use crate::runtime::{Core, State};
 use crate::terminals::Terminal;
@@ -16,13 +17,38 @@ const KEY_GAP: Duration = Duration::from_millis(30);
 pub const OUTPUT_SETTLE: Duration = Duration::from_millis(800);
 /// How long after start an agent may still be setting itself up.
 const STARTUP_MS: u64 = 10_000;
+/// How often a wait looks again.
+const TURN: Duration = Duration::from_millis(25);
 /// The longest a send waits for a starting agent to settle.
 const SETTLE_MAX: Duration = Duration::from_secs(5);
+
+/// How long after an Enter the prompt is read again: text can return to it, or be on its way.
+/// Measured: the last change came 0.17 s after Enter at most.
+pub(crate) const AFTER_SEND: Duration = Duration::from_secs(2);
+/// What a send that meets a person's text is refused with, in words and as `asm send`'s exit code.
+pub const DRAFT: &str = "Not typed: a person's unsent text is in the prompt.";
+pub const DRAFT_EXIT: i32 = 12;
+
+/// Whether a message can go in.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Way {
+    Clear,
+    /// Ask again after this.
+    Quiet(Duration),
+    /// A person's unsent text is in the prompt.
+    Draft,
+}
 
 /// A person's typing, as it affects agent input to one terminal.
 #[derive(Default)]
 pub struct Gate {
     last_human: Option<Instant>,
+    /// They pressed a key or pasted here; a focus or mouse report is neither.
+    typed: bool,
+    /// When a key last added text.
+    added: Option<Instant>,
+    /// When Enter was last pressed, by anyone, or keys held meanwhile were last passed on.
+    late: Option<Instant>,
     /// An agent's input is going in right now: viewer input waits.
     busy: bool,
     held: Vec<u8>,
@@ -36,6 +62,9 @@ pub struct Gate {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SavedGate {
     last_human_ms: u64,
+    /// Absent: saved by a core that did not know it.
+    #[serde(default)]
+    typed: Option<bool>,
     #[serde(default)]
     held: Vec<u8>,
     #[serde(default)]
@@ -56,6 +85,7 @@ impl Gate {
                 let elapsed = at.elapsed().as_millis().min(u64::MAX as u128) as u64;
                 crate::runtime::now_ms().saturating_sub(elapsed)
             }),
+            typed: Some(self.typed),
             held: self.held.clone(),
             held_human: self.held_human,
             draft: self.draft,
@@ -67,8 +97,11 @@ impl Gate {
 
     pub fn restore(saved: SavedGate) -> Self {
         let elapsed = Duration::from_millis(crate::runtime::now_ms().saturating_sub(saved.last_human_ms));
+        let last_human = Instant::now().checked_sub(elapsed);
         Self {
-            last_human: Instant::now().checked_sub(elapsed),
+            last_human,
+            typed: saved.typed.unwrap_or(saved.last_human_ms > 0),
+            late: last_human.filter(|_| saved.draft_ended),
             held: saved.held,
             held_human: saved.held_human,
             draft: saved.draft,
@@ -79,29 +112,35 @@ impl Gate {
         }
     }
 
-    /// Submitting input also waits for the draft, bounded since the last human key.
-    fn wait(&self, quiet: Duration, submits: bool, draft: Duration) -> Duration {
+    /// How long the person must still pause; a message can follow their Enter or clear at once.
+    fn wait(&self, quiet: Duration, submits: bool) -> Duration {
         let Some(at) = self.last_human else { return Duration::ZERO };
-        if submits && self.draft_ended {
-            return PASTE_GAP.saturating_sub(at.elapsed());
-        }
-        let hold = if submits && self.draft > 0 { quiet.max(draft) } else { quiet };
-        hold.saturating_sub(at.elapsed())
+        let quiet = if submits && self.draft_ended { PASTE_GAP } else { quiet };
+        quiet.saturating_sub(at.elapsed())
+    }
+
+    fn add(&mut self, characters: usize) {
+        self.draft = self.draft.saturating_add(characters);
+        self.added = Some(Instant::now());
     }
 
     fn key(&mut self, code: u32, modifiers: u32) {
+        self.typed = true;
         self.draft_ended = false;
         let modifiers = modifiers.saturating_sub(1) & !0xc0;
         match (code, modifiers + 1) {
             (13 | 3 | 21, 1) | (99 | 117, 5) => {
                 self.draft = 0;
                 self.draft_ended = true;
+                if code == 13 {
+                    self.late = Some(Instant::now());
+                }
             }
             (8 | 127, 1) => self.draft = self.draft.saturating_sub(1),
             (32..=0x10ffff, 1 | 2)
                 if char::from_u32(code).is_some_and(|c| !c.is_control()) && !(57344..=63743).contains(&code) =>
             {
-                self.draft = self.draft.saturating_add(1);
+                self.add(1);
             }
             _ => {}
         }
@@ -110,6 +149,10 @@ impl Gate {
     /// Common CSI-u and Win32 press forms; other terminal sequences type no text.
     fn escape(&mut self) {
         let seq = &self.sequence;
+        // Focus and mouse reports: the person only looked.
+        self.typed |= !(matches!(seq.as_slice(), b"\x1b[I" | b"\x1b[O")
+            || seq.starts_with(b"\x1b[M")
+            || seq.starts_with(b"\x1b[<"));
         if seq == b"\x1b[200~" {
             self.pasting = true;
         } else if seq.starts_with(b"\x1b[") && seq.ends_with(b"_") {
@@ -145,7 +188,7 @@ impl Gate {
             self.key(code, modifiers);
             let repeats = (*repeat - 1) as usize;
             if self.draft > before {
-                self.draft = self.draft.saturating_add(repeats);
+                self.add(repeats);
             } else if self.draft < before && !self.draft_ended {
                 self.draft = self.draft.saturating_sub(repeats);
             }
@@ -179,16 +222,14 @@ impl Gate {
                         self.sequence.clear();
                     } else if !b"\x1b[201~".starts_with(&self.sequence) {
                         let restart = b == 0x1b;
-                        self.draft = self.draft.saturating_add(
-                            self.sequence.iter().filter(|b| **b & 0xc0 != 0x80).count() - usize::from(restart),
-                        );
+                        self.add(self.sequence.iter().filter(|b| **b & 0xc0 != 0x80).count() - usize::from(restart));
                         self.sequence.clear();
                         if restart {
                             self.sequence.push(b);
                         }
                     }
                 } else if b & 0xc0 != 0x80 {
-                    self.draft = self.draft.saturating_add(1);
+                    self.add(1);
                 }
                 self.draft_ended = false;
             } else if self.sequence == b"\x1b" && (b == 0x1b || (index == 0 && (b < 0x20 || b == 0x7f))) {
@@ -215,10 +256,13 @@ impl Gate {
             } else if b < 0x80 {
                 self.key(b.into(), 1);
             } else if b & 0xc0 != 0x80 {
+                self.typed = true;
                 self.draft_ended = false;
-                self.draft = self.draft.saturating_add(1);
+                self.add(1);
             }
         }
+        // Esc alone stays unfinished here, and can bring a sent message back.
+        self.typed |= self.sequence == b"\x1b";
     }
     /// A person pressed keys while an agent's input was going in.
     pub fn has_held(&self) -> bool {
@@ -231,7 +275,12 @@ impl Gate {
         if busy {
             Vec::new()
         } else {
-            self.held_human = false;
+            // The program gets these keys only now: until it has drawn them, they count as just pressed.
+            if std::mem::take(&mut self.held_human) {
+                let now = Some(Instant::now());
+                (self.last_human, self.late) = (now, now);
+                self.added = now.filter(|_| self.draft > 0);
+            }
             std::mem::take(&mut self.held)
         }
     }
@@ -269,12 +318,85 @@ pub fn quiet() -> Duration {
     env_ms("ASM_QUIET_MS", 3000)
 }
 
-pub(crate) fn default_draft_timeout() -> Duration {
-    env_ms("ASM_DRAFT_MS", 60_000)
+/// What the prompt of the agent in `t` holds; None: a program whose prompt is not read.
+fn prompt(st: &State, t: &Terminal) -> Option<Prompt> {
+    let agent = prompt::agent(t)?;
+    Some(st.screens.get(&t.id()).map_or(Prompt::Unreadable, |s| prompt::read(agent, &s.cells())))
 }
 
-pub(crate) fn draft_timeout(config: &std::path::Path) -> Duration {
-    crate::config::delivery(config).draft_wait.unwrap_or_else(default_draft_timeout)
+/// Keeps in the record what a killed core would forget with its gates: a person typed here, and the prompt was
+/// readable. Returns whether the record changed.
+pub(crate) fn record_typing(st: &mut State, id: u32) -> bool {
+    if !st.gates.get(&id).is_some_and(|g| g.typed) {
+        return false;
+    }
+    let Some(t) = st.reg.terminals.get(&id) else { return false };
+    let before = (t.typed, t.prompt_read);
+    let now = (true, t.prompt_read || prompt(st, t).is_some_and(|p| p != Prompt::Unreadable));
+    let t = st.reg.terminals.get_mut(&id).expect("just read");
+    (t.typed, t.prompt_read) = now;
+    now != before
+}
+
+/// How long a message must still wait before the prompt decides.
+fn pause(st: &State, t: &Terminal, quiet: Duration) -> Duration {
+    let Some(gate) = st.gates.get(&t.id()) else { return Duration::ZERO };
+    if gate.busy {
+        return TURN; // what is on the screen may be another sender's paste
+    }
+    let late = gate.late.filter(|_| t.typed && prompt::agent(t).is_some());
+    gate.wait(quiet, true).max(late.map_or(Duration::ZERO, |at| AFTER_SEND.saturating_sub(at.elapsed())))
+}
+
+/// A key that added text is not on the screen yet. Without any output since the core started, all was drawn before.
+fn undrawn(st: &State, id: u32, gate: &Gate) -> bool {
+    gate.draft > 0 && st.last_output.get(&id).is_some_and(|drawn| gate.added.is_some_and(|added| added > *drawn))
+}
+
+fn blocked(t: &Terminal) -> bool {
+    t.status.as_ref().is_some_and(|s| s.state == "blocked")
+}
+
+/// Whether Enter would send a person's text.
+fn enter_sends(st: &State, t: &Terminal) -> bool {
+    let Some(gate) = st.gates.get(&t.id()) else { return t.typed && matches!(prompt(st, t), Some(Prompt::Text(_))) };
+    let counted = gate.draft > 0 && !blocked(t);
+    match prompt(st, t) {
+        None => counted,
+        Some(_) if !t.typed => false,
+        Some(Prompt::Text(_)) => true,
+        Some(_) if undrawn(st, t.id(), gate) => true,
+        Some(Prompt::Unreadable) => counted,
+        Some(Prompt::Empty) => false,
+    }
+}
+
+/// Whether a message can go into `t` now. It reads the screen, under the core's one lock: not for each turn of a wait.
+pub(crate) fn way(st: &State, t: &Terminal, quiet: Duration) -> Way {
+    let none = Gate::default();
+    let gate = st.gates.get(&t.id()).unwrap_or(&none);
+    let left = pause(st, t, quiet);
+    let wait = if left.is_zero() { Way::Clear } else { Way::Quiet(left) };
+    if gate.busy {
+        return wait;
+    }
+    let held = match prompt::agent(t) {
+        None => gate.draft > 0,
+        Some(_) if !t.typed => false,
+        Some(_) if gate.late.is_some_and(|at| at.elapsed() < AFTER_SEND) => return wait,
+        Some(_) if undrawn(st, t.id(), gate) => true,
+        Some(_) => match prompt(st, t) {
+            Some(Prompt::Text(_)) => true,
+            // An editor or a history view over a prompt that was readable before: what it holds is unknown.
+            Some(Prompt::Unreadable) if !blocked(t) => t.prompt_read || gate.draft > 0,
+            _ => false,
+        },
+    };
+    if held { Way::Draft } else { wait }
+}
+
+fn draft() -> RpcError {
+    RpcError::new("draft", DRAFT, "It can go in once they send or clear it.")
 }
 
 /// How long `send` watches for the program to start working.
@@ -313,7 +435,7 @@ pub enum Interrupted {
 impl Core {
     /// Types `steps` (built by `prepare` from the live state) into terminal `id`.
     /// `quiet`: how long a person must have stopped typing first.
-    /// `submits`: also wait for their unfinished draft, releasing immediately on send/clear.
+    /// `submits`: refused with `draft` while their unsent text is in the prompt; goes in at once after they clear it.
     pub async fn type_in<T>(
         &self,
         id: u32,
@@ -321,19 +443,30 @@ impl Core {
         submits: bool,
         prepare: impl FnOnce(&State, &Terminal) -> Result<(T, Vec<Step>), RpcError>,
     ) -> Result<T, RpcError> {
-        let draft = draft_timeout(&self.paths.config);
+        // Refused before it waits behind other senders.
+        if submits && self.judge(id, quiet) == Some(Way::Draft) {
+            return Err(draft());
+        }
         let queue = self.lock().queues.entry(id).or_default().clone();
         let sends = self.lock().sends.entry(id).or_default().clone();
         let _send_turn = if submits { Some(sends.lock().await) } else { None };
-        let (out, steps, _turn) = 'waiting: loop {
+        let (out, steps, enters, _turn) = 'waiting: loop {
             if submits {
+                let mut pressed = None;
                 loop {
                     crate::server::check_cancelled()?;
-                    let left = self.lock().gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, true, draft));
-                    if left.is_zero() || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+                    let (key, left) = {
+                        let st = self.lock();
+                        let Some(t) = st.reg.terminals.get(&id).filter(|t| t.is_live()) else { break };
+                        (st.gates.get(&id).and_then(|g| g.last_human), pause(&st, t, quiet))
+                    };
+                    if left.is_zero() {
                         break;
                     }
-                    tokio::time::sleep(left.min(Duration::from_millis(25))).await;
+                    if pressed.replace(key) != Some(key) && self.judge(id, quiet) == Some(Way::Draft) {
+                        return Err(draft());
+                    }
+                    tokio::time::sleep(left.min(TURN)).await;
                 }
             }
             let turn = queue.lock().await;
@@ -351,7 +484,15 @@ impl Core {
                         )
                     })?;
                     t.check_program()?;
-                    let left = st.gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, submits, draft));
+                    let left = if submits {
+                        match way(&st, t, quiet) {
+                            Way::Clear => Duration::ZERO,
+                            Way::Quiet(left) => left,
+                            Way::Draft => return Err(draft()),
+                        }
+                    } else {
+                        st.gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, false))
+                    };
                     if left.is_zero() {
                         let prepared = prepare(&st, t)?;
                         let gate = st.gates.entry(id).or_default();
@@ -363,7 +504,7 @@ impl Core {
                         if ends_draft {
                             gate.draft_ended = true;
                         }
-                        break 'waiting (prepared.0, prepared.1, turn);
+                        break 'waiting (prepared.0, prepared.1, submits || ends_draft, turn);
                     }
                     left
                 };
@@ -371,7 +512,7 @@ impl Core {
                     drop(turn);
                     continue 'waiting;
                 }
-                tokio::time::sleep(left.min(Duration::from_millis(25))).await;
+                tokio::time::sleep(left.min(TURN)).await;
             }
         };
         for step in steps {
@@ -398,14 +539,23 @@ impl Core {
         let mut st = self.lock();
         let gate = st.gates.entry(id).or_default();
         let held = gate.set_busy(false);
+        if enters {
+            gate.late = Some(Instant::now());
+        }
         if let Some(link) = st.link(id) {
             link.input(id, &held);
         }
         Ok(out)
     }
 
-    /// Paste + Enter, after a person has paused typing. Refuses a blocked
-    /// program (typing would answer its dialog) unless `force`.
+    /// `way` for terminal `id`; None when it isn't live.
+    fn judge(&self, id: u32, quiet: Duration) -> Option<Way> {
+        let st = self.lock();
+        st.reg.terminals.get(&id).filter(|t| t.is_live()).map(|t| way(&st, t, quiet))
+    }
+
+    /// Paste + Enter, after a person has paused typing. Refuses while their unsent text is in the prompt, and a
+    /// blocked program (typing would answer its dialog) unless `force`.
     pub async fn send(&self, id: u32, text: &str, force: bool, only_if: Option<&str>) -> Result<Sent, RpcError> {
         self.send_message(id, text, force, only_if, false).await
     }
@@ -513,13 +663,17 @@ impl Core {
         }
     }
 
-    /// Named keys, after a person has paused typing.
+    /// Named keys, after a person has paused typing. Enter is refused while it would send their text.
     pub async fn keys(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
         self.type_in(id, quiet(), false, |st, t| {
             let screen = st.screens.get(&id).expect("live terminal has a screen");
+            let enter = crate::keys::encode(screen, "enter")?;
             let mut steps = Vec::new();
             for name in names {
                 let bytes = crate::keys::encode(screen, name)?;
+                if bytes == enter && enter_sends(st, t) {
+                    return Err(draft());
+                }
                 let mut key = Gate::default();
                 key.track(&bytes);
                 steps.push(if key.draft_ended { Step::EndDraft(bytes) } else { Step::Write(bytes) });
@@ -610,6 +764,16 @@ mod tests {
         assert!(!gate.has_held());
     }
 
+    /// A core's state with one plain program, where a person typed as `gate` says.
+    fn with_gate(gate: Gate) -> (State, Terminal) {
+        let mut st = State::default();
+        let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() };
+        let id = st.reg.create(new, 0).unwrap();
+        st.gates.insert(id, gate);
+        let t = st.reg.terminals[&id].clone();
+        (st, t)
+    }
+
     #[test]
     fn a_draft_lasts_until_sent_or_cleared_in_legacy_and_kitty_modes() {
         let draft = |chunks: &[&[u8]]| {
@@ -643,26 +807,17 @@ mod tests {
         g.viewer(b"x", true);
         g.viewer(b"\r", false);
         assert_eq!(g.draft, 1);
-        assert!(!g.wait(Duration::ZERO, true, Duration::from_secs(60)).is_zero());
         g.viewer(b"\x1b[99;5u", true);
-        assert!(!g.wait(Duration::from_secs(3), true, Duration::from_secs(60)).is_zero());
+        assert!(!g.wait(Duration::from_secs(3), true).is_zero());
         g.last_human = Some(Instant::now() - PASTE_GAP);
-        assert!(g.wait(Duration::from_secs(3), true, Duration::from_secs(60)).is_zero());
-        assert!(
-            !g.wait(Duration::from_secs(3), false, Duration::from_secs(60)).is_zero(),
-            "keys keep their quiet wait"
-        );
+        assert!(g.wait(Duration::from_secs(3), true).is_zero());
+        assert!(!g.wait(Duration::from_secs(3), false).is_zero(), "keys keep their quiet wait");
         g.viewer(b"\x1b[A", true);
-        assert!(
-            !g.wait(Duration::from_secs(3), true, Duration::from_secs(60)).is_zero(),
-            "other keys keep the quiet wait"
-        );
+        assert!(!g.wait(Duration::from_secs(3), true).is_zero(), "other keys keep the quiet wait");
         g.viewer(b"x", true);
         g.last_human = Some(Instant::now() - Duration::from_secs(61));
-        assert!(
-            g.wait(Duration::from_secs(3), true, Duration::from_secs(60)).is_zero(),
-            "a draft expires after the last key"
-        );
+        let (st, t) = with_gate(g);
+        assert_eq!(way(&st, &t, Duration::from_secs(3)), Way::Draft, "a draft never expires");
     }
 
     #[test]
@@ -672,12 +827,24 @@ mod tests {
         g.last_human = Some(Instant::now() - Duration::from_secs(20));
         let saved = serde_json::to_vec(&g.snapshot().unwrap()).unwrap();
         let mut restored = Gate::restore(serde_json::from_slice(&saved).unwrap());
-        let left = restored.wait(Duration::ZERO, true, Duration::from_secs(60));
+        let left = restored.wait(Duration::from_secs(60), true);
         assert!(left > Duration::from_secs(39) && left <= Duration::from_secs(40));
+        assert_eq!(restored.draft, 5, "a planned restart keeps the count");
         restored.viewer(b"1~\r", true);
         assert_eq!(restored.draft, 0);
         assert!(!restored.pasting);
         assert!(restored.draft_ended);
+    }
+
+    #[test]
+    fn a_gate_saved_by_an_older_core_counts_as_typed() {
+        let saved = |last_human_ms: u64| {
+            let json = serde_json::json!({"last_human_ms": last_human_ms, "draft": 0, "pasting": false, "sequence": [],
+                "draft_ended": false});
+            Gate::restore(serde_json::from_value(json).unwrap())
+        };
+        assert!(saved(crate::runtime::now_ms() - 5000).typed);
+        assert!(!saved(0).typed, "only an automatic reply was held");
     }
 
     #[test]

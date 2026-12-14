@@ -1,0 +1,23 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?25l[?1004h[?2004h[?2031h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H
+[0m[38;2;255;193;7m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+ [0m[1m[38;2;255;193;7mAccessing workspace:[0m
+
+ [0m[1m/work/example/people/orchard/.assieme/worktrees/cleo[0m
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ [0m[38;2;153;153;153mSecurity guide[0m
+
+ This folder is part of the repository at:
+ [0m[1m/work/example/people/orchard[0m
+ Saying yes trusts that whole repository, including anything added there later, and its settings
+ can run commands.
+
+ [0m[38;2;177;185;249m❯ No, exit[0m
+   Yes, I trust this folder and its repository
+
+ [0m[38;2;153;153;153menter to confirm · esc to cancel[0m[>4;2m[20;2H[0m[=5;1u[?9001l]7501;state=blocked:kind=permission:app=claude-code:msg=dHJ1c3QgdGhpcyBmb2xkZXI=\

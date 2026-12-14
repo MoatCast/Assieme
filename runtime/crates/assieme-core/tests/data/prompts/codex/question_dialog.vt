@@ -1,0 +1,30 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?25l[?1000h[?1002h[?1003h[?1004h[?1006h[?1007l[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[1;1H[0m[=5;1u]2;[ ! ] Action Required | Reply with only: ok | dora\[?1049h[!p[?25l[?1000h[?1002h[?1003h[?1004h[?1006h[?1007l[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H 
+[0m[48;2;54;54;54m                                                                                                    [0m
+[0m[1m[2m[48;2;54;54;54m› [0m[48;2;54;54;54mRun this one shell command, asking me for approval to run it outside the sandbox. Then reply with [0m
+[0m[48;2;54;54;54m  only: done. Command: touch /work/plants/pear.txt                                                  [0m
+[0m[48;2;54;54;54m                                                                                                    [0m
+ 
+[0m[38;5;1m✗ [0mYou [0m[1mcanceled[0m the request to run [0m[2mtouch /work/plants/pear.txt[0m
+ 
+[0m[38;5;5m$ [0m[38;2;137;180;250mtouch[0m[38;2;205;214;244m /work/plants/pear.txt[0m
+[0m[1m[38;5;1m✗[0m (1)[0m[2m • 0ms[0m
+ 
+[0m[38;2;144;144;144m■ Conversation interrupted - use /feedback if something went wrong[0m
+ 
+[0m[2m• [0mModel changed to gpt-6-luna medium for Plan mode.
+ 
+[0m[48;2;54;54;54m                                                                                                    [0m
+[0m[1m[2m[48;2;54;54;54m› [0m[48;2;54;54;54mUse your request_user_input tool to ask me one question: Which fruit first? with the options      [0m
+[0m[48;2;54;54;54m  Apple and Pear. Then reply with only: done                                                        [0m
+[0m[48;2;54;54;54m                                                                                                    [0m
+ 
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  [0m[2m[48;2;44;44;44mQuestion 1/1 (1 unanswered)[0m[48;2;44;44;44m                                                                       [0m
+[0m[48;2;44;44;44m  [0m[38;2;99;168;248m[48;2;44;44;44mWhich fruit first?                                                                              [0m[48;2;44;44;44m  [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  [0m[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Apple              [0m[38;2;0;0;46m[48;2;99;168;248mChoose Apple first.[0m[1m[38;2;0;0;46m[48;2;99;168;248m                                                     [0m[48;2;44;44;44m  [0m
+[0m[48;2;44;44;44m    2. Pear               [0m[2m[48;2;44;44;44mChoose Pear first.[0m[48;2;44;44;44m                                                        [0m
+[0m[48;2;44;44;44m    3. None of the above  [0m[2m[48;2;44;44;44mOptionally, add details in notes (tab)[0m[48;2;44;44;44m                                    [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  [0m[1m[38;2;230;230;230m[48;2;44;44;44mtab[0m[38;2;144;144;144m[48;2;44;44;44m to add notes[0m[2m[48;2;44;44;44m | [0m[1m[38;2;230;230;230m[48;2;44;44;44menter[0m[38;2;144;144;144m[48;2;44;44;44m to submit answer[0m[2m[48;2;44;44;44m | [0m[1m[38;2;230;230;230m[48;2;44;44;44mesc[0m[38;2;144;144;144m[48;2;44;44;44m to interrupt[0m[48;2;44;44;44m                                      [0m
+[0m[48;2;44;44;44m                                                                                                    [0m[30;100H[0m[48;2;44;44;44m [0m[0m[=5;1u]2;[ ! ] Action Required | Reply with only: ok | dora\[?9001l]7501;state=blocked:kind=question:app=codex\

@@ -319,6 +319,9 @@ impl Core {
                 from = end;
             }
             now.extend(st.gates.entry(id).or_default().viewer(&bytes[from..], !automatic));
+            if !automatic && crate::input::record_typing(&mut st, id) {
+                self.save(&st);
+            }
             if let Some(link) = st.link(id) {
                 link.input(id, &now);
             }

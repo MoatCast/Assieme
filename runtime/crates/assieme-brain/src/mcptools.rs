@@ -126,23 +126,27 @@ impl Tools {
             let names = if names.is_empty() { "none".into() } else { names.join(", ") };
             return fail(format!("No running agent named {to}. Your teammates: {names}."));
         };
-        if label(target, BRIEFED) != "1" {
+        // its brief waits for a person's text: this waits behind it
+        let brief_waits = crate::team::brief_waits(&self.rt, target["address"].as_str().unwrap_or(""));
+        if label(target, BRIEFED) != "1" && !brief_waits {
             return fail(format!("{to} is still starting. Send this when it has started.")); // a message to a booting agent is dropped
         }
         let (target_address, held) =
             (target["address"].as_str().unwrap_or(""), |detail: String| json!({"sent": "held", "detail": detail}));
-        if budget::hold(&name, to, &me, text) {
+        let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
+        if budget::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
                 "{to} is paused at a daily spend limit. It gets this when the person lets it carry on."
             )));
         }
-        if fixes::hold(&name, to, &me, text) {
+        if fixes::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
                 "{to} is paused until the person resumes it. It gets this message when it carries on."
             )));
         }
         let (from_cwd, to_cwd) = (info["cwd"].as_str().unwrap_or(""), target["cwd"].as_str().unwrap_or(""));
-        if !from_cwd.is_empty()
+        if !brief_waits
+            && !from_cwd.is_empty()
             && !to_cwd.is_empty()
             && quiet::is_quiet(from_cwd, to_cwd)
             && !quiet::urgent(text)
@@ -162,10 +166,11 @@ impl Tools {
             return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
         }
         reports::noted(&name, to);
-        // The marker the logs already read, so the map still shows who woke whom.
-        let said = assieme_core::notes::untagged(text);
-        self.rt.send(target_address, &format!("<asm from=\"{address} {me}\">{said}</asm>"), 30.0)?;
-        Ok(json!({"sent": "now", "detail": format!("Sent to {to}.")}))
+        let from = quiet::Sender { name: &me, caller: Some(address) };
+        Ok(match quiet::send_or_hold(&self.rt, target_address, text, &from)? {
+            quiet::Went::Now(_) => json!({"sent": "now", "detail": format!("Sent to {to}.")}),
+            quiet::Went::Held => held(quiet::held_line(to)),
+        })
     }
 
     fn report(&self, address: &str, state: &str, note: &str) -> R {
@@ -285,7 +290,11 @@ impl Tools {
     fn send(&self, team: &str, role: &str, text: &str) -> R {
         let p = self.reach(team, role)?;
         let address = p["address"].as_str().unwrap_or("");
-        self.rt.send(address, text, 30.0)?;
+        let from = quiet::Sender { name: "your assistant", caller: None };
+        let detail = match quiet::send_or_hold(&self.rt, address, text, &from)? {
+            quiet::Went::Now(_) => format!("Sent to {role}."),
+            quiet::Went::Held => quiet::held_line(role),
+        };
         live::record(live::Record {
             action: "send",
             agent: role,
@@ -294,7 +303,7 @@ impl Tools {
             address: Some(address),
             ..Default::default()
         });
-        Ok(json!({"ok": true, "detail": format!("Sent to {role}.")}))
+        Ok(json!({"ok": true, "detail": detail}))
     }
 
     /// What the agent is asking right now, with the id of that question and, for a permission, what it would run.

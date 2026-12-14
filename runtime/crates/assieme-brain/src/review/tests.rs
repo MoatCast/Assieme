@@ -909,3 +909,49 @@ fn preview_refuses_a_container_copy() {
     let e = previews.start(&team, "dev", None, false, None).unwrap_err();
     assert_eq!(e.0, "dev works in a container, so its preview can't run on this Mac.");
 }
+
+#[test]
+fn a_review_request_is_held_behind_text() {
+    let _env = lock(&testkit::ENV);
+    let w = world("held", true);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.state()) };
+    w.core.answer("terminal.get", json!({"address": "t1", "state": "live"}));
+    w.core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
+    let got = w.review.ask(&w.team, "dev", "Fix the test").unwrap();
+    assert_eq!(got, json!({"restarted": false, "waiting": true}));
+    let held = crate::quiet::draft_notes("t", "t1");
+    assert_eq!((held.len(), &held[0]["from"], &held[0]["text"]), (1, &json!("you"), &json!("Fix the test")));
+}
+
+#[test]
+fn a_note_to_fix_says_when_it_waits_behind_text() {
+    let _env = lock(&testkit::ENV);
+    let w = world("fixnote", true);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe {
+        std::env::set_var("XDG_STATE_HOME", w._tmp.state());
+        std::env::set_var("HOME", &w._tmp.0);
+    }
+    let reviewer = w.project.join(".assieme/worktrees/reviewer");
+    std::fs::create_dir_all(&reviewer).unwrap();
+    let slug = crate::adapters::claude_project_name(&reviewer.canonicalize().unwrap().to_string_lossy());
+    let log = w._tmp.0.join(".claude/projects").join(slug).join("s.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let said =
+        |n: i64| format!("ASSIEME-NOTE {}", json!({"branch": "dev", "file": "a.txt", "line": n, "text": "Cap it."}));
+    let rows =
+        [1, 2, 3].map(|n| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": said(n)}]}}));
+    std::fs::write(&log, rows.map(|r| format!("{r}\n")).concat()).unwrap();
+    let branch = format!("assieme/{}/dev", w.team);
+    let ids: Vec<String> =
+        w.review.notes(&w.project.to_string_lossy(), "dev", &branch).iter().map(|n| text_of(&n["id"])).collect();
+    assert_eq!(ids.len(), 3);
+
+    w.core.answer("terminal.get", json!({"address": "t1", "state": "live"}));
+    w.core.answer("terminal.send", json!({}));
+    assert_eq!(w.review.note(&w.team, "dev", &ids[0], "fix").unwrap(), json!({"ok": true}));
+    w.core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
+    assert_eq!(w.review.note(&w.team, "dev", &ids[1], "fix").unwrap(), json!({"ok": true, "waiting": true}));
+    assert_eq!(w.review.note(&w.team, "dev", &ids[2], "ignore").unwrap(), json!({"ok": true}));
+}

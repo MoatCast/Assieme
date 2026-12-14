@@ -1,0 +1,30 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?25l[?1004h[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[1;1H[0m[=5;1u[?1049h[!p[?25l[?1004h[?2004h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[1m[48;2;44;44;44m  Folder access[0m[48;2;44;44;44m                                                                                     [0m
+[0m[48;2;44;44;44m  [0m[2m[48;2;44;44;44m/work/example/people/orchard/.assieme/worktrees/dora                                            [0m[48;2;44;44;44m  [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  [0m[38;5;3m[48;2;44;44;44mNote: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:    [0m[48;2;44;44;44m  [0m
+[0m[48;2;44;44;44m  [0m[2m[48;2;44;44;44m/work/example/people/orchard                                                                    [0m[48;2;44;44;44m  [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  Trust this folder? Codex can read, edit, and run files here, subject to your permission           [0m
+[0m[48;2;44;44;44m  settings. Folder settings can run code automatically, even without a model request. Continue      [0m
+[0m[48;2;44;44;44m  only if you trust these files. Your trust decision will be saved.                                 [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Trust and continue                                                                             [0m
+[0m[48;2;44;44;44m  2. Back to Agent Command Center                                                                   [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+[0m[48;2;44;44;44m  [0m[1m[38;2;230;230;230m[48;2;44;44;44menter[0m[2m[48;2;44;44;44m continue · [0m[1m[38;2;230;230;230m[48;2;44;44;44mesc[0m[2m[48;2;44;44;44m back · [0m[1m[38;2;230;230;230m[48;2;44;44;44m⌃c[0m[2m[48;2;44;44;44m quit[0m[48;2;44;44;44m                                                               [0m
+[0m[48;2;44;44;44m                                                                                                    [0m
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ [29;2H[0m[=5;1u[?9001l]7501;state=blocked:id=startup/trust:kind=permission:app=codex\

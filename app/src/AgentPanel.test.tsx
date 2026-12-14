@@ -479,3 +479,59 @@ test("what it did sets the program in code and leaves named steps plain", async 
   expect(did.textContent).toContain("Ran git 4 times");
   expect(did.textContent).toContain("Ran the tests: 708 passed");
 });
+
+const HELD = "Held: goes in once the prompt is empty.";
+const heldReply = { ok: true, detail: HELD, at: "14:36", waiting: true };
+const WAITS = { notes: [{ from: "builder-1", text: "Tests pass", at: "14:02" }], brief: false };
+
+test.each([false, true])("a message that waits has its bar under the terminal, in its frame (full size: %s)", async (full) => {
+  const { container } = await show(pane("planner", { waiting: WAITS }), { full });
+  const bar = screen.getByText("It goes in when you send or clear your text.");
+  const frame = container.querySelector(".ui-terminal")!;
+  expect(frame.contains(bar)).toBe(true);
+  expect(screen.getByTestId("xterm").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("no bar for an agent outside Assieme's terminals, or when no message waits", async () => {
+  await show(pane("planner", { reachable: false, waiting: WAITS }), { watchOnly: true });
+  expect(screen.queryByText(/It goes in when/)).toBeNull();
+  cleanup();
+  await show(pane("planner"));
+  expect(screen.queryByText(/It goes in when/)).toBeNull();
+});
+
+test("a brief that waits for unsent text has the bar, and no line that it is still to come", async () => {
+  await show(pane("planner", { state: "idle", briefed: false, brief_coming: true, waiting: { notes: [], brief: true } }));
+  expect(screen.getByText(/first instructions are waiting/)).toBeInTheDocument();
+  expect(screen.queryByText(/had its brief/)).toBeNull();
+});
+
+test("messages shown for one agent are closed on the next one", async () => {
+  const { props, rerender } = await show(pane("planner", { waiting: WAITS }));
+  fireEvent.click(screen.getByRole("button", { name: "Show message" }));
+  expect(screen.getByText("Tests pass")).toBeInTheDocument();
+  rerender(<AgentPanel {...props} pane={pane("tester", { waiting: WAITS })} />);
+  await flush();
+  expect(screen.getByRole("button", { name: "Show message" })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a hint behind unsent text says it is held, not that the agent works again", async () => {
+  b.agentHint.mockResolvedValue(heldReply);
+  await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Give it a hint" }));
+  fireEvent.change(screen.getByLabelText("A hint for builder-3"), { target: { value: "Run it alone" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send and resume" })); });
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByText(/working again/)).toBeNull();
+});
+
+test.each([["its card", []], ["Assieme's card", [fixRow("builder-3", "checking", "14:22")]]])("a reply on %s behind unsent text says it is held", async (_, fixes) => {
+  b.agentHint.mockResolvedValue(heldReply);
+  await show(pane("builder-3", { state: "stuck", since_s: 300, fix: STUCK_FIX }), { fixes });
+  fireEvent.click(screen.getByRole("button", { name: "Write a reply" }));
+  const field = screen.getByRole("textbox", { name: "A reply to builder-3" });
+  fireEvent.change(field, { target: { value: "Go on" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByText(/Sent your reply/)).toBeNull();
+});

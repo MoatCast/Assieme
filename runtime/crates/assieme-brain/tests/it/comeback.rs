@@ -488,15 +488,19 @@ fn held_notes_wait_for_the_agent_and_move_with_it() {
     };
     let mut named = note("shop-lead");
     (named["team"], named["role"]) = (json!("shop"), json!("lead"));
-    quiet::write_json(&quiet::path(&["held.json"]), &json!([note("t1"), named])).unwrap();
+    let mut behind_text = named.clone(); // a message that met the person's text names its terminal
+    (behind_text["why"], behind_text["to"], behind_text["created_ms"]) = (json!("draft"), json!("t1"), json!(1000));
+    quiet::write_json(&quiet::path(&["held.json"]), &json!([note("t1"), named, behind_text])).unwrap();
     let held = || quiet::held().into_values().flatten().collect::<Vec<_>>();
     w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
     assert!(quiet::deliver(&[], Some(at(ms())), None, None).is_empty());
-    assert_eq!((held().len(), calls()), (2, String::new()), "sent or dropped while its agent is offered");
+    assert_eq!((held().len(), calls()), (3, String::new()), "sent or dropped while its agent is offered");
 
     comeback::returned("shop", "lead", "t9", 5000, None);
     let moved = held();
-    assert_eq!(moved.iter().map(|n| n["to"].as_str().unwrap()).collect::<Vec<_>>(), ["t9", "shop-lead"]);
+    assert_eq!(moved.iter().map(|n| n["to"].as_str().unwrap()).collect::<Vec<_>>(), ["t9", "shop-lead", "t9"]);
+    assert_eq!(moved[2]["created_ms"], 5000);
+    quiet::forget_delivered(&moved[2..]).unwrap(); // how it is sent: draft_notes.rs
     let soon = at(ms() + 60_000);
     assert!(quiet::deliver(&[], Some(soon), None, None).is_empty(), "woke a waiting agent");
     let late = at(ms() + 21 * 60_000);

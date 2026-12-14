@@ -83,6 +83,98 @@ pub(crate) fn texts_to(core: &testkit::FakeCore, address: &str) -> Vec<String> {
         .collect()
 }
 
+const DRAFT: &str = "Not typed: a person's unsent text is in the prompt.";
+const ONE: &str = "[[role]]\nname = \"planner\"\nagent = \"claude\"\njob = \"plans\"\n";
+
+/// `planner` runs on, its brief kept until the person's text is gone.
+fn waits_for_text(core: &testkit::FakeCore, rt: &Runtime, address: &str, got: &[team::Started]) {
+    let line = "You have unsent text in planner's prompt. It gets its brief once you send or clear it.";
+    assert_eq!((got[0].state.as_str(), got[0].note.as_str()), ("needs-you", line), "{got:?}");
+    assert!(core.calls("terminal.kill").is_empty(), "stopped");
+    assert_eq!(team::pending_brief(rt, address), Some(false), "no brief is kept");
+    assert!(team::brief_waits(rt, address));
+}
+
+#[test]
+fn text_in_a_new_agents_prompt_does_not_stop_it() {
+    let k = kit(ONE, &[("planner", "Plan.")]);
+    let (core, rt) = core(&k, vec![], "");
+    core.refuse("terminal.send", "draft", DRAFT);
+    let got = team::start(&load(&k.teams), None, &rt, &|_| true, None).unwrap();
+    waits_for_text(&core, &rt, "t-new", &got);
+}
+
+#[test]
+fn a_refused_key_at_a_first_run_prompt_does_not_stop_it() {
+    let trust = "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit";
+    for screen in ["Choose your color scheme:", trust] {
+        let k = kit(ONE, &[("planner", "Plan.")]);
+        let (core, rt) = core(&k, vec![], "");
+        core.answer("terminal.read", json!({"text": screen}));
+        core.refuse("terminal.keys", "draft", DRAFT);
+        let got = team::start(&load(&k.teams), None, &rt, &|_| true, None).unwrap();
+        waits_for_text(&core, &rt, "t-new", &got);
+    }
+}
+
+/// The same for an agent started again in its conversation, whose message goes once the whole team is back.
+#[test]
+fn a_refused_key_does_not_stop_a_returning_agent() {
+    let k = kit(ONE, &[("planner", "Plan.")]);
+    let (core, rt) = core(&k, vec![], "");
+    core.answer("terminal.read", json!({"text": "Choose your color scheme:"}));
+    core.refuse("terminal.keys", "draft", DRAFT);
+    let tm = load(&k.teams);
+    let back =
+        team::Back { role: tm.roles[0].clone(), cwd: tm.project.clone(), first: team::First::Say("Carry on.".into()) };
+    let got = team::start_back(&tm, &rt, "1", &[back], &|_| {});
+    waits_for_text(&core, &rt, "t-new", &got);
+    assert!(team::owes_message(&rt, "t-new"));
+}
+
+#[test]
+fn text_in_a_live_agents_prompt_keeps_its_brief() {
+    let k = kit(ONE, &[("planner", "Plan.")]);
+    let (core, rt) = core(&k, vec![live("planner", "t7", false)], "");
+    core.refuse("terminal.send", "draft", DRAFT);
+    let got = team::start(&load(&k.teams), None, &rt, &|_| true, None).unwrap();
+    waits_for_text(&core, &rt, "t7", &got);
+}
+
+#[test]
+fn a_brief_behind_text_goes_in_once_it_is_gone() {
+    let k = kit(ONE, &[("planner", "Plan.")]);
+    let (core, rt) = core(&k, vec![], "");
+    core.refuse("terminal.send", "draft", DRAFT);
+    team::start(&load(&k.teams), None, &rt, &|_| true, None).unwrap();
+    let sends = || texts_to(&core, "t-new");
+    testkit::wait_until("a second try", Duration::from_secs(20), || sends().len() == 2);
+    assert!(team::brief_waits(&rt, "t-new"));
+    core.answer("terminal.send", json!({}));
+    testkit::wait_until("its brief", Duration::from_secs(20), || team::pending_brief(&rt, "t-new").is_none());
+    assert_eq!(core.calls("terminal.label")[0]["labels"]["assieme.briefed"], "1");
+    assert!(!team::brief_waits(&rt, "t-new"));
+    let tried = sends().len();
+    std::thread::sleep(Duration::from_secs(3)); // longer than a watcher's round
+    assert!(sends().len() == tried && sends().iter().all(|t| t.contains("Plan.")), "{:?}", sends());
+}
+
+#[test]
+fn a_note_to_a_parent_is_held_behind_text() {
+    use assieme_brain::quiet;
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.refuse("terminal.send", "draft", "Not typed: a person's unsent text is in the prompt.");
+    let first = quiet::Sender { name: "you", caller: None };
+    quiet::send_or_hold(&rt, "t-lead", "first", &first).unwrap();
+    core.answer("terminal.send", json!({})); // the new agent's own prompt is empty
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    let held = quiet::draft_notes("t", "t-lead");
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(held[1]["from"], "Assieme");
+    assert!(held[1]["text"].as_str().unwrap().contains("builder-2 now reports to you"), "{held:?}");
+}
+
 /// Rows 12, 23, 24: an agent added with a first task starts on it, and its lead isn't told it waits for work.
 #[test]
 fn an_agent_added_with_a_first_task_starts_on_it_and_its_lead_is_not_told_it_waits() {

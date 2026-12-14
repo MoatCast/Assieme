@@ -217,6 +217,51 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
     remove_root(&root);
 }
 
+/// The first update to a core that reads prompts: 0.1.21 saved a key count of 0 although a line is left.
+#[tokio::test]
+async fn the_first_update_holds_text_the_count_missed() {
+    let (core, root) = test_core();
+    let mut reg = serde_json::to_value({
+        let mut reg = Registry::default();
+        let labels = [(crate::prompt::KIND_LABEL.to_string(), "claude".to_string())].into();
+        let new = crate::terminals::NewTerminal { argv: vec!["node".into()], labels, ..Default::default() };
+        let id = reg.create(new, 0).unwrap();
+        reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+        reg
+    })
+    .unwrap();
+    let t = reg["terminals"]["1"].as_object_mut().unwrap();
+    t.remove("typed");
+    t.remove("prompt_read");
+    t.insert("status".into(), json!({"state": "idle", "app": "agent", "title": "", "msg": ""}));
+    reg["drafts"] = json!({"1": {"last_human_ms": now_ms() - 20_000, "held": [], "held_human": false, "draft": 0,
+        "pasting": false, "sequence": [], "draft_ended": true}});
+    let recording = format!("{}/tests/data/prompts/claude/two_lines_ctrl_u.vt", env!("CARGO_MANIFEST_DIR"));
+    let (writer, _frames) = mpsc::channel();
+    let (bye, _) = mpsc::channel();
+    let way = {
+        let mut st = core.lock();
+        st.reg = serde_json::from_value(reg).unwrap();
+        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
+        let welcome = proto::Welcome {
+            version: proto::VERSION,
+            instance: "fake".into(),
+            pid: 0,
+            build: crate::client::build_id(),
+            login_session: None,
+            draining: false,
+            previous: "handover".into(),
+            terminals: vec![proto::HeldTerminal { id: 1, pid: 7, cols: 100, rows: 30, exit: None }],
+        };
+        core.adopt(&mut st, &welcome, HashMap::from([(1, std::fs::read(recording).unwrap())]));
+        assert!(st.reg.terminals[&1].typed && st.reg.terminals[&1].prompt_read);
+        crate::input::way(&st, &st.reg.terminals[&1], Duration::ZERO)
+    };
+    drop(core);
+    remove_root(&root);
+    assert_eq!(way, crate::input::Way::Draft);
+}
+
 #[tokio::test(start_paused = true)]
 async fn keys_pressed_during_a_paste_follow_its_submit() {
     use crate::viewers::{AttachRequest, Display};

@@ -107,6 +107,23 @@ mod ffi {
         pub y: u16,
     }
 
+    /// `GhosttyStyle`. A colour is its tag and an eight-byte value.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct Style {
+        pub size: usize,
+        pub colors: [[u64; 2]; 3],
+        pub bold: bool,
+        pub italic: bool,
+        pub faint: bool,
+        pub blink: bool,
+        pub inverse: bool,
+        pub invisible: bool,
+        pub strikethrough: bool,
+        pub overline: bool,
+        pub underline: i32,
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct Coord {
@@ -206,6 +223,8 @@ mod ffi {
         pub fn ghostty_color_scheme_report_encode(scheme: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32;
         pub fn ghostty_terminal_resize(t: Terminal, cols: u16, rows: u16, cw: u32, ch: u32) -> i32;
         pub fn ghostty_terminal_grid_ref(t: Terminal, point: Point, out: *mut GridRef) -> i32;
+        pub fn ghostty_grid_ref_graphemes(cell: *const GridRef, buf: *mut u32, cap: usize, len: *mut usize) -> i32;
+        pub fn ghostty_grid_ref_style(cell: *const GridRef, out: *mut Style) -> i32;
         pub fn ghostty_formatter_terminal_new(
             alloc: *const c_void,
             out: *mut Formatter,
@@ -305,6 +324,15 @@ struct Hooks {
     xtversion: String,
     cell: (u32, u32),
     dark: bool,
+}
+
+/// One cell of the screen; `ch` is a space when it holds no character.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    pub ch: char,
+    pub bold: bool,
+    pub faint: bool,
+    pub inverse: bool,
 }
 
 /// One parsed terminal. Owns its libghostty handle.
@@ -548,6 +576,31 @@ impl Terminal {
             text.split('\n').take(rows as usize).map(|r| format!("{r:<w$}", w = cols as usize)).collect();
         out.resize(rows as usize, " ".repeat(cols as usize));
         out
+    }
+
+    /// The visible screen with the style of each cell, one `Vec` per row.
+    pub fn cells(&self) -> Vec<Vec<Cell>> {
+        let (cols, rows) = self.size();
+        (0..rows as u32).map(|y| (0..cols).map(|x| self.cell(x, y)).collect()).collect()
+    }
+
+    fn cell(&self, x: u16, y: u32) -> Cell {
+        let mut style = ffi::Style { size: size_of::<ffi::Style>(), ..Default::default() };
+        let (mut text, mut len) = ([0u32; 16], 0);
+        let mut rc = ffi::SUCCESS;
+        if let Some(at) = self.grid_ref(ffi::POINT_ACTIVE, x, y) {
+            unsafe {
+                rc = ffi::ghostty_grid_ref_graphemes(&at, text.as_mut_ptr(), text.len(), &mut len);
+                ffi::ghostty_grid_ref_style(&at, &mut style);
+            }
+        }
+        // A cluster too long for `text` is still a character.
+        let ch = match (rc, len) {
+            (ffi::SUCCESS, 0) => ' ',
+            (ffi::SUCCESS, _) => char::from_u32(text[0]).unwrap_or(char::REPLACEMENT_CHARACTER),
+            _ => char::REPLACEMENT_CHARACTER,
+        };
+        Cell { ch, bold: style.bold, faint: style.faint, inverse: style.inverse }
     }
 
     /// Bytes of replies waiting in `take_responses`.

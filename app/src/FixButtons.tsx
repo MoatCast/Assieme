@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
 import { errorText } from "./format";
+import { HeldLine } from "./MessageWaiting";
 
 
 /** How long answers that arrive late stay dead to clicks and digits. */
@@ -12,7 +13,9 @@ export const LATE_MS = 600;
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
-export type Reply = { draft: string | null; setDraft: (d: string | null) => void; sentAt: string | null; sent: (at: string) => void };
+export type Reply = { draft: string | null; setDraft: (d: string | null) => void; last: Sent | null; sent: (s: Sent) => void };
+/** When a message went, or that it waits for the person's unsent text. */
+export type Sent = { at: string; waiting?: boolean };
 
 export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
   team: string;
@@ -26,12 +29,13 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   /** An answer went through: the panel says what was sent, with Undo while it is held. */
   onSent?: (label: string, held: HeldAnswer | null) => void;
   /** A hint went through: "Sent your hint at 14:36". */
-  onHinted?: (at: string) => void;
+  onHinted?: (s: Sent) => void;
   /** Digits 1, 2… answer; false where another question on screen owns them. */
   keys?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
+  const [held, setHeld] = useState(false); // the message of the button pressed waits for the person's unsent text
   const [note, setNote] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const fix = pane.fix;
@@ -59,6 +63,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
       setNote(r.ok ? "" : r.detail);
       if (r.ok) {
         setPressed(fix.id);
+        setHeld(!!r.waiting);
         if (b.kind === "answer" || b.kind === "menu") onSent?.(b.label, r.held ?? null);
       }
       onChanged();
@@ -70,7 +75,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   };
 
   if (hint !== null)
-    return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(at) => { setHint(null); onHinted?.(at); onChanged(); }} />;
+    return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
   const keysEl = answers.length > 0 && (
@@ -79,7 +84,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   );
   return (
     <>
-      {replyHere?.sentAt && <ReplySent at={replyHere.sentAt} />}
+      {replyHere?.last && <ReplySent {...replyHere.last} />}
+      {held && pressed === fix?.id && <HeldLine />}
       {note && <p className="card-note" role="alert">{note}</p>}
       <div className="card-buttons">
         {!late && keysEl}
@@ -93,7 +99,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   );
 }
 
-export const ReplySent = ({ at }: { at: string }) => <p className="reply-sent" role="status">✓ Sent your reply at {at}.</p>;
+export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status">✓ Sent your reply at {at}.</p>);
 
 export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
   <ReplyField reply team={team} role={role} draft={r.draft ?? ""} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />
@@ -112,7 +118,7 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
   /** The words, when the caller keeps them. */
   draft?: string;
   onDraft?: (text: string) => void;
-  onSent: (at: string) => void;
+  onSent: (s: Sent) => void;
   onCancel: () => void;
 }) {
   const [own, setOwn] = useState("");
@@ -125,7 +131,7 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
     setPending(true);
     try {
       const r = await (sendTo ?? ((t: string) => agentHint(team, role, t)))(text.trim());
-      if (r.ok) onSent(r.at);
+      if (r.ok) onSent(r);
       else setNote(r.detail);
     } catch (e) {
       setNote(errorText(e));
@@ -149,18 +155,20 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
   );
 }
 
-/** The field under every agent's terminal: "Tell builder-2…" types a message into its terminal, whatever it is doing. */
-export function TellField({ team, role }: { team: string; role: string }) {
+/** The field under every agent's terminal: "Tell builder-2…" types a message into its terminal, whatever it is doing.
+ *  `waiting`: a message waits for the person's unsent text. */
+export function TellField({ team, role, waiting = false }: { team: string; role: string; waiting?: boolean }) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
-  const [sentAt, setSentAt] = useState<string | null>(null);
+  const [sent, setSent] = useState<Sent | null>(null);
+  useEffect(() => { if (!waiting) setSent((s) => (s?.waiting ? null : s)); }, [waiting]); // it went in: "Held" is over
   const [note, setNote] = useState("");
   const send = async () => {
     if (!text.trim() || pending) return;
     setPending(true);
     try {
       const r = await agentHint(team, role, text.trim());
-      if (r.ok) { setText(""); setSentAt(r.at); setNote(""); } else setNote(r.detail);
+      if (r.ok) { setText(""); setSent(r); setNote(""); } else setNote(r.detail);
     } catch (e) {
       setNote(errorText(e));
     } finally {
@@ -170,10 +178,10 @@ export function TellField({ team, role }: { team: string; role: string }) {
   return (
     <div className="tell">
       <input {...PLAIN_TEXT} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
-        onChange={(e) => { setText(e.target.value); setSentAt(null); }}
+        onChange={(e) => { setText(e.target.value); setSent(null); }}
         onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); setText(""); } }} />
       {pending && <p className="reply-sent" role="status">Sending…</p>}
-      {sentAt && !text && <ReplySent at={sentAt} />}
+      {sent && !text && <ReplySent {...sent} />}
       {note && <p className="card-note" role="alert">{note}</p>}
     </div>
   );

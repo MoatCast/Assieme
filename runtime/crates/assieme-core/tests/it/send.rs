@@ -3,6 +3,7 @@
 
 use crate::common;
 
+use common::agent::agent;
 use common::framed::Viewer;
 use common::*;
 use serde_json::{Value, json};
@@ -33,6 +34,14 @@ fn status(s: &Session, t: &str) -> Value {
 fn past_the_quiet(s: &Session, t: &str) {
     s.json(&["keys", t, "m"]);
     s.json(&["keys", t, "n"]);
+}
+
+/// The person presses `keys`; returns once the program (BYTES) has them.
+fn press(s: &Session, t: &str, person: &mut Viewer, keys: &[u8]) {
+    let bytes = || text(s, t).split_whitespace().count();
+    let before = bytes();
+    person.typed(keys);
+    wait_until("the keys received", || bytes() >= before + keys.len());
 }
 
 #[test]
@@ -176,60 +185,41 @@ fn agents_wait_for_a_person_to_pause() {
 
 #[test]
 fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "2000".into()));
+    let s = session();
     let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
     for (sent, clear) in [b"\r".as_slice(), b"\x7f\x7f\x7f"].into_iter().enumerate() {
-        person.typed(b"hey");
-        let sender = {
-            let mut cmd = s.cmd();
-            cmd.args(["send", &t, "x"]);
-            std::thread::spawn(move || cmd.output().unwrap())
-        };
+        press(&s, &t, &mut person, b"hey");
+        refused(&s, &[&t, "x"]);
         past_the_quiet(&s, &t);
+        refused(&s, &[&t, "x"]);
         // BYTES prints one byte per line: `x` is 78.
         assert_eq!(text(&s, &t).matches("78").count(), sent, "submitted the unfinished draft");
-        assert!(!sender.is_finished(), "submitted the unfinished draft");
         let cleared = Instant::now();
-        person.typed(clear);
-        assert!(sender.join().unwrap().status.success());
+        press(&s, &t, &mut person, clear);
+        s.json(&["send", &t, "x"]);
         if clear == b"\x7f\x7f\x7f" {
             assert!(cleared.elapsed() >= Duration::from_millis(500), "backspace keeps the quiet wait");
         } else {
-            assert!(
-                cleared.elapsed() < Duration::from_millis(750),
-                "did not release immediately: {:?}",
-                cleared.elapsed()
-            );
+            assert!(cleared.elapsed() < Duration::from_millis(750), "sent after {:?}", cleared.elapsed());
         }
     }
-    person.typed(b"walk away");
-    let start = Instant::now();
-    s.json(&["send", &t, "after cap"]);
-    assert!(start.elapsed() >= Duration::from_millis(1900));
 }
 
 #[test]
-fn planned_restart_keeps_the_draft_and_its_original_deadline() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "4000".into()));
+fn planned_restart_keeps_the_draft() {
+    let s = session();
     let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    person.typed(b"draft");
-    let start = Instant::now();
-    std::thread::sleep(Duration::from_millis(1800)); // part of the draft's time, measured across the restart below
+    press(&s, &t, &mut person, b"draft");
     s.json(&["server", "restart"]);
-    let sending = Instant::now();
-    s.json(&["send", &t, "x"]);
-    assert!(sending.elapsed() >= Duration::from_millis(1200), "forgot the draft");
-    assert!(start.elapsed() >= Duration::from_millis(3900), "released before its deadline");
-    assert!(start.elapsed() < Duration::from_millis(5200), "restarted the draft clock");
+    refused(&s, &[&t, "x"]);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    person.typed(b"next");
+    press(&s, &t, &mut person, b"next");
     s.json(&["server", "restart"]);
+    refused(&s, &[&t, "x"]);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    person.typed(b"\r");
+    press(&s, &t, &mut person, b"\r");
     let start = Instant::now();
     s.json(&["send", &t, "y"]);
     assert!(start.elapsed() < Duration::from_millis(1200), "could not submit the restored draft");
@@ -241,49 +231,30 @@ fn invalid_delivery_durations_use_defaults_without_losing_the_terminal() {
     let t = s.json(&["run", "--bg", "cat"])["address"].as_str().unwrap().to_string();
     let config = s.root.join("config/assieme-core/config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    for setting in ["draft_wait", "notes_quiet"] {
-        for value in ["inf", "-inf", "nan", "1e100"] {
-            std::fs::write(&config, format!("{setting} = {value}\n")).unwrap();
-            s.json(&["send", &t, "delivered"]);
-        }
+    for value in ["inf", "-inf", "nan", "1e100"] {
+        std::fs::write(&config, format!("notes_quiet = {value}\n")).unwrap();
+        s.json(&["send", &t, "delivered"]);
     }
+    // A `draft_wait` line from before is ignored.
     std::fs::write(config, "draft_wait = 0\nnotes_quiet = 0\n").unwrap();
     s.json(&["send", &t, "recovered"]);
     wait_until("delivery after fixing config", || text(&s, &t).contains("recovered"));
 }
 
 #[test]
-fn draft_wait_config_releases_a_send_and_zero_keeps_only_the_quiet_pause() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "5000".into()));
-    let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
-    let config = s.root.join("config/assieme-core/config.toml");
-    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    for (seconds, minimum, maximum) in [(2.0, 1900, 4000), (0.0, 500, 1600)] {
-        std::fs::write(&config, format!("draft_wait = {seconds}\n")).unwrap();
-        person.typed(b"draft");
-        let start = Instant::now();
-        s.json(&["send", &t, "x"]);
-        assert!(start.elapsed() >= Duration::from_millis(minimum), "released too early: {:?}", start.elapsed());
-        assert!(start.elapsed() < Duration::from_millis(maximum), "held too long: {:?}", start.elapsed());
-    }
-}
-
-#[test]
 fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
     let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "2000".into()));
+    s.env.push(("ASM_QUIET_MS".into(), "2000".into()));
     let t = run(&s, &format!("r state=idle; {BYTES}"));
     wait_until("reported", || get(&s, &t)["reported"] == true);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    person.typed(b"draft");
+    press(&s, &t, &mut person, b"\x1b[A");
     let mut sender = s.cmd().args(["send", &t, "^abandoned"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the quiet wait: nothing shows when it has
     assert!(sender.try_wait().unwrap().is_none());
     let start = Instant::now();
     s.json(&["interrupt", &t]);
-    assert!(start.elapsed() < Duration::from_millis(500), "interrupt queued behind the draft");
+    assert!(start.elapsed() < Duration::from_millis(500), "interrupt queued behind the waiting send");
     sender.kill().unwrap();
     sender.wait().unwrap();
     let mut caller = common::framed::Framed::open(&s);
@@ -325,12 +296,13 @@ fn half_closed_callers_keep_their_sends() {
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
 
-    let s = session();
+    let mut s = session();
+    s.env.push(("ASM_QUIET_MS".into(), "2000".into()));
     let t = run(&s, BYTES);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    for draft in [false, true] {
-        if draft {
-            person.typed(b"draft");
+    for waits in [false, true] {
+        if waits {
+            press(&s, &t, &mut person, b"\x1b[A");
         }
         let mut caller = UnixStream::connect(s.socket()).unwrap();
         writeln!(
@@ -341,8 +313,8 @@ fn half_closed_callers_keep_their_sends() {
         )
         .unwrap();
         caller.shutdown(Shutdown::Write).unwrap();
-        if draft {
-            // lets the core see the half-close while the draft still holds the send: nothing shows when it has
+        if waits {
+            // lets the core see the half-close while the send still waits for quiet: nothing shows when it has
             std::thread::sleep(Duration::from_millis(300));
             person.typed(b"\r");
         }
@@ -357,39 +329,34 @@ fn half_closed_callers_keep_their_sends() {
 
 #[test]
 fn held_sends_keep_order_and_leave_interrupt_free_during_the_next_draft() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "5000".into()));
+    let s = session();
     let t = run(&s, &format!("r state=idle; {BYTES}"));
     wait_until("reported", || get(&s, &t)["reported"] == true);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    person.typed(b"draft");
+    press(&s, &t, &mut person, b"draft");
+    refused(&s, &[&t, "X"]);
+    press(&s, &t, &mut person, b"\r\x1b[A");
     let mut first = s.cmd().args(["send", &t, "X"]).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(150)); // lets the first send queue ahead: nothing shows when it has
     let mut second = s.cmd().args(["send", &t, "Y"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(150)); // lets the second send queue: nothing shows when it has
-    person.typed(b"\r");
-    shows(&s, &t, "58");
-    person.typed(b"next draft");
-    past_the_quiet(&s, &t);
-    assert!(!text(&s, &t).contains("59"), "second send submitted the next draft");
-    assert!(second.try_wait().unwrap().is_none(), "second send submitted the next draft");
-    let start = Instant::now();
-    s.json(&["interrupt", &t]);
-    assert!(start.elapsed() < Duration::from_millis(500), "interrupt queued behind second draft");
-    person.typed(b"\r");
     assert!(first.wait().unwrap().success());
     assert!(second.wait().unwrap().success());
     let output = text(&s, &t);
     assert!(output.find("58").unwrap() < output.find("59").unwrap(), "{output}");
+    press(&s, &t, &mut person, b"next draft");
+    refused(&s, &[&t, "Z"]);
+    let start = Instant::now();
+    s.json(&["interrupt", &t]);
+    assert!(start.elapsed() < Duration::from_millis(500), "interrupt queued behind the refused send");
+    assert!(!text(&s, &t).contains("5a"), "the refused send submitted the next draft");
 }
 
 #[test]
 fn agent_clear_keys_end_the_tracked_draft() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "5000".into()));
+    let s = session();
     let t = run(&s, BYTES);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    for clear in ["enter", "ctrl+c", "ctrl+u"] {
+    for clear in ["ctrl+c", "ctrl+u"] {
         person.typed(b"draft");
         s.json(&["keys", &t, clear]);
         person.typed(b"\x1b[A");
@@ -475,8 +442,7 @@ fn interrupt_reports_what_it_observed() {
 /// and as one batch.
 #[test]
 fn next_turn_batch_waits_for_draft() {
-    let mut s = session();
-    s.env.push(("ASM_DRAFT_MS".into(), "5000".into()));
+    let s = session();
     let t = run(&s, &format!("r state=idle; {BYTES}"));
     wait_until("idle", || status(&s, &t) == "idle");
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
@@ -491,11 +457,376 @@ fn next_turn_batch_waits_for_draft() {
     // Due now: the batch tries to go in, and the draft holds it.
     c.call(4, "terminal.status.set", json!({"terminal": t, "state": "working", "source": "test"}));
     past_the_quiet(&s, &t);
+    std::thread::sleep(Duration::from_millis(1500)); // more than one try
     // BYTES prints one byte per line: `z` is 7a.
     assert!(!text(&s, &t).contains("7a"), "typed into the unfinished draft");
-    assert_eq!(get(&s, &t)["held"].as_array().map(Vec::len), Some(2));
+    let held = get(&s, &t)["held"].clone();
+    assert_eq!(held.as_array().map(Vec::len), Some(2));
+    assert!(held.as_array().unwrap().iter().all(|h| h["attempts"] == 0), "text in the prompt is no failed try: {held}");
     person.typed(b"\r");
     let event = next_event(&mut events, |m| m["params"]["type"] == "delivery");
     assert_eq!(event["params"]["data"]["notes"], json!([1, 2]), "{event}");
     wait_until("both notes typed", || text(&s, &t).matches("7a").count() == 3);
+}
+
+#[test]
+fn next_turn_batch_waits_across_a_core_restart() {
+    let s = session();
+    let t = run(&s, &format!("r state=working; {BYTES}"));
+    wait_until("working", || status(&s, &t) == "working");
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    press(&s, &t, &mut person, b"hey");
+    let mut c = s.connect();
+    let r = c.call(1, "terminal.send", json!({"terminal": t, "text": "zz", "deliver": "next_turn"}));
+    assert!(r["result"]["queued"].is_u64(), "{r}");
+    s.json(&["server", "restart"]);
+    past_the_quiet(&s, &t);
+    std::thread::sleep(Duration::from_millis(1500)); // more than one try
+    assert!(!text(&s, &t).contains("7a"), "typed into the unfinished draft");
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    press(&s, &t, &mut person, b"\r");
+    wait_until("the note typed", || text(&s, &t).contains("7a"));
+    std::thread::sleep(Duration::from_millis(1500)); // a second batch would be in by now
+    assert_eq!(text(&s, &t).matches("7a").count(), 2, "one note, once");
+}
+
+#[test]
+fn agent_enter_is_refused_on_a_persons_text() {
+    let s = agents();
+    let draft = |args: &[&str]| {
+        let (code, err) = s.err(&[&["keys"], args].concat());
+        assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{args:?}: {err}");
+    };
+    // An agent whose prompt is read, and a program whose keys are counted.
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    draft(&[&a.t, "enter"]);
+    draft(&[&a.t, "down", "enter"]);
+    assert_eq!(a.got(), "78");
+    s.json(&["keys", &a.t, "down"]);
+    a.gets("1b 5b 42");
+
+    let t = run(&s, BYTES);
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    for (clear, byte) in [("ctrl+c", "03"), ("ctrl+u", "15")] {
+        press(&s, &t, &mut person, b"hey");
+        draft(&[&t, "enter"]);
+        assert!(!text(&s, &t).contains("0d"), "Enter submitted the person's text");
+        s.json(&["keys", &t, clear]);
+        shows(&s, &t, byte);
+    }
+    s.json(&["keys", &t, "enter"]);
+    shows(&s, &t, "0d");
+}
+
+/// A Claude Code draft taller than its prompt area has no lower line, so the prompt can't be read: the keys count.
+#[test]
+fn agent_enter_is_refused_on_a_tall_draft() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = Viewer::attach(&s, &a.t, 100, 10, json!({}));
+    person.typed(b"abc");
+    a.gets("61 62 63");
+    let tall = format!("{}\r\n❯ a\r\n  b\r\n  c", "─".repeat(100));
+    a.draw(&s, tall.as_bytes(), "idle");
+    let (code, err) = s.err(&["keys", &a.t, "enter"]);
+    assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{err}");
+    assert_eq!(a.got(), "61 62 63");
+    a.draw(&s, tall.as_bytes(), "blocked"); // a dialog over it
+    s.json(&["keys", &a.t, "enter"]);
+    a.gets("61 62 63 0d");
+}
+
+#[test]
+fn agent_enter_answers_a_dialog() {
+    let s = agents();
+    for (kind, state, keys) in [("claude", "blocked", b"x".as_slice()), ("codex", "idle", b"x\r")] {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, keys, "sent");
+        a.show_as(&s, "permission_dialog", state);
+        let before = a.got();
+        s.json(&["keys", &a.t, "enter"]);
+        wait_until("Enter in the dialog", || a.got().len() > before.len());
+    }
+}
+
+/// Starts `asm send` and returns what it printed once it is done.
+fn sending(s: &Session, args: &[&str]) -> std::thread::JoinHandle<std::process::Output> {
+    let mut cmd = s.cmd();
+    cmd.args([&["send"], args].concat());
+    std::thread::spawn(move || cmd.output().unwrap())
+}
+
+/// The kind of error a refused `asm send` printed; empty when it went in.
+fn refusal(out: &std::process::Output) -> String {
+    if out.status.success() {
+        return String::new();
+    }
+    let error: Value = serde_json::from_slice(&out.stderr).expect("a JSON error");
+    error["error"]["kind"].as_str().unwrap().into()
+}
+
+/// For fake agents: they never start to work, so a send must not watch for it.
+fn agents() -> Session {
+    let mut s = session();
+    s.env.push(("ASM_STARTED_MS".into(), "0".into()));
+    s
+}
+
+/// A send that a person's text refuses, with nothing typed.
+#[track_caller]
+fn refused(s: &Session, args: &[&str]) {
+    let (code, err) = s.err(&[&["send"], args].concat());
+    assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{err}");
+}
+
+#[test]
+fn a_send_that_meets_text_is_refused_at_once() {
+    let s = agents();
+    for (kind, screen) in [("claude", "one_letter"), ("codex", "blank_line_inside")] {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x", screen);
+        let start = Instant::now();
+        let (code, err) = s.err(&["--json", "send", &a.t, "hello"]);
+        assert!(start.elapsed() < Duration::from_millis(500), "{kind}: refused after {:?}", start.elapsed());
+        assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{err}");
+        assert_eq!(err["error"]["message"], "Not typed: a person's unsent text is in the prompt.");
+        assert_eq!(err["error"]["hint"], "It can go in once they send or clear it.");
+        std::thread::sleep(Duration::from_millis(700)); // past the quiet: nothing may follow
+        assert_eq!(a.got(), "78", "{kind} got bytes of the message");
+    }
+}
+
+#[test]
+fn text_stays_held_past_the_old_limit() {
+    let mut s = agents();
+    s.env.push(("ASM_DRAFT_MS".into(), "300".into()));
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    std::thread::sleep(Duration::from_secs(1)); // longer than the limit there was
+    refused(&s, &[&a.t, "hello"]);
+    assert_eq!(a.got(), "78");
+}
+
+#[test]
+fn a_refused_send_blocks_no_other_sender() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    refused(&s, &[&a.t, "ZZ"]);
+    let start = Instant::now();
+    s.json(&["interrupt", &a.t]);
+    assert!(start.elapsed() < Duration::from_millis(500), "interrupt waited {:?}", start.elapsed());
+    a.typed(&s, &mut person, b"\x15", "cleared_ctrl_u");
+    let start = Instant::now();
+    s.json(&["send", &a.t, "YY"]);
+    assert!(start.elapsed() < Duration::from_secs(1), "the next send waited {:?}", start.elapsed());
+    // `1b 5b 32 37 75` is Esc in the keyboard mode the agent asked for.
+    assert_eq!(a.got(), "78 1b 5b 32 37 75 15 59 59 0d");
+}
+
+/// Two sends at once to an agent the person typed to, whose prompt is empty. It draws each paste 300 ms later and
+/// clears it after Enter; after the first Enter it can put the person's own text back.
+fn two_sends(text_returns: bool) -> (Vec<String>, String) {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\x7f", "cleared_ctrl_w");
+    let senders = [sending(&s, &[&a.t, "ZZ"]), sending(&s, &[&a.t, "ZZ"])];
+    for nth in 1..=if text_returns { 1 } else { 2 } {
+        wait_until("a paste", || a.got().matches("5a 5a").count() == nth);
+        std::thread::sleep(Duration::from_millis(300));
+        a.show(&s, "one_letter");
+        a.show_after_enter(&s, nth, Duration::from_millis(200), "sent");
+    }
+    if text_returns {
+        std::thread::sleep(Duration::from_millis(700)); // 1 s after Enter
+        a.show(&s, "one_letter");
+    }
+    let mut ends = senders.map(|s| refusal(&s.join().unwrap())).to_vec();
+    ends.sort();
+    (ends, a.got())
+}
+
+#[test]
+fn two_senders_at_once_both_go_in() {
+    assert_eq!(two_sends(false), (vec![String::new(), String::new()], "78 7f 5a 5a 0d 5a 5a 0d".into()));
+}
+
+#[test]
+fn another_agents_paste_is_not_a_persons_text() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x\x7f", "cleared_ctrl_w");
+    let first = sending(&s, &[&a.t, "YY"]);
+    a.gets("59 59");
+    a.show(&s, "one_letter"); // the paste, before its Enter
+    let second = sending(&s, &[&a.t, "ZZ"]);
+    a.show_after_enter(&s, 1, Duration::from_millis(200), "sent");
+    assert_eq!([first, second].map(|s| refusal(&s.join().unwrap())), ["", ""]);
+    assert_eq!(a.got(), "78 7f 59 59 0d 5a 5a 0d");
+}
+
+#[test]
+fn the_next_send_waits_for_text_that_returns() {
+    assert_eq!(two_sends(true), (vec![String::new(), "draft".into()], "78 7f 5a 5a 0d".into()));
+}
+
+#[test]
+fn text_that_returns_after_the_persons_own_enter() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\r", "sent");
+    std::thread::sleep(Duration::from_millis(300));
+    let sender = sending(&s, &[&a.t, "ZZ"]);
+    std::thread::sleep(Duration::from_millis(700));
+    a.show(&s, "one_letter");
+    assert_eq!(refusal(&sender.join().unwrap()), "draft");
+    assert_eq!(a.got(), "78 0d");
+}
+
+#[test]
+fn two_lines_then_ctrl_u_is_still_text() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\x15", "two_lines_ctrl_u");
+    refused(&s, &[&a.t, "ZZ"]);
+}
+
+#[test]
+fn an_editor_holds_after_the_prompt_was_read() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "external_editor");
+    a.typed(&s, &mut person, b"\r", "external_editor");
+    refused(&s, &[&a.t, "ZZ"]);
+    assert_eq!(a.got(), "78 0d");
+}
+
+#[test]
+fn text_put_back_without_a_key_is_text() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "hint");
+    s.json(&["send", &a.t, "ZZ"]);
+    a.show(&s, "one_letter");
+    refused(&s, &[&a.t, "YY"]);
+    assert_eq!(a.got(), "78 5a 5a 0d");
+}
+
+#[test]
+fn an_emptied_prompt_takes_the_message() {
+    let s = agents();
+    for kind in ["claude", "codex"] {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"xyz", "one_letter");
+        a.typed(&s, &mut person, b"\x17", "cleared_ctrl_w");
+        let start = Instant::now();
+        s.json(&["send", &a.t, "ZZ"]);
+        assert!(start.elapsed() < Duration::from_secs(1), "{kind}: sent after {:?}", start.elapsed());
+        a.gets("17 5a 5a 0d");
+    }
+}
+
+#[test]
+fn nobody_typed_so_text_on_screen_does_not_hold() {
+    let s = agents();
+    let a = agent(&s, "claude", "one_letter");
+    let _person = a.person(&s);
+    s.json(&["send", &a.t, "ZZ"]);
+    a.gets("5a 5a 0d");
+}
+
+#[test]
+fn looking_at_a_terminal_is_not_typing() {
+    let s = agents();
+    let a = agent(&s, "claude", "one_letter");
+    let mut person = a.person(&s);
+    person.typed(b"\x1b[I\x1b[O\x1b[<0;1;1M");
+    a.gets("3b 31 4d");
+    s.json(&["send", &a.t, "ZZ"]);
+    a.gets("5a 5a 0d");
+}
+
+#[test]
+fn a_key_not_drawn_yet_counts_as_text() {
+    let s = agents();
+    let a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    std::thread::sleep(Duration::from_millis(100)); // the redraw for the window's size is over
+    person.typed(b"x");
+    a.gets("78");
+    std::thread::sleep(Duration::from_millis(700)); // past the quiet, so only the missing redraw holds it
+    refused(&s, &[&a.t, "ZZ"]);
+}
+
+#[test]
+fn having_typed_survives_a_killed_core() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    let saved = s.root.join("state/assieme-core/test/terminals.json");
+    wait_until("the record saved", || std::fs::read_to_string(&saved).unwrap().contains("\"typed\":true"));
+    let pid = s.json(&["server", "status"])["pid"].as_i64().unwrap();
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    wait_until("the core gone", || !pid_alive(pid));
+    s.json(&["server", "start"]);
+    a.show(&s, "one_letter");
+    let mut person = a.person(&s);
+    person.typed(b"\x1b[<0;1;1M");
+    a.gets("3b 31 4d");
+    refused(&s, &[&a.t, "ZZ"]);
+}
+
+#[test]
+fn a_dialog_is_refused_as_blocked_not_draft() {
+    let s = agents();
+    for kind in ["claude", "codex"] {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x", "hint");
+        a.show_as(&s, "permission_dialog", "blocked");
+        let (code, err) = s.err(&["send", &a.t, "ZZ"]);
+        assert_eq!((code, err["error"]["kind"].as_str()), (9, Some("blocked")), "{kind}: {err}");
+    }
+}
+
+#[test]
+fn an_old_blocked_report_does_not_open_the_prompt() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "hint");
+    a.show_as(&s, "one_letter", "blocked");
+    refused(&s, &["--force", &a.t, "ZZ"]);
+    assert_eq!(a.got(), "78");
+}
+
+#[test]
+fn force_at_a_dialog_still_waits_for_quiet() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.show_as(&s, "permission_dialog", "blocked");
+    person.typed(b"\x1b[B");
+    a.gets("1b 5b 42");
+    let start = Instant::now();
+    s.json(&["send", "--force", &a.t, "ZZ"]);
+    assert!(start.elapsed() >= Duration::from_millis(400), "sent after {:?}", start.elapsed());
+    a.gets("5a 5a 0d");
 }

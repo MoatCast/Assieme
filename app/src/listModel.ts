@@ -4,7 +4,7 @@ import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "./brid
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
 import { clock, dayKey, lowerFirst, plural } from "./format";
 
-export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit";
+export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit" | "held";
 export type Row = {
   role: string;
   dot: "needs" | "working" | "assieme" | "done" | "limit" | "stale";
@@ -154,11 +154,14 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
     const fixedAt = fixedRecently[p.role];
     const fixed = fixedAt ? { line: `✓ Fixed by Assieme at ${fixedAt}`, tone: "fixed" as Tone } : null;
+    // only the person can let it in, so it leads; the agent keeps its section and its place
+    const held = p.waiting ? { line: "Message held: your unsent text", tone: "held" as Tone } : null;
+    const lead = held ?? fixed;
     if (p.state === "working") {
-      working.push(row(p.role, "working", fixed?.line ?? (p.detail || "Working"), fixed?.tone ?? "mute", "working"));
+      working.push(row(p.role, "working", lead?.line ?? (p.detail || "Working"), lead?.tone ?? "mute", "working"));
     } else {
       if (p.briefed === false && p.brief_coming) { // its start stopped at a prompt, or it isn't ready: the brief follows
-        working.push(row(p.role, "working", "Hasn’t had its brief yet", "mute", "working", { pose: "idle", spinner: false }));
+        working.push(row(p.role, "working", held?.line ?? "Hasn’t had its brief yet", held?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
       if (p.briefed === false) { // nothing will send it: a fresh start does
@@ -171,13 +174,13 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       const busy = map.panes.find((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state));
       const reported = map.edges.some((e) => e.from === p.role && e.to === parent && e.wakes > 0); // it sent its parent a result
       if (!n && !fixed && busy && !reported) {
-        working.push(row(p.role, "working", `Waiting for ${parent}`, "mute", "working", { pose: "idle", spinner: false }));
+        working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
       const r = n ? reviewRow(p.role, n) : { line: p.detail || "Finished" };
       // a fix's line leads while it is fresh; the review's facts come back after it
-      done.push(row(p.role, "done", fixed?.line ?? r.line, fixed?.tone ?? (n ? "ink" : "mute"), "done",
-        { ...(fixed ? {} : r), at: r.at, review: n || null }));
+      done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n ? "ink" : "mute"), "done",
+        { ...(lead ? {} : r), at: r.at, review: n || null }));
     }
   }
   for (const s of here) for (const r of s.roles)

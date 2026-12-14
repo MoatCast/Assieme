@@ -301,3 +301,33 @@ fn a_replay_of_a_full_screen_program_keeps_what_it_hid_then_its_last_frame() {
         "{text:?}"
     );
 }
+
+#[test]
+fn cells_carry_each_characters_style() {
+    let cell = |ch, style: &str| Cell {
+        ch,
+        bold: style.contains('b'),
+        faint: style.contains('f'),
+        inverse: style.contains('i'),
+    };
+    let mut t = Terminal::new(8, 2, 0);
+    let long = format!("e{}", "\u{301}".repeat(40));
+    t.write(
+        format!("gone\r\na\x1b[1mb\x1b[0;2mc\x1b[0;7md\x1b[0;38;5;9;48;2;1;2;3m\u{6f22}e\u{301}\x1b[0m\r\n{long}")
+            .as_bytes(),
+    );
+    let blank = cell(' ', "");
+    let first = [
+        cell('a', ""),
+        cell('b', "b"),
+        cell('c', "f"),
+        cell('d', "i"),
+        cell('\u{6f22}', ""),
+        blank,
+        cell('e', ""),
+        blank,
+    ];
+    let rows = t.cells();
+    assert_eq!(rows[0], first);
+    assert!(rows.len() == 2 && rows[1].len() == 8 && rows[1][0].ch != ' ' && rows[1][1] == blank, "{rows:?}");
+}

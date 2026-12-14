@@ -539,3 +539,25 @@ test("another command is typed; a refusal shows under the field", async () => {
   expect(b.reviewSetTestCommand).toHaveBeenCalledWith("shop", "npm test | tail");
   expect(screen.getByRole("alert").textContent).toMatch(/^Enter one command/);
 });
+
+test("a request or a note behind unsent text says it is held, not sent", async () => {
+  const HELD = "Held: goes in once the prompt is empty.";
+  b.reviewAsk.mockResolvedValue({ restarted: false, waiting: true });
+  b.reviewNote.mockResolvedValueOnce({ ok: true, waiting: true }).mockResolvedValue({ ok: true });
+  await open();
+  await menu("Ask for changes");
+  fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
+  await click("Send to builder-1");
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  cleanup();
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[0]);
+  await flush();
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  cleanup();
+  b.reviewNote.mockReset().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: true, waiting: true });
+  await open();
+  await click("Ask builder-1 to fix 2 comments");
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByText(/^Sent/)).toBeNull();
+});

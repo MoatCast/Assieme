@@ -98,16 +98,8 @@ children finish:
 - `asm wait <t>` waits for just that terminal. Plain programs have no agent
   status, so it normally waits for exit. `asm read <t>` gets output afterward.
 
-Sends and parent notes wait for an unfinished draft, up to 60 seconds since
-the person's last key. Set `draft_wait = 5` (seconds) in
-`~/.config/assieme-core/config.toml` to change that limit; `0` keeps only the quiet pause. Like `notes_quiet`,
-it is read for each delivery and takes precedence over the test environment
-fallback (`ASM_DRAFT_MS`). Both settings require finite, non-negative seconds
-that fit in a duration. If the config is invalid, delivery uses defaults and
-logs the config error once in `core.log`. Reverse sends allow at least the
-default 60-second hold, but a parent configured above that
-can still outwait a child with a shorter limit. Sends to an added machine keep
-waiting while its line is alive.
+A send is refused while a person's unsent text is in the prompt. Assieme holds it for you; don't send it
+again.
 
 Reports arrive tagged, for example:
 
@@ -317,6 +309,7 @@ paths start at your current folder. Prefer explicit paths for remote work.
   delivers it as one batch without waking an idle agent. Never `asm server stop` or restart the user's core unless asked. It affects
   every terminal. Tests need their own `ASM_SESSION` and scratch XDG paths.
 - Errors are `{error: {kind, message, hint}}` on stderr. Exit codes include
-  3 not_found, 7 needs_target, 9 blocked, 10 status_mismatch, 11 finished.
+  3 not_found, 7 needs_target, 9 blocked, 10 status_mismatch, 11 finished,
+  12 draft.
 - Codex must run with `--no-daemon` (including templates), or its commands
   execute outside asm.

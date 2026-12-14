@@ -1,0 +1,30 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?1000h[?1002h[?1003h[?1004h[?1006h[?2004h[?2031h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[>4;2m[1;1H[0m[=5;1u]2;Short-question agent team practices\[?1049h[!p[?1000h[?1002h[?1003h[?1004h[?1006h[?2004h[?2031h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mand report.[0m[48;2;55;55;55m                                                                                       [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m- Stop and report when a check fails twice, a test would need weakening, a forbidden action is [0m[48;2;55;55;55m   [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mneeded, or 3 review rounds pass without a clean verdict.[0m[48;2;55;55;55m                                          [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m- Begin every stop report with the word "Stopped:" and the reason, so your owner is told.[0m[48;2;55;55;55m         [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m- Leave 2 CPU cores free when running tests, and install from the lockfile without going online.[0m[48;2;55;55;55m  [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55m- While iterating, run only the relevant tests; run the full set once, on the final version, as [0m[48;2;55;55;55m  [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mthe evidence.[0m[48;2;55;55;55m                                                                                     [0m
+[0m[48;2;55;55;55m                                                                                                    [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mYour job in this team: Answers short questions[0m[48;2;55;55;55m                                                    [0m
+[0m[48;2;55;55;55m                                                                                                    [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mYour assieme tools: message_agent reaches a teammate by name, list_teammates shows who is here. [0m[48;2;55;55;55m  [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mIf you are stuck, or only the person can decide, call report and end your turn. Don't use [0m[38;2;177;185;249m[48;2;55;55;55masm [0m[48;2;55;55;55m    [0m
+[0m[48;2;55;55;55m  [0m[38;2;177;185;249m[48;2;55;55;55msend[0m[38;2;255;255;255m[48;2;55;55;55m.[0m[48;2;55;55;55m                                                                                             [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mBefore you ask the person anything, call team_brief: the answer may be there already. When the [0m[48;2;55;55;55m   [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mperson answers a question of yours, call record_decision so no teammate asks again.[0m[48;2;55;55;55m               [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mThe person follows the work on a board of cards. add_task makes a card for a piece of work; [0m[48;2;55;55;55m      [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mset_task moves one: doing when you start it, review when it is committed, done when there is [0m[48;2;55;55;55m     [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mnothing to review. list_tasks shows the cards.[0m[48;2;55;55;55m                                                    [0m
+
+[0m[38;2;255;255;255m⏺ [0mready
+
+[0m[38;2;153;153;153m✻ Crunched for 2s · done 4:04 PM[0m
+[0m[38;2;177;185;249m● [0mfull  $0.01  [0m[38;2;153;153;153mlast $0.01  2s                                     [0mSample  Extra  Plain  Buttons [0m[38;2;153;153;153m[-][0m
+                                                                             [0m[38;2;153;153;153mctrl+g to edit in Vim[0m
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❯ 
+
+  beta
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[38;2;255;193;7m⏵⏵ auto mode on[0m[38;2;153;153;153m (shift+tab to cycle)[0m[>4;2m[28;7H[0m[=5;1u(B]2;Short-question agent team practices\[?9001l]7501;state=done:app=claude-code\

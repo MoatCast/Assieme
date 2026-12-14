@@ -18,7 +18,7 @@ fn resume_keeps_a_role_paused_when_its_message_fails() {
     let built = json!({"budget": {"used": 200, "agents": []},
                        "panes": [{"role": "a", "state": "idle", "address": "addr-a"}, {"role": "b", "state": "idle", "address": "addr-b"}]});
     assert_eq!(budget::check("t", &built, &rt, now, None, Some(&log)).len(), 1);
-    assert!(budget::hold("t", "a", "x", "note for a") && budget::hold("t", "b", "x", "note for b"));
+    assert!(budget::hold("t", "a", "x", "note for a").unwrap() && budget::hold("t", "b", "x", "note for b").unwrap());
 
     let reply = budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log));
     assert_eq!(reply["ok"], false);
@@ -32,7 +32,10 @@ fn resume_keeps_a_role_paused_when_its_message_fails() {
     let view = budget::view("t", &used, 200, now);
     let ask = view["asks"].as_array().unwrap().iter().find(|a| a["scope"] == "*").unwrap().clone();
     assert_eq!(ask["roles"], json!(["b"]), "only b stays paused: {ask}");
-    assert!(budget::hold("t", "b", "y", "second note") && !budget::hold("t", "a", "y", "late"), "a carried on");
+    assert!(
+        budget::hold("t", "b", "y", "second note").unwrap() && !budget::hold("t", "a", "y", "late").unwrap(),
+        "a carried on"
+    );
     let row = std::fs::read_to_string(&log)
         .unwrap()
         .lines()

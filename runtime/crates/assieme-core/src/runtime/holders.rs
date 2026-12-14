@@ -253,6 +253,8 @@ impl Core {
                 rec.win32_input = on;
             }
             st.screens.insert(id, screen);
+            crate::input::record_typing(st, id);
+            let rec = st.reg.terminals.get_mut(&id).expect("live id");
             st.relays.remove(&id); // half a sequence from the old link must not prefix the new
             rec.pid = Some(h.pid);
             rec.cols = h.cols;

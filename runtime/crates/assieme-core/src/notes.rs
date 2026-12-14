@@ -202,13 +202,20 @@ impl Core {
 
     /// Runs jobs for as long as the core runs.
     pub async fn run_jobs(self: Arc<Self>, mut jobs: tokio::sync::mpsc::UnboundedReceiver<Job>) {
-        // Held notes survive a restart: pick their delivery up again.
-        let holding: Vec<u32> = {
+        // Held notes and news for a parent survive a restart: pick their delivery up again.
+        {
             let st = self.lock();
-            st.reg.terminals.values().filter(|t| !t.held.is_empty()).map(Terminal::id).collect()
-        };
-        for id in holding {
-            let _ = self.jobs.send(Job::Held(id));
+            for t in st.reg.terminals.values() {
+                if !t.held.is_empty() {
+                    let _ = self.jobs.send(Job::Held(t.id()));
+                }
+                if t.is_live() && !self.unseen(&st, &t.address).is_empty() {
+                    let _ = self.jobs.send(Job::Notes(t.id()));
+                }
+            }
+            for parent in st.reg.afar_notes.keys() {
+                let _ = self.jobs.send(Job::Notes(*parent));
+            }
         }
         while let Some(job) = jobs.recv().await {
             match job {
@@ -281,16 +288,26 @@ impl Core {
             let ready = |st: &State| st.reg.terminals.get(&parent).is_none_or(|t| !t.is_live() || can_take_note(t));
             while !self.wait_for(Duration::from_secs(60), ready).await {}
             let alive = self.lock().reg.terminals.get(&parent).is_some_and(|t| t.is_live());
-            if !alive || !enabled {
+            if !alive {
+                let mut st = self.lock();
+                if st.reg.afar_notes.remove(&parent).is_some() {
+                    self.save(&st);
+                }
+                break;
+            }
+            if !enabled {
                 break;
             }
             match self.type_note(parent).await {
                 Ok(true) => continue,
                 Ok(false) => {}
+                Err(e) if e.kind == "draft" => tokio::time::sleep(crate::delivery::DRAFT_RETRY).await,
                 Err(_) => continue, // it got busy while we waited for quiet: try again
             }
             let mut st = self.lock();
-            if self.unseen(&st, &crate::terminals::address(parent)).is_empty() && !st.afar_notes.contains_key(&parent) {
+            if self.unseen(&st, &crate::terminals::address(parent)).is_empty()
+                && !st.reg.afar_notes.contains_key(&parent)
+            {
                 st.note_tasks.remove(&parent);
                 return;
             }
@@ -302,8 +319,8 @@ impl Core {
     async fn type_note(&self, parent: u32) -> Result<bool, RpcError> {
         let quiet = crate::config::delivery(&self.paths.config).notes_quiet.unwrap_or_else(crate::input::quiet);
         // Notes from other machines were decided there: type them as they are.
-        let afar = self.lock().afar_notes.remove(&parent).unwrap_or_default();
-        let typed = self
+        let afar = self.lock().reg.afar_notes.get(&parent).cloned().unwrap_or_default();
+        let told: Vec<(u32, u64)> = self
             .type_in(parent, quiet, true, |st, t| {
                 if !can_take_note(t) {
                     return Err(RpcError::new("busy", "the parent got busy", ""));
@@ -324,25 +341,21 @@ impl Core {
                 ];
                 Ok((told, steps))
             })
-            .await;
-        let told: Vec<(u32, u64)> = match typed {
-            Ok(told) => told,
-            Err(e) => {
-                if !afar.is_empty() {
-                    self.lock().afar_notes.entry(parent).or_default().splice(0..0, afar);
-                }
-                return Err(e);
-            }
-        };
-        let had_afar = !afar.is_empty();
+            .await?;
         let mut st = self.lock();
+        if let Some(waiting) = st.reg.afar_notes.get_mut(&parent) {
+            waiting.drain(..afar.len().min(waiting.len())); // more may have come meanwhile
+            if waiting.is_empty() {
+                st.reg.afar_notes.remove(&parent);
+            }
+        }
         for (id, news) in &told {
             if let Some(t) = st.reg.terminals.get_mut(id) {
                 t.noted = t.noted.max(*news);
             }
         }
         self.save(&st);
-        Ok(!told.is_empty() || had_afar)
+        Ok(!told.is_empty() || !afar.is_empty())
     }
 }
 

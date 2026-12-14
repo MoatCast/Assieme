@@ -327,3 +327,17 @@ test("Stop all teams shows with two teams on this Mac, and stops both without qu
   expect(b.quitApp).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+test("a fix behind unsent text says it is held, not as an error", async () => {
+  const HELD = "Held: goes in once the prompt is empty.";
+  b.paneAct.mockResolvedValueOnce({ ok: true, detail: HELD, waiting: true });
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Try another way"));
+  await flush();
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Behind a flag"));
+  await flush();
+  expect(screen.queryByText(HELD)).toBeNull();
+});

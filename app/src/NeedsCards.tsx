@@ -1,8 +1,9 @@
 // Needs you pieces of the agent panel (Paper "Main window": Needs you: reason line, Not a problem, one card for several
 // agents, usage, 11 Dec): Not a problem, one card for agents stopped by one cause, and the plan usage warning.
 import { useState } from "react";
-import { agentHint, needsDismiss, paneAct, teamMoveKind, type Limit, type Pane } from "./bridge";
-import { ReplyField } from "./FixButtons";
+import { agentHint, needsDismiss, paneAct, teamMoveKind, type Done, type Limit, type Pane } from "./bridge";
+import { ReplyField, type Sent } from "./FixButtons";
+import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
 import { AnswerKeys, CheckRow, Key, TextAction } from "./ui";
 import { andList, clock, errorText, sentence } from "./format";
@@ -48,9 +49,9 @@ export function NotAProblem({ team, panes, onChanged, onNote }: {
 export function GroupCard({ team, group, onChanged }: { team: string; group: Pane[]; onChanged: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<(Pick<Sent, "waiting"> & { label: string }) | null>(null);
   const [replying, setReplying] = useState(false);
-  const [repliedAt, setRepliedAt] = useState<string | null>(null);
+  const [replied, setReplied] = useState<Sent | null>(null);
   const n = group.length;
   const first = group[0];
   const kinds = new Set(group.map((p) => p.agent));
@@ -66,11 +67,11 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
     try {
       const got = await Promise.all(group.map((p) => {
         const b = p.fix?.buttons.find((x) => x.label === shared.label);
-        return b ? paneAct({ team, role: p.role, fix: p.fix!.id, button: b.id }) : Promise.resolve({ ok: false, detail: `${p.role} has no “${shared.label}”.` });
+        return b ? paneAct({ team, role: p.role, fix: p.fix!.id, button: b.id }) : Promise.resolve<Done>({ ok: false, detail: `${p.role} has no “${shared.label}”.` });
       }));
       const bad = got.find((r) => !r.ok);
       setNote(bad?.detail ?? "");
-      if (!bad) setDone(shared.label);
+      if (!bad) setDone({ label: shared.label, waiting: got.some((r) => r.waiting) });
       onChanged();
     } catch (e) {
       setNote(errorText(e));
@@ -81,7 +82,7 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
   const sendAll = async (text: string) => {
     const got = await Promise.all(group.map((p) => agentHint(team, p.role, text)));
     const bad = got.find((r) => !r.ok);
-    return bad ?? got[0];
+    return bad ?? got.find((r) => r.waiting) ?? got[0];
   };
 
   return (
@@ -90,11 +91,11 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
       <div className="card-big">{withCode(sentence(`${n} ${kind}agents ${first.cause}`))}</div>
       <p className="card-sub">{andList(group.map((p) => p.role))} each stopped the same way. One answer goes to {all}.</p>
       {note && <p className="card-note" role="alert">{note}</p>}
-      {done && <CheckRow state="done">Sent “{done}” to {all}</CheckRow>}
-      {repliedAt && <p className="reply-sent" role="status">✓ Sent your reply to {all} at {repliedAt}.</p>}
+      {done && (done.waiting ? <HeldLine /> : <CheckRow state="done">Sent “{done.label}” to {all}</CheckRow>)}
+      {replied && (replied.waiting ? <HeldLine /> : <p className="reply-sent" role="status">✓ Sent your reply to {all} at {replied.at}.</p>)}
       {replying ? (
         <ReplyField reply team={team} role={first.role} send={sendAll} label={<>Sends your reply to {all} as if typed in their terminals.</>}
-          onCancel={() => setReplying(false)} onSent={(at) => { setReplying(false); setRepliedAt(at); onChanged(); }} />
+          onCancel={() => setReplying(false)} onSent={(s) => { setReplying(false); setReplied(s); onChanged(); }} />
       ) : (
         <div className="card-buttons">
           {shared && !done && <AnswerKeys answers={[shared.label]} disabled={busy} onAnswer={() => void press()} />}

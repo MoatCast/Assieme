@@ -39,14 +39,29 @@ fn recording_ssh(local: &Session, remote: &Session) -> (String, std::path::PathB
     (ssh.display().to_string(), line_pid)
 }
 
+/// A send over the line that meets a draft there, refused as if it were here.
+#[track_caller]
+fn draft_refused(send: &mut std::process::Command) {
+    let out = send.output().unwrap();
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!((out.status.code(), err["error"]["kind"].as_str()), (Some(12), Some("draft")), "{err}");
+    assert_eq!(err["error"]["message"], assieme_core::input::DRAFT);
+}
+
+/// Presses Enter there 1.5 s from now, which lets a send waiting for quiet go in.
+fn enter_soon(person: &mut Viewer, sender: std::thread::JoinHandle<std::process::Output>) {
+    std::thread::sleep(std::time::Duration::from_millis(1500)); // longer than `machine_timeout`
+    assert!(!sender.is_finished(), "did not wait for quiet");
+    person.typed(b"\r");
+    let out = sender.join().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
     use std::time::{Duration, Instant};
     let mut rohan = Session::new();
-    rohan.env.extend(
-        [("ASM_QUIET_MS", "0"), ("ASM_DRAFT_MS", "1600"), ("ASM_HEARTBEAT_MS", "100")]
-            .map(|(k, v)| (k.into(), v.into())),
-    );
+    rohan.env.extend([("ASM_QUIET_MS", "20000"), ("ASM_HEARTBEAT_MS", "100")].map(|(k, v)| (k.into(), v.into())));
     let pid = rohan.json(&["server", "status"])["pid"].as_i64().unwrap() as i32;
     let mut s = Session::new();
     let (ssh, line_pid) = recording_ssh(&s, &rohan);
@@ -60,12 +75,16 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
     let mut person = Viewer::attach(&rohan, &t, 80, 24, json!({}));
     let remote = format!("rohan/{t}");
     person.typed(b"draft");
-    let start = Instant::now();
-    s.json(&["send", &remote, "x"]);
-    assert!(start.elapsed() >= Duration::from_millis(1500), "did not wait for the draft");
-    person.typed(b"draft");
+    wait_until("the draft there", || text(&rohan, &t).matches("74").count() == 1);
+    draft_refused(s.cmd().args(["send", &remote, "x"]));
+    person.typed(b"\r\x1b[A");
+    wait_until("the arrow there", || text(&rohan, &t).contains("41"));
+    let mut cmd = s.cmd();
+    cmd.args(["send", &remote, "x"]);
+    enter_soon(&mut person, std::thread::spawn(move || cmd.output().unwrap()));
+    person.typed(b"\x1b[A");
     let mut caller = s.cmd().args(["send", &remote, "^cancelled"]).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold there: nothing shows when it has
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the quiet wait there: nothing shows when it has
     assert!(caller.try_wait().unwrap().is_none());
     caller.kill().unwrap();
     caller.wait().unwrap();
@@ -80,7 +99,7 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
     assert!(!text(&rohan, &t).contains("5e"), "killed forward caller still typed");
 
     for (nth, failure) in (2..).zip(["removed", "killed", "frozen", "wait"]) {
-        person.typed(b"draft");
+        person.typed(b"\x1b[A");
         let sender = {
             let mut cmd = s.cmd();
             cmd.args(["send", &remote, "y"]);
@@ -89,7 +108,7 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
             }
             std::thread::spawn(move || cmd.output().unwrap())
         };
-        std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
+        std::thread::sleep(Duration::from_millis(200)); // lets the send reach the quiet wait: nothing shows when it has
         assert!(!sender.is_finished());
         let start = Instant::now();
         match failure {
@@ -129,44 +148,37 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
     use std::time::{Duration, Instant};
     let mut rohan = Session::new();
     rohan.env.extend(
-        [("ASM_DRAFT_MS", "4000"), ("ASM_QUIET_MS", "0"), ("ASM_STARTED_MS", "0"), ("ASM_HEARTBEAT_MS", "100")]
+        [("ASM_QUIET_MS", "0"), ("ASM_STARTED_MS", "0"), ("ASM_HEARTBEAT_MS", "100")]
             .map(|(k, v)| (k.into(), v.into())),
     );
     let mut s = Session::new();
     let (ssh, line_pid) = recording_ssh(&s, &rohan);
     s.env.push(("ASM_SSH".into(), ssh));
-    s.env.extend(
-        [("ASM_DRAFT_MS", "2500"), ("ASM_QUIET_MS", "0"), ("ASM_STARTED_MS", "0")].map(|(k, v)| (k.into(), v.into())),
-    );
+    s.env.extend([("ASM_QUIET_MS", "20000"), ("ASM_STARTED_MS", "0")].map(|(k, v)| (k.into(), v.into())));
     let config = rohan.root.join("config/assieme-core/config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    std::fs::write(config, "machine_timeout = 0.5\ndraft_wait = 0\n").unwrap();
-    let config = s.root.join("config/assieme-core/config.toml");
-    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    std::fs::write(config, "draft_wait = 3\n").unwrap();
+    std::fs::write(config, "machine_timeout = 0.5\n").unwrap();
     rohan.json(&["server", "start"]);
     s.json(&["machine", "add", "rohan"]);
     let (parent, _) = parent_with_child_on_rohan(&s, &script(&rohan, "r state=working; sleep 100"));
     let parent_there = get(&rohan, "t1")["parent"].as_str().unwrap().to_string();
     let mut person = Viewer::attach(&s, &parent, 80, 24, json!({}));
+    let reverse = |text: &str| {
+        let mut cmd = rohan.cmd();
+        cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, text]);
+        cmd
+    };
     person.typed(b"draft");
-    let start = Instant::now();
-    let sender = {
-        let mut cmd = rohan.cmd();
-        cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "reverse"]);
-        std::thread::spawn(move || cmd.output().unwrap())
-    };
-    let out = sender.join().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(start.elapsed() >= Duration::from_millis(2900));
-    eprintln!("reverse with parent draft_wait=3 and child=0: {:?}", start.elapsed());
-    person.typed(b"draft before disconnect");
-    let sender = {
-        let mut cmd = rohan.cmd();
-        cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "disconnected"]);
-        std::thread::spawn(move || cmd.output().unwrap())
-    };
-    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
+    wait_until("the draft here", || text(&s, &parent).contains("draft"));
+    draft_refused(&mut reverse("refused"));
+    person.typed(b"\r\x1b[A");
+    wait_until("the arrow here", || text(&s, &parent).contains("^[[A"));
+    let mut cmd = reverse("reverse");
+    enter_soon(&mut person, std::thread::spawn(move || cmd.output().unwrap()));
+    person.typed(b"\x1b[A");
+    let mut cmd = reverse("disconnected");
+    let sender = std::thread::spawn(move || cmd.output().unwrap());
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the quiet wait: nothing shows when it has
     let start = Instant::now();
     let line: i32 = std::fs::read_to_string(line_pid).unwrap().trim().parse().unwrap();
     assert_eq!(unsafe { libc::kill(line, libc::SIGKILL) }, 0);
@@ -177,14 +189,10 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
     eprintln!("reverse disconnected: caller failed after {:?}", start.elapsed());
     wait_until("reconnected", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
     let pid = s.json(&["server", "status"])["pid"].as_i64().unwrap() as i32;
-    std::fs::write(s.root.join("config/assieme-core/config.toml"), "draft_wait = 10\n").unwrap();
-    person.typed(b"another draft");
-    let sender = {
-        let mut cmd = rohan.cmd();
-        cmd.env("ASM_TERMINAL_ID", "t1").args(["send", &parent_there, "held"]);
-        std::thread::spawn(move || cmd.output().unwrap())
-    };
-    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the draft hold: nothing shows when it has
+    person.typed(b"\x1b[A");
+    let mut cmd = reverse("held");
+    let sender = std::thread::spawn(move || cmd.output().unwrap());
+    std::thread::sleep(Duration::from_millis(200)); // lets the send reach the quiet wait: nothing shows when it has
     unsafe { libc::kill(pid, libc::SIGSTOP) };
     let start = Instant::now();
     let out = sender.join().unwrap();
