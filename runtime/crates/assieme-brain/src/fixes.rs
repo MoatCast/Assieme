@@ -340,7 +340,8 @@ fn held(x: &Value) -> Vec<String> {
 
 fn send_all(rt: &Runtime, x: &Value, texts: &[String]) -> (bool, String) {
     let address = x["address"].as_str().unwrap_or("");
-    match texts.iter().try_for_each(|t| rt.send(address, t, 30.0).map(drop)) {
+    let from = crate::quiet::Sender { name: "Assieme", caller: None };
+    match texts.iter().try_for_each(|t| crate::quiet::send_or_hold(rt, address, t, &from).map(drop)) {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.to_string().chars().take(120).collect()),
     }

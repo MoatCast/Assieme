@@ -347,7 +347,8 @@ fn carry_on(
                 .collect::<Vec<_>>()
                 .join("\n");
         }
-        if let Err(e) = rt.send(&x.address, &text, 30.0) {
+        let from = crate::quiet::Sender { name: "Assieme", caller: None };
+        if let Err(e) = crate::quiet::send_or_hold(rt, &x.address, &text, &from) {
             // the message did not arrive: it stays paused, with its notes, under the same scope
             failed.push(format!(
                 "{role} didn't get the message, so it stays paused: {}",

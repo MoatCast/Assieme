@@ -909,3 +909,17 @@ fn preview_refuses_a_container_copy() {
     let e = previews.start(&team, "dev", None, false, None).unwrap_err();
     assert_eq!(e.0, "dev works in a container, so its preview can't run on this Mac.");
 }
+
+#[test]
+fn a_review_request_is_held_behind_text() {
+    let _env = lock(&testkit::ENV);
+    let w = world("held", true);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.state()) };
+    w.core.answer("terminal.get", json!({"address": "t1", "state": "live"}));
+    w.core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
+    let got = w.review.ask(&w.team, "dev", "Fix the test").unwrap();
+    assert_eq!(got, json!({"restarted": false, "waiting": true}));
+    let held = crate::quiet::draft_notes("t", "t1");
+    assert_eq!((held.len(), &held[0]["from"], &held[0]["text"]), (1, &json!("you"), &json!("Fix the test")));
+}

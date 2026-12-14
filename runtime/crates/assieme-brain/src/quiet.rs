@@ -145,11 +145,7 @@ fn typed(text: &str, from: &Sender) -> String {
 /// Sends `text`, or holds it while a person's text is in the prompt or earlier messages wait there.
 pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<Went, RuntimeError> {
     let waiting = draft_notes(&rt.session, address);
-    let behind = !waiting.is_empty() && {
-        let info = rt.get(address)?;
-        info["state"] == "live" && waiting.iter().any(|n| same_terminal(n, &info))
-    };
-    if !behind {
+    if waiting.is_empty() || !joins(&waiting, &rt.get(address)?) {
         match rt.send(address, &typed(text, from), 30.0) {
             Ok(sent) => return Ok(Went::Now(sent)),
             Err(e) if e.kind == "draft" => {}
@@ -157,13 +153,33 @@ pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> R
         }
     }
     let info = rt.get(address)?;
+    hold_draft(address, &info, text, from, Some(&rt.session), Some(&rt.sock)).map_err(|e| RuntimeError {
+        kind: "not_held".into(),
+        message: format!("Not held: {e}"),
+        hint: String::new(),
+    })?;
+    Ok(Went::Held)
+}
+
+/// Whether a message goes behind those `waiting` at its address: `info` is the live terminal they were held for.
+fn joins(waiting: &[Value], info: &Value) -> bool {
+    info["state"] == "live" && waiting.iter().any(|n| same_terminal(n, info))
+}
+
+/// Holds a message for the terminal at `address`, which is `info`.
+fn hold_draft(
+    address: &str,
+    info: &Value,
+    text: &str,
+    from: &Sender,
+    session: Option<&str>,
+    socket: Option<&Path>,
+) -> std::io::Result<()> {
     // no `from_cwd`: that counts what quiet pairs save
     hold(json!({"at": epoch(None), "why": "draft", "from_cwd": "", "from": from.name, "caller": from.caller,
                 "to": address, "to_cwd": real(info["cwd"].as_str().unwrap_or("")), "created_ms": info["created_ms"],
                 "team": info["labels"]["assieme.team"], "role": info["labels"]["assieme.role"], "text": text,
-                "session": rt.session, "socket": rt.sock}))
-    .map_err(|e| RuntimeError { kind: "not_held".into(), message: format!("Not held: {e}"), hint: String::new() })?;
-    Ok(Went::Held)
+                "session": session, "socket": socket}))
 }
 
 /// A file in the state folder.
@@ -615,7 +631,80 @@ pub fn shim_dir() -> PathBuf {
     path(&["bin"])
 }
 
-/// `asm ...` as the agents see it. Returns the exit code. Only `asm send` on a quiet pair is ever held.
+/// The words of an `asm send`, read as asm reads them.
+#[derive(clap::Parser)]
+#[command(no_binary_name = true)]
+struct SendWords {
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    to: assieme_core::api::SendParams,
+}
+
+/// What `asm get` says of a terminal; null when it says nothing.
+fn info(asm: &Path, target: &str) -> Value {
+    capture(asm, &["get", target, "--json"], &[], 10)
+        .and_then(|s| crate::util::parse_json(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// The real `asm send`; a message that meets a person's text, or earlier ones that wait for it, is held.
+fn go(asm: &Path, args: &[String], now: Option<Timestamp>) -> i32 {
+    let mut send = Command::new(asm);
+    send.arg("send").args(args);
+    let code = |s: std::process::ExitStatus| s.code().unwrap_or(1);
+    let words = <SendWords as clap::Parser>::try_parse_from(args).ok().map(|w| w.to);
+    // the core holds a next_turn one itself; the sender of a conditional one, or one that waits, is told no
+    let holds = |p: &assieme_core::api::SendParams| {
+        p.only_if.is_none() && !p.wait && !matches!(p.deliver, Some(assieme_core::api::Deliver::NextTurn))
+    };
+    let Some(p) = words.filter(holds) else { return send.status().map_or(127, code) };
+    let alive = deliverer_alive(now);
+    let (session, socket) = (std::env::var("ASM_SESSION").ok(), std::env::var("ASM_SOCKET").ok());
+    let mut to = Value::Null;
+    let address = |to: &Value| to["address"].as_str().unwrap_or(&p.terminal).to_string();
+    let mut said = vec![];
+    let behind = alive && notes().iter().any(is_draft) && {
+        to = info(asm, &p.terminal);
+        let waiting = draft_notes(session.as_deref().unwrap_or("assieme"), &address(&to));
+        joins(&waiting, &to) && !(p.force && to["status"]["state"] == "blocked") // its answer to a dialog can't wait
+    };
+    if !behind {
+        // stdout is the caller's own, so asm prints there as it would without us
+        let Ok(got) = send.stderr(Stdio::piped()).spawn().and_then(|c| c.wait_with_output()) else { return 127 };
+        if got.status.code() != Some(assieme_core::input::DRAFT_EXIT) {
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), &got.stderr);
+            return code(got.status);
+        }
+        said = got.stderr;
+        to = info(asm, &p.terminal);
+    }
+    let refused = |why: &str| {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), &said);
+        eprintln!("Not held: {why}");
+        assieme_core::input::DRAFT_EXIT
+    };
+    if !alive {
+        return refused("Assieme is not running.");
+    }
+    if to.is_null() {
+        return refused("its terminal did not answer.");
+    }
+    let caller = assieme_core::client::terminal_id();
+    let me = caller.as_deref().map_or(Value::Null, |id| info(asm, id));
+    let role = me["labels"]["assieme.role"].as_str().filter(|r| !r.is_empty());
+    let from = Sender { name: role.or(caller.as_deref()).unwrap_or("asm"), caller: role.and(caller.as_deref()) };
+    let address = address(&to);
+    if let Err(e) = hold_draft(&address, &to, &p.text, &from, session.as_deref(), socket.as_deref().map(Path::new)) {
+        return refused(&e.to_string());
+    }
+    let who = to["labels"]["assieme.role"].as_str().filter(|r| !r.is_empty()).unwrap_or(&address);
+    println!("{}", json!({"held": true, "for": address, "note": held_line(who)}));
+    0
+}
+
+/// `asm ...` as the agents see it. Returns the exit code. Only `asm send` is ever held: on a quiet pair, or behind a
+/// person's unsent text.
 pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> i32 {
     let Some(asm) = real_asm() else {
         eprintln!("assieme: real asm not found on PATH");
@@ -626,22 +715,21 @@ pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> 
         return pass(argv);
     }
     let mut args = argv[1..].to_vec();
-    let go = |args: &[String]| pass(&[&["send".to_string()], args].concat());
+    let go = |args: &[String]| go(&asm, args, now);
     if let Some(i) = args.iter().position(|a| a == "--now") {
         args.remove(i);
         return go(&args);
     }
     let words: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    if args.iter().any(|a| a == "--if") || words.len() < 2 || !deliverer_alive(now) {
-        return go(&args); // conditional sends, odd shapes, or nobody to deliver: go now
+    let passed = |a: &String| a == "--if" || a.starts_with("--deliver");
+    if args.iter().any(passed) || words.len() < 2 || !deliverer_alive(now) {
+        return go(&args); // conditional sends, those the core holds, odd shapes, or nobody to deliver: go now
     }
     let (target, text) = (words[0], words[1..].iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" "));
     if urgent(&text) {
         return go(&args);
     }
-    let info = capture(&asm, &["get", target, "--json"], &[], 10)
-        .and_then(|s| crate::util::parse_json(&s).ok())
-        .unwrap_or(json!({}));
+    let info = info(&asm, target);
     let here = std::env::current_dir().unwrap_or_default();
     let sender = real(cwd.unwrap_or(&here.to_string_lossy()));
     if !info["cwd"].as_str().is_some_and(|c| !c.is_empty() && is_quiet(&sender, c)) {

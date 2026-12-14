@@ -406,8 +406,13 @@ impl Review {
         self.worktree(team, role)?;
         let agent = self.agent(team, role)?;
         let restarted = agent["live"] == true;
+        let mut out = json!({"restarted": !restarted});
         if restarted {
-            self.rt.send(agent["address"].as_str().unwrap_or(""), text, 30.0).map_err(|e| err(e.message))?;
+            let from = crate::quiet::Sender { name: "you", caller: None };
+            let went = crate::quiet::send_or_hold(&self.rt, agent["address"].as_str().unwrap_or(""), text, &from);
+            if matches!(went.map_err(|e| err(e.message))?, crate::quiet::Went::Held) {
+                out["waiting"] = json!(true);
+            }
         } else {
             let stopped = |m: String, detail: Option<String>| ReviewError {
                 message: format!("{role} has stopped and couldn't start again: {m}"),
@@ -424,7 +429,7 @@ impl Review {
         // never the words: they can be an agent's
         self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "ask-changes",
                               "undo": false, "title": format!("Asked {role} for changes"), "reason": ""}));
-        Ok(json!({"restarted": !restarted}))
+        Ok(out)
     }
 
     pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {

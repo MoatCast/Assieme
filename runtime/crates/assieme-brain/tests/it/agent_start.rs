@@ -83,6 +83,22 @@ pub(crate) fn texts_to(core: &testkit::FakeCore, address: &str) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn a_note_to_a_parent_is_held_behind_text() {
+    use assieme_brain::quiet;
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    core.refuse("terminal.send", "draft", "Not typed: a person's unsent text is in the prompt.");
+    let first = quiet::Sender { name: "you", caller: None };
+    quiet::send_or_hold(&rt, "t-lead", "first", &first).unwrap();
+    core.answer("terminal.send", json!({})); // the new agent's own prompt is empty
+    team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap();
+    let held = quiet::draft_notes("t", "t-lead");
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(held[1]["from"], "Assieme");
+    assert!(held[1]["text"].as_str().unwrap().contains("builder-2 now reports to you"), "{held:?}");
+}
+
 /// Rows 12, 23, 24: an agent added with a first task starts on it, and its lead isn't told it waits for work.
 #[test]
 fn an_agent_added_with_a_first_task_starts_on_it_and_its_lead_is_not_told_it_waits() {

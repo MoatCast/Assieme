@@ -429,11 +429,16 @@ impl Board {
         let built = self.brain.map(team)?;
         let pane = built["panes"].as_array().and_then(|ps| ps.iter().find(|p| p["role"] == role));
         let Some(p) = pane.filter(|p| p["live"] == true && p["reachable"] != false) else { return Ok(false) };
-        self.rt.send(p["address"].as_str().unwrap_or(""), text, 30.0)?;
+        let from = quiet::Sender { name: "the board", caller: None };
+        let detail = match quiet::send_or_hold(&self.rt, p["address"].as_str().unwrap_or(""), text, &from)? {
+            quiet::Went::Now(_) => String::new(),
+            quiet::Went::Held => quiet::held_line(role),
+        };
         live::record(Record {
             action: "send",
             agent: role,
             reason: why,
+            detail: &detail,
             team: Some(team),
             address: p["address"].as_str(),
             ..Default::default()

@@ -180,6 +180,7 @@ pub(super) fn run_automatic(
                 let sent = text(b, "send");
                 let (ok, detail) = match rt.send(text(&p, "address"), sent, 30.0) {
                     Ok(_) => (true, "sent".to_string()),
+                    Err(e) if e.kind == "draft" => continue, // no try: the next tick looks again
                     Err(e) => (false, e.message.chars().take(120).collect()), // a failed fix is a row in Activity, and the others still run
                 };
                 let (now_t, start_t) = tokens.get(&(name.clone(), role.to_string())).copied().unwrap_or_default();
@@ -327,5 +328,35 @@ impl Brain {
         }
         // a hint no longer waiting at the gate was dropped undelivered: its row is never written
         hinted.retain(|id, _| gate.waiting(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{ENV, FakeCore, Temp};
+
+    #[test]
+    fn an_automatic_nudge_is_dropped_and_not_counted() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(&sock, Default::default());
+        let rt = Runtime::new("t", Some(sock));
+        let pane = json!({"role": "dev", "agent": "claude", "address": "t7", "since_s": 600, "fix": {"text": "Stuck.",
+            "buttons": [{"id": "b", "kind": "action", "action": "tell", "send": "Try another way"}]}});
+        let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane]}))]);
+        let tick =
+            || run_automatic(&views, &json!({"fixes": {"tell": "auto"}}), &rt, status::now_utc(), &Tokens::new());
+
+        core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
+        assert!(tick().is_empty());
+        assert!(live::recent_actions(None, 9).is_empty(), "no row in Activity");
+        assert!(quiet::draft_notes("t", "t7").is_empty(), "never held: the problem may be over by then");
+        core.answer("terminal.send", json!({}));
+        assert_eq!(tick().len(), 1, "the next tick tries again");
+        assert_eq!(core.calls("terminal.send").len(), 2);
     }
 }

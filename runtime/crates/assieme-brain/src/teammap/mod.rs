@@ -468,7 +468,7 @@ impl Brain {
         };
         let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
         let address = util::text(&row, "address");
-        let sent = self.rt.send(address, text, 30.0);
+        let sent = quiet::send_or_hold(&self.rt, address, text, &quiet::Sender { name: "you", caller: None });
         live::record(live::Record {
             action: "hint",
             agent: role,
@@ -479,9 +479,13 @@ impl Brain {
             extra: fixes::obj(json!({"title": format!("Gave {role} a hint")})),
             ..Default::default()
         });
-        sent?;
         let at = status::now_utc().to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
-        Ok(json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at}))
+        Ok(match sent? {
+            quiet::Went::Now(_) => {
+                json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at})
+            }
+            quiet::Went::Held => json!({"ok": true, "detail": quiet::HELD_APP, "at": at, "waiting": true}),
+        })
     }
 
     /// What the agent works on (its card in Doing) and, once it reported done, its own summary.

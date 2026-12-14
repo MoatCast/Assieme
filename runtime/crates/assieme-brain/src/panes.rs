@@ -680,11 +680,18 @@ pub fn act(
         "budget" => return budget::resume(team_name, send, b["add"].as_i64().unwrap_or(0), rt, now, by, log),
         _ => {}
     }
+    let mut waiting = false;
     let result = if kind == "menu" {
         // a digit, or a few keys for a prompt that isn't numbered (the trust prompt: "down enter")
         rt.keys(address, &send.split_whitespace().collect::<Vec<_>>()).map(|_| format!("pressed {send}"))
+    } else if kind == "answer" {
+        rt.send(address, send, 30.0).map(|_| "sent".into()) // never held: the question may be gone by then
     } else {
-        rt.send(address, send, 30.0).map(|_| "sent".into())
+        let from = crate::quiet::Sender { name: "you", caller: None };
+        crate::quiet::send_or_hold(rt, address, send, &from).map(|went| {
+            waiting = matches!(went, crate::quiet::Went::Held);
+            if waiting { crate::quiet::HELD_APP } else { "sent" }.into()
+        })
     };
     // a failed press is a message on the pane, never a dead brain call
     let (ok, detail) = match result {
@@ -708,7 +715,11 @@ pub fn act(
     if let (true, "answer", Some(q)) = (ok, kind, f["question"].as_str()) {
         let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), "you", now);
     }
-    json!({"ok": ok, "detail": detail})
+    let mut out = json!({"ok": ok, "detail": detail});
+    if waiting {
+        out["waiting"] = json!(true);
+    }
+    out
 }
 
 /// An answer from the panel waits this long before it reaches the agent, so Undo can take it back (an undo-send).

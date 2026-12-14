@@ -11,6 +11,7 @@ mod budget_resume_fail;
 mod comeback;
 mod declared;
 mod draft_notes;
+mod held_senders;
 mod hooks;
 mod log_readers;
 mod model;

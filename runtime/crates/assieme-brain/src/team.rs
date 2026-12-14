@@ -938,7 +938,14 @@ pub fn start(
                         "assieme: {0} now reports to you and waits for work. Reach it with message_agent, as \"{0}\".",
                         role.name
                     );
-                    let _ = rt.send(p, &note, 30.0);
+                    let from = crate::quiet::Sender { name: "Assieme", caller: None };
+                    if let Err(e) = crate::quiet::send_or_hold(rt, p, &note, &from) {
+                        eprintln!(
+                            "assieme: {} was not told about {}: {e}",
+                            role.parent.as_deref().unwrap_or(p),
+                            role.name
+                        );
+                    }
                 }
                 s
             }
