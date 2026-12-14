@@ -13,6 +13,7 @@
   <a href="https://github.com/MoatCast/assieme/releases/latest"><strong>Download for Mac</strong></a>
   &nbsp;·&nbsp; <a href="https://github.com/MoatCast/assieme/releases">Release notes</a>
   &nbsp;·&nbsp; <a href="#questions">Questions</a>
+  &nbsp;·&nbsp; <a href="https://github.com/MoatCast/assieme/discussions">Discussions</a>
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -168,8 +169,9 @@ No. The app needs a Mac with Apple silicon. Linux machines and other Macs can ru
 
 ## Help and contributing
 
-Open an [issue](https://github.com/MoatCast/assieme/issues) for a bug or a question, report a security problem privately
-as [SECURITY.md](SECURITY.md) describes, and see [CONTRIBUTING.md](CONTRIBUTING.md) for code, art and design.
+Suggest a feature or ask a question in [Discussions](https://github.com/MoatCast/assieme/discussions), and open an
+[issue](https://github.com/MoatCast/assieme/issues) for a bug. Report a security problem privately as
+[SECURITY.md](SECURITY.md) describes, and see [CONTRIBUTING.md](CONTRIBUTING.md) for code, art and design.
 
 ## Licence
 
