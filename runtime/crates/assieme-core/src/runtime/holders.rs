@@ -63,7 +63,7 @@ impl Core {
                         Ok(ids) => adopted.extend(ids),
                         // One bad holder must not stop the core: its terminals wait for the next start.
                         Err(e) => {
-                            eprintln!("core: skipped holder {}: {e}", socket.display());
+                            logln!("core: skipped holder {}: {e}", socket.display());
                             skipped = true;
                             self.lock().disconnected.insert(socket.display().to_string(), socket);
                         }
@@ -101,6 +101,12 @@ impl Core {
             .filter(|t| matches!(t.reason.as_deref(), Some("holder_lost" | "stopped_by_restart")));
         self.sweep_in_background(leftovers.filter_map(|t| t.scope.clone()).collect());
         crate::exec::sweep_leftovers(&self.paths.state);
+        crate::put::sweep(&self.paths.state);
+        // Waits don't survive a core restart, so nothing can still hold these results.
+        let removed: Vec<_> = st.reg.terminals.values().filter(|t| t.rm && !t.is_live()).map(|t| t.id()).collect();
+        for id in removed {
+            self.remove(&mut st, id);
+        }
         self.prune(&mut st);
         self.save(&st);
         Ok(())
@@ -142,7 +148,7 @@ impl Core {
             welcome.login_session,
         );
         if welcome.build == build && self.login_session.is_some() && welcome.login_session.is_none() {
-            eprintln!("core: holder {} login identity unavailable; retaining build eligibility", welcome.pid);
+            logln!("core: holder {} login identity unavailable; retaining build eligibility", welcome.pid);
         }
         if require_current && !current {
             io::Write::write_all(&mut stream, &proto::frame(proto::DRAIN, 0, &[]))?;
@@ -235,9 +241,12 @@ impl Core {
             };
             let exact = saved.is_some();
             let mut screen = saved.unwrap_or_else(|| Screen::new(h.cols, h.rows, self.history_bytes()));
+            // A saved screen already holds the start of the tail (none of it from a holder of an older build).
+            let replay_from =
+                if exact { h.saved_offset.saturating_sub(h.raw_offset).min(tail.len() as u64) as usize } else { 0 };
             // Through a relay, like live output, so requests the screen doesn't keep are seen.
             let mut relay = Relay::default();
-            relay.feed(&mut screen, &tail);
+            relay.feed(&mut screen, &tail[replay_from..]);
             relay.flush(&mut screen);
             // After a handover the tail is new output nobody answered yet; after a
             // crash it was answered long ago and replies would be typed as garbage.
@@ -392,10 +401,10 @@ impl Core {
                 Ok(Ok(_))
             );
         if taken {
-            eprintln!("core: lost the link to holder {instance}, reconnected");
+            logln!("core: lost the link to holder {instance}, reconnected");
             return;
         }
-        eprintln!("core: lost the link to holder {instance} for good; its terminals wait for the next core start");
+        logln!("core: lost the link to holder {instance} for good; its terminals wait for the next core start");
         // Closed, so the holder sees us leave instead of waiting on a link nobody reads.
         if let Ok(ours) = ours {
             let _ = ours.shutdown(std::net::Shutdown::Both);

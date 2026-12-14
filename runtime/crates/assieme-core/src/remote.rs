@@ -20,16 +20,26 @@ use tokio::sync::{mpsc, oneshot};
 
 /// A viewer here that a stream there goes to: its connection and channel.
 type Sink = (Arc<Conn>, u32);
+
+struct Stream {
+    sink: Sink,
+    /// The last grid forwarded to a resize-following observer.
+    remote_cols: Option<u16>,
+}
+
 /// A pending reply, its stream sink and whether resize support is required.
 type Waiting = (oneshot::Sender<Value>, Option<(Sink, bool)>);
 
 mod mirror;
 mod peers;
+mod put;
 mod route;
+mod run;
 mod viewers;
 pub use mirror::*;
 pub use peers::*;
 pub use route::*;
+use run::forward_once;
 #[cfg(test)]
 use viewers::automatic_input;
 use viewers::{RESIZE_LOST, negotiate_resize, reattach};
@@ -48,7 +58,7 @@ pub struct Line {
     frames: mpsc::UnboundedSender<Vec<u8>>,
     pending: Mutex<HashMap<u64, Waiting>>,
     /// Stream channel there -> the viewer here.
-    streams: Mutex<HashMap<u32, Sink>>,
+    streams: Mutex<HashMap<u32, Stream>>,
     next: AtomicU64,
     /// The events subscription that keeps this machine's mirror: its call id,
     /// then its channel, and a line of events not yet whole.
@@ -56,6 +66,10 @@ pub struct Line {
     /// What the core there said it can do (its `hello`).
     features: Vec<String>,
     closed: AtomicBool,
+    /// Puts in pieces take turns on it.
+    bulk: put::Lane,
+    /// Given up though it still hears from there (`remote/put.rs`): dialed again.
+    pub(super) retired: tokio::sync::Notify,
 }
 
 impl Line {
@@ -69,6 +83,8 @@ impl Line {
             streams: Mutex::default(),
             next: AtomicU64::new(2),
             mirror: Mutex::default(),
+            bulk: Default::default(),
+            retired: Default::default(),
         })
     }
 
@@ -89,7 +105,7 @@ impl Line {
                     Err(RpcError::new("unavailable", RESIZE_LOST, "attach again")),
                 );
             } else {
-                lock(&self.streams).insert(there as u32, sink);
+                lock(&self.streams).insert(there as u32, Stream { sink, remote_cols: None });
             }
         }
         let _ = waiter.send(reply);
@@ -147,6 +163,8 @@ impl Line {
         let _asked = Asked { line: self, id };
         self.frames.send(wire::encode(0, wire::DATA, req.as_bytes())).map_err(|_| lost())?;
         let reply = tokio::select! {
+            biased;
+            () = crate::server::request_cancelled() => return Err(crate::server::cancelled()),
             reply = tokio::time::timeout(deadline, rx) => reply.map_err(|_| {
                 RpcError::new(
                     "unavailable",
@@ -158,7 +176,6 @@ impl Line {
                     },
                 )
             })?,
-            err = crate::server::send_cancelled(), if method == "terminal.send" => return Err(err),
         };
         let reply = reply.map_err(|_| lost())?;
         match reply.get("error") {
@@ -380,7 +397,7 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     // Silence is no bytes at all: a big frame on a slow link keeps flowing.
     let heard = wire::Heard::default();
     let mut stdout = heard.watch(&mut d.stdout);
-    let mut sends = crate::server::Sends::default();
+    let mut inflight = crate::server::Inflight::default();
     loop {
         let (channel, kind, payload) = tokio::select! {
             () = &mut refresh => break,
@@ -388,8 +405,9 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                 Ok(Some(frame)) => frame,
                 _ => break,
             },
+            () = line.retired.notified() => break,
             () = heard.silent_for(silence) => {
-                eprintln!("core: {} sent nothing for {} s: line given up", m.name, silence.as_secs());
+                logln!("core: {} sent nothing for {} s: line given up", m.name, silence.as_secs());
                 break;
             }
         };
@@ -407,13 +425,12 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                         }
                     }
                     None => line.take_reply(message),
-                    Some("$/cancelRequest") => sends.cancel(Some(&message["params"]["id"].to_string())),
+                    Some("$/cancelRequest") => {
+                        let id = message["params"]["id"].to_string();
+                        inflight.cancel(Some(&id));
+                    }
                     Some(_) => {
-                        let cancelled = sends.track(&message);
-                        drop(tokio::spawn(
-                            crate::server::SEND_CANCELLED
-                                .scope(cancelled, from_machine(core.clone(), m.clone(), line.clone(), message)),
-                        ));
+                        inflight.spawn(message, |message| from_machine(core.clone(), m.clone(), line.clone(), message));
                     }
                 }
             }
@@ -423,19 +440,20 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                 let _ = line.frames.send(wire::encode(there, wire::CREDIT, &(payload.len() as u32).to_le_bytes()));
             }
             (there, wire::DATA) => {
-                if let Some((conn, here)) = lock(&line.streams).get(&there) {
+                if let Some(Stream { sink: (conn, here), .. }) = lock(&line.streams).get(&there) {
                     conn.with(|out| {
                         out.data(*here, &payload);
                     });
                 }
             }
             (there, wire::RESIZE) if payload.len() == 4 => {
-                if let Some((conn, here)) = lock(&line.streams).get(&there) {
+                if let Some(Stream { sink: (conn, here), remote_cols }) = lock(&line.streams).get_mut(&there) {
+                    *remote_cols = Some(u16::from_le_bytes([payload[0], payload[1]]));
                     conn.with(|out| out.ordered_resize(*here, &payload));
                 }
             }
             (there, wire::CLOSE) => {
-                if let Some((conn, here)) = lock(&line.streams).remove(&there) {
+                if let Some(Stream { sink: (conn, here), .. }) = lock(&line.streams).remove(&there) {
                     core.lock().relayed.remove(&(conn_key(&conn), here));
                     conn.with(|out| out.finish(here, &payload));
                 }
@@ -457,8 +475,19 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     line.close();
     // Viewers here hear that the line is gone and stay open; the programs keep
     // running there, and the viewers get them back with the line.
-    let notice = lost_notice(&m.name);
-    for (_, (conn, here)) in lock(&line.streams).drain() {
+    let streams = std::mem::take(&mut *lock(&line.streams));
+    for Stream { sink: (conn, here), remote_cols } in streams.into_values() {
+        let cols = remote_cols
+            .map(u64::from)
+            .or_else(|| {
+                core.lock()
+                    .relayed
+                    .get(&(conn_key(&conn), here))
+                    .filter(|viewer| viewer.params["resize_notifications"] != true)
+                    .and_then(|viewer| viewer.params["cols"].as_u64())
+            })
+            .unwrap_or(1);
+        let notice = lost_notice(&m.name, cols);
         conn.with(|out| {
             out.data(here, notice.as_bytes());
         });

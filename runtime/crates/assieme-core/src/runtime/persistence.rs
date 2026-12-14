@@ -5,7 +5,11 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 use tokio::sync::watch;
+
+const FIRST_RETRY: Duration = Duration::from_millis(100);
+const MAX_RETRY: Duration = Duration::from_secs(5);
 
 pub(super) struct RegistryWriter {
     queue: Arc<(Mutex<Pending>, Condvar)>,
@@ -32,14 +36,29 @@ impl RegistryWriter {
         let worker = std::thread::Builder::new().name("registry-writer".into()).spawn(move || {
             let (mutex, changed) = &*work;
             let mut pending = mutex.lock().unwrap();
+            let mut retry = FIRST_RETRY;
             loop {
                 if let Some((version, bytes)) = pending.latest.take() {
                     drop(pending);
-                    if let Err(e) = write(&bytes) {
-                        eprintln!("core: cannot save terminals: {e}");
+                    let result = write(&bytes);
+                    if let Err(e) = &result {
+                        logln!("core: cannot save terminals: {e}");
                     }
+                    // A failed write completes the save too: the command worked, and the write is tried again here.
                     done.send_replace(version);
                     pending = mutex.lock().unwrap();
+                    if result.is_ok() {
+                        retry = FIRST_RETRY;
+                    } else if !pending.closed {
+                        // A save submitted during the write supersedes this one; one submitted later ends the wait.
+                        pending.latest.get_or_insert((version, bytes));
+                        let newest = pending.submitted;
+                        pending = changed
+                            .wait_timeout_while(pending, retry, |p| !p.closed && p.submitted == newest)
+                            .unwrap()
+                            .0;
+                        retry = (retry * 2).min(MAX_RETRY);
+                    }
                 } else if pending.closed {
                     break;
                 } else {
@@ -86,7 +105,6 @@ impl Drop for RegistryWriter {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     #[test]
     fn a_slow_write_keeps_only_the_newest_pending_snapshot_and_drop_flushes_it() {
@@ -155,6 +173,30 @@ mod tests {
         }
         release.send(()).unwrap();
         drop(writer);
+    }
+
+    #[test]
+    fn a_failed_write_is_retried_without_another_save_and_the_newest_snapshot_wins() {
+        let (started, writes) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let writer = RegistryWriter::start(move |bytes| {
+            started.send(bytes.to_vec()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(5)).unwrap()
+        })
+        .unwrap();
+        let written = || writes.recv_timeout(Duration::from_secs(5)).expect("a write");
+        let full = || Err(io::Error::other("disk full"));
+        writer.save(vec![1]);
+        assert_eq!(written(), [1]);
+        release.send(full()).unwrap();
+        assert_eq!(written(), [1], "retried on its own");
+        writer.save(vec![2]);
+        writer.save(vec![3]);
+        release.send(full()).unwrap();
+        assert_eq!(written(), [3]);
+        release.send(Ok(())).unwrap();
+        drop(writer);
+        assert!(writes.try_recv().is_err(), "a saved snapshot is not written again");
     }
 
     #[tokio::test]

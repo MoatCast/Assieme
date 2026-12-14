@@ -4,8 +4,11 @@
 use super::*;
 
 /// CAN first: the line may have dropped mid-sequence, which would swallow this.
-pub(super) fn lost_notice(machine: &str) -> String {
-    format!("\x18\r\n[line to {machine} lost; reconnecting...]\r\n")
+pub(super) fn lost_notice(machine: &str, cols: u64) -> String {
+    // Machine names are ASCII, so each byte of the notice takes one cell.
+    let full = format!("[line to {machine} lost; reconnecting...]");
+    let text = [full.as_str(), "[line lost]", "lost"].into_iter().find(|s| s.len() as u64 <= cols).unwrap_or("!");
+    format!("\x18\r\x1b[0m\x1b[2K{text}")
 }
 
 /// A machine's terminals now (after a connect, or after it says we missed

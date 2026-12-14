@@ -15,7 +15,7 @@ fn session() -> Session {
     s
 }
 
-fn wait_children(s: &Session, parent: &str, mode: &str, timeout: &str) -> Value {
+pub fn wait_children(s: &Session, parent: &str, mode: &str, timeout: &str) -> Value {
     let out = s
         .cmd()
         .env("ASM_TERMINAL_ID", parent)

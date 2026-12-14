@@ -691,8 +691,19 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("machine rename", "machine.rename"),
     ("machine rm", "machine.rm"),
 ];
-/// Client-only methods: handshake, opaque document storage and the app's brain restart.
-pub const API_ONLY: &[&str] = &["terminal.status.set", "hello", "doc.get", "doc.set", "brain.restart"];
+/// Methods without a command: the client's own (handshake, opaque document
+/// storage, the app's brain restart), and the pieces of a put between cores.
+pub const API_ONLY: &[&str] = &[
+    "terminal.status.set",
+    "hello",
+    "doc.get",
+    "doc.set",
+    "brain.restart",
+    "terminal.put_begin",
+    "terminal.put_chunk",
+    "terminal.put_finish",
+    "terminal.put_abort",
+];
 
 #[cfg(test)]
 mod tests;

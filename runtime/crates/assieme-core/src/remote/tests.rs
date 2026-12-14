@@ -150,6 +150,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
                 conn: conn.clone(),
                 machine: machine.id.clone(),
                 params: json!({"terminal": "t1"}),
+                active_at: std::time::Instant::now(),
             },
         );
         assert!(relay_in(&core, &conn, 7, wire::AUTOMATIC_INPUT, b"\x1b"));
@@ -209,7 +210,7 @@ async fn reconnect_rejects_downgrade_before_mapping_fallback_data() {
         let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
         line.take_reply(json!({"id": request["id"], "result": {"channel": 9, "resize_notifications": false}}));
         // Model buffered DATA consumed before the awakened caller can run.
-        if let Some((sink, here)) = lock(&line.streams).get(&9) {
+        if let Some(Stream { sink: (sink, here), .. }) = lock(&line.streams).get(&9) {
             sink.with(|out| {
                 out.data(*here, b"unsupported fallback paint");
             });
@@ -269,6 +270,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
             conn: conn.clone(),
             machine: machine.id.clone(),
             params: json!({"terminal": "t1"}),
+            active_at: std::time::Instant::now(),
         },
     );
     drop(old_rx); // The viewer survives its old line.
@@ -389,10 +391,33 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
 
 #[test]
 fn the_line_lost_notice_shows_even_if_the_line_dropped_mid_sequence() {
-    let mut screen = ghostty_vt::Terminal::new(80, 24, 0);
-    screen.write(b"\x1b_Gm=1;AAAA");
-    screen.write(lost_notice("rohan").as_bytes());
-    assert!(screen.plain_text().contains("[line to rohan lost"));
+    let mut peer = ghostty_vt::Terminal::new(48, 3, 1 << 20);
+    peer.write(b"top-row\r\nsecond-row\r\nbottom-row");
+    let mut viewer = ghostty_vt::Terminal::new(48, 3, 1 << 20);
+    viewer.write(&peer.paint(0));
+    let before = viewer.plain_text();
+    viewer.write(b"\x1b_Gm=1;AAAA");
+    viewer.write(lost_notice("rohan", 48).as_bytes());
+    assert!(viewer.plain_text().contains("[line to rohan lost; reconnecting...]"));
+    viewer.write(&peer.paint(0));
+    let after = viewer.plain_text();
+    assert_eq!(after, before, "the notice must not add lines to scrollback");
+}
+
+#[test]
+fn the_line_lost_notice_fits_narrow_grids_without_changing_autowrap() {
+    for (cols, text) in [(11, "[line lost]"), (4, "lost"), (1, "!"), (0, "!")] {
+        for wrap in [true, false] {
+            let mut viewer = ghostty_vt::Terminal::new(cols.max(1), 2, 1 << 20);
+            viewer.write(if wrap { b"\x1b[?7h" } else { b"\x1b[?7l" });
+            assert_eq!(viewer.dec_mode(7), wrap);
+            viewer.write(b"x\r\ny");
+            viewer.write(lost_notice("rohan", u64::from(cols)).as_bytes());
+            assert_eq!(viewer.dec_mode(7), wrap);
+            assert_eq!(viewer.plain_text().trim_end(), format!("x\n{text}"), "width {cols}, autowrap {wrap}");
+            assert_eq!(viewer.paint(1), viewer.paint(0), "no scrollback at width {cols}, autowrap {wrap}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -420,6 +445,7 @@ async fn a_reattach_that_finishes_after_its_viewer_left_ends_the_new_stream_ther
         conn: conn.clone(),
         machine: machine.id.clone(),
         params: json!({"terminal": "t1"}),
+        active_at: std::time::Instant::now(),
     };
     core.lock().relayed.insert((conn_key(&conn), 7), relayed);
     let (frames, mut rx) = mpsc::unbounded_channel();

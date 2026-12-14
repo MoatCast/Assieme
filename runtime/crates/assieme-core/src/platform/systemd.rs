@@ -74,7 +74,7 @@ pub fn spawn(cmd: &Command, log: &Path) -> Option<io::Result<()>> {
         Ok(run) => run,
         Err(warn) => {
             if warn {
-                eprintln!("{NO_MANAGER}");
+                logln!("{NO_MANAGER}");
             }
             return None;
         }
@@ -82,7 +82,7 @@ pub fn spawn(cmd: &Command, log: &Path) -> Option<io::Result<()>> {
     let guarded = match ensure_shutdown_guard(&run, log) {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("asm: {e}; starting without shutdown ordering");
+            logln!("asm: {e}; starting without shutdown ordering");
             false
         }
     };
@@ -130,7 +130,7 @@ pub fn spawn(cmd: &Command, log: &Path) -> Option<io::Result<()>> {
         Ok(out) => Err(io::Error::other(format!("systemd-run: {}", String::from_utf8_lossy(&out.stderr).trim()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let _ = std::fs::remove_dir_all(&dir);
-            eprintln!("{NO_MANAGER} (no systemd-run on PATH)");
+            logln!("{NO_MANAGER} (no systemd-run on PATH)");
             return None;
         }
         Err(e) => Err(io::Error::new(e.kind(), format!("systemd-run: {e}"))),
@@ -448,9 +448,9 @@ fn enable_linger(mut command: Command, user: String) -> io::Result<std::thread::
             .is_ok_and(|s| s.success());
         LINGER_CHANGED.notify_one();
         if enabled {
-            eprintln!("asm: turned on linger for {user}, so the core outlives your logins");
+            logln!("asm: turned on linger for {user}, so the core outlives your logins");
         } else {
-            eprintln!(
+            logln!(
                 "asm: the core may stop when your last login ends; `sudo loginctl enable-linger -- {user}` keeps it"
             );
         }

@@ -124,6 +124,13 @@ pub struct Conn {
     next_channel: std::sync::atomic::AtomicU32,
     /// Its connection closed: an attach or subscribe finishing later must not add a viewer, stream or subscription.
     pub gone: std::sync::atomic::AtomicBool,
+    /// A viewer on it may have a resize repaint waiting, so its writer must look in the state.
+    pub repaints: std::sync::atomic::AtomicBool,
+    /// Puts whose begin was read here and hasn't finished: how many such
+    /// begins, and whether an abort for it came meanwhile (calls run side by side).
+    pub puts_pending: std::sync::Mutex<std::collections::HashMap<String, (usize, bool)>>,
+    /// The core ends it: it misbehaved.
+    pub end: tokio::sync::Notify,
 }
 
 impl Conn {
@@ -154,6 +161,8 @@ struct Stream {
     credit: usize,
     /// The program ended: CLOSE (with this reason) once `pending` is out.
     ending: Option<Vec<u8>>,
+    /// A terminal of this core: frames on it are never relayed.
+    local: bool,
 }
 
 /// What one connection still has to send. Control frames always go first;
@@ -185,7 +194,14 @@ impl Outbox {
     pub fn open(&mut self, channel: u32) {
         self.streams.insert(
             channel,
-            Stream { pending: VecDeque::new(), resizes: VecDeque::new(), paused: false, credit: WINDOW, ending: None },
+            Stream {
+                pending: VecDeque::new(),
+                resizes: VecDeque::new(),
+                paused: false,
+                credit: WINDOW,
+                ending: None,
+                local: false,
+            },
         );
     }
 
@@ -193,6 +209,16 @@ impl Outbox {
     pub fn open_paused(&mut self, channel: u32) {
         self.open(channel);
         self.streams.get_mut(&channel).unwrap().paused = true;
+    }
+
+    /// `open_paused` for a terminal of this core.
+    pub fn open_local(&mut self, channel: u32) {
+        self.open_paused(channel);
+        self.streams.get_mut(&channel).unwrap().local = true;
+    }
+
+    pub fn is_local(&self, channel: u32) -> bool {
+        self.streams.get(&channel).is_some_and(|s| s.local)
     }
 
     pub fn resume(&mut self, channel: u32) {
