@@ -57,10 +57,11 @@ test("seats spread across the band, the piano and the bass a row back, a crowd a
   const s = seat([{ role: "a", group: null }, { role: "planner", group: null }, { role: "b", group: null }], inst, false);
   expect(s.map((x) => x.floor)).toEqual([95, 72, 95]);
   expect(s[1].x - s[0].x).toBe(96); // a small band spreads out, centred on the band's width rather than bunched on the left
-  expect(s[0].x - 14).toBe(312 - (s[2].x + 40));
+  expect(s[0].x - 28).toBe(312 - (s[2].x + 40));
   const crowd = seat(Array.from({ length: 12 }, (_, i) => ({ role: `r${i}`, group: i < 6 ? "x" : "y" })), inst, true);
   expect(new Set(crowd.map((x) => x.floor)).size).toBe(2);
   expect(Math.max(...crowd.map((x) => x.x)) + 40).toBeLessThanOrEqual(312);
+  expect(Math.min(...crowd.map((x) => x.x))).toBeGreaterThanOrEqual(24); // in front of no curtain: it is 24 px wide
 });
 
 test("a note's arc starts and ends on the heads and rises between", () => {
