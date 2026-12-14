@@ -1570,7 +1570,7 @@
     },
     {
       "name": "terminal.put",
-      "description": "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). Types nothing: paste the path yourself.",
+      "description": "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1634,6 +1634,292 @@
           "message": "invalid_params",
           "data": {
             "kind": "invalid_params"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "unavailable",
+          "data": {
+            "kind": "unavailable"
+          }
+        },
+        {
+          "code": -32603,
+          "message": "internal",
+          "data": {
+            "kind": "internal"
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminal.put_begin",
+      "description": "Between cores: begin a put that comes in pieces, so a big file never holds up a line. The file appears only once finished.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "terminal",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal: `t7` or a name, on this core."
+          },
+          "description": "The terminal: `t7` or a name, on this core."
+        },
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The file's name, as for terminal.put."
+          },
+          "description": "The file's name, as for terminal.put."
+        },
+        {
+          "name": "bytes",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Its whole size in raw bytes; at most 8 MB."
+          },
+          "description": "Its whole size in raw bytes; at most 8 MB."
+        },
+        {
+          "name": "transfer",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Names this transfer in its pieces: 16 to 64 hex digits the sender picks."
+          },
+          "description": "Names this transfer in its pieces: 16 to 64 hex digits the sender picks."
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PutBeginResult"
+        }
+      },
+      "errors": [
+        {
+          "code": -32000,
+          "message": "not_found",
+          "data": {
+            "kind": "not_found"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "finished",
+          "data": {
+            "kind": "finished"
+          }
+        },
+        {
+          "code": -32602,
+          "message": "invalid_params",
+          "data": {
+            "kind": "invalid_params"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "unavailable",
+          "data": {
+            "kind": "unavailable"
+          }
+        },
+        {
+          "code": -32603,
+          "message": "internal",
+          "data": {
+            "kind": "internal"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "needs_framed",
+          "data": {
+            "kind": "needs_framed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminal.put_chunk",
+      "description": "Between cores: the next piece of a put, at exactly the offset received so far. Answers once written.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "transfer",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "offset",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Where these bytes start: exactly the bytes received so far."
+          },
+          "description": "Where these bytes start: exactly the bytes received so far."
+        },
+        {
+          "name": "data",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The bytes, base64; at most 1 MB raw."
+          },
+          "description": "The bytes, base64; at most 1 MB raw."
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PutPieceResult"
+        }
+      },
+      "errors": [
+        {
+          "code": -32000,
+          "message": "not_found",
+          "data": {
+            "kind": "not_found"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "finished",
+          "data": {
+            "kind": "finished"
+          }
+        },
+        {
+          "code": -32602,
+          "message": "invalid_params",
+          "data": {
+            "kind": "invalid_params"
+          }
+        },
+        {
+          "code": -32603,
+          "message": "internal",
+          "data": {
+            "kind": "internal"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "needs_framed",
+          "data": {
+            "kind": "needs_framed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminal.put_finish",
+      "description": "Between cores: the put is whole: the file lands as terminal.put lands it, never replacing another.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "transfer",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PutResult"
+        }
+      },
+      "errors": [
+        {
+          "code": -32000,
+          "message": "not_found",
+          "data": {
+            "kind": "not_found"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "finished",
+          "data": {
+            "kind": "finished"
+          }
+        },
+        {
+          "code": -32602,
+          "message": "invalid_params",
+          "data": {
+            "kind": "invalid_params"
+          }
+        },
+        {
+          "code": -32603,
+          "message": "internal",
+          "data": {
+            "kind": "internal"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "needs_framed",
+          "data": {
+            "kind": "needs_framed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "terminal.put_abort",
+      "description": "Between cores: give up a put; what came is removed. Also happens when its connection or terminal goes.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "transfer",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "errors": [
+        {
+          "code": -32602,
+          "message": "invalid_params",
+          "data": {
+            "kind": "invalid_params"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "unavailable",
+          "data": {
+            "kind": "unavailable"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "needs_framed",
+          "data": {
+            "kind": "needs_framed"
           }
         }
       ]
@@ -2235,7 +2521,7 @@
           }
         },
         {
-          "code": -32000,
+          "code": -32603,
           "message": "internal",
           "data": {
             "kind": "internal"
@@ -2590,22 +2876,23 @@
   ],
   "components": {
     "schemas": {
-      "FileResult": {
+      "KeysResult": {
         "type": "object",
         "properties": {
-          "path": {
-            "type": "string",
-            "description": "The file written, absolute."
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "bytes": {
+          "turn": {
             "type": "integer",
-            "format": "uint",
+            "format": "uint64",
             "minimum": 0
           }
         },
         "required": [
-          "path",
-          "bytes"
+          "turn"
         ]
       },
       "CoreInfo": {
@@ -2716,12 +3003,8 @@
         ],
         "description": "The OS login a process inherited, rather than text restored from its environment."
       },
-      "Children": {
-        "type": "string",
-        "enum": [
-          "any",
-          "all"
-        ]
+      "Empty": {
+        "type": "object"
       },
       "StatusResult": {
         "type": "object",
@@ -2868,6 +3151,67 @@
         ],
         "description": "`server.status.brain`. The state is a plain string so a new one never breaks a client."
       },
+      "ExecResult": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its exit code; null when a signal ended it."
+          },
+          "signal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The signal that ended it (Unix)."
+          },
+          "stdout": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 8 MB."
+          },
+          "stderr": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 1 MB."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "It wrote more than was kept (it still ran to its end)."
+          },
+          "timed_out": {
+            "type": "boolean",
+            "description": "It ran out of time and was ended: the output is what came so far."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How long it ran, in milliseconds."
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "truncated",
+          "timed_out",
+          "ms"
+        ]
+      },
+      "StopResult": {
+        "type": "object",
+        "properties": {
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ]
+      },
       "MachineListResult": {
         "type": "object",
         "properties": {
@@ -2880,17 +3224,6 @@
         },
         "required": [
           "machines"
-        ]
-      },
-      "StopResult": {
-        "type": "object",
-        "properties": {
-          "stopped": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "stopped"
         ]
       },
       "Machine": {
@@ -2956,24 +3289,6 @@
           "id",
           "host",
           "version"
-        ]
-      },
-      "PutResult": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Where it landed, as the terminal's machine sees it."
-          },
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "path",
-          "bytes"
         ]
       },
       "InitialSize": {
@@ -3555,35 +3870,21 @@
           "command"
         ]
       },
-      "SubscribeResult": {
+      "InterruptResult": {
         "type": "object",
         "properties": {
-          "seq": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Events after this sequence follow. After a `missed` snapshot, ignore\nevents whose seq is not above the snapshot's."
+          "outcome": {
+            "type": "string",
+            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
           },
-          "terminals": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Terminal"
-            },
-            "description": "Matching terminals here and on connected machines (`machine/t7`)."
-          },
-          "channel": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint32",
-            "minimum": 0,
-            "description": "Framed mode: the channel events arrive on (JSON lines, with credit).\nPlain mode: none; this connection now carries only notifications."
+          "key": {
+            "type": "string",
+            "description": "The key sent: esc for programs that report status, else ctrl+c."
           }
         },
         "required": [
-          "seq",
-          "terminals"
+          "outcome",
+          "key"
         ]
       },
       "ListResult": {
@@ -3957,23 +4258,35 @@
         ],
         "description": "A machine as `machine ls` and `ls` show it: its profile and its line now."
       },
-      "KeysResult": {
+      "SubscribeResult": {
         "type": "object",
         "properties": {
-          "status": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "turn": {
+          "seq": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Events after this sequence follow. After a `missed` snapshot, ignore\nevents whose seq is not above the snapshot's."
+          },
+          "terminals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Terminal"
+            },
+            "description": "Matching terminals here and on connected machines (`machine/t7`)."
+          },
+          "channel": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "Framed mode: the channel events arrive on (JSON lines, with credit).\nPlain mode: none; this connection now carries only notifications."
           }
         },
         "required": [
-          "turn"
+          "seq",
+          "terminals"
         ]
       },
       "RemoveResult": {
@@ -3985,19 +4298,6 @@
         },
         "required": [
           "removed"
-        ]
-      },
-      "DocSetResult": {
-        "type": "object",
-        "properties": {
-          "version": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "version"
         ]
       },
       "FileReadResult": {
@@ -4032,20 +4332,35 @@
           "lines"
         ]
       },
-      "DocGetResult": {
+      "DocSetResult": {
         "type": "object",
         "properties": {
-          "value": true,
           "version": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0,
-            "description": "Zero when never written. Deletions retain their version."
+            "minimum": 0
           }
         },
         "required": [
-          "value",
           "version"
+        ]
+      },
+      "PutResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where it landed, as the terminal's machine sees it."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "bytes"
         ]
       },
       "ReadResult": {
@@ -4076,21 +4391,20 @@
           "how"
         ]
       },
-      "InterruptResult": {
+      "DocGetResult": {
         "type": "object",
         "properties": {
-          "outcome": {
-            "type": "string",
-            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
-          },
-          "key": {
-            "type": "string",
-            "description": "The key sent: esc for programs that report status, else ctrl+c."
+          "value": true,
+          "version": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Zero when never written. Deletions retain their version."
           }
         },
         "required": [
-          "outcome",
-          "key"
+          "value",
+          "version"
         ]
       },
       "AttachResult": {
@@ -4121,20 +4435,18 @@
           "automatic_input"
         ]
       },
-      "Edit": {
+      "PutPieceResult": {
         "type": "object",
         "properties": {
-          "old": {
-            "type": "string",
-            "description": "Exact text, found exactly once in the file as it was."
-          },
-          "new": {
-            "type": "string"
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Bytes received so far."
           }
         },
         "required": [
-          "old",
-          "new"
+          "bytes"
         ]
       },
       "Deliver": {
@@ -4239,54 +4551,57 @@
         ],
         "description": "Where a person's text is after `deliver: set_aside`."
       },
-      "ExecResult": {
+      "Edit": {
         "type": "object",
         "properties": {
-          "code": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Its exit code; null when a signal ended it."
-          },
-          "signal": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The signal that ended it (Unix)."
-          },
-          "stdout": {
+          "old": {
             "type": "string",
-            "description": "What it wrote, base64: the first 8 MB."
+            "description": "Exact text, found exactly once in the file as it was."
           },
-          "stderr": {
-            "type": "string",
-            "description": "What it wrote, base64: the first 1 MB."
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "It wrote more than was kept (it still ran to its end)."
-          },
-          "timed_out": {
-            "type": "boolean",
-            "description": "It ran out of time and was ended: the output is what came so far."
-          },
-          "ms": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How long it ran, in milliseconds."
+          "new": {
+            "type": "string"
           }
         },
         "required": [
-          "stdout",
-          "stderr",
-          "truncated",
-          "timed_out",
-          "ms"
+          "old",
+          "new"
+        ]
+      },
+      "PutBeginResult": {
+        "type": "object",
+        "properties": {
+          "transfer": {
+            "type": "string",
+            "description": "The transfer, as begun."
+          }
+        },
+        "required": [
+          "transfer"
+        ]
+      },
+      "Children": {
+        "type": "string",
+        "enum": [
+          "any",
+          "all"
+        ]
+      },
+      "FileResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file written, absolute."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "bytes"
         ]
       }
     }

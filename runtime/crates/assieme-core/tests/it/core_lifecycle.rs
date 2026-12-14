@@ -19,6 +19,22 @@ fn delivery_and_restart_errors_are_discoverable() {
 }
 
 #[test]
+fn discoverable_errors_use_their_wire_codes() {
+    let doc = assieme_core::api::openrpc();
+    for (method, kind, code) in [
+        ("terminal.send", "cancelled", -32000),
+        ("server.restart", "invalid_params", -32602),
+        ("terminal.put_begin", "internal", -32603),
+        ("terminal.put_chunk", "internal", -32603),
+        ("terminal.put_finish", "internal", -32603),
+    ] {
+        let method = doc["methods"].as_array().unwrap().iter().find(|m| m["name"] == method).unwrap();
+        let errors = method["errors"].as_array().unwrap();
+        assert!(errors.iter().any(|e| e["data"]["kind"] == kind && e["code"] == code), "{method}");
+    }
+}
+
+#[test]
 fn invalid_utf8_arguments_are_usage_errors_not_panics() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;

@@ -32,6 +32,7 @@ type Waiting = (oneshot::Sender<Value>, Option<(Sink, bool)>);
 
 mod mirror;
 mod peers;
+mod put;
 mod route;
 mod run;
 mod viewers;
@@ -65,6 +66,10 @@ pub struct Line {
     /// What the core there said it can do (its `hello`).
     features: Vec<String>,
     closed: AtomicBool,
+    /// Puts in pieces take turns on it.
+    bulk: put::Lane,
+    /// Given up though it still hears from there (`remote/put.rs`): dialed again.
+    pub(super) retired: tokio::sync::Notify,
 }
 
 impl Line {
@@ -78,6 +83,8 @@ impl Line {
             streams: Mutex::default(),
             next: AtomicU64::new(2),
             mirror: Mutex::default(),
+            bulk: Default::default(),
+            retired: Default::default(),
         })
     }
 
@@ -397,6 +404,7 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                 Ok(Some(frame)) => frame,
                 _ => break,
             },
+            () = line.retired.notified() => break,
             () = heard.silent_for(silence) => {
                 logln!("core: {} sent nothing for {} s: line given up", m.name, silence.as_secs());
                 break;

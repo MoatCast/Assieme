@@ -126,6 +126,11 @@ pub struct Conn {
     pub gone: std::sync::atomic::AtomicBool,
     /// A viewer on it may have a resize repaint waiting, so its writer must look in the state.
     pub repaints: std::sync::atomic::AtomicBool,
+    /// Puts whose begin was read here and hasn't finished: how many such
+    /// begins, and whether an abort for it came meanwhile (calls run side by side).
+    pub puts_pending: std::sync::Mutex<std::collections::HashMap<String, (usize, bool)>>,
+    /// The core ends it: it misbehaved.
+    pub end: tokio::sync::Notify,
 }
 
 impl Conn {

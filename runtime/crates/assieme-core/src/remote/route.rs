@@ -150,7 +150,7 @@ pub(super) fn waits(method: &str, params: &Value) -> bool {
     method == "terminal.wait" || (params["wait"] == true && matches!(method, "terminal.run" | "terminal.send"))
 }
 
-fn line_lost(e: &RpcError) -> bool {
+pub(super) fn line_lost(e: &RpcError) -> bool {
     e.message.starts_with("lost the line")
 }
 
@@ -213,6 +213,9 @@ async fn forward_waiting(core: &Core, m: &Machine, method: &str, mut params: Val
 }
 
 pub async fn forward(core: &Core, m: &Machine, method: &str, params: Value) -> Result<Value, RpcError> {
+    if method == "terminal.put" {
+        return put::forward(core, m, params).await;
+    }
     match waits(method, &params) {
         true => forward_waiting(core, m, method, params).await,
         false => forward_once(core, m, method, params).await,
