@@ -574,6 +574,9 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
+    if crate::prompts::resume_question(screen) {
+        return Step::Blocked;
+    }
     // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
     // menu answer; without that choice on screen it is waited out (it closes itself after 30 s), never given the brief
     if screen.contains("Install this LSP plugin?") {
@@ -1077,6 +1080,9 @@ mod tests {
         assert_eq!(next_step(lsp, &json!({"state": "blocked"})), Step::Keys(vec!["2"]));
         let unknown = "Install this LSP plugin?\n❯ 1. Yes, install\n  2. Never for this plugin";
         assert_eq!(next_step(unknown, &json!({"state": "idle"})), Step::Wait, "no decline on screen: wait it out");
+        let resume = "Resuming the full session uses a lot of your usage limits.\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n Enter to confirm";
+        assert_eq!(next_step(resume, &json!({"state": "idle"})), Step::Blocked, "no message is typed into it");
+        assert_eq!(next_step(resume, &Value::Null), Step::Blocked);
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
     }
