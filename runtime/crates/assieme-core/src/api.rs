@@ -108,8 +108,8 @@ methods! { Ctx<'_>;
         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
     "terminal.send" => terminal_send, SendParams => SendResult,
-        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
+        "Paste text and press Enter at once after a person sends or clears their text, otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses with `draft` while a person's unsent text is in the prompt, and a blocked program unless `force`.",
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "draft", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
     "terminal.status.set" => terminal_status_set, StatusSetParams => Public,
         "Push a status from outside the program, with where it came from. Merged with its own reports: the newest wins.",
         errors ["not_found", "machine_unknown", "invalid_params"];

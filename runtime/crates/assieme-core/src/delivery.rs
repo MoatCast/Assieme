@@ -17,6 +17,9 @@ use std::time::Duration;
 /// Tries before a batch is given up, with an event saying so.
 const MAX_ATTEMPTS: u32 = 5;
 
+/// How often the core's own messages look again whether a person's text has left the prompt.
+pub(crate) const DRAFT_RETRY: Duration = Duration::from_secs(1);
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct Held {
     pub id: u64,
@@ -116,6 +119,11 @@ impl Core {
             let sent = self.send(id, &text, false, None).await;
             // A dialog that opened meanwhile is not a failed try: it waits like before.
             if matches!(&sent, Err(e) if e.kind == "blocked") {
+                continue;
+            }
+            // Nor is a person's unsent text: look again until they send or clear it.
+            if matches!(&sent, Err(e) if e.kind == "draft") {
+                tokio::time::sleep(DRAFT_RETRY).await;
                 continue;
             }
             let retry = {

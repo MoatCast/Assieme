@@ -22,7 +22,6 @@ pub(crate) enum Prompt {
 }
 
 /// The agent a terminal runs: by Assieme's label, else the program's name, else its own reports.
-#[cfg_attr(not(test), expect(dead_code, reason = "delivery reads prompts from the next change on"))]
 pub(crate) fn agent(t: &Terminal) -> Option<Agent> {
     let known = |name: &str| match name {
         "claude" | "claude-code" => Some(Agent::Claude),
@@ -36,7 +35,6 @@ pub(crate) fn agent(t: &Terminal) -> Option<Agent> {
     program.and_then(known).or_else(|| known(&t.status.as_ref()?.app))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "delivery reads prompts from the next change on"))]
 pub(crate) fn read(agent: Agent, rows: &[Vec<Cell>]) -> Prompt {
     let first = |y: usize| rows[y].first().map_or(' ', |c| c.ch);
     let blank = |y: usize| rows[y].iter().all(|c| c.ch.is_whitespace());

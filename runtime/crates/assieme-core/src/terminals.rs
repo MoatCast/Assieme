@@ -122,6 +122,12 @@ pub struct Terminal {
     /// viewer must hear it too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub win32_input: bool,
+    /// A person has typed here, so text on its screen can be theirs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
+    /// Its prompt was readable at least once since they typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_read: bool,
     /// Crash-only cleanup token: used if its holder is lost, never on a normal end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -319,6 +325,8 @@ impl Registry {
                 printed: 0,
                 full_screen: false,
                 win32_input: false,
+                typed: false,
+                prompt_read: false,
                 seen_ms: None,
                 submit: new.template.as_ref().and_then(|t| t.submit.clone()),
                 stop: new.template.as_ref().and_then(|t| t.stop.clone()),
@@ -438,6 +446,8 @@ const PRIVATE: &[&str] = &[
     "printed",
     "full_screen",
     "win32_input",
+    "typed",
+    "prompt_read",
     "afar",
     "last_cwd",
     "restart_env",

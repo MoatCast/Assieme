@@ -267,17 +267,14 @@ pub async fn forward_to(core: &Core, to: &To, method: &str, params: Value) -> Re
                 .ok_or_else(|| RpcError::new("unavailable", format!("{name} is not connected"), "try again later"))?;
             let calls_me = core.lock().peers.get(id).map(|p| p.calls_me.clone()).unwrap_or_default();
             // Reverse calls have no incoming heartbeat monitor: leave room for
-            // a walked-away draft, but still bound a stuck peer. Its config may
-            // differ: never shorten the default allowance using our local cap.
-            let draft = if method == "terminal.send" {
-                crate::input::draft_timeout(&core.paths.config)
-                    .max(crate::input::default_draft_timeout())
-                    .max(crate::input::quiet())
+            // the wait until the person there pauses, but still bound a stuck peer.
+            let pause = if method == "terminal.send" {
+                crate::input::quiet().max(crate::input::AFTER_SEND)
                     + crate::server::heartbeat_every().min(Duration::from_secs(5))
             } else {
                 Duration::ZERO
             };
-            let deadline = deadline_for(core, method, &params) + draft;
+            let deadline = deadline_for(core, method, &params) + pause;
             let reply = line.call(name, method, params, deadline).await?;
             Ok(if method.starts_with("doc.") { reply } else { localize(core, name, &[calls_me.as_str()], reply) })
         }

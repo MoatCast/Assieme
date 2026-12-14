@@ -1031,7 +1031,7 @@
     },
     {
       "name": "terminal.send",
-      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
+      "description": "Paste text and press Enter at once after a person sends or clears their text, otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses with `draft` while a person's unsent text is in the prompt, and a blocked program unless `force`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1163,6 +1163,13 @@
           "message": "unavailable",
           "data": {
             "kind": "unavailable"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "draft",
+          "data": {
+            "kind": "draft"
           }
         },
         {

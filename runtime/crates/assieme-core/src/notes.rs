@@ -287,6 +287,7 @@ impl Core {
             match self.type_note(parent).await {
                 Ok(true) => continue,
                 Ok(false) => {}
+                Err(e) if e.kind == "draft" => tokio::time::sleep(crate::delivery::DRAFT_RETRY).await,
                 Err(_) => continue, // it got busy while we waited for quiet: try again
             }
             let mut st = self.lock();

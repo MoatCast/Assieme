@@ -23,9 +23,6 @@ pub struct Config {
     /// Seconds of quiet before a note (default 3); after Enter or a clear it goes in at once.
     #[serde(default, deserialize_with = "seconds")]
     pub notes_quiet: Option<Duration>,
-    /// Seconds an unfinished draft holds sends and notes after the last key (default 60); 0 disables it.
-    #[serde(default, deserialize_with = "seconds")]
-    pub draft_wait: Option<Duration>,
     /// Size of a terminal nobody is typing in, `COLSxROWS` (default 200x120).
     pub headless: Option<String>,
     /// Scrollback kept per live terminal, in MB (default 5).
@@ -135,11 +132,10 @@ mod tests {
         let c: Config = toml::from_str("notes_quiet = -1\nshell = ['sh']").unwrap();
         assert_eq!(c.notes_quiet, Some(Duration::ZERO));
         assert_eq!(c.shell().unwrap(), ["sh"]);
-        for setting in ["notes_quiet", "draft_wait"] {
-            for value in ["nan", "inf", "-inf", "1e100"] {
-                assert!(toml::from_str::<Config>(&format!("{setting} = {value}")).is_err());
-            }
+        for value in ["nan", "inf", "-inf", "1e100"] {
+            assert!(toml::from_str::<Config>(&format!("notes_quiet = {value}")).is_err());
         }
+        assert!(toml::from_str::<Config>("draft_wait = 60").is_ok(), "an old setting is ignored");
     }
 
     #[test]

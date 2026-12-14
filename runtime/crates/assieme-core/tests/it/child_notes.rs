@@ -48,45 +48,43 @@ fn asm_in(s: &Session, t: &str, args: &[&str]) -> Value {
 
 #[test]
 fn invalid_config_keeps_pending_parent_notes_responsive_and_uses_the_default_hold() {
-    for setting in ["draft_wait", "notes_quiet"] {
-        let mut s = session();
-        s.env.push(("ASM_DRAFT_MS".into(), "2500".into()));
-        let p = run(&s, &[], "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done");
-        wait_until("parent ready", || get(&s, &p)["reported"] == true);
-        let mut person = common::framed::Viewer::attach(&s, &p, 80, 24, json!({}));
-        let kid = run(&s, &["--parent", &p], "w news");
-        let config = s.root.join("config/assieme-core/config.toml");
-        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-        std::fs::write(&config, format!("{setting} = inf\n")).unwrap();
-        person.typed(b"my draft");
-        let start = std::time::Instant::now();
-        touch(&s, "news");
-        // Fix the config even if the responsiveness check fails, so cleanup can stop the core.
-        let mut conn = s.connect();
-        conn.reader.get_ref().set_read_timeout(Some(Duration::from_millis(1000))).unwrap();
-        use std::io::{BufRead, Write};
-        std::thread::sleep(Duration::from_millis(400)); // lets the note's hold begin: nothing shows when it has
-        writeln!(
-            conn.writer,
-            "{}",
-            json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.get", "params": {"terminal": p}})
-        )
-        .unwrap();
-        let mut response = String::new();
-        let result = conn.reader.read_line(&mut response);
-        if result.is_err() {
-            std::fs::write(&config, "").unwrap();
-        }
-        assert!(result.is_ok(), "pending note stalled the core with {setting} = inf: {result:?}");
-        let response: Value = serde_json::from_str(&response).unwrap();
-        assert_eq!(response["result"]["reported"], true, "{response}");
-        assert!(!text(&s, &p).contains("parent-got:"), "note submitted the draft early");
-        wait_until("note with invalid config", || text(&s, &p).contains(&format!("<asm>{kid} exited")));
-        assert!(start.elapsed() >= Duration::from_millis(2400), "default draft hold was skipped");
-        let log = std::fs::read_to_string(s.root.join("state/assieme-core/test/core.log")).unwrap();
-        assert_eq!(log.matches("using delivery defaults").count(), 1, "{log}");
-        assert!(log.contains(setting), "{log}");
+    let mut s = session();
+    s.env.push(("ASM_QUIET_MS".into(), "2500".into()));
+    let p = run(&s, &[], "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done");
+    wait_until("parent ready", || get(&s, &p)["reported"] == true);
+    let mut person = common::framed::Viewer::attach(&s, &p, 80, 24, json!({}));
+    let kid = run(&s, &["--parent", &p], "w news");
+    let config = s.root.join("config/assieme-core/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "notes_quiet = inf\n").unwrap();
+    person.typed(b"\x1b[A");
+    let start = std::time::Instant::now();
+    touch(&s, "news");
+    // Fix the config even if the responsiveness check fails, so cleanup can stop the core.
+    let mut conn = s.connect();
+    conn.reader.get_ref().set_read_timeout(Some(Duration::from_millis(1000))).unwrap();
+    use std::io::{BufRead, Write};
+    std::thread::sleep(Duration::from_millis(400)); // lets the note's hold begin: nothing shows when it has
+    writeln!(
+        conn.writer,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.get", "params": {"terminal": p}})
+    )
+    .unwrap();
+    let mut response = String::new();
+    let result = conn.reader.read_line(&mut response);
+    if result.is_err() {
+        std::fs::write(&config, "").unwrap();
     }
+    assert!(result.is_ok(), "pending note stalled the core: {result:?}");
+    let response: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(response["result"]["reported"], true, "{response}");
+    assert!(!text(&s, &p).contains("parent-got:"), "note did not wait for quiet");
+    wait_until("note with invalid config", || text(&s, &p).contains(&format!("<asm>{kid} exited")));
+    assert!(start.elapsed() >= Duration::from_millis(2400), "the default quiet was skipped");
+    let log = std::fs::read_to_string(s.root.join("state/assieme-core/test/core.log")).unwrap();
+    assert_eq!(log.matches("using delivery defaults").count(), 1, "{log}");
+    assert!(log.contains("notes_quiet"), "{log}");
 }
 
 #[test]
@@ -117,6 +115,30 @@ fn a_parent_note_waits_for_a_draft_and_survives_a_dialog_while_waiting() {
     let got = text(&s, &p);
     assert!(got.contains("parent-got:my draft"), "{got}");
     assert_eq!(got.matches("is blocked").count(), 1, "{got}");
+}
+
+#[test]
+fn waiting_notes_do_not_spin() {
+    let s = session();
+    let p = run(&s, &[], "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done");
+    wait_until("parent ready", || get(&s, &p)["reported"] == true);
+    let mut person = common::framed::Viewer::attach(&s, &p, 80, 24, json!({}));
+    person.typed(b"my draft");
+    let kid = run(&s, &["--parent", &p], "exit 0");
+    wait_until("the child ended", || get(&s, &kid)["state"] == "finished");
+    let pid = s.json(&["server", "status"])["pid"].to_string();
+    // Seconds of processor time the core has used, as `ps` prints them: `0:01.23`.
+    let used = || {
+        let out = std::process::Command::new("ps").args(["-o", "time=", "-p", &pid]).output().unwrap();
+        let time = String::from_utf8(out.stdout).unwrap();
+        time.trim().split(':').fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(500)); // past the quiet: the note meets the text
+    let before = used();
+    std::thread::sleep(Duration::from_secs(3));
+    let spent = used() - before;
+    assert!(spent < 0.3, "the core worked for {spent} s of 3 s while a note waited");
+    assert!(!text(&s, &p).contains("parent-got:"), "note submitted the draft");
 }
 
 #[test]
