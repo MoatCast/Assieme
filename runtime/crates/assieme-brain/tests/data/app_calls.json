@@ -49,6 +49,13 @@
   ]
  },
  {
+  "method": "agent.start_fresh",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
   "method": "agent.tools",
   "keys": [
    "role",
@@ -323,9 +330,22 @@
   ]
  },
  {
+  "method": "team.bring_back",
+  "keys": [
+   "team"
+  ]
+ },
+ {
   "method": "team.improve_apply",
   "keys": [
    "ids",
+   "team"
+  ]
+ },
+ {
+  "method": "team.leave_stopped",
+  "keys": [
+   "role",
    "team"
   ]
  },

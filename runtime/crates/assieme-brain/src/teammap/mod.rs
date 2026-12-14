@@ -401,8 +401,8 @@ impl Brain {
             }
             let Ok(tm) = crate::preset::load(&dir.path(), false) else { continue };
             let rows = self.assieme_rows(Some(&name));
-            if rows.iter().any(|r| r["state"] == "live") {
-                continue;
+            if rows.iter().any(|r| r["state"] == "live") || comeback::run_of(&name).is_some() {
+                continue; // running, or offered back
             }
             let done = activity::list_rows(Some(&name), "all", None, None);
             let run = run_of(&rows, &objects(&done, "rows"), &name);

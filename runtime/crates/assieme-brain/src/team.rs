@@ -851,6 +851,13 @@ pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn
     out
 }
 
+/// Whether the team's task is this agent's: its lead's, and the steward has no parent and is told it too. An agent
+/// added later with Reports to "Nobody" is a top agent as well, but the task isn't its own.
+pub(crate) fn takes_task(tm: &Team, role: &Role) -> bool {
+    let lead = tm.roles.iter().find(|r| r.parent.is_none() && r.name != preset::STEWARD).map(|r| r.name.as_str());
+    role.parent.is_none() && (lead == Some(role.name.as_str()) || role.name == preset::STEWARD)
+}
+
 /// Start a team's roles (only `only` when given); `ask` answers a yes-or-no question.
 pub fn start(
     tm: &Team,
@@ -902,12 +909,9 @@ pub fn start(
     let mut addresses: BTreeMap<String, Option<String>> =
         live.iter().map(|(n, r)| (n.clone(), r["address"].as_str().map(String::from))).collect();
     let mut out = vec![];
-    // An agent added later with Reports to "Nobody" is a top agent too: the team's task is the lead's, not its own.
-    let lead = tm.roles.iter().find(|r| r.parent.is_none() && r.name != preset::STEWARD).map(|r| r.name.as_str());
     for role in roles {
-        // asked of this one agent, or the team's lead (the steward has no parent and is told the task too)
-        let top = role.parent.is_none() && (lead == Some(role.name.as_str()) || role.name == preset::STEWARD);
-        let mine = if only.is_some() || top { task } else { None };
+        // asked of this one agent, or of those the team's task is for
+        let mine = if only.is_some() || takes_task(tm, role) { task } else { None };
         let s = match live.get(&role.name) {
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);

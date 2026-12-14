@@ -56,7 +56,7 @@ pub struct Entry {
     pub problem: Option<Problem>,
     /// Its copy had unsaved changes when it was cut off, or at the last try.
     pub unsaved: bool,
-    /// When `returned` was called; 0: never.
+    /// When it last returned, or last failed to; 0: never.
     pub back_ms: i64,
 }
 
@@ -74,6 +74,12 @@ pub struct Run {
     pub boot: Option<String>,
     pub cause: Option<Cause>,
     pub roles: BTreeMap<String, Entry>,
+}
+
+impl Run {
+    fn offered(&self) -> bool {
+        self.cause.is_some() && self.roles.values().any(|e| e.cut.is_some())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
@@ -248,14 +254,7 @@ pub fn look(
     }
     // the brain stopped while it brought these back: they run, and are not brought back twice
     for s in found.into_iter().map(|i| &seen[i]) {
-        returned(s.team, s.role, s.address, s.created_ms);
-        if let Some(id) = s.label() {
-            update(|rec| {
-                if let Some(e) = entry(rec, s.team, s.role) {
-                    e.session = Some(id);
-                }
-            });
-        }
+        returned(s.team, s.role, s.address, s.created_ms, s.label());
     }
 }
 
@@ -419,8 +418,9 @@ pub fn bringing(team: &str, roles: &[String]) -> Bringing {
     Bringing(keys)
 }
 
-/// The agent runs again at `address`, in the conversation it had, with its pause and the notes held for it.
-pub fn returned(team: &str, role: &str, address: &str, created_ms: u64) {
+/// The agent runs again at `address`, in conversation `session` (None: a new one, not known yet), with its pause and
+/// the notes held for it.
+pub fn returned(team: &str, role: &str, address: &str, created_ms: u64, session: Option<String>) {
     // moved first, while the entry still says cut off: no clean-up comes in between
     if let Some(old) = read().teams.remove(team).and_then(|mut r| r.roles.remove(role)).map(|e| e.address) {
         fixes::moved(team, role, address);
@@ -429,7 +429,7 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64) {
     update(|rec| {
         if let Some(e) = entry(rec, team, role) {
             (e.cut, e.problem, e.address, e.created_ms) = (None, None, address.into(), created_ms);
-            e.back_ms = clock();
+            (e.back_ms, e.session) = (clock(), session);
         }
     });
     lock(&BRINGING).remove(&(team.into(), role.into()));
@@ -460,14 +460,20 @@ pub fn holds_note(note: &Value, as_of_ms: i64) -> bool {
 
 /// The team's run, once its cause is settled and while at least one of its agents is cut off.
 pub fn run_of(team: &str) -> Option<Run> {
-    read().teams.remove(team).filter(|r| r.cause.is_some() && r.roles.values().any(|e| e.cut.is_some()))
+    read().teams.remove(team).filter(Run::offered)
+}
+
+/// Every team with at least one agent to bring back.
+pub fn offers() -> Vec<(String, Run)> {
+    read().teams.into_iter().filter(|(_, r)| r.offered()).collect()
 }
 
 /// Why this agent couldn't return; None clears it. Whether its copy has unsaved changes is read again.
 pub fn set_problem(team: &str, role: &str, p: Option<Problem>) {
     if let Some(folder) = run_of(team).and_then(|mut r| r.roles.remove(role)).map(|e| e.folder) {
         let dirty = unsaved(&folder);
-        edit_cut(team, role, |e| (e.problem, e.unsaved) = (p, dirty));
+        // a look that listed the terminals before this leaves the row alone
+        edit_cut(team, role, |e| (e.problem, e.unsaved, e.back_ms) = (p, dirty, clock()));
     }
     lock(&BRINGING).remove(&(team.into(), role.into()));
 }

@@ -9,6 +9,7 @@ use crate::{launch, musicians, preset, scripts, team, worktree};
 use regex::Regex;
 use serde_json::json;
 
+mod bring_back;
 mod draft;
 mod save;
 mod start;
