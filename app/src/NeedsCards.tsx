@@ -5,13 +5,11 @@ import { agentHint, needsDismiss, paneAct, teamMoveKind, type Done, type Limit, 
 import { ReplyField, type Sent } from "./FixButtons";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
-import { AnswerKeys, CheckRow, Key, TextAction } from "./ui";
+import { AnswerKeys, CheckRow, Key, TextAction, withCode } from "./ui";
 import { andList, clock, errorText, sentence } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
-/** A sentence whose `quoted` parts are commands, set in code. */
-export const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 
 /** In Needs you with a question or a suggestion of its own (not a pause, not a daily limit). */
 const needsYou = (p: Pane) => ["asking", "stuck", "waiting"].includes(p.state) && !!p.fix && !p.fix.budget && !p.fix.pause;

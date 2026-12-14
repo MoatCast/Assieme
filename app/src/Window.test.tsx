@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { TeamMap } from "./bridge";
+import type { Pane, TeamMap } from "./bridge";
 import { dayKey } from "./format";
 import { MAP, Q, fixRow, pane } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-// The panels have their own tests; here each one only says which it is.
-vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview }: { team: string; pane: { role: string }; fixes: unknown[]; onReview: (t: string, r: string) => void }) => (
-  <><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
+// The panels have their own tests; here each one only says which it is, and an agent's has its real waiting bar.
+vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; delivery: Delivery }) => (
+  <><MessageWaiting pane={pane} delivery={delivery} /><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button></>) }));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
@@ -19,6 +19,7 @@ vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals
 vi.mock("./Board", () => ({ default: () => <div data-testid="panel-board" /> }));
 vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" /> }));
 
+import { MessageWaiting, type Delivery } from "./MessageWaiting";
 import Window, { lastActivity } from "./Window";
 import { initialSelection } from "./useWindowSelection";
 import { listModel } from "./listModel";
@@ -205,17 +206,69 @@ test("the palette's Answers send an open question's option with one Return", asy
   expect(screen.getByTestId("panel-agent").textContent).toBe("planner");
 });
 
-test("⌘⌥1–4 open the views; ⌘⇧M sends the selected agent's held messages and says so politely", async () => {
-  b.heldSendNow.mockResolvedValue({ sent: 1 });
+test("⌘⌥1–4 open the views", async () => {
   await show(ASKING);
   fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
   expect(screen.getByTestId("panel-board")).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "™", code: "Digit4", metaKey: true, altKey: true });
   expect(screen.getByTestId("panel-activity")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /builder-1, working/ }));
-  await act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
-  expect(b.heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
-  expect(screen.getByRole("status").textContent).toBe("1 held message sent");
+});
+
+// ⌘⇧M, and the bar it shares with Deliver now
+const sendHeld = () => act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
+const inBar = () => document.querySelector(".message-waiting-bar")?.textContent;
+/** What VoiceOver hears: each live region with words. */
+const heard = () => [...document.querySelectorAll("[role='status'], [role='alert']")].map((x) => x.textContent).filter(Boolean);
+const WAITING = MAP({ panes: [pane("builder-1", { state: "asking", fix: Q("Go?"), waiting: { notes: [{ from: "planner", text: "Tests pass", at: "14:02" }], brief: false } })] });
+const DELIVERED = "Delivered at 14:32. Your text is back in the prompt.";
+
+test.each([["a message waits", WAITING], ["none waits any more", ASKING]])("⌘⇧M shows its line in the bar for 10 s, and says it once (%s)", async (_, map) => {
+  vi.useFakeTimers();
+  b.heldSendNow.mockResolvedValue({ sent: 1, at: "14:32", text: "back", detail: "" });
+  await show(map);
+  await sendHeld();
+  expect(b.heldSendNow).toHaveBeenCalledExactlyOnceWith("shop", map.panes[0].role);
+  expect(inBar()).toBe(DELIVERED);
+  expect(heard()).toEqual([DELIVERED]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(9_900); });
+  expect(inBar()).toBe(DELIVERED);
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  expect(inBar() ?? "").not.toContain("Delivered");
+  vi.useRealTimers();
+});
+
+test("⌘⇧M with no message waiting says so in the bar", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "" });
+  await show(ASKING);
+  await sendHeld();
+  expect(inBar()).toBe("No messages are waiting.");
+  expect(heard()).toEqual(["No messages are waiting."]);
+});
+
+test.each([["a message waits", WAITING], ["none waits", ASKING]])("⌘⇧M shows what keeps the messages, in one place (%s)", async (_, map) => {
+  b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `planner`'s question first." });
+  await show(map);
+  await sendHeld();
+  expect(inBar()).toContain("Answer planner's question first.");
+  expect(screen.getAllByText(/question first/)).toHaveLength(1);
+  expect(heard()).toEqual(["Answer planner's question first."]);
+});
+
+test("⌘⇧M and Deliver now don't run at the same time", async () => {
+  b.heldSendNow.mockReturnValue(new Promise(() => {}));
+  await show(MAP({ panes: [{ ...WAITING.panes[0], state: "idle", fix: null }] }));
+  fireEvent.click(screen.getByRole("button", { name: /^builder-1,/ }));
+  await sendHeld();
+  expect(screen.getByRole("button", { name: "Deliver now" })).toBeDisabled();
+  await sendHeld();
+  expect(b.heldSendNow).toHaveBeenCalledOnce();
+});
+
+test("⌘⇧M does nothing while a review covers the bar", async () => {
+  await show(ASKING);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await sendHeld();
+  expect(b.heldSendNow).not.toHaveBeenCalled();
 });
 
 test("escape closes the palette and restores focus", async () => {

@@ -185,7 +185,12 @@ fn send_brief(rt: &Runtime, t: &str, role: &Role, task: Option<&str>, tm: &Team)
         arm(rt, t, role, task, tm, false); // should the holder's send fail, a watcher follows up
         return Ok(());
     };
-    send_claimed(rt, t, role, task, tm, &dir, &k)
+    send_claimed(rt, t, role, task, tm, &dir, &k, &mut plain)
+}
+
+/// Types as any message does.
+fn plain(rt: &Runtime, t: &str, text: &str) -> Result<(), RuntimeError> {
+    rt.send(t, text, 30.0).map(drop)
 }
 
 /// Taken: Some. Held by another: None. No lock file: logged, and Some(None), as the brief still goes without it.
@@ -200,6 +205,7 @@ fn claim_or_log(dir: &Path, k: &str, t: &str) -> Option<Option<Claim>> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_claimed(
     rt: &Runtime,
     t: &str,
@@ -208,6 +214,7 @@ fn send_claimed(
     tm: &Team,
     dir: &Path,
     k: &str,
+    send: &mut crate::quiet::SendTo,
 ) -> Result<(), BrainError> {
     let (p, info) = (pending(dir, |_| {}).remove(k), rt.get(t).unwrap_or_default());
     if p.as_ref().is_some_and(|p| p.sent) || info["labels"][BRIEFED] == "1" {
@@ -217,8 +224,8 @@ fn send_claimed(
     let say = p.filter(|p| !other_terminal(p.created_ms, info["created_ms"].as_u64())).and_then(|p| p.text);
     let (text, deadline) = (say.unwrap_or_else(|| brief_text(role, task, tm)), Instant::now() + WAIT);
     loop {
-        match rt.send(t, &text, 30.0) {
-            Ok(_) => break,
+        match send(rt, t, &text) {
+            Ok(()) => break,
             // Codex's start-up logo can keep animating past the 5 s the core waits for a screen to settle.
             Err(e) if e.kind == "unavailable" && e.message.contains("still starting") && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_secs(1));
@@ -422,6 +429,17 @@ pub fn brief_waits(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.draft)
 }
 
+/// Deliver now: types with `send` the brief that waits for a person's unsent text, if one does.
+pub fn deliver_brief(rt: &Runtime, t: &str, send: &mut crate::quiet::SendTo) {
+    let (dir, k) = (briefs_dir(), key(rt, t));
+    let _claim = claim(&dir, &k, true).inspect_err(|e| eprintln!("brain: no brief lock for {t} ({e})"));
+    let waits = pending(&dir, |_| {}).remove(&k).filter(|p| !p.sent && p.draft);
+    if let Some((tm, role, task)) = waits.as_ref().and_then(current) {
+        // refused: it stays marked as waiting for the text, and its watcher looks again
+        let _ = send_claimed(rt, t, &role, task.as_deref(), &tm, &dir, &k, send);
+    }
+}
+
 /// Whether an agent back in its conversation still has to be told to carry on.
 pub fn owes_message(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.text.is_some())
@@ -518,12 +536,14 @@ fn drop_if_same(dir: &Path, k: &str, read: &Pending) {
     });
 }
 
-/// The team and role as they are now: an edit while the prompt was up is in the brief.
-fn current(p: &Pending) -> Option<(Team, Role)> {
+/// The team, role and task as they are now: an edit while the prompt was up is in the brief.
+fn current(p: &Pending) -> Option<(Team, Role, Option<String>)> {
     let tm = preset::load(&p.folder, true).ok()?;
     let mut role = tm.roles.iter().find(|r| r.name == p.role)?.clone();
     role.cont = p.cont;
-    Some((tm, role))
+    let goal = || brief::load(&tm.name)["goal"].as_str().filter(|g| !g.is_empty()).map(String::from);
+    let task = if p.goal { goal() } else { p.task.clone() };
+    Some((tm, role, task))
 }
 
 fn follow(dir: &Path, k: &str) {
@@ -571,10 +591,8 @@ fn follow(dir: &Path, k: &str) {
             Step::Keys(keys) => tried(rt.keys(&p.address, &keys).map_err(BrainError::from)),
             Step::Trust(keys) if p.trusted => tried(rt.keys(&p.address, &keys).map_err(BrainError::from)),
             Step::Brief => {
-                let Some((tm, role)) = current(&p) else { return done() }; // removed from its team
-                let goal = brief::load(&tm.name)["goal"].as_str().filter(|g| !g.is_empty()).map(String::from);
-                let task = if p.goal { goal } else { p.task.clone() };
-                let sent = send_claimed(&rt, &p.address, &role, task.as_deref(), &tm, dir, k);
+                let Some((tm, role, task)) = current(&p) else { return done() }; // removed from its team
+                let sent = send_claimed(&rt, &p.address, &role, task.as_deref(), &tm, dir, k, &mut plain);
                 if sent.is_ok() {
                     return;
                 }

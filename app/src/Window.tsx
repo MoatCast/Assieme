@@ -1,6 +1,7 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { clearRecentTeams, heldSendNow, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
@@ -153,22 +154,21 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
-  const sendHeld = () => {
-    if (!team || !selectedRole) return;
-    setFailure("");
-    heldSendNow(team, selectedRole).then((r) => setSaid(r.sent === 1 ? "1 held message sent" : `${r.sent} held messages sent`), failed);
-  };
+  const delivery = useDelivery(team, setSaid, refresh);
+  // Only with the agent's bar on screen, where the result shows: not under a review, nor for an agent Assieme only watches.
+  const sendHeld = team && selectedRole && map && !reviewing && !(map.found && !map.run_by_assieme)
+    ? () => { setFailure(""); void delivery.deliver(selectedRole); } : undefined;
   const { list, panel, listed, onListKey, goAgent, goView, nextNeeds } = useWindowKeys({
     team, model, sel, select, leaveFull: () => setFull(false), enabled: !palette,
     palette: () => setPalette(true), newTeam: onNewTeam, settings: onSettings,
-    review: toReview ? reviewNow : undefined, sendHeld: team && selectedRole ? sendHeld : undefined,
+    review: toReview ? reviewNow : undefined, sendHeld,
   });
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
     ...(team && onAddAgent && !map?.stopped ? [{ label: "Add a builder to this team", run: onAddAgent }] : []),
     { label: "New team", key: "⌘N", run: onNewTeam },
     ...(toReview ? [{ label: "Review changes", key: "⌘⌥R", run: reviewNow }] : []),
-    ...(team && selectedRole ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
+    ...(sendHeld ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
     ...(team && onStopTeam && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: onStopTeam }] : []),
     ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
@@ -260,7 +260,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         {offer}
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} merged={merged} full={full} setFull={setFull}
-          answered={answered} boardKey={boardKey} refresh={refresh} onSelect={select} onReview={onReview}
+          answered={answered} delivery={delivery} boardKey={boardKey} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} />
       </div>
       {spoken}

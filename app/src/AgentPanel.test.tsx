@@ -25,7 +25,7 @@ const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
 });
 
 const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {}) => {
-  const props = { team: "shop", pane: p, fixes: [], waiters: [], failed: null, review: null, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), ...over };
+  const props = { team: "shop", pane: p, fixes: [], waiters: [], failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), ...over };
   const r = render(<AgentPanel {...props} />);
   await flush();
   return { ...r, props };
@@ -490,6 +490,15 @@ test.each([false, true])("a message that waits has its bar under the terminal, i
   const frame = container.querySelector(".ui-terminal")!;
   expect(frame.contains(bar)).toBe(true);
   expect(screen.getByTestId("xterm").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("what ⌘⇧M delivered shows under the terminal, also when no message waits any more; another agent's does not", async () => {
+  const done = { team: "shop", role: "planner", busy: false, line: "Delivered at 14:32.", detail: "" };
+  const { container, props, rerender } = await show(pane("planner"), { delivery: { deliver: vi.fn(), busy: false, done } });
+  expect(container.querySelector(".ui-terminal")!.contains(screen.getByText("Delivered at 14:32."))).toBe(true);
+  rerender(<AgentPanel {...props} pane={pane("tester")} />);
+  await flush();
+  expect(screen.queryByText("Delivered at 14:32.")).toBeNull();
 });
 
 test("no bar for an agent outside Assieme's terminals, or when no message waits", async () => {

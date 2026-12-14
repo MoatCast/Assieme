@@ -2,6 +2,7 @@
 //! Input from agents: one queue per terminal, so send, keys and interrupt
 //! never interleave with each other, and never with a person typing.
 
+use crate::api::TextAfter;
 use crate::holder_proto as proto;
 use crate::prompt::{self, Prompt};
 use crate::rpc::RpcError;
@@ -28,6 +29,13 @@ pub(crate) const AFTER_SEND: Duration = Duration::from_secs(2);
 /// What a send that meets a person's text is refused with, in words and as `asm send`'s exit code.
 pub const DRAFT: &str = "Not typed: a person's unsent text is in the prompt.";
 pub const DRAFT_EXIT: i32 = 12;
+
+/// Deliver now (`Core::send_aside`): how long ago the person's last key must be, how long it waits for that, how long
+/// the prompt has to become empty after the agent's key, and how often it is read.
+const LAST_KEY: Duration = Duration::from_secs(1);
+const STILL_MAX: Duration = Duration::from_secs(5);
+const ASIDE_MAX: Duration = Duration::from_secs(1);
+const READ_EVERY: Duration = Duration::from_millis(50);
 
 /// Whether a message can go in.
 #[derive(Debug, PartialEq)]
@@ -396,7 +404,47 @@ pub(crate) fn way(st: &State, t: &Terminal, quiet: Duration) -> Way {
 }
 
 fn draft() -> RpcError {
-    RpcError::new("draft", DRAFT, "It can go in once they send or clear it.")
+    not_typed(DRAFT)
+}
+
+fn not_typed(why: &str) -> RpcError {
+    RpcError::new("draft", why, "It can go in once they send or clear it.")
+}
+
+fn finished(id: u32) -> RpcError {
+    let t = crate::terminals::address(id);
+    RpcError::new("finished", format!("{t} has finished"), format!("asm read {t}"))
+}
+
+fn is_blocked(t: &Terminal) -> RpcError {
+    let (id, kind) = (crate::terminals::address(t.id()), t.status.as_ref().and_then(|s| s.kind.as_deref()));
+    RpcError::new(
+        "blocked",
+        format!("{id} is blocked ({})", kind.unwrap_or("waiting")),
+        format!("typing would answer its dialog; read its screen first (asm read {id}), or --force"),
+    )
+}
+
+/// Whether the screen shows all that went into `t`, and the person has stopped typing.
+fn still(st: &State, t: &Terminal) -> bool {
+    st.gates.get(&t.id()).is_none_or(|gate| {
+        !gate.busy
+            && gate.late.is_none_or(|at| at.elapsed() >= AFTER_SEND)
+            && gate.last_human.is_none_or(|at| at.elapsed() >= LAST_KEY)
+            && !undrawn(st, t.id(), gate)
+    })
+}
+
+/// A message as it is typed: the paste, the pause after it, and the key that submits it.
+fn message(st: &State, t: &Terminal, text: &str) -> Result<(Vec<u8>, Duration, Vec<u8>), RpcError> {
+    let screen = st.screens.get(&t.id()).expect("live terminal has a screen");
+    // A template may say how its agent submits (default: Enter after 200 ms).
+    let submit = match &t.submit {
+        Some(key) => crate::keys::encode(screen, key)?,
+        None => b"\r".to_vec(),
+    };
+    let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
+    Ok((paste(screen.dec_mode(2004), text), gap, submit))
 }
 
 /// How long `send` watches for the program to start working.
@@ -476,13 +524,7 @@ impl Core {
                 }
                 let left = {
                     let mut st = self.lock();
-                    let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| {
-                        RpcError::new(
-                            "finished",
-                            format!("{} has finished", crate::terminals::address(id)),
-                            format!("asm read {}", crate::terminals::address(id)),
-                        )
-                    })?;
+                    let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
                     t.check_program()?;
                     let left = if submits {
                         match way(&st, t, quiet) {
@@ -580,18 +622,7 @@ impl Core {
             .type_in(id, quiet(), true, |st, t| {
                 let word = state_word(t);
                 if word.as_deref() == Some("blocked") && !force {
-                    return Err(RpcError::new(
-                        "blocked",
-                        format!(
-                            "{} is blocked ({})",
-                            crate::terminals::address(id),
-                            t.status.as_ref().and_then(|s| s.kind.as_deref()).unwrap_or("waiting")
-                        ),
-                        format!(
-                            "typing would answer its dialog; read its screen first (asm read {}), or --force",
-                            crate::terminals::address(id)
-                        ),
-                    ));
+                    return Err(is_blocked(t));
                 }
                 if let Some(want) = only_if
                     && word.as_deref() != Some(want)
@@ -606,20 +637,18 @@ impl Core {
                         "nothing was typed",
                     ));
                 }
-                let screen = st.screens.get(&id).expect("live terminal has a screen");
-                // A template may say how its agent submits (default: Enter after 200 ms).
-                let submit = match &t.submit {
-                    Some(key) => crate::keys::encode(screen, key)?,
-                    None => b"\r".to_vec(),
-                };
-                let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
-                let bytes = paste(screen.dec_mode(2004), text);
+                let (bytes, gap, submit) = message(st, t, text)?;
                 let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
                 let steps = vec![paste, Step::Pause(gap), Step::Write(submit)];
                 Ok(((word, t.turn, t.reported), steps))
             })
             .await?;
-        let started = if reported {
+        Ok(Sent { status, turn, started: self.started(id, turn, reported).await })
+    }
+
+    /// Whether `id` went to work on what was sent in `turn`; None when it never reports status.
+    async fn started(&self, id: u32, turn: u64, reported: bool) -> Option<bool> {
+        if reported {
             let went =
                 |st: &State| st.reg.terminals.get(&id).is_none_or(|t| t.turn > turn || working(t) || !t.is_live());
             self.wait_for(started_window(), went).await;
@@ -627,8 +656,134 @@ impl Core {
             Some(st.reg.terminals.get(&id).is_some_and(|t| t.turn > turn || working(t)))
         } else {
             None
+        }
+    }
+
+    /// Deliver now: sets the person's unsent text aside with the agent's own key, then types. It types only into an
+    /// empty prompt, and holds the keys they press until it is done.
+    pub async fn send_aside(&self, id: u32, text: &str) -> Result<(Sent, Option<TextAfter>), RpcError> {
+        if let Some(t) = self.lock().reg.terminals.get(&id) {
+            t.check_program()?;
+        }
+        self.settle(id).await?;
+        let until = tokio::time::Instant::now() + STILL_MAX;
+        let (queue, sends) = {
+            let mut st = self.lock();
+            (st.queues.entry(id).or_default().clone(), st.sends.entry(id).or_default().clone())
         };
-        Ok(Sent { status, turn, started })
+        let _send_turn = tokio::time::timeout_at(until, sends.lock()).await.map_err(|_| draft())?;
+        let (status, turn, reported, agent, mine, counted, _turn) = loop {
+            crate::server::check_cancelled()?;
+            let keys_turn = tokio::time::timeout_at(until, queue.lock()).await.map_err(|_| draft())?;
+            {
+                let mut st = self.lock();
+                let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
+                t.check_program()?;
+                if still(&st, t) {
+                    if blocked(t) {
+                        return Err(is_blocked(t));
+                    }
+                    let (agent, sent) = (prompt::agent(t), (state_word(t), t.turn, t.reported));
+                    let screen = st.screens.get(&id).expect("live terminal has a screen");
+                    let key = match prompt(&st, t) {
+                        None if st.gates.get(&id).is_some_and(|g| g.draft > 0) => return Err(draft()),
+                        None | Some(Prompt::Empty) => None,
+                        Some(Prompt::Unreadable) => return Err(not_typed(prompt::STAYS)),
+                        // Claude Code puts the text back by itself. Ctrl+C would stop its work.
+                        Some(Prompt::Text(text)) if agent == Some(prompt::Agent::Claude) => {
+                            prompt::can_set_aside(&screen.cells()).map_err(not_typed)?;
+                            Some((text, crate::keys::encode(screen, "ctrl+s")?))
+                        }
+                        // With text in Codex's prompt it clears that, also during a turn.
+                        Some(Prompt::Text(text)) => Some((text, crate::keys::encode(screen, "ctrl+c")?)),
+                    };
+                    let gate = st.gates.entry(id).or_default();
+                    gate.busy = true;
+                    // In Claude Code the text returns, so what was counted stays counted.
+                    let returns = key.is_some() && agent == Some(prompt::Agent::Claude);
+                    let counted = if returns { 0 } else { std::mem::take(&mut gate.draft) };
+                    let mine = key.map(|(text, bytes)| {
+                        if let Some(link) = st.link(id) {
+                            link.input(id, &bytes);
+                        }
+                        text
+                    });
+                    break (sent.0, sent.1, sent.2, agent, mine, counted, keys_turn);
+                }
+            }
+            drop(keys_turn);
+            if tokio::time::Instant::now() >= until {
+                return Err(draft());
+            }
+            tokio::time::sleep(TURN).await;
+        };
+        let typed = self.type_cleared(id, text).await;
+        let after = match (&mine, agent) {
+            (Some(mine), Some(prompt::Agent::Claude)) if typed.is_ok() => Some(self.returns(id, mine).await),
+            (Some(_), _) => Some(TextAfter::History),
+            _ => None,
+        };
+        {
+            let mut st = self.lock();
+            let gate = st.gates.entry(id).or_default();
+            if typed.is_err() {
+                gate.draft = gate.draft.saturating_add(counted);
+            }
+            let held = gate.set_busy(false);
+            if let Some(link) = st.link(id) {
+                link.input(id, &held);
+            }
+        }
+        typed?;
+        Ok((Sent { status, turn, started: self.started(id, turn, reported).await }, after))
+    }
+
+    /// Types once the prompt is empty; refused when it doesn't become so.
+    async fn type_cleared(&self, id: u32, text: &str) -> Result<(), RpcError> {
+        let until = Instant::now() + ASIDE_MAX;
+        let (gap, submit) = loop {
+            {
+                let st = self.lock();
+                let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
+                if !blocked(t) && matches!(prompt(&st, t), None | Some(Prompt::Empty)) {
+                    let (bytes, gap, submit) = message(&st, t, text)?;
+                    if let Some(link) = st.link(id) {
+                        link.input(id, &bytes);
+                    }
+                    break (gap, submit);
+                }
+            }
+            if Instant::now() >= until {
+                return Err(not_typed(prompt::STAYS));
+            }
+            tokio::time::sleep(READ_EVERY).await;
+        };
+        tokio::time::sleep(gap).await;
+        let mut st = self.lock();
+        if let Some(link) = st.link(id) {
+            link.input(id, &submit);
+        }
+        st.gates.entry(id).or_default().late = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Reads Claude Code's prompt after an Enter until it holds the person's text again: the message, drawn until it
+    /// is sent, is not it.
+    async fn returns(&self, id: u32, mine: &str) -> TextAfter {
+        let until = Instant::now() + AFTER_SEND;
+        loop {
+            let now = {
+                let st = self.lock();
+                st.reg.terminals.get(&id).and_then(|t| prompt(&st, t))
+            };
+            if now.is_some_and(|p| matches!(p, Prompt::Text(text) if text == mine)) {
+                return TextAfter::Back;
+            }
+            if Instant::now() >= until {
+                return TextAfter::Away;
+            }
+            tokio::time::sleep(READ_EVERY).await;
+        }
     }
 
     /// A starting agent can report before it is ready for a paste (Pi swaps its

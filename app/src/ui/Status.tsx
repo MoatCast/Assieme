@@ -84,3 +84,6 @@ export function Notice({ children, ms, onDone, action }: {
     </div>
   );
 }
+
+/** A sentence whose `quoted` parts are commands, set in code. */
+export const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));

@@ -70,6 +70,21 @@ pub fn word<T: clap::ValueEnum>(v: &T) -> String {
 pub enum Deliver {
     Now,
     NextTurn,
+    /// For Deliver now, which a person clicks: sets their unsent text aside with the agent's own key, then types.
+    #[value(skip)]
+    SetAside,
+}
+
+/// Where a person's text is after `deliver: set_aside`.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAfter {
+    /// In the prompt again.
+    Back,
+    /// In the agent's prompt history.
+    History,
+    /// Set aside, and not back in the prompt yet.
+    Away,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum, Serialize, Deserialize, JsonSchema)]
@@ -547,6 +562,9 @@ pub struct SendResult {
     /// With `deliver: next_turn`: the held note's id; `delivery` events report on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued: Option<u64>,
+    /// With `deliver: set_aside`: where the person's text is now. Absent: no key was pressed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextAfter>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

@@ -76,6 +76,28 @@ pub(crate) fn read(agent: Agent, rows: &[Vec<Cell>]) -> Prompt {
     Prompt::Text(lines.iter().map(line).collect::<Vec<_>>().join("\n").trim().to_string())
 }
 
+/// Whether Ctrl+S in Claude Code would set `rows`' prompt aside without losing another text: it keeps only one.
+/// Else the reason why not.
+pub(crate) fn can_set_aside(rows: &[Vec<Cell>]) -> Result<(), &'static str> {
+    let line = |y: usize| rows[y].iter().map(|c| c.ch).collect::<String>();
+    let top = (0..rows.len()).rfind(|y| matches!(rows[*y].first(), Some(c) if matches!(c.ch, '❯' | '›' | '!')));
+    let (Some(top), Prompt::Text(text)) = (top.filter(|y| *y >= 2), read(Agent::Claude, rows)) else {
+        return Err(STAYS);
+    };
+    // Its sign is on the row above the prompt's upper line.
+    if line(top - 2).contains("draft stashed") {
+        return Err(ASIDE);
+    }
+    // A completion menu hides that sign.
+    let menu =
+        rows[top][0].ch == '!' || text.starts_with('!') || text.split_whitespace().any(|w| w.starts_with(['/', '@']));
+    if menu { Err(STAYS) } else { Ok(()) }
+}
+
+/// Why a message that was to go in with the text set aside did not.
+pub(crate) const STAYS: &str = "The prompt could not be cleared.";
+pub const ASIDE: &str = "Text is already set aside there.";
+
 #[cfg(test)]
 mod tests {
     use super::Agent::{Claude, Codex};

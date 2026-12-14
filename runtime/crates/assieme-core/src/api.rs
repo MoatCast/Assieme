@@ -539,9 +539,16 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
             let t = &st.reg.terminals[&id];
             (t.status.as_ref().map(|s| s.state.clone()), t.turn)
         };
-        return Ok(SendResult { status, turn, started: None, wait: None, queued: Some(queued) });
+        return Ok(SendResult { status, turn, started: None, wait: None, queued: Some(queued), text: None });
     }
-    let sent = core.send(id, &text, p.force, p.only_if.map(|w| word(&w)).as_deref()).await?;
+    let (sent, text) = if p.deliver == Some(Deliver::SetAside) {
+        if p.wait || p.force || p.only_if.is_some() {
+            return Err(RpcError::invalid_params("deliver set_aside can't be combined with wait, force or if"));
+        }
+        core.send_aside(id, &text).await?
+    } else {
+        (core.send(id, &text, p.force, p.only_if.map(|w| word(&w)).as_deref()).await?, None)
+    };
     if let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) {
         let mut st = core.lock();
         if let Some(c) = st
@@ -579,7 +586,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
         None
     };
     core.flush_saved().await?;
-    Ok(SendResult { status: sent.status, turn: sent.turn, started: sent.started, wait, queued: None })
+    Ok(SendResult { status: sent.status, turn: sent.turn, started: sent.started, wait, queued: None, text })
 }
 
 async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecResult, RpcError> {

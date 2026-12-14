@@ -4138,10 +4138,19 @@
         ]
       },
       "Deliver": {
-        "type": "string",
-        "enum": [
-          "now",
-          "next_turn"
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "now",
+              "next_turn"
+            ]
+          },
+          {
+            "type": "string",
+            "const": "set_aside",
+            "description": "For Deliver now, which a person clicks: sets their unsent text aside with the agent's own key, then types."
+          }
         ]
       },
       "IdleOrWorking": {
@@ -4193,11 +4202,42 @@
             "format": "uint64",
             "minimum": 0,
             "description": "With `deliver: next_turn`: the held note's id; `delivery` events report on it."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `deliver: set_aside`: where the person's text is now. Absent: no key was pressed."
           }
         },
         "required": [
           "turn"
         ]
+      },
+      "TextAfter": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "back",
+            "description": "In the prompt again."
+          },
+          {
+            "type": "string",
+            "const": "history",
+            "description": "In the agent's prompt history."
+          },
+          {
+            "type": "string",
+            "const": "away",
+            "description": "Set aside, and not back in the prompt yet."
+          }
+        ],
+        "description": "Where a person's text is after `deliver: set_aside`."
       },
       "ExecResult": {
         "type": "object",
