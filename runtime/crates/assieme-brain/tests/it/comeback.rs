@@ -968,6 +968,57 @@ fn restarting_the_only_agent_back_keeps_the_others_offered() {
     assert_eq!(entry("builder")["session"], "id-builder");
 }
 
+/// Restarts builder while a question still keeps its first message back, its earlier terminals long forgotten by the
+/// core. Returns the arguments it starts with again.
+fn restarted_before_its_message(was_briefed: bool, fresh: bool) -> String {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("builder", "working")]);
+    if !was_briefed {
+        let mut old = in_copy(&k, "builder", "t-old-2", "id-builder");
+        old["labels"][team::BRIEFED] = json!("");
+        comeback::withdraw("shop", None);
+        look_in(&k, &rt, ms(), "a", std::slice::from_ref(&old), &[]);
+        comeback::forget_look();
+        look_in(&k, &rt, ms(), "b", &end_all(&[old]), &[]);
+    }
+    let s = starter(&k, &rt);
+    assert_eq!(offered(&s, "builder")["then"], if was_briefed { "carry_on" } else { "brief" });
+    core.answer("terminal.read", json!({"text": " ❯ 1. Resume from summary\n   2. Resume full session as-is"}));
+    if fresh { s.start_fresh("shop", "builder") } else { s.bring_back("shop") }.unwrap();
+    agent_start::wait_done(&s);
+    assert_eq!(texts_to(&core, "t-new"), Vec::<String>::new(), "the question is the person's");
+
+    let mut now = in_copy(&k, "builder", "t-new", "");
+    now["labels"] = core.calls("terminal.run")[0]["labels"].clone();
+    core.answer_each(
+        "terminal.list",
+        move |n, _| json!({"terminals": if n == 1 { vec![now.clone()] } else { vec![] }}),
+    );
+    if !fresh {
+        std::fs::write(Path::new(&copy_of(&k, "builder")).join("half-done.txt"), "work\n").unwrap();
+    }
+    core.answer("terminal.read", json!({"text": "> "}));
+    agenttools::restart(&k.teams, &rt, "shop", "builder").unwrap();
+    soon("the restart", || started(&core).len() == 2);
+    soon("its brief", || !texts_to(&core, "t-new").is_empty()); // the start's own thread is done
+    started(&core)[1].clone()
+}
+
+#[test]
+fn restart_before_its_message_keeps_a_returned_agents_conversation() {
+    for was_briefed in [true, false] {
+        let argv = restarted_before_its_message(was_briefed, false);
+        assert!(argv.contains("--continue"), "briefed before the cut: {was_briefed}: {argv}");
+    }
+}
+
+#[test]
+fn restart_before_its_brief_starts_an_agent_made_fresh_anew() {
+    let argv = restarted_before_its_message(true, true);
+    assert!(!argv.contains("--continue") && !argv.contains("--resume"), "{argv}");
+}
+
 /// Brought over from a folder that is gone since: it ran in a copy of Assieme's, and its conversation is there.
 #[test]
 fn an_agent_whose_brought_over_folder_is_gone_returns_to_its_conversation() {

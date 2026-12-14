@@ -100,8 +100,11 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     let rows = rt.list(&labels, true).unwrap_or_default(); // no core running: nothing of this team is
     let mine: Vec<&Value> = rows.iter().filter(|r| r["labels"][team::ROLE] == role_name).collect();
     // Only a role that got its brief has a conversation to pick up: Try again after a start that failed before then
-    // starts it fresh, as `--continue` with nothing to continue ends the agent at once.
-    let ran = mine.iter().any(|r| r["labels"][team::BRIEFED] == "1");
+    // starts it fresh, as `--continue` with nothing to continue ends the agent at once. One that runs in a conversation
+    // Assieme chose has it already, also while a question keeps its first message back.
+    let ran = mine
+        .iter()
+        .any(|r| r["labels"][team::BRIEFED] == "1" || (r["state"] == "live" && r["labels"][team::SESSION].is_string()));
     // the other kinds start fresh: they keep the checks and the wait line of a fresh start
     for x in tm.roles.iter_mut().filter(|x| x.name == role_name) {
         x.cont = ran && launch::resumes(&x.agent);
