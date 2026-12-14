@@ -1,4 +1,4 @@
-// Changed by Assieme: renamed and adapted from herdr-core v0.1.23; see NOTICE.
+// Changed by Assieme: renamed and adapted from herdr-core v0.1.22; see NOTICE.
 use super::*;
 
 #[tokio::test]

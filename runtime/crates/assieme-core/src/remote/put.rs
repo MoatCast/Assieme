@@ -1,4 +1,4 @@
-// Changed by Assieme: renamed and adapted from herdr-core v0.1.23; see NOTICE.
+// Changed by Assieme: renamed and adapted from herdr-core v0.1.22; see NOTICE.
 //! A put to another machine, in acknowledged pieces: a line carries one
 //! piece at a time, so typing, credit and other calls cross between them.
 //! Concurrent puts take turns. A core without pieces gets one whole put.
