@@ -520,6 +520,24 @@ fn agent_enter_is_refused_on_a_persons_text() {
     shows(&s, &t, "0d");
 }
 
+/// A Claude Code draft taller than its prompt area has no lower line, so the prompt can't be read: the keys count.
+#[test]
+fn agent_enter_is_refused_on_a_tall_draft() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = Viewer::attach(&s, &a.t, 100, 10, json!({}));
+    person.typed(b"abc");
+    a.gets("61 62 63");
+    let tall = format!("{}\r\n❯ a\r\n  b\r\n  c", "─".repeat(100));
+    a.draw(&s, tall.as_bytes(), "idle");
+    let (code, err) = s.err(&["keys", &a.t, "enter"]);
+    assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{err}");
+    assert_eq!(a.got(), "61 62 63");
+    a.draw(&s, tall.as_bytes(), "blocked"); // a dialog over it
+    s.json(&["keys", &a.t, "enter"]);
+    a.gets("61 62 63 0d");
+}
+
 #[test]
 fn agent_enter_answers_a_dialog() {
     let s = agents();

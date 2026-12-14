@@ -43,15 +43,20 @@ impl Agent {
     }
 
     pub fn show_as(&mut self, s: &Session, screen: &str, state: &str) {
-        self.shown += 1;
         let path = format!("{}/tests/data/prompts/{}/{screen}.vt", env!("CARGO_MANIFEST_DIR"), self.kind);
+        self.draw(s, &without_reports(&std::fs::read(path).unwrap()), state);
+    }
+
+    /// Draws `screen`, the bytes a program would write.
+    pub fn draw(&mut self, s: &Session, screen: &[u8], state: &str) {
+        self.shown += 1;
         let title = format!("screen {}", self.shown);
         let mut paint = b"\x1bc".to_vec();
-        paint.extend(without_reports(&std::fs::read(path).unwrap()));
+        paint.extend(screen);
         paint.extend(format!("\x1b]7501;state={state}:app=agent\x1b\\\x1b]2;{title}\x07").bytes());
         std::fs::write(self.dir.join("next"), paint).unwrap();
         std::fs::rename(self.dir.join("next"), self.dir.join("show")).unwrap();
-        wait_until(&format!("{screen} on the screen"), || get(s, &self.t)["title"] == title.as_str());
+        wait_until(&format!("{title} of {}", self.kind), || get(s, &self.t)["title"] == title.as_str());
     }
 
     /// What it received, as hex bytes: `61 0d`. The marks around a paste are left out.
