@@ -148,6 +148,9 @@ pub(crate) fn heavy_file(cwd: Option<&str>) -> PathBuf {
 
 /// A project's own heavy commands: `.assieme/heavy.txt`, one command prefix per line.
 pub fn project_heavy(cwd: Option<&str>) -> Vec<String> {
+    if crate::teammap::asks_first(cwd) {
+        return vec![];
+    }
     let Ok(bytes) = std::fs::read(heavy_file(cwd)) else { return vec![] };
     let text = String::from_utf8_lossy(&bytes);
     crate::adapters::text_lines(&text)

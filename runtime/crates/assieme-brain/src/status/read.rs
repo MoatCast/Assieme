@@ -162,8 +162,10 @@ pub(super) fn note(stamp: &RefCell<Stamp>, path: PathBuf) {
     add(stamp, vec![(path, t)]);
 }
 
-/// A folder's deny rules (`rules::load`) with the files it reads, statted before it reads them.
+/// A folder's deny rules (`rules::load`) with the files it reads, statted before it reads them. Only the person's own
+/// for a folder macOS would ask about.
 pub(crate) fn rules_stamped(cwd: &str, user: &Path) -> Stamped {
+    let cwd = if crate::teammap::asks_first(Some(cwd)) { "" } else { cwd };
     let project = (!cwd.is_empty())
         .then(|| ["settings.local.json", "settings.json"].map(|n| Path::new(cwd).join(".claude").join(n)));
     let stamp = project

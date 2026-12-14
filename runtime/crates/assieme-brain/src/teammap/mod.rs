@@ -22,7 +22,7 @@ mod handlers;
 mod view;
 use auto::*;
 use found::*;
-pub use found::{assieme_cwds, found_groups, group_of, is_own_cwd, is_own_session};
+pub use found::{asks_first, assieme_cwds, found_groups, guard_folders, is_own_cwd, is_own_session, note_folders};
 use view::*;
 pub use view::{Today, groups, team_report};
 

@@ -4,7 +4,7 @@ use crate::util::lock;
 
 /// The found team an agent belongs to: the person's choice, else its repository (a worktree counts as the project it
 /// was made from), else its folder.
-pub fn group_of(a: &Agent, st_groups: &Map<String, Value>) -> String {
+fn group_of(a: &Agent, st_groups: &Map<String, Value>) -> String {
     if let Some(chosen) =
         real(a.cwd.as_deref()).and_then(|c| st_groups.get(&c)).and_then(Value::as_str).filter(|c| !c.is_empty())
     {
@@ -25,6 +25,22 @@ pub(super) fn repository(cwd: &str) -> String {
     if let Some(hit) = lock(&KNOWN).get(cwd) {
         return hit.clone();
     }
+    if asks_first(Some(cwd)) {
+        // The folder itself until git has answered, which can take as long as the person does.
+        lock(&KNOWN).insert(cwd.into(), cwd.into());
+        let folder = cwd.to_string();
+        std::thread::spawn(move || {
+            let got = ask_git(&folder);
+            lock(&KNOWN).insert(folder, got);
+        });
+        return cwd.into();
+    }
+    let got = ask_git(cwd);
+    lock(&KNOWN).insert(cwd.into(), got.clone());
+    got
+}
+
+fn ask_git(cwd: &str) -> String {
     let asked = (!cwd.is_empty() && Path::new(cwd).is_dir())
         .then(|| {
             std::process::Command::new("git")
@@ -36,9 +52,32 @@ pub(super) fn repository(cwd: &str) -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|c| !c.is_empty());
-    let got = asked.map_or_else(|| cwd.to_string(), |c| crate::worktree::checkout_of(&c).unwrap_or(c));
-    lock(&KNOWN).insert(cwd.into(), got.clone());
-    got
+    asked.map_or_else(|| cwd.to_string(), |c| crate::worktree::checkout_of(&c).unwrap_or(c))
+}
+
+/// In the brain, the folders Assieme's terminals run in. None on the command line, which has its terminal's access.
+static OURS: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
+
+/// From here on, `asks_first` holds: the brain calls it before it reads any log.
+pub fn guard_folders() {
+    lock(&OURS).get_or_insert_default();
+}
+
+/// The folders of these terminal rows are Assieme's own.
+pub fn note_folders(rows: &[Value]) {
+    if let Some(ours) = lock(&OURS).as_mut() {
+        *ours = rows.iter().filter_map(|r| r["cwd"].as_str().map(String::from)).collect();
+    }
+}
+
+/// Whether reading this folder can make macOS ask the person for access, which holds the read until they answer: it is
+/// in Documents, Desktop or Downloads, and no agent Assieme started works there. Looking a path up never asks.
+pub fn asks_first(cwd: Option<&str>) -> bool {
+    let (Some(cwd), Some(ours)) = (cwd, &*lock(&OURS)) else { return false };
+    let (path, home) = (Path::new(cwd), PathBuf::from(crate::rules::home()));
+    ["Documents", "Desktop", "Downloads"].iter().any(|d| path.starts_with(home.join(d)))
+        && !cwd.contains("/.assieme/worktrees/")
+        && !ours.iter().any(|o| path.starts_with(o))
 }
 
 /// Suggested answers run the person's own agent in a folder of ours: that session isn't one of their agents.
