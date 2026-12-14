@@ -257,7 +257,7 @@ impl Core {
 
     /// Acknowledged mutations wait here without holding the state lock or blocking the executor.
     /// Attach, events.subscribe snapshots, forwarded run `afar`, and NotesAfar replies do not wait.
-    /// Completed write failures are logged, as before; a stuck disk still times out.
+    /// A failed write is logged and tried again in the background; a stuck disk still times out.
     pub async fn flush_saved(&self) -> Result<(), crate::rpc::RpcError> {
         tokio::time::timeout(Duration::from_secs(10), self.registry_writer.flush())
             .await

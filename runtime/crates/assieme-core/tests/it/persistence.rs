@@ -56,6 +56,17 @@ fn failed_registry_and_log_writes_do_not_stop_persistence() {
 }
 
 #[test]
+fn a_failed_save_reaches_the_disk_without_another_command() {
+    let s = Session::new();
+    run(&s, &["sleep", "600"]);
+    let tmp = state(&s).join("terminals.tmp");
+    fs::create_dir(&tmp).unwrap();
+    run(&s, &["sleep", "600"]);
+    fs::remove_dir(&tmp).unwrap();
+    wait_until("the failed save tried again", || saved(&s) == 2);
+}
+
+#[test]
 fn a_program_that_cannot_start_does_not_break_a_holder_without_a_log() {
     let mut s = Session::new();
     let log = log_to_break(&mut s, "holder.log");
