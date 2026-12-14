@@ -89,6 +89,11 @@ pub fn teams() -> BTreeSet<String> {
     all().into_keys().filter(|t| !get(t).limits.is_empty() || !get(t).paused.is_empty()).collect()
 }
 
+/// Paused at a daily limit, its own or the team's.
+pub fn is_paused(team: &str, role: &str) -> bool {
+    get(team).paused.values().any(|p| p.roles.contains_key(role))
+}
+
 /// 4200000 -> 4.2M, as the app writes it.
 pub fn words(n: i64) -> String {
     let f = n as f64;
@@ -209,8 +214,9 @@ pub fn check(
     // A live team always has panes, so none means the view could not be built: keep the pauses.
     if !here.is_empty() {
         b.paused.retain(|_, e| {
-            // an agent that has gone is no longer paused
-            e.roles.retain(|r, _| here.contains_key(r.as_str()));
+            // an agent that has gone is no longer paused, unless it may return
+            e.roles
+                .retain(|r, _| here.contains_key(r.as_str()) || crate::comeback::holds(team, r, now.as_millisecond()));
             !e.roles.is_empty()
         });
     }

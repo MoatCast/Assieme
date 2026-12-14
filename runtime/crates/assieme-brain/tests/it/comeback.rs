@@ -4,7 +4,7 @@ use crate::testkit;
 use assieme_brain::comeback::{self, Cause, Dirs, Now};
 use assieme_brain::runtime::Runtime;
 use assieme_brain::signals::{Event, Signal, Signals};
-use assieme_brain::{quiet, team};
+use assieme_brain::{budget, fixes, quiet, team};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -383,4 +383,150 @@ fn the_file_is_written_only_when_a_value_changes() {
     assert_eq!(id(), first);
     w.look_at(ms(), "a", &[alive("lead", "t1")], "idle", &[]);
     assert_eq!(entry("lead")["state"], "idle");
+}
+
+/// A fake `asm` on PATH that logs its arguments; every terminal it is asked about is live in `cwd`.
+fn asm_on_path(w: &World, cwd: &str) -> impl Fn() -> String + use<> {
+    let (bin, calls) = (w.t.0.join("bin"), w.t.0.join("calls"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = get ] && echo '{{\"cwd\": \"{cwd}\"}}'\nexit 0\n",
+        calls.display()
+    );
+    std::fs::write(bin.join("asm"), script).unwrap();
+    std::fs::set_permissions(bin.join("asm"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display())) };
+    move || std::fs::read_to_string(&calls).unwrap_or_default()
+}
+
+fn at(ms: i64) -> jiff::Timestamp {
+    jiff::Timestamp::from_millisecond(ms).unwrap()
+}
+
+/// The team as the window shows it, its lead at `address` in `state`.
+fn view(address: &str, state: &str) -> Value {
+    json!({"team": "shop", "open_calls": [], "budget": {"used": 0, "agents": []},
+           "panes": [{"role": "lead", "address": address, "state": state},
+                     {"role": "builder", "address": "t2", "state": "idle"}]})
+}
+
+/// The lead paused by a fix, with one message held for it, and by a daily limit.
+fn pause_lead(since: i64) {
+    let notes = json!([{"from": "builder", "text": "Ready for review"}]);
+    let fix = json!({"at": quiet::stamp(at(since)), "of": "n1", "address": "t1", "stopped": true, "notes": notes,
+                     "measured": {}, "reason": "nudge"});
+    quiet::write_json(&quiet::path(&["fixes.json"]), &json!({"paused": {"shop/lead": fix}})).unwrap();
+    let limit = json!({"at": quiet::stamp(at(since)), "roles": {"lead": {"address": "t1", "stopped": true}}});
+    quiet::write_json(&quiet::path(&["budgets.json"]), &json!({"shop": {"limits": {"*": 1}, "paused": {"*": limit}}}))
+        .unwrap();
+}
+
+fn fix_pause() -> Value {
+    quiet::read_json(&quiet::path(&["fixes.json"]), Value::Null)["paused"]["shop/lead"].clone()
+}
+
+#[test]
+fn a_pause_survives_three_days_and_moves_to_the_new_terminal() {
+    let w = world();
+    let log = w.t.0.join("actions.jsonl");
+    pause_lead(ms());
+    w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
+    let later = at(ms() + 3 * 86_400_000);
+    let gone = view("t1", "exited");
+    fixes::check_outcomes(std::slice::from_ref(&gone), &w.rt, Some(&log), Some(later));
+    budget::check("shop", &gone, &w.rt, later, None, Some(&log));
+    assert!(fixes::is_paused("shop", "lead") && budget::is_paused("shop", "lead"));
+    assert!(!std::fs::read_to_string(&log).unwrap_or_default().contains("fix_dropped"));
+    comeback::returned("shop", "lead", "t9", 5000);
+    assert_eq!((&fix_pause()["address"], &fix_pause()["notes"][0]["from"]), (&json!("t9"), &json!("builder")));
+    let back = view("t9", "idle");
+    fixes::check_outcomes(std::slice::from_ref(&back), &w.rt, Some(&log), Some(later));
+    budget::check("shop", &back, &w.rt, later, None, Some(&log));
+    assert!(fixes::is_paused("shop", "lead") && budget::is_paused("shop", "lead"), "it came back running");
+}
+
+#[test]
+fn a_pause_still_to_press_waits_for_the_agent() {
+    let w = world();
+    let log = w.t.0.join("actions.jsonl");
+    let queued = |address: &str| {
+        let st = quiet::read_json(&quiet::path(&["fixes.json"]), Value::Null);
+        st["pending_pauses"]["shop/lead"]["address"] == address
+    };
+    fixes::request_pause("shop", "lead", "t1", None, fixes::Reason::Nudge, "n1", &json!({}), at(ms()), Some(&log));
+    assert!(!fixes::is_paused("shop", "lead"), "queued is not paused");
+    w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
+    let later = at(ms() + 3 * 86_400_000);
+    fixes::press_pending(&[view("t1", "exited")], &w.rt, later, Some(&log));
+    assert!(queued("t1"), "dropped as gone");
+    fixes::press_pending(&[], &w.rt, later, Some(&log));
+    assert!(queued("t1"), "dropped with no view of its team");
+    comeback::returned("shop", "lead", "t9", 5000);
+    assert!(queued("t9"));
+}
+
+#[test]
+fn held_notes_wait_for_the_agent_and_move_with_it() {
+    let w = world();
+    let calls = asm_on_path(&w, "/w/lead");
+    let three_days_ago = (ms() - 3 * 86_400_000) as f64 / 1000.0;
+    let note = |to: &str| {
+        json!({"at": three_days_ago, "from_cwd": "/w/builder", "from": "builder", "to": to, "to_cwd": "/w/lead",
+               "text": "Ready", "session": null, "socket": null})
+    };
+    let mut named = note("shop-lead");
+    (named["team"], named["role"]) = (json!("shop"), json!("lead"));
+    quiet::write_json(&quiet::path(&["held.json"]), &json!([note("t1"), named])).unwrap();
+    let held = || quiet::held().into_values().flatten().collect::<Vec<_>>();
+    w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
+    assert!(quiet::deliver(&[], Some(at(ms())), None, None).is_empty());
+    assert_eq!((held().len(), calls()), (2, String::new()), "sent or dropped while its agent is offered");
+
+    comeback::returned("shop", "lead", "t9", 5000);
+    let moved = held();
+    assert_eq!(moved.iter().map(|n| n["to"].as_str().unwrap()).collect::<Vec<_>>(), ["t9", "shop-lead"]);
+    let soon = at(ms() + 60_000);
+    assert!(quiet::deliver(&[], Some(soon), None, None).is_empty(), "woke a waiting agent");
+    let late = at(ms() + 21 * 60_000);
+    assert_eq!(quiet::deliver(&[], Some(late), None, None).len(), 2, "the usual rules apply again");
+    assert!(calls().contains("send t9"), "{}", calls());
+}
+
+#[test]
+fn a_return_during_the_clean_up_keeps_the_pause() {
+    let w = world();
+    let log = w.t.0.join("actions.jsonl");
+    pause_lead(ms());
+    w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
+    let began = at(ms());
+    comeback::returned("shop", "lead", "t9", 5000);
+    let gone = view("t1", "exited");
+    fixes::check_outcomes(std::slice::from_ref(&gone), &w.rt, Some(&log), Some(began));
+    budget::check("shop", &gone, &w.rt, began, None, Some(&log));
+    assert!(fixes::is_paused("shop", "lead") && budget::is_paused("shop", "lead"));
+}
+
+#[test]
+fn leaving_it_stopped_lets_the_usual_clean_up_run() {
+    let w = world();
+    let log = w.t.0.join("actions.jsonl");
+    pause_lead(ms());
+    w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
+    comeback::withdraw("shop", None);
+    let gone = view("t1", "exited");
+    fixes::check_outcomes(std::slice::from_ref(&gone), &w.rt, Some(&log), None);
+    budget::check("shop", &gone, &w.rt, at(ms()), None, Some(&log));
+    assert!(!fixes::is_paused("shop", "lead") && !budget::is_paused("shop", "lead"));
+    assert!(std::fs::read_to_string(&log).unwrap().contains("fix_dropped"));
+}
+
+#[test]
+fn before_the_first_look_no_clean_up_runs() {
+    let w = world();
+    let note = json!({"to": "t1"});
+    assert!(!comeback::holds("shop", "lead", ms()) && !comeback::holds_note(&note, ms()));
+    comeback::forget_look();
+    assert!(comeback::holds("shop", "lead", ms()) && comeback::holds_note(&note, ms()));
+    w.look("a", &[]);
+    assert!(!comeback::holds("shop", "lead", ms()) && !comeback::holds_note(&note, ms()));
 }

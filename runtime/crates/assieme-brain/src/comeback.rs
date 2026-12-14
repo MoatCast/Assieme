@@ -7,7 +7,7 @@
 use crate::panes;
 use crate::prelude::*;
 use crate::util::{lock, text};
-use crate::{adapters, ladder, quiet, team, worktree};
+use crate::{adapters, fixes, ladder, quiet, team, worktree};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,6 +58,12 @@ pub struct Entry {
     pub unsaved: bool,
     /// When `returned` was called; 0: never.
     pub back_ms: i64,
+}
+
+impl Entry {
+    fn held(&self, as_of_ms: i64) -> bool {
+        self.cut.is_some() || self.back_ms >= as_of_ms
+    }
 }
 
 /// One team's run. `cause` is None until settled, and an unsettled run is not offered.
@@ -413,8 +419,13 @@ pub fn bringing(team: &str, roles: &[String]) -> Bringing {
     Bringing(keys)
 }
 
-/// The agent runs again at `address`, in the conversation it had.
+/// The agent runs again at `address`, in the conversation it had, with its pause and the notes held for it.
 pub fn returned(team: &str, role: &str, address: &str, created_ms: u64) {
+    // moved first, while the entry still says cut off: no clean-up comes in between
+    if let Some(old) = read().teams.remove(team).and_then(|mut r| r.roles.remove(role)).map(|e| e.address) {
+        fixes::moved(team, role, address);
+        quiet::moved(team, role, &old, address, None);
+    }
     update(|rec| {
         if let Some(e) = entry(rec, team, role) {
             (e.cut, e.problem, e.address, e.created_ms) = (None, None, address.into(), created_ms);
@@ -422,6 +433,29 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64) {
         }
     });
     lock(&BRINGING).remove(&(team.into(), role.into()));
+}
+
+/// Whether clean-ups must leave this agent alone: it is cut off, it returned after `as_of_ms` (when the caller's view
+/// was read), or this brain has not looked yet. Takes no lock: `fixes` and `budget` ask under their own.
+pub fn holds(team: &str, role: &str, as_of_ms: i64) -> bool {
+    UNSEEN.load(Ordering::SeqCst)
+        || read().teams.get(team).and_then(|r| r.roles.get(role)).is_some_and(|e| e.held(as_of_ms))
+}
+
+/// [`holds`] for a held note: by its `team` and `role`, else by `to`, an address. An agent's own note may name its
+/// receiver by terminal name, but then it carries both.
+pub fn holds_note(note: &Value, as_of_ms: i64) -> bool {
+    match (note["team"].as_str(), note["role"].as_str()) {
+        (Some(team), Some(role)) => holds(team, role, as_of_ms),
+        _ => {
+            UNSEEN.load(Ordering::SeqCst)
+                || read()
+                    .teams
+                    .values()
+                    .flat_map(|r| r.roles.values())
+                    .any(|e| note["to"] == e.address.as_str() && e.held(as_of_ms))
+        }
+    }
 }
 
 /// The team's run, once its cause is settled and while at least one of its agents is cut off.
