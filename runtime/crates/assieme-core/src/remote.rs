@@ -26,10 +26,12 @@ type Waiting = (oneshot::Sender<Value>, Option<(Sink, bool)>);
 mod mirror;
 mod peers;
 mod route;
+mod run;
 mod viewers;
 pub use mirror::*;
 pub use peers::*;
 pub use route::*;
+use run::forward_once;
 #[cfg(test)]
 use viewers::automatic_input;
 use viewers::{RESIZE_LOST, negotiate_resize, reattach};
