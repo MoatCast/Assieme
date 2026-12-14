@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 use std::time::Duration;
 
-struct Kit {
+pub(crate) struct Kit {
     _env: MutexGuard<'static, ()>,
-    t: testkit::Temp,
-    teams: PathBuf,
+    pub(crate) t: testkit::Temp,
+    pub(crate) teams: PathBuf,
 }
 
 /// A team "shop" in a fresh repository, its roles as `roles` (TOML), and a `claude` and a `gemini` on PATH that do
@@ -23,7 +23,7 @@ fn kit(roles: &str, briefs: &[(&str, &str)]) -> Kit {
 }
 
 /// [`kit`] with these agents on PATH.
-fn kit_with(roles: &str, briefs: &[(&str, &str)], clis: &[&str]) -> Kit {
+pub(crate) fn kit_with(roles: &str, briefs: &[(&str, &str)], clis: &[&str]) -> Kit {
     let env = testkit::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let t = testkit::Temp::new();
     t.set_env();
@@ -53,7 +53,7 @@ fn live(role: &str, address: &str, briefed: bool) -> Value {
            "labels": {"assieme.team": "shop", "assieme.role": role, "assieme.briefed": if briefed { "1" } else { "" }}})
 }
 
-fn answers(terminals: Vec<Value>) -> HashMap<&'static str, Value> {
+pub(crate) fn answers(terminals: Vec<Value>) -> HashMap<&'static str, Value> {
     HashMap::from([
         ("terminal.list", json!({"terminals": terminals})),
         ("terminal.run", json!({"address": "t-new"})),
@@ -66,16 +66,16 @@ fn answers(terminals: Vec<Value>) -> HashMap<&'static str, Value> {
     ])
 }
 
-fn core(k: &Kit, terminals: Vec<Value>, bad: &'static str) -> (testkit::FakeCore, Runtime) {
+pub(crate) fn core(k: &Kit, terminals: Vec<Value>, bad: &'static str) -> (testkit::FakeCore, Runtime) {
     let sock = k.t.0.join("core.sock");
     (testkit::FakeCore::start_failing(&sock, answers(terminals), bad), Runtime::new("t", Some(sock)))
 }
 
-fn load(teams: &Path) -> preset::Team {
+pub(crate) fn load(teams: &Path) -> preset::Team {
     preset::load(&teams.join("shop"), true).unwrap()
 }
 
-fn texts_to(core: &testkit::FakeCore, address: &str) -> Vec<String> {
+pub(crate) fn texts_to(core: &testkit::FakeCore, address: &str) -> Vec<String> {
     core.calls("terminal.send")
         .iter()
         .filter(|p| p["terminal"] == address)
@@ -136,7 +136,7 @@ fn reports_to_nobody_saves_no_parent_and_a_taken_name_is_refused() {
     wait_done(&starter);
 }
 
-fn wait_done(starter: &Starter) {
+pub(crate) fn wait_done(starter: &Starter) {
     testkit::wait_until("the start", Duration::from_secs(10), || starter.records().iter().all(|r| r["done"] == true));
 }
 
@@ -176,7 +176,7 @@ fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
     let (core, rt) = core(&k, vec![live("builder-2", "t-old", true)], "");
     let tm = load(&k.teams);
     let mut role = tm.roles.iter().find(|r| r.name == "builder-2").unwrap().clone();
-    role.cont = true;
+    (role.cont, role.keep_changes) = (true, true);
     assert!(worktree::ensure(&tm, &role).is_ok(), "a resuming agent's copy is used as it is");
     assert_eq!(agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap()["ok"], true);
     assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old"})]);
@@ -238,7 +238,7 @@ fn an_agent_that_asks_before_its_brief_keeps_running_for_the_person() {
     assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new(), "its question was stopped with it");
 }
 
-const REVIEW: &str = "Hooks need review\n 3 hooks are new or changed.";
+pub(crate) const REVIEW: &str = "Hooks need review\n 3 hooks are new or changed.";
 
 /// The briefs sent to `address`, once `want` texts have gone there (at most 20 s).
 fn briefs_to(core: &testkit::FakeCore, address: &str, want: usize) -> Vec<String> {
@@ -332,7 +332,7 @@ fn pending_file() -> PathBuf {
 }
 
 /// A brief a brain left unsent: builder-2 at `sock`'s t-new, `extra` over the usual fields.
-fn leave_pending(sock: &Path, folder: &Path, extra: Value) {
+pub(crate) fn leave_pending(sock: &Path, folder: &Path, extra: Value) {
     let mut entry = json!({"session": "t", "sock": sock, "address": "t-new", "folder": folder, "role": "builder-2",
         "task": null, "goal": false, "cont": false, "trusted": false, "since_ms": jiff::Timestamp::now().as_millisecond(),
         "sent": false});

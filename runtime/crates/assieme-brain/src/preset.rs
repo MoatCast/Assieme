@@ -70,6 +70,9 @@ pub struct Role {
     /// Never saved: this start picks up the agent's last conversation (Restart with these).
     #[serde(skip)]
     pub cont: bool,
+    /// Never saved: this start takes its copy as it is, unsaved changes and all.
+    #[serde(skip)]
+    pub keep_changes: bool,
     /// Never saved: its permission questions go to the person (the ladder's staged runs record those waits). Team
     /// agents start in the agent's auto mode instead.
     #[serde(skip)]

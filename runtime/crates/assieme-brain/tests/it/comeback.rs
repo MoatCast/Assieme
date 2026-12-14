@@ -1,14 +1,17 @@
 //! Bringing back a team that was cut off (design of 14 December 2026): which agents ran, in which conversation, and
 //! whether they were stopped or cut off.
+use crate::agent_start::{self, Kit, REVIEW, core, kit_with, load, texts_to};
 use crate::testkit;
 use assieme_brain::comeback::{self, Cause, Dirs, Now};
 use assieme_brain::runtime::Runtime;
 use assieme_brain::signals::{Event, Signal, Signals};
-use assieme_brain::{budget, fixes, quiet, team};
+use assieme_brain::team::{Back, First};
+use assieme_brain::{agenttools, budget, fixes, preset, quiet, team, worktree};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
+use std::time::Duration;
 
 struct World {
     _env: MutexGuard<'static, ()>,
@@ -529,4 +532,218 @@ fn before_the_first_look_no_clean_up_runs() {
     assert!(comeback::holds("shop", "lead", ms()) && comeback::holds_note(&note, ms()));
     w.look("a", &[]);
     assert!(!comeback::holds("shop", "lead", ms()) && !comeback::holds_note(&note, ms()));
+}
+
+const THREE: &str = "[[role]]\nname = \"lead\"\nagent = \"claude\"\njob = \"leads\"\n\n\
+                     [[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\nparent = \"lead\"\n\n\
+                     [[role]]\nname = \"codexer\"\nagent = \"codex\"\njob = \"builds\"\nparent = \"lead\"\n";
+
+fn three() -> Kit {
+    kit_with(THREE, &[("lead", "Lead."), ("builder", "Build."), ("codexer", "Build.")], &["claude", "codex", "gemini"])
+}
+
+/// Each started terminal gets its own address: t-new-1, t-new-2, ...
+fn own_addresses(core: &testkit::FakeCore) {
+    core.answer_each("terminal.run", |n, _| json!({"address": format!("t-new-{n}")}));
+}
+
+/// One agent to start again in its copy, in conversation `id` when given.
+fn back(tm: &preset::Team, role: &str, id: Option<&str>, first: First) -> Back {
+    let mut role = tm.roles.iter().find(|r| r.name == role).unwrap().clone();
+    (role.resume, role.keep_changes) = (id.map(String::from), true);
+    let cwd = worktree::ensure(tm, &role).unwrap();
+    Back { role, cwd, first }
+}
+
+fn say(text: &str) -> First {
+    First::Say(text.into())
+}
+
+/// Every `terminal.run`'s arguments, as one line each.
+fn started(core: &testkit::FakeCore) -> Vec<String> {
+    let words =
+        |p: &Value| p["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+    core.calls("terminal.run").iter().map(words).collect()
+}
+
+fn soon(what: &str, ready: impl FnMut() -> bool) {
+    testkit::wait_until(what, Duration::from_secs(20), ready);
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().into()
+}
+
+#[test]
+fn each_agent_resumes_by_its_own_id() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    let tm = load(&k.teams);
+    let backs = [back(&tm, "lead", Some("id-1"), First::Quiet), back(&tm, "codexer", Some("id-2"), First::Quiet)];
+    let got = team::start_back(&tm, &rt, "77", &backs, &|_| {});
+    assert!(got.iter().all(|s| s.state == "running"), "{got:?}");
+    let argv = started(&core);
+    assert!(argv[0].contains("--resume id-1") && !argv[0].contains("--continue"), "{}", argv[0]);
+    assert!(argv[1].contains("resume id-2") && !argv[1].contains("--last"), "{}", argv[1]);
+    let labels: Vec<Value> = core.calls("terminal.run").iter().map(|p| p["labels"].clone()).collect();
+    assert_eq!((&labels[0][team::SESSION], &labels[1][team::SESSION]), (&json!("id-1"), &json!("id-2")));
+    assert!(labels.iter().all(|l| l[team::RUN] == "77"), "{labels:?}");
+    assert_eq!(core.calls("terminal.run")[1]["parent"], "t-new-1", "its lead is the one just started");
+}
+
+#[test]
+fn messages_go_only_after_every_agent_has_started() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    let tm = load(&k.teams);
+    let backs = [
+        back(&tm, "lead", Some("id-1"), say("Carry on, lead.")),
+        back(&tm, "builder", Some("id-2"), First::Quiet),
+        back(&tm, "codexer", Some("id-3"), say("Carry on, codexer.")),
+    ];
+    // the brain's loop runs meanwhile, and one agent takes its time
+    team::start_back(&tm, &rt, "77", &backs, &|s| {
+        team::rearm();
+        std::thread::sleep(Duration::from_secs(if s.role == "lead" { 4 } else { 0 }));
+    });
+    soon("both messages", || texts_to(&core, "t-new-1").len() + texts_to(&core, "t-new-3").len() >= 2);
+    assert_eq!(texts_to(&core, "t-new-1"), ["Carry on, lead."]);
+    assert_eq!(texts_to(&core, "t-new-3"), ["Carry on, codexer."]);
+    assert_eq!(texts_to(&core, "t-new-2"), Vec::<String>::new());
+    let order: Vec<String> =
+        core.log.lock().unwrap().iter().map(|r| r["method"].as_str().unwrap_or("").to_string()).collect();
+    let last_start = order.iter().rposition(|m| m == "terminal.run").unwrap();
+    assert!(order.iter().position(|m| m == "terminal.send").unwrap() > last_start, "{order:?}");
+    let labels = core.calls("terminal.label");
+    assert!(labels.iter().any(|p| p["terminal"] == "t-new-2" && p["labels"][team::BRIEFED] == "1"), "{labels:?}");
+}
+
+#[test]
+fn a_message_waits_behind_a_prompt_that_is_the_persons() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    core.answer("terminal.read", json!({"text": REVIEW}));
+    let tm = load(&k.teams);
+    let got = team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), say("Carry on."))], &|_| {});
+    assert_eq!(got[0].state, "needs-you");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(texts_to(&core, "t-new"), Vec::<String>::new());
+    core.answer("terminal.read", json!({"text": "> "})); // the person answered
+    soon("the message", || !texts_to(&core, "t-new").is_empty());
+    soon("its entry to go", || team::pending_brief(&rt, "t-new").is_none());
+    assert_eq!(texts_to(&core, "t-new"), ["Carry on."]);
+}
+
+#[test]
+fn a_waiting_agent_behind_a_prompt_gets_no_brief() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    core.answer("terminal.read", json!({"text": REVIEW}));
+    let tm = load(&k.teams);
+    team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), First::Quiet)], &|_| {});
+    assert_eq!(team::pending_brief(&rt, "t-new"), None, "its brief would be sent once the prompt is answered");
+}
+
+#[test]
+fn messages_held_for_the_team_go_after_a_brain_restart() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    agent_start::leave_pending(&rt.sock, &k.teams.join("shop"), json!({"role": "lead", "text": "Carry on."}));
+    team::rearm();
+    soon("its entry to go", || team::pending_brief(&rt, "t-new").is_none());
+    assert_eq!(texts_to(&core, "t-new"), ["Carry on."]);
+}
+
+#[test]
+fn one_agent_that_fails_does_not_stop_the_others() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "\"assieme.role\":\"builder\"");
+    own_addresses(&core);
+    let tm = load(&k.teams);
+    let backs = ["lead", "builder", "codexer"].map(|r| back(&tm, r, Some("id"), First::Quiet));
+    let seen = std::cell::RefCell::new(vec![]);
+    let got = team::start_back(&tm, &rt, "77", &backs, &|s| seen.borrow_mut().push(s.state.clone()));
+    assert_eq!(got.iter().map(|s| s.state.as_str()).collect::<Vec<_>>(), ["running", "failed", "running"]);
+    assert_eq!(*seen.borrow(), ["running", "failed", "running"]);
+}
+
+#[test]
+fn unsaved_changes_are_kept_and_the_brief_sent_for_a_fresh_start() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let tm = load(&k.teams);
+    let copy = back(&tm, "builder", None, First::Quiet).cwd;
+    std::fs::write(Path::new(&copy).join("half-done.txt"), "work\n").unwrap();
+    let first = First::Brief(Some("Look at the copy first.".into()));
+    team::start_back(&tm, &rt, "77", &[back(&tm, "builder", None, first)], &|_| {});
+    soon("its brief", || !texts_to(&core, "t-new").is_empty());
+    let brief = texts_to(&core, "t-new").join("\n");
+    assert!(brief.contains("Your assieme tools") && brief.contains("Look at the copy first."), "{brief}");
+    assert!(Path::new(&copy).join("half-done.txt").is_file());
+    let argv = &started(&core)[0];
+    assert!(!argv.contains("--resume") && !argv.contains("--continue"), "{argv}");
+    assert_eq!(core.calls("terminal.run")[0]["labels"][team::SESSION], Value::Null);
+}
+
+#[test]
+fn restart_still_continues_the_latest_conversation() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let copy = back(&load(&k.teams), "builder", None, First::Quiet).cwd;
+    std::fs::write(Path::new(&copy).join("half-done.txt"), "work\n").unwrap();
+    core.answer_each(
+        "terminal.list",
+        |n, _| json!({"terminals": if n == 1 { vec![row("builder", "t-old", "live", "", "77")] } else { vec![] }}),
+    );
+    agenttools::restart(&k.teams, &rt, "shop", "builder").unwrap();
+    soon("the restart", || !started(&core).is_empty());
+    assert!(started(&core)[0].contains("--continue"), "{:?}", started(&core));
+    soon("its brief", || !texts_to(&core, "t-new").is_empty()); // the start's own thread is done
+}
+
+#[test]
+fn a_missing_copy_is_checked_out_again_on_its_own_branch() {
+    let k = three();
+    let tm = load(&k.teams);
+    let builder = tm.roles.iter().find(|r| r.name == "builder").unwrap();
+    let copy = PathBuf::from(worktree::ensure(&tm, builder).unwrap());
+    std::fs::write(copy.join("done.txt"), "work\n").unwrap();
+    git(&copy, &["add", "done.txt"]);
+    git(&copy, &["commit", "-q", "-m", "work"]);
+    std::fs::remove_dir_all(&copy).unwrap();
+    assert_eq!(worktree::check_out_again(&tm, builder).unwrap(), copy.to_string_lossy());
+    assert!(copy.join("done.txt").is_file());
+    assert_eq!(git(&copy, &["branch", "--show-current"]), "assieme/shop/builder");
+
+    // unsaved work in a copy that is there is never touched
+    std::fs::write(copy.join("half-done.txt"), "work\n").unwrap();
+    let _ = worktree::check_out_again(&tm, builder);
+    assert!(copy.join("half-done.txt").is_file());
+
+    // the person has the branch checked out elsewhere
+    std::fs::remove_dir_all(&copy).unwrap();
+    let (project, elsewhere) = (PathBuf::from(&tm.project), k.t.0.join("elsewhere"));
+    git(&project, &["worktree", "prune"]);
+    git(&project, &["worktree", "add", "-q", elsewhere.to_str().unwrap(), "assieme/shop/builder"]);
+    let tip = git(&elsewhere, &["rev-parse", "HEAD"]);
+    assert!(worktree::check_out_again(&tm, builder).is_err());
+    assert!(!copy.exists());
+    assert_eq!(git(&elsewhere, &["rev-parse", "assieme/shop/builder"]), tip);
+}
+
+#[test]
+fn a_missing_read_only_copy_is_made_again() {
+    let k = three();
+    let tm = load(&k.teams);
+    let mut reviewer = tm.roles.iter().find(|r| r.name == "builder").unwrap().clone();
+    reviewer.checkout = "read-only".into();
+    let copy = worktree::ensure(&tm, &reviewer).unwrap();
+    std::fs::remove_dir_all(&copy).unwrap();
+    assert_eq!(worktree::check_out_again(&tm, &reviewer).unwrap(), copy);
+    assert!(Path::new(&copy).join("README").is_file());
 }

@@ -215,7 +215,7 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
 
 /// The conversation to pick up: only in the folder it was had in. A copy made because that folder is gone starts
 /// fresh, as the agents find their conversations by folder.
-fn resume(role: &Role) -> Option<String> {
+pub(crate) fn resume(role: &Role) -> Option<String> {
     let r = role.resume.as_ref().filter(|r| !r.is_empty())?;
     match &role.worktree {
         Some(w) if !w.is_empty() && !Path::new(w).is_dir() => None,
