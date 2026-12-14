@@ -1,4 +1,13 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
+/// A line in the core's or a holder's log. `eprintln!` panics when the log cannot be written, as on a full disk, and
+/// that ended the thread that saves terminals.
+macro_rules! logln {
+    ($($line:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($line)*);
+    }};
+}
+
 pub mod addr;
 pub mod api;
 pub mod attach;

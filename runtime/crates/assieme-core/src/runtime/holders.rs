@@ -63,7 +63,7 @@ impl Core {
                         Ok(ids) => adopted.extend(ids),
                         // One bad holder must not stop the core: its terminals wait for the next start.
                         Err(e) => {
-                            eprintln!("core: skipped holder {}: {e}", socket.display());
+                            logln!("core: skipped holder {}: {e}", socket.display());
                             skipped = true;
                             self.lock().disconnected.insert(socket.display().to_string(), socket);
                         }
@@ -142,7 +142,7 @@ impl Core {
             welcome.login_session,
         );
         if welcome.build == build && self.login_session.is_some() && welcome.login_session.is_none() {
-            eprintln!("core: holder {} login identity unavailable; retaining build eligibility", welcome.pid);
+            logln!("core: holder {} login identity unavailable; retaining build eligibility", welcome.pid);
         }
         if require_current && !current {
             io::Write::write_all(&mut stream, &proto::frame(proto::DRAIN, 0, &[]))?;
@@ -392,10 +392,10 @@ impl Core {
                 Ok(Ok(_))
             );
         if taken {
-            eprintln!("core: lost the link to holder {instance}, reconnected");
+            logln!("core: lost the link to holder {instance}, reconnected");
             return;
         }
-        eprintln!("core: lost the link to holder {instance} for good; its terminals wait for the next core start");
+        logln!("core: lost the link to holder {instance} for good; its terminals wait for the next core start");
         // Closed, so the holder sees us leave instead of waiting on a link nobody reads.
         if let Ok(ours) = ours {
             let _ = ours.shutdown(std::net::Shutdown::Both);

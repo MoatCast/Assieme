@@ -79,7 +79,7 @@ pub fn prepare_core() {
 pub fn prepare_holder() {
     #[cfg(target_os = "macos")]
     if let Err(error) = macos_appkit::check_in() {
-        eprintln!("holder: background app registration unavailable: {error}");
+        logln!("holder: background app registration unavailable: {error}");
     }
 }
 
@@ -117,7 +117,7 @@ pub fn holder_can_start_core(session: Option<LoginSession>) -> bool {
 /// Daemons must not keep launchd's 256-fd or systemd's 1024-fd soft limit.
 pub(crate) fn raise_nofile_limit() {
     if let Err(error) = unix::raise_nofile_limit() {
-        eprintln!("cannot raise open file limit; using inherited limit: {error}");
+        logln!("cannot raise open file limit; using inherited limit: {error}");
     }
 }
 

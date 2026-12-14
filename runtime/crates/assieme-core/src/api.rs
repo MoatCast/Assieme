@@ -252,7 +252,7 @@ async fn server_stop(core: Ctx<'_>, p: StopParams) -> Result<StopResult, RpcErro
     }
     crate::restart::discard(&core.paths);
     if let Err(e) = core.shutdown(p.detached).await {
-        eprintln!("core: shutdown registry flush failed: {}", e.message);
+        logln!("core: shutdown registry flush failed: {}", e.message);
     }
     Ok(StopResult { stopped: true })
 }

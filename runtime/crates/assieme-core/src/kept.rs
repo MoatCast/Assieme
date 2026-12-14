@@ -53,7 +53,7 @@ impl Core {
             return;
         }
         if let Err(e) = self.ensure_holder().await {
-            eprintln!("core: kept terminals waiting for a holder: {e}");
+            logln!("core: kept terminals waiting for a holder: {e}");
             return;
         }
         let (shell, restore_screen) = match crate::config::load(&self.paths.config)
@@ -61,7 +61,7 @@ impl Core {
         {
             Ok(settings) => settings,
             Err(e) => {
-                eprintln!("core: kept terminals waiting for a shell: {}", e.message);
+                logln!("core: kept terminals waiting for a shell: {}", e.message);
                 return;
             }
         };

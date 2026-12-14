@@ -389,7 +389,7 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                 _ => break,
             },
             () = heard.silent_for(silence) => {
-                eprintln!("core: {} sent nothing for {} s: line given up", m.name, silence.as_secs());
+                logln!("core: {} sent nothing for {} s: line given up", m.name, silence.as_secs());
                 break;
             }
         };

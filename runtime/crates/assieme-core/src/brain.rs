@@ -60,7 +60,7 @@ fn configured(dir: &Path) -> Option<String> {
     let file = dir.join("brain.json");
     let bytes = std::fs::read(&file).ok()?;
     serde_json::from_slice::<BrainJson>(&bytes)
-        .inspect_err(|e| eprintln!("core: {}: {e}: no brain", file.display()))
+        .inspect_err(|e| logln!("core: {}: {e}: no brain", file.display()))
         .ok()
         .map(|b| b.path)
 }
@@ -186,7 +186,7 @@ async fn supervise(core_socket: PathBuf) {
         let started = Instant::now();
         let ended = match spawn(&path, &dir, &core_socket) {
             Err(e) => {
-                eprintln!("core: cannot start the brain: {e}");
+                logln!("core: cannot start the brain: {e}");
                 Ended::Exited(Duration::ZERO)
             }
             Ok(mut child) => {
@@ -199,7 +199,7 @@ async fn supervise(core_socket: PathBuf) {
                 loop {
                     tokio::select! {
                         exit = child.wait() => {
-                            eprintln!("core: the brain exited ({})", exit.map_or_else(|e| e.to_string(), |s| s.to_string()));
+                            logln!("core: the brain exited ({})", exit.map_or_else(|e| e.to_string(), |s| s.to_string()));
                             break Ended::Exited(started.elapsed());
                         }
                         () = RESTART.notified() => {
@@ -232,9 +232,7 @@ async fn supervise(core_socket: PathBuf) {
                 }
             }
             None => {
-                eprintln!(
-                    "core: the brain failed {FAILURES} times within 10 minutes: it stays down until brain.restart"
-                );
+                logln!("core: the brain failed {FAILURES} times within 10 minutes: it stays down until brain.restart");
                 set("down", None);
                 RESTART.notified().await;
                 backoff = Backoff::default();

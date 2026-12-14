@@ -36,7 +36,7 @@ impl RegistryWriter {
                 if let Some((version, bytes)) = pending.latest.take() {
                     drop(pending);
                     if let Err(e) = write(&bytes) {
-                        eprintln!("core: cannot save terminals: {e}");
+                        logln!("core: cannot save terminals: {e}");
                     }
                     done.send_replace(version);
                     pending = mutex.lock().unwrap();

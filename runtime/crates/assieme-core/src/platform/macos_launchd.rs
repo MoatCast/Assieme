@@ -109,7 +109,7 @@ pub fn startup() -> bool {
         return false;
     };
     if let Err(error) = result {
-        eprintln!("asm: launchd detach failed: {error}");
+        logln!("asm: launchd detach failed: {error}");
         std::process::exit(1);
     }
     true
@@ -140,7 +140,7 @@ pub fn prepare_core() {
             if let Ok(paths) = crate::paths::Paths::from_env() {
                 fallback(&paths.state.join("core.log"), &error);
             } else {
-                eprintln!("asm: cannot move core startup to launchd: {error}");
+                logln!("asm: cannot move core startup to launchd: {error}");
             }
         }
     }
@@ -169,7 +169,7 @@ pub fn spawn(cmd: &mut Command, log: &Path) -> bool {
 
 fn fallback(log: &Path, error: &io::Error) {
     let reason = format!("asm: launchd startup failed; starting directly (may end with the launching app): {error}");
-    eprintln!("{reason}");
+    logln!("{reason}");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
         let _ = writeln!(file, "{reason}");
     }
@@ -361,7 +361,7 @@ fn job_state(output: &str) -> String {
 impl Drop for Job {
     fn drop(&mut self) {
         if let Err(error) = self.remove() {
-            eprintln!("asm: cannot remove launchd job {}: {error}", self.target);
+            logln!("asm: cannot remove launchd job {}: {error}", self.target);
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -386,7 +386,7 @@ fn remove_stale(domain: &str, now: Duration) {
     for label in stale_labels(&list, now) {
         let target = format!("{domain}/{label}");
         if let Err(error) = launchctl(&[OsStr::new("bootout"), OsStr::new(&target)]) {
-            eprintln!("asm: cannot remove finished launchd job {target}: {error}");
+            logln!("asm: cannot remove finished launchd job {target}: {error}");
         }
     }
 }
@@ -417,7 +417,7 @@ fn remove_stale_dirs(root: &Path, now: Duration) {
             continue;
         }
         if let Err(error) = std::fs::remove_dir_all(&path) {
-            eprintln!("asm: cannot remove abandoned launchd directory {}: {error}", path.display());
+            logln!("asm: cannot remove abandoned launchd directory {}: {error}", path.display());
         }
     }
 }

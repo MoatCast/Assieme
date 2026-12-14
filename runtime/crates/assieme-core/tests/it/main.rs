@@ -20,6 +20,7 @@ mod machines;
 mod macos;
 mod macos_distribution;
 mod nofile;
+mod persistence;
 mod put;
 mod reconnect;
 mod remote;
