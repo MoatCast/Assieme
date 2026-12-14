@@ -907,6 +907,8 @@ pub fn start(
     let run = live
         .values()
         .find_map(|r| r["run"].as_str().map(String::from))
+        // one agent started alone joins the run whose others are still offered: a new run would withdraw them
+        .or_else(|| only.and_then(|_| crate::comeback::run_of(&tm.name)).map(|r| r.run).filter(|r| !r.is_empty()))
         .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond().to_string());
     let mut trusted = BTreeSet::new();
     let mut addresses: BTreeMap<String, Option<String>> =

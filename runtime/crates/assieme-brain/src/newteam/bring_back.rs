@@ -1,7 +1,7 @@
 //! Bringing back a team that was cut off: each agent in its own conversation, or fresh in its own copy.
 use super::start::{Shared, container_ready, fill, finish, record};
 use super::*;
-use crate::comeback::{self, Bringing, Cause, Dirs, Entry, Problem, Run};
+use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run};
 use crate::team::{Back, First};
 use crate::{brief, budget, fixes, panes};
 
@@ -96,6 +96,8 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
     }
     // a container sends no signals, so its agent takes the latest conversation in its copy
     (role.cont, role.resume) = (role.container && e.briefed, known.filter(|_| !role.container));
+    // brought over from a folder that is gone since: its conversation was found in the copy it ran in
+    role.worktree = role.worktree.filter(|w| Path::new(w).is_dir());
     let first = match plan(&tm.name, &role.name, e).1 {
         "brief" => First::Brief(goal(tm, &role)),
         "carry_on" => First::Say(carry_on(cause)),
@@ -228,7 +230,7 @@ impl Starter {
                 Ok(())
             };
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-            let _: Bringing = guard; // held until here
+            drop(guard); // moved here, so no look changes these agents until now
             finish(&rec, outcome);
         });
         started

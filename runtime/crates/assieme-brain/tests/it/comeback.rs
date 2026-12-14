@@ -3,7 +3,7 @@
 use crate::agent_start::{self, Kit, REVIEW, core, kit_with, load, texts_to};
 use crate::testkit;
 use assieme_brain::comeback::{self, Cause, Dirs, Now};
-use assieme_brain::newteam::Starter;
+use assieme_brain::newteam::{self, Starter};
 use assieme_brain::runtime::Runtime;
 use assieme_brain::signals::{Event, Signal, Signals};
 use assieme_brain::team::{Back, First};
@@ -928,6 +928,58 @@ fn an_agent_that_ends_right_after_its_return_gets_a_row() {
     assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
     assert_eq!(s.records(), Vec::<Value>::new(), "the offer shows it, not the start");
     assert_eq!(brought_back(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_look_while_an_agent_returns_keeps_its_row_when_it_then_ends() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "working")]);
+    core.answer("terminal.get", json!({"state": "live", "status": {}}));
+    let (s, live) = (starter(&k, &rt), in_copy(&k, "lead", "t-new", "id-lead"));
+    s.bring_back("shop").unwrap();
+    soon("its terminal", || !started(&core).is_empty());
+    look_in(&k, &rt, ms() + 1, "b", &[live], &[]);
+    core.answer("terminal.read", json!({"text": "No conversation found with session ID: id-lead\n"}));
+    core.answer("terminal.get", json!({"state": "finished"}));
+    agent_start::wait_done(&s);
+    let text = "lead ended right after it returned: No conversation found with session ID: id-lead";
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+}
+
+#[test]
+fn restarting_the_only_agent_back_keeps_the_others_offered() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "idle"), ("builder", "idle")]);
+    comeback::returned("shop", "lead", "t-back", 1000, Some("id-lead".into()));
+    let (s, live) = (starter(&k, &rt), in_copy(&k, "lead", "t-back", "id-lead"));
+    core.answer_each(
+        "terminal.list",
+        move |n, _| json!({"terminals": if n == 1 { vec![live.clone()] } else { vec![] }}),
+    );
+    agenttools::restart(&k.teams, &rt, "shop", "lead").unwrap();
+    soon("the restart", || !started(&core).is_empty());
+    soon("its brief", || !texts_to(&core, "t-new").is_empty()); // the start's own thread is done
+    let mut again = in_copy(&k, "lead", "t-new", "");
+    again["labels"][team::RUN] = core.calls("terminal.run")[0]["labels"][team::RUN].clone();
+    look_in(&k, &rt, ms() + 1, "b", &[again], &[]);
+    assert_ne!(offered(&s, "builder"), Value::Null, "the person has not chosen yet");
+    assert_eq!(entry("builder")["session"], "id-builder");
+}
+
+/// Brought over from a folder that is gone since: it ran in a copy of Assieme's, and its conversation is there.
+#[test]
+fn an_agent_whose_brought_over_folder_is_gone_returns_to_its_conversation() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let gone = json!({"worktree": "/gone/elsewhere"});
+    newteam::rewrite_role(&k.teams.join("shop"), "lead", gone.as_object().unwrap()).unwrap();
+    cut_team(&k, &rt, &[("lead", "idle")]);
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    assert!(started(&core)[0].contains("--resume id-lead"), "{:?}", started(&core));
 }
 
 /// Claude Code's question about a large conversation, say: the agent is there, and the question is the person's.
