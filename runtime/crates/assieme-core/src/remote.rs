@@ -163,6 +163,8 @@ impl Line {
         let _asked = Asked { line: self, id };
         self.frames.send(wire::encode(0, wire::DATA, req.as_bytes())).map_err(|_| lost())?;
         let reply = tokio::select! {
+            biased;
+            () = crate::server::request_cancelled() => return Err(crate::server::cancelled()),
             reply = tokio::time::timeout(deadline, rx) => reply.map_err(|_| {
                 RpcError::new(
                     "unavailable",
@@ -174,7 +176,6 @@ impl Line {
                     },
                 )
             })?,
-            err = crate::server::send_cancelled(), if method == "terminal.send" => return Err(err),
         };
         let reply = reply.map_err(|_| lost())?;
         match reply.get("error") {
@@ -396,7 +397,7 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     // Silence is no bytes at all: a big frame on a slow link keeps flowing.
     let heard = wire::Heard::default();
     let mut stdout = heard.watch(&mut d.stdout);
-    let mut sends = crate::server::Sends::default();
+    let mut inflight = crate::server::Inflight::default();
     loop {
         let (channel, kind, payload) = tokio::select! {
             () = &mut refresh => break,
@@ -424,13 +425,12 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                         }
                     }
                     None => line.take_reply(message),
-                    Some("$/cancelRequest") => sends.cancel(Some(&message["params"]["id"].to_string())),
+                    Some("$/cancelRequest") => {
+                        let id = message["params"]["id"].to_string();
+                        inflight.cancel(Some(&id));
+                    }
                     Some(_) => {
-                        let cancelled = sends.track(&message);
-                        drop(tokio::spawn(
-                            crate::server::SEND_CANCELLED
-                                .scope(cancelled, from_machine(core.clone(), m.clone(), line.clone(), message)),
-                        ));
+                        inflight.spawn(message, |message| from_machine(core.clone(), m.clone(), line.clone(), message));
                     }
                 }
             }

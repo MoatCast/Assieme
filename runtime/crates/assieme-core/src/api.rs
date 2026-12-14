@@ -594,15 +594,19 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
         core.lock().last_send.insert((caller.clone(), id), sent.turn);
     }
     let wait = if p.wait && sent.started == Some(false) {
-        Some(core.wait_result(id, false, "not_started", None))
+        Ok(Some(core.wait_result(id, false, "not_started", None)))
     } else if p.wait {
         let spec = WaitSpec { output: None, timeout, after_turn: Some(sent.turn) };
-        Some(watched(core, p.caller.clone(), id, spec).await)
+        tokio::select! {
+            biased;
+            () = crate::server::request_cancelled() => Err(crate::server::cancelled()),
+            result = watched(core, p.caller.clone(), id, spec) => Ok(Some(result)),
+        }
     } else {
-        None
+        Ok(None)
     };
     core.flush_saved().await?;
-    Ok(SendResult { status: sent.status, turn: sent.turn, started: sent.started, wait, queued: None, text })
+    Ok(SendResult { status: sent.status, turn: sent.turn, started: sent.started, wait: wait?, queued: None, text })
 }
 
 async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecResult, RpcError> {
