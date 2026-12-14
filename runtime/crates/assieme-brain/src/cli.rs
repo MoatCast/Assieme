@@ -8,7 +8,7 @@
 //! assieme serve      the brain as a background service
 use crate::ladder::{certify, difficulty, moments, probes, reader, score, stretches, stuck, trainlog};
 use crate::prelude::*;
-use crate::{preset, quiet, remote, status, team};
+use crate::{agenttools, preset, quiet, remote, status, team};
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
@@ -778,7 +778,13 @@ fn team_command(cmd: TeamCmd) -> Result<(), BrainError> {
                     && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
             };
             let shown = preset.display();
-            for s in team::start(&tm, task.as_deref(), &rt, &ask, only.as_deref())? {
+            let before = only.as_ref().map(|role| {
+                let labels = [(team::TEAM, &tm.name), (team::ROLE, role)].map(|(k, v)| (k.to_string(), v.clone()));
+                agenttools::addresses(&rt.list(&labels.into(), true).unwrap_or_default())
+            });
+            let started = team::start(&tm, task.as_deref(), &rt, &ask, only.as_deref())?;
+            agenttools::notes_follow(&rt, &tm.name, &before.unwrap_or_default(), &started);
+            for s in started {
                 let address = s.address.as_deref().map(|a| format!("  {a}")).unwrap_or_default();
                 println!("{:<16} {}{address}", s.role, s.state);
                 s.note.lines().for_each(|l| println!("    {l}"));

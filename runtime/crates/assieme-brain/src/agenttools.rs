@@ -156,16 +156,20 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     Ok(json!({"ok": true, "detail": ""}))
 }
 
-fn addresses<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+pub(crate) fn addresses<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
     rows.into_iter().filter_map(|r| r["address"].as_str().map(String::from)).collect()
 }
 
 /// What was held for the agent in its terminals `before` goes to the one it started in.
-fn notes_follow(rt: &Runtime, team_name: &str, before: &[String], started: &[team::Started]) {
+pub(crate) fn notes_follow(rt: &Runtime, team_name: &str, before: &[String], started: &[team::Started]) {
     for s in started {
         let Some(new) = s.address.as_deref() else { continue };
         let created_ms = rt.get(new).ok().and_then(|i| i["created_ms"].as_u64());
-        before.iter().for_each(|old| crate::quiet::moved(team_name, &s.role, old, new, created_ms, None));
+        // one that was already running keeps its terminal, and its notes their times
+        before
+            .iter()
+            .filter(|old| *old != new)
+            .for_each(|old| crate::quiet::moved(team_name, &s.role, old, new, created_ms, None));
     }
 }
 

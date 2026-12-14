@@ -4,6 +4,7 @@ use crate::agent_start::{Kit, answers, kit_with, texts_to};
 use crate::testkit::{self, FakeCore};
 use assieme_brain::comeback::{self, Dirs, Now};
 use assieme_brain::quiet::{self, Sender, Went};
+use assieme_brain::review::Review;
 use assieme_brain::runtime::Runtime;
 use assieme_brain::{agenttools, team};
 use jiff::{SignedDuration, Timestamp};
@@ -404,6 +405,63 @@ fn it_follows_an_agent_the_person_restarts() {
     assert_eq!(got.len(), 2, "{got:?}");
     assert!(got[0].contains("Plan.") && got[1] == "Tests pass", "{got:?}");
     assert!(texts_to(&core, "t7").is_empty() && file().is_empty());
+}
+
+/// [`restarted_kit`] with t7 listed as ended, and the agent's branch made.
+fn stopped_kit() -> (Kit, FakeCore, Runtime) {
+    let (k, core, rt) = restarted_kit();
+    let tm = crate::agent_start::load(&k.teams);
+    assieme_brain::worktree::ensure(&tm, &tm.roles[0]).unwrap();
+    let mut ended = terminal("planner", 1000);
+    ended["state"] = json!("finished");
+    core.answer_each("terminal.list", move |_, _| json!({"terminals": [ended]}));
+    (k, core, rt)
+}
+
+#[test]
+fn it_follows_an_agent_that_ask_for_changes_starts_again() {
+    for asks in [false, true] {
+        let (k, core, rt) = stopped_kit();
+        if asks {
+            core.answer_each("terminal.get", |_, _| {
+                let mut t = terminal("planner", 2000);
+                t["labels"]["assieme.briefed"] = json!("");
+                t["status"] = json!({"state": "blocked", "kind": "permission"});
+                t
+            });
+        }
+        let got = Review::new(rt.clone(), k.teams.clone()).ask("shop", "planner", "Fix the test");
+        assert_eq!(got.is_err(), asks, "a question before its brief is an error here");
+        let held = file();
+        assert_eq!((held.len(), &held[0]["to"], &held[0]["created_ms"]), (1, &json!("t9"), &json!(2000)), "{asks}");
+        if !asks {
+            round();
+            let got = texts_to(&core, "t9");
+            assert!(got.len() == 2 && got[0].contains("Fix the test") && got[1] == "Tests pass", "{got:?}");
+            assert!(file().is_empty());
+        }
+    }
+}
+
+/// `assieme team start <team> --only <role>`, the retry it prints itself.
+#[test]
+fn it_follows_an_agent_started_again_from_the_command_line() {
+    let (k, core, rt) = stopped_kit();
+    unsafe { std::env::set_var("ASSIEME_ASM_SOCKET", &rt.sock) };
+    let team = k.teams.join("shop").display().to_string();
+    let start = || assieme_brain::cli::main(["team", "start", &team, "--only", "planner"].map(String::from).into());
+    let code = start();
+    assert_eq!((code, &file()[0]["to"], &file()[0]["created_ms"]), (0, &json!("t9"), &json!(2000)));
+
+    // already running: the note keeps its time
+    let mut running = terminal("planner", 2000);
+    running["address"] = json!("t9");
+    core.answer_each("terminal.list", move |_, _| json!({"terminals": [running]}));
+    let mut held = file();
+    held[0]["at"] = json!(1);
+    quiet::write_json(&quiet::path(&["held.json"]), &json!(held)).unwrap();
+    assert_eq!((start(), &file()[0]["to"], &file()[0]["at"]), (0, &json!("t9"), &json!(1)));
+    unsafe { std::env::remove_var("ASSIEME_ASM_SOCKET") };
 }
 
 /// A first message still to send to t7: its brief, or `text` for an agent back in its conversation.

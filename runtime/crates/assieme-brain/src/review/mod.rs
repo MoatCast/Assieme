@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::server::Handler;
 use crate::team::{ROLE, TEAM};
 use crate::util::{self, lock};
-use crate::{adapters, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, agenttools, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -420,8 +420,11 @@ impl Review {
             };
             let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
             let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            let rows = self.rows(Some(team)).map_err(|e| stopped(e.message, None))?;
+            let before = agenttools::addresses(rows.iter().filter(|r| r["labels"][ROLE] == role));
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
                 .map_err(|e| stopped(e.message, e.detail))?;
+            agenttools::notes_follow(&self.rt, team, &before, &started); // also to one that now asks a question
             if let Some(s) = started.first().filter(|s| s.state != "running") {
                 return Err(stopped(if s.note.is_empty() { s.state.clone() } else { s.note.clone() }, None));
             }
