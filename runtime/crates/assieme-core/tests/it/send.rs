@@ -356,7 +356,7 @@ fn agent_clear_keys_end_the_tracked_draft() {
     let s = session();
     let t = run(&s, BYTES);
     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
-    for clear in ["enter", "ctrl+c", "ctrl+u"] {
+    for clear in ["ctrl+c", "ctrl+u"] {
         person.typed(b"draft");
         s.json(&["keys", &t, clear]);
         person.typed(b"\x1b[A");
@@ -457,13 +457,81 @@ fn next_turn_batch_waits_for_draft() {
     // Due now: the batch tries to go in, and the draft holds it.
     c.call(4, "terminal.status.set", json!({"terminal": t, "state": "working", "source": "test"}));
     past_the_quiet(&s, &t);
+    std::thread::sleep(Duration::from_millis(1500)); // more than one try
     // BYTES prints one byte per line: `z` is 7a.
     assert!(!text(&s, &t).contains("7a"), "typed into the unfinished draft");
-    assert_eq!(get(&s, &t)["held"].as_array().map(Vec::len), Some(2));
+    let held = get(&s, &t)["held"].clone();
+    assert_eq!(held.as_array().map(Vec::len), Some(2));
+    assert!(held.as_array().unwrap().iter().all(|h| h["attempts"] == 0), "text in the prompt is no failed try: {held}");
     person.typed(b"\r");
     let event = next_event(&mut events, |m| m["params"]["type"] == "delivery");
     assert_eq!(event["params"]["data"]["notes"], json!([1, 2]), "{event}");
     wait_until("both notes typed", || text(&s, &t).matches("7a").count() == 3);
+}
+
+#[test]
+fn next_turn_batch_waits_across_a_core_restart() {
+    let s = session();
+    let t = run(&s, &format!("r state=working; {BYTES}"));
+    wait_until("working", || status(&s, &t) == "working");
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    press(&s, &t, &mut person, b"hey");
+    let mut c = s.connect();
+    let r = c.call(1, "terminal.send", json!({"terminal": t, "text": "zz", "deliver": "next_turn"}));
+    assert!(r["result"]["queued"].is_u64(), "{r}");
+    s.json(&["server", "restart"]);
+    past_the_quiet(&s, &t);
+    std::thread::sleep(Duration::from_millis(1500)); // more than one try
+    assert!(!text(&s, &t).contains("7a"), "typed into the unfinished draft");
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    press(&s, &t, &mut person, b"\r");
+    wait_until("the note typed", || text(&s, &t).contains("7a"));
+    std::thread::sleep(Duration::from_millis(1500)); // a second batch would be in by now
+    assert_eq!(text(&s, &t).matches("7a").count(), 2, "one note, once");
+}
+
+#[test]
+fn agent_enter_is_refused_on_a_persons_text() {
+    let s = agents();
+    let draft = |args: &[&str]| {
+        let (code, err) = s.err(&[&["keys"], args].concat());
+        assert_eq!((code, err["error"]["kind"].as_str()), (12, Some("draft")), "{args:?}: {err}");
+    };
+    // An agent whose prompt is read, and a program whose keys are counted.
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    draft(&[&a.t, "enter"]);
+    draft(&[&a.t, "down", "enter"]);
+    assert_eq!(a.got(), "78");
+    s.json(&["keys", &a.t, "down"]);
+    a.gets("1b 5b 42");
+
+    let t = run(&s, BYTES);
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    for (clear, byte) in [("ctrl+c", "03"), ("ctrl+u", "15")] {
+        press(&s, &t, &mut person, b"hey");
+        draft(&[&t, "enter"]);
+        assert!(!text(&s, &t).contains("0d"), "Enter submitted the person's text");
+        s.json(&["keys", &t, clear]);
+        shows(&s, &t, byte);
+    }
+    s.json(&["keys", &t, "enter"]);
+    shows(&s, &t, "0d");
+}
+
+#[test]
+fn agent_enter_answers_a_dialog() {
+    let s = agents();
+    for (kind, state, keys) in [("claude", "blocked", b"x".as_slice()), ("codex", "idle", b"x\r")] {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, keys, "sent");
+        a.show_as(&s, "permission_dialog", state);
+        let before = a.got();
+        s.json(&["keys", &a.t, "enter"]);
+        wait_until("Enter in the dialog", || a.got().len() > before.len());
+    }
 }
 
 /// Starts `asm send` and returns what it printed once it is done.

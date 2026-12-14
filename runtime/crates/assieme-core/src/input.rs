@@ -348,6 +348,29 @@ fn pause(st: &State, t: &Terminal, quiet: Duration) -> Duration {
     gate.wait(quiet, true).max(late.map_or(Duration::ZERO, |at| AFTER_SEND.saturating_sub(at.elapsed())))
 }
 
+/// A key that added text is not on the screen yet. Without any output since the core started, all was drawn before.
+fn undrawn(st: &State, id: u32, gate: &Gate) -> bool {
+    gate.draft > 0 && st.last_output.get(&id).is_some_and(|drawn| gate.added.is_some_and(|added| added > *drawn))
+}
+
+fn blocked(t: &Terminal) -> bool {
+    t.status.as_ref().is_some_and(|s| s.state == "blocked")
+}
+
+/// Whether Enter would send a person's text.
+fn enter_sends(st: &State, t: &Terminal) -> bool {
+    let Some(gate) = st.gates.get(&t.id()) else { return t.typed && matches!(prompt(st, t), Some(Prompt::Text(_))) };
+    let counted = gate.draft > 0 && !blocked(t);
+    match prompt(st, t) {
+        None => counted,
+        Some(_) if !t.typed => false,
+        Some(Prompt::Text(_)) => true,
+        Some(_) if undrawn(st, t.id(), gate) => true,
+        Some(Prompt::Unreadable) => counted,
+        Some(Prompt::Empty) => false,
+    }
+}
+
 /// Whether a message can go into `t` now. It reads the screen, under the core's one lock: not for each turn of a wait.
 pub(crate) fn way(st: &State, t: &Terminal, quiet: Duration) -> Way {
     let none = Gate::default();
@@ -361,17 +384,13 @@ pub(crate) fn way(st: &State, t: &Terminal, quiet: Duration) -> Way {
         None => gate.draft > 0,
         Some(_) if !t.typed => false,
         Some(_) if gate.late.is_some_and(|at| at.elapsed() < AFTER_SEND) => return wait,
-        Some(_) => {
-            let drawn = st.last_output.get(&t.id()).is_none_or(|drawn| gate.added.is_none_or(|added| added <= *drawn));
-            let blocked = t.status.as_ref().is_some_and(|s| s.state == "blocked");
-            (gate.draft > 0 && !drawn)
-                || match prompt(st, t) {
-                    Some(Prompt::Text(_)) => true,
-                    // An editor or a history view over a prompt that was readable before: what it holds is unknown.
-                    Some(Prompt::Unreadable) if !blocked => t.prompt_read || gate.draft > 0,
-                    _ => false,
-                }
-        }
+        Some(_) if undrawn(st, t.id(), gate) => true,
+        Some(_) => match prompt(st, t) {
+            Some(Prompt::Text(_)) => true,
+            // An editor or a history view over a prompt that was readable before: what it holds is unknown.
+            Some(Prompt::Unreadable) if !blocked(t) => t.prompt_read || gate.draft > 0,
+            _ => false,
+        },
     };
     if held { Way::Draft } else { wait }
 }
@@ -644,13 +663,17 @@ impl Core {
         }
     }
 
-    /// Named keys, after a person has paused typing.
+    /// Named keys, after a person has paused typing. Enter is refused while it would send their text.
     pub async fn keys(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
         self.type_in(id, quiet(), false, |st, t| {
             let screen = st.screens.get(&id).expect("live terminal has a screen");
+            let enter = crate::keys::encode(screen, "enter")?;
             let mut steps = Vec::new();
             for name in names {
                 let bytes = crate::keys::encode(screen, name)?;
+                if bytes == enter && enter_sends(st, t) {
+                    return Err(draft());
+                }
                 let mut key = Gate::default();
                 key.track(&bytes);
                 steps.push(if key.draft_ended { Step::EndDraft(bytes) } else { Step::Write(bytes) });

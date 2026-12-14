@@ -3,6 +3,7 @@
 
 use crate::common;
 
+use common::agent::{Agent, agent};
 use common::*;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -89,8 +90,7 @@ fn invalid_config_keeps_pending_parent_notes_responsive_and_uses_the_default_hol
 
 #[test]
 fn a_parent_note_waits_for_a_draft_and_survives_a_dialog_while_waiting() {
-    let mut s = session_noting_blocked();
-    s.env.push(("ASM_DRAFT_MS".into(), "3000".into()));
+    let s = session_noting_blocked();
     let p = run(
         &s,
         &[],
@@ -115,6 +115,58 @@ fn a_parent_note_waits_for_a_draft_and_survives_a_dialog_while_waiting() {
     let got = text(&s, &p);
     assert!(got.contains("parent-got:my draft"), "{got}");
     assert_eq!(got.matches("is blocked").count(), 1, "{got}");
+}
+
+/// Kills the core as a crash would, and starts the next one.
+fn crash(s: &Session) {
+    let pid = s.json(&["server", "status"])["pid"].as_i64().unwrap();
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    wait_until("the core gone", || !pid_alive(pid));
+    s.json(&["server", "start"]);
+}
+
+/// The parent's note waits for a person's text through a crash, then is typed once after they clear it.
+fn note_survives_a_crash(s: &Session, parent: &mut Agent) {
+    std::thread::sleep(Duration::from_millis(1500)); // past the quiet and more than one try
+    assert_eq!(parent.got(), "78", "typed into the person's text");
+    crash(s);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(parent.got(), "78", "typed into the person's text after the crash");
+    let mut person = parent.person(s);
+    parent.typed(s, &mut person, b"\x15", "cleared_ctrl_u");
+    let note = "3c 61 73 6d 3e"; // <asm>
+    parent.gets(note);
+    std::thread::sleep(Duration::from_millis(1500)); // a second note would be in by now
+    assert_eq!(parent.got().matches(note).count(), 1, "one note, once");
+}
+
+#[test]
+fn a_parent_note_survives_a_core_restart() {
+    let s = session();
+    let mut parent = agent(&s, "claude", "hint");
+    let mut person = parent.person(&s);
+    parent.typed(&s, &mut person, b"x", "one_letter");
+    let kid = run(&s, &["--parent", &parent.t], "exit 0");
+    wait_until("the child ended", || get(&s, &kid)["state"] == "finished");
+    note_survives_a_crash(&s, &mut parent);
+}
+
+#[test]
+fn a_note_from_another_machine_survives_a_core_restart() {
+    let rohan = Session::new();
+    let mut s = session();
+    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
+    s.env.push(("ASM_RECONNECT_MS".into(), "200".into()));
+    s.json(&["machine", "add", "rohan"]);
+    let mut parent = agent(&s, "claude", "hint");
+    let mut person = parent.person(&s);
+    parent.typed(&s, &mut person, b"x", "one_letter");
+    let child = script(&s, "w go; exit 3");
+    asm_in(&s, &parent.t, &["--json", "run", "--bg", "--on", "rohan", "sh", "-c", &child]);
+    touch(&s, "go");
+    let saved = s.root.join("state/assieme-core/test/terminals.json");
+    wait_until("its note saved here", || std::fs::read_to_string(&saved).unwrap().contains("exited (exit 3)"));
+    note_survives_a_crash(&s, &mut parent);
 }
 
 #[test]
