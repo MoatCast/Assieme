@@ -1,0 +1,30 @@
+[!p[?2026l[?9l[?1000l[?1001l[?1002l[?1003l[?1004l[?1005l[?1006l[?1015l[?1016l[?2004l[?1l[?66l[?2031l[?2048l[=0;1u[?1049l[?1047l[?47l[H[2J[?25l[?1000h[?1002h[?1003h[?1004h[?1006h[?2004h[?2031h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[>4;2m[1;1H[0m[=5;1u(B]2;Team practices for question answering\[?1049h[!p[?25l[?1000h[?1002h[?1003h[?1004h[?1006h[?2004h[?2031h[3g[9GH[17GH[25GH[33GH[41GH[49GH[57GH[65GH[73GH[81GH[89GH[97GH[H[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mRun this one shell command, then run the shell command: python3 -c "import time; time.sleep(6)" [0m[48;2;55;55;55m  [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mand then reply with only: done. First command: touch apple.txt[0m[48;2;55;55;55m                                    [0m
+[0m[38;2;153;153;153m  ⎿  [0m[1m[38;2;153;153;153m22[0m[38;2;153;153;153m skills available[0m
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m2[0m[38;2;153;153;153m shell commands [0m
+
+[0m[38;2;255;255;255m⏺[0m done
+
+[0m[38;2;153;153;153m✻[0m [0m[38;2;153;153;153mChurned for 9s · done 4:14 PM[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mRun this one shell command and then reply with only: done. Command: touch pear.txt[0m[48;2;55;55;55m                [0m
+
+  [0m[38;2;153;153;153mDid not run [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m call [0m
+[0m[38;2;153;153;153m  ⎿  $ touch pear.txt[0m
+[0m[38;2;153;153;153m  ⎿  Interrupted · What should Claude do instead?[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mUse your question tool to ask me one question: Which fruit first? with the options Apple and [0m[48;2;55;55;55m     [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55mPear. Then reply with only: done[0m[48;2;55;55;55m                                                                  [0m
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  [0m[1mAsk[0m[38;2;153;153;153m · [0mFruit
+
+  Which fruit first?
+  [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1.[0m [0m[38;2;177;185;249mApple[0m
+       [0m[38;2;153;153;153mGo with apple first[0m
+    [0m[38;2;153;153;153m2. [0mPear
+       [0m[38;2;153;153;153mGo with pear first[0m
+    [0m[38;2;153;153;153m3. Type something else[0m
+
+  [0m[38;2;153;153;153m↑/↓ to navigate · enter to select · esc to cancel[0m[>4;2m[24;3H[0m[=5;1u(B]2;Team practices for question answering\[?9001l]7501;state=blocked:kind=permission:app=agent\

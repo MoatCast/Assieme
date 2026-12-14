@@ -22,6 +22,7 @@ pub mod notes;
 pub mod paths;
 pub mod picker;
 pub mod platform;
+pub mod prompt;
 pub mod put;
 pub mod relay;
 pub mod remote;

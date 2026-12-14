@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const TEAM: &str = "assieme.team";
 pub const ROLE: &str = "assieme.role";
 pub const BRIEFED: &str = "assieme.briefed";
-pub const KIND: &str = "assieme.kind";
+pub const KIND: &str = assieme_core::prompt::KIND_LABEL;
 /// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
 pub const RUN: &str = "assieme.run";
 /// The conversation an agent was started in, when Assieme chose it.
