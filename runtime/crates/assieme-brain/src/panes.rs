@@ -197,7 +197,7 @@ fn latest(rows: Vec<Value>) -> Vec<Value> {
 }
 
 /// The program an argv runs: past a leading `env` and its KEY=VALUE words (the push block wraps agents in them).
-fn program(argv: &Value) -> String {
+pub(crate) fn program(argv: &Value) -> String {
     let words: Vec<&str> = argv.as_array().map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect());
     let base = |w: &str| Path::new(w).file_name().map_or(String::new(), |f| f.to_string_lossy().into());
     let from = words.iter().position(|w| base(w) != "env" && !w.contains('=')).unwrap_or(words.len().saturating_sub(1));
@@ -417,8 +417,19 @@ pub fn view(
             launch::CLIS.iter().find(|c| c.1 == argv0).map_or("claude", |c| c.0).into()
         });
         // Codex's hook review: its hooks can't report until the person answers, so it would read as idle.
-        let early = (kind == "codex" && !matches!(state, EXITED | ASKING | WORKING)).then(|| read(address)); // read once per pane
-        if early.as_deref().is_some_and(prompts::hook_review) {
+        // Claude Code's question about resuming, in an agent back in its conversation: its log can still say working.
+        let unsaid = match kind.as_str() {
+            "codex" => !matches!(state, EXITED | ASKING | WORKING),
+            "claude" => {
+                r["labels"][team::SESSION].is_string()
+                    && !matches!(state, EXITED | ASKING)
+                    && r["status"]["state"] != "working"
+            }
+            _ => false,
+        };
+        let early = unsaid.then(|| read(address)); // read once per pane
+        let asks = if kind == "codex" { prompts::hook_review } else { prompts::resume_question };
+        if early.as_deref().is_some_and(asks) {
             state = ASKING;
         }
         // The agent's own word beats guessing from logs; a real prompt on screen beats both.
@@ -1130,6 +1141,27 @@ mod trust_tests {
         assert_eq!(p["since_s"], 600, "it has waited since it started: {v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
+    }
+
+    /// Claude Code asks how to resume a large conversation before, or after, its hooks report.
+    #[test]
+    fn a_question_about_resuming_needs_the_person() {
+        let now = status::now_utc();
+        let screen = "Resuming the full session uses a lot of your usage limits.\n\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n\n Enter to confirm · Esc to cancel";
+        let one = |status: Value, screen: &str| {
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 60).as_millisecond(), "status": status,
+                "labels": {team::TEAM: "shop", team::ROLE: "lead", team::KIND: "claude", team::SESSION: "id-1"}, "argv": ["claude"]});
+            view("shop", &[row], &[], now, &|_: &str| screen.to_string(), &Answers::new(), false)["panes"][0].clone()
+        };
+        for status in [json!({}), json!({"state": "idle"})] {
+            let p = one(status, screen);
+            assert_eq!(p["state"], "asking", "{p}");
+            let labels: Vec<&str> =
+                p["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
+            assert!(labels.contains(&"Resume full session as-is"), "the person can answer it: {p}");
+        }
+        let answered = format!("{screen}\n{}❯ ", "⏺ Carrying on.\n".repeat(9));
+        assert_eq!(one(json!({"state": "idle"}), &answered)["state"], "idle", "one answered earlier is over");
     }
 }
 

@@ -32,6 +32,28 @@ pub fn forget_delivered(delivered: &[Value]) {
     write_list("held.json", list("held.json").into_iter().filter(|n| !delivered.contains(n)).collect());
 }
 
+/// The agent returned at `new`: the notes held for it go there, and wait as long again as a new note.
+pub fn moved(team: &str, role: &str, old: &str, new: &str, now: Option<Timestamp>) {
+    let Ok(_lock) = locked() else { return };
+    let (before, at) = (list("held.json"), epoch(now));
+    let mut all = before.clone();
+    for n in &mut all {
+        let mine = match (n["team"].as_str(), n["role"].as_str()) {
+            (Some(t), Some(r)) => t == team && r == role,
+            _ => n["to"] == old,
+        };
+        if mine {
+            n["at"] = json!(at);
+            if n["to"] == old {
+                n["to"] = json!(new);
+            }
+        }
+    }
+    if all != before {
+        write_list("held.json", all);
+    }
+}
+
 fn hold(note: Value) -> std::io::Result<()> {
     let _lock = locked()?;
     let mut all = list("held.json");
@@ -105,9 +127,14 @@ pub fn write_json(path: &Path, data: &Value) -> std::io::Result<()> {
 
 /// Held while changing held.json: shims in several agents and the deliverer take turns.
 pub fn locked() -> std::io::Result<Locked> {
+    lock_file("held.lock")
+}
+
+/// Takes this lock file of the state folder, waiting for it.
+pub(crate) fn lock_file(name: &str) -> std::io::Result<Locked> {
     let dir = state_dir();
     std::fs::create_dir_all(&dir)?;
-    let file = std::fs::File::create(dir.join("held.lock"))?;
+    let file = std::fs::File::create(dir.join(name))?;
     // flock: every process that takes this lock takes the same one.
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -115,7 +142,7 @@ pub fn locked() -> std::io::Result<Locked> {
     Ok(Locked(file))
 }
 
-/// The lock on `held.lock`, released when dropped (closing the file releases it).
+/// A lock file taken, released when dropped (closing the file releases it).
 pub struct Locked(pub std::fs::File);
 
 /// Called with a delivered batch of notes and why it went now.
@@ -247,6 +274,7 @@ pub fn deliver(
 ) -> Vec<Value> {
     let _one = lock(&DELIVERING);
     let now = epoch(now);
+    let seen_ms = (now * 1000.0) as i64; // `agents` was read after this
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
     let by_cwd: BTreeMap<String, &Agent> =
@@ -267,6 +295,9 @@ pub fn deliver(
         }
         let targets: BTreeSet<String> = batches.keys().map(|k| k.1.clone()).collect();
         for notes in batches.values() {
+            if notes.iter().any(|n| crate::comeback::holds_note(n, seen_ms)) {
+                continue; // its receiver may return
+            }
             let waited = now - notes.iter().map(at).fold(f64::INFINITY, f64::min);
             let Some(asm) = asm.as_deref().filter(|_| busy || waited >= MAX_HOLD) else { continue };
             let last = &notes[notes.len() - 1];

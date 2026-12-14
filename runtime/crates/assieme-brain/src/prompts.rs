@@ -51,6 +51,13 @@ pub fn hook_review(screen: &str) -> bool {
     screen.contains("Hooks need review")
 }
 
+/// Claude Code asks how to resume a large conversation: the person's choice, as it spends their limits. Only at the
+/// bottom of the screen: one answered earlier is over.
+/// shortcut: matched by the option's words in Claude Code 2.1.346, never seen live; recheck when it is.
+pub fn resume_question(screen: &str) -> bool {
+    tail(screen).iter().rev().take(8).any(|l| strip(l).ends_with("Resume full session as-is"))
+}
+
 /// The last 40 lines that matter: runs of blank lines squeezed to one (a tall screen is mostly blank).
 fn tail(screen: &str) -> Vec<&str> {
     let mut out: Vec<&str> = vec![];

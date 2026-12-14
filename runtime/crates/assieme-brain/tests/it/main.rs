@@ -8,6 +8,7 @@ mod budget;
 mod budget_empty_panes;
 mod budget_restart;
 mod budget_resume_fail;
+mod comeback;
 mod declared;
 mod hooks;
 mod log_readers;

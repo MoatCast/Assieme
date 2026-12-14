@@ -17,6 +17,8 @@ pub const BRIEFED: &str = "assieme.briefed";
 pub const KIND: &str = "assieme.kind";
 /// When the team's run began, in epoch ms: set by a start with no agent live, copied by restarts and added agents.
 pub const RUN: &str = "assieme.run";
+/// The conversation an agent was started in, when Assieme chose it.
+pub const SESSION: &str = "assieme.session";
 
 /// How Add agent's First task begins in the agent's brief: an agent with one starts on it, it doesn't wait for work.
 pub const FIRST_TASK: &str = "Your first task: ";
@@ -102,6 +104,7 @@ pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
         rt.kill(a)?;
     }
     crate::bridge::revoke(&live);
+    crate::comeback::withdraw(name, None);
     Ok(live.len())
 }
 
@@ -206,10 +209,13 @@ fn send_claimed(
     dir: &Path,
     k: &str,
 ) -> Result<(), BrainError> {
-    if pending(dir, |_| {}).get(k).is_some_and(|p| p.sent) || rt.get(t).is_ok_and(|i| i["labels"][BRIEFED] == "1") {
+    let (p, info) = (pending(dir, |_| {}).remove(k), rt.get(t).unwrap_or_default());
+    if p.as_ref().is_some_and(|p| p.sent) || info["labels"][BRIEFED] == "1" {
         return Ok(());
     }
-    let (text, deadline) = (brief_text(role, task, tm), Instant::now() + WAIT);
+    // back in its conversation, it has its brief already
+    let say = p.filter(|p| !other_terminal(p.created_ms, info["created_ms"].as_u64())).and_then(|p| p.text);
+    let (text, deadline) = (say.unwrap_or_else(|| brief_text(role, task, tm)), Instant::now() + WAIT);
     loop {
         match rt.send(t, &text, 30.0) {
             Ok(_) => break,
@@ -223,7 +229,12 @@ fn send_claimed(
     if has_own_task(role) {
         forget_first_task(role);
     }
-    // Typed: from here it never reads as unsent, or the next start would type it again.
+    mark_briefed(rt, t, dir, k);
+    Ok(())
+}
+
+/// Its message is typed, or it needs none: from here it never reads as unsent, or the next start would type its brief.
+fn mark_briefed(rt: &Runtime, t: &str, dir: &Path, k: &str) {
     if label_briefed(rt, t) {
         pending(dir, |all| drop(all.remove(k)));
     } else {
@@ -234,7 +245,6 @@ fn send_claimed(
         });
         watch(dir.to_path_buf(), k.into()); // it sets the label later
     }
-    Ok(())
 }
 
 fn label_briefed(rt: &Runtime, t: &str) -> bool {
@@ -357,6 +367,9 @@ struct Pending {
     /// Which terminal of that id: a core that lost its state gives ids again.
     #[serde(default)]
     created_ms: Option<u64>,
+    /// What an agent back in its conversation is told, in place of its brief.
+    #[serde(default)]
+    text: Option<String>,
 }
 
 impl Pending {
@@ -390,6 +403,11 @@ fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTr
 /// its label is still to set. The window says a brief is coming only while one is.
 pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
+}
+
+/// Whether an agent back in its conversation still has to be told to carry on.
+pub fn owes_message(rt: &Runtime, t: &str) -> bool {
+    pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.text.is_some())
 }
 
 /// A start that ended before the brief keeps watching the agent until it is ready, then sends it: answered, Codex's
@@ -556,6 +574,9 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
+    if crate::prompts::resume_question(screen) {
+        return Step::Blocked;
+    }
     // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
     // menu answer; without that choice on screen it is waited out (it closes itself after 30 s), never given the brief
     if screen.contains("Install this LSP plugin?") {
@@ -589,6 +610,20 @@ fn start_role(
         }
         trusted.insert(tm.project.clone());
     }
+    let t = launch_role(tm, rt, role, trusted.contains(&tm.project), parent, cwd, run)?;
+    bring_up(tm, rt, ask, role, task, trusted, &t, &question, false)
+}
+
+/// Starts the agent's program in its terminal, whose address it returns.
+fn launch_role(
+    tm: &Team,
+    rt: &Runtime,
+    role: &Role,
+    trusted: bool,
+    parent: Option<&str>,
+    cwd: &str,
+    run: &str,
+) -> Result<String, BrainError> {
     if role.agent == "codex" {
         // Codex reads every rules file in its folder: one file for all the team's Codex agents working there.
         let there: Vec<&Role> = tm
@@ -611,24 +646,25 @@ fn start_role(
         Some(cwd),
         Some(&name),
         bridge.as_deref(),
-        trusted.contains(&tm.project),
+        trusted,
     )?;
-    let labels = BTreeMap::from([
+    let mut labels = BTreeMap::from([
         (TEAM.into(), tm.name.clone()),
         (ROLE.into(), role.name.clone()),
         (KIND.into(), role.agent.clone()),
         (RUN.into(), run.to_string()),
     ]);
+    if let Some(id) = launch::resume(role) {
+        labels.insert(SESSION.into(), id);
+    }
     let t = rt.start(&argv, cwd, &labels, Some(&name), parent)?;
     if let Some(ticket) = &ticket {
         crate::bridge::bind(ticket, &t);
     }
-    // A start that fails once the terminal exists stops it: left running, it looked healthy and never got its work.
-    bring_up(tm, rt, ask, role, task, trusted, &t, &question).inspect_err(|_| {
-        let _ = rt.kill(&t);
-    })
+    Ok(t)
 }
 
+/// `later`: its message goes once the whole team has started (`start_back`), so none is sent or queued here.
 #[allow(clippy::too_many_arguments)]
 fn bring_up(
     tm: &Team,
@@ -639,9 +675,33 @@ fn bring_up(
     trusted: &mut BTreeSet<String>,
     t: &str,
     question: &str,
+    later: bool,
+) -> Result<Started, BrainError> {
+    // A start that fails once the terminal exists stops it: left running, it looked healthy and never got its work.
+    wait_ready(tm, rt, ask, role, task, trusted, t, question, later).inspect_err(|_| {
+        let _ = rt.kill(t);
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_ready(
+    tm: &Team,
+    rt: &Runtime,
+    ask: &dyn Fn(&str) -> bool,
+    role: &Role,
+    task: Option<&str>,
+    trusted: &mut BTreeSet<String>,
+    t: &str,
+    question: &str,
+    later: bool,
 ) -> Result<Started, BrainError> {
     let t = t.to_string();
     let mut deadline = Instant::now() + WAIT;
+    let follow_up = |trusted: &BTreeSet<String>| {
+        if !later {
+            arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+        }
+    };
     loop {
         let info = rt.get(&t)?;
         if info["state"] == "finished" {
@@ -669,20 +729,21 @@ fn bring_up(
                 continue;
             }
             Step::Review => {
-                arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                follow_up(trusted);
                 return Ok(started(&role.name, Some(&t), "needs-you", &review_hint(role)));
             }
             // its own setup or terms: the person's to answer, not ours
             Step::Blocked => {
-                arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                follow_up(trusted);
                 return Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)));
             }
+            Step::Brief if later => return Ok(started(&role.name, Some(&t), "running", "")),
             Step::Brief => {
                 return match send_brief(rt, &t, role, task, tm) {
                     Ok(()) => Ok(started(&role.name, Some(&t), "running", "")),
                     // it began asking before its brief arrived: the question is the person's, so it keeps running
                     Err(e) if e.message.contains(" is blocked (") => {
-                        arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+                        follow_up(trusted);
                         Ok(started(&role.name, Some(&t), "needs-you", &blocked_hint(role)))
                     }
                     Err(e) => Err(e),
@@ -692,11 +753,112 @@ fn bring_up(
         }
         if Instant::now() >= deadline {
             // a prompt can still come up, or the agent report, after WAIT
-            arm(rt, &t, role, task, tm, trusted.contains(&tm.project));
+            follow_up(trusted);
             return Ok(started(&role.name, Some(&t), "not-reporting", &tail(rt, &t)));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Its program was there when the team started: it is replacing itself, so there is one more try once it is back.
+fn wait_for_program(role: &Role) {
+    let until = Instant::now() + UPDATE_WAIT;
+    while !launch::missing_clis(std::slice::from_ref(role)).is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// What an agent that returns is told, once the whole team has started.
+pub enum First {
+    /// Its brief, with this task.
+    Brief(Option<String>),
+    /// This: its brief is already in the conversation.
+    Say(String),
+    Quiet,
+}
+
+/// One agent to start again: `role` says in which conversation, `cwd` is its copy.
+pub struct Back {
+    pub role: Role,
+    pub cwd: String,
+    pub first: First,
+}
+
+/// Messages to send once all agents have started: while their keys are in `WATCHED`, no watcher starts for them.
+/// Dropped, also by a panic, it lets them go.
+struct Later(PathBuf, Vec<String>);
+
+impl Drop for Later {
+    fn drop(&mut self) {
+        for k in self.1.drain(..) {
+            lock(&WATCHED).remove(&k);
+            watch(self.0.clone(), k);
+        }
+    }
+}
+
+impl Later {
+    /// In `pending.json`, so a brain started again in between still sends it.
+    fn add(&mut self, rt: &Runtime, t: &str, tm: &Team, role: &Role, task: Option<&str>, text: Option<&str>) {
+        let k = key(rt, t);
+        lock(&WATCHED).insert(k.clone()); // before it is written: the loop's `rearm` sends whatever it finds
+        let p = Pending {
+            folder: tm.folder.clone(),
+            role: role.name.clone(),
+            task: task.map(String::from),
+            cont: role.cont,
+            trusted: true,
+            text: text.map(String::from),
+            ..Pending::of(rt, t)
+        };
+        pending(&self.0, |all| drop(all.insert(k.clone(), p)));
+        self.1.push(k);
+    }
+}
+
+/// Starts each agent in order in the team's `run`, calls `on` after each, and lets their messages go once all have
+/// started, so none writes to a teammate that isn't back yet. One that fails is its own row and does not stop the rest.
+pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn(&Started)) -> Vec<Started> {
+    let rows = status(rt, Some(&tm.name)).unwrap_or_default();
+    let mut addresses: BTreeMap<String, String> = rows
+        .iter()
+        .filter(|r| r["state"] == "live")
+        .filter_map(|r| Some((r["role"].as_str()?.to_string(), r["address"].as_str()?.to_string())))
+        .collect();
+    // the person's click is their agreement to trust the folder, as in Start
+    let mut trusted = BTreeSet::from([tm.project.clone()]);
+    let (mut later, mut out) = (Later(briefs_dir(), vec![]), vec![]);
+    for Back { role, cwd, first } in back {
+        let parent = role.parent.as_ref().and_then(|p| addresses.get(p)).cloned();
+        let mut go = || -> Result<Started, BrainError> {
+            let t = launch_role(tm, rt, role, true, parent.as_deref(), cwd, run)?;
+            match first {
+                First::Quiet => mark_briefed(rt, &t, &later.0, &key(rt, &t)),
+                First::Brief(task) => later.add(rt, &t, tm, role, task.as_deref(), None),
+                First::Say(text) => later.add(rt, &t, tm, role, None, Some(text)),
+            }
+            bring_up(tm, rt, &|_| true, role, None, &mut trusted, &t, "", true)
+        };
+        let mut s = go();
+        if s.as_ref().is_ok_and(program_gone) {
+            wait_for_program(role);
+            s = go();
+        }
+        let s = s.unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+        if let Some(a) = &s.address {
+            addresses.insert(role.name.clone(), a.clone());
+        }
+        on(&s);
+        out.push(s);
+    }
+    out
+}
+
+/// Whether the team's task is this agent's: its lead's, and the steward has no parent and is told it too. An agent
+/// added later with Reports to "Nobody" is a top agent as well, but the task isn't its own.
+pub(crate) fn takes_task(tm: &Team, role: &Role) -> bool {
+    let lead = tm.roles.iter().find(|r| r.parent.is_none() && r.name != preset::STEWARD).map(|r| r.name.as_str());
+    role.parent.is_none() && (lead == Some(role.name.as_str()) || role.name == preset::STEWARD)
 }
 
 /// Start a team's roles (only `only` when given); `ask` answers a yes-or-no question.
@@ -745,17 +907,16 @@ pub fn start(
     let run = live
         .values()
         .find_map(|r| r["run"].as_str().map(String::from))
+        // one agent started alone joins the run whose others are still offered: a new run would withdraw them
+        .or_else(|| only.and_then(|_| crate::comeback::run_of(&tm.name)).map(|r| r.run).filter(|r| !r.is_empty()))
         .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond().to_string());
     let mut trusted = BTreeSet::new();
     let mut addresses: BTreeMap<String, Option<String>> =
         live.iter().map(|(n, r)| (n.clone(), r["address"].as_str().map(String::from))).collect();
     let mut out = vec![];
-    // An agent added later with Reports to "Nobody" is a top agent too: the team's task is the lead's, not its own.
-    let lead = tm.roles.iter().find(|r| r.parent.is_none() && r.name != preset::STEWARD).map(|r| r.name.as_str());
     for role in roles {
-        // asked of this one agent, or the team's lead (the steward has no parent and is told the task too)
-        let top = role.parent.is_none() && (lead == Some(role.name.as_str()) || role.name == preset::STEWARD);
-        let mine = if only.is_some() || top { task } else { None };
+        // asked of this one agent, or of those the team's task is for
+        let mine = if only.is_some() || takes_task(tm, role) { task } else { None };
         let s = match live.get(&role.name) {
             None => {
                 let parent = role.parent.as_deref().and_then(|p| addresses.get(p)).and_then(Option::as_deref);
@@ -766,11 +927,7 @@ pub fn start(
                 };
                 let mut s = go();
                 if program_gone(&s) {
-                    // it was there when the team started: it is replacing itself, so one more try once it is back
-                    let until = Instant::now() + UPDATE_WAIT;
-                    while !launch::missing_clis(std::slice::from_ref(role)).is_empty() && Instant::now() < until {
-                        std::thread::sleep(Duration::from_secs(1));
-                    }
+                    wait_for_program(role);
                     s = go();
                 }
                 let waits = task.is_none() && !has_own_task(role) && !role.cont;
@@ -925,6 +1082,9 @@ mod tests {
         assert_eq!(next_step(lsp, &json!({"state": "blocked"})), Step::Keys(vec!["2"]));
         let unknown = "Install this LSP plugin?\n❯ 1. Yes, install\n  2. Never for this plugin";
         assert_eq!(next_step(unknown, &json!({"state": "idle"})), Step::Wait, "no decline on screen: wait it out");
+        let resume = "Resuming the full session uses a lot of your usage limits.\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n Enter to confirm";
+        assert_eq!(next_step(resume, &json!({"state": "idle"})), Step::Blocked, "no message is typed into it");
+        assert_eq!(next_step(resume, &Value::Null), Step::Blocked);
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
     }

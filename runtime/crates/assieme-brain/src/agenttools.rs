@@ -100,10 +100,16 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     let rows = rt.list(&labels, true).unwrap_or_default(); // no core running: nothing of this team is
     let mine: Vec<&Value> = rows.iter().filter(|r| r["labels"][team::ROLE] == role_name).collect();
     // Only a role that got its brief has a conversation to pick up: Try again after a start that failed before then
-    // starts it fresh, as `--continue` with nothing to continue ends the agent at once.
-    let ran = mine.iter().any(|r| r["labels"][team::BRIEFED] == "1");
+    // starts it fresh, as `--continue` with nothing to continue ends the agent at once. One that runs in a conversation
+    // Assieme chose has it already, also while a question keeps its first message back.
+    let ran = mine
+        .iter()
+        .any(|r| r["labels"][team::BRIEFED] == "1" || (r["state"] == "live" && r["labels"][team::SESSION].is_string()));
     // the other kinds start fresh: they keep the checks and the wait line of a fresh start
-    tm.roles.iter_mut().filter(|x| x.name == role_name).for_each(|x| x.cont = ran && launch::resumes(&x.agent));
+    for x in tm.roles.iter_mut().filter(|x| x.name == role_name) {
+        x.cont = ran && launch::resumes(&x.agent);
+        x.keep_changes = x.cont; // it goes on with the changes it was making (bug 16)
+    }
     // What can refuse the start is checked before it stops, so a refusal leaves the agent running.
     if let Some(role) = tm.roles.iter().find(|x| x.name == role_name) {
         if let Some(cli) = launch::missing_clis(std::slice::from_ref(role)).first() {

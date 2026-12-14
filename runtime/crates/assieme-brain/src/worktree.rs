@@ -450,8 +450,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             ));
         }
         let st = run(&path, &["status", "--porcelain"]);
-        // resuming its own conversation, the agent picks up the changes it was making (bug 16)
-        if !st.ok || (!st.out.is_empty() && !role.cont) {
+        if !st.ok || (!st.out.is_empty() && !role.keep_changes) {
             return Err(WorktreeError::new(
                 format!(
                     "{}'s copy has changes that aren't saved yet. Save or remove them, then start again.",
@@ -498,6 +497,28 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     }
     if !read_only && start == "HEAD" {
         note_start(&team.project, &branch);
+    }
+    fill_submodules(&team.project, &path);
+    Ok(path)
+}
+
+/// A new copy for an agent whose copy is gone, on its own branch when that is still there. Its path.
+pub fn check_out_again(team: &Team, role: &Role) -> Result<String, WorktreeError> {
+    let (path, branch) = (folder(team, role), branch_of(team, role));
+    if Path::new(&path).exists() || role.container {
+        return ensure(team, role); // a container's copy is a clone, on the branch that is there
+    }
+    check_repo(&team.project)?;
+    // git still lists the missing copy, or never did: either way it is free again
+    run(&team.project, &["worktree", "remove", "--force", &path]);
+    let there = run(&team.project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok;
+    if role.checkout == "read-only" || !there {
+        return ensure(team, role);
+    }
+    let args = ["worktree", "add", &path, &branch]; // never -f: that takes a branch checked out elsewhere too
+    let r = run(&team.project, &args);
+    if !r.ok {
+        return Err(failed(&role.name, &args, &r));
     }
     fill_submodules(&team.project, &path);
     Ok(path)

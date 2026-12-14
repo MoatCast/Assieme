@@ -102,6 +102,7 @@ export default function Shell() {
     asked.current = true;
     void notificationsAsk().then((ok) => setNotifyOff(!ok), () => {});
   };
+  const startedTeam = (t: string) => { setJustStarted(t); askNotifications(); };
   const { names, neediest } = liveTeams(snap);
   // A pick sticks while the service still lists the team's terminals: after a merge or a stop its finished agents
   // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
@@ -265,7 +266,7 @@ export default function Shell() {
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
-          <Window team={team} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
+          <Window team={team} cutOff={snap?.cut_off ?? []} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
             onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
@@ -290,7 +291,7 @@ export default function Shell() {
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
         <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft}
-          onClose={() => { setCreating(false); setDraft(null); }} onStarted={(t) => { setJustStarted(t); askNotifications(); }}
+          onClose={() => { setCreating(false); setDraft(null); }} onStarted={startedTeam}
           onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
       )}
       {adding && team && (

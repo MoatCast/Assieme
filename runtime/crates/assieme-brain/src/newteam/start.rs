@@ -45,8 +45,8 @@ pub(super) fn failed(r: &Value) -> bool {
 /// Starts teams in the background and remembers the ones starting. Checks and saves at once, then runs
 /// `team::start` in a thread. Records live in memory; the teams themselves outlive the brain.
 pub struct Starter {
-    rt: Runtime,
-    teams: PathBuf,
+    pub(super) rt: Runtime,
+    pub(super) teams: PathBuf,
     /// The teams of scheduled runs, which may share a project with another team.
     scheduled: Box<dyn Fn() -> BTreeSet<String> + Send + Sync>,
     /// The records, and project -> name while checks run.
@@ -56,6 +56,11 @@ pub struct Starter {
 impl Starter {
     pub fn new(rt: Runtime, teams: PathBuf, scheduled: Box<dyn Fn() -> BTreeSet<String> + Send + Sync>) -> Starter {
         Starter { rt, teams, scheduled, recs: Mutex::default() }
+    }
+
+    /// The teams of scheduled runs.
+    pub(crate) fn scheduled(&self) -> BTreeSet<String> {
+        (self.scheduled)()
     }
 
     pub fn project_of(&self, name: &str) -> Option<String> {
@@ -77,13 +82,63 @@ impl Starter {
         if starting.is_some() {
             return starting;
         }
-        let sched = (self.scheduled)();
+        let sched = self.scheduled();
         let rows = team::status(&self.rt, None).unwrap_or_default();
         rows.iter()
             .filter(|r| r["state"] == "live")
             .filter_map(|r| r["team"].as_str())
             .find(|n| !sched.contains(*n) && self.project_of(n).as_deref() == Some(project.as_str()))
             .map(String::from)
+    }
+
+    /// Keeps `project` for one start, of agents named `mine`, and returns the team's name: the caller takes it out of
+    /// `recs` again. `joining`: the team's own agents may be running, as more of them start beside those.
+    pub(super) fn reserve(
+        &self,
+        project: &str,
+        mine: &BTreeSet<&str>,
+        name: Option<&str>,
+        joining: bool,
+    ) -> Result<String, NewTeamError> {
+        // no live teams while the assieme core isn't running yet
+        let live: BTreeSet<String> = team::status(&self.rt, None)
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r["state"] == "live")
+            .filter_map(|r| r["team"].as_str())
+            .filter(|n| !joining || name != Some(*n))
+            .map(String::from)
+            .collect();
+        // held only for bookkeeping: the caller's git work must not block records()
+        let mut st = lock(&self.recs);
+        let open: Vec<Value> = st.0.iter().map(|r| lock(r).clone()).filter(|r| r["done"] == false).collect();
+        if st.1.contains_key(project) || open.iter().any(|r| r["project"] == project) {
+            return Err(NewTeamError::new("start", "This team is still starting."));
+        }
+        let sched = self.scheduled();
+        let blocks = |other: &str| {
+            // worktrees are per role name: these would share one; else New team beside New team: one per project
+            roster(other, Some(&self.teams)).keys().any(|k| mine.contains(k.as_str()))
+                || (!sched.contains(other) && !name.is_some_and(|n| sched.contains(n)))
+        };
+        if let Some(first) = live.iter().find(|n| self.project_of(n).as_deref() == Some(project) && blocks(n)) {
+            return Err(NewTeamError::new(
+                "project",
+                format!("This project already has a running team: {first}. Stop it first."),
+            ));
+        }
+        let taken: BTreeSet<String> = live
+            .iter()
+            .cloned()
+            .chain(st.1.values().cloned())
+            .chain(open.iter().filter_map(|r| r["team"].as_str().map(String::from)))
+            .collect();
+        if let Some(n) = name.filter(|n| taken.contains(*n)) {
+            return Err(NewTeamError::new("start", format!("{n} is still running.")));
+        }
+        let chosen = name.map_or_else(|| team_name(project, &taken), String::from);
+        st.1.insert(project.into(), chosen.clone());
+        Ok(chosen)
     }
 
     /// `allow_scripts`: the brought-over scripts the person said yes to in New team, for this team's name.
@@ -106,47 +161,7 @@ impl Starter {
             return Err(NewTeamError::new("project", check["reason"].as_str().unwrap_or("")).into());
         }
         let project = preset::absolute(Path::new(&project)).to_string_lossy().into_owned();
-        // no live teams while the assieme core isn't running yet
-        let live: BTreeSet<String> = team::status(&self.rt, None)
-            .unwrap_or_default()
-            .iter()
-            .filter(|r| r["state"] == "live")
-            .filter_map(|r| r["team"].as_str().map(String::from))
-            .collect();
-        let name = {
-            // held only for bookkeeping: git work below must not block records()
-            let mut st = lock(&self.recs);
-            let open: Vec<Value> = st.0.iter().map(|r| lock(r).clone()).filter(|r| r["done"] == false).collect();
-            if st.1.contains_key(&project) || open.iter().any(|r| r["project"] == project.as_str()) {
-                return Err(NewTeamError::new("start", "This team is still starting.").into());
-            }
-            let sched = (self.scheduled)();
-            let mine: BTreeSet<&str> = roles.iter().filter_map(|r| str_of(r, "name")).collect();
-            let blocks = |other: &str| {
-                // worktrees are per role name: these would share one; else New team beside New team: one per project
-                roster(other, Some(&self.teams)).keys().any(|k| mine.contains(k.as_str()))
-                    || (!sched.contains(other) && !name.is_some_and(|n| sched.contains(n)))
-            };
-            if let Some(first) = live.iter().find(|n| self.project_of(n).as_deref() == Some(&project) && blocks(n)) {
-                return Err(NewTeamError::new(
-                    "project",
-                    format!("This project already has a running team: {first}. Stop it first."),
-                )
-                .into());
-            }
-            let taken: BTreeSet<String> = live
-                .iter()
-                .cloned()
-                .chain(st.1.values().cloned())
-                .chain(open.iter().filter_map(|r| r["team"].as_str().map(String::from)))
-                .collect();
-            if let Some(n) = name.filter(|n| taken.contains(*n)) {
-                return Err(NewTeamError::new("start", format!("{n} is still running.")).into());
-            }
-            let chosen = name.map_or_else(|| team_name(&project, &taken), String::from);
-            st.1.insert(project.clone(), chosen.clone());
-            chosen
-        };
+        let name = self.reserve(&project, &roles.iter().filter_map(|r| str_of(r, "name")).collect(), name, false)?;
         let built = (|| -> Result<(Team, BTreeMap<String, String>), NewTeamError> {
             let folder =
                 save(&project, roles, practices.as_object().unwrap_or(&Map::new()), &name, &self.teams, scripts_)?;
@@ -173,6 +188,7 @@ impl Starter {
         })();
         lock(&self.recs).1.remove(&project);
         let (tm, fresh) = built?;
+        crate::comeback::withdraw(&name, None); // it starts fresh: an earlier team of this name no longer returns
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
             crate::brief::save(&name, Some(""), None)?;
@@ -344,7 +360,8 @@ impl Starter {
         let mut st = lock(&self.recs);
         st.0.retain(|r| {
             let r = lock(r);
-            r["done"] == false || now() - r["done_at"].as_f64().unwrap_or(0.0) <= KEEP_DONE_S || failed(&r)
+            let shown = r["roles"].as_array().is_some_and(|a| !a.is_empty()) || !r["error"].is_null();
+            r["done"] == false || shown && (now() - r["done_at"].as_f64().unwrap_or(0.0) <= KEEP_DONE_S || failed(&r))
         });
         st.0.iter()
             .map(|r| lock(r).clone())

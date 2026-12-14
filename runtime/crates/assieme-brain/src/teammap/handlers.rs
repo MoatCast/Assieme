@@ -101,6 +101,15 @@ impl Brain {
                 Ok(got)
             }),
         );
+        add("team.bring_back", Box::new(|b, p| b.starter.bring_back(arg(p, "team")?)));
+        add("agent.start_fresh", Box::new(|b, p| b.starter.start_fresh(arg(p, "team")?, arg(p, "role")?)));
+        add(
+            "team.leave_stopped",
+            Box::new(|_, p| {
+                comeback::withdraw(arg(p, "team")?, p["role"].as_str());
+                Ok(json!({"ok": true}))
+            }),
+        );
         add("team.stop", Box::new(|b, p| b.stop(arg(p, "team")?)));
         add(
             "budget.set",

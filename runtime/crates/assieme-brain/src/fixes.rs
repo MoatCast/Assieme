@@ -2,8 +2,8 @@
 use crate::live::{self, Record};
 use crate::model::parse_ts;
 use crate::prelude::*;
-use crate::quiet;
 use crate::util::{is_set, lock};
+use crate::{comeback, quiet};
 use serde_json::json;
 
 pub const CHECK_S: i64 = 600;
@@ -148,6 +148,25 @@ pub fn paused_teams() -> BTreeSet<String> {
     keys.iter().map(|k| k.split('/').next().unwrap_or("").to_string()).collect()
 }
 
+/// Paused by a fix, not only queued to be.
+pub fn is_paused(team: &str, role: &str) -> bool {
+    paused(&mut state()).contains_key(&format!("{team}/{role}"))
+}
+
+/// The agent returned at `address`: its pause, or one still to press, goes with it.
+pub fn moved(team: &str, role: &str, address: &str) {
+    let (_one, mut st, k) = (lock(&LOCK), state(), format!("{team}/{role}"));
+    let before = st.clone();
+    for all in [paused, pending] {
+        if let Some(x) = all(&mut st).get_mut(&k).filter(|x| x.is_object()) {
+            x["address"] = json!(address);
+        }
+    }
+    if st != before {
+        save(&st);
+    }
+}
+
 /// Queue a pause for the agent's next tool boundary ([`press_pending`]). False when it is already paused or queued.
 /// `session` names the agent's transcript, whose open calls decide the boundary; None reads the pane's own.
 #[allow(clippy::too_many_arguments)]
@@ -215,9 +234,10 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
     let before = st.clone();
     for (k, x) in pending(&mut st).clone() {
         let (team, role) = k.split_once('/').unwrap_or((&k, ""));
+        let gone = || !comeback::holds(team, role, now.as_millisecond()); // else it may return
         let Some(view) = views.iter().find(|v| v["team"] == team) else {
             // not looked at this tick; dropped once its team has been out of view for long
-            if parse_ts(&x["at"]).is_none_or(|at| (now - at).as_secs() > STALE_QUEUE_S) {
+            if parse_ts(&x["at"]).is_none_or(|at| (now - at).as_secs() > STALE_QUEUE_S) && gone() {
                 drop_queued(&mut st, &k, &x, "no_view", now, log);
             }
             continue;
@@ -225,7 +245,9 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
         let Some(q) =
             pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"])
         else {
-            drop_queued(&mut st, &k, &x, "agent_gone", now, log);
+            if gone() {
+                drop_queued(&mut st, &k, &x, "agent_gone", now, log);
+            }
             continue;
         };
         // the person took over before the pause was pressed; a turn a teammate's message started is no reason
@@ -596,6 +618,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
             let x = p[&k].clone();
             match pane(views, team, role).filter(|q| q["state"] != crate::panes::EXITED && q["address"] == x["address"])
             {
+                None if comeback::holds(team, role, now.as_millisecond()) => {} // it may return, paused as it was
                 None => {
                     p.remove(&k); // it exited, or a new agent has its name
                     let n = x["notes"].as_array().map_or(0, Vec::len);

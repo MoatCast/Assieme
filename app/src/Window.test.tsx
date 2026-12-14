@@ -324,6 +324,63 @@ test("no team running: the heading alone, Recent teams with Start again, and the
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs-writer");
 });
 
+const CUT = { team: "proj", cause: "mac_restart" as const, live: 0, agents: [{ role: "lead", was: "working" as const, then: "carry_on" as const, unsaved: false, problem: null }] };
+
+test("no team running and one was cut off: its offer takes the place of Start a team, New team stays", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
+  const { props, rerender } = await show(MAP(), null);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  await flush();
+  expect(screen.queryByRole("heading", { name: "Start a team" })).toBeNull();
+  const order = ["proj stopped when your Mac restarted.", "Bring the team back", "New team", "Ready to review from stopped teams"];
+  const text = document.querySelector(".panel-start-body")!.textContent!;
+  expect(order.map((t) => text.indexOf(t)).every((at, i, all) => at >= 0 && (!i || at > all[i - 1]))).toBe(true);
+  expect(screen.getByRole("button", { name: "New team" }).className).toContain("ui-key-secondary"); // one primary key: Bring the team back
+});
+
+test("VoiceOver is told why an agent can't return after each try, though the offer leaves while the team starts", async () => {
+  const { props, rerender } = await show(MAP(), null);
+  const lost = { ...CUT, live: 1, agents: [{ ...CUT.agents[0], role: "reviewer", problem: { text: "Codex isn't installed.", fresh: false } }] };
+  b.teamBringBack.mockResolvedValue({ team: "proj" });
+  const line = document.querySelector(".window > .sr-only")!; // there before its words, or they are not spoken
+  expect(line).toHaveAttribute("role", "status");
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  for (const name of ["Bring the team back", "Try again, reviewer"]) {
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+    expect(line.textContent).toBe("");
+    rerender(<Window {...props} team="proj" cutOff={[]} />);
+    await flush();
+    rerender(<Window {...props} team="proj" cutOff={[lost]} />);
+    await flush();
+    expect(line.textContent).toBe("reviewer: Codex isn't installed.");
+  }
+  expect(document.contains(line)).toBe(true);
+});
+
+test("a team left stopped moves to Recent teams at once", async () => {
+  const { props, rerender } = await show(MAP(), null);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  await flush();
+  expect(screen.queryByText("Recent teams")).toBeNull();
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "proj", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 0 }] });
+  rerender(<Window {...props} cutOff={[]} />);
+  await flush();
+  expect(screen.getByText("Recent teams")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Start a team" })).toBeInTheDocument();
+});
+
+test("another team runs: the offer is a strip above its panel, also while its map loads", async () => {
+  const { props, rerender } = await show(ASKING);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  expect(document.querySelector(".window-panel")!.firstElementChild!.textContent).toContain("proj stopped when your Mac restarted.");
+  expect(screen.getByTestId("panel-agent")).toBeInTheDocument();
+  b.teamMap.mockReturnValue(new Promise(() => {}));
+  rerender(<Window {...props} team="other" cutOff={[CUT]} />);
+  await flush();
+  expect(screen.getByText("Opening other…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bring the team back" })).toBeInTheDocument();
+});
+
 test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
     { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });
@@ -532,5 +589,5 @@ test("until the first map answers, the window says it is opening the team", asyn
   render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()}
     boardKey={0} pollMs={100000} />);
   await flush();
-  expect(screen.getByRole("status").textContent).toBe("Opening shop…");
+  expect(screen.getAllByRole("status").map((x) => x.textContent)).toEqual(["Opening shop…", ""]); // and VoiceOver's own line
 });
