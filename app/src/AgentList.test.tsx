@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import AgentList, { HOLD_MS, type Selection } from "./AgentList";
+import type { TeamMap } from "./bridge";
 import { listModel } from "./listModel";
 import { MAP, Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
@@ -128,4 +129,22 @@ test("a view the brain hasn't renewed says how old it is, from 10 seconds, count
   act(() => { vi.advanceTimersByTime(30000); });
   expect(screen.getByText("Updated 40 s ago")).toBeInTheDocument();
   vi.useRealTimers();
+});
+
+test("a marked row says so and keeps what it already shows: the wait, or Assieme's spinner", () => {
+  render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()}
+    marks={{ on: ["planner", "builder-3"], toggle: vi.fn(), next: vi.fn() }} />);
+  const planner = screen.getByRole("button", { name: "planner, needs you, asking: flag or main?, 12 minutes, marked for follow-up" });
+  expect(within(planner).getByText("12 min")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^builder-3,.*marked for follow-up$/ }).querySelector(".ui-spinner")).not.toBeNull();
+  expect(screen.getByRole("button", { name: /^builder-1,/ }).getAttribute("aria-label")).not.toContain("marked");
+});
+
+test("a closed group shows that an agent in it is marked; open, the agent's own row does", () => {
+  const groups = [{ name: "frontend", roles: ["f1", "f2"] }] as TeamMap["groups"];
+  const model = listModel(MAP({ groups, panes: [pane("f1"), pane("f2")] }), [], [], {});
+  render(<AgentList model={model} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} marks={{ on: ["f2"], toggle: vi.fn(), next: vi.fn() }} />);
+  fireEvent.click(screen.getByRole("button", { name: "frontend, 2 working, 1 marked" }));
+  expect(screen.getByRole("button", { name: "frontend, 2 working" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark f2 for follow-up" }).getAttribute("aria-pressed")).toBe("true");
 });

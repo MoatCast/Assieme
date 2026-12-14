@@ -15,7 +15,7 @@ function entrySelection(el: Element | null): Selection | null {
 /** `enabled`: false while the palette is open, which has its own keys. */
 export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ...handlers }: {
   team: string | null; model: ListModel | null; sel: Selection | null; select: (s: Selection) => void; leaveFull: () => void; enabled: boolean;
-} & Pick<Shortcuts, "palette" | "newTeam" | "settings" | "review" | "sendHeld">) {
+} & Pick<Shortcuts, "palette" | "newTeam" | "settings" | "review" | "sendHeld" | "mark">) {
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [intoPanel, setIntoPanel] = useState(0);
@@ -32,10 +32,15 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
     const i = needs.findIndex((r) => sel?.kind === "agent" && r.role === sel.role);
     goAgent(needs[(i + 1) % needs.length].role);
   };
+  const nextMarked = (marks: string[]) => {
+    const at = listed.findIndex((r) => sel?.kind === "agent" && r.role === sel.role);
+    const next = [...listed.slice(at + 1), ...listed.slice(0, at + 1)].find((r) => marks.includes(r.role));
+    if (next) goAgent(next.role);
+  };
   const goView = (view: View) => { select({ kind: "view", view }); setToList((n) => n + 1); };
 
   // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘⌥1–4 the views, ⌘⌥R review, ⌘⇧M send held
-  // messages, ⌘N, ⌘, ⌘L back to the list and ⌘K for the palette.
+  // messages, ⌘⇧L the follow-up mark, ⌘N, ⌘, ⌘L back to the list and ⌘K for the palette.
   useShortcuts({
     ...handlers,
     list: () => { leaveFull(); setToList((n) => n + 1); },
@@ -73,5 +78,5 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
     }
   };
 
-  return { list, panel, listed, onListKey, goAgent, goView, nextNeeds };
+  return { list, panel, listed, onListKey, goAgent, goView, nextNeeds, nextMarked };
 }

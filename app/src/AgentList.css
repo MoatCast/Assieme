@@ -5,6 +5,8 @@
 .list-heading { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-2_5) var(--spacing-4_5); flex-shrink: 0; }
 .list-verdict { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.02em; line-height: 30px; }
 .list-counts { color: var(--color-text-mute); font-size: var(--text-sm); line-height: 18px; }
+.list-counts button { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit; white-space: nowrap; }
+.list-counts button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .list-assieme { display: flex; align-items: flex-start; gap: var(--spacing-2); }
 .list-assieme .ui-badge { margin-top: var(--spacing-0_5); }
 .list-assieme-lines { display: flex; flex-direction: column; gap: var(--spacing-0_5); min-width: 0; }
@@ -31,8 +33,8 @@
 
 .list-row.agent { display: flex; align-items: flex-end; gap: var(--spacing-2_5); width: 100%; min-height: 52px; padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5);
   border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left; font-family: var(--font-ui); color: var(--color-text); }
-.list-row.agent:hover, .list-row.agent.selected { background: var(--color-raised); }
-.list-row.agent.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
+.list-item:hover .list-row.agent, .list-row.agent.selected { background: var(--color-raised); }
+.list-item .list-row.agent.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .row-face { display: flex; align-items: flex-end; justify-content: center; width: 40px; height: 52px; flex-shrink: 0; overflow: visible; }
 .row-face.done { opacity: 0.8; }
 .row-lines { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; align-self: center; padding-block: var(--spacing-1); }
@@ -46,6 +48,18 @@
 .row-line.limit, .row-line.held { color: var(--color-note-text); }
 .row-right.needs { align-self: center; width: 48px; flex-shrink: 0; text-align: right; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
 .row-mark { display: flex; justify-content: flex-end; align-self: center; width: 16px; flex-shrink: 0; }
+
+/* Paper "Follow-up mark": the flag sits over the row's last column (24 px to click, 16 px drawn). Pointing at a row that isn't
+   marked shows the outline there, in place of the wait or the spinner, so the row's words don't move. */
+.list-item { position: relative; }
+.row-flag { position: absolute; top: 50%; right: var(--spacing-1_5); display: flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  padding: 0; border: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; color: var(--color-text-soft); opacity: 0; transform: translateY(-50%); }
+.row-flag:hover { color: var(--color-text); }
+.list-item:hover .row-flag, .row-flag:focus-visible, .list-item.marked .row-flag { opacity: 1; }
+.row-flag:focus-visible { outline: 2px solid var(--color-focus); }
+.flag { flex-shrink: 0; }
+.flag.on { color: var(--color-text); }
+.list-item:not(.marked):hover :is(.row-right, .row-mark) { visibility: hidden; }
 
 .list-group { display: flex; align-items: center; gap: var(--spacing-2_5); box-sizing: border-box; width: 100%; height: 26px; flex-shrink: 0;
   padding: 0 var(--spacing-2_5) 0 var(--spacing-1_5); font-family: var(--font-ui); }

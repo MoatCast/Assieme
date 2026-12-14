@@ -13,6 +13,7 @@ import PlanBars from "./PlanBars";
 import { awayTitle } from "./Unreachable";
 import Review from "./Review";
 import { listModel, type ListModel } from "./listModel";
+import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
 import { useWindowKeys } from "./useWindowKeys";
 import { useWindowSelection, type OpenLink } from "./useWindowSelection";
@@ -158,10 +159,13 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   // Only with the agent's bar on screen, where the result shows: not under a review, nor for an agent Assieme only watches.
   const sendHeld = team && selectedRole && map && !reviewing && !(map.found && !map.run_by_assieme)
     ? () => { setFailure(""); void delivery.deliver(selectedRole); } : undefined;
-  const { list, panel, listed, onListKey, goAgent, goView, nextNeeds } = useWindowKeys({
+  const marks = useMarks(team);
+  const isMarked = !!selectedRole && marks.on.includes(selectedRole);
+  const mark = selectedRole ? () => { marks.toggle(selectedRole); setSaid(`${selectedRole} is ${isMarked ? "no longer marked" : "marked for follow-up"}`); } : undefined;
+  const { list, panel, listed, onListKey, goAgent, goView, nextNeeds, nextMarked } = useWindowKeys({
     team, model, sel, select, leaveFull: () => setFull(false), enabled: !palette,
     palette: () => setPalette(true), newTeam: onNewTeam, settings: onSettings,
-    review: toReview ? reviewNow : undefined, sendHeld,
+    review: toReview ? reviewNow : undefined, sendHeld, mark,
   });
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
@@ -169,6 +173,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     { label: "New team", key: "⌘N", run: onNewTeam },
     ...(toReview ? [{ label: "Review changes", key: "⌘⌥R", run: reviewNow }] : []),
     ...(sendHeld ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
+    ...(mark ? [{ label: isMarked ? `Remove the mark from ${selectedRole}` : `Mark ${selectedRole} for follow-up`, key: "⌘⇧L", run: mark }] : []),
     ...(team && onStopTeam && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: onStopTeam }] : []),
     ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
@@ -253,14 +258,15 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   return (
     <div className="window">
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} answeredAt={offline ? undefined : answeredAt}>
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}
+          marks={{ ...marks, next: () => nextMarked(marks.on) }} answeredAt={offline ? undefined : answeredAt}>
           <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
       </div>
       <div ref={panel} className="window-panel">
         {offer}
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} merged={merged} full={full} setFull={setFull}
-          answered={answered} delivery={delivery} boardKey={boardKey} refresh={refresh} onSelect={select} onReview={onReview}
+          answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} />
       </div>
       {spoken}

@@ -7,6 +7,15 @@
 .panel-more { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs);
   background: none; color: var(--color-text-soft); font: var(--text-md)/16px var(--font-ui); cursor: pointer; }
 .panel-more:hover, .panel-more[aria-expanded="true"] { background: var(--color-raised); }
+/* The follow-up mark (Paper "Follow-up mark"), with its name and key on pointing at it or tabbing to it. */
+.panel-flag { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: var(--radius-xs); background: none; color: var(--color-text-soft); cursor: pointer; }
+.panel-flag:hover { background: var(--color-raised); }
+.panel-flag-tip { position: absolute; top: 50%; right: calc(100% + var(--spacing-3)); display: flex; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-2_5);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-text);
+  font: var(--text-sm)/18px var(--font-ui); white-space: nowrap; pointer-events: none; visibility: hidden; transform: translateY(-50%); }
+.panel-flag-tip kbd { color: var(--color-text-mute); font: inherit; }
+.panel-flag:is(:hover, :focus-visible) .panel-flag-tip { visibility: visible; }
 .more-item { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .more-item code { font-family: var(--font-code); }
 .more-item small { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 16px; }

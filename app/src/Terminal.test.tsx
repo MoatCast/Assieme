@@ -232,6 +232,8 @@ test("reads to VoiceOver, and ⌘L leaves the terminal while Escape still reache
   const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
   expect(term.keyHandler(key({ key: "Escape" }))).toBe(true);
   expect(term.keyHandler(key({ key: "Tab" }))).toBe(true);
+  expect(term.keyHandler(key({ key: "L", metaKey: true, shiftKey: true }))).toBe(true); // ⌘⇧L marks the agent
+  expect(term.blurred).not.toBe(true);
   expect(term.keyHandler(key({ key: "l", metaKey: true }))).toBe(false);
   expect(term.blurred).toBe(true);
   expect(document.activeElement?.className).toBe("terminal");

@@ -11,6 +11,7 @@ import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } f
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
+import { Flag } from "./marks";
 import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
@@ -171,7 +172,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, delivery, queue }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -197,6 +198,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
   queue?: { order: Step[]; onSelect: (role: string) => void };
+  /** The person's follow-up mark on this agent. */
+  mark?: { on: boolean; toggle: () => void };
 }) {
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
@@ -374,6 +377,12 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2>{role}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
+        {mark && (
+          <button type="button" className="panel-flag" aria-label={`Mark ${role} for follow-up`} aria-pressed={mark.on} onClick={mark.toggle}>
+            <Flag on={mark.on} />
+            <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}<kbd>⌘⇧L</kbd></span>
+          </button>
+        )}
         <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>

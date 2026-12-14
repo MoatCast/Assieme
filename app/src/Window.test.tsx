@@ -42,6 +42,7 @@ const selectedRow = () => document.querySelector(".agent-list [aria-current='tru
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   b.reviewWaiting.mockResolvedValue([]);
   b.recentTeams.mockResolvedValue({ teams: [] });
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
@@ -335,7 +336,7 @@ test("selecting a fixed row puts its line back to normal", async () => {
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })], done: [fixRow("builder-3", "fixed", "14:22", { outcome_at: hhmm })] }));
   expect(screen.getByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /builder-3/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^builder-3,/ }));
   expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
 });
 
@@ -589,7 +590,7 @@ test("only today's fixes count: yesterday's fix at this minute is not 'Fixed by 
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })],
     done: [fixRow("builder-3", "fixed", hhmm, { outcome_at: hhmm, day: dayKey(yesterday) })] }));
   expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /builder-3/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^builder-3,/ }));
   expect(screen.getByTestId("panel-agent").getAttribute("data-fixes")).toBe("0");
 });
 
@@ -643,4 +644,58 @@ test("until the first map answers, the window says it is opening the team", asyn
     boardKey={0} pollMs={100000} />);
   await flush();
   expect(screen.getAllByRole("status").map((x) => x.textContent)).toEqual(["Opening shop…", ""]); // and VoiceOver's own line
+});
+
+// The follow-up mark (Paper "Follow-up mark")
+const flag = (role: string) => screen.getByRole("button", { name: `Mark ${role} for follow-up` });
+const marked = (role: string) => flag(role).getAttribute("aria-pressed") === "true";
+
+test("a mark stays through selecting the agent, another team and a restart, until the person removes it", async () => {
+  const { rerender, props, unmount } = await show(QUIET);
+  fireEvent.click(flag("tester"));
+  expect(marked("tester")).toBe(true);
+  expect(screen.getByTestId("panel-overview")).toBeInTheDocument(); // marking doesn't open the agent
+  fireEvent.click(screen.getByRole("button", { name: /^tester, done/ }));
+  expect(marked("tester")).toBe(true);
+  b.teamMap.mockResolvedValue(MAP({ team: "docs", panes: [pane("tester", { state: "idle" })] }));
+  rerender(<Window {...props} team="docs" />);
+  await flush();
+  expect(marked("tester")).toBe(false); // another team's agent of the same name
+  unmount();
+  await show(QUIET);
+  expect(marked("tester")).toBe(true);
+  expect(marked("builder-1")).toBe(false);
+  fireEvent.click(flag("tester"));
+  expect(marked("tester")).toBe(false);
+});
+
+test("⌘⇧L in the terminal marks the open agent, says so and stays in the terminal; again removes the mark", async () => {
+  await show(ASKING);
+  const term = screen.getByTestId("term");
+  term.focus();
+  fireEvent.keyDown(term, { key: "L", code: "KeyL", metaKey: true, shiftKey: true });
+  expect(marked("planner")).toBe(true);
+  expect(screen.getByText("planner is marked for follow-up")).toBeInTheDocument();
+  expect(document.activeElement).toBe(term);
+  fireEvent.keyDown(term, { key: "L", code: "KeyL", metaKey: true, shiftKey: true });
+  expect(marked("planner")).toBe(false);
+  expect(screen.getByText("planner is no longer marked")).toBeInTheDocument();
+});
+
+test("“2 marked ›” opens the next marked agent, wrapping, and leaves out one that left the team", async () => {
+  localStorage.setItem("assieme.marks.shop", JSON.stringify(["builder-1", "gone", "planner"]));
+  await show(ASKING); // opens on planner
+  const next = screen.getByRole("button", { name: "2 marked ›" });
+  fireEvent.click(next);
+  expect(screen.getByTestId("panel-agent").textContent).toBe("builder-1");
+  fireEvent.click(next);
+  expect(screen.getByTestId("panel-agent").textContent).toBe("planner");
+});
+
+test("marks that can't be read are no marks", async () => {
+  localStorage.setItem("assieme.marks.shop", "{not json");
+  await show(QUIET);
+  expect(marked("tester")).toBe(false);
+  fireEvent.click(flag("tester"));
+  expect(marked("tester")).toBe(true);
 });

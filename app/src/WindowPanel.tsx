@@ -18,7 +18,7 @@ import Unreachable from "./Unreachable";
 const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, merged, full, setFull,
-  answered, delivery, boardKey, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {
+  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
@@ -28,6 +28,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   answered: Parameters<typeof AgentPanel>[0]["answered"];
   delivery: Delivery;
   boardKey: number;
+  marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
 }) {
@@ -50,7 +51,8 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           failed={failedStart(starting, team, selectedPane.role, map.panes)}
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
           onChanged={refresh} onReview={onReview} answered={answered} delivery={delivery}
-          queue={{ order: model.order, onSelect: onSelectAgent }} />
+          queue={{ order: model.order, onSelect: onSelectAgent }}
+          mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }} />
       )}
       {view === "overview" && model.stopped && (
         <div className="panel-empty">

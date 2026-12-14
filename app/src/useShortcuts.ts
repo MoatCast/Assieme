@@ -1,5 +1,5 @@
-// The main window's keys (spec "Keyboard and command palette"). ⌘K and ⌘L (back to the list) work everywhere, even in
-// a text field or a terminal; the others only while neither has focus, so ⌘3 in the reply field stays the field's. A
+// The main window's keys (spec "Keyboard and command palette"). ⌘K, ⌘L (back to the list) and ⌘⇧L (mark for follow-up)
+// work everywhere, even in a text field or a terminal; the others only while neither has focus, so ⌘3 in the reply field stays the field's. A
 // sheet open on top keeps its keys.
 import { useEffect, useRef } from "react";
 
@@ -9,7 +9,9 @@ export type Shortcuts = { palette(): void; list(): void; agent(i: number): void;
   /** ⌘⌥R: review changes. */
   review?(): void;
   /** ⌘⇧M: send held messages now. */
-  sendHeld?(): void };
+  sendHeld?(): void;
+  /** ⌘⇧L: mark the open agent for follow-up, or remove the mark. */
+  mark?(): void };
 
 /** A text field, a menu or a terminal (xterm types through a hidden textarea) has focus. */
 export function typing(el: Element | null) {
@@ -27,7 +29,8 @@ export function useShortcuts(handlers: Shortcuts, enabled = true) {
       const key = e.key.toLowerCase();
       const run = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f(); };
       if (key === "k" && !e.altKey && !e.shiftKey) return run(() => h.current.palette());
-      if (key === "l" && !e.altKey) return run(() => h.current.list()); // Escape is left alone: agents use it to interrupt
+      if (key === "l" && e.shiftKey && !e.altKey && h.current.mark) return run(() => h.current.mark!());
+      if (key === "l" && !e.altKey && !e.shiftKey) return run(() => h.current.list()); // Escape is left alone: agents use it to interrupt
       if (typing(document.activeElement)) return; // the terminal, the reply and hint fields keep every other key
       // ⌥ changes e.key on a Mac keyboard (⌥1 is "¡"), so the views go by the physical key.
       if (e.altKey && !e.shiftKey) {

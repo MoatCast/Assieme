@@ -92,7 +92,7 @@ export default function Terminal({ session, address, typing: startTyping = false
         if (e.type === "keydown") term.input("\x1b\r");
         return false;
       }
-      if (e.type !== "keydown" || !e.metaKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== "l") return true;
+      if (e.type !== "keydown" || !e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || e.key.toLowerCase() !== "l") return true;
       e.preventDefault();
       term.blur();
       outer.current?.focus();

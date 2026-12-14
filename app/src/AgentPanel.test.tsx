@@ -544,3 +544,16 @@ test.each([["its card", []], ["Assieme's card", [fixRow("builder-3", "checking",
   expect(screen.getByRole("status").textContent).toBe(HELD);
   expect(screen.queryByText(/Sent your reply/)).toBeNull();
 });
+
+test("the header's flag marks the agent for follow-up, and shows its key", async () => {
+  const toggle = vi.fn();
+  const { rerender, props } = await show(pane("builder-3"), { mark: { on: false, toggle } });
+  const flag = screen.getByRole("button", { name: "Mark builder-3 for follow-up" });
+  expect(flag.getAttribute("aria-pressed")).toBe("false");
+  expect(within(flag).getByText("⌘⇧L")).toBeInTheDocument();
+  fireEvent.click(flag);
+  expect(toggle).toHaveBeenCalledTimes(1);
+  rerender(<AgentPanel {...props} mark={{ on: true, toggle }} />);
+  expect(flag.getAttribute("aria-pressed")).toBe("true");
+  expect(within(flag).getByText("Remove the mark")).toBeInTheDocument();
+});
