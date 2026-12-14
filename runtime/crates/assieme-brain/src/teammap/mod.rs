@@ -388,13 +388,14 @@ impl Brain {
         Ok(json!({"roles": out, "ready": ready}))
     }
 
-    /// Send the notes held for an agent now, instead of with its next turn.
+    /// Deliver now: sends what is held for an agent, with the person's unsent text set aside.
     pub fn send_held(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
-        let sent = quiet::send_now(&quiet::real(text(&row, "cwd")));
-        if sent > 0 {
+        let (address, cwd) = (text(&row, "address"), quiet::real(text(&row, "cwd")));
+        let got = quiet::send_now(&self.rt, address, &cwd, role, quiet::SEND_NOW_FOR);
+        if got.sent > 0 {
             live::record(live::Record {
                 action: "deliver",
                 agent: role,
@@ -403,7 +404,7 @@ impl Brain {
                 ..Default::default()
             });
         }
-        Ok(json!({"sent": sent}))
+        Ok(json!({"sent": got.sent, "at": panes::hhmm(Timestamp::now()), "text": got.text, "detail": got.detail}))
     }
 
     /// Saved teams that aren't running, last stopped first, with their last run. Teams last active before Clear

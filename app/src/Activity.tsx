@@ -3,7 +3,7 @@ import { activityList, heldSendNow, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
 import { dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, withCode } from "./ui";
 import "./Activity.css";
 import { usePoll } from "./usePoll";
 
@@ -78,8 +78,8 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
   const sendNow = async (r: ActivityRow) => {
     if (!team || !r.held_for) return;
     try {
-      const { sent } = await heldSendNow(team, r.held_for);
-      note(r, sent === 1 ? "1 held message sent." : `${sent} held messages sent.`);
+      const { sent, detail } = await heldSendNow(team, r.held_for);
+      note(r, [(sent || !detail) && (sent === 1 ? "1 held message sent." : `${sent} held messages sent.`), detail].filter(Boolean).join(" "));
       setTick((t) => t + 1);
     } catch (e) {
       note(r, errorText(e));
@@ -116,7 +116,7 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
                 <span className="activity-mark">{r.by === "auto" && <AssiemeBadge />}</span>
                 <div className="activity-text">
                   <Lines row={r} />
-                  {r.id && notes[r.id] && <span className="activity-sub activity-note">{notes[r.id]}</span>}
+                  {r.id && notes[r.id] && <span className="activity-sub activity-note">{withCode(notes[r.id])}</span>}
                 </div>
                 <div className="activity-actions">
                   {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Send now</Key>}

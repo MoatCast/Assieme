@@ -39,6 +39,15 @@ test("a held pair reads as one sentence", () => {
     .toBe("reviewer 41 wake-ups an hour with no work → Assieme held reviewer's routine notes until builder-1 was free");
 });
 
+test("Send now says what keeps the messages, and can be tried again", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `builder-1`'s question first." });
+  const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1" });
+  render(<FixRow row={row} team="shop" />);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Answer builder-1's question first."));
+  expect(screen.getByRole("button", { name: "Send now" })).toBeEnabled();
+});
+
 test("Send now on a held-message row sends the held messages and says how many", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 2 });
   const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1" });

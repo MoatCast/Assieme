@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, Spinner } from "./ui";
+import { AssiemeBadge, Key, Spinner, withCode } from "./ui";
 import "./FixRow.css";
 import { errorText, lowerFirst, tokens } from "./format";
 
@@ -49,8 +49,9 @@ function SendNow({ team, role, onChanged }: { team: string; role: string; onChan
     setState("busy");
     try {
       const r = await heldSendNow(team, role);
-      setState("sent");
-      setNote(r.sent === 1 ? "1 message sent" : `${r.sent} messages sent`);
+      setState(r.detail ? "idle" : "sent"); // some still wait: it can be tried again
+      const sent = r.sent === 1 ? "1 message sent" : `${r.sent} messages sent`;
+      setNote(!r.detail ? sent : r.sent ? `${sent}. ${r.detail}` : r.detail);
       onChanged?.();
     } catch (e) {
       setState("idle");
@@ -60,7 +61,7 @@ function SendNow({ team, role, onChanged }: { team: string; role: string; onChan
   return (
     <>
       {state !== "sent" && <Key size="sm" disabled={state === "busy"} onClick={() => void send()}>Send now</Key>}
-      {note && <span className="fix-note" role="status">{note}</span>}
+      {note && <span className="fix-note" role="status">{withCode(note)}</span>}
     </>
   );
 }

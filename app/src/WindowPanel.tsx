@@ -10,7 +10,7 @@ import { failedStart, ran, type ListModel } from "./listModel";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import Terminals from "./Terminals";
-import { Key, TextAction } from "./ui";
+import { Key, TextAction, withCode } from "./ui";
 import Unreachable from "./Unreachable";
 
 /** A row with no pane yet (an agent still starting) still opens a panel. */
@@ -36,7 +36,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
     <>
       {offline && <div className="panel-offline"><Offline team /></div>}
       {map.unreachable && <div className="panel-away"><Unreachable line={map.unreachable} onRetried={refresh} /></div>}
-      {failure && <p className="panel-failed" role="alert">{failure}</p>}
+      {failure && <p className="panel-failed" role="alert">{withCode(failure)}</p>}
       {review}
       {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
       {!review && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}

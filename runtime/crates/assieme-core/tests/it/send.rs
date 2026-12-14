@@ -830,3 +830,291 @@ fn force_at_a_dialog_still_waits_for_quiet() {
     assert!(start.elapsed() >= Duration::from_millis(400), "sent after {:?}", start.elapsed());
     a.gets("5a 5a 0d");
 }
+
+// Deliver now (`deliver: "set_aside"`). The recordings ask for a keyboard mode where these are Ctrl+S and Ctrl+C.
+const CTRL_S: &str = "1b 5b 31 31 35 3b 35 75";
+const CTRL_C: &str = "1b 5b 39 39 3b 35 75";
+/// Each agent's key, its screen once the text is set aside, its screen after the message, and where the text went.
+const ASIDE: [(&str, &str, &str, &str, &str); 2] =
+    [("claude", CTRL_S, "ctrl_s", "one_letter", "back"), ("codex", CTRL_C, "cleared_ctrl_c", "sent", "history")];
+
+/// Asks for `texts` to go in one after another, the person's text set aside for each, and returns the replies.
+fn aside(s: &Session, t: &str, texts: &'static [&str]) -> std::thread::JoinHandle<Vec<Value>> {
+    let (mut conn, t) = (s.connect(), t.to_string());
+    std::thread::spawn(move || {
+        let ask =
+            |text: &&str| conn.call(1, "terminal.send", json!({"terminal": t, "text": text, "deliver": "set_aside"}));
+        texts.iter().map(ask).collect()
+    })
+}
+
+/// The reply to a refused one: its kind and its message.
+fn why(replies: std::thread::JoinHandle<Vec<Value>>) -> (String, String) {
+    let error = replies.join().unwrap().remove(0)["error"].take();
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    (word(&error["data"]["kind"]), word(&error["message"]))
+}
+
+fn cannot_clear() -> (String, String) {
+    ("draft".into(), "The prompt could not be cleared.".into())
+}
+
+/// Claude Code's prompt between its ruled lines, `mark` first, with `above` in the row over them.
+fn claude_prompt(above: &str, mark: char, text: &str) -> Vec<u8> {
+    let rule = "─".repeat(100);
+    format!("{above:>100}\r\n{rule}\r\n{mark} {text}\r\n{rule}\r\n").into_bytes()
+}
+
+#[test]
+fn set_aside_clears_claude_with_ctrl_s_and_types() {
+    set_aside_clears(0);
+}
+
+#[test]
+fn set_aside_clears_codex_with_ctrl_c_and_types() {
+    set_aside_clears(1);
+}
+
+fn set_aside_clears(which: usize) {
+    let (kind, key, cleared, after, text) = ASIDE[which];
+    let s = agents();
+    let mut a = agent(&s, kind, "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    let sent = aside(&s, &a.t, &["ZZ"]);
+    a.gets(key);
+    a.show(&s, cleared);
+    a.gets("5a 5a");
+    a.show(&s, "esc_once"); // the paste
+    a.show_after_enter(&s, 1, Duration::from_millis(300), after);
+    let reply = sent.join().unwrap().remove(0);
+    assert_eq!(reply["result"]["text"], text, "{reply}");
+    assert_eq!(a.got(), format!("78 {key} 5a 5a 0d"));
+}
+
+#[test]
+fn set_aside_presses_no_key_on_an_empty_prompt() {
+    let s = agents();
+    for (kind, ..) in ASIDE {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x\x7f", "cleared_ctrl_w");
+        let reply = aside(&s, &a.t, &["ZZ"]).join().unwrap().remove(0);
+        assert!(reply["result"].is_object() && reply["result"].get("text").is_none(), "{reply}");
+        a.gets("0d");
+        assert_eq!(a.got(), "78 7f 5a 5a 0d", "{kind}");
+    }
+}
+
+#[test]
+fn set_aside_types_no_message_if_text_stays() {
+    let s = agents();
+    for (kind, key, ..) in ASIDE {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x", "one_letter");
+        assert_eq!(why(aside(&s, &a.t, &["ZZ"])), cannot_clear());
+        std::thread::sleep(Duration::from_millis(500)); // nothing may follow
+        assert_eq!(a.got(), format!("78 {key}"), "{kind}");
+        refused(&s, &[&a.t, "ZZ"]); // and the text still counts
+    }
+}
+
+#[test]
+fn set_aside_holds_the_persons_keys_until_it_is_done() {
+    for (kind, key, cleared, after, _) in ASIDE {
+        for clears in [true, false] {
+            let s = agents();
+            let mut a = agent(&s, kind, "hint");
+            let mut person = a.person(&s);
+            a.typed(&s, &mut person, b"x", "one_letter");
+            let sent = aside(&s, &a.t, &["ZZ"]);
+            a.gets(key);
+            person.typed(b"y");
+            if clears {
+                a.show(&s, cleared);
+                a.show_after_enter(&s, 1, Duration::from_millis(300), after);
+            }
+            assert_eq!(sent.join().unwrap()[0]["result"].is_object(), clears, "{kind}");
+            let want = format!("78 {key} {}79", if clears { "5a 5a 0d " } else { "" });
+            a.gets(&want);
+            assert_eq!(a.got(), want, "{kind}");
+        }
+    }
+}
+
+#[test]
+fn the_second_message_waits_for_the_text_to_return() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    let sent = aside(&s, &a.t, &["ZZ"]);
+    a.gets(CTRL_S);
+    a.show(&s, "ctrl_s");
+    a.gets("5a 5a");
+    a.show(&s, "esc_once"); // the paste: text, but not the person's
+    a.show_after_enter(&s, 1, Duration::from_millis(200), "ctrl_s");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!sent.is_finished(), "done before the text was back");
+    a.show(&s, "one_letter");
+    assert_eq!(sent.join().unwrap()[0]["result"]["text"], "back");
+}
+
+#[test]
+fn set_aside_says_when_the_text_stays_away() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    let sent = aside(&s, &a.t, &["ZZ"]);
+    a.gets(CTRL_S);
+    a.show(&s, "ctrl_s");
+    a.show_after_enter(&s, 1, Duration::ZERO, "sent");
+    assert_eq!(sent.join().unwrap()[0]["result"]["text"], "away");
+}
+
+#[test]
+fn a_key_typed_during_the_first_message_is_not_joined() {
+    let s = agents();
+    for (kind, key, cleared, after, text) in ASIDE {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x", "one_letter");
+        let sent = aside(&s, &a.t, &["ZZ", "YY"]);
+        a.gets(key);
+        a.show(&s, cleared);
+        a.gets("5a 5a");
+        person.typed(b"x");
+        a.show_after_enter(&s, 1, Duration::from_millis(300), after);
+        a.gets("0d 78");
+        std::thread::sleep(Duration::from_secs(1));
+        a.show(&s, "esc_once"); // only now it is drawn
+        a.gets(&format!("0d 78 {key}"));
+        a.show(&s, cleared);
+        a.show_after_enter(&s, 2, Duration::from_millis(300), if kind == "claude" { "esc_once" } else { after });
+        let replies = sent.join().unwrap();
+        assert!(replies.iter().all(|r| r["result"]["text"] == text), "{kind}: {replies:?}");
+        assert_eq!(a.got(), format!("78 {key} 5a 5a 0d 78 {key} 59 59 0d"), "{kind}");
+    }
+}
+
+#[test]
+fn the_persons_own_ctrl_s_text_is_not_joined() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\x13", "ctrl_s");
+    let sent = aside(&s, &a.t, &["ZZ", "YY"]);
+    a.show_after_enter(&s, 1, Duration::from_millis(300), "sent");
+    std::thread::sleep(Duration::from_millis(700));
+    a.show(&s, "one_letter"); // 1 s after Enter
+    a.gets(&format!("0d {CTRL_S}"));
+    a.show(&s, "ctrl_s");
+    a.show_after_enter(&s, 2, Duration::from_millis(300), "one_letter");
+    let replies = sent.join().unwrap();
+    assert!(replies[0]["result"].get("text").is_none() && replies[1]["result"]["text"] == "back", "{replies:?}");
+    assert_eq!(a.got(), format!("78 13 5a 5a 0d {CTRL_S} 59 59 0d"));
+}
+
+#[test]
+fn set_aside_never_replaces_text_the_person_set_aside() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"a", "one_letter");
+    a.typed(&s, &mut person, b"\x13", "ctrl_s");
+    person.typed(b"b");
+    a.gets("61 13 62");
+    for above in ["draft stashed", "ctrl+y to paste deleted text · draft stashed"] {
+        a.draw(&s, &claude_prompt(above, '❯', "b"), "idle");
+        let refused = why(aside(&s, &a.t, &["ZZ"]));
+        assert_eq!(refused, ("draft".into(), "Text is already set aside there.".into()));
+        assert_eq!(a.got(), "61 13 62");
+    }
+    a.typed(&s, &mut person, b"\r", "one_letter"); // "b" is sent, and "a" is back
+    let sent = aside(&s, &a.t, &["ZZ"]);
+    a.gets(CTRL_S);
+    a.show(&s, "ctrl_s");
+    a.show_after_enter(&s, 2, Duration::from_millis(300), "one_letter");
+    assert_eq!(sent.join().unwrap()[0]["result"]["text"], "back");
+}
+
+#[test]
+fn set_aside_presses_no_key_when_a_menu_may_hide_the_sign() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "slash_menu_open");
+    assert_eq!(why(aside(&s, &a.t, &["ZZ"])), cannot_clear());
+    for (mark, text) in [('❯', "/co"), ('❯', "look at /co"), ('❯', "see @"), ('❯', "! ls"), ('!', "ls")] {
+        a.draw(&s, &claude_prompt("", mark, text), "idle");
+        assert_eq!(why(aside(&s, &a.t, &["ZZ"])), cannot_clear(), "{mark} {text}");
+    }
+    assert_eq!(a.got(), "78");
+}
+
+#[test]
+fn set_aside_presses_no_key_in_shell_mode_without_text() {
+    let s = agents();
+    for (kind, ..) in ASIDE {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"!", "shell_mode_empty");
+        assert_eq!(why(aside(&s, &a.t, &["ZZ"])), cannot_clear());
+        assert_eq!(a.got(), "21", "{kind}");
+    }
+}
+
+#[test]
+fn set_aside_is_refused_for_other_programs_and_dialogs() {
+    let s = agents();
+    let other = s.json(&["run", "--bg", "--label", "assieme.kind=zsh", "sh", "-c", BYTES]);
+    let other = other["address"].as_str().unwrap();
+    let mut person = Viewer::attach(&s, other, 80, 24, json!({}));
+    press(&s, other, &mut person, b"x");
+    assert_eq!(
+        why(aside(&s, other, &["ZZ"])),
+        ("draft".into(), "Not typed: a person's unsent text is in the prompt.".into())
+    );
+    assert_eq!(text(&s, other).split_whitespace().last(), Some("78"));
+    for (kind, ..) in ASIDE {
+        let mut a = agent(&s, kind, "hint");
+        let mut person = a.person(&s);
+        a.typed(&s, &mut person, b"x", "one_letter");
+        a.show_as(&s, "permission_dialog", "blocked");
+        assert_eq!(why(aside(&s, &a.t, &["ZZ"])).0, "blocked");
+        assert_eq!(a.got(), "78", "{kind}");
+    }
+}
+
+#[test]
+fn set_aside_is_refused_while_the_person_types() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    let sent = aside(&s, &a.t, &["ZZ"]);
+    while !sent.is_finished() {
+        a.typed(&s, &mut person, b"y", "one_letter"); // each key drawn: only its age keeps the prompt as it is
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert_eq!(why(sent).0, "draft");
+    assert!(!a.got().contains(CTRL_S) && !a.got().contains("5a"), "{}", a.got());
+}
+
+#[test]
+fn set_aside_goes_with_no_condition() {
+    let s = agents();
+    let a = agent(&s, "claude", "hint");
+    for (more, value) in [("wait", json!(true)), ("force", json!(true)), ("if", json!("idle"))] {
+        let mut ask = json!({"terminal": a.t, "text": "ZZ", "deliver": "set_aside"});
+        ask[more] = value;
+        let reply = s.connect().call(1, "terminal.send", ask);
+        assert_eq!(reply["error"]["data"]["kind"], "invalid_params", "{more}: {reply}");
+        assert_eq!(reply["error"]["message"], "deliver set_aside can't be combined with wait, force or if");
+    }
+    assert!(!s.asm(&["send", "--deliver", "set_aside", &a.t, "ZZ"]).status.success(), "offered on the command line");
+    assert_eq!(a.got(), "");
+}

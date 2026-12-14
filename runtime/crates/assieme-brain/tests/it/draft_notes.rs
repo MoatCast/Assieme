@@ -325,7 +325,7 @@ fn quiet_notes_wait_behind_held_messages() {
     w.hold(&["a"]);
     round();
     assert!(!calls().contains("send"), "went before the held message: {}", calls());
-    assert_eq!(quiet::send_now(&quiet::real("/w/shop")), 0);
+    assert_eq!(deliver_now(&w.rt).0, 0);
     assert_eq!(file().len(), 2);
     prompt_empty(&w.core);
     assert_eq!(round(), [json!(["t7", 1, "draft"]), json!(["t7", 1, "overdue"])]);
@@ -590,4 +590,203 @@ fn a_message_waits_as_long_as_the_text_does() {
     assert_eq!(file().len(), 1);
     prompt_empty(&w.core);
     assert_eq!(round_at(SignedDuration::from_hours(24 * 30)).len(), 1);
+}
+
+/// Deliver now on `planner`, for at most `limit`.
+fn deliver_now_for(rt: &Runtime, limit: Duration) -> (usize, Option<String>, String) {
+    let got = quiet::send_now(rt, "t7", &quiet::real("/w/shop"), "planner", limit);
+    (got.sent, got.text, got.detail)
+}
+
+fn deliver_now(rt: &Runtime) -> (usize, Option<String>, String) {
+    deliver_now_for(rt, quiet::SEND_NOW_FOR)
+}
+
+fn some(text: &str) -> Option<String> {
+    Some(text.into())
+}
+
+/// `planner`'s brief waits for a person's unsent text.
+fn brief_behind_text(k: &Kit, core: &FakeCore, rt: &Runtime) {
+    let mut unbriefed = terminal("planner", 1000);
+    unbriefed["labels"]["assieme.briefed"] = json!("");
+    core.answer("terminal.get", unbriefed);
+    let key = format!("t|{}|t7", rt.sock.display());
+    let brief = json!({key: {"session": "t", "sock": rt.sock, "address": "t7", "folder": k.teams.join("shop"),
+                             "role": "planner", "task": null, "goal": false, "cont": false, "trusted": true,
+                             "since_ms": 1, "sent": false, "draft": true}});
+    quiet::write_json(&quiet::state_dir().join("briefs/.pending/pending.json"), &brief).unwrap();
+}
+
+#[test]
+fn deliver_now_sends_all_oldest_first() {
+    let k = kit_with(PLANNER, &[("planner", "Plan.")], &["claude"]);
+    std::fs::create_dir_all(quiet::state_dir()).unwrap();
+    let (core, rt) = crate::agent_start::core(&k, vec![], "");
+    let calls = asm_on_path(&k.t, 0);
+    core.answer("terminal.get", terminal("planner", 1000));
+    text_in_prompt(&core);
+    quiet_note("t7", "quiet one");
+    quiet_note("t7", "quiet two");
+    for text in ["a", "b"] {
+        assert!(matches!(quiet::send_or_hold(&rt, "t7", text, &APP).unwrap(), Went::Held));
+    }
+    brief_behind_text(&k, &core, &rt);
+    core.answer("terminal.send", json!({"text": "back"}));
+    core.log.lock().unwrap().clear();
+    assert_eq!(deliver_now(&rt), (5, some("back"), String::new()));
+    let got = texts_to(&core, "t7");
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert!(got[0].contains("Plan.") && got[1] == "a" && got[2] == "b", "{got:?}");
+    assert!(got[3].contains("quiet one") && got[3].contains("quiet two"), "{got:?}");
+    assert!(core.calls("terminal.send").iter().all(|c| c["deliver"] == "set_aside"), "a person's text can be there");
+    assert!(file().is_empty() && team::pending_brief(&rt, "t7").is_none() && !calls().contains("send"));
+}
+
+#[test]
+fn deliver_now_tries_a_refused_brief_once() {
+    let k = kit_with(PLANNER, &[("planner", "Plan.")], &["claude"]);
+    std::fs::create_dir_all(quiet::state_dir()).unwrap();
+    let (core, rt) = crate::agent_start::core(&k, vec![], "");
+    brief_behind_text(&k, &core, &rt);
+    core.refuse("terminal.send", "unavailable", "t7 is still starting");
+    core.log.lock().unwrap().clear();
+    assert_eq!(deliver_now(&rt), (0, None, "t7 is still starting".to_string()));
+    assert_eq!(core.calls("terminal.send").len(), 1);
+    assert_eq!(team::pending_brief(&rt, "t7"), Some(false), "it still waits");
+}
+
+#[test]
+fn deliver_now_stops_when_the_text_stays_away() {
+    let w = world();
+    let _calls = asm_on_path(&w.t, 0);
+    quiet_note("t7", "quiet one");
+    w.hold(&["a", "b"]);
+    prompt_empty(&w.core);
+    w.core.answer("terminal.send", json!({"text": "away"}));
+    w.forget_calls();
+    assert_eq!(deliver_now(&w.rt), (1, some("away"), String::new()));
+    assert_eq!((w.sent(), texts(&file())), (vec!["a".to_string()], vec!["quiet one", "b"]));
+}
+
+#[test]
+fn deliver_now_keeps_saying_where_the_text_went() {
+    let w = world();
+    w.hold(&["a", "b"]);
+    prompt_empty(&w.core);
+    w.core.answer_each("terminal.send", |n, _| if n == 1 { json!({"text": "history"}) } else { json!({}) });
+    assert_eq!(deliver_now(&w.rt), (2, some("history"), String::new()));
+}
+
+#[test]
+fn deliver_now_reports_what_keeps_a_message() {
+    let w = world();
+    let _calls = asm_on_path(&w.t, 0);
+    quiet_note("t7", "quiet one");
+    w.hold(&["a", "b"]);
+    for (kind, message, detail) in [
+        (
+            "draft",
+            "The prompt could not be cleared.",
+            "`planner`'s prompt could not be cleared. Send or clear your text.",
+        ),
+        ("draft", DRAFT, "`planner`'s prompt could not be cleared. Send or clear your text."),
+        (
+            "draft",
+            "Text is already set aside there.",
+            "You already set text aside with Ctrl+S in `planner`. Send or clear your text.",
+        ),
+        (
+            "invalid_params",
+            "unknown variant `set_aside`",
+            "`planner`'s machine has an older Assieme. Send or clear your text.",
+        ),
+        ("blocked", "t7 is blocked (permission)", "Answer `planner`'s question first."),
+        ("finished", "t7 has finished", "t7 has finished"),
+    ] {
+        w.core.refuse("terminal.send", kind, message);
+        w.forget_calls();
+        assert_eq!(deliver_now(&w.rt), (0, None, detail.to_string()));
+        assert_eq!((w.sent(), file().len()), (vec!["a".to_string()], 3), "{message}");
+    }
+}
+
+#[test]
+fn deliver_now_stops_after_40_seconds() {
+    assert_eq!(quiet::SEND_NOW_FOR, Duration::from_secs(40)); // the app waits 70 s
+    let w = world();
+    w.hold(&["a", "b", "c"]);
+    prompt_empty(&w.core);
+    w.core.answer_each("terminal.send", |_, _| {
+        std::thread::sleep(Duration::from_millis(300));
+        json!({})
+    });
+    w.forget_calls();
+    assert_eq!(deliver_now_for(&w.rt, Duration::from_millis(450)), (2, None, String::new()));
+    assert_eq!((w.sent(), texts(&file())), (vec!["a".to_string(), "b".into()], vec!["c"]));
+
+    // the time it waits behind another delivery counts
+    w.hold(&["d"]);
+    w.forget_calls();
+    std::thread::scope(|s| {
+        s.spawn(round);
+        testkit::wait_until("the round at its first message", Duration::from_secs(5), || w.sent() == ["c"]);
+        let late = "Assieme is still delivering other messages. Try again in a moment.";
+        assert_eq!(deliver_now_for(&w.rt, Duration::from_millis(50)), (0, None, late.to_string()));
+    });
+    assert_eq!(w.sent(), ["c", "d"], "only by the round");
+}
+
+#[test]
+fn deliver_now_on_a_paused_agent_sends_no_message() {
+    for name in ["budgets.json", "fixes.json"] {
+        let w = world();
+        let _calls = asm_on_path(&w.t, 0);
+        w.hold(&["Tests pass"]);
+        quiet_note("t7", "quiet one");
+        prompt_empty(&w.core);
+        pause(name);
+        w.forget_calls();
+        let detail = "`planner` is paused. It gets its messages when it carries on.";
+        assert_eq!(deliver_now(&w.rt), (0, None, detail.to_string()), "{name}");
+        assert_eq!((w.sent(), in_pause(name).as_array().unwrap().len()), (vec![], 1), "{name}");
+        assert_eq!(texts(&file()), ["quiet one"], "{name}");
+    }
+}
+
+#[test]
+fn deliver_now_says_so_when_the_agent_is_not_ready() {
+    let w = world();
+    w.hold(&["a"]);
+    prompt_empty(&w.core);
+    owed(&w, None); // its brief is still to come, and not because of a person's text
+    w.forget_calls();
+    assert_eq!(deliver_now(&w.rt), (0, None, "`planner` can't take messages yet. Try again in a moment.".to_string()));
+    assert_eq!((w.sent(), file().len()), (vec![], 1));
+}
+
+/// Two agents can share a folder, and each has its own prompt.
+#[test]
+fn deliver_now_types_to_the_agent_it_is_for_only() {
+    let w = world();
+    let _calls = asm_on_path(&w.t, 0);
+    quiet_note("t7", "mine");
+    quiet_note("t8", "a neighbour's");
+    w.core.answer_each("terminal.get", |_, p| {
+        let mut t = terminal("planner", 1000);
+        t["address"] = p["terminal"].clone();
+        t
+    });
+    prompt_empty(&w.core);
+    w.forget_calls();
+    assert_eq!(deliver_now(&w.rt), (1, None, String::new()));
+    assert_eq!(w.core.calls("terminal.send").iter().filter(|c| c["terminal"] != "t7").count(), 0);
+    assert_eq!(texts(&file()), ["a neighbour's"]);
+    text_in_prompt(&w.core);
+    quiet::send_or_hold(&w.rt, "t8", "held for t8", &APP).unwrap();
+    w.core.answer("terminal.send", json!({}));
+    w.forget_calls();
+    assert_eq!(deliver_now(&w.rt), (0, None, String::new()));
+    assert!(w.sent().is_empty());
+    assert_eq!(texts(&file()), ["a neighbour's", "held for t8"]);
 }

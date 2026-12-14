@@ -436,8 +436,11 @@ export type Improvement = { team: string; found: boolean; findings: Finding[]; i
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
 export const teamImproveApply = (team: string, ids: string[]) =>
   call<{ ok: boolean; applied: { id: string; entry: string }[] }>("team.improve_apply", { team, ids });
-/** Deliver the messages held for a busy agent now instead of on its next pause. */
-export const heldSendNow = (team: string, role: string) => call<{ sent: number }>("held.send_now", { team, role }, 70);
+/** What Deliver now did: how many messages went in and when, where the person's unsent text is now (null: it was not
+ *  moved), and what keeps the messages that still wait. */
+export type SentNow = { sent: number; at: string; text: "back" | "history" | "away" | null; detail: string };
+/** Deliver what is held for an agent now, with the person's unsent text set aside. */
+export const heldSendNow = (team: string, role: string) => call<SentNow>("held.send_now", { team, role }, 70);
 
 // ---- One agent
 export const paneAct = (a: { team: string; role: string; fix: string; button: string }) =>

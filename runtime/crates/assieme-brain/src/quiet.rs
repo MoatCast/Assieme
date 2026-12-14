@@ -5,6 +5,7 @@ use crate::util::lock;
 pub use assieme_core::brain::dir as state_dir;
 use serde_json::json;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const MAX_HOLD: f64 = 20.0 * 60.0; // deliver anyway after this, even if the receiver stays idle
 const GIVE_UP_AFTER: f64 = 24.0 * 3600.0; // notes for an agent that has gone wait this long, in case it comes back
@@ -372,14 +373,28 @@ fn batch_text(notes: &[Value]) -> String {
     text
 }
 
-/// The messages that wait for a person's text: to each terminal one by one, oldest first, until one can't go.
-fn deliver_drafts(now: f64, seen_ms: i64, on_batch: Option<&OnBatch>, on_give_up: Option<&OnGiveUp>) -> Vec<Value> {
+/// Types a text to a terminal.
+pub type SendTo<'a> = dyn FnMut(&Runtime, &str, &str) -> Result<(), RuntimeError> + 'a;
+
+/// The messages that wait for a person's text: to each terminal (or `only` this session's) one by one with `send`,
+/// oldest first, until one can't go.
+fn deliver_drafts(
+    now: f64,
+    seen_ms: i64,
+    only: Option<(&str, &str)>,
+    send: &mut SendTo,
+    on_batch: Option<&OnBatch>,
+    on_give_up: Option<&OnGiveUp>,
+) -> Vec<Value> {
     let mut waiting: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
     for n in notes().into_iter().filter(is_draft) {
         waiting.entry((session(&n).into(), n["to"].as_str().unwrap_or("").into())).or_default().push(n);
     }
     let mut sent = vec![];
     for ((session, to), notes) in waiting {
+        if only.is_some_and(|only| only != (session.as_str(), to.as_str())) {
+            continue;
+        }
         if notes.iter().any(|n| crate::comeback::holds_note(n, seen_ms)) {
             continue; // its receiver may return
         }
@@ -418,7 +433,7 @@ fn deliver_drafts(now: f64, seen_ms: i64, on_batch: Option<&OnBatch>, on_give_up
                 Err(_) => break,
             }
             let from = Sender { name: n["from"].as_str().unwrap_or(""), caller: n["caller"].as_str() };
-            if rt.send(&to, &typed(n["text"].as_str().unwrap_or(""), &from), 30.0).is_err() {
+            if send(&rt, &to, &typed(n["text"].as_str().unwrap_or(""), &from)).is_err() {
                 break;
             }
             let _ = forget_delivered(std::slice::from_ref(&n));
@@ -476,7 +491,8 @@ pub fn deliver(
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
     let _ = edit(|_| {}); // what went while the file could not be written
-    let mut sent = deliver_drafts(now, seen_ms, on_batch, on_give_up);
+    let mut send = |rt: &Runtime, to: &str, text: &str| rt.send(to, text, 30.0).map(drop);
+    let mut sent = deliver_drafts(now, seen_ms, None, &mut send, on_batch, on_give_up);
     let drafts: Vec<Value> = notes().into_iter().filter(is_draft).collect();
     let by_cwd: BTreeMap<String, &Agent> =
         agents.iter().filter_map(|a| a.cwd.as_deref().filter(|c| !c.is_empty()).map(|c| (real(c), a))).collect();
@@ -762,27 +778,97 @@ pub fn urgent(text: &str) -> bool {
     t.ends_with('?') || t.to_uppercase().starts_with("URGENT") || t.starts_with('!')
 }
 
-/// Send every note held for the agents in `to_cwd` now, whether or not they are busy. How many notes went.
-pub fn send_now(to_cwd: &str) -> usize {
+/// How long after the click Deliver now may still start a message: the app waits 70 s for its answer.
+pub const SEND_NOW_FOR: Duration = Duration::from_secs(40);
+
+/// What Deliver now did: how many messages went in, where the person's text is then ("back", "history" or "away";
+/// None: it was not moved), and what keeps the messages that still wait.
+#[derive(Debug, Default)]
+pub struct SentNow {
+    pub sent: usize,
+    pub text: Option<String>,
+    pub detail: String,
+}
+
+/// Deliver now: sends all that is held for `role`, the agent at `address`, whether or not it is busy, and sets a
+/// person's unsent text aside for each message. Its brief first, then what waits for the text, then its quiet notes.
+/// Stops at the first that can't go, and while the person's text is away: it could join the next message.
+pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Duration) -> SentNow {
+    let clicked = Instant::now();
     let _one = lock(&DELIVERING);
+    let (mut done, mut stopped) = (SentNow::default(), false);
+    let mut aside = |rt: &Runtime, to: &str, text: &str| {
+        if stopped || clicked.elapsed() >= limit {
+            return Err(RuntimeError::new("stopped", "", ""));
+        }
+        match rt.send_aside(to, text) {
+            Ok(got) => {
+                done.sent += 1;
+                done.text = got["text"].as_str().map(String::from).or(done.text.take());
+                stopped = got["text"] == "away";
+                Ok(())
+            }
+            Err(e) => {
+                stopped = true;
+                done.detail = why_not(role, &e);
+                Err(e)
+            }
+        }
+    };
+    crate::team::deliver_brief(rt, address, &mut aside);
+    let held = || draft_notes(&rt.session, address).len();
+    let (now, before) = (epoch(None), held());
+    let went = deliver_drafts(now, (now * 1000.0) as i64, Some((&rt.session, address)), &mut aside, None, None);
+    let went = went.first().map_or(0, |w| w[1].as_u64().unwrap_or(0) as usize);
+    let paused = before > held() + went;
+    let first = crate::team::pending_brief(rt, address) == Some(false); // its brief is still to come
+    let more = if paused || first { 0 } else { quiet_now(rt, address, to_cwd, &mut aside) };
+    done.sent += more;
+    if done.sent == 0 && done.detail.is_empty() {
+        done.detail = if paused {
+            format!("`{role}` is paused. It gets its messages when it carries on.")
+        } else if clicked.elapsed() >= limit {
+            "Assieme is still delivering other messages. Try again in a moment.".into()
+        } else if held() > 0 || first {
+            format!("`{role}` can't take messages yet. Try again in a moment.")
+        } else {
+            String::new()
+        };
+    }
+    done
+}
+
+/// Why a message did not go in with Deliver now, in the person's words.
+fn why_not(role: &str, e: &RuntimeError) -> String {
+    match e.kind.as_str() {
+        "draft" if e.message == assieme_core::prompt::ASIDE => {
+            format!("You already set text aside with Ctrl+S in `{role}`. Send or clear your text.")
+        }
+        "draft" => format!("`{role}`'s prompt could not be cleared. Send or clear your text."),
+        "invalid_params" => format!("`{role}`'s machine has an older Assieme. Send or clear your text."),
+        "blocked" => format!("Answer `{role}`'s question first."),
+        _ => e.message.clone(),
+    }
+}
+
+/// Sends the quiet notes held for the agent at `address` as one batch. How many there were beyond the first.
+fn quiet_now(rt: &Runtime, address: &str, to_cwd: &str, send: &mut SendTo) -> usize {
     let Some(asm) = real_asm() else { return 0 };
     let (drafts, notes): (Vec<Value>, Vec<Value>) =
         held().remove(to_cwd).unwrap_or_default().into_iter().partition(is_draft);
-    let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new();
-    for n in notes.into_iter().filter(|n| !behind(n, &drafts)) {
-        batches
-            .entry((n["session"].as_str().map(String::from), n["to"].as_str().unwrap_or("").into()))
-            .or_default()
-            .push(n);
+    let mut batches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for n in notes.into_iter().filter(|n| session(n) == rt.session && !behind(n, &drafts)) {
+        batches.entry(n["to"].as_str().unwrap_or("").into()).or_default().push(n);
     }
-    let targets: BTreeSet<String> = batches.keys().map(|k| k.1.clone()).collect();
-    let mut sent = 0;
+    let targets: BTreeSet<String> = batches.keys().cloned().collect();
+    let mut more = 0;
     for notes in batches.values() {
         let Some(to) = target(&asm, notes, &targets, false) else { continue }; // gone: the deliverer gives up on it
-        if capture(&asm, &["send", &to, &batch_text(notes)], &env(&notes[notes.len() - 1]), 60).is_some() {
+        // a note can name its receiver, and agents can share a folder: only this one's prompt may be cleared
+        if rt.get(&to).is_ok_and(|t| t["address"] == address) && send(rt, address, &batch_text(notes)).is_ok() {
             let _ = forget_delivered(notes);
-            sent += notes.len();
+            more += notes.len() - 1;
         }
     }
-    sent
+    more
 }

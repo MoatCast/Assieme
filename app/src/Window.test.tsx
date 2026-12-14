@@ -206,7 +206,7 @@ test("the palette's Answers send an open question's option with one Return", asy
 });
 
 test("⌘⌥1–4 open the views; ⌘⇧M sends the selected agent's held messages and says so politely", async () => {
-  b.heldSendNow.mockResolvedValue({ sent: 1 });
+  b.heldSendNow.mockResolvedValue({ sent: 1, at: "14:32", text: "back", detail: "" });
   await show(ASKING);
   fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
   expect(screen.getByTestId("panel-board")).toBeInTheDocument();
@@ -215,7 +215,15 @@ test("⌘⌥1–4 open the views; ⌘⇧M sends the selected agent's held messag
   fireEvent.click(screen.getByRole("button", { name: /builder-1, working/ }));
   await act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
-  expect(screen.getByRole("status").textContent).toBe("1 held message sent");
+  expect(screen.getByRole("status").textContent).toBe("Delivered at 14:32. Your text is back in the prompt.");
+});
+
+test("⌘⇧M shows what keeps the messages", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `planner`'s question first." });
+  await show(ASKING);
+  await act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
+  expect(screen.getByRole("alert").textContent).toBe("Answer planner's question first.");
+  expect(screen.getByRole("status").textContent).toBe("");
 });
 
 test("escape closes the palette and restores focus", async () => {

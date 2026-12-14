@@ -2,8 +2,9 @@
 .message-waiting { display: flex; flex-direction: column; flex-shrink: 0; max-height: 50%; background: var(--color-note-tint); border-top: 1px solid var(--color-note-border);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); overflow-wrap: anywhere; }
 .message-waiting code { font-family: var(--font-code); font-weight: 500; }
-/* In a narrow panel the action goes under the words. */
+/* In a narrow panel the actions go under the words. */
 .message-waiting-bar { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: var(--spacing-1) var(--spacing-4); padding: var(--spacing-3) var(--spacing-3_5) var(--spacing-3_5); }
+.message-waiting-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-4); }
 .message-waiting-words { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1 1 calc(10 * var(--leading-sm)); min-width: 0; }
 .message-waiting-title { color: var(--color-note-text); font-weight: 600; }
 .message-waiting .ui-text-action { flex-shrink: 0; padding: 0; font-size: var(--text-sm); }

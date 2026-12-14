@@ -1,6 +1,7 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecentTeams, heldSendNow, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { deliveredLine } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
@@ -156,7 +157,11 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const sendHeld = () => {
     if (!team || !selectedRole) return;
     setFailure("");
-    heldSendNow(team, selectedRole).then((r) => setSaid(r.sent === 1 ? "1 held message sent" : `${r.sent} held messages sent`), failed);
+    heldSendNow(team, selectedRole).then((r) => {
+      setSaid(r.sent ? deliveredLine(r) : r.detail ? "" : "No messages are waiting.");
+      setFailure(r.detail);
+      refresh();
+    }, failed);
   };
   const { list, panel, listed, onListKey, goAgent, goView, nextNeeds } = useWindowKeys({
     team, model, sel, select, leaveFull: () => setFull(false), enabled: !palette,

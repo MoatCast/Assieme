@@ -35,7 +35,7 @@ pub struct RuntimeError {
 }
 
 impl RuntimeError {
-    fn new(kind: &str, message: impl Into<String>, hint: &str) -> RuntimeError {
+    pub(crate) fn new(kind: &str, message: impl Into<String>, hint: &str) -> RuntimeError {
         RuntimeError { kind: kind.into(), message: message.into(), hint: hint.into() }
     }
 }
@@ -236,6 +236,12 @@ impl Runtime {
 
     pub fn send(&self, t: &str, text: &str, timeout_s: f64) -> Result<Value, RuntimeError> {
         self.call("terminal.send", json!({"terminal": t, "text": text, "timeout": number(timeout_s)}))
+    }
+
+    /// Deliver now: the core sets a person's unsent text aside with the agent's own key, then types. `text` in the
+    /// reply says where theirs is then.
+    pub fn send_aside(&self, t: &str, text: &str) -> Result<Value, RuntimeError> {
+        self.call("terminal.send", json!({"terminal": t, "text": text, "deliver": "set_aside"}))
     }
 
     pub fn keys(&self, t: &str, keys: &[&str]) -> Result<(), RuntimeError> {

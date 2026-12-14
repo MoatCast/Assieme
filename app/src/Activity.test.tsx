@@ -103,6 +103,15 @@ test("Send now on a held row sends the held messages and says how many", async (
   expect(screen.getByText("12 held messages sent.")).toBeInTheDocument();
 });
 
+test("Send now on a held row says what keeps the messages", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `planner`'s question first." });
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await act(async () => {});
+  expect(document.body.textContent).toContain("Answer planner's question first.");
+  expect(document.body.textContent).not.toContain("0 held messages");
+});
+
 test("a refusal that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
   b.heldSendNow.mockRejectedValue("no method held.send_now");
   await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner" })]);
