@@ -150,6 +150,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
                 conn: conn.clone(),
                 machine: machine.id.clone(),
                 params: json!({"terminal": "t1"}),
+                active_at: std::time::Instant::now(),
             },
         );
         assert!(relay_in(&core, &conn, 7, wire::AUTOMATIC_INPUT, b"\x1b"));
@@ -269,6 +270,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
             conn: conn.clone(),
             machine: machine.id.clone(),
             params: json!({"terminal": "t1"}),
+            active_at: std::time::Instant::now(),
         },
     );
     drop(old_rx); // The viewer survives its old line.
@@ -420,6 +422,7 @@ async fn a_reattach_that_finishes_after_its_viewer_left_ends_the_new_stream_ther
         conn: conn.clone(),
         machine: machine.id.clone(),
         params: json!({"terminal": "t1"}),
+        active_at: std::time::Instant::now(),
     };
     core.lock().relayed.insert((conn_key(&conn), 7), relayed);
     let (frames, mut rx) = mpsc::unbounded_channel();
