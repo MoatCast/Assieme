@@ -404,7 +404,7 @@ pub fn suggest(
     out
 }
 
-/// The Activity row for notes held for an agent's next turn and now delivered. `notes` are quiet's held notes.
+/// The Activity row for notes held for an agent's next turn, or behind a person's text, and now delivered. `notes` are quiet's held notes.
 pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Option<Value> {
     let last = notes.last()?;
     let mut senders = Map::new();
@@ -418,7 +418,10 @@ pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Op
     let mut extra = Map::new();
     extra.insert("to_cwd".into(), last["to_cwd"].clone());
     extra.insert("from".into(), Value::Object(senders));
-    let reason = format!("{} note(s) held for its next turn.", notes.len());
+    let reason = match why {
+        "draft" => "It waited for your unsent text.".into(),
+        _ => format!("{} note(s) held for its next turn.", notes.len()),
+    };
     Some(record(Record {
         action: "deliver",
         agent: &role,

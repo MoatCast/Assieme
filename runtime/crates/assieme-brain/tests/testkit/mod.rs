@@ -139,7 +139,11 @@ pub struct FakeCore {
     pub log: Arc<Mutex<Vec<Value>>>,
     answers: Arc<Mutex<HashMap<&'static str, Value>>>,
     each: Arc<Mutex<HashMap<&'static str, (usize, Each)>>>,
+    refused: Refusals,
 }
+
+/// The kind and text of the error a method is answered with.
+type Refusals = Arc<Mutex<HashMap<&'static str, (&'static str, &'static str)>>>;
 
 /// Answers the nth request (from 1) for a method, given its params.
 type Each = Box<dyn Fn(usize, &Value) -> Value + Send>;
@@ -168,6 +172,8 @@ impl FakeCore {
         let shared = answers.clone();
         let each: Arc<Mutex<HashMap<&'static str, (usize, Each)>>> = Arc::default();
         let by_turn = each.clone();
+        let refused = Refusals::default();
+        let refusing = refused.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let mut conn = BufReader::new(conn);
@@ -177,12 +183,18 @@ impl FakeCore {
                     kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
                     let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
                     let method = req["method"].as_str().unwrap_or_default();
+                    let kind = refusing.lock().unwrap().get(method).copied();
                     let turn = by_turn.lock().unwrap().get_mut(method).map(|(n, f)| {
                         *n += 1;
                         f(*n, &req["params"])
                     });
                     let answer = turn.or_else(|| shared.lock().unwrap().get(method).cloned());
                     let reply = match answer {
+                        _ if kind.is_some() => {
+                            let (kind, message) = kind.unwrap();
+                            json!({"jsonrpc": "2.0", "id": req["id"],
+                                   "error": {"code": -32000, "message": message, "data": {"kind": kind}}})
+                        }
                         Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
                         Some(_) => {
                             json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": message}})
@@ -196,7 +208,12 @@ impl FakeCore {
                 }
             }
         });
-        FakeCore { log, answers, each }
+        FakeCore { log, answers, each, refused }
+    }
+
+    /// Answer `method` with an error of this kind, until it is answered with [`FakeCore::answer`] again.
+    pub fn refuse(&self, method: &'static str, kind: &'static str, message: &'static str) {
+        self.refused.lock().unwrap().insert(method, (kind, message));
     }
 
     /// From now on, answer each request for `method` with `f` (its turn from 1, its params): each `terminal.run` gets
@@ -207,6 +224,7 @@ impl FakeCore {
 
     /// From now on, answer `method` with `result` (a screen that changes, say).
     pub fn answer(&self, method: &'static str, result: Value) {
+        self.refused.lock().unwrap().remove(method);
         self.answers.lock().unwrap().insert(method, result);
     }
 

@@ -54,8 +54,8 @@ fn state() -> Value {
     if s.is_object() { s } else { json!({}) }
 }
 
-fn save(state: &Value) {
-    let _ = quiet::write_json(&quiet::path(&["fixes.json"]), state);
+fn save(state: &Value) -> std::io::Result<()> {
+    quiet::write_json(&quiet::path(&["fixes.json"]), state)
 }
 
 /// team/role -> {at, of, address, stopped, notes, measured}. Damaged reads as nobody paused.
@@ -136,7 +136,7 @@ pub fn keep_failed_nudge(team: &str, role: &str, detector: &str, id: &str, now: 
         st["failed_nudges"][&agent] = json!({});
     }
     st["failed_nudges"][&agent][detector] = json!({"at": stamp(now), "id": id});
-    save(&st);
+    let _ = save(&st);
     true
 }
 
@@ -163,7 +163,7 @@ pub fn moved(team: &str, role: &str, address: &str) {
         }
     }
     if st != before {
-        save(&st);
+        let _ = save(&st);
     }
 }
 
@@ -185,7 +185,7 @@ pub fn request_pause(
     let mut st = state();
     let queued = queue(&mut st, team, role, address, session, reason, of, measured, now);
     if queued {
-        save(&st);
+        let _ = save(&st);
         live::record(Record {
             action: "fix_pause_queued",
             agent: role,
@@ -280,7 +280,7 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
         );
     }
     if st != before {
-        save(&st);
+        let _ = save(&st);
     }
 }
 
@@ -303,17 +303,18 @@ fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, lo
     });
 }
 
-/// Keep a message for an agent paused after a fix. False when it isn't paused.
-pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> bool {
+/// Keep a message for an agent paused after a fix. False when it isn't paused; an error when it can't be kept.
+pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut st = state();
-    let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else { return false };
+    let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
+        return Ok(false);
+    };
     if !x["notes"].is_array() {
         x["notes"] = json!([]);
     }
     x["notes"].as_array_mut().expect("set above").push(json!({"from": sender, "text": text}));
-    save(&st);
-    true
+    save(&st).map(|()| true)
 }
 
 /// The messages that waited, as one text to send, or none.
@@ -350,7 +351,7 @@ fn put_back(team: &str, role: &str, x: &Value) {
     let _one = lock(&LOCK);
     let mut st = state();
     paused(&mut st).entry(format!("{team}/{role}")).or_insert_with(|| x.clone());
-    save(&st);
+    let _ = save(&st);
 }
 
 /// Let it carry on: RESUME, then the messages held for it. Sent after the lock, so the pause is taken out first (a
@@ -363,7 +364,7 @@ pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Opt
         let Some(x) = paused(&mut st).remove(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
             return json!({"ok": false, "detail": GONE});
         };
-        save(&st);
+        let _ = save(&st);
         x
     };
     let (ok, mut detail) = send_all(rt, &x, &[vec![RESUME.to_string()], held(&x)].concat());
@@ -498,7 +499,7 @@ pub fn start_tokens(
     let k = format!("{team}/{role}");
     if parse_ts(&st["starts"][&k]["at"]).is_none_or(|seen| started > seen) {
         st["starts"][&k] = json!({"at": stamp(now), "tokens": tokens_now});
-        save(&st);
+        let _ = save(&st);
     }
     st["starts"][&k]["tokens"].as_i64()
 }
@@ -649,7 +650,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
             queue(&mut st, team, agent, address, None, Reason::Nudge, id, measured, now);
         }
         if st != before {
-            save(&st);
+            let _ = save(&st);
         }
     }
     for (team, role, x) in carried {

@@ -1,4 +1,5 @@
-//! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it.
+//! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it. Messages that
+//! meet a person's unsent text (`why` "draft") wait here too, until the prompt is empty.
 use crate::prelude::*;
 use crate::util::lock;
 pub use assieme_core::brain::dir as state_dir;
@@ -26,39 +27,143 @@ fn write_list(name: &str, items: Vec<Value>) {
     let _ = write_json(&path(&[name]), &Value::Array(items)); // a toggle that can't be saved is retried by the next press
 }
 
-/// Remove exactly the notes that were sent; one that arrived meanwhile stays for the next round.
-pub fn forget_delivered(delivered: &[Value]) {
-    let Ok(_lock) = locked() else { return };
-    write_list("held.json", list("held.json").into_iter().filter(|n| !delivered.contains(n)).collect());
+/// Notes that went while held.json could not be written: never sent again, and out of the file once it can be.
+static WENT: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
+
+/// Takes one `note` out: two messages with the same words are two messages.
+fn take(all: &mut Vec<Value>, note: &Value) {
+    if let Some(i) = all.iter().position(|n| n == note) {
+        all.remove(i);
+    }
 }
 
-/// The agent returned at `new`: the notes held for it go there, and wait as long again as a new note.
-pub fn moved(team: &str, role: &str, old: &str, new: &str, now: Option<Timestamp>) {
-    let Ok(_lock) = locked() else { return };
-    let (before, at) = (list("held.json"), epoch(now));
+/// The notes that wait, oldest first.
+fn notes() -> Vec<Value> {
+    let mut all = list("held.json");
+    lock(&WENT).iter().for_each(|n| take(&mut all, n));
+    all
+}
+
+/// Changes the notes that wait.
+fn edit(change: impl FnOnce(&mut Vec<Value>)) -> std::io::Result<()> {
+    let _lock = locked()?;
+    let mut went = lock(&WENT);
+    let before = list("held.json");
     let mut all = before.clone();
-    for n in &mut all {
-        let mine = match (n["team"].as_str(), n["role"].as_str()) {
-            (Some(t), Some(r)) => t == team && r == role,
-            _ => n["to"] == old,
-        };
-        if mine {
-            n["at"] = json!(at);
-            if n["to"] == old {
-                n["to"] = json!(new);
+    went.iter().for_each(|n| take(&mut all, n));
+    change(&mut all);
+    if all != before {
+        write_json(&path(&["held.json"]), &Value::Array(all))?;
+    }
+    went.clear();
+    Ok(())
+}
+
+/// Remove exactly the notes that were sent; one that arrived meanwhile stays for the next round.
+pub fn forget_delivered(delivered: &[Value]) -> std::io::Result<()> {
+    edit(|all| delivered.iter().for_each(|n| take(all, n)))
+        .inspect_err(|_| lock(&WENT).extend(delivered.iter().cloned()))
+}
+
+/// The agent returned at `new`, a terminal made at `created_ms`: the notes held for it go there, and wait as long again
+/// as a new note.
+pub fn moved(team: &str, role: &str, old: &str, new: &str, created_ms: Option<u64>, now: Option<Timestamp>) {
+    let at = epoch(now);
+    let _ = edit(|all| {
+        for n in all {
+            let mine = match (n["team"].as_str(), n["role"].as_str()) {
+                (Some(t), Some(r)) => t == team && r == role,
+                _ => n["to"] == old && !is_draft(n), // one without a team is for a program that is no agent
+            };
+            if mine {
+                n["at"] = json!(at);
+                if n["to"] == old {
+                    n["to"] = json!(new);
+                    if is_draft(n) {
+                        n["created_ms"] = json!(created_ms);
+                    }
+                }
             }
         }
-    }
-    if all != before {
-        write_list("held.json", all);
-    }
+    });
 }
 
 fn hold(note: Value) -> std::io::Result<()> {
-    let _lock = locked()?;
-    let mut all = list("held.json");
-    all.push(note);
-    write_json(&path(&["held.json"]), &Value::Array(all))
+    edit(|all| all.push(note))
+}
+
+/// Whether the note waits for a person's text, not for the agent's next turn.
+fn is_draft(n: &Value) -> bool {
+    n["why"] == "draft"
+}
+
+fn session(n: &Value) -> &str {
+    n["session"].as_str().filter(|s| !s.is_empty()).unwrap_or("assieme")
+}
+
+/// The messages that wait for a person's text in this terminal, oldest first.
+pub fn draft_notes(of: &str, address: &str) -> Vec<Value> {
+    notes().into_iter().filter(|n| is_draft(n) && session(n) == of && n["to"] == address).collect()
+}
+
+/// Whether `info`, what is at the note's address now, is still the terminal it was held for: addresses are used again.
+fn same_terminal(n: &Value, info: &Value) -> bool {
+    !matches!((n["created_ms"].as_u64(), info["created_ms"].as_u64()), (Some(a), Some(b)) if a != b)
+}
+
+/// What became of a message.
+pub enum Went {
+    Now(Value),
+    /// It waits for the person's text.
+    Held,
+}
+
+/// Who a message is from. `caller`: the sending agent's address.
+pub struct Sender<'a> {
+    pub name: &'a str,
+    pub caller: Option<&'a str>,
+}
+
+/// What the app says of a message that waits.
+pub const HELD_APP: &str = "Held: goes in once the prompt is empty.";
+
+/// What the sender of a message that waits is told.
+pub fn held_line(role: &str) -> String {
+    format!("Held: a person is typing to `{role}`. It goes in when they send or clear their text. Don't send it again.")
+}
+
+/// The message as the terminal gets it: with the marker the logs read when an agent sent it, else as it is.
+fn typed(text: &str, from: &Sender) -> String {
+    match from.caller {
+        Some(caller) => {
+            format!("<asm from=\"{caller} {}\">{}</asm>", from.name, assieme_core::notes::untagged(text))
+        }
+        None => text.into(),
+    }
+}
+
+/// Sends `text`, or holds it while a person's text is in the prompt or earlier messages wait there.
+pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<Went, RuntimeError> {
+    let waiting = draft_notes(&rt.session, address);
+    let behind = !waiting.is_empty() && {
+        let info = rt.get(address)?;
+        info["state"] == "live" && waiting.iter().any(|n| same_terminal(n, &info))
+    };
+    if !behind {
+        match rt.send(address, &typed(text, from), 30.0) {
+            Ok(sent) => return Ok(Went::Now(sent)),
+            Err(e) if e.kind == "draft" => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let info = rt.get(address)?;
+    // no `from_cwd`: that counts what quiet pairs save
+    hold(json!({"at": epoch(None), "why": "draft", "from_cwd": "", "from": from.name, "caller": from.caller,
+                "to": address, "to_cwd": real(info["cwd"].as_str().unwrap_or("")), "created_ms": info["created_ms"],
+                "team": info["labels"]["assieme.team"], "role": info["labels"]["assieme.role"], "text": text,
+                "session": rt.session, "socket": rt.sock}))
+    .map_err(|e| RuntimeError { kind: "not_held".into(), message: format!("Not held: {e}"), hint: String::new() })?;
+    Ok(Went::Held)
 }
 
 /// A file in the state folder.
@@ -249,6 +354,81 @@ fn batch_text(notes: &[Value]) -> String {
     text
 }
 
+/// The messages that wait for a person's text: to each terminal one by one, oldest first, until one can't go.
+fn deliver_drafts(now: f64, seen_ms: i64, on_batch: Option<&OnBatch>, on_give_up: Option<&OnGiveUp>) -> Vec<Value> {
+    let mut waiting: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
+    for n in notes().into_iter().filter(is_draft) {
+        waiting.entry((session(&n).into(), n["to"].as_str().unwrap_or("").into())).or_default().push(n);
+    }
+    let mut sent = vec![];
+    for ((session, to), notes) in waiting {
+        if notes.iter().any(|n| crate::comeback::holds_note(n, seen_ms)) {
+            continue; // its receiver may return
+        }
+        let rt = Runtime::new(&session, notes[0]["socket"].as_str().map(PathBuf::from));
+        let info = match rt.get(&to) {
+            Ok(info) => info,
+            Err(e) if ["not_found", "machine_unknown"].contains(&e.kind.as_str()) => Value::Null,
+            Err(_) => continue, // its core did not answer: look again
+        };
+        let (mine, gone): (Vec<Value>, Vec<Value>) =
+            notes.into_iter().partition(|n| info["state"] == "live" && same_terminal(n, &info));
+        // a message can have waited longer than a day for the text: what counts is how long its agent is gone
+        let ended = |n: &Value| if same_terminal(n, &info) { info["finished_ms"].as_f64().unwrap_or(0.0) } else { 0.0 };
+        let gone: Vec<Value> =
+            gone.into_iter().filter(|n| now - at(n).max(ended(n) / 1000.0) >= GIVE_UP_AFTER).collect();
+        if !gone.is_empty() {
+            let _ = forget_delivered(&gone);
+            on_give_up.iter().for_each(|f| f(&gone));
+        }
+        // Not ready: an agent that has not reported may show a trust question, and its first message goes first.
+        let silent = info["status"].as_object().is_none_or(Map::is_empty);
+        if mine.is_empty()
+            || (silent && mine[0]["team"].is_string())
+            || crate::team::pending_brief(&rt, &to) == Some(false)
+        {
+            continue;
+        }
+        let mut went = vec![];
+        for n in mine {
+            match in_pause(&n) {
+                Ok(true) => {
+                    let _ = forget_delivered(std::slice::from_ref(&n));
+                    continue;
+                }
+                Ok(false) => {}
+                Err(_) => break,
+            }
+            let from = Sender { name: n["from"].as_str().unwrap_or(""), caller: n["caller"].as_str() };
+            if rt.send(&to, &typed(n["text"].as_str().unwrap_or(""), &from), 30.0).is_err() {
+                break;
+            }
+            let _ = forget_delivered(std::slice::from_ref(&n));
+            went.push(n);
+        }
+        if !went.is_empty() {
+            sent.push(json!([to, went.len(), "draft"]));
+            on_batch.iter().for_each(|f| f(&went, "draft"));
+        }
+    }
+    sent
+}
+
+/// Keeps the note with its agent's pause, if it is paused: the note would start work that the person stopped.
+fn in_pause(n: &Value) -> std::io::Result<bool> {
+    let (Some(team), Some(role)) = (n["team"].as_str(), n["role"].as_str()) else { return Ok(false) };
+    let (from, text) = (n["from"].as_str().unwrap_or(""), n["text"].as_str().unwrap_or(""));
+    Ok(crate::budget::hold(team, role, from, text)? || crate::fixes::hold(team, role, from, text)?)
+}
+
+/// Whether messages that came first wait for a person's text at this quiet note's receiver, which it may name.
+fn behind(n: &Value, drafts: &[Value]) -> bool {
+    drafts.iter().any(|d| {
+        let named = n["team"].is_string() && (&n["team"], &n["role"]) == (&d["team"], &d["role"]);
+        session(n) == session(d) && n["to_cwd"] == d["to_cwd"] && (n["to"] == d["to"] || named)
+    })
+}
+
 /// The deliverer and Send now take turns, or one batch could go twice.
 static DELIVERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -264,8 +444,8 @@ fn target(asm: &Path, notes: &[Value], targets: &BTreeSet<String>, gone: bool) -
     to.filter(|_| !gone)
 }
 
-/// Send held notes: into a busy receiver's current turn, or after MAX_HOLD anyway. Returns what was sent, as
-/// `[to, how many notes, why]`.
+/// Send held notes: those that waited for a person's text, then quiet ones: into a busy receiver's current turn, or
+/// after MAX_HOLD anyway. Returns what was sent, as `[to, how many notes, why]`.
 pub fn deliver(
     agents: &[Agent],
     now: Option<Timestamp>,
@@ -277,17 +457,19 @@ pub fn deliver(
     let seen_ms = (now * 1000.0) as i64; // `agents` was read after this
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
+    let _ = edit(|_| {}); // what went while the file could not be written
+    let mut sent = deliver_drafts(now, seen_ms, on_batch, on_give_up);
+    let drafts: Vec<Value> = notes().into_iter().filter(is_draft).collect();
     let by_cwd: BTreeMap<String, &Agent> =
         agents.iter().filter_map(|a| a.cwd.as_deref().filter(|c| !c.is_empty()).map(|c| (real(c), a))).collect();
     let asm = real_asm();
-    let mut sent = vec![];
     for (to_cwd, all_notes) in held() {
         let a = by_cwd.get(&to_cwd);
         let busy =
             a.is_some_and(|a| a.state == crate::status::WORKING || a.state == crate::status::WAITING_ON_SUBAGENTS);
         let gone = a.is_some_and(|a| a.state == crate::status::EXITED);
         let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new(); // agents sharing a folder each get theirs
-        for n in all_notes {
+        for n in all_notes.into_iter().filter(|n| !is_draft(n)) {
             batches
                 .entry((n["session"].as_str().map(String::from), n["to"].as_str().unwrap_or("").into()))
                 .or_default()
@@ -295,21 +477,21 @@ pub fn deliver(
         }
         let targets: BTreeSet<String> = batches.keys().map(|k| k.1.clone()).collect();
         for notes in batches.values() {
-            if notes.iter().any(|n| crate::comeback::holds_note(n, seen_ms)) {
-                continue; // its receiver may return
+            if notes.iter().any(|n| crate::comeback::holds_note(n, seen_ms) || behind(n, &drafts)) {
+                continue; // its receiver may return, or earlier messages go first
             }
             let waited = now - notes.iter().map(at).fold(f64::INFINITY, f64::min);
             let Some(asm) = asm.as_deref().filter(|_| busy || waited >= MAX_HOLD) else { continue };
             let last = &notes[notes.len() - 1];
             let Some(to) = target(asm, notes, &targets, gone) else {
                 if waited >= GIVE_UP_AFTER {
-                    forget_delivered(notes);
+                    let _ = forget_delivered(notes);
                     on_give_up.iter().for_each(|f| f(notes));
                 }
                 continue;
             };
             if capture(asm, &["send", &to, &batch_text(notes)], &env(last), 60).is_some() {
-                forget_delivered(notes);
+                let _ = forget_delivered(notes);
                 let why = if busy { "busy" } else { "overdue" };
                 sent.push(json!([to, notes.len(), why]));
                 on_batch.iter().for_each(|f| f(notes, why));
@@ -328,7 +510,7 @@ pub fn deliverer_alive(now: Option<Timestamp>) -> bool {
 /// {to_cwd: [note, ...]} of notes waiting for delivery.
 pub fn held() -> BTreeMap<String, Vec<Value>> {
     let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for n in list("held.json") {
+    for n in notes() {
         out.entry(n["to_cwd"].as_str().unwrap_or("").into()).or_default().push(n);
     }
     out
@@ -494,9 +676,10 @@ pub fn urgent(text: &str) -> bool {
 pub fn send_now(to_cwd: &str) -> usize {
     let _one = lock(&DELIVERING);
     let Some(asm) = real_asm() else { return 0 };
-    let notes = held().remove(to_cwd).unwrap_or_default();
+    let (drafts, notes): (Vec<Value>, Vec<Value>) =
+        held().remove(to_cwd).unwrap_or_default().into_iter().partition(is_draft);
     let mut batches: BTreeMap<(Option<String>, String), Vec<Value>> = BTreeMap::new();
-    for n in notes {
+    for n in notes.into_iter().filter(|n| !behind(n, &drafts)) {
         batches
             .entry((n["session"].as_str().map(String::from), n["to"].as_str().unwrap_or("").into()))
             .or_default()
@@ -507,7 +690,7 @@ pub fn send_now(to_cwd: &str) -> usize {
     for notes in batches.values() {
         let Some(to) = target(&asm, notes, &targets, false) else { continue }; // gone: the deliverer gives up on it
         if capture(&asm, &["send", &to, &batch_text(notes)], &env(&notes[notes.len() - 1]), 60).is_some() {
-            forget_delivered(notes);
+            let _ = forget_delivered(notes);
             sent += notes.len();
         }
     }

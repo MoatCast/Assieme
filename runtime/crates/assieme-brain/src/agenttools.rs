@@ -134,22 +134,39 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
         extra: title.as_object().cloned().unwrap_or_default(),
         ..Record::default()
     });
+    let before = addresses(mine);
     let (rt, team_name, role_name) = (rt.clone(), team_name.to_string(), role_name.to_string());
     std::thread::spawn(move || {
-        // a failed start is a row in Activity, not a crash of the brain
-        if let Err(err) = team::start(&tm, None, &rt, &|_| true, Some(&role_name)) {
-            let reason = format!("It didn't start again: {}", err.message);
-            crate::live::record(Record {
-                action: "restart",
-                agent: &role_name,
-                reason: &reason,
-                failed: true,
-                team: Some(&team_name),
-                ..Record::default()
-            });
+        match team::start(&tm, None, &rt, &|_| true, Some(&role_name)) {
+            Ok(started) => notes_follow(&rt, &team_name, &before, &started),
+            // a failed start is a row in Activity, not a crash of the brain
+            Err(err) => {
+                let reason = format!("It didn't start again: {}", err.message);
+                crate::live::record(Record {
+                    action: "restart",
+                    agent: &role_name,
+                    reason: &reason,
+                    failed: true,
+                    team: Some(&team_name),
+                    ..Record::default()
+                });
+            }
         }
     });
     Ok(json!({"ok": true, "detail": ""}))
+}
+
+fn addresses<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    rows.into_iter().filter_map(|r| r["address"].as_str().map(String::from)).collect()
+}
+
+/// What was held for the agent in its terminals `before` goes to the one it started in.
+fn notes_follow(rt: &Runtime, team_name: &str, before: &[String], started: &[team::Started]) {
+    for s in started {
+        let Some(new) = s.address.as_deref() else { continue };
+        let created_ms = rt.get(new).ok().and_then(|i| i["created_ms"].as_u64());
+        before.iter().for_each(|old| crate::quiet::moved(team_name, &s.role, old, new, created_ms, None));
+    }
 }
 
 /// The task an agent gets when it carries on another kind's work in its own copy.
@@ -200,19 +217,24 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
             ..Record::default()
         });
     }
+    let before: Vec<Vec<String>> =
+        names.iter().map(|name| addresses(rows.iter().filter(|r| r["labels"][team::ROLE] == name.as_str()))).collect();
     let (rt, team_name) = (rt.clone(), team_name.to_string());
     std::thread::spawn(move || {
-        for name in &names {
-            if let Err(err) = team::start(&tm, Some(CARRY_ON), &rt, &|_| true, Some(name)) {
-                let reason = format!("It didn't start as Claude Code: {}", err.message);
-                crate::live::record(Record {
-                    action: "move_kind",
-                    agent: name,
-                    reason: &reason,
-                    failed: true,
-                    team: Some(&team_name),
-                    ..Record::default()
-                });
+        for (name, before) in names.iter().zip(&before) {
+            match team::start(&tm, Some(CARRY_ON), &rt, &|_| true, Some(name)) {
+                Ok(started) => notes_follow(&rt, &team_name, before, &started),
+                Err(err) => {
+                    let reason = format!("It didn't start as Claude Code: {}", err.message);
+                    crate::live::record(Record {
+                        action: "move_kind",
+                        agent: name,
+                        reason: &reason,
+                        failed: true,
+                        team: Some(&team_name),
+                        ..Record::default()
+                    });
+                }
             }
         }
     });

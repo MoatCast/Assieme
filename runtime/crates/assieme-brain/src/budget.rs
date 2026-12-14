@@ -78,10 +78,10 @@ fn get(team: &str) -> Rec {
     r
 }
 
-fn save(team: &str, b: &Rec) {
+fn save(team: &str, b: &Rec) -> std::io::Result<()> {
     let mut everything = all();
     everything.insert(team.into(), json!(b));
-    let _ = quiet::write_json(&quiet::path(&["budgets.json"]), &json!(everything));
+    quiet::write_json(&quiet::path(&["budgets.json"]), &json!(everything))
 }
 
 /// Teams the tick has to look at: one with a limit, or with someone paused.
@@ -294,19 +294,19 @@ pub fn check(
         }
     }
     if b != before {
-        save(team, &b);
+        let _ = save(team, &b);
     }
     out
 }
 
-/// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual.
-pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> bool {
+/// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual; an error when the
+/// message can't be kept.
+pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut b = get(team);
-    let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return false };
+    let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return Ok(false) };
     x.notes.push(Note { from: sender.into(), text: text.into() });
-    save(team, &b);
-    true
+    save(team, &b).map(|()| true)
 }
 
 /// Under the lock. Tells each agent of this pause to carry on, unless another limit still holds it.
@@ -359,7 +359,7 @@ fn carry_on(
     if !kept.is_empty() {
         b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept });
     }
-    save(team, b);
+    let _ = save(team, b);
     let who = who(team, scope);
     let detail = failed.join("; ");
     let reason =
@@ -427,7 +427,7 @@ pub fn set_limits(
     let mut b = get(team);
     let changed = (&b.limits, &b.at_limit) != (&clean, &at_limit.to_string());
     (b.limits, b.at_limit, b.told) = (clean.clone(), at_limit.into(), BTreeMap::new());
-    save(team, &b);
+    let _ = save(team, &b);
     if changed {
         let mut parts: Vec<String> = clean
             .iter()
@@ -471,7 +471,7 @@ pub fn set_warn_at(team: &str, percent: Option<i64>) -> Result<(), BrainError> {
     let _one = lock(&LOCK);
     let mut b = get(team);
     (b.warn_at, b.warned) = (percent, BTreeMap::new());
-    save(team, &b);
+    let _ = save(team, &b);
     Ok(())
 }
 
@@ -502,7 +502,7 @@ pub fn allow_more(
         b.extra = Extra { day: Some(today), by: BTreeMap::new() };
     }
     *b.extra.by.entry(scope.into()).or_default() += add;
-    save(team, &b);
+    let _ = save(team, &b);
     let who = who(team, scope);
     live::record(Record {
         action: "budget_more",

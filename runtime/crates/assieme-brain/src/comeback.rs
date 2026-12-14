@@ -424,7 +424,7 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64, session:
     // moved first, while the entry still says cut off: no clean-up comes in between
     if let Some(old) = read().teams.remove(team).and_then(|mut r| r.roles.remove(role)).map(|e| e.address) {
         fixes::moved(team, role, address);
-        quiet::moved(team, role, &old, address, None);
+        quiet::moved(team, role, &old, address, Some(created_ms), None);
     }
     update(|rec| {
         if let Some(e) = entry(rec, team, role) {

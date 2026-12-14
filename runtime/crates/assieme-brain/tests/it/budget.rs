@@ -42,7 +42,7 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
         "It used 1K of its 1K tokens today. Terminals stay open, and it carries on when you say so."
     );
     assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty(), "a pause is made once");
-    assert!(budget::hold("t", "dev", "qa", "hello") && !budget::hold("t", "nobody", "qa", "hello"));
+    assert!(budget::hold("t", "dev", "qa", "hello").unwrap() && !budget::hold("t", "nobody", "qa", "hello").unwrap());
 
     let used = BTreeMap::from([("dev".to_string(), 500), ("qa".to_string(), 700)]);
     let view = budget::view("t", &used, 1200, now);

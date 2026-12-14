@@ -131,12 +131,13 @@ impl Tools {
         }
         let (target_address, held) =
             (target["address"].as_str().unwrap_or(""), |detail: String| json!({"sent": "held", "detail": detail}));
-        if budget::hold(&name, to, &me, text) {
+        let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
+        if budget::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
                 "{to} is paused at a daily spend limit. It gets this when the person lets it carry on."
             )));
         }
-        if fixes::hold(&name, to, &me, text) {
+        if fixes::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
                 "{to} is paused until the person resumes it. It gets this message when it carries on."
             )));
