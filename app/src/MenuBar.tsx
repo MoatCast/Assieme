@@ -5,6 +5,7 @@ import {
   type ActivityRow, type MachineTeams, type MenuButton, type MenuItem, type MenuState, type MenuTeam, type TeamListing,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
+import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import { Key, Sheet, TextAction } from "./ui";
@@ -108,6 +109,7 @@ export function QuitText({ agents, teams }: { agents: string[]; teams: MenuTeam[
 export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [m, setM] = useState<MenuState | null>(null);
   const [note, setNote] = useState("");
+  const [held, setHeld] = useState(false); // the message of the button pressed waits for the person's unsent text
   const [off, setOff] = useState(false);
   const [muted, setMuted] = useState(false);
   const [fixes, setFixes] = useState<ActivityRow[]>([]);
@@ -130,7 +132,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { setNote(""); setHeld(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
@@ -143,9 +145,11 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const press: Press = async (team, item, b) => {
     if (b.kind === "reply" || !item.fix) return windowOpen({ team, role: item.role, view: "terminals" });
     setNote("");
+    setHeld(false);
     try {
       const r = await paneAct({ team, role: item.role, fix: item.fix, button: b.id });
       if (!r.ok) setNote(r.detail);
+      if (r.waiting) setHeld(true);
     } catch (e) {
       setNote(errorText(e));
     }
@@ -277,6 +281,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         </div>
       ))}
       {note && <div className="mb-row mb-note" role="alert">{note}</div>}
+      {held && <div className="mb-row"><HeldLine /></div>}
       {busy && <div className="mb-line" />}
       {!off && muted && (
         <div className="mb-row">

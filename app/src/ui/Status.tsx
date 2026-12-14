@@ -49,12 +49,13 @@ export function Toast({ children, onUndo, onClose, duration = 5000 }:
   );
 }
 
-/** The dark frame around a terminal: a small header (title, then `aside` such as "⌘L to leave") and the body. */
-export function TerminalFrame({ title = "Terminal", aside, children }: { title?: ReactNode; aside?: ReactNode; children: ReactNode }) {
+/** The dark frame around a terminal: a small header (title, then `aside` such as "⌘L to leave"), the body, and `foot` under it. */
+export function TerminalFrame({ title = "Terminal", aside, foot, children }: { title?: ReactNode; aside?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   return (
     <section className="ui-terminal">
       <header className="ui-terminal-head"><span className="title">{title}</span>{aside}</header>
       <div className="ui-terminal-body">{children}</div>
+      {foot}
     </section>
   );
 }

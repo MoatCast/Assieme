@@ -442,18 +442,26 @@ impl Review {
             .into_iter()
             .find(|x| x["id"] == note)
             .ok_or_else(|| err("This note has changed. Take another look."))?;
+        let mut out = json!({"ok": true});
         match action {
             "fix" => {
                 let (author, file, line, text) =
                     (text_of(&n["author"]), text_of(&n["file"]), text_of(&n["line"]), text_of(&n["text"]));
-                self.ask(team, role, &format!("{author} on {file} line {line}: {text}\n\nPlease fix it and commit."))?;
+                let asked = self.ask(
+                    team,
+                    role,
+                    &format!("{author} on {file} line {line}: {text}\n\nPlease fix it and commit."),
+                )?;
+                if asked["waiting"] == true {
+                    out["waiting"] = json!(true);
+                }
             }
             "ignore" => {}
             _ => return Err(err(format!("Unknown action {action:?}."))),
         }
         let ids = Self::ignored(&project).into_iter().chain([note.to_string()]).collect();
         Self::set_ignored(&project, &ids).map_err(|e| err(e.to_string()))?;
-        Ok(json!({"ok": true}))
+        Ok(out)
     }
 
     pub fn open_editor(&self, team: &str, role: &str, file: &str, line: Option<i64>) -> Result<Value, ReviewError> {

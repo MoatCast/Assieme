@@ -50,3 +50,34 @@ test("the Tell field says Sending… at once, then where it was sent (bug 54)", 
   expect(screen.queryByText("Sending…")).toBeNull();
   expect(screen.getByText("✓ Sent your reply at 20:27.")).toBeInTheDocument();
 });
+
+const HELD = "Held: goes in once the prompt is empty.";
+const heldReply = { ok: true, detail: HELD, at: "20:27", waiting: true };
+
+test("the Tell field says a message is held, not sent, until it has gone in", async () => {
+  b.agentHint.mockResolvedValue(heldReply);
+  const { rerender } = render(<TellField team="shop" role="codex-1" />);
+  const field = screen.getByRole("textbox", { name: "Tell codex-1" });
+  fireEvent.change(field, { target: { value: "Go on" } });
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(field).toHaveValue("");
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByText(/Sent your reply/)).toBeNull();
+  rerender(<TellField team="shop" role="codex-1" waiting />); // the next poll has it
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  rerender(<TellField team="shop" role="codex-1" />);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("a nudge behind unsent text says it is held, once", async () => {
+  b.paneAct.mockResolvedValue({ ok: true, detail: HELD, waiting: true });
+  const nudge = { id: "n", label: "Ask it to try another way", kind: "action" as const };
+  const { rerender } = render(draw(fixWith([nudge, reply])));
+  const button = screen.getByRole("button", { name: /Ask it to try another way/ });
+  await act(async () => { fireEvent.click(button); });
+  expect(screen.getByRole("status").textContent).toBe(HELD);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button).toBeDisabled();
+  rerender(draw({ ...fixWith([nudge, reply]), fix: { id: "q2", text: "Another", buttons: [nudge, reply] } }));
+  expect(screen.queryByText(HELD)).toBeNull(); // another problem: the line was about the last one
+});

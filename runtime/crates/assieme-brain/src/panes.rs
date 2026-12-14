@@ -247,7 +247,7 @@ fn cpu_of(cmd: &str) -> Option<f64> {
     cpu_in(&String::from_utf8_lossy(&out.stdout), cmd)
 }
 
-fn hhmm(t: Timestamp) -> String {
+pub(crate) fn hhmm(t: Timestamp) -> String {
     t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()
 }
 

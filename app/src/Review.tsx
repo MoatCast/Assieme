@@ -7,6 +7,7 @@ import {
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { EvidenceNote } from "./EvidenceNote";
+import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
@@ -142,13 +143,14 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const setAside = () => act(async () => onMerged(await reviewSetAsideAndMerge(team, role, data.tip, forced.current)));
   const open = data.notes.length; // reviewer comments not yet sent or ignored
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
-    await reviewNote(team, role, id, action);
-    if (action === "fix") setSent(`Sent the note to ${role}.`);
+    const r = await reviewNote(team, role, id, action);
+    if (action === "fix") setSent(r.waiting ? HELD : `Sent the note to ${role}.`);
     refresh();
   });
   const fixAll = () => act(async () => {
-    for (const n of data.notes) await reviewNote(team, role, n.id, "fix");
-    setSent(open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
+    let waiting = false;
+    for (const n of data.notes) if ((await reviewNote(team, role, n.id, "fix")).waiting) waiting = true;
+    setSent(waiting ? HELD : open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
     refresh();
   });
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
@@ -265,7 +267,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             <Key kind="primary" disabled={busy || !request.trim()} onClick={() => act(async () => {
               const r = await reviewAsk(team, role, request);
               setRequest("");
-              setSent(r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
+              setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
               refresh();
             })}>Send to {role}</Key>
           </>}>

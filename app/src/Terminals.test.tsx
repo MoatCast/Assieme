@@ -269,3 +269,17 @@ test("finished work can be previewed from its pane, and a running or failed prev
   fireEvent.click(three.getByRole("button", { name: "See why" }));
   expect(onReview).toHaveBeenCalledWith("shop", "idle-three");
 });
+
+test("a fix behind unsent text says it is held, not as an error, while that problem lasts", async () => {
+  const HELD = "Held: goes in once the prompt is empty.";
+  b.paneAct.mockResolvedValue({ ok: true, detail: HELD, waiting: true });
+  await show();
+  const tile = screen.getByTestId("pane-builder-3");
+  fireEvent.click(within(tile).getByRole("button", { name: /Ask it to try another way/ }));
+  await flush();
+  expect(within(tile).getByRole("status").textContent).toBe(HELD);
+  expect(within(tile).getByRole("status")).not.toHaveClass("bad");
+  b.teamView.mockResolvedValue({ ...VIEW, panes: [P({ role: "builder-3", address: "t3", state: "working" })] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(screen.queryByText(HELD)).toBeNull();
+});

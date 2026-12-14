@@ -43,7 +43,7 @@
 .row-line.needs { color: var(--color-needs-you-text); }
 .row-line.assieme, .row-line.fixed { color: var(--color-assieme); }
 .row-line.ink { color: var(--color-text); }
-.row-line.limit { color: var(--color-note-text); }
+.row-line.limit, .row-line.held { color: var(--color-note-text); }
 .row-right.needs { align-self: center; width: 48px; flex-shrink: 0; text-align: right; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
 .row-mark { display: flex; justify-content: flex-end; align-self: center; width: 16px; flex-shrink: 0; }
 
