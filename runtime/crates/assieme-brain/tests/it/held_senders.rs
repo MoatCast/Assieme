@@ -100,6 +100,33 @@ fn the_message_tool_is_held_behind_text() {
     assert_eq!(quiet::draft_notes("assieme", "t7")[0]["caller"], "t3");
 }
 
+/// Told "still starting", a teammate would try again for as long as the text stays.
+#[test]
+fn the_message_tool_is_held_behind_a_brief_that_waits_for_text() {
+    let w = world();
+    let mut rows = w.rt.list(&BTreeMap::new(), true).unwrap();
+    rows[0]["labels"]["assieme.briefed"] = json!("");
+    w.core.answer("terminal.list", json!({"terminals": rows}));
+    let briefs = quiet::state_dir().join("briefs/.pending/pending.json");
+    let brief = |draft: bool| {
+        let p = json!({"session": "assieme", "sock": w.rt.sock, "address": "t7", "folder": "/x", "role": "planner",
+                       "task": null, "goal": false, "cont": false, "trusted": true, "since_ms": 1, "sent": false,
+                       "draft": draft});
+        quiet::write_json(&briefs, &json!({format!("assieme|{}|t7", w.rt.sock.display()): p})).unwrap();
+    };
+    quiet::set_pair("/w/shop", "/w/shop", "pair", true); // not a quiet note either: one can go before the brief
+    quiet::deliver(&[], None, None, None);
+    brief(true);
+    let message = json!({"address": "t3", "to": "planner", "text": "Tests pass"});
+    assert_eq!(w.call("mcp.message", message.clone())["detail"], TOLD_PLANNER);
+    assert_eq!(quiet::draft_notes("assieme", "t7").len(), 1);
+    brief(false);
+    let table = mcptools::Tools::handlers(w.tools.clone());
+    let (_, f) = table.iter().find(|(name, _)| *name == "mcp.message").unwrap();
+    let e = f(message, &Call { by: By::You }).unwrap_err();
+    assert!(e.message.contains("still starting"), "{}", e.message);
+}
+
 #[test]
 fn a_message_reaches_the_agent_with_one_tag() {
     let w = world();

@@ -433,6 +433,22 @@ fn the_brief_goes_before_held_messages() {
 }
 
 #[test]
+fn a_message_to_an_agent_whose_brief_waits_behind_text_joins_the_queue() {
+    let w = world();
+    prompt_empty(&w.core); // the person's text has just gone: the brief goes first
+    owed(&w, None);
+    let file_of_briefs = quiet::state_dir().join("briefs/.pending/pending.json");
+    let mut briefs = quiet::read_json(&file_of_briefs, Value::Null);
+    briefs.as_object_mut().unwrap().values_mut().for_each(|p| p["draft"] = json!(true));
+    quiet::write_json(&file_of_briefs, &briefs).unwrap();
+    w.hold(&["a"]);
+    assert_eq!(w.sent(), Vec::<String>::new(), "before its brief");
+    std::fs::remove_file(&file_of_briefs).unwrap();
+    round();
+    assert_eq!(w.sent(), ["a"]);
+}
+
+#[test]
 fn no_message_goes_to_an_agent_that_has_not_reported() {
     let w = world();
     w.hold(&["a"]);

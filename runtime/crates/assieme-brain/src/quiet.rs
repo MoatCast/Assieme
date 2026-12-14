@@ -142,10 +142,12 @@ fn typed(text: &str, from: &Sender) -> String {
     }
 }
 
-/// Sends `text`, or holds it while a person's text is in the prompt or earlier messages wait there.
+/// Sends `text`, or holds it while a person's text is in the prompt, or the agent's brief or earlier messages wait for
+/// that text.
 pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<Went, RuntimeError> {
     let waiting = draft_notes(&rt.session, address);
-    if waiting.is_empty() || !joins(&waiting, &rt.get(address)?) {
+    let queue = crate::team::brief_waits(rt, address) || (!waiting.is_empty() && joins(&waiting, &rt.get(address)?));
+    if !queue {
         match rt.send(address, &typed(text, from), 30.0) {
             Ok(sent) => return Ok(Went::Now(sent)),
             Err(e) if e.kind == "draft" => {}

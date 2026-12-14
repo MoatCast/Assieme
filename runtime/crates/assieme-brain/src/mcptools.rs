@@ -126,7 +126,9 @@ impl Tools {
             let names = if names.is_empty() { "none".into() } else { names.join(", ") };
             return fail(format!("No running agent named {to}. Your teammates: {names}."));
         };
-        if label(target, BRIEFED) != "1" {
+        // its brief waits for a person's text: this waits behind it
+        let brief_waits = crate::team::brief_waits(&self.rt, target["address"].as_str().unwrap_or(""));
+        if label(target, BRIEFED) != "1" && !brief_waits {
             return fail(format!("{to} is still starting. Send this when it has started.")); // a message to a booting agent is dropped
         }
         let (target_address, held) =
@@ -143,7 +145,8 @@ impl Tools {
             )));
         }
         let (from_cwd, to_cwd) = (info["cwd"].as_str().unwrap_or(""), target["cwd"].as_str().unwrap_or(""));
-        if !from_cwd.is_empty()
+        if !brief_waits
+            && !from_cwd.is_empty()
             && !to_cwd.is_empty()
             && quiet::is_quiet(from_cwd, to_cwd)
             && !quiet::urgent(text)
