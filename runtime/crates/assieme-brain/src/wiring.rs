@@ -83,6 +83,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let me = tools.clone();
     let board = Arc::new(tasks::Board::new(brain.clone(), reviews.clone(), Box::new(move |a| me.me(a).ok())));
     let remotes = Arc::new(remote::Remotes::new(rt.clone()));
+    crate::teammap::guard_folders(); // before the first handler or step reads a log
 
     let mut table: Handlers = vec![];
     let snapshot = {
@@ -253,6 +254,13 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
     let mut steps = Loop::default();
+    let noted = rt.clone();
+    let note_folders = move || {
+        if let Ok(rows) = team::status(&noted, None) {
+            crate::teammap::note_folders(&rows);
+        }
+    };
+    steps.step("folders", Box::new(note_folders.clone())); // before the steps that read the logs
     let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
     let (c, x, w) = (claude, codex, watching.clone());
     steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
@@ -268,6 +276,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     // notifications or the steps below.
     let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
     let mut ladder = Loop::default();
+    ladder.step("folders", Box::new(note_folders));
     ladder.step(
         "shadow",
         Box::new(move || {

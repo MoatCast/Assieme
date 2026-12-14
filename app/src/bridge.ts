@@ -40,7 +40,6 @@ export type Agent = {
   herdr: string | null;
   cwd: string | null;
   herdr_address: string | null;
-  group?: string;
 };
 
 export type TeamRow = {

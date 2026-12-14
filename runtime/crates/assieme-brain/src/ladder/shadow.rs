@@ -373,13 +373,15 @@ impl Runner {
             let offset = watched.get(path).map_or(len, |w| w.offset);
             let Ok((rows, end)) = rows_from(path, source, offset.saturating_sub(status::TAIL_BYTES)) else { continue };
             let stream = stream_of(source, &rows);
+            // git runs in this folder, so never in one macOS would ask the person about
+            let cwd = stream.cwd.as_deref().filter(|c| !teammap::asks_first(Some(c)));
             if let Some(w) = watched.get_mut(path) {
                 (w.offset, w.len, w.ino) = (end, len, ino);
             }
             let Some(last) = cursors(&stream.events).max() else { continue }; // damaged: try again later
             let Some(w) = watched.get_mut(path) else {
                 let salt = salted.get_or_insert_with(|| salt(&dir));
-                let repo = stream.cwd.as_deref().map(|c| repo_id(&root(c), salt));
+                let repo = cwd.map(|c| repo_id(&root(c), salt));
                 let mut w = Watched {
                     cursor: last,
                     offset: end,
@@ -417,7 +419,7 @@ impl Runner {
             for (mut e, _) in stream.events.into_iter().zip(new).filter(|(_, new)| *new) {
                 let stopped = e.kind == Kind::Stop;
                 if stopped || e.test.is_some() {
-                    e.tree = tree.get_or_insert_with(|| stream.cwd.as_deref().and_then(evidence::tree_hash)).clone();
+                    e.tree = tree.get_or_insert_with(|| cwd.and_then(evidence::tree_hash)).clone();
                 }
                 let at = e.at;
                 if let Some(t) = tracker.as_mut() {
