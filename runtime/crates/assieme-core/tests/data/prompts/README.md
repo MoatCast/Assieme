@@ -6,7 +6,7 @@ Recorded on 14 December 2026 with Claude Code 2.1.346 (Haiku 5.5, low effort) an
 The text is invented. Paths, the plan name, a status line and temporary file names were replaced by text of the same width.
 
 - Agents of a scratch Assieme team, except Codex's `hint`, `permission_dialog`, `question_dialog`, `external_editor`,
-  `transcript_view` and the two `tall_` cases: that Codex ran with Assieme's label, hooks and command line, but a person approves instead of Codex's
+  `transcript_view`, `find_mode`, `history_search` and the two `tall_` cases: that Codex ran with Assieme's label, hooks and command line, but a person approves instead of Codex's
   own reviewer, and `EDITOR=vim`.
 - `transcript_view`: Claude Code's Ctrl+O; Codex's "Browsing transcript", Esc twice on an empty prompt. Codex has no separate screen.
 - `trust_question` comes before the first message, so no old message is on its screen; nor is one in `external_editor` or
@@ -21,6 +21,9 @@ The text is invented. Paths, the plan name, a status line and temporary file nam
 - Below its prompt Codex draws a blank row, then one to four rows of status that end on the screen's last row. It leaves
   them out below a tall draft (17 rows here, 5 in a terminal of 10 rows), so a blank row there can be the draft's own:
   `tall_blank_lines_first` and `tall_to_the_last_row`.
+- Codex's last status row starts dim in Find mode (F3, a search, Enter) and in a history search (Ctrl+R), and in normal
+  weight otherwise. A message sent in Find mode stayed unsent in the prompt; in a history search it became the search. In a
+  window 30 columns wide Codex leaves out the dim word "Find", so the two look alike there.
 - A message sent to an empty prompt in shell mode (`!`) ran as a shell command, so `shell_mode_empty` is not an empty prompt.
 
 ## Seconds from Enter

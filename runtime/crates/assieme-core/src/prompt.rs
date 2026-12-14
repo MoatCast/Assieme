@@ -57,7 +57,9 @@ pub(crate) fn read(agent: Agent, rows: &[Vec<Cell>]) -> Prompt {
         Agent::Codex => {
             let last = (top..rows.len()).rfind(|y| !blank(*y)).unwrap_or(top);
             let end = (top + 1..last).rfind(|y| blank(*y)).unwrap_or(last + 1);
-            (end, end == top + 1 && last > end && last + 1 == rows.len())
+            // In Find mode and in a history search the last row starts dim, and a message would not be sent.
+            let searching = rows[last].get(2).is_some_and(|c| c.faint);
+            (end, end == top + 1 && last > end && last + 1 == rows.len() && !searching)
         }
     };
     let lines: Vec<&[Cell]> = rows[top..end].iter().enumerate().map(|(i, r)| &r[usize::from(i == 0)..]).collect();
@@ -130,6 +132,9 @@ mod tests {
         ("esc_twice", OLD_LIST),
         ("ctrl_s", OLD_LIST),
         ("backslash_enter", Empty),
+        // A message typed here stays unsent in the prompt, or becomes the search.
+        ("find_mode", Unreadable),
+        ("history_search", Unreadable),
         // Blank lines, then text: so tall that Codex leaves out its status lines.
         ("tall_blank_lines_first", Unreadable),
         ("tall_to_the_last_row", Unreadable),
@@ -184,8 +189,13 @@ mod tests {
     fn codex_is_empty_only_above_its_status_lines() {
         let status = rows(&["› ~Ask", "", "  model", "  shortcuts"]);
         assert_eq!(read(Codex, &status), Prompt::Empty);
-        // A draft so tall that the status lines are left out, with blank lines where the screen shows it.
-        for draft in [&["› ~     ↑", "", "", ""][..], &["› ", "", "  please delete it", ""]] {
+        // A draft so tall that the status lines, or all but the last one, are left out, with blank lines where it shows.
+        let drafts = [
+            &["› ~     ↑", "", "", ""][..],
+            &["› ", "", "  please delete it", ""],
+            &["› ~     ↑", "", "", "  8 warnings"],
+        ];
+        for draft in drafts {
             assert_eq!(read(Codex, &rows(draft)), Prompt::Unreadable, "{draft:?}");
         }
     }
