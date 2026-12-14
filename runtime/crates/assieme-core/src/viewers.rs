@@ -11,6 +11,7 @@ use ghostty_vt::Rgb;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 #[cfg(test)]
@@ -103,7 +104,7 @@ impl Core {
         let paint = first_paint(&st, id, req.history);
         st.viewers.get_mut(&id).unwrap().last_mut().unwrap().repaint_pending = false;
         conn.with(|out| {
-            out.open_paused(channel);
+            out.open_local(channel);
             if req.observe && req.resize_notifications {
                 let t = &st.reg.terminals[&id];
                 let size = [t.cols.to_le_bytes(), t.rows.to_le_bytes()].concat();
@@ -416,6 +417,7 @@ impl Core {
         let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
         for v in st.viewers.get_mut(&id).into_iter().flatten().filter(|v| v.resize_notifications) {
             v.repaint_pending = true;
+            v.conn.repaints.store(true, Ordering::SeqCst);
             v.conn.with(|out| out.resize(v.channel, &size));
         }
         self.save_soon();
@@ -424,11 +426,18 @@ impl Core {
 
     /// Serialize only the latest grid, when a viewer has credit to receive it.
     pub fn prepare_repaints(&self, conn: &Arc<Conn>) {
+        // Most wakes have no repaint to send: they must not wait while output is parsed.
+        if !conn.repaints.load(Ordering::SeqCst) {
+            return;
+        }
         let mut st = self.lock();
         let ids: Vec<u32> = st.viewers.keys().copied().collect();
         for id in ids {
             self.queue_resize_paints(&mut st, id, Some(conn));
         }
+        // Still set for a viewer without credit: its paint goes when credit wakes the writer.
+        let waiting = st.viewers.values().flatten().any(|v| v.repaint_pending && Arc::ptr_eq(&v.conn, conn));
+        conn.repaints.store(waiting, Ordering::SeqCst);
     }
 
     /// On exit there will be no later writer pass over this screen.

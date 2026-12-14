@@ -125,6 +125,10 @@ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Valu
 
 /// A viewer's frame for a relayed stream goes there. False: not relayed.
 pub fn relay_in(core: &Core, conn: &Arc<Conn>, here: u32, kind: u8, payload: &[u8]) -> bool {
+    // A local viewer's credit must not wait while output is parsed: its output would pile up and be dropped.
+    if conn.outbox().is_local(here) {
+        return false;
+    }
     let r = {
         let mut st = core.lock();
         let Some(r) = st.relayed.get_mut(&(conn_key(conn), here)) else { return false };

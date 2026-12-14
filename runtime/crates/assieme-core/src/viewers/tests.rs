@@ -126,3 +126,39 @@ fn an_attach_that_runs_after_its_connection_closed_adds_no_viewer() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_viewers_credit_and_writer_do_not_wait_while_output_is_parsed() {
+    let root = crate::test_tmp().join(format!("asm-viewer-lock-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let viewer = Arc::new(Conn::default());
+    viewer.with(|out| out.open_local(1));
+    let parsing = core.lock(); // stands in for output being parsed
+    let (done, waited) = std::sync::mpsc::channel();
+    let (c, v, sent) = (core.clone(), viewer.clone(), done.clone());
+    let reader = std::thread::spawn(move || {
+        let relayed = crate::remote::relay_in(&c, &v, 1, crate::wire::CREDIT, &1u32.to_le_bytes());
+        sent.send(("credit", relayed)).unwrap();
+    });
+    let c = core.clone();
+    let writer = std::thread::spawn(move || {
+        c.prepare_repaints(&viewer);
+        done.send(("writer", false)).unwrap();
+    });
+    let mut passed: Vec<_> =
+        (0..2).map_while(|_| waited.recv_timeout(std::time::Duration::from_secs(2)).ok()).collect();
+    drop(parsing);
+    reader.join().unwrap();
+    writer.join().unwrap();
+    passed.sort();
+    assert_eq!(passed, [("credit", false), ("writer", false)]);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
