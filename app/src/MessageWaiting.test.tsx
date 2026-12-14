@@ -34,23 +34,36 @@ test("three messages: their number, and who sent what, oldest first", () => {
   const button = screen.getByRole("button", { name: "Show messages" });
   expect(button).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.getByText("They go in when you send or clear your text.")).toBeInTheDocument();
   fireEvent.click(button);
   expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(button).toHaveTextContent("Hide messages");
   expect(screen.getAllByRole("listitem").map((x) => x.textContent)).toEqual([
     "builder-1 14:02First\nsecond line", "You 14:05Then mine", "Another terminal 14:09Last"]);
   fireEvent.click(button);
   expect(screen.queryByRole("list")).toBeNull();
+  expect(button).toHaveTextContent("Show messages");
+});
+
+test("one message can be shown and hidden", () => {
+  show([note("builder-1")]);
+  fireEvent.click(screen.getByRole("button", { name: "Show message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide message" }));
+  expect(screen.getByRole("button", { name: "Show message" })).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the first instructions, alone or with messages", () => {
   const { rerender } = show([], true);
   expect(titleOf().textContent).toBe("planner's first instructions are waiting");
   expect(titleOf().querySelector("code")!.textContent).toBe("planner");
+  expect(screen.getByText("They go in when you send or clear your text.")).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
   rerender(bar({ notes: [note("builder-1")], brief: true }));
   expect(titleOf().textContent).toBe("planner's first instructions are waiting");
+  expect(screen.getByText("They go in when you send or clear your text.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show messages" }));
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Hide messages" })).toBeInTheDocument();
 });
 
 test("no bar when no message waits", () => {

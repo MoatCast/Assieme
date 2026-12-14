@@ -22,6 +22,7 @@ export function MessageWaiting({ pane }: { team: string; pane: Pane; onChanged: 
   const [open, setOpen] = useState(false);
   if (!pane.waiting) return null;
   const { notes, brief } = pane.waiting;
+  const many = brief || notes.length > 1;
   const title = brief ? <><code>{pane.role}</code>'s first instructions are waiting</>
     : notes.length > 1 ? `${notes.length} messages are waiting`
     : notes[0].from === "you" ? "Your message is waiting"
@@ -31,10 +32,10 @@ export function MessageWaiting({ pane }: { team: string; pane: Pane; onChanged: 
       <div className="message-waiting-bar" role="status">
         <div className="message-waiting-words">
           <span className="message-waiting-title">{title}</span>
-          <span>It goes in when you send or clear your text.</span>
+          <span>{many ? "They go" : "It goes"} in when you send or clear your text.</span>
         </div>
         {notes.length > 0 && (
-          <TextAction aria-expanded={open} onClick={() => setOpen(!open)}>{brief || notes.length > 1 ? "Show messages" : "Show message"}</TextAction>
+          <TextAction aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} {many ? "messages" : "message"}</TextAction>
         )}
       </div>
       {open && notes.length > 0 && (

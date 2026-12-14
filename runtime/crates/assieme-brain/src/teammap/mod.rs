@@ -254,8 +254,11 @@ impl Brain {
                 coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
             }
         }
-        for p in built["panes"].as_array_mut().into_iter().flatten() {
-            let notes = quiet::draft_notes(&self.rt.session, text(p, "address"));
+        for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["live"] == true) {
+            let mut notes = quiet::draft_notes(&self.rt.session, text(p, "address"));
+            if let Some(row) = rows.iter().find(|r| r["address"] == p["address"]) {
+                notes.retain(|n| quiet::same_terminal(n, row));
+            }
             let brief = team::brief_waits(&self.rt, text(p, "address"));
             if brief || !notes.is_empty() {
                 let shown: Vec<Value> = notes.iter().map(|n| waiting_note(n, &rows)).collect();
@@ -1069,7 +1072,11 @@ mod briefed_tests {
             json!({"address": address, "state": "live", "status": {"state": "idle"}, "cwd": tmp.0,
                    "labels": {team::TEAM: "crew", team::ROLE: role, team::BRIEFED: briefed}})
         };
-        let rows = json!([row("t1", "planner", ""), row("t2", "builder-1", "1"), row("t3", "tester", "1")]);
+        let mut again = row("t2", "builder-1", "1"); // its address had another terminal before
+        again["created_ms"] = json!(2);
+        let mut stopped = row("t4", "reviewer", "1");
+        (stopped["state"], stopped["created_ms"]) = (json!("finished"), json!(4));
+        let rows = json!([row("t1", "planner", ""), again, row("t3", "tester", "1"), stopped]);
         let _core = FakeCore::start(
             &sock,
             [("terminal.list", json!({"terminals": rows})), ("terminal.read", json!({"text": "> "}))].into(),
@@ -1083,10 +1090,16 @@ mod briefed_tests {
         };
         let mut next_turn = note("t3", "planner", Some("t1"), "With its next turn", "t");
         next_turn["why"] = json!(null);
+        let of_terminal = |created_ms: u64, mut n: Value| {
+            n["created_ms"] = json!(created_ms);
+            n
+        };
         let held = json!([
             note("t2", "an old name", Some("t1"), "First", "t"), // its sender has another name now
             note("t2", "gone", Some("t9"), "Second", "t"),       // its sender has left the team
-            note("t2", "you", None, "Third", "t"),
+            of_terminal(1, note("t2", "you", None, "For the terminal before", "t")),
+            of_terminal(2, note("t2", "you", None, "Third", "t")),
+            of_terminal(4, note("t4", "you", None, "For a stopped agent", "t")),
             note("t3", "you", None, "Another core's t3", "other"),
             next_turn,
         ]);
@@ -1109,6 +1122,10 @@ mod briefed_tests {
         assert_eq!(pane("planner")["waiting"], json!({"notes": [], "brief": true}));
         assert_eq!(pane("planner")["brief_coming"], json!(true));
         assert!(pane("tester").get("waiting").is_none(), "{built}");
+        assert_eq!(pane("reviewer")["live"], json!(false));
+        assert!(pane("reviewer").get("waiting").is_none(), "no text of theirs is in a stopped agent's prompt: {built}");
+        let still = |address: &str| quiet::draft_notes("t", address).len();
+        assert_eq!((still("t2"), still("t4")), (4, 1), "every note stays held");
     }
 }
 

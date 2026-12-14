@@ -107,7 +107,7 @@ pub fn draft_notes(of: &str, address: &str) -> Vec<Value> {
 }
 
 /// Whether `info`, what is at the note's address now, is still the terminal it was held for: addresses are used again.
-fn same_terminal(n: &Value, info: &Value) -> bool {
+pub fn same_terminal(n: &Value, info: &Value) -> bool {
     !matches!((n["created_ms"].as_u64(), info["created_ms"].as_u64()), (Some(a), Some(b)) if a != b)
 }
 
