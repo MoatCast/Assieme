@@ -9,6 +9,7 @@ import { dayKey } from "./format";
 import { failedStart, ran, type ListModel } from "./listModel";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
+import type { Delivery } from "./MessageWaiting";
 import Terminals from "./Terminals";
 import { Key, TextAction, withCode } from "./ui";
 import Unreachable from "./Unreachable";
@@ -17,7 +18,7 @@ import Unreachable from "./Unreachable";
 const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, merged, full, setFull,
-  answered, boardKey, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {
+  answered, delivery, boardKey, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
@@ -25,6 +26,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   merged: { role: string; text: string; next?: string } | null;
   full: boolean; setFull: (full: boolean) => void;
   answered: Parameters<typeof AgentPanel>[0]["answered"];
+  delivery: Delivery;
   boardKey: number;
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
@@ -47,7 +49,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
           failed={failedStart(starting, team, selectedPane.role, map.panes)}
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
-          onChanged={refresh} onReview={onReview} answered={answered}
+          onChanged={refresh} onReview={onReview} answered={answered} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }} />
       )}
       {view === "overview" && model.stopped && (

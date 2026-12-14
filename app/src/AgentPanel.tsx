@@ -8,7 +8,7 @@ import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
 import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } from "./FixButtons";
-import { HeldLine, MessageWaiting } from "./MessageWaiting";
+import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
 import type { Step } from "./mergeOrder";
@@ -171,7 +171,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, queue }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, delivery, queue }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -193,6 +193,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   onFullSize: (full: boolean) => void;
   /** An answer sent from the command palette, with its hold. */
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
+  /** Deliver now, shared with ⌘⇧M. */
+  delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
   queue?: { order: Step[]; onSelect: (role: string) => void };
 }) {
@@ -387,7 +389,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           ) : (
             <TerminalFrame aside={<span className="term-aside">⌘L to leave
               <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}
-              foot={<MessageWaiting key={role} team={team} pane={pane} onChanged={onChanged} />}>
+              foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
             </TerminalFrame>
           )}

@@ -7,13 +7,16 @@ import { pane } from "./test/fixtures/window";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import { MessageWaiting } from "./MessageWaiting";
+import { MessageWaiting, useDelivery } from "./MessageWaiting";
 
 type Waiting = NonNullable<Pane["waiting"]>;
 const note = (from: string, text = "Tests pass", at = "14:02") => ({ from, text, at });
-const bar = (waiting?: Waiting) => <MessageWaiting team="shop" pane={pane("planner", { waiting })} onChanged={vi.fn()} />;
+const onChanged = vi.fn();
+const say = vi.fn();
+const Bar = ({ of }: { of: Pane }) => <MessageWaiting pane={of} delivery={useDelivery("shop", say, onChanged)} />;
+const bar = (waiting?: Waiting) => <Bar of={pane("planner", { waiting })} />;
 const show = (notes: Waiting["notes"], brief = false) => render(bar({ notes, brief }));
-const titleOf = () => screen.getByRole("status").querySelector(".message-waiting-title")!;
+const titleOf = () => document.querySelector(".message-waiting-title")!;
 
 test.each([
   ["an agent", "builder-1", "A message from builder-1 is waiting", "builder-1"],
@@ -85,9 +88,8 @@ test("its appearance leaves the focus where the person types", () => {
 });
 
 // Deliver now
-const onChanged = vi.fn();
 const ONE: Waiting = { notes: [note("builder-1")], brief: false };
-const of = (over: Partial<Pane> = {}) => <MessageWaiting team="shop" pane={pane("planner", { waiting: ONE, ...over })} onChanged={onChanged} />;
+const of = (over: Partial<Pane> = {}) => <Bar of={pane("planner", { waiting: ONE, ...over })} />;
 const deliver = async () => { fireEvent.click(button("Deliver now")); await flush(); };
 const words = () => document.querySelector(".message-waiting-words")!;
 
@@ -120,10 +122,12 @@ test("Deliver now is disabled while it runs, then its line shows for 10 s, also 
   await act(async () => answer({ sent: 1, at: "14:32", text: "back", detail: "" }));
   expect(onChanged).toHaveBeenCalledOnce();
   rerender(of({ waiting: undefined }));
-  expect(screen.getByRole("status").textContent).toBe("Delivered at 14:32. Your text is back in the prompt.");
+  expect(words().textContent).toBe("Delivered at 14:32. Your text is back in the prompt.");
+  expect(say).toHaveBeenLastCalledWith("Delivered at 14:32. Your text is back in the prompt.");
+  expect(screen.queryByRole("status")).toBeNull(); // the window says it
   expect(screen.queryByRole("button")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(9_900); });
-  expect(screen.getByRole("status")).toBeInTheDocument();
+  expect(words()).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
   expect(container).toBeEmptyDOMElement();
 });
@@ -137,7 +141,7 @@ test.each([
   b.heldSendNow.mockResolvedValue({ sent, at: "14:32", text, detail: "" });
   render(of());
   await deliver();
-  expect(screen.getByRole("status").textContent).toBe(line);
+  expect(words().textContent).toBe(line);
 });
 
 test("what keeps the message takes the second line's place, and it can be tried again", async () => {

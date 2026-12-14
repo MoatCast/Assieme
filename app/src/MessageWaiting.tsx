@@ -26,33 +26,41 @@ export const deliveredLine = ({ sent, at, text }: SentNow) => {
   return `Delivered at ${at}.${yours}`;
 };
 
-export function MessageWaiting({ team, pane, onChanged }: { team: string; pane: Pane; onChanged: () => void }): ReactNode {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ line: string; detail: string } | null>(null); // shown for 10 s
+/** Deliver now, for its button and for ⌘⇧M: one at a time, its result shown in the bar for 10 s. `say` is for VoiceOver. */
+export function useDelivery(team: string | null, say: (line: string) => void, onChanged: () => void) {
+  const [now, setNow] = useState<{ team: string; role: string; busy: boolean; line: string; detail: string } | null>(null);
   useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => setDone(null), 10_000);
+    if (!now || now.busy) return;
+    const t = setTimeout(() => setNow(null), 10_000);
     return () => clearTimeout(t);
-  }, [done]);
-  const deliver = async () => {
-    setBusy(true);
-    setDone(null);
+  }, [now]);
+  const deliver = async (role: string) => {
+    if (!team || now?.busy) return;
+    say(""); // the same line twice is said twice
+    setNow({ team, role, busy: true, line: "", detail: "" });
     try {
-      const r = await heldSendNow(team, pane.role);
-      setDone({ line: r.sent ? deliveredLine(r) : "", detail: r.detail });
+      const r = await heldSendNow(team, role);
+      const line = r.sent ? deliveredLine(r) : r.detail ? "" : "No messages are waiting.";
+      setNow({ team, role, busy: false, line, detail: r.detail });
+      say(line);
       onChanged();
     } catch (e) {
-      setDone({ line: "", detail: errorText(e) });
-    } finally {
-      setBusy(false);
+      setNow({ team, role, busy: false, line: "", detail: errorText(e) });
     }
   };
+  return { deliver, busy: !!now?.busy, done: now && !now.busy && now.team === team ? now : null };
+}
+export type Delivery = ReturnType<typeof useDelivery>;
+
+export function MessageWaiting({ pane, delivery }: { pane: Pane; delivery: Delivery }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const done = delivery.done?.role === pane.role ? delivery.done : null;
   const why = done?.detail && <span role="alert">{withCode(done.detail)}</span>;
-  if (done?.line) return (
+  // No role="status" around a result: the window says the line, and the alert says itself.
+  if (done && (done.line || !pane.waiting)) return (
     <div className="message-waiting">
-      <div className="message-waiting-bar" role="status">
-        <div className="message-waiting-words"><span className="message-waiting-title">{done.line}</span>{why}</div>
+      <div className="message-waiting-bar">
+        <div className="message-waiting-words">{done.line && <span className="message-waiting-title">{done.line}</span>}{why}</div>
       </div>
     </div>
   );
@@ -66,7 +74,7 @@ export function MessageWaiting({ team, pane, onChanged }: { team: string; pane: 
     : <>A message from {sender(notes[0].from)} is waiting</>;
   return (
     <div className="message-waiting">
-      <div className="message-waiting-bar" role="status">
+      <div className="message-waiting-bar" role={done ? undefined : "status"}>
         <div className="message-waiting-words">
           <span className="message-waiting-title">{title}</span>
           {why || <span>{many ? "They go" : "It goes"} in {asking ? <>after you answer <code>{pane.role}</code>'s question.</> : "when you send or clear your text."}</span>}
@@ -76,7 +84,7 @@ export function MessageWaiting({ team, pane, onChanged }: { team: string; pane: 
             <TextAction aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} {many ? "messages" : "message"}</TextAction>
           )}
           {!asking && (pane.agent === "claude" || pane.agent === "codex") && (
-            <Key kind="primary" size="sm" disabled={busy} onClick={() => void deliver()}>Deliver now</Key>
+            <Key kind="primary" size="sm" disabled={delivery.busy} onClick={() => void delivery.deliver(pane.role)}>Deliver now</Key>
           )}
         </div>
       </div>
