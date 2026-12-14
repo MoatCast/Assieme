@@ -324,6 +324,44 @@ test("no team running: the heading alone, Recent teams with Start again, and the
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs-writer");
 });
 
+const CUT = { team: "proj", cause: "mac_restart" as const, live: 0, agents: [{ role: "lead", was: "working" as const, then: "carry_on" as const, unsaved: false, problem: null }] };
+
+test("no team running and one was cut off: its offer takes the place of Start a team, New team stays", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
+  const { props, rerender } = await show(MAP(), null);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  await flush();
+  expect(screen.queryByRole("heading", { name: "Start a team" })).toBeNull();
+  const order = ["proj stopped when your Mac restarted.", "Bring the team back", "New team", "Ready to review from stopped teams"];
+  const text = document.querySelector(".panel-start-body")!.textContent!;
+  expect(order.map((t) => text.indexOf(t)).every((at, i, all) => at >= 0 && (!i || at > all[i - 1]))).toBe(true);
+  expect(screen.getByRole("button", { name: "New team" }).className).toContain("ui-key-secondary"); // one primary key: Bring the team back
+});
+
+test("a team left stopped moves to Recent teams at once", async () => {
+  const { props, rerender } = await show(MAP(), null);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  await flush();
+  expect(screen.queryByText("Recent teams")).toBeNull();
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "proj", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 0 }] });
+  rerender(<Window {...props} cutOff={[]} />);
+  await flush();
+  expect(screen.getByText("Recent teams")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Start a team" })).toBeInTheDocument();
+});
+
+test("another team runs: the offer is a strip above its panel, also while its map loads", async () => {
+  const { props, rerender } = await show(ASKING);
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  expect(document.querySelector(".window-panel")!.firstElementChild!.textContent).toContain("proj stopped when your Mac restarted.");
+  expect(screen.getByTestId("panel-agent")).toBeInTheDocument();
+  b.teamMap.mockReturnValue(new Promise(() => {}));
+  rerender(<Window {...props} team="other" cutOff={[CUT]} />);
+  await flush();
+  expect(screen.getByText("Opening other…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bring the team back" })).toBeInTheDocument();
+});
+
 test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
     { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });

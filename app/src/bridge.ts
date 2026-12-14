@@ -72,7 +72,14 @@ export type Snapshot = {
   limits?: Record<string, Limit>;
   /** An assistant's draft waiting to open in New team. */
   draft?: string | null;
+  /** Teams cut off with agents running, the last active first; absent from an older service. */
+  cut_off?: CutOffTeam[];
 };
+/** An agent that was running when its team was cut off; `problem`: why it can't return, `fresh` if it can start anew. */
+export type CutOffAgent = { role: string; was: "working" | "asking" | "waiting" | "paused"; then: "carry_on" | "wait" | "brief";
+  unsaved: boolean; problem: { text: string; fresh: boolean } | null };
+/** `live`: how many of the team's agents run. */
+export type CutOffTeam = { team: string; cause: "mac_restart" | "quit" | "unexpected"; live: number; agents: CutOffAgent[] };
 export type Starting = {
   team: string;
   project: string;
@@ -408,6 +415,12 @@ export const stopTeam = (team: string) => call<{ stopped: number }>("team.stop",
 
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
+/** Every agent of a team that was cut off returns to its own conversation; also Try again for one that couldn't. */
+export const teamBringBack = (team: string) => call<{ team: string }>("team.bring_back", { team }, 120);
+/** One agent that can't return starts in a new conversation. */
+export const agentStartFresh = (team: string, role: string) => call<{ team: string }>("agent.start_fresh", { team, role }, 120);
+/** Takes the offer away, for the whole team or one agent; no copy, branch or file changes. */
+export const teamLeaveStopped = (team: string, role: string | null = null) => call<unknown>("team.leave_stopped", { team, role });
 /** Moves the remaining work of a team's agents of one kind to Claude Code, each in its own copy. */
 export const teamMoveKind = (team: string, from: AgentKind) => call<Done>("team.move_kind", { team, from });
 /** Add agent with its first task and tools in one call. */

@@ -17,12 +17,13 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
-    team: string | null; open: { role: string | null; view: string | null } | null; boardKey: number;
+  default: ({ team, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
+    team: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
     onNewTeam: () => void; onNewTask: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span><span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
+      {cutOff.map((t) => <button type="button" key={t.team} onClick={() => onCutOffStarted(t.team)}>offer for {t.team}</button>)}
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
@@ -137,6 +138,28 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByText("new task for beta: b")).toBeNull();
   expect(screen.getByText("read 1")).toBeInTheDocument(); // the board reads again at once
   expect(screen.getByTestId("notice").textContent).toBe("b wasn't told.");
+});
+
+test("the offer shows with and without a running team, and a team brought back is shown once it starts", async () => {
+  const cut = { cause: "quit" as const, live: 0, agents: [] };
+  snap.current = SNAP([], { cut_off: [{ team: "delta", ...cut }] });
+  render(<Shell />);
+  await flush();
+  expect(screen.getByText("window for none")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "offer for delta" })).toBeInTheDocument();
+  act(() => snap.report!(SNAP([row("alpha", "a")], { cut_off: [{ team: "delta", ...cut }] })));
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "offer for delta" }));
+  act(() => snap.report!(SNAP([row("alpha", "a"), row("delta", "d")])));
+  expect(screen.getByText("window for delta")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^offer for/ })).toBeNull();
+});
+
+test("shows no offer from an older service", async () => { // its snapshot has no cut_off
+  render(<Shell />);
+  await flush();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^offer for/ })).toBeNull();
 });
 
 test("a pick sticks while new teams appear, until that team stops", async () => {
