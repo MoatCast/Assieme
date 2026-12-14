@@ -14,17 +14,23 @@ function will({ was, then, unsaved }: CutOffAgent) {
   return unsaved ? `${next}. Has unsaved changes` : next;
 }
 
+/** Why this agent can't return, or that it can, always naming it. */
+export function reason({ role, problem }: CutOffAgent) {
+  const why = problem?.text ?? `${role} stopped, and can go back to its conversation.`;
+  return why.startsWith(role) ? why : `${role}: ${why}`;
+}
+
 /** One offer per team. `full`: no team runs, so the first is drawn in full and the rest as strips. */
 export default function CutOff({ teams, full, onStarted }: { teams: CutOffTeam[]; full: boolean; onStarted: (team: string) => void }) {
   if (!teams.length) return null;
   return (
     <div className={`cut-off${full ? " cut-off-full" : ""}`}>
-      {teams.map((t, i) => <Offer key={t.team} cut={t} full={full && i === 0 && !t.live} onStarted={onStarted} />)}
+      {teams.map((t, i) => <Offer key={t.team} cut={t} full={full && i === 0 && !t.live} several={teams.length > 1} onStarted={onStarted} />)}
     </div>
   );
 }
 
-function Offer({ cut, full, onStarted }: { cut: CutOffTeam; full: boolean; onStarted: (team: string) => void }) {
+function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boolean; several: boolean; onStarted: (team: string) => void }) {
   const { team, live, agents } = cut;
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
@@ -51,15 +57,18 @@ function Offer({ cut, full, onStarted }: { cut: CutOffTeam; full: boolean; onSta
   const startFresh = () => run(`Starting ${team} fresh…`, () => teamStartAgain(team), `Starting ${team} fresh.`);
   const leave = () => run("", () => teamLeaveStopped(team), `${team} stays stopped.`, false);
 
+  // VoiceOver hears who a button acts on, where the same words are there more than once
+  const named = (words: string) => (several ? `${words}, ${team}` : undefined);
   const stuck = (a: CutOffAgent) => {
-    const why = a.problem?.text ?? `${a.role} stopped, and can go back to its conversation.`;
+    const of = (words: string) => `${words}, ${a.role}${several ? ` in ${team}` : ""}`;
+    const back = a.problem ? "Try again" : "Bring it back";
     return (
       <li key={a.role} className="cut-off-stuck">
-        <p><code>{a.role}</code>{why.startsWith(a.role) ? why.slice(a.role.length) : `: ${why}`}</p>
-        <TextAction disabled={busy} onClick={() => void run("", () => teamLeaveStopped(team, a.role), `${a.role} stays stopped.`, false)}>Leave it stopped</TextAction>
+        <p><code>{a.role}</code>{reason(a).slice(a.role.length)}</p>
+        <TextAction aria-label={of("Leave it stopped")} disabled={busy} onClick={() => void run("", () => teamLeaveStopped(team, a.role), `${a.role} stays stopped.`, false)}>Leave it stopped</TextAction>
         {a.problem?.fresh
-          ? <Key disabled={busy} onClick={() => void run(`Starting ${a.role} fresh…`, () => agentStartFresh(team, a.role), `Starting ${a.role} fresh. It stays listed here if it can’t start.`)}>Start it fresh</Key>
-          : <Key disabled={busy} onClick={() => void bringBack()}>{a.problem ? "Try again" : "Bring it back"}</Key>}
+          ? <Key aria-label={of("Start it fresh")} disabled={busy} onClick={() => void run(`Starting ${a.role} fresh…`, () => agentStartFresh(team, a.role), `Starting ${a.role} fresh. It stays listed here if it can’t start.`)}>Start it fresh</Key>
+          : <Key aria-label={of(back)} disabled={busy} onClick={() => void bringBack()}>{back}</Key>}
       </li>
     );
   };
@@ -74,9 +83,9 @@ function Offer({ cut, full, onStarted }: { cut: CutOffTeam; full: boolean; onSta
     {error && <p className="cut-off-error" role="alert">{error}</p>}
     <p className="cut-off-said" role="status">{said}</p>
   </>;
-  const primary = <Key kind="primary" disabled={busy} onClick={() => void bringBack()}>Bring the team back</Key>;
-  const fresh = <Key disabled={busy} onClick={() => void startFresh()}>Start fresh</Key>;
-  const leaveAll = <TextAction disabled={busy} onClick={() => void leave()}>Leave it stopped</TextAction>;
+  const primary = <Key kind="primary" aria-label={named("Bring the team back")} disabled={busy} onClick={() => void bringBack()}>Bring the team back</Key>;
+  const fresh = <Key aria-label={named("Start fresh")} disabled={busy} onClick={() => void startFresh()}>Start fresh</Key>;
+  const leaveAll = <TextAction aria-label={named("Leave it stopped")} disabled={busy} onClick={() => void leave()}>Leave it stopped</TextAction>;
 
   if (live) return (
     <section className="cut-off-strip cut-off-partial">
@@ -107,7 +116,7 @@ function Offer({ cut, full, onStarted }: { cut: CutOffTeam; full: boolean; onSta
       <div className="cut-off-head">
         <div>
           {title}
-          <p>{can} <button type="button" className="cut-off-toggle" aria-expanded={open} onClick={() => setToggled(!open)}>
+          <p>{can} <button type="button" className="cut-off-toggle" aria-label={named(open ? "Hide agents" : "Show agents")} aria-expanded={open} onClick={() => setToggled(!open)}>
             {open ? "Hide agents" : "Show agents"} <span aria-hidden="true">{open ? "⌃" : "⌄"}</span></button></p>
         </div>
         <div className="cut-off-keys">{leaveAll}{primary}</div>

@@ -91,14 +91,14 @@ test("an agent that can't return has Start it fresh or Try again, and Leave it s
   const { onStarted } = show([TEAM({ live: 1, agents: [LOST, SWITCHED] })], false);
   expect(row("reviewer").textContent).toContain("reviewer can't go back to its conversation: it was not found.");
   expect(row("builder").textContent).toContain("builder's copy is on the branch fix-login.");
-  expect(within(row("reviewer")).queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(within(row("builder")).queryByRole("button", { name: "Start it fresh" })).toBeNull();
-  await press("Start it fresh");
+  expect(within(row("reviewer")).queryByRole("button", { name: /^Try again/ })).toBeNull();
+  expect(within(row("builder")).queryByRole("button", { name: /^Start it fresh/ })).toBeNull();
+  await press("Start it fresh, reviewer");
   expect(b.agentStartFresh).toHaveBeenCalledWith("proj", "reviewer");
-  await press("Try again");
+  await press("Try again, builder");
   expect(b.teamBringBack).toHaveBeenCalledWith("proj");
   expect(onStarted).toHaveBeenCalledTimes(2);
-  await act(async () => { fireEvent.click(within(row("builder")).getByRole("button", { name: "Leave it stopped" })); });
+  await act(async () => { fireEvent.click(within(row("builder")).getByRole("button", { name: "Leave it stopped, builder" })); });
   expect(b.teamLeaveStopped).toHaveBeenCalledExactlyOnceWith("proj", "builder");
 });
 
@@ -118,7 +118,7 @@ test("with agents running, only the rows show", () => {
 test("an agent cut off while the others kept running can be brought back", async () => {
   show([TEAM({ live: 2, cause: "unexpected", agents: [agent("builder")] })], false);
   expect(row("builder").textContent).toContain("builder stopped, and can go back to its conversation.");
-  await press("Bring it back");
+  await press("Bring it back, builder");
   expect(b.teamBringBack).toHaveBeenCalledWith("proj");
 });
 
@@ -141,16 +141,25 @@ test("no agent came back: the strip opens on the reasons and still offers the re
   show([TEAM({ agents: [agent("lead"), LOST] })], false);
   expect(screen.getByText(/^1 agent can go back to its conversation\./)).toBeInTheDocument();
   expect(row("lead").textContent).toContain("Will carry on");
-  expect(within(row("reviewer")).getByRole("button", { name: "Start it fresh" })).toBeEnabled();
+  expect(within(row("reviewer")).getByRole("button", { name: "Start it fresh, reviewer" })).toBeEnabled();
   expect(button("Bring the team back")).toBeEnabled();
 });
 
 test("several teams: the first in full where no team runs, the others as strips", () => {
   show([TEAM(), TEAM({ team: "docs" })]);
   expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["proj stopped when your Mac restarted.", "docs stopped when your Mac restarted."]);
-  expect(screen.getAllByRole("button", { name: "Bring the team back" })).toHaveLength(2);
-  expect(screen.getAllByRole("button", { name: "Show agents" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^Bring the team back/ })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^Show agents/ })).toHaveLength(1);
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
+});
+
+test("with several teams, VoiceOver hears which agent and team each button acts on", () => {
+  show([TEAM({ live: 1, agents: [LOST, SWITCHED] }), TEAM({ team: "docs" })], false);
+  const names = (b: HTMLElement) => [b.textContent!.replace(/ ⌄$/, ""), b.getAttribute("aria-label")];
+  expect(screen.getAllByRole("button").map(names)).toEqual([
+    ["Leave it stopped", "Leave it stopped, reviewer in proj"], ["Start it fresh", "Start it fresh, reviewer in proj"],
+    ["Leave it stopped", "Leave it stopped, builder in proj"], ["Try again", "Try again, builder in proj"],
+    ["Show agents", "Show agents, docs"], ["Leave it stopped", "Leave it stopped, docs"], ["Bring the team back", "Bring the team back, docs"]]);
 });
 
 test("no team was cut off: no offer", () => {

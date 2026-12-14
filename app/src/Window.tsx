@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecentTeams, heldSendNow, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
-import CutOff from "./CutOff";
+import CutOff, { reason } from "./CutOff";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import Stage from "./Stage";
 import { Key, Sheet, Spinner, TextAction } from "./ui";
@@ -136,6 +136,20 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     last.current = { map, model };
   }, [map, model]);
 
+  // An offer leaves while its team starts, so why an agent didn't return is said here once the offer is back.
+  const tried = useRef(new Set<string>());
+  useEffect(() => {
+    const back = cutOff.filter((t) => tried.current.has(t.team) && t.agents.some((a) => a.problem));
+    if (!back.length) return;
+    back.forEach((t) => tried.current.delete(t.team));
+    setSaid(back.flatMap((t) => t.agents.filter((a) => a.problem).map(reason)).join(" "));
+  }, [cutOff]);
+  const triedAgain = (t: string) => {
+    tried.current.add(t);
+    setSaid(""); // the same reason twice is said twice
+    onCutOffStarted(t);
+  };
+
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
@@ -185,7 +199,9 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       onDiscarded={(text) => { closeReview(); onDiscarded(text); refresh(); }} />
   );
 
-  const offer = <CutOff teams={cutOff} full={!team} onStarted={onCutOffStarted} />;
+  const offer = <CutOff teams={cutOff} full={!team} onStarted={triedAgain} />;
+  // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
+  const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team) {
     const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
@@ -211,6 +227,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
             </div>
           )}
         </div>
+        {spoken}
         {paletteShown}
       </div>
     );
@@ -218,7 +235,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   // until the first map answers (after a restart the service takes a few seconds): say so, not a blank window
   if (!map || !model) return (
     <div className="window"><div className="window-panel">{offer}{offline ? <Offline team />
-      : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>}</div></div>
+      : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>}</div>{spoken}</div>
   );
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
   const fixed = map.fixes_today?.fixed ?? 0;
@@ -246,7 +263,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
           answered={answered} boardKey={boardKey} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} />
       </div>
-      <div role="status" aria-live="polite" className="sr-only">{said}</div>
+      {spoken}
       {paletteShown}
     </div>
   );

@@ -338,6 +338,25 @@ test("no team running and one was cut off: its offer takes the place of Start a 
   expect(screen.getByRole("button", { name: "New team" }).className).toContain("ui-key-secondary"); // one primary key: Bring the team back
 });
 
+test("VoiceOver is told why an agent can't return after each try, though the offer leaves while the team starts", async () => {
+  const { props, rerender } = await show(MAP(), null);
+  const lost = { ...CUT, live: 1, agents: [{ ...CUT.agents[0], role: "reviewer", problem: { text: "Codex isn't installed.", fresh: false } }] };
+  b.teamBringBack.mockResolvedValue({ team: "proj" });
+  const line = document.querySelector(".window > .sr-only")!; // there before its words, or they are not spoken
+  expect(line).toHaveAttribute("role", "status");
+  rerender(<Window {...props} cutOff={[CUT]} />);
+  for (const name of ["Bring the team back", "Try again, reviewer"]) {
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+    expect(line.textContent).toBe("");
+    rerender(<Window {...props} team="proj" cutOff={[]} />);
+    await flush();
+    rerender(<Window {...props} team="proj" cutOff={[lost]} />);
+    await flush();
+    expect(line.textContent).toBe("reviewer: Codex isn't installed.");
+  }
+  expect(document.contains(line)).toBe(true);
+});
+
 test("a team left stopped moves to Recent teams at once", async () => {
   const { props, rerender } = await show(MAP(), null);
   rerender(<Window {...props} cutOff={[CUT]} />);
@@ -570,5 +589,5 @@ test("until the first map answers, the window says it is opening the team", asyn
   render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()}
     boardKey={0} pollMs={100000} />);
   await flush();
-  expect(screen.getByRole("status").textContent).toBe("Opening shop…");
+  expect(screen.getAllByRole("status").map((x) => x.textContent)).toEqual(["Opening shop…", ""]); // and VoiceOver's own line
 });
