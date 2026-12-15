@@ -114,6 +114,26 @@ async fn terminal_read(session: String, address: String) -> Result<Value, String
     .map_err(|e| e.to_string())?
 }
 
+/// Every window checks for updates; only one a day asks (`updates.ts`).
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+static UPDATE_ASKED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn due(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    if last.is_some_and(|t| now.duration_since(t) < DAY) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+#[tauri::command]
+fn update_due() -> bool {
+    due(
+        &mut UPDATE_ASKED.lock().unwrap_or_else(|e| e.into_inner()),
+        std::time::Instant::now(),
+    )
+}
+
 /// True while the start-up install (after the app moved or updated) is running.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
@@ -490,7 +510,8 @@ pub fn run() {
             cli_remove,
             quit::quit_check,
             quit::quit_sheet,
-            quit::quit
+            quit::quit,
+            update_due
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -499,8 +520,17 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::timeout_for;
-    use std::time::Duration;
+    use super::{due, timeout_for};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_update_is_offered_once_a_day() {
+        let (t, mut last, h) = (Instant::now(), None, Duration::from_secs(3600));
+        assert!(due(&mut last, t));
+        assert!(!due(&mut last, t + 23 * h));
+        assert!(due(&mut last, t + 24 * h));
+        assert!(!due(&mut last, t + 25 * h));
+    }
 
     #[test]
     fn brain_calls_wait_20s_unless_told() {

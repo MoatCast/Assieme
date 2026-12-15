@@ -3,6 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { kindName } from "./kinds";
@@ -869,20 +870,23 @@ export const menuFit = (height: number) => invoke<void>("menu_fit", { height });
 /** The menu bar panel closes itself (Escape). */
 export const menuHide = () => getCurrentWindow().hide();
 
+/** An app event meant for this window alone: `listen` would also hear what is sent to every other window. */
+const mine: typeof listen = (event, run) => getCurrentWebviewWindow().listen(event, run);
+
 export type OpenRequest = { team: string; role: string | null; view: "terminals" | "review" | null };
 /** Bring the main window forward, on this agent if one is given. Closes the menu bar panel. */
 export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window_open", a);
 /** The menu bar or a notification asks the main window to show an agent. */
-export const onOpen = (run: (r: OpenRequest) => void) => listen<OpenRequest>("assieme-open", (e) => run(e.payload));
+export const onOpen = (run: (r: OpenRequest) => void) => mine<OpenRequest>("assieme-open", (e) => run(e.payload));
 /** Settings… (⌘,) in the app menu. */
-export const onOpenSettings = (run: () => void) => listen("assieme-settings", () => run());
+export const onOpenSettings = (run: () => void) => mine("assieme-settings", () => run());
 /** New Team (⌘N) in the File menu. */
-export const onNewTeam = (run: () => void) => listen("assieme-new-team", () => run());
+export const onNewTeam = (run: () => void) => mine("assieme-new-team", () => run());
 /** Command Palette (⌘K) in the View menu. */
-export const onPalette = (run: () => void) => listen("assieme-palette", () => run());
+export const onPalette = (run: () => void) => mine("assieme-palette", () => run());
 /** Stop Team… (⌘.) and Stop All Teams… in the File menu; `stopMenu` says which of them can be chosen now. */
-export const onStopTeam = (run: () => void) => listen("assieme-stop-team", () => run());
-export const onStopAll = (run: () => void) => listen("assieme-stop-all", () => run());
+export const onStopTeam = (run: () => void) => mine("assieme-stop-team", () => run());
+export const onStopAll = (run: () => void) => mine("assieme-stop-all", () => run());
 export const stopMenu = (team: boolean, all: boolean) => invoke<void>("stop_menu", { team, all });
 export const notificationsPause = () => call<MenuState>("notifications.pause");
 export const notificationsResume = () => call<MenuState>("notifications.resume");
@@ -897,6 +901,8 @@ export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
 export const quitApp = (stop: boolean) => invoke<void>("quit", { stop });
 /** A quit from the Dock or the app switcher: the panel asks first, as Quit Assieme… does. */
+/** True for one window a day: the update question is asked once, not once per window. */
+export const updateDue = () => invoke<boolean>("update_due");
 export const onQuitAsk = (run: () => void) => listen("quit-ask", () => run());
 
 // ---- The background service

@@ -20,6 +20,11 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
+const own = vi.hoisted(() => vi.fn(async () => () => {}));
+const any = vi.hoisted(() => vi.fn(async () => () => {}));
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ label: "main", listen: own }) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: any }));
+
 import * as bridge from "./bridge";
 
 beforeEach(() => {
@@ -249,4 +254,11 @@ test("a drop is reported in the page's own points, zoomed or not, and only once 
   await drag("drop");
   expect(run).toHaveBeenLastCalledWith(["/a.png"], 200, 100);
   vi.unstubAllGlobals();
+});
+
+test("menu commands reach one window", async () => {
+  const each = [bridge.onOpen, bridge.onOpenSettings, bridge.onNewTeam, bridge.onPalette, bridge.onStopTeam, bridge.onStopAll];
+  for (const on of each) await on(() => {});
+  expect(own.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["assieme-open", "assieme-settings", "assieme-new-team", "assieme-palette", "assieme-stop-team", "assieme-stop-all"]);
+  expect(any).not.toHaveBeenCalled();
 });

@@ -6,10 +6,12 @@ const relaunch = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/plugin-updater", () => ({ check }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch }));
+const updateDue = vi.hoisted(() => vi.fn());
+vi.mock("./bridge", () => ({ updateDue }));
 
 import { offerUpdate } from "./updates";
 
-beforeEach(() => { check.mockReset(); ask.mockReset(); relaunch.mockReset(); });
+beforeEach(() => { check.mockReset(); ask.mockReset(); relaunch.mockReset(); updateDue.mockReset(); updateDue.mockResolvedValue(true); });
 
 test("a newer version is installed and the app restarts after a yes", async () => {
   const install = vi.fn();
@@ -36,4 +38,12 @@ test("no update, or no network, asks nothing", async () => {
   check.mockRejectedValue(new Error("offline"));
   await offerUpdate();
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("a window whose turn it is not asks nothing", async () => {
+  updateDue.mockResolvedValue(false);
+  await offerUpdate();
+  updateDue.mockRejectedValue(new Error("no app"));
+  await offerUpdate();
+  expect(check).not.toHaveBeenCalled();
 });
