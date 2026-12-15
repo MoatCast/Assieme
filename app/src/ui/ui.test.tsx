@@ -243,3 +243,22 @@ test("a menu that would pass the window's right edge moves left to stay inside i
   spy.mockRestore();
   vi.unstubAllGlobals();
 });
+
+test("a menu row can carry a second action", () => {
+  const pick = vi.fn(), second = vi.fn();
+  render(
+    <MenuButton label="This Mac">
+      <MenuItem checked={false} hint="2 agents" onSelect={pick} second={{ label: "Open in new window", spoken: "Open docs-site in new window", onSelect: second }}>docs-site</MenuItem>
+      <MenuItem>New team…</MenuItem>
+    </MenuButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const other = screen.getByRole("menuitem", { name: "Open docs-site in new window" });
+  expect(other.textContent).toBe("Open in new window");
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(other);
+  fireEvent.click(other);
+  expect(second).toHaveBeenCalledOnce();
+  expect(pick).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).toBeNull();
+});

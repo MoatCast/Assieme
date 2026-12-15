@@ -100,6 +100,9 @@ b.onPalette.mockResolvedValue(() => {});
 const file: Record<string, () => void> = {}; // the File menu's stop items
 for (const item of ["onStopTeam", "onStopAll"] as const) b[item].mockImplementation(async (run: () => void) => { file[item] = run; return () => {}; });
 b.stopMenu.mockResolvedValue(undefined);
+b.windowShows.mockResolvedValue(undefined);
+b.windowNew.mockResolvedValue(undefined);
+b.windowIsCurrent.mockResolvedValue(false);
 const pressFile = (item: "onStopTeam" | "onStopAll") => act(() => file[item]());
 beforeEach(() => {
   b.setSetting.mockReset();
@@ -190,7 +193,7 @@ test("the This Mac menu lists found teams too, with what each is doing, then New
   fireEvent.click(switcher());
   const teams = screen.getAllByRole("menuitemradio");
   expect(teams.map((t) => t.textContent)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
-  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team…⌘N", "Connect a machine…", "Stop alpha…⌘."]);
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open in new window", "Open in new window", "New team…⌘N", "Connect a machine…", "Stop alpha…⌘."]);
 });
 
 test("teams on another machine are grouped under it, after this Mac", async () => {
@@ -448,6 +451,7 @@ test("a discard returns with its notice, which goes by itself", async () => {
 });
 
 test("an assistant's draft opens in New team, once", async () => {
+  b.windowIsCurrent.mockResolvedValue(true);
   b.takeDraft.mockReset();
   b.takeDraft.mockResolvedValue({ id: "d1", why: "small change" });
   snap.current = SNAP([], { draft: "d1" });
@@ -498,4 +502,49 @@ test("notifications are asked for at Open my team, once; refused, the window off
   fireEvent.click(screen.getByRole("button", { name: "Open notification settings" }));
   expect(b.notificationSettingsOpen).toHaveBeenCalled();
   b.notificationsAsk.mockResolvedValue(true);
+});
+
+test("a team opens in a new window", async () => {
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open gamma in new window" }));
+  expect(b.windowNew).toHaveBeenCalledWith("gamma");
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+});
+
+test("the window opens on the team in its address", async () => {
+  window.history.replaceState(null, "", "/?team=gamma");
+  try {
+    render(<Shell />);
+    await flush();
+    expect(screen.getByText("window for gamma")).toBeInTheDocument();
+    expect(b.windowShows).toHaveBeenLastCalledWith("gamma");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("a draft opens only in the window used last", async () => {
+  b.takeDraft.mockReset();
+  b.takeDraft.mockResolvedValue({ id: "d1", why: "small change" });
+  b.windowIsCurrent.mockResolvedValue(false);
+  snap.current = SNAP([], { draft: "d1" });
+  render(<Shell />);
+  await flush();
+  expect(b.takeDraft).not.toHaveBeenCalled();
+  b.windowIsCurrent.mockResolvedValue(true);
+  act(() => snap.report!(SNAP([], { draft: "d1" })));
+  await flush();
+  expect(b.takeDraft).toHaveBeenCalledWith("d1");
+});
+
+test("a window keeps its team until the service answers", async () => {
+  b.windowShows.mockClear();
+  snap.current = null;
+  render(<Shell />);
+  await flush();
+  expect(b.windowShows).not.toHaveBeenCalled();
+  act(() => snap.report!(SNAP([row("alpha", "a")])));
+  expect(b.windowShows).toHaveBeenLastCalledWith("alpha");
 });

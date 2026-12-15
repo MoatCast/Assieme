@@ -48,3 +48,19 @@ test("••• menu: a refused stop says why", async () => {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
   expect(props.onNote).toHaveBeenCalledWith({ text: "Not available yet." });
 });
+
+test("an agent opens in its own window", () => {
+  b.agentWindow.mockResolvedValue(undefined);
+  menu();
+  const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
+  expect(items.indexOf("Open in its own window")).toBe(items.indexOf("Open terminal full size") + 1);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in its own window" }));
+  expect(b.agentWindow).toHaveBeenCalledWith("shop", "builder-3");
+});
+
+test("in the agent's own window, neither full size nor its own window is offered", () => {
+  menu({ alone: true });
+  expect(screen.queryByRole("menuitem", { name: "Open in its own window" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Open terminal full size" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Agent details" })).toBeInTheDocument();
+});

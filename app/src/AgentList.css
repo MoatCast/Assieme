@@ -94,3 +94,5 @@
 .recent-team p { margin: 0; color: var(--color-text-mute); font-size: var(--text-sm); line-height: 18px; }
 .recent-team .waiting { color: var(--color-needs-you-text); }
 .recent-team .fixed { display: flex; align-items: center; gap: var(--spacing-2); margin-top: var(--spacing-1); color: var(--color-assieme); font-size: var(--text-sm); line-height: 18px; }
+/* Paper "More windows 5": the row being dragged out stays in place, dimmed, while its window follows the pointer. */
+.list-row.agent.dragging { opacity: 0.45; }

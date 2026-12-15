@@ -3,6 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { kindName } from "./kinds";
@@ -270,7 +271,11 @@ export type TerminalHandle = {
   close(): Promise<unknown>;
 };
 
-/** Attach to a terminal in the `assieme` session; other sessions are read-only (`readTerminal`). */
+/** The error `terminal_open` gives for a terminal another window shows (`ELSEWHERE` in lib.rs). */
+export const ELSEWHERE = "open in another window";
+
+/** Attach to a terminal in the `assieme` session; other sessions are read-only (`readTerminal`). A terminal shows in
+ *  one window at a time: another window's open is refused with `ELSEWHERE`, unless `take` moves it here. */
 export async function openTerminal(
   address: string,
   cols: number,
@@ -278,12 +283,13 @@ export async function openTerminal(
   observe: boolean,
   onData: (bytes: Uint8Array) => void,
   onClose: (reason: string) => void,
+  take = false,
 ): Promise<TerminalHandle> {
   const data = new Channel<ArrayBuffer>();
   data.onmessage = (b) => onData(new Uint8Array(b));
   const closed = new Channel<string>();
   closed.onmessage = onClose;
-  const id = await invoke<number>("terminal_open", { address, cols, rows, observe, onData: data, onClose: closed });
+  const id = await invoke<number>("terminal_open", { address, cols, rows, observe, take, onData: data, onClose: closed });
   // Tauri runs each async command as its own task, so two calls in flight can reach the terminal in either order
   // (typing under load arrived scrambled). One call at a time, never joined: Esc sent with the next key reads as Alt+key.
   let sending: Promise<unknown> = Promise.resolve();
@@ -297,6 +303,15 @@ export async function openTerminal(
     close: () => invoke("terminal_close", { id }),
   };
 }
+
+/** Where this terminal shows now, whenever it changes: in this window, in another one, or in none. */
+export const onTerminalShown = (address: string, run: (where: "here" | "elsewhere" | "free") => void) =>
+  listen<{ address: string; by: string | null }>("terminal-shown", ({ payload }) => {
+    if (payload.address !== address) return;
+    run(payload.by === null ? "free" : payload.by === getCurrentWebviewWindow().label ? "here" : "elsewhere");
+  });
+/** Brings forward the window showing this terminal. */
+export const terminalGo = (address: string) => invoke<void>("terminal_go", { address });
 
 /** `how` is "stitched" for a full-screen agent whose history was read by scrolling it: only while it waits, at most 1,000
  *  lines, and `complete` is false when older ones are missing. */
@@ -869,20 +884,37 @@ export const menuFit = (height: number) => invoke<void>("menu_fit", { height });
 /** The menu bar panel closes itself (Escape). */
 export const menuHide = () => getCurrentWindow().hide();
 
+/** An app event meant for this window alone: `listen` would also hear what is sent to every other window. */
+const mine: typeof listen = (event, run) => getCurrentWebviewWindow().listen(event, run);
+
 export type OpenRequest = { team: string; role: string | null; view: "terminals" | "review" | null };
 /** Bring the main window forward, on this agent if one is given. Closes the menu bar panel. */
 export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window_open", a);
-/** The menu bar or a notification asks the main window to show an agent. */
-export const onOpen = (run: (r: OpenRequest) => void) => listen<OpenRequest>("assieme-open", (e) => run(e.payload));
+/** Another team window, on this team, or the one Assieme would pick at launch (File › New Window). */
+export const windowNew = (team?: string) => invoke<void>("window_new", { team: team ?? null });
+/** This window now shows this team: its title follows, and notifications for the team come here. */
+export const windowShows = (team: string | null) => invoke<void>("window_shows", { team });
+/** Brings forward this agent's own window, or opens one. */
+export const agentWindow = (team: string, role: string) => invoke<void>("agent_window", { team, role });
+/** During a drag out of the list: opens or shows the agent's window and puts it under the pointer. One call at a time. */
+export const agentDrag = (team: string, role: string) => invoke<void>("agent_drag", { team, role });
+/** The drag ends: `keep` brings its window forward; otherwise a window it made goes, and one it moved goes back. */
+export const agentDrop = (keep: boolean) => invoke<void>("agent_drop", { keep });
+/** Closes the window this page is in. */
+export const windowClose = () => getCurrentWindow().close();
+/** True for the team window used last: an assistant's draft opens there only. */
+export const windowIsCurrent = () => invoke<boolean>("window_is_current");
+/** The menu bar or a notification asks a window to show an agent. */
+export const onOpen = (run: (r: OpenRequest) => void) => mine<OpenRequest>("assieme-open", (e) => run(e.payload));
 /** Settings… (⌘,) in the app menu. */
-export const onOpenSettings = (run: () => void) => listen("assieme-settings", () => run());
+export const onOpenSettings = (run: () => void) => mine("assieme-settings", () => run());
 /** New Team (⌘N) in the File menu. */
-export const onNewTeam = (run: () => void) => listen("assieme-new-team", () => run());
+export const onNewTeam = (run: () => void) => mine("assieme-new-team", () => run());
 /** Command Palette (⌘K) in the View menu. */
-export const onPalette = (run: () => void) => listen("assieme-palette", () => run());
+export const onPalette = (run: () => void) => mine("assieme-palette", () => run());
 /** Stop Team… (⌘.) and Stop All Teams… in the File menu; `stopMenu` says which of them can be chosen now. */
-export const onStopTeam = (run: () => void) => listen("assieme-stop-team", () => run());
-export const onStopAll = (run: () => void) => listen("assieme-stop-all", () => run());
+export const onStopTeam = (run: () => void) => mine("assieme-stop-team", () => run());
+export const onStopAll = (run: () => void) => mine("assieme-stop-all", () => run());
 export const stopMenu = (team: boolean, all: boolean) => invoke<void>("stop_menu", { team, all });
 export const notificationsPause = () => call<MenuState>("notifications.pause");
 export const notificationsResume = () => call<MenuState>("notifications.resume");
@@ -897,6 +929,8 @@ export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
 export const quitApp = (stop: boolean) => invoke<void>("quit", { stop });
 /** A quit from the Dock or the app switcher: the panel asks first, as Quit Assieme… does. */
+/** True for one window a day: the update question is asked once, not once per window. */
+export const updateDue = () => invoke<boolean>("update_due");
 export const onQuitAsk = (run: () => void) => listen("quit-ask", () => run());
 
 // ---- The background service

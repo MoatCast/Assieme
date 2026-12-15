@@ -1,6 +1,6 @@
 //! The menu bar icon, its panel window and Mac notifications. The brain decides everything (`menu.poll`, see
 //! `assieme/menubar.py`); this file only draws it and carries presses back.
-use crate::bridge;
+use crate::{bridge, windows};
 use mac_usernotifications::{
     Action, AuthorizationStatus, Notification, NotificationSettingStatus,
     get_notification_settings, request_auth,
@@ -88,28 +88,6 @@ fn show_count<R: Runtime>(app: &AppHandle<R>, count: u64) {
     }));
 }
 
-/// Bring the main window forward, on an agent if there's one to show.
-pub fn open_window<R: Runtime>(
-    app: &AppHandle<R>,
-    team: Option<&str>,
-    role: Option<&str>,
-    view: Option<&str>,
-) {
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular); // the Dock icon is back with the window
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
-    if team.is_some() {
-        let _ = app.emit_to(
-            "main",
-            "assieme-open",
-            json!({"team": team, "role": role, "view": view}),
-        );
-    }
-}
-
 fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
     let (team, role, view) = (
         event["team"].as_str(),
@@ -117,7 +95,9 @@ fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
         event["view"].as_str(),
     );
     match press_for(action, event) {
-        Some(Press::Open) => open_window(app, team, role, view),
+        Some(Press::Open) => {
+            windows::open_window(app, team, role, view);
+        }
         Some(Press::Button(button)) => {
             let reply = bridge::call_at(
                 &bridge::brain_socket(),
@@ -126,7 +106,7 @@ fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
             );
             // The question changed, or the press failed: show it rather than leave them believing it was answered.
             if !reply.is_ok_and(|r| r["ok"] == true) {
-                open_window(app, team, role, view);
+                windows::open_window(app, team, role, view);
             }
         }
         // An answer to a judgment notification: kept by the brain, and no window opens.
@@ -262,42 +242,40 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Closing the main window keeps the app, so the icon and notifications stay. Clicking away closes the panel.
+/// Clicking away closes the panel; every other window is `windows.rs`'s.
 pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
     match (w.label(), event) {
-        ("main", WindowEvent::CloseRequested { api, .. }) => {
-            api.prevent_close();
-            let _ = w.hide();
-        }
         ("menu", WindowEvent::Focused(false))
             if !SHEET_OPEN.load(std::sync::atomic::Ordering::SeqCst) =>
         {
             *w.state::<LastHidden>().0.lock().unwrap() = Some(Instant::now());
             let _ = w.hide();
         }
-        _ => {}
+        ("menu", _) => {}
+        _ => windows::window_event(w, event),
     }
 }
 
 /// The Dock icon brings the hidden window back.
 pub fn run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
-    if let RunEvent::Reopen {
-        has_visible_windows: false,
-        ..
-    } = event
-    {
-        open_window(app, None, None, None);
+    match event {
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            windows::open_window(app, None, None, None);
+        }
+        // Every quit ends here; quitting from the Dock never sends `ExitRequested`.
+        RunEvent::Exit => windows::save(app),
+        _ => {}
     }
 }
 
-/// ⌘Q while agents run: the window and the Dock icon go, the menu bar icon stays.
+/// ⌘Q while agents run: the windows and the Dock icon go, the menu bar icon stays.
 pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
     SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-    for label in ["main", "menu"] {
-        if let Some(w) = app.get_webview_window(label) {
-            let _ = w.hide();
-        }
-    }
+    hide_panel(app);
+    windows::to_background(app);
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 

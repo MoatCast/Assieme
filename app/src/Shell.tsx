@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, type MergeResult, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
@@ -19,6 +19,7 @@ import type { OpenLink } from "./useWindowSelection";
 import "./Shell.css";
 import { agentsCount, errorText } from "./format";
 import { usePoll } from "./usePoll";
+import { startOf } from "./start";
 
 type Tab = "first-run" | "window";
 
@@ -72,7 +73,8 @@ export default function Shell() {
       // the next poll tries again
     }
   }, 5000, []);
-  const [picked, setPicked] = useState<string | null>(null);
+  // A window opened on a team (`windows.rs`) starts on it; Shell moves on if that team has gone.
+  const [picked, setPicked] = useState<string | null>(() => startOf(location.search).team);
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
@@ -150,17 +152,27 @@ export default function Shell() {
     void setSetting("first_run_done", true).catch(() => {}); // only a convenience: it asks again next time
   };
 
-  // An assistant's draft opens in New team as soon as nothing is being filled in there.
+  // The window says which team it shows, from the first snapshot on: before it, `team` is null and would erase the
+  // team this window was opened for.
+  const answered = snap !== null;
+  useEffect(() => {
+    if (answered) void windowShows(team).catch(() => {});
+  }, [answered, team]);
+
+  // An assistant's draft opens in New team as soon as nothing is being filled in there, in the window used last only;
+  // asked again at every snapshot while it waits.
   const waiting = snap?.draft ?? null;
   useEffect(() => {
     if (!waiting || creating) return;
-    void takeDraft(waiting).then((d) => {
+    void windowIsCurrent().then(async (current) => {
+      if (!current) return;
+      const d = await takeDraft(waiting);
       if (!d) return;
       setSettings(false);
       setDraft(d);
       setCreating(true);
     }).catch(() => {}); // the next snapshot tries again
-  }, [waiting, creating]);
+  }, [waiting, creating, snap]);
 
   const undo = async (m: MergeResult) => {
     setMerged(null);
@@ -228,6 +240,7 @@ export default function Shell() {
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                 {g.teams.map((t) => (
                   <MenuItem key={t.name} mono checked={t.name === team} onSelect={() => setPicked(t.name)}
+                    second={{ label: "Open in new window", spoken: `Open ${t.name} in new window`, onSelect: () => void windowNew(t.name).catch((e) => setNotice(errorText(e))) }}
                     hint={t.found ? "Outside Assieme" : t.agents ? <>{agentsCount(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
                     {t.name}
                   </MenuItem>

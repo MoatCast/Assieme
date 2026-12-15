@@ -91,8 +91,10 @@ export function MenuButton({ label, children, className = "", align = "start", w
 }
 
 /** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status).
- *  `keepOpen`: choosing it changes the open menu (shows more items) instead of closing it. */
-export function MenuItem({ children, onSelect, checked, hint, disabled, mono, keepOpen }: {
+ *  `keepOpen`: choosing it changes the open menu (shows more items) instead of closing it. `second`: another action
+ *  of the same row, an item of its own drawn over the hint while the row is pointed at or holds focus (Paper
+ *  "More windows 1"). It is hidden with opacity, so the arrow keys still reach it. */
+export function MenuItem({ children, onSelect, checked, hint, disabled, mono, keepOpen, second }: {
   children: ReactNode;
   onSelect?: () => void;
   checked?: boolean;
@@ -100,15 +102,23 @@ export function MenuItem({ children, onSelect, checked, hint, disabled, mono, ke
   disabled?: boolean;
   mono?: boolean;
   keepOpen?: boolean;
+  second?: { label: string; spoken: string; onSelect: () => void };
 }) {
   const radio = checked !== undefined;
-  return (
+  const item = (
     <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
       className="ui-menu-item" disabled={disabled} onClick={onSelect} data-keep-open={keepOpen || undefined}>
       {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
       <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
       {hint !== undefined && <span className="hint">{hint}</span>}
     </button>
+  );
+  if (!second) return item;
+  return (
+    <div className="ui-menu-row">
+      {item}
+      <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-second" aria-label={second.spoken} onClick={second.onSelect}>{second.label}</button>
+    </div>
   );
 }
 
