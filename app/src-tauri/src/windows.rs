@@ -636,6 +636,15 @@ fn ready(pending: Vec<Saved>, open: &[Shows], teams: &Value) -> (Vec<Saved>, Vec
     (now, wait)
 }
 
+/// Each made window came to the front as it was made, used last first, so the oldest ended on top: raise them again
+/// oldest first, then the window used last, which keeps the keyboard. None made: leave the screen alone.
+fn raise_order(made: Vec<String>, last: Option<String>) -> Vec<String> {
+    if made.is_empty() {
+        return made;
+    }
+    made.into_iter().rev().chain(last).collect()
+}
+
 /// Saved windows that have not come back yet: they stay in the file, so quitting early loses none.
 static PENDING: Mutex<Vec<Saved>> = Mutex::new(Vec::new());
 
@@ -734,10 +743,18 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 now
             };
             let all = screens(&app);
+            let mut made = Vec::new();
             for s in now {
                 let at = Some(s.place).filter(|p| on_screen(p, &all));
-                if let Err(e) = create(&app, s.shows, at.as_ref(), false) {
-                    eprintln!("assieme: a window didn't come back: {e}");
+                match create(&app, s.shows, at.as_ref(), false) {
+                    Ok(w) => made.push(w.label().to_string()),
+                    Err(e) => eprintln!("assieme: a window didn't come back: {e}"),
+                }
+            }
+            let last = labels(&app).pop(); // copied out: no window is asked while the list is locked
+            for l in raise_order(made, last) {
+                if let Some(w) = app.get_webview_window(&l) {
+                    order_front(&w);
                 }
             }
         }
@@ -867,6 +884,18 @@ mod tests {
         let (now, wait) = ready(rest, &[], &teams);
         assert_eq!(now, [all[3].clone(), all[1].clone(), all[0].clone()]); // used last first
         assert_eq!(wait, []);
+    }
+
+    #[test]
+    fn restored_windows_stack_with_the_one_used_last_on_top() {
+        // Made used last first (each comes to the front as it is made), so they are raised again oldest first.
+        let made = vec!["agent-3".to_string(), "team-2".into(), "agent-1".into()];
+        let order = raise_order(made, Some("main".into()));
+        assert_eq!(order, ["agent-1", "team-2", "agent-3", "main"]);
+        assert_eq!(
+            raise_order(vec![], Some("main".into())),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

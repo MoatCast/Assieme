@@ -454,6 +454,16 @@ describe("one terminal, one window", () => {
     expect(screen.queryByText("This terminal is open in another window.")).toBeNull();
   });
 
+  test("a terminal freed because its agent finished shows how it ended, not the other window", async () => {
+    b.openTerminal.mockRejectedValueOnce(ELSEWHERE).mockRejectedValueOnce("terminal t3 finished");
+    b.readTerminal.mockResolvedValue({ text: "last screen" });
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    act(() => shown("free"));
+    await flush();
+    expect(screen.queryByText("This terminal is open in another window.")).toBeNull();
+  });
+
   test("a lost connection connects once", async () => {
     vi.useFakeTimers();
     render(<Terminal session="assieme" address="t3" />);

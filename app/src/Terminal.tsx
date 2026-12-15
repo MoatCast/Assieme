@@ -193,6 +193,7 @@ export default function Terminal({ session, address, typing: startTyping = false
           setElsewhere(true);
           return;
         }
+        setElsewhere(false); // free, or failing: the other window no longer has it
         if (String(e).includes("finished")) {
           setReconnecting(false);
           setFinished(true); // nothing to reattach to: stop retrying
