@@ -212,6 +212,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
   const [readAt] = useState(() => clock(new Date()));
+  const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
   const term = useRef<HTMLDivElement>(null);
   const pv = usePreviews(3000, onReview);
@@ -368,7 +369,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   const subtitle = watchOnly ? `${kindName(pane.agent)}: started outside Assieme, in Terminal`
     : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
-  const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} />;
+  const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} onElsewhere={setElsewhere} />;
 
   return (
     <div className="agent-panel">
@@ -396,7 +397,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {watchOnly ? (
             <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame aside={<span className="term-aside">⌘L to leave
+            <TerminalFrame aside={elsewhere && !full ? undefined : <span className="term-aside">⌘L to leave
               <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}

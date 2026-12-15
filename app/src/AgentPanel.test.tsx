@@ -5,7 +5,11 @@ import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-vi.mock("./Terminal", () => ({ default: () => <div data-testid="xterm" /> }));
+const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void) }));
+vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean) => void }) => {
+  term.onElsewhere = p.onElsewhere;
+  return <div data-testid="xterm" />;
+} }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
 const preview = vi.hoisted(() => ({ current: null as null | { state: string; url: string } }));
@@ -556,4 +560,14 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   rerender(<AgentPanel {...props} mark={{ on: true, toggle }} />);
   expect(flag.getAttribute("aria-pressed")).toBe("true");
   expect(within(flag).getByText("Remove the mark")).toBeInTheDocument();
+});
+
+test("no full size for a terminal in another window", async () => {
+  await show(pane("planner"));
+  expect(screen.getByText(/⌘L to leave/)).toBeInTheDocument();
+  act(() => term.onElsewhere!(true));
+  expect(screen.queryByText(/⌘L to leave/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
+  act(() => term.onElsewhere!(false));
+  expect(screen.getByRole("button", { name: "Open full size ↗" })).toBeInTheDocument();
 });

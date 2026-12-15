@@ -5,12 +5,18 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { CanvasAddon } from "@xterm/addon-canvas";
 import "@xterm/xterm/css/xterm.css";
 import "./Terminal.css";
-import { onFileDrop, openTerminal, readTerminal, type TerminalHandle } from "./bridge";
+import { ELSEWHERE, onFileDrop, onTerminalShown, openTerminal, readTerminal, terminalGo, type TerminalHandle } from "./bridge";
+import { Key, TextAction } from "./ui";
 import { linkHandler, linkProvider, shellPaths } from "./terminalLinks";
 import TerminalFind from "./TerminalFind";
 
-/** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text. */
-type Props = { session: string; address: string; typing?: boolean; onText?: (text: string) => void };
+/** typing: open ready to type (focus and Reply) instead of watch-only. onText: what the agent prints, as text.
+ *  own: this is the agent's own window, which takes its terminal from any other. onElsewhere: whether the terminal
+ *  shows in another window instead, for the header around it. */
+type Props = {
+  session: string; address: string; typing?: boolean; onText?: (text: string) => void;
+  own?: boolean; onElsewhere?: (elsewhere: boolean) => void;
+};
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 const NOTE_MS = 6000;
@@ -33,7 +39,7 @@ function theme() {
   return { ...palette, background: ground, cursorAccent: ground, black: ground, foreground: text, cursor: text, white: text };
 }
 
-export default function Terminal({ session, address, typing: startTyping = false, onText }: Props) {
+export default function Terminal({ session, address, typing: startTyping = false, onText, own = false, onElsewhere }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const outer = useRef<HTMLDivElement>(null);
   const said = useRef(onText);
@@ -42,6 +48,13 @@ export default function Terminal({ session, address, typing: startTyping = false
   const [slowDrawing, setSlowDrawing] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [finished, setFinished] = useState(false);
+  // Another window shows this terminal (Paper "More windows 4"); `showHere` takes it.
+  const [elsewhere, setElsewhere] = useState(false);
+  const elsewhereNow = useRef(false);
+  elsewhereNow.current = elsewhere;
+  const showHere = useRef(() => {});
+  const toldElsewhere = useRef(onElsewhere);
+  toldElsewhere.current = onElsewhere;
   const [note, setNote] = useState("");
   const [link, setLink] = useState(""); // where the link under the pointer goes: an agent's words can hide it
   const xterm = useRef<Xterm>(null);
@@ -49,6 +62,8 @@ export default function Terminal({ session, address, typing: startTyping = false
   const live = session === "assieme";
   const typingNow = useRef(startTyping);
   typingNow.current = typing;
+
+  useEffect(() => toldElsewhere.current?.(elsewhere), [elsewhere]);
 
   useEffect(() => {
     if (!note) return;
@@ -144,29 +159,40 @@ export default function Terminal({ session, address, typing: startTyping = false
     let stopped = false;
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let mine = own; // held here: every open takes it, so after a lost connection it returns to this window
+    let stream = 0; // the stream being opened or held; a stream let go ends unheard
+    setElsewhere(false);
     const input = term.onData((d) => {
       if (typingNow.current && handle) void handle.input(d);
     });
 
     const connect = async () => {
+      const at = ++stream;
       try {
         // Never watch-only: only an attach that sizes the terminal lets the agent draw for this pane (it starts at 200 columns).
-        handle = await openTerminal(address, term.cols, term.rows, false, write, () => {
-          if (stopped) return;
+        const opened = await openTerminal(address, term.cols, term.rows, false, write, () => {
+          if (stopped || at !== stream) return;
           void handle?.close(); // release the bridge's side of the lost stream
           handle = null;
           again = true;
           setReconnecting(true);
           retry = setTimeout(connect, BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]);
-        });
-        if (stopped) void handle.close();
-        else {
-          attempt = 0;
-          setReconnecting(false);
-          setFinished(false); // this one runs: the agent was started again at another address
-        }
+        }, mine);
+        if (stopped || at !== stream) return void opened.close();
+        handle = opened;
+        mine = true;
+        attempt = 0;
+        setReconnecting(false);
+        setElsewhere(false);
+        setFinished(false); // this one runs: the agent was started again at another address
       } catch (e) {
-        if (stopped) return;
+        if (stopped || at !== stream) return;
+        if (String(e).includes(ELSEWHERE)) {
+          again = true; // coming back clears the screen first, as a reconnect does
+          setReconnecting(false);
+          setElsewhere(true);
+          return;
+        }
         if (String(e).includes("finished")) {
           setReconnecting(false);
           setFinished(true); // nothing to reattach to: stop retrying
@@ -188,6 +214,24 @@ export default function Terminal({ session, address, typing: startTyping = false
       term.paste(shellPaths(paths)); // never sent: the person adds words and presses Return
       term.focus();
     }) : null;
+    // Another window took it: let go, and hear nothing more from the stream. Free: come back, if it was taken from here.
+    const shown = live ? onTerminalShown(address, (where) => {
+      if (stopped) return;
+      if (where === "elsewhere") {
+        stream++;
+        clearTimeout(retry);
+        void handle?.close();
+        handle = null;
+        mine = false;
+        again = true;
+        setReconnecting(false);
+        setElsewhere(true);
+      } else if (where === "free" && elsewhereNow.current) void connect(); // a lost connection's own free: its retry runs
+    }) : null;
+    showHere.current = () => {
+      mine = true;
+      void connect();
+    };
     if (live) void connect();
     else void readTerminal(session, address).then(({ text }) => term.write(text.replace(/\r?\n/g, "\r\n")));
 
@@ -207,12 +251,13 @@ export default function Terminal({ session, address, typing: startTyping = false
       observer?.disconnect();
       input.dispose();
       void drops?.then((off) => off());
+      void shown?.then((off) => off());
       void handle?.close();
       term.dispose();
       setLink("");
       setFinding(null);
     };
-  }, [session, address, live]);
+  }, [session, address, live, own]);
 
   return (
     <div className="terminal" ref={outer} tabIndex={-1}>
@@ -232,6 +277,15 @@ export default function Terminal({ session, address, typing: startTyping = false
         {finding && <TerminalFind term={finding} history={() => readTerminal(session, address)}
           onClose={() => { setFinding(null); finding.focus(); }} />}
         {link && <span className="terminal-link">⌘-click to open {link}</span>}
+        {elsewhere && (
+          <div className="terminal-elsewhere">
+            <p>This terminal is open in another window.</p>
+            <div>
+              <Key onClick={() => void terminalGo(address).catch(() => {})}>Go to that window</Key>
+              <TextAction onClick={() => showHere.current()}>Show it here</TextAction>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

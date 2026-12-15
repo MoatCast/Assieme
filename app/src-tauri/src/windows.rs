@@ -379,7 +379,15 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
                     (size.width as f64 / scale, size.height as f64 / scale);
             }
         }
-        WindowEvent::Destroyed => windows.0.lock().unwrap().retain(|e| e.label != label),
+        WindowEvent::Destroyed => {
+            windows
+                .inner()
+                .0
+                .lock()
+                .unwrap()
+                .retain(|e| e.label != label);
+            crate::window_closed(w.app_handle(), &label);
+        }
         _ => {}
     }
 }

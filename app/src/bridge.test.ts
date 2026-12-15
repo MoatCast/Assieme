@@ -262,3 +262,23 @@ test("menu commands reach one window", async () => {
   expect(own.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["assieme-open", "assieme-settings", "assieme-new-team", "assieme-palette", "assieme-stop-team", "assieme-stop-all"]);
   expect(any).not.toHaveBeenCalled();
 });
+
+test("a terminal is taken only when asked, and its window hears where it shows", async () => {
+  invoke.mockResolvedValue(7);
+  await bridge.openTerminal("t3", 100, 30, false, () => {}, () => {});
+  expect(invoke.mock.calls[0][1]).toMatchObject({ address: "t3", take: false });
+  await bridge.openTerminal("t3", 100, 30, false, () => {}, () => {}, true);
+  expect(invoke.mock.calls[1][1]).toMatchObject({ take: true });
+  await bridge.terminalGo("t3");
+  expect(invoke).toHaveBeenLastCalledWith("terminal_go", { address: "t3" });
+
+  const heard: string[] = [];
+  await bridge.onTerminalShown("t3", (where) => heard.push(where));
+  const [name, run] = any.mock.calls[any.mock.calls.length - 1] as unknown as [string, (e: { payload: { address: string; by: string | null } }) => void];
+  expect(name).toBe("terminal-shown");
+  run({ payload: { address: "t3", by: "main" } });
+  run({ payload: { address: "t3", by: "agent-1" } });
+  run({ payload: { address: "t3", by: null } });
+  run({ payload: { address: "t4", by: "agent-1" } });
+  expect(heard).toEqual(["here", "elsewhere", "free"]);
+});

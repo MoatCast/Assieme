@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ILinkHandler } from "@xterm/xterm";
 import { b } from "./test/bridgeMock";
 
@@ -86,6 +86,7 @@ vi.mock("./TerminalFind", () => ({ default: ({ onClose }: { onClose: () => void 
   <div className="terminal-find"><input defaultValue="old words" aria-label="find" /><button onClick={onClose}>close</button></div> }));
 
 import Terminal from "./Terminal";
+import { ELSEWHERE } from "./bridge";
 import { flush } from "./test/helpers";
 
 
@@ -94,6 +95,7 @@ beforeEach(() => {
   h.state.webglFails = false;
   lastOpen = null;
   vi.clearAllMocks();
+  b.onTerminalShown.mockResolvedValue(() => {});
 });
 afterEach(() => {
   cleanup();
@@ -377,4 +379,118 @@ test("⌘F stays away from a terminal behind a sheet", async () => {
   render(<><Terminal session="assieme" address="t1" /><div aria-modal="true" /></>);
   await flush();
   expect(cmdF().defaultPrevented).toBe(false);
+});
+
+describe("one terminal, one window", () => {
+  let shown: (where: "here" | "elsewhere" | "free") => void = () => {};
+  const takes = () => b.openTerminal.mock.calls.map((c) => c[6]);
+  beforeEach(() => {
+    b.onTerminalShown.mockImplementation(async (_a: string, run: typeof shown) => { shown = run; return () => {}; });
+    b.terminalGo.mockResolvedValue(undefined);
+  });
+
+  test("a terminal open in another window says so", async () => {
+    vi.useFakeTimers();
+    b.openTerminal.mockRejectedValueOnce(ELSEWHERE);
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    expect(screen.getByText("This terminal is open in another window.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Go to that window" }));
+    expect(b.terminalGo).toHaveBeenCalledWith("t3");
+    expect(screen.getByRole("button", { name: "Show it here" })).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(b.openTerminal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+  });
+
+  test("Show it here takes it", async () => {
+    b.openTerminal.mockRejectedValueOnce(ELSEWHERE);
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show it here" }));
+    await flush();
+    expect(takes()).toEqual([false, true]);
+    expect(screen.queryByText("This terminal is open in another window.")).toBeNull();
+  });
+
+  test("a terminal taken by another window stops here", async () => {
+    vi.useFakeTimers();
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    const first = lastOpen!;
+    act(() => shown("elsewhere"));
+    expect(handle.close).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("This terminal is open in another window.")).toBeInTheDocument();
+    act(() => first.onClose("taken"));
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(b.openTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  test("a retry already waiting is cancelled when another window takes the terminal", async () => {
+    vi.useFakeTimers();
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    act(() => lastOpen!.onClose("lost"));
+    act(() => shown("elsewhere"));
+    await act(async () => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(b.openTerminal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+  });
+
+  test("a freed terminal comes back by itself", async () => {
+    b.openTerminal.mockRejectedValueOnce(ELSEWHERE);
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    act(() => shown("free"));
+    await flush();
+    expect(takes()).toEqual([false, false]);
+    expect(screen.queryByText("This terminal is open in another window.")).toBeNull();
+  });
+
+  test("a lost connection connects once", async () => {
+    vi.useFakeTimers();
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    act(() => lastOpen!.onClose("lost"));
+    act(() => shown("free"));
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(b.openTerminal).toHaveBeenCalledTimes(2);
+  });
+
+  test("after a lost connection the terminal returns to the window that had it", async () => {
+    vi.useFakeTimers();
+    render(<Terminal session="assieme" address="t3" />);
+    await flush();
+    act(() => lastOpen!.onClose("lost"));
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(takes()).toEqual([false, true]);
+  });
+
+  test("the agent's own window takes its terminal", async () => {
+    render(<Terminal session="assieme" address="t3" own />);
+    await flush();
+    expect(takes()).toEqual([true]);
+  });
+
+  test("the header hears when the terminal is elsewhere", async () => {
+    const onElsewhere = vi.fn();
+    b.openTerminal.mockRejectedValueOnce(ELSEWHERE);
+    render(<Terminal session="assieme" address="t3" onElsewhere={onElsewhere} />);
+    await flush();
+    expect(onElsewhere).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show it here" }));
+    await flush();
+    expect(onElsewhere).toHaveBeenLastCalledWith(false);
+  });
 });

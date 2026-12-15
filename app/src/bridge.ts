@@ -271,7 +271,11 @@ export type TerminalHandle = {
   close(): Promise<unknown>;
 };
 
-/** Attach to a terminal in the `assieme` session; other sessions are read-only (`readTerminal`). */
+/** The error `terminal_open` gives for a terminal another window shows (`ELSEWHERE` in lib.rs). */
+export const ELSEWHERE = "open in another window";
+
+/** Attach to a terminal in the `assieme` session; other sessions are read-only (`readTerminal`). A terminal shows in
+ *  one window at a time: another window's open is refused with `ELSEWHERE`, unless `take` moves it here. */
 export async function openTerminal(
   address: string,
   cols: number,
@@ -279,12 +283,13 @@ export async function openTerminal(
   observe: boolean,
   onData: (bytes: Uint8Array) => void,
   onClose: (reason: string) => void,
+  take = false,
 ): Promise<TerminalHandle> {
   const data = new Channel<ArrayBuffer>();
   data.onmessage = (b) => onData(new Uint8Array(b));
   const closed = new Channel<string>();
   closed.onmessage = onClose;
-  const id = await invoke<number>("terminal_open", { address, cols, rows, observe, onData: data, onClose: closed });
+  const id = await invoke<number>("terminal_open", { address, cols, rows, observe, take, onData: data, onClose: closed });
   // Tauri runs each async command as its own task, so two calls in flight can reach the terminal in either order
   // (typing under load arrived scrambled). One call at a time, never joined: Esc sent with the next key reads as Alt+key.
   let sending: Promise<unknown> = Promise.resolve();
@@ -298,6 +303,15 @@ export async function openTerminal(
     close: () => invoke("terminal_close", { id }),
   };
 }
+
+/** Where this terminal shows now, whenever it changes: in this window, in another one, or in none. */
+export const onTerminalShown = (address: string, run: (where: "here" | "elsewhere" | "free") => void) =>
+  listen<{ address: string; by: string | null }>("terminal-shown", ({ payload }) => {
+    if (payload.address !== address) return;
+    run(payload.by === null ? "free" : payload.by === getCurrentWebviewWindow().label ? "here" : "elsewhere");
+  });
+/** Brings forward the window showing this terminal. */
+export const terminalGo = (address: string) => invoke<void>("terminal_go", { address });
 
 /** `how` is "stitched" for a full-screen agent whose history was read by scrolling it: only while it waits, at most 1,000
  *  lines, and `complete` is false when older ones are missing. */
