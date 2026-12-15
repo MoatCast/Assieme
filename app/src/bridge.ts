@@ -876,7 +876,13 @@ const mine: typeof listen = (event, run) => getCurrentWebviewWindow().listen(eve
 export type OpenRequest = { team: string; role: string | null; view: "terminals" | "review" | null };
 /** Bring the main window forward, on this agent if one is given. Closes the menu bar panel. */
 export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window_open", a);
-/** The menu bar or a notification asks the main window to show an agent. */
+/** Another team window, on this team, or the one Assieme would pick at launch (File › New Window). */
+export const windowNew = (team?: string) => invoke<void>("window_new", { team: team ?? null });
+/** This window now shows this team: its title follows, and notifications for the team come here. */
+export const windowShows = (team: string | null) => invoke<void>("window_shows", { team });
+/** True for the team window used last: an assistant's draft opens there only. */
+export const windowIsCurrent = () => invoke<boolean>("window_is_current");
+/** The menu bar or a notification asks a window to show an agent. */
 export const onOpen = (run: (r: OpenRequest) => void) => mine<OpenRequest>("assieme-open", (e) => run(e.payload));
 /** Settings… (⌘,) in the app menu. */
 export const onOpenSettings = (run: () => void) => mine("assieme-settings", () => run());

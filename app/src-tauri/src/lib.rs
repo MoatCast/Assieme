@@ -4,6 +4,7 @@ mod cli_install;
 mod frame;
 mod menubar;
 mod quit;
+mod windows;
 
 use bridge::Stream;
 use serde_json::Value;
@@ -295,7 +296,7 @@ async fn window_open(
     view: Option<String>,
 ) {
     menubar::hide_panel(&app);
-    menubar::open_window(&app, team.as_deref(), role.as_deref(), view.as_deref());
+    windows::open_window(&app, team.as_deref(), role.as_deref(), view.as_deref());
 }
 
 #[tauri::command]
@@ -322,18 +323,6 @@ async fn notification_settings_open() -> Result<(), String> {
         .status()
         .map(|_| ())
         .map_err(|e| e.to_string())
-}
-
-/// File's Stop Team… and Stop All Teams…: the page says when each can be chosen.
-struct StopItems(
-    tauri::menu::MenuItem<tauri::Wry>,
-    tauri::menu::MenuItem<tauri::Wry>,
-);
-
-#[tauri::command]
-fn stop_menu(items: tauri::State<StopItems>, team: bool, all: bool) -> Result<(), String> {
-    items.0.set_enabled(team).map_err(|e| e.to_string())?;
-    items.1.set_enabled(all).map_err(|e| e.to_string())
 }
 
 /// The Mac's standard menu, plus Settings… (⌘,) under About, New Team (⌘N), Stop Team… (⌘.) and Stop All Teams… at the top
@@ -370,15 +359,25 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                 &MenuItem::with_id(app, "new-team", "New Team", true, Some("CmdOrCtrl+N"))?,
                 0,
             )?;
+            sub.insert(
+                &MenuItem::with_id(
+                    app,
+                    "new-window",
+                    "New Window",
+                    true,
+                    Some("CmdOrCtrl+Shift+N"),
+                )?,
+                1,
+            )?;
             let one =
                 MenuItem::with_id(app, "stop-team", "Stop Team…", false, Some("CmdOrCtrl+."))?;
             let all = MenuItem::with_id(app, "stop-all", "Stop All Teams…", false, None::<&str>)?;
             let line = PredefinedMenuItem::separator(app)?;
             sub.insert_items(
                 &[&line, &one, &all, &PredefinedMenuItem::separator(app)?],
-                1,
+                2,
             )?;
-            app.manage(StopItems(one, all));
+            app.manage(windows::StopItems(one, all));
         } else if sub.text()? == "View" {
             sub.insert(
                 &MenuItem::with_id(
@@ -405,8 +404,10 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(Streams::default())
         .manage(menubar::LastHidden::default())
+        .manage(windows::Windows::default())
         .setup(|app| {
             app_menu(app.handle())?;
+            windows::create(app.handle(), windows::Shows::default(), None, true)?;
             if let Ok(layout) = layout(app.handle()) {
                 // The app moved or updated: the job or brain.json names another Resources folder.
                 if !assieme_service::misplaced(&layout.resources) // First run offers Move to Applications first
@@ -464,6 +465,15 @@ pub fn run() {
                 }
                 return;
             }
+            if event.id().as_ref() == "new-window" {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = windows::window_new(app, None).await {
+                        eprintln!("assieme: a new window failed: {e}");
+                    }
+                });
+                return;
+            }
             let to = match event.id().as_ref() {
                 "settings" => "assieme-settings",
                 "new-team" => "assieme-new-team",
@@ -472,8 +482,9 @@ pub fn run() {
                 "stop-all" => "assieme-stop-all",
                 _ => return,
             };
-            menubar::open_window(app, None, None, None);
-            let _ = app.emit_to("main", to, ());
+            if let Some(label) = windows::open_window(app, None, None, None) {
+                let _ = app.emit_to(label.as_str(), to, ());
+            }
         })
         .on_window_event(menubar::window_event)
         // The main window starts hidden (tauri.conf.json) so it never shows a frame in the wrong theme. Once its page
@@ -502,7 +513,10 @@ pub fn run() {
             notifications_ask,
             window_open,
             menu_fit,
-            stop_menu,
+            windows::stop_menu,
+            windows::window_shows,
+            windows::window_is_current,
+            windows::window_new,
             notifications_off,
             notification_settings_open,
             cli_status,

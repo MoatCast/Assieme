@@ -4,7 +4,9 @@
   "description": "Capability for the main window",
   "windows": [
     "main",
-    "menu"
+    "menu",
+    "team-*",
+    "agent-*"
   ],
   "permissions": [
     "core:default",
