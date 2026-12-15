@@ -258,12 +258,16 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
 
 /// The Dock icon brings the hidden window back.
 pub fn run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
-    if let RunEvent::Reopen {
-        has_visible_windows: false,
-        ..
-    } = event
-    {
-        windows::open_window(app, None, None, None);
+    match event {
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            windows::open_window(app, None, None, None);
+        }
+        // Every quit ends here; quitting from the Dock never sends `ExitRequested`.
+        RunEvent::Exit => windows::save(app),
+        _ => {}
     }
 }
 

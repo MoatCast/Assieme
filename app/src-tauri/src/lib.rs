@@ -566,7 +566,7 @@ pub fn run() {
         .manage(windows::Windows::default())
         .setup(|app| {
             app_menu(app.handle())?;
-            windows::create(app.handle(), windows::Shows::default(), None, true)?;
+            windows::restore(app.handle())?;
             if let Ok(layout) = layout(app.handle()) {
                 // The app moved or updated: the job or brain.json names another Resources folder.
                 if !assieme_service::misplaced(&layout.resources) // First run offers Move to Applications first

@@ -2,7 +2,8 @@
 //! asks here. Never call a Tauri window, screen or menu while holding the `Windows` lock, not even to read a position:
 //! from another thread such a call waits for the main thread, which may be waiting for the lock. Copy labels out first.
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::menu::MenuItem;
@@ -187,6 +188,7 @@ pub fn create<R: Runtime>(
             .unwrap()
             .retain(|e| e.label != label);
     }
+    save(app);
     built
 }
 
@@ -300,6 +302,7 @@ pub fn window_shows(app: AppHandle, window: WebviewWindow, team: Option<String>)
         e.shows.team = team.clone();
     }
     let _ = window.set_title(&title(&Shows { team, role: None }));
+    save(&app);
 }
 
 /// Whether the calling window is the team window used last: an assistant's draft opens there only.
@@ -494,6 +497,7 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
                 api.prevent_close();
                 let _ = w.hide();
             }
+            save(w.app_handle());
         }
         WindowEvent::Focused(true) => {
             {
@@ -504,7 +508,9 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
                 }
             }
             refresh_stop(w.app_handle());
+            save(w.app_handle());
         }
+        WindowEvent::Focused(false) => save(w.app_handle()),
         WindowEvent::Moved(at) => {
             let Ok(scale) = w.scale_factor() else { return };
             if let Some(e) = windows
@@ -538,9 +544,189 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
                 .unwrap()
                 .retain(|e| e.label != label);
             crate::window_closed(w.app_handle(), &label);
+            save(w.app_handle());
         }
         _ => {}
     }
+}
+
+/// A window as `windows.json` keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Saved {
+    #[serde(flatten)]
+    shows: Shows,
+    #[serde(flatten)]
+    place: Place,
+}
+
+/// Missing or unreadable: none, and one window opens as on a first launch.
+fn read_saved(file: &Path) -> Vec<Saved> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Through a temporary file, so a quit while writing never leaves half a file.
+fn write_saved(file: &Path, saved: &[Saved]) -> std::io::Result<()> {
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(saved)?)?;
+    std::fs::rename(tmp, file)
+}
+
+/// Its top bar's middle is on a screen, so it can be moved back by hand.
+fn on_screen(place: &Place, screens: &[Place]) -> bool {
+    let (x, y) = (place.x + place.width / 2.0, place.y + 26.0);
+    screens
+        .iter()
+        .any(|s| x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height)
+}
+
+/// `teams` is the reply of `teams.list`. A team on another machine names no roles, so its team running is enough.
+fn running(saved: &Saved, teams: &Value) -> bool {
+    let Some(team) = &saved.shows.team else {
+        return true;
+    };
+    let Some(t) = teams["teams"]
+        .as_array()
+        .and_then(|ts| ts.iter().find(|t| t["name"] == team.as_str()))
+    else {
+        return false;
+    };
+    match (&saved.shows.role, t["roles"].as_array()) {
+        (Some(role), Some(roles)) => roles.iter().any(|r| r == role.as_str()),
+        _ => true,
+    }
+}
+
+/// The last saved team window becomes `main` at once; the others wait for their team.
+fn plan(mut saved: Vec<Saved>) -> (Option<Saved>, Vec<Saved>) {
+    let main = saved
+        .iter()
+        .rposition(|s| s.shows.role.is_none())
+        .map(|i| saved.remove(i));
+    (main, saved)
+}
+
+/// The windows to open now, used last first, and those still waiting. An agent with a window by then is let go.
+fn ready(pending: Vec<Saved>, open: &[Shows], teams: &Value) -> (Vec<Saved>, Vec<Saved>) {
+    let (mut now, wait): (Vec<Saved>, Vec<Saved>) = pending
+        .into_iter()
+        .filter(|s| s.shows.role.is_none() || !open.contains(&s.shows))
+        .partition(|s| running(s, teams));
+    now.reverse();
+    (now, wait)
+}
+
+/// Saved windows that have not come back yet: they stay in the file, so quitting early loses none.
+static PENDING: Mutex<Vec<Saved>> = Mutex::new(Vec::new());
+
+fn saved_file<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("windows.json"))
+}
+
+/// Writes the windows, the waiting ones first and the one used last at the end.
+pub fn save<R: Runtime>(app: &AppHandle<R>) {
+    let mut all = PENDING.lock().unwrap().clone();
+    all.extend(
+        app.state::<Windows>()
+            .inner()
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| Saved {
+                shows: e.shows.clone(),
+                place: e.place.clone(),
+            }),
+    );
+    if let Some(f) = saved_file(app) {
+        if let Err(e) = write_saved(&f, &all) {
+            eprintln!("assieme: the windows weren't saved: {e}");
+        }
+    }
+}
+
+/// The screens, in points.
+fn screens<R: Runtime>(app: &AppHandle<R>) -> Vec<Place> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (p, z, k) = (m.position(), m.size(), m.scale_factor());
+            Place {
+                x: p.x as f64 / k,
+                y: p.y as f64 / k,
+                width: z.width as f64 / k,
+                height: z.height as f64 / k,
+            }
+        })
+        .collect()
+}
+
+/// At launch: `main` where the team window used last was, then each other window once the service lists its team or
+/// agent, for up to 60 seconds.
+pub fn restore<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let (main, rest) = plan(saved_file(app).map(|f| read_saved(&f)).unwrap_or_default());
+    let all = screens(app);
+    let at = main
+        .as_ref()
+        .map(|s| s.place.clone())
+        .filter(|p| on_screen(p, &all));
+    *PENDING.lock().unwrap() = rest; // before `main` is made, whose save would otherwise forget them
+    create(
+        app,
+        main.map(|s| s.shows).unwrap_or_default(),
+        at.as_ref(),
+        true,
+    )?;
+    if PENDING.lock().unwrap().is_empty() {
+        return Ok(());
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if PENDING.lock().unwrap().is_empty() {
+                return;
+            }
+            if IN_BACKGROUND.load(Ordering::SeqCst) {
+                continue; // ⌘Q hid the windows: none appears until Assieme is opened again
+            }
+            let Ok(teams) =
+                crate::bridge::call_at(&crate::bridge::brain_socket(), "teams.list", json!({}))
+            else {
+                continue;
+            };
+            let open: Vec<Shows> = app
+                .state::<Windows>()
+                .inner()
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|e| e.shows.clone())
+                .collect();
+            let now = {
+                let mut pending = PENDING.lock().unwrap();
+                let (now, wait) = ready(std::mem::take(&mut *pending), &open, &teams);
+                *pending = wait;
+                now
+            };
+            let all = screens(&app);
+            for s in now {
+                let at = Some(s.place).filter(|p| on_screen(p, &all));
+                if let Err(e) = create(&app, s.shows, at.as_ref(), false) {
+                    eprintln!("assieme: a window didn't come back: {e}");
+                }
+            }
+        }
+        PENDING.lock().unwrap().clear(); // not back within a minute: forgotten
+        save(&app);
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -562,6 +748,124 @@ mod tests {
             },
             stop: (false, false),
         }
+    }
+
+    fn saved(team: &str, role: Option<&str>, x: f64) -> Saved {
+        Saved {
+            shows: Shows {
+                team: Some(team.into()),
+                role: role.map(String::from),
+            },
+            place: Place {
+                x,
+                y: 40.0,
+                width: 1280.0,
+                height: 800.0,
+            },
+        }
+    }
+
+    fn file(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("assieme-windows-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("windows.json")
+    }
+
+    #[test]
+    fn windows_are_read_back_as_saved() {
+        let f = file("read");
+        let all = vec![saved("A", None, 0.0), saved("A", Some("planner"), 900.0)];
+        write_saved(&f, &all).unwrap();
+        assert_eq!(read_saved(&f), all);
+        assert!(!f.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn a_broken_file_opens_one_window() {
+        let f = file("broken");
+        std::fs::write(&f, "{ not json").unwrap();
+        assert_eq!(read_saved(&f), []);
+        assert_eq!(read_saved(&f.with_file_name("missing.json")), []);
+        assert_eq!(plan(vec![]), (None, vec![]));
+    }
+
+    #[test]
+    fn a_place_off_every_screen_is_dropped() {
+        let screens = [
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            },
+            Place {
+                x: 1512.0,
+                y: -200.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+        ];
+        let at = |x: f64, y: f64| Place {
+            x,
+            y,
+            width: 760.0,
+            height: 800.0,
+        };
+        assert!(on_screen(&at(100.0, 40.0), &screens));
+        assert!(on_screen(&at(2000.0, -150.0), &screens)); // the second screen, above the first
+        assert!(on_screen(&at(-300.0, 40.0), &screens)); // half off the left edge: its bar's middle is still on
+        assert!(!on_screen(&at(-500.0, 40.0), &screens));
+        assert!(!on_screen(&at(100.0, 990.0), &screens)); // below the first screen
+        assert!(!on_screen(&at(4000.0, 40.0), &screens)); // a screen no longer connected
+    }
+
+    #[test]
+    fn a_window_returns_only_if_its_team_or_agent_runs() {
+        let teams = json!({"teams": [
+            {"name": "A", "kind": "assieme", "agents": 2, "roles": ["planner", "builder"], "host": null},
+            {"name": "R", "kind": "assieme", "agents": 1, "host": "devbox"},
+        ]});
+        assert!(running(&saved("A", None, 0.0), &teams));
+        assert!(running(&saved("A", Some("planner"), 0.0), &teams));
+        assert!(!running(&saved("A", Some("reviewer"), 0.0), &teams));
+        assert!(!running(&saved("B", None, 0.0), &teams));
+        assert!(running(&saved("R", Some("planner"), 0.0), &teams)); // another machine names no roles
+        assert!(!running(&saved("A", None, 0.0), &json!({})));
+    }
+
+    #[test]
+    fn the_window_used_last_is_in_front() {
+        let all = vec![
+            saved("A", None, 0.0),
+            saved("A", Some("planner"), 1.0),
+            saved("B", None, 2.0),
+            saved("B", Some("builder"), 3.0),
+        ];
+        let (main, rest) = plan(all.clone());
+        assert_eq!(main, Some(all[2].clone()));
+        assert_eq!(rest, [all[0].clone(), all[1].clone(), all[3].clone()]);
+        let teams = json!({"teams": [{"name": "A", "roles": ["planner"]}, {"name": "B", "roles": ["builder"]}]});
+        let (now, wait) = ready(rest, &[], &teams);
+        assert_eq!(now, [all[3].clone(), all[1].clone(), all[0].clone()]); // used last first
+        assert_eq!(wait, []);
+    }
+
+    #[test]
+    fn an_agent_opened_by_hand_is_not_opened_again() {
+        let teams = json!({"teams": [{"name": "A", "roles": ["planner"]}]});
+        let pending = vec![
+            saved("A", Some("planner"), 0.0),
+            saved("A", None, 1.0),
+            saved("C", None, 2.0),
+        ];
+        let (now, wait) = ready(
+            pending.clone(),
+            &[pending[0].shows.clone(), pending[1].shows.clone()],
+            &teams,
+        );
+        assert_eq!(now, [pending[1].clone()]); // the same team in two windows is allowed
+        assert_eq!(wait, [pending[2].clone()]);
     }
 
     fn label(e: Option<&Entry>) -> Option<&str> {
