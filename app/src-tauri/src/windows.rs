@@ -356,6 +356,134 @@ pub async fn agent_window(app: AppHandle, team: String, role: String) -> Result<
         .map_err(|e| e.to_string())
 }
 
+/// A drag out of the list under way. made: this drag created the window; from: where an older one was; minimised: an
+/// older window that stays put until the drop, since bringing it back would take the keyboard (Task 1's trial).
+struct Dragging {
+    label: String,
+    made: bool,
+    from: Place,
+    minimised: bool,
+}
+static DRAG: Mutex<Option<Dragging>> = Mutex::new(None);
+
+/// Where the agent's window goes so its top bar is under the pointer.
+fn under(x: f64, y: f64) -> (f64, f64) {
+    (x - 380.0, y - 24.0)
+}
+
+/// The pointer, in points.
+// shortcut: uses the dragging window's scale, measured only on scale-2 screens; read the scale of the screen under the
+// pointer if a drag across screens of different scales lands wrong.
+fn pointer<R: Runtime>(app: &AppHandle<R>, by: &WebviewWindow<R>) -> tauri::Result<(f64, f64)> {
+    let at = app.cursor_position()?;
+    let scale = by.scale_factor()?;
+    Ok(under(at.x / scale, at.y / scale))
+}
+
+/// Raises the window without making it key: the team window keeps the keyboard, and Esc with it.
+fn order_front<R: Runtime>(w: &WebviewWindow<R>) {
+    let Ok(ns) = w.ns_window() else { return };
+    let ns = ns as usize; // a pointer is not Send; the window outlives this call
+    let _ = w.run_on_main_thread(move || unsafe {
+        let ns = &*(ns as *const objc2::runtime::AnyObject);
+        let _: () = objc2::msg_send![ns, orderFront: None::<&objc2::runtime::AnyObject>];
+    });
+}
+
+/// During a drag out of the list: the agent's window, made or brought up without focus, follows the pointer.
+#[tauri::command]
+pub async fn agent_drag(
+    app: AppHandle,
+    window: WebviewWindow,
+    team: String,
+    role: String,
+) -> Result<(), String> {
+    let (x, y) = pointer(&app, &window).map_err(|e| e.to_string())?;
+    let current = DRAG
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|d| (d.label.clone(), d.minimised));
+    if let Some((label, minimised)) = current {
+        if let (false, Some(w)) = (minimised, app.get_webview_window(&label)) {
+            let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+        }
+        return Ok(());
+    }
+    let shows = Shows {
+        team: Some(team),
+        role: Some(role),
+    };
+    let older = {
+        let all = app.state::<Windows>().inner().0.lock().unwrap();
+        all.iter()
+            .find(|e| e.shows == shows)
+            .map(|e| (e.label.clone(), e.place.clone()))
+    };
+    let dragging =
+        match older.and_then(|(l, from)| app.get_webview_window(&l).map(|w| (w, l, from))) {
+            Some((w, label, from)) => {
+                let minimised = w.is_minimized().unwrap_or(false);
+                if !minimised {
+                    let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+                    order_front(&w);
+                }
+                Dragging {
+                    label,
+                    made: false,
+                    from,
+                    minimised,
+                }
+            }
+            None => {
+                let at = Place {
+                    x,
+                    y,
+                    width: 760.0,
+                    height: 800.0,
+                };
+                let w = create(&app, shows, Some(&at), false).map_err(|e| e.to_string())?;
+                Dragging {
+                    label: w.label().into(),
+                    made: true,
+                    from: at,
+                    minimised: false,
+                }
+            }
+        };
+    *DRAG.lock().unwrap() = Some(dragging);
+    Ok(())
+}
+
+/// The drag ends. keep: its window comes forward (a minimised one is restored at the pointer); otherwise a window it made
+/// goes, and one it moved goes back.
+#[tauri::command]
+pub async fn agent_drop(app: AppHandle, window: WebviewWindow, keep: bool) -> Result<(), String> {
+    let Some(d) = DRAG.lock().unwrap().take() else {
+        return Ok(());
+    };
+    let Some(w) = app.get_webview_window(&d.label) else {
+        return Ok(());
+    };
+    if keep {
+        if d.minimised {
+            let _ = w.unminimize();
+            if let Ok((x, y)) = pointer(&app, &window) {
+                let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+            }
+        }
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    if d.made {
+        return w.destroy().map_err(|e| e.to_string());
+    }
+    if !d.minimised {
+        let _ = w.set_position(tauri::LogicalPosition::new(d.from.x, d.from.y));
+    }
+    Ok(())
+}
+
 /// Closing, focus, moving and resizing of every window but the menu bar's panel.
 pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
     let label = w.label().to_string();

@@ -1,11 +1,12 @@
 // The list (Paper "Main window: agent selected (A)", node "List"): heading, Needs you / Working / Done with each agent's
 // musician, then the views pinned under a rule. A big team nests its agents in groups ("big team with groups").
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
 import { AssiemeBadge, Spinner } from "./ui";
+import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
 
@@ -44,9 +45,10 @@ function Pending() {
 type Marks = { on: string[]; toggle: (role: string) => void; next: () => void };
 
 function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | null; row: Row; selected: boolean; marks?: Marks; onSelect: () => void }) {
+  const dragging = useContext(Dragging) === row.role;
   const marked = !!marks?.on.includes(row.role);
   const needs = row.dot === "needs" || (row.dot === "stale" && row.tone === "needs");
-  const cls = ["list-row", "agent", needs ? "needs" : "", selected ? "selected" : ""];
+  const cls = ["list-row", "agent", needs ? "needs" : "", selected ? "selected" : "", dragging ? "dragging" : ""];
   const trailing = needs ? <span className="row-right needs">{row.right}</span>
     : row.spinner ? <span className="row-mark"><Spinner label={null} /></span>
     : row.line === "Starting…" ? <span className="row-mark"><Pending /></span> : null;
@@ -157,6 +159,9 @@ function doneSummary(done: (Row | Group)[]) {
   return { count: rows.length, names, review };
 }
 
+/** The row being dragged out of the list (Paper "More windows 5"). */
+const Dragging = createContext<string | null>(null);
+
 export default function AgentList({ team, model, selected, views, marks, onSelect, children, empty, answeredAt }: {
   team?: string | null;
   model: ListModel;
@@ -178,6 +183,7 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   const [doneHidden, setDoneHidden] = useState(false);
   const [keys, setKeys] = useState(false);
   const { shown, hold, release } = useHeld(model, team);
+  const { dragging, props: drag } = useAgentDrag(team ?? null);
 
   // The Done section out of sight: a line under the list says what is there.
   useEffect(() => {
@@ -222,7 +228,9 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
         {children}
       </div>
       {empty ?? (
-        <div className="agent-sections" ref={sections} data-testid="agent-sections" onPointerMove={hold} onPointerLeave={release}>
+        <Dragging.Provider value={dragging}>
+        <div className="agent-sections" ref={sections} data-testid="agent-sections" {...drag}
+          onPointerMove={(e) => { hold(); drag.onPointerMove(e); }} onPointerLeave={release}>
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label={shown.toReview ? `Done · ${shown.toReview} to review` : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
@@ -230,6 +238,7 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
               <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
             )} />
         </div>
+        </Dragging.Provider>
       )}
       {!empty && doneHidden && d.count > 0 && (
         <button type="button" className="list-more" onClick={() => doneAt.current?.scrollIntoView({ block: "nearest" })}>

@@ -896,6 +896,10 @@ export const windowNew = (team?: string) => invoke<void>("window_new", { team: t
 export const windowShows = (team: string | null) => invoke<void>("window_shows", { team });
 /** Brings forward this agent's own window, or opens one. */
 export const agentWindow = (team: string, role: string) => invoke<void>("agent_window", { team, role });
+/** During a drag out of the list: opens or shows the agent's window and puts it under the pointer. One call at a time. */
+export const agentDrag = (team: string, role: string) => invoke<void>("agent_drag", { team, role });
+/** The drag ends: `keep` brings its window forward; otherwise a window it made goes, and one it moved goes back. */
+export const agentDrop = (keep: boolean) => invoke<void>("agent_drop", { keep });
 /** Closes the window this page is in. */
 export const windowClose = () => getCurrentWindow().close();
 /** True for the team window used last: an assistant's draft opens there only. */

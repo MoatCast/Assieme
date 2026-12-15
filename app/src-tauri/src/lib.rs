@@ -678,6 +678,8 @@ pub fn run() {
             windows::window_is_current,
             windows::window_new,
             windows::agent_window,
+            windows::agent_drag,
+            windows::agent_drop,
             notifications_off,
             notification_settings_open,
             cli_status,
