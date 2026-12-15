@@ -1,0 +1,79 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Pane } from "./bridge";
+import { MAP, Q, pane, starting, waitingFor } from "./test/fixtures/window";
+import { b } from "./test/bridgeMock";
+
+vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
+type Props = { team: string; pane: Pane; alone?: boolean; failed: { reason: string } | null; queue?: unknown; mark?: unknown; onReview: (t: string, r: string) => void };
+const seen = vi.hoisted(() => ({ props: null as Props | null }));
+vi.mock("./AgentPanel", () => ({ default: (p: Props) => {
+  seen.props = p;
+  return <><p>{p.pane.fix?.text}</p><div data-testid="xterm" />
+    <button type="button" onClick={() => p.onReview(p.team, p.pane.role)}>Review changes</button></>;
+} }));
+
+import AgentWindow from "./AgentWindow";
+import { flush } from "./test/helpers";
+
+const open = async () => {
+  render(<AgentWindow team="checkout-service" agent="planner" />);
+  await flush();
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  seen.props = null;
+  b.reviewWaiting.mockResolvedValue([]);
+  b.snapshot.mockResolvedValue({ starting: [] });
+  b.windowOpen.mockResolvedValue(undefined);
+  b.windowClose.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+test("shows the agent's question and terminal", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner", { state: "asking", fix: Q("Behind a flag, or to main?") })] }));
+  await open();
+  expect(screen.getByText("Behind a flag, or to main?")).toBeInTheDocument();
+  expect(screen.getByTestId("xterm")).toBeInTheDocument();
+  expect(seen.props!.alone).toBe(true);
+  expect(seen.props!.queue).toBeUndefined();
+  expect(seen.props!.mark).toBeUndefined();
+});
+
+test("Review changes opens in a team window", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner")] }));
+  b.reviewWaiting.mockResolvedValue([waitingFor("planner", 2, "checkout-service")]);
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(b.windowOpen).toHaveBeenCalledWith({ team: "checkout-service", role: "planner", view: "review" });
+});
+
+test("an agent that left its team", async () => {
+  let answer: (m: ReturnType<typeof MAP>) => void = () => {};
+  b.teamMap.mockReturnValue(new Promise((r) => { answer = r; }));
+  render(<AgentWindow team="checkout-service" agent="planner" />);
+  await flush();
+  expect(screen.getByText("Opening planner…")).toBeInTheDocument();
+  expect(screen.queryByText(/is no longer in/)).toBeNull();
+  await act(async () => answer(MAP({ team: "checkout-service", panes: [pane("builder-1")] })));
+  await flush();
+  expect(screen.getByText((_, e) => e?.tagName === "P" && e.textContent === "planner is no longer in checkout-service.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close window" }));
+  expect(b.windowClose).toHaveBeenCalled();
+});
+
+test("an agent that didn't start says why", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [] }));
+  b.snapshot.mockResolvedValue({ starting: [starting([{ role: "planner", state: "failed", detail: "The folder is missing." }], { team: "checkout-service", done: true })] });
+  await open();
+  await flush();
+  expect(screen.queryByText(/is no longer in/)).toBeNull();
+  expect(seen.props!.failed).toEqual({ reason: "The folder is missing." });
+});
+
+test("the service is away", async () => {
+  b.teamMap.mockRejectedValue(new Error("cannot reach /x/brain.sock: refused"));
+  await open();
+  expect(screen.getByText("Reconnecting…")).toBeInTheDocument(); // Offline, before it offers the fix
+});

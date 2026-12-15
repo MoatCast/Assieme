@@ -18,6 +18,8 @@ import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
 import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction, withCode } from "./ui";
 import "./AgentPanel.css";
+import mark16 from "./assets/topbar-16-ivory.png";
+import mark32 from "./assets/topbar-32-ivory.png";
 import { clock, errorText, sentence, upperFirst } from "./format";
 import { usePoll } from "./usePoll";
 
@@ -172,7 +174,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -189,6 +191,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   /** Started outside Assieme: Assieme only watches it. */
   watchOnly?: boolean;
   full?: boolean;
+  /** In the agent's own window (Paper "More windows 3"): the head is the window's top bar, and the terminal is the panel. */
+  alone?: boolean;
   onReview: (team: string, role: string) => void;
   onChanged: () => void;
   onFullSize: (full: boolean) => void;
@@ -369,10 +373,19 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   const subtitle = watchOnly ? `${kindName(pane.agent)}: started outside Assieme, in Terminal`
     : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
-  const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} onElsewhere={setElsewhere} />;
+  const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} own={alone} onElsewhere={setElsewhere} />;
 
   return (
     <div className="agent-panel">
+      {alone ? (
+        <div className="panel-head panel-bar" data-tauri-drag-region>
+          <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
+          <h2>{role}</h2>
+          <span className="panel-team">{team}</span>
+          <AgentPanelMenu team={team} role={role} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
+            onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
+        </div>
+      ) : (
       <div className="panel-head">
         <div className="panel-who">
           <h2>{role}</h2>
@@ -387,6 +400,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
+      )}
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
       {!watchOnly && <UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} />}
@@ -397,7 +411,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {watchOnly ? (
             <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame aside={elsewhere && !full ? undefined : <span className="term-aside">⌘L to leave
+            <TerminalFrame aside={alone || (elsewhere && !full) ? undefined : <span className="term-aside">⌘L to leave
               <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
@@ -405,7 +419,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           )}
           {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} />}
         </div>
-        {!full && !watchOnly && (
+        {!full && !watchOnly && !alone && (
           <div className="panel-side">
             <section data-testid="agent-did">
               <h3>What {role} did</h3>

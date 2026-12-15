@@ -333,6 +333,29 @@ pub async fn window_new(app: AppHandle, team: Option<String>) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
+/// Brings forward the agent's own window, or makes it.
+#[tauri::command]
+pub async fn agent_window(app: AppHandle, team: String, role: String) -> Result<(), String> {
+    let shows = Shows {
+        team: Some(team),
+        role: Some(role),
+    };
+    let open = {
+        let all = app.state::<Windows>().inner().0.lock().unwrap();
+        all.iter()
+            .find(|e| e.shows == shows)
+            .map(|e| e.label.clone())
+    };
+    if let Some(w) = open.and_then(|l| app.get_webview_window(&l)) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    create(&app, shows, None, true)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Closing, focus, moving and resizing of every window but the menu bar's panel.
 pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
     let label = w.label().to_string();

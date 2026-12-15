@@ -15,7 +15,7 @@ import { Key, TextAction, withCode } from "./ui";
 import Unreachable from "./Unreachable";
 
 /** A row with no pane yet (an agent still starting) still opens a panel. */
-const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
+export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, merged, full, setFull,
   answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {

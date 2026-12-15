@@ -894,6 +894,10 @@ export const windowOpen = (a: Partial<OpenRequest> = {}) => invoke<void>("window
 export const windowNew = (team?: string) => invoke<void>("window_new", { team: team ?? null });
 /** This window now shows this team: its title follows, and notifications for the team come here. */
 export const windowShows = (team: string | null) => invoke<void>("window_shows", { team });
+/** Brings forward this agent's own window, or opens one. */
+export const agentWindow = (team: string, role: string) => invoke<void>("agent_window", { team, role });
+/** Closes the window this page is in. */
+export const windowClose = () => getCurrentWindow().close();
 /** True for the team window used last: an assistant's draft opens there only. */
 export const windowIsCurrent = () => invoke<boolean>("window_is_current");
 /** The menu bar or a notification asks a window to show an agent. */

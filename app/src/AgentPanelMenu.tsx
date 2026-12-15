@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { agentRemove, agentRestart, agentStop } from "./bridge";
+import { agentRemove, agentRestart, agentStop, agentWindow } from "./bridge";
 import { errorText } from "./format";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet } from "./ui";
 
-/** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. */
-export function AgentPanelMenu({ team, role, full, question, onDetails, onFullSize, onChanged, onNote }: {
+/** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
+ *  agent's own window, which has no full size and is its own window already. */
+export function AgentPanelMenu({ team, role, full, alone = false, question, onDetails, onFullSize, onChanged, onNote }: {
   team: string;
   role: string;
   full: boolean;
+  alone?: boolean;
   /** Its question to the person, if any: the stop sheet says it closes. */
   question?: string | null;
   onDetails: () => void;
@@ -36,7 +38,8 @@ export function AgentPanelMenu({ team, role, full, question, onDetails, onFullSi
     <>
       <MenuButton className="panel-more" align="end" width={330} ariaLabel={`More for ${role}`} label="•••">
         <MenuItem onSelect={onDetails}>Agent details</MenuItem>
-        <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>
+        {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
+        {!alone && <MenuItem onSelect={() => void agentWindow(team, role).catch(fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
         <MenuItem onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
           <span className="more-item"><span>Restart <code>{role}</code></span><small>Stops the current task, then resumes with its memory</small></span>

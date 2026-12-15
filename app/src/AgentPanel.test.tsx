@@ -5,9 +5,10 @@ import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void) }));
-vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean) => void }) => {
+const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void), own: undefined as boolean | undefined }));
+vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean) => void; own?: boolean }) => {
   term.onElsewhere = p.onElsewhere;
+  term.own = p.own;
   return <div data-testid="xterm" />;
 } }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
@@ -570,4 +571,17 @@ test("no full size for a terminal in another window", async () => {
   expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
   act(() => term.onElsewhere!(false));
   expect(screen.getByRole("button", { name: "Open full size ↗" })).toBeInTheDocument();
+});
+
+test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
+  await show(pane("planner"), { team: "checkout-service", alone: true });
+  const bar = screen.getByRole("heading", { name: "planner" }).closest(".panel-bar")!;
+  expect(bar).toHaveAttribute("data-tauri-drag-region");
+  expect(within(bar as HTMLElement).getByText("checkout-service")).toBeInTheDocument();
+  expect(within(bar as HTMLElement).getByRole("button", { name: "More for planner" })).toBeInTheDocument();
+  expect(screen.queryByText("Claude Code: writes the backoff test")).toBeNull();
+  expect(screen.queryByTestId("agent-did")).toBeNull();
+  expect(screen.queryByText(/⌘L to leave/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
+  expect(term.own).toBe(true);
 });
