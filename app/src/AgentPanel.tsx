@@ -379,9 +379,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     <div className="agent-panel">
       {alone ? (
         <div className="panel-head panel-bar" data-tauri-drag-region>
-          <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
-          <h2>{role}</h2>
-          <span className="panel-team">{team}</span>
+          <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
+          <h2 data-tauri-drag-region>{role}</h2>
+          <span className="panel-team" data-tauri-drag-region>{team}</span>
           <AgentPanelMenu team={team} role={role} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>

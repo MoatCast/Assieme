@@ -180,13 +180,31 @@ pub fn create<R: Runtime>(
     }
     let built = WebviewWindowBuilder::from_config(app, &cfg)
         .and_then(|b| b.background_color(GROUND).build());
-    if built.is_err() {
-        app.state::<Windows>()
+    match &built {
+        Err(_) => app
+            .state::<Windows>()
             .inner()
             .0
             .lock()
             .unwrap()
-            .retain(|e| e.label != label);
+            .retain(|e| e.label != label),
+        // Placed by macOS (no `at`): no `Moved` follows, so read where it went; the window is asked before the lock.
+        Ok(w) if at.is_none() => {
+            if let (Ok(p), Ok(scale)) = (w.outer_position(), w.scale_factor()) {
+                if let Some(e) = app
+                    .state::<Windows>()
+                    .inner()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|e| e.label == label)
+                {
+                    (e.place.x, e.place.y) = (p.x as f64 / scale, p.y as f64 / scale);
+                }
+            }
+        }
+        Ok(_) => {}
     }
     save(app);
     built

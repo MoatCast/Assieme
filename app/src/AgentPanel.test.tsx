@@ -585,3 +585,11 @@ test("in its own window the panel's head is the top bar, and the terminal is the
   expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
   expect(term.own).toBe(true);
 });
+
+test("in its own window the whole top bar moves the window, not only the gaps between its parts", async () => {
+  await show(pane("planner"), { team: "checkout-service", alone: true });
+  const bar = screen.getByRole("heading", { name: "planner" }).closest(".panel-bar") as HTMLElement;
+  // Tauri moves the window only when the pressed element itself carries the attribute; the team name fills the bar.
+  for (const part of [within(bar).getByRole("heading", { name: "planner" }), within(bar).getByText("checkout-service"), bar.querySelector("img")!])
+    expect(part).toHaveAttribute("data-tauri-drag-region");
+});
