@@ -5,6 +5,8 @@ mod frame;
 mod menubar;
 mod quit;
 mod windows;
+#[doc(hidden)] // for tests/order_front.rs
+pub use windows::order_front;
 
 use bridge::Stream;
 use serde_json::Value;
