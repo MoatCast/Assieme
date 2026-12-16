@@ -132,6 +132,8 @@
   --size-history: 260px; /* history column beside the terminal */
   --size-list: 320px;    /* the agent list */
   --size-menu: 312px;    /* Appearance menu; the This Mac menu is 360 */
+  --size-row-menu: 232px; /* a team's or folder's row menu in the This Mac menu */
+  --size-submenu: 204px;  /* Move to folder's list */
   --size-sheet: 440px;   /* centred sheet */
   --size-side-panel: 460px;
   --size-hit: 24px;      /* smallest hit area */

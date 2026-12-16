@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, Key, MenuButton, MenuDivider, MenuItem, Segmented, Sheet, SidePanel, Toast, Toggle } from ".";
+import { AnswerKeys, CheckRow, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, Toast, Toggle } from ".";
 
 
 test("Key: primary and secondary, sm, disabled; a button that never submits by accident", () => {
@@ -261,4 +261,136 @@ test("a menu row can carry a second action", () => {
   expect(second).toHaveBeenCalledOnce();
   expect(pick).not.toHaveBeenCalled();
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("onOpen runs each time the menu opens", () => {
+  const onOpen = vi.fn();
+  render(<MenuButton label="This Mac" onOpen={onOpen}><MenuItem>notes</MenuItem></MenuButton>);
+  const button = screen.getByRole("button", { name: "This Mac" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(onOpen).toHaveBeenCalledTimes(2);
+});
+
+test("a folder row toggles and keeps the menu open", () => {
+  const onToggle = vi.fn();
+  render(<MenuButton label="This Mac"><MenuFolder name="Northwind" open onToggle={onToggle} /></MenuButton>);
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const folder = screen.getByRole("menuitem", { name: /Northwind/ });
+  expect(folder.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(folder);
+  expect(onToggle).toHaveBeenCalledOnce();
+  expect(screen.getByRole("menu")).toBeTruthy();
+});
+
+test("a closed folder row shows its count and needs", () => {
+  render(<MenuButton label="This Mac"><MenuFolder name="Side projects" open={false} hint="3 teams" needs="1 needs you" onToggle={() => {}} /></MenuButton>);
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const folder = screen.getByRole("menuitem", { name: /Side projects/ });
+  expect(folder.getAttribute("aria-expanded")).toBe("false");
+  expect(folder.querySelector(".hint")!.textContent).toBe("3 teams · 1 needs you");
+  expect(folder.querySelector(".needs")!.textContent).toBe("1 needs you");
+});
+
+const rowMenu = (pick = vi.fn()) => (
+  <MenuButton label="This Mac">
+    <MenuItem mono rowMenu={<><MenuHeading>docs-site</MenuHeading><MenuItem onSelect={pick}>Open in new window</MenuItem><MenuItem>Remove from folder</MenuItem></>}>docs-site</MenuItem>
+    <MenuItem>notes</MenuItem>
+  </MenuButton>
+);
+
+test("Control-click opens the row menu and Escape closes only it", () => {
+  render(rowMenu());
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const row = screen.getByRole("menuitem", { name: "docs-site" });
+  fireEvent.contextMenu(row);
+  const menus = screen.getAllByRole("menu");
+  expect(menus).toHaveLength(2);
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Open in new window" }));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.getAllByRole("menu")).toHaveLength(1);
+  expect(document.activeElement).toBe(row);
+});
+
+test("Shift+F10 opens the row menu from the keyboard, and choosing an item closes both menus", () => {
+  const pick = vi.fn();
+  render(rowMenu(pick));
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  fireEvent.keyDown(document.activeElement!, { key: "F10", shiftKey: true });
+  expect(screen.getAllByRole("menu")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in new window" }));
+  expect(pick).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("arrow keys in the outer menu skip the row menu's items, and the row menu's arrows stay in it", () => {
+  render(rowMenu());
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const [row, notes] = [screen.getByRole("menuitem", { name: "docs-site" }), screen.getByRole("menuitem", { name: "notes" })];
+  fireEvent.contextMenu(row);
+  const open = screen.getByRole("menuitem", { name: "Open in new window" });
+  fireEvent.keyDown(open, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Remove from folder" }));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(open);
+  fireEvent.keyDown(open, { key: "Escape" });
+  fireEvent.keyDown(row, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(notes);
+});
+
+test("ArrowRight opens a submenu; ArrowLeft closes it", () => {
+  render(
+    <MenuButton label="This Mac">
+      <MenuItem keepOpen submenu={<><MenuItem checked>Northwind</MenuItem><MenuItem checked={false}>Side projects</MenuItem></>}>Move to folder</MenuItem>
+    </MenuButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const move = screen.getByRole("menuitem", { name: "Move to folder" });
+  expect(move.getAttribute("aria-haspopup")).toBe("menu");
+  fireEvent.keyDown(move, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "Northwind" }));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+  expect(screen.queryByRole("menuitemradio", { name: "Northwind" })).toBeNull();
+  expect(document.activeElement).toBe(move);
+  fireEvent.click(move); // a click opens it too, and keeps the menu open
+  expect(screen.getByRole("menuitemradio", { name: "Northwind" })).toBeTruthy();
+});
+
+test("the name field keeps Home and Escape to itself and saves on Enter", () => {
+  const onSave = vi.fn(), onCancel = vi.fn();
+  render(
+    <MenuButton label="This Mac">
+      <MenuItem>notes</MenuItem>
+      <MenuNameField initial="Northwind" onSave={onSave} onCancel={onCancel} error="A folder with this name already exists." />
+    </MenuButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" }) as HTMLInputElement;
+  expect(field.value).toBe("Northwind");
+  expect(screen.getByText("A folder with this name already exists.")).toBeTruthy();
+  field.focus();
+  fireEvent.keyDown(field, { key: "Home" });
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Clients" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onSave).toHaveBeenCalledWith("Clients");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(screen.getByRole("menu")).toBeTruthy();
+});
+
+test("MenuItem without folders props renders as before", () => {
+  const { container } = render(<><MenuItem hint="⌘N">New team…</MenuItem><MenuItem mono checked>notes</MenuItem></>);
+  expect(container.innerHTML).toBe(
+    '<button type="button" role="menuitem" tabindex="-1" class="ui-menu-item"><span class="label">New team…</span><span class="hint">⌘N</span></button>'
+    + '<button type="button" role="menuitemradio" aria-checked="true" tabindex="-1" class="ui-menu-item"><span class="check" aria-hidden="true">✓</span><span class="label" style="font-family: var(--font-code);">notes</span></button>',
+  );
+});
+
+test("an indented team row and its needs", () => {
+  render(<MenuItem indent hint="6 agents" needs="1 needs you">checkout-service</MenuItem>);
+  const row = screen.getByRole("menuitem");
+  expect(row.className).toBe("ui-menu-item indent");
+  expect(row.querySelector(".hint")!.textContent).toBe("6 agents · 1 needs you");
 });
