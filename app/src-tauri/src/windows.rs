@@ -402,12 +402,17 @@ fn pointer<R: Runtime>(app: &AppHandle<R>, by: &WebviewWindow<R>) -> tauri::Resu
 }
 
 /// Raises the window without making it key: the team window keeps the keyboard, and Esc with it.
-fn order_front<R: Runtime>(w: &WebviewWindow<R>) {
-    let Ok(ns) = w.ns_window() else { return };
-    let ns = ns as usize; // a pointer is not Send; the window outlives this call
-    let _ = w.run_on_main_thread(move || unsafe {
-        let ns = &*(ns as *const objc2::runtime::AnyObject);
-        let _: () = objc2::msg_send![ns, orderFront: None::<&objc2::runtime::AnyObject>];
+pub fn order_front<R: Runtime>(w: &WebviewWindow<R>) {
+    let window = w.clone();
+    // `ns_window` hands back an autoreleased window: asked from a command's thread, whose pool never drains, it kept
+    // the window alive, hidden, after it closed. Asked here, the pool releases it at once.
+    let _ = w.run_on_main_thread(move || {
+        objc2::rc::autoreleasepool(|_| {
+            let Ok(ns) = window.ns_window() else { return };
+            let ns = unsafe { &*(ns as *const objc2::runtime::AnyObject) };
+            let _: () =
+                unsafe { objc2::msg_send![ns, orderFront: None::<&objc2::runtime::AnyObject>] };
+        })
     });
 }
 
