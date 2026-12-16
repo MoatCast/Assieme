@@ -11,7 +11,7 @@
 .editor-head.stacked { flex-direction: column; align-items: stretch; }
 .editor-title { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .editor-where { font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); }
-.editor-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 700; line-height: 28px; letter-spacing: -0.02em; color: var(--color-text); }
+.editor-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-heading); letter-spacing: -0.02em; color: var(--color-text); }
 .editor-switch { display: flex; padding: 2px; background: var(--color-ground); border-radius: var(--radius-key-sm); }
 .editor-switch button { padding: 4px 10px; border: 0; background: none; border-radius: var(--radius-key-sm); font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
 .editor-switch button.on { background: var(--color-raised); color: var(--color-text); font-weight: 500;

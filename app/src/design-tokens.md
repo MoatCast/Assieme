@@ -51,7 +51,7 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | `--text-xl` 22 | The question an agent asks | Question cards, verdict lines |
 | `--text-display` 34 | Setup pages only | One heading per setup page |
 
-Line heights are `--leading-*` (16, 17, 18, 19, 20, 21, 24, 29, 30): use the one the frame shows, never a new number.
+Line heights are `--leading-*` (16, 17, 18, 19, 20, 21, 24, 28, 29, 30): use the one the frame shows, never a new number.
 Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 700 only in the A badge.
 
 ## Space, size and shape

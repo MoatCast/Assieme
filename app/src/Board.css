@@ -4,7 +4,7 @@
 .board code, .board .mono, .new-task code, .ui-side code { font-family: var(--font-code); }
 .board-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-5_5) var(--spacing-6) var(--spacing-4_5); }
 .board-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-1); }
-.board-head h1 { margin: 0; font: 500 var(--text-xl)/28px var(--font-ui); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .board-head p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 19px; }
 .board-new { flex-shrink: 0; }
 

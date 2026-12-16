@@ -124,6 +124,7 @@
   --leading-body: 20px;  /* sheet and panel body text */
   --leading-prose: 21px; /* paragraphs in sheets and empty states */
   --leading-lg: 24px;    /* 18 px titles */
+  --leading-heading: 28px; /* 22 px headings: panel, page and review titles */
   --leading-xl: 29px;    /* 22 px questions */
   --leading-verdict: 30px; /* the list's verdict line */
   --size-bar: 52px;      /* top bar */

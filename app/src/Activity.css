@@ -3,7 +3,7 @@
 .activity-head { display: flex; align-items: flex-end; gap: var(--spacing-4); padding: var(--spacing-5_5) var(--spacing-7) var(--spacing-4_5);
   border-bottom: 1px solid var(--color-border); }
 .activity-head > div:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-1); }
-.activity-head h1 { margin: 0; font: 500 var(--text-xl)/28px var(--font-ui); color: var(--color-text); }
+.activity-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); color: var(--color-text); }
 .activity-head p { margin: 0; font: var(--text-sm)/var(--leading-code) var(--font-ui); color: var(--color-text-soft); }
 .activity-filters { display: flex; align-items: center; flex-shrink: 0; gap: var(--spacing-4_5); }
 .activity-filters-line { width: 1px; height: 16px; background: var(--color-border-strong); }

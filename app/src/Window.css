@@ -9,7 +9,7 @@
 .panel-merged { margin: 18px 24px 0; padding: 12px 18px; border-radius: var(--radius-panel); background: var(--color-working-tint); color: var(--color-working);
   font-size: var(--text-sm); font-weight: 600; line-height: 20px; }
 .panel-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 440px; max-width: calc(100% - 48px); margin: auto; padding: var(--spacing-6) 0; text-align: center; }
-.panel-empty h2 { margin: 0; color: var(--color-text); font-size: var(--text-xl); font-weight: 700; letter-spacing: -0.01em; line-height: 28px; }
+.panel-empty h2 { margin: 0; color: var(--color-text); font-size: var(--text-xl); font-weight: 700; letter-spacing: -0.01em; line-height: var(--leading-heading); }
 .panel-empty p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 21px; }
 .panel-empty-buttons { display: flex; gap: 10px; margin-top: 6px; }
 .panel-offline, .panel-away { margin: 14px 24px 0; }

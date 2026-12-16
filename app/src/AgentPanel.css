@@ -2,7 +2,7 @@
 .agent-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; font-family: var(--font-ui); }
 .panel-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-5_5) var(--spacing-7) var(--spacing-4_5); }
 .panel-who { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1; min-width: 0; }
-.panel-who h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/28px var(--font-code); }
+.panel-who h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); }
 .panel-who p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 19px; }
 .panel-more { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs);
   background: none; color: var(--color-text-soft); font: var(--text-md)/16px var(--font-ui); cursor: pointer; }

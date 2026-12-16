@@ -36,10 +36,10 @@
   border-right: 1px solid var(--color-border); overflow-y: auto; }
 .review .side-group { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .review .side-group.title { gap: var(--spacing-1); }
-.review h1 { margin: 0; font: 500 var(--text-xl)/28px var(--font-code); }
+.review h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); }
 .review h2 { margin: 0; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-sm) var(--font-ui); }
 .review .by { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.review h1.task { font: 500 var(--text-xl)/28px var(--font-ui); }
+.review h1.task { font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
 .review .checked { display: flex; align-items: flex-start; gap: var(--spacing-2); padding-bottom: var(--spacing-0_5); color: var(--color-assieme); font-size: var(--text-sm); line-height: 18px; }
 .review .checked .ui-badge { margin-top: var(--spacing-0_5); }
 
