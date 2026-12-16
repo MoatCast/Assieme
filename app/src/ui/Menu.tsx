@@ -122,10 +122,14 @@ export function MenuButton({ label, children, className = "", align = "start", w
 }
 
 /** A row menu or submenu: a `role="menu"` beside its row, inside the menu's element so a click in it is not "outside".
- *  Its keys stay in it; Escape (and ArrowLeft for a submenu) closes only it, with focus back on its row. */
-function Popover({ children, owner, onClose, sub }: { children: ReactNode; owner: React.RefObject<HTMLElement | null>; onClose: () => void; sub?: boolean }) {
+ *  Its keys stay in it; Escape (and ArrowLeft for a submenu) closes only it, with focus back on its row, and a press
+ *  outside it and its row closes it. `focus`: its first item takes focus (not when it opened on pointing). */
+function Popover({ children, owner, onClose, sub, focus = true }: {
+  children: ReactNode; owner: React.RefObject<HTMLElement | null>; onClose: () => void; sub?: boolean; focus?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<CSSProperties>({ visibility: "hidden" });
+  const [at, setAt] = useState<CSSProperties>({});
+  // Placed before the first paint; a hidden element could not take focus.
   useLayoutEffect(() => {
     const row = owner.current?.getBoundingClientRect(), me = box.current?.getBoundingClientRect();
     if (!row || !me) return;
@@ -135,8 +139,20 @@ function Popover({ children, owner, onClose, sub }: { children: ReactNode; owner
     const left = right + me.width > window.innerWidth - MARGIN ? Math.max(MARGIN, row.left - GAP - me.width) : right;
     const top = Math.max(MARGIN, Math.min(row.top - GAP * 1.5, window.innerHeight - MARGIN - me.height));
     setAt({ left, top });
-    own(box.current, box.current)[0]?.focus();
   }, [owner, sub]);
+  useLayoutEffect(() => {
+    if (focus) own(box.current, box.current)[0]?.focus();
+  }, [focus]);
+  const closing = useRef(onClose);
+  closing.current = onClose;
+  useEffect(() => {
+    const press = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !owner.current?.contains(t)) closing.current();
+    };
+    document.addEventListener("mousedown", press);
+    return () => document.removeEventListener("mousedown", press);
+  }, [owner]);
   const close = () => {
     onClose();
     owner.current?.focus();
@@ -159,7 +175,8 @@ function Popover({ children, owner, onClose, sub }: { children: ReactNode; owner
 }
 
 /** A row that may carry a row menu (Control-click, Shift+F10 or the ContextMenu key) and a submenu (pointing at it,
- *  Enter or ArrowRight). `item` draws the row's own item with the props these need. */
+ *  a click, Enter or ArrowRight; pointing at another item of the same menu closes it, unless a name is being typed
+ *  in it). `item` draws the row's own item with the props these need. */
 function MenuRow({ rowMenu, submenu, extra, item }: {
   rowMenu?: ReactNode;
   submenu?: ReactNode;
@@ -168,8 +185,19 @@ function MenuRow({ rowMenu, submenu, extra, item }: {
     onMouseEnter?: () => void; "aria-haspopup"?: "menu"; "aria-expanded"?: boolean }) => ReactNode;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const [pop, setPop] = useState(false);
-  const [sub, setSub] = useState(false);
+  const [sub, setSub] = useState<false | "point" | "focus">(false);
+  useEffect(() => {
+    const parent = wrap.current?.parentElement?.closest('[role="menu"]');
+    if (!sub || !parent) return;
+    const over = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('[role^="menuitem"]') && !wrap.current?.contains(t) && !wrap.current?.querySelector("input")) setSub(false);
+    };
+    parent.addEventListener("mouseover", over);
+    return () => parent.removeEventListener("mouseover", over);
+  }, [sub]);
   if (!rowMenu && !submenu && !extra) return <>{item({ ref })}</>;
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (rowMenu && ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) {
@@ -179,16 +207,16 @@ function MenuRow({ rowMenu, submenu, extra, item }: {
     } else if (submenu && e.key === "ArrowRight") {
       e.preventDefault();
       e.stopPropagation();
-      setSub(true);
+      setSub("focus");
     }
   };
   return (
-    <div className="ui-menu-row" onContextMenu={rowMenu ? (e) => { e.preventDefault(); setPop(true); } : undefined}
-      onMouseLeave={submenu ? () => setSub(false) : undefined}>
-      {item({ ref, onKeyDown, ...(submenu ? { onClick: () => setSub((o) => !o), onMouseEnter: () => setSub(true), "aria-haspopup": "menu" as const, "aria-expanded": sub } : {}) })}
+    <div ref={wrap} className="ui-menu-row" onContextMenu={rowMenu ? (e) => { e.preventDefault(); setPop(true); } : undefined}>
+      {item({ ref, onKeyDown, ...(submenu ? { onClick: () => setSub("focus"), onMouseEnter: () => setSub((o) => o || "point"),
+        "aria-haspopup": "menu" as const, "aria-expanded": !!sub } : {}) })}
       {extra}
       {pop && <Popover owner={ref} onClose={() => setPop(false)}>{rowMenu}</Popover>}
-      {sub && <Popover owner={ref} sub onClose={() => setSub(false)}>{submenu}</Popover>}
+      {sub && <Popover owner={ref} sub focus={sub === "focus"} onClose={() => setSub(false)}>{submenu}</Popover>}
     </div>
   );
 }
@@ -222,7 +250,7 @@ export function MenuItem({ children, onSelect, checked, hint, needs, disabled, m
           data-keep-open={keepOpen || submenu ? true : undefined} {...p}>
           {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
           <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
-          <Hint hint={hint} needs={needs} />
+          <Hint hint={hint ?? (submenu ? <span aria-hidden="true">›</span> : undefined)} needs={needs} />
         </button>
       )} />
   );

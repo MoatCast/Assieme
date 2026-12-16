@@ -394,3 +394,60 @@ test("an indented team row and its needs", () => {
   expect(row.className).toBe("ui-menu-item indent");
   expect(row.querySelector(".hint")!.textContent).toBe("6 agents · 1 needs you");
 });
+
+test("a row menu takes focus only once it is visible", () => {
+  const seen: string[] = [];
+  const real = HTMLElement.prototype.focus;
+  const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement) {
+    const pop = this.closest<HTMLElement>("[data-popover]");
+    if (pop) seen.push(pop.style.visibility);
+    real.call(this);
+  });
+  render(rowMenu());
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  fireEvent.contextMenu(screen.getByRole("menuitem", { name: "docs-site" }));
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen).not.toContain("hidden");
+  spy.mockRestore();
+});
+
+test("Control-click on a second row closes the first row's menu", () => {
+  render(
+    <MenuButton label="This Mac">
+      <MenuItem rowMenu={<MenuItem>Open in new window</MenuItem>}>docs-site</MenuItem>
+      <MenuItem rowMenu={<MenuItem>Open notes in new window</MenuItem>}>notes</MenuItem>
+    </MenuButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  fireEvent.contextMenu(screen.getByRole("menuitem", { name: "docs-site" }));
+  const notes = screen.getByRole("menuitem", { name: "notes" });
+  fireEvent.mouseDown(notes);
+  fireEvent.contextMenu(notes);
+  expect(screen.getAllByRole("menu")).toHaveLength(2);
+  expect(screen.getByRole("menuitem", { name: "Open notes in new window" })).toBeTruthy();
+});
+
+test("a submenu opens on pointing without taking focus, a click keeps it open, and pointing at another item closes it", () => {
+  render(
+    <MenuButton label="This Mac">
+      <MenuItem rowMenu={<>
+        <MenuItem keepOpen submenu={<><MenuItem checked>Northwind</MenuItem><MenuItem>New folder…</MenuItem></>}>Move to folder</MenuItem>
+        <MenuItem>Remove from folder</MenuItem>
+      </>}>docs-site</MenuItem>
+    </MenuButton>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
+  fireEvent.contextMenu(screen.getByRole("menuitem", { name: "docs-site" }));
+  const move = screen.getByRole("menuitem", { name: "Move to folder" });
+  expect(move.querySelector(".hint")!.textContent).toBe("›");
+  const before = document.activeElement;
+  fireEvent.mouseEnter(move);
+  expect(screen.getByRole("menuitemradio", { name: "Northwind" })).toBeTruthy();
+  expect(document.activeElement).toBe(before);
+  fireEvent.click(move);
+  expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "Northwind" }));
+  fireEvent.mouseOver(screen.getAllByRole("menu")[1]); // the row menu's own padding, on the way across
+  expect(screen.queryByRole("menuitemradio", { name: "Northwind" })).not.toBeNull();
+  fireEvent.mouseOver(screen.getByRole("menuitem", { name: "Remove from folder" }));
+  expect(screen.queryByRole("menuitemradio", { name: "Northwind" })).toBeNull();
+});

@@ -613,11 +613,11 @@ test("toggling a folder saves whether it is open", async () => {
 test("a team's row menu matches the frame", async () => {
   await withFolders([NW()]);
   let menu = rowMenuOf(/^alpha/);
-  expect(menu.textContent).toBe("alphaOpen in new windowMove to folderRemove from folder");
+  expect(menu.textContent).toBe("alphaOpen in new windowMove to folder›Remove from folder");
   expect(menu.querySelector("[role=separator]")).not.toBeNull();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   menu = rowMenuOf(/^gamma/);
-  expect(menu.textContent).toBe("gammaOpen in new windowMove to folder");
+  expect(menu.textContent).toBe("gammaOpen in new windowMove to folder›");
   fireEvent.click(screen.getByRole("menuitem", { name: "Open in new window" }));
   expect(b.windowNew).toHaveBeenCalledWith("gamma");
 });
@@ -810,4 +810,50 @@ test("dragging a team between rows shows where it lands and saves", async () => 
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "gamma" }, { team: "alpha" }, { team: "beta" }]);
   spy.mockRestore();
+});
+
+test("selecting text in the rename field does not drag the folder", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  rowMenuOf(/^Northwind/, "menuitem");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.pointerDown(field, { clientX: 100, clientY: 10, button: 0, pointerId: 1 });
+  moveTo_(100, 80);
+  expect(document.querySelector(".reorder-row.dragging")).toBeNull();
+  release(100, 80);
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+test("New folder… with the name of a folder hidden here moves the team into it", async () => {
+  await withFolders([{ folder: "Work", open: true, teams: ["gone"] }]);
+  rowMenuOf(/^beta/);
+  openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.change(field, { target: { value: "work" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ folder: "Work", open: true, teams: ["gone", "beta"] }, { team: "alpha" }, { team: "gamma" }]);
+});
+
+test("no change is saved before the folders have been read once", async () => {
+  b.getSettings.mockRejectedValue(new Error("no answer"));
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  await flush();
+  rowMenuOf(/^beta/);
+  openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.change(field, { target: { value: "Clients" } });
+  const reads = b.getSettings.mock.calls.length;
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(screen.getByTestId("notice").textContent).toBe("Assieme couldn’t read your folders, so it kept them as they are. Try again in a moment.");
+  expect(b.getSettings.mock.calls.length).toBe(reads + 1);
 });

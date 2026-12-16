@@ -113,11 +113,19 @@ export default function Shell() {
   const [naming, setNaming] = useState<string | null>(null); // the team whose New folder… field is open
   const [renaming, setRenaming] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const saving = useRef({ chain: Promise.resolve() as Promise<unknown>, pending: 0 });
-  const readFolders = () => getSettings().then((s) => { if (!saving.current.pending) setSaved(s?.folders ?? []); }, () => {}); // a failed read keeps the last layout
+  const saving = useRef({ chain: Promise.resolve() as Promise<unknown>, pending: 0, read: false });
+  const readFolders = () => getSettings().then((s) => {
+    saving.current.read = true;
+    if (!saving.current.pending) setSaved(s?.folders ?? []);
+  }, () => {}); // a failed read keeps the last layout
   useEffect(() => { void readFolders(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Shows `next` at once; saves run one after another, and the last one's answer gives the layout. */
   const save = (next: FolderEntry[]) => {
+    // Before one read has answered, a change would be built on no folders and write over the saved ones.
+    if (!saving.current.read) {
+      setNotice("Assieme couldn’t read your folders, so it kept them as they are. Try again in a moment.");
+      return void readFolders();
+    }
     if (JSON.stringify(next) === JSON.stringify(saved)) return;
     setSaved(next);
     const s = saving.current;
@@ -305,7 +313,14 @@ export default function Shell() {
             {folders.length > 0 && <MenuDivider />}
             {naming === t.name
               ? <MenuNameField error={fieldError} onCancel={() => setNaming(null)}
-                onSave={(n) => fieldOk(nameError(saved, n)) && (save(newFolder(saved, all, t.name, n.trim())), setNaming(null), true)} />
+                onSave={(n) => {
+                  // a folder of that name with no team on this machine is not listed here: the team joins it
+                  const hidden = saved.find((e) => "folder" in e && !folders.includes(e.folder) && e.folder.toLowerCase() === n.trim().toLowerCase());
+                  if (!hidden && !fieldOk(nameError(saved, n))) return false;
+                  save(hidden && "folder" in hidden ? moveTo(saved, all, t.name, hidden.folder) : newFolder(saved, all, t.name, n.trim()));
+                  setNaming(null);
+                  return true;
+                }} />
               : <MenuItem keepOpen onSelect={() => { setFieldError(null); setNaming(t.name); }}>New folder…</MenuItem>}
           </>}>Move to folder</MenuItem>
           {inFolder && <><MenuDivider /><MenuItem onSelect={() => save(moveTo(saved, all, t.name, null))}>Remove from folder</MenuItem></>}

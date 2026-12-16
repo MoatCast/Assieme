@@ -72,7 +72,7 @@ export function useMenuReorder(onDrop: (dragged: Ref, target: Target) => void) {
       swallow.current = false;
       const row = (e.target as HTMLElement).closest<HTMLElement>("[data-reorder]");
       const group = row?.closest<HTMLElement>("[data-machine]");
-      if (!row || !group || (e.target as HTMLElement).closest(".ui-menu-second, [data-popover]") || e.button !== 0
+      if (!row || !group || (e.target as HTMLElement).closest(".ui-menu-second, [data-popover], .ui-menu-field") || e.button !== 0
         || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       box.current = e.currentTarget;
       press.current = { id: e.pointerId, key: row.dataset.reorder!, group, x: e.clientX, y: e.clientY, captured: false, rows: [] };
