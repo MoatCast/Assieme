@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { arrange, deleteFolder, foldersOn, moveTo, nameError, newFolder, renameFolder, toggleFolder, type TeamRow } from "./folders";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "./musicianMode";
-import { Key, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, Notice } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice } from "./ui";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
 import { NewTask } from "./Board";
@@ -17,7 +18,7 @@ import TeamBrief from "./TeamBrief";
 import Window from "./Window";
 import type { OpenLink } from "./useWindowSelection";
 import "./Shell.css";
-import { agentsCount, errorText } from "./format";
+import { agentsCount, errorText, plural } from "./format";
 import { usePoll } from "./usePoll";
 import { startOf } from "./start";
 
@@ -38,6 +39,8 @@ export function liveTeams(snap: Snapshot | null): { names: string[]; neediest: s
 }
 
 const HERE = "This Mac";
+/** "1 needs you", "2 need you"; nothing for 0. */
+const needsYou = (n: number) => (n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : undefined);
 
 /** The This Mac menu's teams, grouped by machine (this Mac first), each with what its agents are doing. */
 /** Each team as the service lists it: how many need the person, by its own rule (asking, stuck, paused by a fix or at a
@@ -94,6 +97,24 @@ export default function Shell() {
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
   const [connecting, setConnecting] = useState(false);
   const musicians = useMusicianMode();
+  // The This Mac menu's folders and order (the `folders` setting): read at start and each time the menu opens.
+  const [saved, setSaved] = useState<FolderEntry[]>([]);
+  const [naming, setNaming] = useState<string | null>(null); // the team whose New folder… field is open
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const saving = useRef({ chain: Promise.resolve() as Promise<unknown>, pending: 0 });
+  const readFolders = () => getSettings().then((s) => { if (!saving.current.pending) setSaved(s?.folders ?? []); }, () => {}); // a failed read keeps the last layout
+  useEffect(() => { void readFolders(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Shows `next` at once; saves run one after another, and the last one's answer gives the layout. */
+  const save = (next: FolderEntry[]) => {
+    setSaved(next);
+    const s = saving.current;
+    s.pending++;
+    s.chain = s.chain.then(() => setSetting("folders", next)).then(
+      (answer) => { if (s.pending === 1) setSaved(answer?.folders ?? next); s.pending--; },
+      (e) => { s.pending--; setNotice(errorText(e)); void readFolders(); },
+    );
+  };
   // First run's setup steps cover the window: its Settings strip behind them takes no Tab stop.
   const [firstRunCovered, setFirstRunCovered] = useState(false);
   // macOS asks about notifications at the first Open my team or Start, not at launch; refused, the window says so once.
@@ -216,6 +237,7 @@ export default function Shell() {
     const offs = [onStopTeam(() => menu.current.one()), onStopAll(() => menu.current.all())];
     return () => offs.forEach((off) => void off.then((f) => f()));
   }, []);
+  const openWindow = (t: string) => void windowNew(t).catch((e) => setNotice(errorText(e)));
   const stop = async () => {
     setStopping(false);
     try {
@@ -224,27 +246,57 @@ export default function Shell() {
       setNotice(errorText(e));
     }
   };
+  const machines = teamsByMachine(snap, names, listed);
+  const all = machines.flatMap(([, g]) => g.teams.map((t) => t.name));
+  const fieldOk = (error: string | null) => (setFieldError(error), !error);
+  const teamRow = (t: TeamRow, inFolder: string | null, mates: TeamRow[]) => {
+    const folders = foldersOn(mates, saved);
+    return (
+      <MenuItem key={`team:${t.name}`} mono indent={!!inFolder} checked={t.name === team} onSelect={() => setPicked(t.name)}
+        second={{ label: "Open in new window", spoken: `Open ${t.name} in new window`, onSelect: () => openWindow(t.name) }}
+        hint={t.found ? "Outside Assieme" : t.agents ? agentsCount(t.agents) : "Stopped"} needs={t.agents ? needsYou(t.needs) : undefined}
+        rowMenu={<>
+          <MenuHeading>{t.name}</MenuHeading>
+          <MenuItem onSelect={() => openWindow(t.name)}>Open in new window</MenuItem>
+          <MenuItem keepOpen submenu={<>
+            {folders.map((f) => <MenuItem key={f} checked={f === inFolder} onSelect={() => save(moveTo(saved, all, t.name, f))}>{f}</MenuItem>)}
+            {folders.length > 0 && <MenuDivider />}
+            {naming === t.name
+              ? <MenuNameField error={fieldError} onCancel={() => setNaming(null)}
+                onSave={(n) => fieldOk(nameError(saved, n)) && (save(newFolder(saved, all, t.name, n.trim())), setNaming(null), true)} />
+              : <MenuItem keepOpen onSelect={() => { setFieldError(null); setNaming(t.name); }}>New folder…</MenuItem>}
+          </>}>Move to folder</MenuItem>
+          {inFolder && <><MenuDivider /><MenuItem onSelect={() => save(moveTo(saved, all, t.name, null))}>Remove from folder</MenuItem></>}
+        </>}>
+        {t.name}
+      </MenuItem>
+    );
+  };
   return (
     <div className="shell">
       {shown !== "first-run" && (
         <div className="shell-bar" data-tauri-drag-region inert={covered}>
           {/* Paper "agent selected (A)" top bar: the team switcher opens the This Mac menu. */}
-          <MenuButton className="team-switch" width={360} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `Choose a team, ${HERE}`} label={<>
+          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `Choose a team, ${HERE}`} label={<>
             <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
             <span className="team-name">{team ?? "Choose a team"}</span>
             <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
           </>}>
-            {teamsByMachine(snap, names, listed).map(([machine, g], i) => (
+            {machines.map(([machine, g], i) => (
               <div key={machine} role="group" aria-label={`On ${machine}`}>
                 {i > 0 && <MenuDivider />}
                 <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
-                {g.teams.map((t) => (
-                  <MenuItem key={t.name} mono checked={t.name === team} onSelect={() => setPicked(t.name)}
-                    second={{ label: "Open in new window", spoken: `Open ${t.name} in new window`, onSelect: () => void windowNew(t.name).catch((e) => setNotice(errorText(e))) }}
-                    hint={t.found ? "Outside Assieme" : t.agents ? <>{agentsCount(t.agents)}{t.needs > 0 && <> · <span className="needs">{t.needs} need{t.needs === 1 ? "s" : ""} you</span></>}</> : "Stopped"}>
-                    {t.name}
-                  </MenuItem>
-                ))}
+                {arrange(g.teams, saved).map((r) => r.kind === "folder" ? (renaming === r.name
+                  ? <MenuNameField key={`folder:${r.name}`} initial={r.name} error={fieldError} onCancel={() => setRenaming(null)}
+                    onSave={(n) => fieldOk(nameError(saved, n, r.name)) && (save(renameFolder(saved, r.name, n.trim())), setRenaming(null), true)} />
+                  : <MenuFolder key={`folder:${r.name}`} name={r.name} open={r.open} onToggle={() => save(toggleFolder(saved, r.name))}
+                    hint={r.open ? undefined : plural(r.teams.length, "team")} needs={r.open ? undefined : needsYou(r.needs)}
+                    rowMenu={<>
+                      <MenuHeading>{r.name}</MenuHeading>
+                      <MenuItem keepOpen onSelect={() => { setFieldError(null); setRenaming(r.name); }}>Rename folder…</MenuItem>
+                      <MenuItem onSelect={() => save(deleteFolder(saved, r.name))}>Delete folder</MenuItem>
+                    </>} />
+                ) : teamRow(r.team, r.inFolder, g.teams))}
                 {machine !== HERE && <MenuNote>Keeps working while this Mac sleeps</MenuNote>}
               </div>
             ))}

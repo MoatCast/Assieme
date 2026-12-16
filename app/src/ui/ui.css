@@ -98,6 +98,8 @@
 /* A row menu or submenu beside its row; fixed, so a menu that scrolls doesn't clip it. */
 .ui-menu-pop { position: fixed; z-index: 31; width: var(--size-row-menu); }
 .ui-menu-pop.sub { width: var(--size-submenu); }
+/* Beside a list of choices, a plain item lines up with their names, past the ✓ column (New folder…). */
+.ui-menu-pop:has(> [role="menuitemradio"]) > .ui-menu-item[role="menuitem"] { padding-left: calc(var(--spacing-2_5) + 14px + var(--spacing-2)); }
 .ui-menu-field { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-1) var(--spacing-1); }
 .ui-menu-field input { box-sizing: border-box; min-width: 0; padding: var(--spacing-1_5) var(--spacing-2); border: 0; border-radius: var(--radius-row);
   background: var(--color-surface); box-shadow: var(--color-text) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }

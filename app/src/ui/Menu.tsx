@@ -71,6 +71,22 @@ export function MenuButton({ label, children, className = "", align = "start", w
     setOpen(false);
     button.current?.focus();
   };
+  // A name field done (MenuNameField): a name saved from a row menu ends the menu, as choosing an item does; otherwise
+  // focus goes to the row that takes the field's place.
+  useEffect(() => {
+    const el = menu.current;
+    if (!open || !el) return;
+    const done = (e: Event) => {
+      const field = e.target as HTMLElement;
+      const box = field.closest<HTMLElement>('[role="menu"]')!;
+      const inside = box.hasAttribute("data-popover") ? box : null;
+      if ((e as CustomEvent<{ saved: boolean }>).detail.saved && inside) return close();
+      const at = own(box, inside).filter((i) => i.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+      setTimeout(() => own(box, inside)[at]?.focus());
+    };
+    el.addEventListener("ui-name-done", done);
+    return () => el.removeEventListener("ui-name-done", done);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (moveFocus(e, own(menu.current))) return;
     if (e.key === "Escape") {
@@ -242,10 +258,10 @@ export function MenuFolder({ name, open, hint, needs, onToggle, rowMenu }: {
 }
 
 /** A folder name typed in a menu row (New folder…, Rename folder…): Enter saves, Escape cancels, and its keys stay in
- *  it. `error` shows under it. */
+ *  it. `error` shows under it. `onSave` answers whether the name was taken; a refused one keeps the field. */
 export function MenuNameField({ initial = "", onSave, onCancel, error }: {
   initial?: string;
-  onSave: (name: string) => void;
+  onSave: (name: string) => boolean | void;
   onCancel: () => void;
   error?: string | null;
 }) {
@@ -257,8 +273,15 @@ export function MenuNameField({ initial = "", onSave, onCancel, error }: {
         aria-invalid={!!error || undefined} aria-describedby={error ? id : undefined} onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation(); // Tab included: the menu would close under it
-          if (e.key === "Enter") (e.preventDefault(), onSave(name));
-          else if (e.key === "Escape") (e.preventDefault(), onCancel());
+          const done = (saved: boolean) => e.currentTarget.dispatchEvent(new CustomEvent("ui-name-done", { bubbles: true, detail: { saved } }));
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (onSave(name) !== false) done(true);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+            done(false);
+          }
         }} />
       {error && <span id={id} className="error">{error}</span>}
     </div>
