@@ -17,7 +17,7 @@ const refOf = (key: string): Ref => (key.startsWith("folder:") ? { folder: key.s
 /** Handlers for the menu's list of rows. Each row is an element with `data-reorder` ("team:<name>" or "folder:<name>"),
  *  `data-in` (the folder holding it, when open) inside a `data-machine` group: a drag never leaves its machine. */
 export function useMenuReorder(onDrop: (dragged: Ref, target: Target) => void) {
-  const [drag, setDrag] = useState<{ key: string; machine: string; dx: number; dy: number } | null>(null);
+  const [drag, setDrag] = useState<{ key: string; machine: string } | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const press = useRef<Press | null>(null);
   const box = useRef<HTMLElement | null>(null);
@@ -83,7 +83,7 @@ export function useMenuReorder(onDrop: (dragged: Ref, target: Target) => void) {
       if (!p.captured) {
         if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < START) return;
         p.captured = true;
-        // where each row sits now: the dragged one then moves with the pointer
+        // where each row sits now: the dragged one only lifts, so these stay true
         p.rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-reorder]")].map((el) => {
           const r = el.getBoundingClientRect();
           return { el, top: r.top, bottom: r.bottom };
@@ -94,7 +94,7 @@ export function useMenuReorder(onDrop: (dragged: Ref, target: Target) => void) {
           /* the pointer is already up */
         }
       }
-      setDrag({ key: p.key, machine: p.group.dataset.machine!, dx: e.clientX - p.x, dy: e.clientY - p.y });
+      setDrag({ key: p.key, machine: p.group.dataset.machine! });
       setTarget(targetAt(p, e.clientX, e.clientY));
     },
     onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {

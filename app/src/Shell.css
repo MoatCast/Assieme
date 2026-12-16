@@ -26,6 +26,7 @@
    lands, and a folder that would take a team is highlighted. */
 .shell-bar .reorder-row { position: relative; }
 .shell-bar .reorder-row.dragging { z-index: 1; pointer-events: none; }
+.shell-bar .reorder-row.dragging .ui-menu-second { display: none; } /* the dragged row keeps its hint, as the frame shows */
 .shell-bar .reorder-row.dragging .ui-menu-item { background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 8px 20px; }
 .shell-bar .reorder-row.drop-into > .ui-menu-row > .ui-menu-item { background: var(--color-surface); }
 .shell-bar .reorder-row.drop-before::before, .shell-bar .reorder-row.drop-after::after { content: ""; position: absolute; left: var(--spacing-2_5);

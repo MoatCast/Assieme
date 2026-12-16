@@ -346,7 +346,7 @@ export default function Shell() {
                   <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                   {arrange(g.teams, saved).map((r) => (
                     <div key={keyOf(r)} data-reorder={keyOf(r)} data-in={inFolder(r) ?? undefined} className={rowClass(r, machine)}
-                      style={drag?.key === keyOf(r) ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}>
+                      style={drag?.key === keyOf(r) ? { transform: "translate(6px, -8px)" } : undefined}>
                       {r.kind === "folder" ? folderRow(r) : teamRow(r.team, r.inFolder, g.teams)}
                     </div>
                   ))}

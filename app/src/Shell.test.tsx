@@ -797,6 +797,16 @@ test("a drag onto a folder moves the team into it, and the click that ends a dra
   spy.mockRestore();
 });
 
+test("a dragged row lifts in place, as the frame shows, so the row under the pointer stays in view", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 16); // over Northwind, far from gamma's place
+  expect(document.querySelector<HTMLElement>(".reorder-row.dragging")!.style.transform).toBe("translate(6px, -8px)");
+  release(500, 16);
+  spy.mockRestore();
+});
+
 test("dragging a team between rows shows where it lands and saves", async () => {
   const spy = rects();
   await withFolders([]);
