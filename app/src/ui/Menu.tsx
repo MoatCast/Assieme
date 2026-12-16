@@ -88,6 +88,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
     return () => el.removeEventListener("ui-name-done", done);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return; // Alt+arrows reorder rows (This Mac menu)
     if (moveFocus(e, own(menu.current))) return;
     if (e.key === "Escape") {
       e.preventDefault();

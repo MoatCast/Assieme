@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FolderEntry } from "./bridge";
-import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, toggleFolder, type TeamRow } from "./folders";
+import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, type TeamRow } from "./folders";
 
 const t = (name: string, needs = 0): TeamRow => ({ name, agents: 2, needs, found: false });
 const checkout = t("checkout-service", 1), docs = t("docs-site"), notes = t("notes"), ml = t("ml-pipeline");
@@ -130,4 +130,32 @@ it("a folder dropped in front of its own team stays put, and in front of another
   expect(dropAt(saved, all, { folder: "Northwind" }, { before: { team: "docs-site" } })).toEqual(saved);
   const two: FolderEntry[] = [{ folder: "A", open: true, teams: ["notes"] }, northwind()];
   expect(dropAt(two, all, { folder: "Northwind" }, { before: { team: "notes" } })).toEqual([northwind(), { folder: "A", open: true, teams: ["notes"] }]);
+});
+
+describe("step (Alt+arrow keys)", () => {
+  // Northwind (open: checkout-service, docs-site), notes, Side (closed: ml-pipeline)
+  const saved: FolderEntry[] = [northwind(), { team: "notes" }, { folder: "Side", open: false, teams: ["ml-pipeline"] }];
+  const every = [...all, "ml-pipeline"];
+  const rows = arrange([checkout, docs, notes, ml], saved);
+  const go = (key: { team: string } | { folder: string }, dir: -1 | 1) => step(saved, every, rows, key, dir);
+  it("does nothing past the ends", () => {
+    expect(go({ folder: "Northwind" }, -1)).toBeNull();
+    expect(go({ folder: "Side" }, 1)).toBeNull();
+  });
+  it("moves a team within its folder", () => {
+    expect(go({ team: "docs-site" }, -1)?.[0]).toEqual(northwind(true, ["docs-site", "checkout-service"]));
+    expect(go({ team: "checkout-service" }, 1)?.[0]).toEqual(northwind(true, ["docs-site", "checkout-service"]));
+  });
+  it("takes the first or last team out of its folder", () => {
+    expect(go({ team: "checkout-service" }, -1)?.slice(0, 2)).toEqual([{ team: "checkout-service" }, northwind(true, ["docs-site"])]);
+    expect(go({ team: "docs-site" }, 1)?.slice(0, 3)).toEqual([northwind(true, ["checkout-service"]), { team: "docs-site" }, { team: "notes" }]);
+  });
+  it("puts a loose team into the open folder above it, and past a closed one", () => {
+    expect(go({ team: "notes" }, -1)?.[0]).toEqual(northwind(true, ["checkout-service", "docs-site", "notes"]));
+    expect(go({ team: "notes" }, 1)).toEqual([northwind(), { folder: "Side", open: false, teams: ["ml-pipeline"] }, { team: "notes" }]);
+  });
+  it("moves a folder past the next item, with its teams", () => {
+    expect(go({ folder: "Northwind" }, 1)).toEqual([{ team: "notes" }, northwind(), { folder: "Side", open: false, teams: ["ml-pipeline"] }]);
+    expect(go({ folder: "Side" }, -1)).toEqual([northwind(), { folder: "Side", open: false, teams: ["ml-pipeline"] }, { team: "notes" }]);
+  });
 });

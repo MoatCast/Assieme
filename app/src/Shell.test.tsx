@@ -714,3 +714,100 @@ test("a failed save shows a notice and reads the folders again", async () => {
   expect(b.getSettings.mock.calls.length).toBe(reads + 1);
   expect(menuRows()[0]).toBe("Northwind");
 });
+
+// Reordering: Alt+arrow keys, and dragging a row (rows are 32 points tall, from the menu's top, in DOM order)
+const rects = () => {
+  const zero = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.classList.contains("ui-menu") && !this.hasAttribute("data-popover")) return { ...zero, right: 360, bottom: 600, width: 360, height: 600 };
+    const i = [...document.querySelectorAll("[data-reorder]")].indexOf(this);
+    return i < 0 ? zero : { ...zero, top: i * 32, bottom: i * 32 + 32, right: 360, width: 360, height: 32, y: i * 32 };
+  });
+};
+const rowOf = (name: RegExp) => screen.getByRole("menuitemradio", { name });
+const press = (el: HTMLElement) => fireEvent.pointerDown(el, { clientX: 100, clientY: 10, button: 0, pointerId: 1 });
+const list = () => document.querySelector<HTMLElement>("[data-reorder-list]")!;
+const moveTo_ = (x: number, y: number) => fireEvent.pointerMove(list(), { clientX: x, clientY: y, pointerId: 1 });
+const release = (x: number, y: number) => fireEvent.pointerUp(list(), { clientX: x, clientY: y, pointerId: 1 });
+
+test("Alt+ArrowDown moves the focused team one place and saves", async () => {
+  await withFolders([]);
+  const alpha = rowOf(/^alpha/);
+  alpha.focus();
+  fireEvent.keyDown(alpha, { key: "ArrowDown", altKey: true });
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "beta" }, { team: "alpha" }, { team: "gamma" }]);
+  expect(document.activeElement).toBe(rowOf(/^alpha/));
+  expect(screen.getAllByRole("menuitemradio").map((t) => t.textContent!.replace(/^✓/, "").replace(/\d.*/, ""))).toEqual(["beta", "alpha", "gamma"]);
+});
+
+test("Alt+ArrowUp on the first row does not save", async () => {
+  await withFolders([]);
+  const alpha = rowOf(/^alpha/);
+  alpha.focus();
+  fireEvent.keyDown(alpha, { key: "ArrowUp", altKey: true });
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(alpha);
+});
+
+test("a cancelled drag saves nothing", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 80); // over gamma
+  expect(document.querySelector(".reorder-row.dragging")).not.toBeNull();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(document.querySelector(".reorder-row.dragging")).toBeNull();
+  release(100, 80);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 80);
+  release(500, 80); // outside the menu
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("a drag into another machine's section is refused", async () => {
+  const spy = rects();
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b"), { ...row("ml", "x"), machine: "gpu-box", reachable: true } as ReturnType<typeof row>]);
+  await withFolders([]);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 70); // over ml, the third row
+  expect(document.querySelector(".drop-before, .drop-after, .drop-into")).toBeNull();
+  release(100, 70);
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+test("a drag onto a folder moves the team into it, and the click that ends a drag keeps the menu open and selects no team", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 16); // over Northwind, the first row
+  expect(document.querySelector(".reorder-row.drop-into")?.textContent).toContain("Northwind");
+  release(100, 16);
+  fireEvent.click(rowOf(/^alpha/));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(true, ["alpha", "gamma"]), { team: "beta" }]);
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("dragging a team between rows shows where it lands and saves", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 4); // the top half of alpha
+  expect(document.querySelector(".reorder-row.drop-before")?.textContent).toContain("alpha");
+  moveTo_(100, 90); // the bottom half of gamma, the last row
+  expect(document.querySelector(".reorder-row.drop-after")?.textContent).toContain("gamma");
+  moveTo_(100, 4);
+  release(100, 4);
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "gamma" }, { team: "alpha" }, { team: "beta" }]);
+  spy.mockRestore();
+});

@@ -146,3 +146,36 @@ export function nameError(saved: FolderEntry[], name: string, except?: string): 
   const taken = saved.some((e) => isFolder(e) && e.folder !== except && e.folder.toLowerCase() === n.toLowerCase());
   return taken ? "A folder with this name already exists." : null;
 }
+
+const refOf = (r: Row): Ref => (r.kind === "folder" ? { folder: r.name } : { team: r.team.name });
+const inOf = (r?: Row) => (r?.kind === "team" ? r.inFolder : null);
+
+/** Alt+ArrowUp (-1) or Alt+ArrowDown (1) on `key`, one of one machine's `rows` (from `arrange`): the list with it moved
+ *  one place, or null at the ends. A team steps into and out of folders on the way; a folder moves with its teams. */
+export function step(saved: FolderEntry[], all: string[], rows: Row[], key: Ref, dir: -1 | 1): FolderEntry[] | null {
+  const i = rows.findIndex((r) => same(refOf(r), key));
+  const me = rows[i];
+  if (!me) return null;
+  if (me.kind === "folder") {
+    if (dir < 0) {
+      const p = rows[i - 1];
+      return p ? dropAt(saved, all, key, { before: inOf(p) ? { folder: inOf(p)! } : refOf(p) }) : null;
+    }
+    let j = i + 1;
+    while (inOf(rows[j]) === me.name) j++;
+    return rows[j] ? dropAt(saved, all, refOf(rows[j]), { before: key }) : null;
+  }
+  const mine = me.inFolder, name = me.team.name;
+  if (dir < 0) {
+    const p = rows[i - 1];
+    if (!p) return null;
+    if (p.kind === "folder") return dropAt(saved, all, key, { before: refOf(p) }); // out above its folder, or above a closed one
+    if (inOf(p) && inOf(p) !== mine) return moveTo(saved, all, name, inOf(p)); // into the open folder above, at its end
+    return dropAt(saved, all, key, { before: refOf(p) });
+  }
+  const n = rows[i + 1];
+  if (mine && inOf(n) !== mine) return moveTo(saved, all, name, null); // out below its folder
+  if (!n) return null;
+  if (n.kind === "folder" && n.open) return dropAt(saved, all, key, { before: refOf(rows[i + 2]) }); // into it, first
+  return dropAt(saved, all, refOf(n), { before: key });
+}

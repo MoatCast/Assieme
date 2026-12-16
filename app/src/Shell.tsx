@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
-import { arrange, deleteFolder, foldersOn, moveTo, nameError, newFolder, renameFolder, toggleFolder, type TeamRow } from "./folders";
+import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, type Ref, type Row, type TeamRow } from "./folders";
+import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
@@ -39,6 +40,9 @@ export function liveTeams(snap: Snapshot | null): { names: string[]; neediest: s
 }
 
 const HERE = "This Mac";
+const keyOf = (r: Row) => (r.kind === "folder" ? `folder:${r.name}` : `team:${r.team.name}`);
+const inFolder = (r: Row) => (r.kind === "team" ? r.inFolder : null);
+const refOfKey = (key: string): Ref => (key.startsWith("folder:") ? { folder: key.slice(7) } : { team: key.slice(5) });
 /** "1 needs you", "2 need you"; nothing for 0. */
 const needsYou = (n: number) => (n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : undefined);
 
@@ -97,6 +101,13 @@ export default function Shell() {
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
   const [connecting, setConnecting] = useState(false);
   const musicians = useMusicianMode();
+  const [refocus, setRefocus] = useState<string | null>(null); // a row moved by Alt+arrow keeps focus
+  useLayoutEffect(() => {
+    if (!refocus) return;
+    setRefocus(null);
+    const row = [...document.querySelectorAll<HTMLElement>(".shell-bar [data-reorder]")].find((el) => el.dataset.reorder === refocus);
+    row?.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
+  }, [refocus]);
   // The This Mac menu's folders and order (the `folders` setting): read at start and each time the menu opens.
   const [saved, setSaved] = useState<FolderEntry[]>([]);
   const [naming, setNaming] = useState<string | null>(null); // the team whose New folder… field is open
@@ -107,6 +118,7 @@ export default function Shell() {
   useEffect(() => { void readFolders(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Shows `next` at once; saves run one after another, and the last one's answer gives the layout. */
   const save = (next: FolderEntry[]) => {
+    if (JSON.stringify(next) === JSON.stringify(saved)) return;
     setSaved(next);
     const s = saving.current;
     s.pending++;
@@ -249,6 +261,36 @@ export default function Shell() {
   const machines = teamsByMachine(snap, names, listed);
   const all = machines.flatMap(([, g]) => g.teams.map((t) => t.name));
   const fieldOk = (error: string | null) => (setFieldError(error), !error);
+  const folderRow = (r: Extract<Row, { kind: "folder" }>) => renaming === r.name
+    ? <MenuNameField initial={r.name} error={fieldError} onCancel={() => setRenaming(null)}
+      onSave={(n) => fieldOk(nameError(saved, n, r.name)) && (save(renameFolder(saved, r.name, n.trim())), setRenaming(null), true)} />
+    : <MenuFolder name={r.name} open={r.open} onToggle={() => save(toggleFolder(saved, r.name))}
+      hint={r.open ? undefined : plural(r.teams.length, "team")} needs={r.open ? undefined : needsYou(r.needs)}
+      rowMenu={<>
+        <MenuHeading>{r.name}</MenuHeading>
+        <MenuItem keepOpen onSelect={() => { setFieldError(null); setRenaming(r.name); }}>Rename folder…</MenuItem>
+        <MenuItem onSelect={() => save(deleteFolder(saved, r.name))}>Delete folder</MenuItem>
+      </>} />;
+  // Reordering: drag a row, or Alt+ArrowUp / Alt+ArrowDown on it; focus stays on the row that moved.
+  const { drag, target, props: reorder } = useMenuReorder((dragged, t) => save(dropAt(saved, all, dragged, t)));
+  const rowClass = (r: Row, machine: string) => {
+    const k = keyOf(r), here = drag?.machine === machine;
+    return ["reorder-row", drag?.key === k && "dragging", here && target?.line === k && "drop-before", here && target?.after === k && "drop-after",
+      here && r.kind === "folder" && target?.into === r.name && "drop-into"].filter(Boolean).join(" ");
+  };
+  const altArrow = (e: React.KeyboardEvent) => {
+    const el = e.target as HTMLElement, row = el.closest<HTMLElement>("[data-reorder]");
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || !row || el.closest("[data-popover]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const g = machines.find(([m]) => m === row.closest<HTMLElement>("[data-machine]")?.dataset.machine)?.[1];
+    const key = row.dataset.reorder!;
+    const next = g && step(saved, all, arrange(g.teams, saved), refOfKey(key), e.key === "ArrowUp" ? -1 : 1);
+    if (next) {
+      save(next);
+      setRefocus(key);
+    }
+  };
   const teamRow = (t: TeamRow, inFolder: string | null, mates: TeamRow[]) => {
     const folders = foldersOn(mates, saved);
     return (
@@ -282,24 +324,21 @@ export default function Shell() {
             <span className="team-name">{team ?? "Choose a team"}</span>
             <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
           </>}>
-            {machines.map(([machine, g], i) => (
-              <div key={machine} role="group" aria-label={`On ${machine}`}>
-                {i > 0 && <MenuDivider />}
-                <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
-                {arrange(g.teams, saved).map((r) => r.kind === "folder" ? (renaming === r.name
-                  ? <MenuNameField key={`folder:${r.name}`} initial={r.name} error={fieldError} onCancel={() => setRenaming(null)}
-                    onSave={(n) => fieldOk(nameError(saved, n, r.name)) && (save(renameFolder(saved, r.name, n.trim())), setRenaming(null), true)} />
-                  : <MenuFolder key={`folder:${r.name}`} name={r.name} open={r.open} onToggle={() => save(toggleFolder(saved, r.name))}
-                    hint={r.open ? undefined : plural(r.teams.length, "team")} needs={r.open ? undefined : needsYou(r.needs)}
-                    rowMenu={<>
-                      <MenuHeading>{r.name}</MenuHeading>
-                      <MenuItem keepOpen onSelect={() => { setFieldError(null); setRenaming(r.name); }}>Rename folder…</MenuItem>
-                      <MenuItem onSelect={() => save(deleteFolder(saved, r.name))}>Delete folder</MenuItem>
-                    </>} />
-                ) : teamRow(r.team, r.inFolder, g.teams))}
-                {machine !== HERE && <MenuNote>Keeps working while this Mac sleeps</MenuNote>}
-              </div>
-            ))}
+            <div {...reorder} onKeyDown={altArrow}>
+              {machines.map(([machine, g], i) => (
+                <div key={machine} role="group" aria-label={`On ${machine}`} data-machine={machine}>
+                  {i > 0 && <MenuDivider />}
+                  <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
+                  {arrange(g.teams, saved).map((r) => (
+                    <div key={keyOf(r)} data-reorder={keyOf(r)} data-in={inFolder(r) ?? undefined} className={rowClass(r, machine)}
+                      style={drag?.key === keyOf(r) ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}>
+                      {r.kind === "folder" ? folderRow(r) : teamRow(r.team, r.inFolder, g.teams)}
+                    </div>
+                  ))}
+                  {machine !== HERE && <MenuNote>Keeps working while this Mac sleeps</MenuNote>}
+                </div>
+              ))}
+            </div>
             {names.length > 0 && <MenuDivider />}
             <MenuItem hint="⌘N" onSelect={() => setCreating(true)}>New team…</MenuItem>
             <MenuItem onSelect={() => setConnecting(true)}>Connect a machine…</MenuItem>
