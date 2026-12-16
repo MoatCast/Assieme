@@ -835,7 +835,10 @@ export type Settings = {
   ladder?: { nudges: "ladder" | "today"; attention: "ladder" | "today" };
   /** The two pause rules, off until the person turns them on. */
   pause_rules?: { high_tokens: boolean; keeps_acting: boolean };
+  /** The This Mac menu's order: loose teams and folders of teams, each folder open or closed. Absent until set. */
+  folders?: FolderEntry[];
 };
+export type FolderEntry = { team: string } | { folder: string; open: boolean; teams: string[] };
 export const getSettings = () => call<Settings>("settings.get");
 export const setSetting = (key: string, value: unknown) => call<Settings>("settings.set", { key, value });
 /** Keep the Mac awake while a team runs. */

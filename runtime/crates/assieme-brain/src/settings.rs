@@ -128,6 +128,9 @@ fn clean(raw: &Map<String, Value>) -> Value {
     if raw.get("keep_awake") == Some(&Value::Bool(true)) {
         s["keep_awake"] = json!(true);
     }
+    if let Some(f) = raw.get("folders").filter(|f| f.is_array()) {
+        s["folders"] = clean_folders(f); // the This Mac menu's folders: only once set
+    }
     if let Some(d) = raw.get("defaults").filter(|d| team_defaults_ok(d)) {
         s["defaults"] = d.clone();
     }
@@ -198,6 +201,43 @@ fn team_defaults_ok(d: &Value) -> bool {
         && d.get("container").is_none_or(Value::is_boolean)
 }
 
+/// The This Mac menu's folders: the entries `clean_folders` keeps, in its order. A list `folders_ok` accepts is one
+/// `clean_folders` leaves as it is.
+fn clean_folders(raw: &Value) -> Value {
+    let (mut teams, mut names) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let mut out = vec![];
+    for e in raw.as_array().into_iter().flatten() {
+        let Some(o) = e.as_object() else { continue };
+        let team = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
+        if o.len() == 1
+            && let Some(t) = o.get("team").and_then(team)
+        {
+            if teams.insert(t.clone()) {
+                out.push(json!({"team": t}));
+            }
+            continue;
+        }
+        let (Some(name), Some(open), Some(list)) = (
+            o.get("folder").and_then(Value::as_str),
+            o.get("open").and_then(Value::as_bool),
+            o.get("teams").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        let name_ok = name == name.trim() && (1..=40).contains(&name.chars().count());
+        if o.len() != 3 || !name_ok || !list.iter().all(|t| team(t).is_some()) || !names.insert(name.to_lowercase()) {
+            continue;
+        }
+        let kept: Vec<String> = list.iter().filter_map(team).filter(|t| teams.insert(t.clone())).collect();
+        out.push(json!({"folder": name, "open": open, "teams": kept}));
+    }
+    Value::Array(out)
+}
+
+fn folders_ok(value: &Value) -> bool {
+    value.is_array() && clean_folders(value) == *value
+}
+
 /// (top, sub) of a key that may be set to `value`.
 pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     let (top, sub) = key.split_once('.').unwrap_or((key, ""));
@@ -209,6 +249,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     let good = match top {
         "fixes" => FIXES.contains(&sub) && (value == "ask" || value == "auto" || value == "off"),
         "keep_awake" => sub.is_empty() && value.is_boolean(),
+        "folders" => sub.is_empty() && folders_ok(value),
         "recent_cleared_ms" => sub.is_empty() && (value.is_i64() || value.is_u64()),
         "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
