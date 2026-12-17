@@ -77,6 +77,12 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("review.test_command", "Shows the team's test command, or the one its agents ran most today.", &[("team", "team name")], false),
+    ("review.set_test_command", "Sets the command Assieme runs to test this team's work.", &[("team", "team name"), ("command", "one command, such as just check")], true),
+    ("review.run_tests", "Runs this test command on the team's machine, on a copy of the agent's last commit. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
+    ("reviewer.sources", "Lists the models that can check an agent's work before review.", &[], false),
+    ("reviewer.status", "Shows which model checks reviews, and whether it answers.", &[], false),
+    ("reviewer.choose", "Chooses the model that checks reviews. A computer on the network is paired in Settings first.", &[("source", "one from reviewer.sources, or {\"kind\": \"none\"}")], true),
     ("budget.warn_at", "Tells you when a team reaches a share of its daily limit.", &[("team", "team name"), ("percent", "1 to 99, or null for off")], true),
     ("budget.allow_more", "Allows more tokens for today only; a pause at that limit carries on.", &[("team", "team name"), ("scope", "* for the team or an agent name"), ("tokens", "how many more")], true),
     ("brief.get", "Shows a team’s shared brief: goal, decisions and rules.", &[("team", "team name")], false),
@@ -226,6 +232,16 @@ mod tests {
         assert!(!asks("teams.list"));
         let row = &listing("board.move")[0];
         assert_eq!((&row["name"], &row["asks"]), (&json!("board.move"), &json!(false)));
+    }
+
+    #[test]
+    fn the_new_actions_ask() {
+        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose"] {
+            assert!(asks(name), "{name}");
+        }
+        for name in ["review.test_command", "reviewer.sources", "reviewer.status"] {
+            assert!(CATALOGUE.get(name).is_some_and(|a| !a.changes), "{name}");
+        }
     }
 
     #[test]

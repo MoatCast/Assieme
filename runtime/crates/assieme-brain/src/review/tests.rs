@@ -424,8 +424,56 @@ fn a_teams_chosen_test_command_runs_in_place_of_none() {
     }
     let done = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("true")));
-    let refused = w.review.run_agent_tests("t1", "dev", "", &["rm".into(), "-rf".into(), "x".into()]);
+    let refused = w.review.run_agent_tests("t1", "dev", "", "", &["rm".into(), "-rf".into(), "x".into()]);
     assert!(refused.is_err(), "Run the tests now runs only a test command");
+}
+
+/// The stored result of the run that just started, once it ends.
+fn finished(w: &World, project: &str, tip: &str) -> Value {
+    let at = std::time::Instant::now();
+    while w.review.stored_tests(project, tip).is_some_and(|t| t["state"] == "running") {
+        assert!(at.elapsed() < Duration::from_secs(30), "the run never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    w.review.stored_tests(project, tip).unwrap()
+}
+
+/// A session names the command as text; the app sends its folder and words. Only a plain test command runs, or the
+/// one the person chose for the team, whatever it is called.
+#[test]
+fn a_session_runs_tests_by_command_text() {
+    let w = world("t1", false);
+    std::fs::create_dir(w.dev.join("sub")).unwrap();
+    commit(&w.dev, "sub/justfile", "check:\n    true\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let got = w.review.run_agent_tests("t1", "dev", "cd sub && just check", "", &[]).unwrap();
+    assert_eq!((&got["state"], &got["command"]), (&json!("running"), &json!("cd sub && just check")));
+    let done = finished(&w, &project, &tip);
+    assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("cd sub && just check")), "{done}");
+    let refusal = "Assieme runs only a plain test command, without pipes, redirects or variables.";
+    for command in ["npm test | tail", "rm -rf x", ""] {
+        let e = w.review.run_agent_tests("t1", "dev", command, "", &[]).unwrap_err();
+        assert_eq!(e.message, refusal, "{command:?}");
+    }
+    let app = w.review.run_agent_tests("t1", "dev", "", "sub", &["just".into(), "check".into()]).unwrap();
+    assert_eq!(app["command"], "cd sub && just check");
+    finished(&w, &project, &tip);
+    assert!(w.review.run_agent_tests("t1", "dev", "make verify", "", &[]).is_err(), "not a test command");
+    w.review.set_test_command("t1", "make verify").unwrap();
+    let chosen = w.review.run_agent_tests("t1", "dev", "make verify", "", &[]).unwrap();
+    assert_eq!((&chosen["state"], &chosen["command"]), (&json!("running"), &json!("make verify")));
+    finished(&w, &project, &tip);
+}
+
+#[test]
+fn container_work_is_never_tested_on_the_mac() {
+    let (w, _clone, _branch, tip) = container_world("ct-run");
+    let project = w.project.display().to_string();
+    let from_session = w.review.run_agent_tests("ct-run", "box", "npm test", "", &[]).unwrap_err();
+    assert_eq!(from_session.message, tests_run::CONTAINER_TESTS);
+    let from_app = w.review.run_agent_tests("ct-run", "box", "", "", &["npm".into(), "test".into()]).unwrap_err();
+    assert_eq!(from_app.message, tests_run::CONTAINER_TESTS);
+    assert!(w.review.stored_tests(&project, &tip).is_none(), "no run started");
 }
 
 /// A merge that cannot go through is refused with a sentence, and leaves main, the branch and the folder as they were.
