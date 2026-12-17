@@ -28,8 +28,10 @@
 .shell-bar .reorder-row.dragging { z-index: 1; pointer-events: none; }
 .shell-bar .reorder-row.dragging .ui-menu-second { display: none; } /* the dragged row keeps its hint, as the frame shows */
 .shell-bar .reorder-row.dragging .ui-menu-item { background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 8px 20px; }
+.shell-bar [data-settled] .ui-menu-item:hover:not(:focus-visible),
+.shell-bar [data-settled] .ui-menu-row:hover > .ui-menu-item:not(:focus-visible) { background: none; }
 .shell-bar .reorder-row.drop-into > .ui-menu-row > .ui-menu-item { background: var(--color-surface); }
 .shell-bar .reorder-row.drop-before::before, .shell-bar .reorder-row.drop-after::after { content: ""; position: absolute; left: var(--spacing-2_5);
-  right: var(--spacing-2_5); height: 2px; border-radius: 1px; background: var(--color-border-strong); pointer-events: none; }
-.shell-bar .reorder-row.drop-before::before { top: -1px; }
-.shell-bar .reorder-row.drop-after::after { bottom: -1px; }
+  right: var(--spacing-2_5); height: var(--size-drop-line); background: var(--color-border-strong); pointer-events: none; }
+.shell-bar .reorder-row.drop-before::before { top: calc(var(--size-drop-line) / -2); }
+.shell-bar .reorder-row.drop-after::after { bottom: calc(var(--size-drop-line) / -2); }

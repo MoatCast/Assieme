@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
-import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, type Ref, type Row, type TeamRow } from "./folders";
+import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
@@ -270,8 +270,8 @@ export default function Shell() {
   const all = machines.flatMap(([, g]) => g.teams.map((t) => t.name));
   const fieldOk = (error: string | null) => (setFieldError(error), !error);
   const folderRow = (r: Extract<Row, { kind: "folder" }>) => renaming === r.name
-    ? <MenuNameField initial={r.name} error={fieldError} onCancel={() => setRenaming(null)}
-      onSave={(n) => fieldOk(nameError(saved, n, r.name)) && (save(renameFolder(saved, r.name, n.trim())), setRenaming(null), true)} />
+    ? <MenuNameField initial={r.name} error={fieldError} onChange={() => setFieldError(null)} onCancel={() => setRenaming(null)}
+      onSave={(n) => fieldOk(nameError(saved, n, r.name)) && (save(renameFolder(saved, r.name, trimName(n))), setRenaming(null), true)} />
     : <MenuFolder name={r.name} open={r.open} onToggle={() => save(toggleFolder(saved, r.name))}
       hint={r.open ? undefined : plural(r.teams.length, "team")} needs={r.open ? undefined : needsYou(r.needs)}
       rowMenu={<>
@@ -281,9 +281,11 @@ export default function Shell() {
       </>} />;
   // Reordering: drag a row, or Alt+ArrowUp / Alt+ArrowDown on it; focus stays on the row that moved.
   const { drag, target, props: reorder } = useMenuReorder((dragged, t) => save(dropAt(saved, all, dragged, t)));
+  // the dragged row, and an open folder's teams with it
+  const lifted = (r: Row) => !!drag && (drag.key === keyOf(r) || drag.key === `folder:${inFolder(r)}`);
   const rowClass = (r: Row, machine: string) => {
     const k = keyOf(r), here = drag?.machine === machine;
-    return ["reorder-row", drag?.key === k && "dragging", here && target?.line === k && "drop-before", here && target?.after === k && "drop-after",
+    return ["reorder-row", lifted(r) && "dragging", here && target?.line === k && "drop-before", here && target?.after === k && "drop-after",
       here && r.kind === "folder" && target?.into === r.name && "drop-into"].filter(Boolean).join(" ");
   };
   const altArrow = (e: React.KeyboardEvent) => {
@@ -312,12 +314,12 @@ export default function Shell() {
             {folders.map((f) => <MenuItem key={f} checked={f === inFolder} onSelect={() => save(moveTo(saved, all, t.name, f))}>{f}</MenuItem>)}
             {folders.length > 0 && <MenuDivider />}
             {naming === t.name
-              ? <MenuNameField error={fieldError} onCancel={() => setNaming(null)}
+              ? <MenuNameField error={fieldError} onChange={() => setFieldError(null)} onCancel={() => setNaming(null)}
                 onSave={(n) => {
                   // a folder of that name with no team on this machine is not listed here: the team joins it
-                  const hidden = saved.find((e) => "folder" in e && !folders.includes(e.folder) && e.folder.toLowerCase() === n.trim().toLowerCase());
+                  const hidden = saved.find((e) => "folder" in e && !folders.includes(e.folder) && e.folder.toLowerCase() === trimName(n).toLowerCase());
                   if (!hidden && !fieldOk(nameError(saved, n))) return false;
-                  save(hidden && "folder" in hidden ? moveTo(saved, all, t.name, hidden.folder) : newFolder(saved, all, t.name, n.trim()));
+                  save(hidden && "folder" in hidden ? moveTo(saved, all, t.name, hidden.folder) : newFolder(saved, all, t.name, trimName(n)));
                   setNaming(null);
                   return true;
                 }} />
@@ -346,7 +348,7 @@ export default function Shell() {
                   <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                   {arrange(g.teams, saved).map((r) => (
                     <div key={keyOf(r)} data-reorder={keyOf(r)} data-in={inFolder(r) ?? undefined} className={rowClass(r, machine)}
-                      style={drag?.key === keyOf(r) ? { transform: "translate(6px, -8px)" } : undefined}>
+                      style={lifted(r) ? { transform: "translate(6px, -8px)" } : undefined}>
                       {r.kind === "folder" ? folderRow(r) : teamRow(r.team, r.inFolder, g.teams)}
                     </div>
                   ))}

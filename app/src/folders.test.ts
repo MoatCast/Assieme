@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FolderEntry } from "./bridge";
-import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, type TeamRow } from "./folders";
+import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type TeamRow } from "./folders";
 
 const t = (name: string, needs = 0): TeamRow => ({ name, agents: 2, needs, found: false });
 const checkout = t("checkout-service", 1), docs = t("docs-site"), notes = t("notes"), ml = t("ml-pipeline");
@@ -20,6 +20,11 @@ describe("arrange", () => {
   it("a closed folder shows its count and needs and hides its teams", () => {
     const rows = arrange([checkout, t("docs-site", 2), notes], [{ team: "notes" }, northwind(false)]);
     expect(shape(rows)).toEqual(["notes", "> Northwind 2/3"]);
+  });
+  it("a closed folder counts only the needs its team rows show: not a team with no agents", () => {
+    const outside: TeamRow = { name: "notes", agents: 0, needs: 1, found: true };
+    expect(shape(arrange([checkout, outside], [{ folder: "Northwind", open: false, teams: ["checkout-service", "notes"] }])))
+      .toEqual(["> Northwind 2/1"]);
   });
   it("skips names it does not know", () => {
     expect(shape(arrange([docs, notes], [{ team: "gone" }, northwind(true, ["gone", "docs-site"]), { team: "notes" }])))
@@ -102,6 +107,13 @@ describe("dropAt", () => {
     expect(dropAt(saved, every, { team: "notes" }, { before: { team: "notes" } })).toEqual(saved);
     expect(dropAt(saved, every, { team: "docs-site" }, { before: null, into: "Northwind" })).toEqual(saved);
   });
+  it("a move that changes nothing gives back the saved list, without the teams not saved yet", () => {
+    const one = [northwind()];
+    expect(dropAt(one, all, { team: "docs-site" }, { before: null, into: "Northwind" })).toBe(one);
+    expect(dropAt(one, all, { team: "notes" }, { before: null })).toBe(one);
+    expect(moveTo(one, all, "checkout-service", "Northwind")).toBe(one);
+    expect(moveTo(one, all, "notes", null)).toBe(one);
+  });
   it("dragging a folder's only team out of it removes the folder", () => {
     expect(dropAt([{ folder: "Solo", open: true, teams: ["notes"] }, { team: "docs-site" }], ["notes", "docs-site"], { team: "notes" }, { before: null }))
       .toEqual([{ team: "docs-site" }, { team: "notes" }]);
@@ -122,6 +134,10 @@ describe("nameError", () => {
     expect(nameError(saved, "  northwind ")).toBe("A folder with this name already exists.");
     expect(nameError(saved, "NORTHWIND", "Northwind")).toBeNull();
     expect(nameError(saved, "  Side projects  ")).toBeNull();
+  });
+  it("trims the same spaces as the brain, U+0085 included", () => {
+    expect(nameError(saved, "\u0085")).toBe("Enter a folder name.");
+    expect(trimName("\u0085 Side　")).toBe("Side");
   });
 });
 

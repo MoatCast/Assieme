@@ -653,6 +653,7 @@ test("New folder… asks for a name and refuses a duplicate", async () => {
   expect(screen.getByText("A folder with this name already exists.")).toBeInTheDocument();
   expect(b.setSetting).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: " Clients " } });
+  expect(screen.queryByText("A folder with this name already exists.")).toBeNull(); // typing clears the refusal
   fireEvent.keyDown(field, { key: "Enter" });
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(), { folder: "Clients", open: true, teams: ["beta"] }, { team: "gamma" }]);
@@ -766,6 +767,74 @@ test("a cancelled drag saves nothing", async () => {
   await flush();
   expect(b.setSetting).not.toHaveBeenCalled();
   expect(screen.getByRole("menu")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("after a drag cancelled with Esc and released outside the list, the next click still selects a team", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 4);
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.pointerUp(document.body, { pointerId: 1 });
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+  fireEvent.click(rowOf(/^alpha/));
+  await flush();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("a drag finds rows where they are after the menu scrolls, and scrolls it near its edge", async () => {
+  const spy = rects();
+  await withFolders([]);
+  const menu = document.querySelector<HTMLElement>(".ui-menu")!;
+  let top = 0;
+  Object.defineProperty(menu, "scrollTop", { configurable: true, get: () => top, set: (v: number) => (top = v) });
+  Object.defineProperty(menu, "scrollHeight", { configurable: true, value: 900 }); // a menu taller than its 600 points
+  Object.defineProperty(menu, "clientHeight", { configurable: true, value: 600 });
+  press(rowOf(/^gamma/));
+  moveTo_(100, 40);
+  expect(document.querySelector(".reorder-row.drop-before")?.textContent).toContain("beta");
+  top = 32; // the menu scrolled one row
+  moveTo_(100, 40);
+  expect(document.querySelector(".reorder-row.drop-before")?.textContent).toContain("gamma");
+  moveTo_(100, 595); // near the menu's bottom edge
+  expect(top).toBeGreaterThan(32);
+  release(500, 8);
+  spy.mockRestore();
+});
+
+test("a team held over the top of the first folder lands above it", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 4); // the top quarter of Northwind, the first row
+  expect(document.querySelector(".reorder-row.drop-before")?.textContent).toContain("Northwind");
+  release(100, 4);
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "gamma" }, NW(), { team: "beta" }]);
+  spy.mockRestore();
+});
+
+test("an open folder's teams lift with it while it is dragged", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(screen.getByRole("menuitem", { name: /^Northwind/ }));
+  moveTo_(100, 80);
+  expect([...document.querySelectorAll<HTMLElement>(".reorder-row.dragging")].map((r) => r.dataset.reorder)).toEqual(["folder:Northwind", "team:alpha"]);
+  release(500, 80);
+  spy.mockRestore();
+});
+
+test("after a drop no row shows a hover highlight until the pointer moves", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 4);
+  release(100, 4);
+  expect(list().hasAttribute("data-settled")).toBe(true);
+  moveTo_(100, 5);
+  expect(list().hasAttribute("data-settled")).toBe(false);
   spy.mockRestore();
 });
 

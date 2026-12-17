@@ -29,7 +29,7 @@ export function arrange(teams: TeamRow[], saved: FolderEntry[]): Row[] {
     const mine = take(teamsOf(e));
     if (!isFolder(e)) return mine.map(loose);
     if (!mine.length) return [];
-    const folder: Row = { kind: "folder", name: e.folder, open: e.open, teams: mine, needs: mine.reduce((n, t) => n + t.needs, 0) };
+    const folder: Row = { kind: "folder", name: e.folder, open: e.open, teams: mine, needs: mine.reduce((n, t) => n + (t.agents ? t.needs : 0), 0) }; // as the team rows show it
     return [folder, ...(e.open ? mine.map((team): Row => ({ kind: "team", team, inFolder: e.folder })) : [])];
   });
   return [...rows, ...teams.filter((t) => !placed.has(t.name)).map(loose)];
@@ -44,6 +44,10 @@ function full(saved: FolderEntry[], all: string[]): FolderEntry[] {
   const have = new Set(saved.flatMap(teamsOf));
   return [...saved.map((e) => (isFolder(e) ? { ...e, teams: [...e.teams] } : { ...e })), ...all.filter((n) => !have.has(n)).map((team) => ({ team }))];
 }
+
+/** `next`, or `saved` itself when the change leaves the layout as it was: no teams written out for nothing. */
+const kept = (saved: FolderEntry[], all: string[], next: FolderEntry[]) =>
+  JSON.stringify(tidy(next)) === JSON.stringify(full(saved, all)) ? saved : tidy(next);
 
 /** Where a team is: its entry's index and, inside a folder, that folder. */
 function find(list: FolderEntry[], team: string): { i: number; folder: Folder | null } | null {
@@ -72,13 +76,13 @@ const tidy = (list: FolderEntry[]): FolderEntry[] =>
 export function moveTo(saved: FolderEntry[], all: string[], team: string, folder: string | null): FolderEntry[] {
   const list = full(saved, all);
   const at = find(list, team);
-  if (!at || (at.folder?.folder ?? null) === folder) return list;
+  if (!at || (at.folder?.folder ?? null) === folder) return saved;
   const into = list.find((e): e is Folder => isFolder(e) && e.folder === folder);
-  if (folder !== null && !into) return list;
+  if (folder !== null && !into) return saved;
   mark(list, team);
   if (into) into.teams.push(team);
   else list.splice(at.i + 1, 0, { team });
-  return tidy(list);
+  return kept(saved, all, list);
 }
 
 /** An open folder named `name` where the team was, with the team in it. */
@@ -111,16 +115,16 @@ export function dropAt(saved: FolderEntry[], all: string[], dragged: Ref, target
   }
   const list = full(saved, all);
   const { before } = target;
-  if (before && same(before, dragged)) return list;
+  if (before && same(before, dragged)) return saved;
   const folderAt = (name: string) => list.findIndex((e) => isFolder(e) && e.folder === name);
   let item: FolderEntry;
   if ("team" in dragged) {
-    if (!find(list, dragged.team)) return list;
+    if (!find(list, dragged.team)) return saved;
     mark(list, dragged.team);
     item = { team: dragged.team };
   } else {
     const i = folderAt(dragged.folder);
-    if (i < 0 || (before && "team" in before && teamsOf(list[i]).includes(before.team))) return list; // in front of its own team
+    if (i < 0 || (before && "team" in before && teamsOf(list[i]).includes(before.team))) return saved; // in front of its own team
     item = list[i];
     list[i] = { team: GONE };
   }
@@ -130,17 +134,20 @@ export function dropAt(saved: FolderEntry[], all: string[], dragged: Ref, target
     const at = find(list, before.team);
     if (at?.folder && "team" in item) {
       at.folder.teams.splice(at.folder.teams.indexOf(before.team), 0, item.team);
-      return tidy(list);
+      return kept(saved, all, list);
     }
     i = at ? at.i : -1;
   }
   list.splice(i < 0 ? list.length : i, 0, item);
-  return tidy(list);
+  return kept(saved, all, list);
 }
 
-/** Why a folder name can't be used, or null. `except`: the folder being renamed. Callers save `name.trim()`. */
+/** A name without the spaces around it, as the brain's `str::trim` sees them: JavaScript's `trim` keeps U+0085. */
+export const trimName = (name: string) => name.replace(/^[\s\u0085]+|[\s\u0085]+$/g, "");
+
+/** Why a folder name can't be used, or null. `except`: the folder being renamed. Callers save `trimName(name)`. */
 export function nameError(saved: FolderEntry[], name: string, except?: string): string | null {
-  const n = name.trim();
+  const n = trimName(name);
   if (!n) return "Enter a folder name.";
   if ([...n].length > 40) return "Use 40 characters or fewer.";
   const taken = saved.some((e) => isFolder(e) && e.folder !== except && e.folder.toLowerCase() === n.toLowerCase());

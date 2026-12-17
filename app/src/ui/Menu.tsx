@@ -287,11 +287,13 @@ export function MenuFolder({ name, open, hint, needs, onToggle, rowMenu }: {
 }
 
 /** A folder name typed in a menu row (New folder…, Rename folder…): Enter saves, Escape cancels, and its keys stay in
- *  it. `error` shows under it. `onSave` answers whether the name was taken; a refused one keeps the field. */
-export function MenuNameField({ initial = "", onSave, onCancel, error }: {
+ *  it. `error` shows under it until `onChange` (each edit) clears it. `onSave` answers whether the name was taken; a
+ *  refused one keeps the field. */
+export function MenuNameField({ initial = "", onSave, onCancel, onChange, error }: {
   initial?: string;
   onSave: (name: string) => boolean | void;
   onCancel: () => void;
+  onChange?: () => void;
   error?: string | null;
 }) {
   const [name, setName] = useState(initial);
@@ -299,7 +301,7 @@ export function MenuNameField({ initial = "", onSave, onCancel, error }: {
   return (
     <div className="ui-menu-field" role="presentation">
       <input {...PLAIN_TEXT} type="text" aria-label="Folder name" value={name} autoFocus onFocus={(e) => e.currentTarget.select()}
-        aria-invalid={!!error || undefined} aria-describedby={error ? id : undefined} onChange={(e) => setName(e.target.value)}
+        aria-invalid={!!error || undefined} aria-describedby={error ? id : undefined} onChange={(e) => { setName(e.target.value); onChange?.(); }}
         onKeyDown={(e) => {
           e.stopPropagation(); // Tab included: the menu would close under it
           const done = (saved: boolean) => e.currentTarget.dispatchEvent(new CustomEvent("ui-name-done", { bubbles: true, detail: { saved } }));

@@ -134,6 +134,9 @@
   --size-menu: 312px;    /* Appearance menu; the This Mac menu is 360 */
   --size-row-menu: 232px; /* a team's or folder's row menu in the This Mac menu */
   --size-submenu: 204px;  /* Move to folder's list */
+  --size-drop-line: 2px;  /* where a dragged row lands in the This Mac menu */
+  --size-check: 14px;     /* the ✓ column of a menu item or check row */
+  --size-hint: 160px;     /* widest a menu item's right-hand hint grows before it wraps */
   --size-sheet: 440px;   /* centred sheet */
   --size-side-panel: 460px;
   --size-hit: 24px;      /* smallest hit area */

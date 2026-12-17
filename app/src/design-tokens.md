@@ -58,7 +58,7 @@ Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 
 
 - `--spacing-*` follow Paper's 2 px steps (`0_5` = 2 px … `10` = 40 px). Use them for every gap and padding.
 - Fixed sizes from the frames: `--size-bar` 52 (top bar), `--size-row` 52 (list row, musician slot 40 × 52),
-  `--size-list` 320, `--size-history` 260, `--size-menu` 312, `--size-row-menu` 232, `--size-submenu` 204, `--size-sheet` 440, `--size-side-panel` 460,
+  `--size-list` 320, `--size-history` 260, `--size-menu` 312, `--size-row-menu` 232, `--size-submenu` 204, `--size-drop-line` 2 (the line where a dragged row lands), `--size-check` 14 (the ✓ column of menu items and check rows), `--size-hint` 160 (a menu hint's widest before it wraps), `--size-sheet` 440, `--size-side-panel` 460,
   `--size-hit` 24 (smallest hit area).
 - Radii: `--radius-xs` 4 (A badge), `--radius-sm` 6 (segments), `--radius-key-sm` 7 (small keys, toggles),
   `--radius-row` 8 (rows, menu items), `--radius-key` 8 (keys), `--radius-md` 10 (terminal), `--radius-card` 12
