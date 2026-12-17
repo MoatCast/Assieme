@@ -1,6 +1,7 @@
 //! Assieme's brain.
 #![cfg(unix)]
 
+pub mod appwindow;
 pub mod method_names;
 mod prelude;
 pub mod server;

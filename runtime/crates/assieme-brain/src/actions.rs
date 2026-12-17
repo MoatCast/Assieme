@@ -77,6 +77,10 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("app.open", "Shows Assieme's window, on an agent, its review, Settings or New team.", &[("team", "optional team name"), ("role", "optional agent name in the team"), ("view", "optional: terminals, review, settings or new_team")], true),
+    ("app.quit", "Quits Assieme as Stop agents and quit does: its agents on this Mac and its background service stop, and their work stays in their copies.", &[("stops", "every agent it stops, as team/agent")], true),
+    ("service.status", "Shows the state of Assieme's background service and the end of its log.", &[], false),
+    ("service.restart", "Restarts Assieme's background service. Agents keep running.", &[], true),
     ("review.test_command", "Shows the team's test command, or the one its agents ran most today.", &[("team", "team name")], false),
     ("review.set_test_command", "Sets the command Assieme runs to test this team's work.", &[("team", "team name"), ("command", "one command, such as just check")], true),
     ("review.run_tests", "Runs this test command on the team's machine, on a copy of the agent's last commit. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
@@ -140,7 +144,7 @@ pub static CATALOGUE: LazyLock<BTreeMap<&'static str, Action>> = LazyLock::new(|
 
 /// The changes an assistant makes without asking the person: a hint, and cards on a team's board. A new change asks.
 pub const FREE: &[&str] =
-    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo"];
+    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo", "app.open"];
 
 /// Whether this action needs the person's yes.
 pub fn asks(name: &str) -> bool {

@@ -70,22 +70,95 @@ fn reachable(sock: &Path, open: impl FnOnce(), limit: std::time::Duration) -> bo
     false
 }
 
+const QUIT_HERE: &str = "Assieme was quit from this session. Use app_steer with app.open to open it again.";
+const QUIT: &str = "Assieme quit. Its agents on this Mac stopped, and their work stays in their copies. Assieme offers to bring \
+                    the teams back when it opens.";
+const STILL_RUNNING: &str = "Assieme is still running. Another agent may have started: read the list and ask again.";
+
+fn open_app() {
+    let _ = std::process::Command::new("open").args(["-g", "-b", "dev.assieme.app"]).status();
+}
+
+/// The last `n` lines of the service's log, scrubbed of secrets.
+fn log_tail(log: &Path, n: usize) -> Vec<String> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].iter().map(|l| crate::ladder::window::scrub_secrets(l)).collect()
+}
+
 /// The control face opens Assieme in the background when its service is closed, before a call is sent, so no call runs
-/// twice. Agents' own tools never open it.
-fn open_if_closed() -> Result<(), String> {
-    if std::env::var_os("ASSIEME_BRIDGE").is_some() {
-        return Ok(());
+/// twice; after this session quit Assieme, only `app.open` does. Agents' own tools never open it.
+#[derive(Default)]
+struct Reach {
+    quit: std::sync::atomic::AtomicBool,
+}
+
+impl Reach {
+    fn before(
+        &self,
+        method: &str,
+        params: &Value,
+        sock: &Path,
+        open: impl FnOnce(),
+        limit: std::time::Duration,
+    ) -> Result<(), String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if method == "assistant.do" && params["name"] == "app.open" {
+            self.quit.store(false, SeqCst);
+        } else if self.quit.load(SeqCst) {
+            return Err(QUIT_HERE.into());
+        }
+        if reachable(sock, open, limit) {
+            return Ok(());
+        }
+        let last = log_tail(&quiet::state_dir().join("service.log"), 5).join("\n");
+        Err(if last.trim().is_empty() { NOT_RUNNING.into() } else { format!("{NOT_RUNNING} Its log ends:\n{last}") })
     }
-    let open = || {
-        let _ = std::process::Command::new("open").args(["-g", "-b", "dev.assieme.app"]).status();
-    };
-    if reachable(&quiet::state_dir().join("brain.sock"), open, std::time::Duration::from_secs(20)) {
-        return Ok(());
+
+    fn check(&self, method: &str, params: &Value) -> Result<(), String> {
+        if std::env::var_os("ASSIEME_BRIDGE").is_some() {
+            return Ok(());
+        }
+        let sock = quiet::state_dir().join("brain.sock");
+        self.before(method, params, &sock, open_app, std::time::Duration::from_secs(20))
     }
-    let log = std::fs::read_to_string(quiet::state_dir().join("service.log")).unwrap_or_default();
-    let lines: Vec<&str> = log.lines().collect();
-    let last = lines[lines.len().saturating_sub(5)..].join("\n");
-    Err(if last.trim().is_empty() { NOT_RUNNING.into() } else { format!("{NOT_RUNNING} Its log ends:\n{last}") })
+}
+
+/// After the person's yes to quit: Assieme quit only once its core stops answering, within `limit`.
+fn quit_outcome(core: &Path, limit: std::time::Duration) -> Result<String, String> {
+    let start = std::time::Instant::now();
+    loop {
+        if std::os::unix::net::UnixStream::connect(core).is_err() {
+            return Ok(QUIT.into());
+        }
+        if start.elapsed() >= limit {
+            return Err(STILL_RUNNING.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// `service.status` and `service.restart`, straight from the core, so they work when the brain hangs.
+fn service(name: &str, rt: &crate::runtime::Runtime, log: &Path) -> Result<Value, String> {
+    match name {
+        "service.status" => {
+            let (status, error) = match rt.call("server.status", json!({})) {
+                Ok(s) => (s, None),
+                Err(e) => (Value::Null, Some(e.to_string())),
+            };
+            Ok(json!({"status": status, "error": error, "log": log_tail(log, 20)}))
+        }
+        "service.restart" => Ok(match rt.call("brain.restart", json!({})) {
+            Ok(_) => json!({"ok": true, "detail": "Assieme's background service restarted. Agents keep running."}),
+            Err(e) => json!({"ok": false, "detail": format!("The service didn't restart: {e}")}),
+        }),
+        _ => Err(format!("No action named {name}.")),
+    }
+}
+
+fn service_here(name: &str) -> Result<Value, String> {
+    let rt = crate::runtime::Runtime::new("assieme", None);
+    service(name, &rt, &quiet::state_dir().join("service.log"))
 }
 
 fn request(method: &str, params: Value, by: Option<&str>, key: Option<&str>) -> Value {
@@ -332,6 +405,7 @@ struct DraftTeam {
 struct Server {
     router: ToolRouter<Server>,
     address: Option<String>,
+    reach: Arc<Reach>,
 }
 
 fn names(names: &[String]) -> String {
@@ -346,7 +420,7 @@ impl Server {
     /// The control face tells the brain the assistant is asking: its changes are logged as the assistant's.
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         if self.address.is_none() {
-            open_if_closed()?;
+            self.reach.check(method, &params)?;
         }
         call(method, params, self.address.is_none().then_some("assistant"))
     }
@@ -367,18 +441,26 @@ impl Server {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
+        match self.yes(peer, question).await {
+            None => self.call(method, params),
+            Some(no) => no,
+        }
+    }
+
+    /// None on the person's yes; otherwise the reply that ends the call.
+    async fn yes(&self, peer: &Peer<RoleServer>, question: &str) -> Option<Result<Value, String>> {
         if client_asks(std::env::var(actions::CLIENT_ASKS).ok().as_deref()) {
-            return self.call(method, params);
+            return None;
         }
         let no_ask = || {
-            Ok("Not done: this needs the person's yes, and this client can't show them a question. They can do it in the Assieme app.".into())
+            Some(Ok("Not done: this needs the person's yes, and this client can't show them a question. They can do it in the Assieme app.".into()))
         };
         if peer.supported_elicitation_modes().is_empty() {
             return no_ask();
         }
         match peer.elicit::<Confirm>(question).await {
-            Ok(got) if got.as_ref().is_none_or(|c| c.confirm) => self.call(method, params),
-            Ok(_) | Err(ElicitationError::UserDeclined | ElicitationError::UserCancelled) => Ok(NOT_DONE.into()),
+            Ok(got) if got.as_ref().is_none_or(|c| c.confirm) => None,
+            Ok(_) | Err(ElicitationError::UserDeclined | ElicitationError::UserCancelled) => Some(Ok(NOT_DONE.into())),
             Err(_) => no_ask(), // it failed to ask: never treated as a yes
         }
     }
@@ -424,7 +506,15 @@ fn answer_check(agent: &str, q: &Value) -> Result<(), String> {
 
 /// The question to put to the person, or the reply that ends the call without asking. `request` must be what the
 /// agent asks now, word for word, so the person approves the text they see.
-fn approve_question(team: &str, agent: &str, answer: &str, request: &str, q: &Value) -> Result<String, String> {
+/// `open` runs an action in the app: a request that can't be shown whole here opens the agent's terminal.
+fn approve_question(
+    team: &str,
+    agent: &str,
+    answer: &str,
+    request: &str,
+    q: &Value,
+    open: impl FnOnce(Value) -> Result<Value, String>,
+) -> Result<String, String> {
     if q.get("permission").is_none() {
         return Err(OLDER.into());
     }
@@ -437,7 +527,15 @@ fn approve_question(team: &str, agent: &str, answer: &str, request: &str, q: &Va
         return Err(format!("{agent} is asking a question, not for permission. Use answer."));
     }
     if q["complete"] != true {
-        return Err(format!("The whole request can't be shown here. Open {agent}'s terminal in Assieme to answer it."));
+        let params = json!({"name": "app.open", "params": {"team": team, "role": agent, "view": "terminals"}});
+        return Err(match open(params) {
+            Ok(_) => format!(
+                "The whole request can't be shown here. Assieme opened {agent}'s terminal, so the person can answer it there."
+            ),
+            Err(_) => {
+                format!("The whole request can't be shown here. Open {agent}'s terminal in Assieme to answer it.")
+            }
+        });
     }
     let question = q["question"].as_str().unwrap_or("");
     if !crate::mcptools::same_request(request, question, alert) {
@@ -527,6 +625,7 @@ impl Server {
                 Ok(format!("{} changes something: run it with app_action, which asks the person first.", p.name).into())
             }
             Ok(true) => Ok(format!("{} changes something: run it with app_steer.", p.name).into()),
+            Ok(false) if p.name == "service.status" => service_here(&p.name),
             Ok(false) => self.call("assistant.do", json!({"name": p.name, "params": p.params})),
         })
     }
@@ -540,6 +639,10 @@ impl Server {
             Ok(false) => done(Ok(format!("{} only reads: run it with app_read.", p.name).into())),
             Ok(true) if actions::asks(&p.name) => {
                 done(Ok(format!("{} asks the person first: run it with app_action.", p.name).into()))
+            }
+            // the app on this Mac: no agent and no other machine to check
+            Ok(true) if p.name == "app.open" => {
+                done(self.call("assistant.do", json!({"name": p.name, "params": p.params})))
             }
             // a card may go to a paused agent, which gets it later: only a hint checks the agent
             Ok(true) => {
@@ -569,8 +672,32 @@ impl Server {
                     actions::CATALOGUE[p.name.as_str()].description,
                     if details.is_empty() { String::new() } else { format!("\n\n{}", details.join(", ")) }
                 );
-                self.with_yes(&peer, &question, "assistant.do", json!({"name": p.name, "params": p.params})).await
+                let params = json!({"name": p.name, "params": p.params});
+                match (p.name.as_str(), self.yes(&peer, &question).await) {
+                    (_, Some(no)) => no,
+                    ("service.restart", None) => service_here(&p.name),
+                    ("app.quit", None) => self.quit(params).await,
+                    (_, None) => self.call("assistant.do", params),
+                }
             }
+        })
+    }
+
+    /// After the person's yes: the brain checks the list of agents it stops, then the app quits. The session hears
+    /// that Assieme quit only once its core stopped.
+    async fn quit(&self, params: Value) -> Result<Value, String> {
+        let got = self.call("assistant.do", params)?;
+        if got["ok"] != true {
+            return Ok(got);
+        }
+        let core = crate::runtime::socket_path();
+        let waited = tokio::task::spawn_blocking(move || quit_outcome(&core, std::time::Duration::from_secs(20))).await;
+        Ok(match waited.map_err(|e| e.to_string())? {
+            Ok(text) => {
+                self.reach.quit.store(true, std::sync::atomic::Ordering::SeqCst);
+                json!({"ok": true, "detail": text})
+            }
+            Err(text) => json!({"ok": false, "detail": text}),
         })
     }
 
@@ -643,8 +770,10 @@ impl Server {
         let limit = p.timeout_seconds.unwrap_or(longest).clamp(1, longest.max(1));
         let start = tokio::time::Instant::now();
         let mut waiter = crate::mcpwait::Waiter::new(p.agents, p.seen);
+        let reach = self.reach.clone();
+        let check = move || reach.check("mcp.status", &json!({}));
         if self.address.is_none()
-            && let Err(e) = tokio::task::spawn_blocking(open_if_closed).await.map_err(|e| e.to_string()).and_then(|r| r)
+            && let Err(e) = tokio::task::spawn_blocking(check).await.map_err(|e| e.to_string()).and_then(|r| r)
         {
             return done(Err(e));
         }
@@ -726,7 +855,8 @@ impl Server {
         done(
             async {
                 let q = self.call("mcp.question", json!({"team": p.team, "role": p.agent}))?;
-                let question = match approve_question(&p.team, &p.agent, &p.answer, &p.request, &q) {
+                let open = |v| self.call("assistant.do", v);
+                let question = match approve_question(&p.team, &p.agent, &p.answer, &p.request, &q, open) {
                     Ok(question) => question,
                     Err(reply) => return Ok(reply.into()),
                 };
@@ -1014,7 +1144,7 @@ impl ServerHandler for Server {
 pub fn main() -> i32 {
     let address = agent_address();
     let router = if address.is_some() { Server::agent_router() } else { Server::control_router() };
-    let server = Server { router, address };
+    let server = Server { router, address, reach: Arc::default() };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     let served = runtime.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
@@ -1109,36 +1239,126 @@ mod tests {
     fn approve_needs_the_request_word_for_word() {
         let q =
             json!({"asking": true, "permission": true, "complete": true, "question": "Bash command\n\n  cargo test"});
-        let asked = approve_question("t", "b", "Allow once", " Bash command\n\n  cargo test\n", &q).unwrap();
+        let asked = approve_question("t", "b", "Allow once", " Bash command\n\n  cargo test\n", &q, never).unwrap();
         assert_eq!(asked, "b in t asks for permission:\n\nBash command\n\n  cargo test\n\nAnswer with: Allow once");
         assert_eq!(
-            approve_question("t", "b", "Allow once", "Bash command\n\n  cargo build", &q).unwrap_err(),
+            approve_question("t", "b", "Allow once", "Bash command\n\n  cargo build", &q, never).unwrap_err(),
             "That isn't what b is asking now. It asks: Bash command\n\n  cargo test. Call again with that as request."
         );
         let alert = json!({"asking": false, "permission": true, "complete": true, "question": "Its `npm` is hung\n\nSilent for 25 min."});
         assert_eq!(
-            approve_question("t", "b", "Not a problem", "Its `npm` is hung\n\nSilent for 24 min.", &alert).unwrap(),
+            approve_question("t", "b", "Not a problem", "Its `npm` is hung\n\nSilent for 24 min.", &alert, never)
+                .unwrap(),
             "Alert on b in t:\n\nIts `npm` is hung\n\nSilent for 25 min.\n\nAnswer with: Not a problem"
         );
-        let mut ordinary = q.clone();
+        let mut ordinary = q;
         ordinary["permission"] = json!(false);
         assert_eq!(
-            approve_question("t", "b", "Yes", "Bash command\n\n  cargo test", &ordinary).unwrap_err(),
+            approve_question("t", "b", "Yes", "Bash command\n\n  cargo test", &ordinary, never).unwrap_err(),
             "b is asking a question, not for permission. Use answer."
         );
-        let mut cut = q;
-        cut["complete"] = json!(false);
+    }
+
+    fn never(_: Value) -> Result<Value, String> {
+        panic!("opened a window")
+    }
+
+    #[test]
+    fn approve_opens_the_terminal_when_it_cannot_show_the_request() {
+        let q = json!({"asking": true, "permission": true, "complete": false, "question": "Bash command"});
+        let mut sent = vec![];
+        let got = approve_question("t", "b", "Yes", "Bash command", &q, |v| {
+            sent.push(v);
+            Ok(json!({"ok": true}))
+        });
         assert_eq!(
-            approve_question("t", "b", "Yes", "Bash command\n\n  cargo test", &cut).unwrap_err(),
-            "The whole request can't be shown here. Open b's terminal in Assieme to answer it."
+            got.unwrap_err(),
+            "The whole request can't be shown here. Assieme opened b's terminal, so the person can answer it there."
         );
+        assert_eq!(sent, [json!({"name": "app.open", "params": {"team": "t", "role": "b", "view": "terminals"}})]);
+    }
+
+    #[test]
+    fn a_quit_is_reported_only_when_it_happened() {
+        use std::os::unix::net::UnixListener;
+        use std::time::Duration;
+        let tmp = crate::testkit::Temp::new();
+        let sock = tmp.0.join("asm.sock");
+        let up = UnixListener::bind(&sock).unwrap();
+        assert_eq!(
+            quit_outcome(&sock, Duration::from_millis(400)),
+            Err("Assieme is still running. Another agent may have started: read the list and ask again.".to_string())
+        );
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(up);
+        });
+        assert_eq!(quit_outcome(&sock, Duration::from_secs(5)), Ok(QUIT.to_string()));
+        assert!(QUIT.contains("Assieme offers to bring the teams back when it opens."));
+    }
+
+    #[test]
+    fn the_service_is_handled_without_the_brain() {
+        let tmp = crate::testkit::Temp::new();
+        let sock = tmp.0.join("asm.sock");
+        let answers = std::collections::HashMap::from([
+            ("server.status", json!({"version": "1"})),
+            ("brain.restart", json!({"running": true})),
+        ]);
+        let core = crate::testkit::FakeCore::start(&sock, answers);
+        let log = tmp.0.join("service.log");
+        std::fs::write(
+            &log,
+            (1..=30).map(|n| format!("line {n}\n")).collect::<String>()
+                + "token=sk-ant-abcdefghijklmnopqrstuvwxyz0123\n",
+        )
+        .unwrap();
+        let rt = crate::runtime::Runtime::new("assieme", Some(sock));
+        let status = service("service.status", &rt, &log).unwrap();
+        assert_eq!(status["status"], json!({"version": "1"}));
+        let lines = status["log"].as_array().unwrap();
+        assert_eq!((lines.len(), &lines[0]), (20, &json!("line 12")));
+        assert!(!lines[19].as_str().unwrap().contains("sk-ant-abc"), "{lines:?}");
+        assert!(core.calls("brain.restart").is_empty());
+        let restarted = service("service.restart", &rt, &log).unwrap();
+        assert_eq!(restarted["ok"], true, "{restarted}");
+        assert_eq!(core.calls("brain.restart").len(), 1);
+    }
+
+    #[test]
+    fn after_a_quit_only_app_open_opens_assieme_again() {
+        use std::time::Duration;
+        let tmp = crate::testkit::Temp::new();
+        let sock = tmp.0.join("brain.sock");
+        let opened = std::cell::Cell::new(0);
+        let gate = Reach::default();
+        gate.quit.store(true, std::sync::atomic::Ordering::SeqCst);
+        let read = gate.before("mcp.status", &json!({}), &sock, || opened.set(opened.get() + 1), Duration::ZERO);
+        assert_eq!(
+            read,
+            Err("Assieme was quit from this session. Use app_steer with app.open to open it again.".into())
+        );
+        assert_eq!(opened.get(), 0);
+        let open = json!({"name": "app.open", "params": {}});
+        let _up = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        gate.quit.store(true, std::sync::atomic::Ordering::SeqCst);
+        // the socket answers again (an earlier open): app.open still runs, and reads work afterwards
+        assert_eq!(gate.before("assistant.do", &open, &sock, || opened.set(opened.get() + 1), Duration::ZERO), Ok(()));
+        assert_eq!(
+            gate.before("mcp.status", &json!({}), &sock, || opened.set(opened.get() + 1), Duration::ZERO),
+            Ok(())
+        );
+        let gone = tmp.0.join("gone.sock");
+        gate.quit.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = gate.before("assistant.do", &open, &gone, || opened.set(opened.get() + 1), Duration::ZERO);
+        assert_eq!(opened.get(), 1, "app.open opens Assieme");
     }
 
     #[test]
     fn an_older_machine_is_never_steered() {
         let older_q = json!({"asking": true, "question": "Proceed?"});
         let want = "The Assieme on that team's machine is older. Update it first.";
-        assert_eq!(approve_question("t", "b", "Yes", "Proceed?", &older_q).unwrap_err(), want);
+        assert_eq!(approve_question("t", "b", "Yes", "Proceed?", &older_q, never).unwrap_err(), want);
         assert_eq!(answer_check("b", &older_q).unwrap_err(), want);
         assert!(older("no method \"mcp.may_steer\"") && older("no method mcp.may_steer"));
         assert!(!older("b is paused at its daily limit."));

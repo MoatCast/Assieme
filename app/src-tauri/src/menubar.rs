@@ -257,13 +257,133 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
 }
 
 /// The Dock icon brings the hidden window back.
-pub fn run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
+/// A session's request to the app, as the brain keeps it (`app.open`, `app.quit`).
+#[derive(Debug, PartialEq, Clone)]
+pub enum Request {
+    Open {
+        team: Option<String>,
+        role: Option<String>,
+        view: Option<String>,
+    },
+    Settings,
+    NewTeam,
+    Quit,
+}
+
+pub fn requested(request: &Value) -> Option<Request> {
+    let text = |k: &str| request[k].as_str().map(String::from);
+    match (request["kind"].as_str()?, request["view"].as_str()) {
+        ("quit", _) => Some(Request::Quit),
+        ("open", Some("settings")) => Some(Request::Settings),
+        ("open", Some("new_team")) => Some(Request::NewTeam),
+        ("open", None | Some("terminals" | "review")) => Some(Request::Open {
+            team: text("team"),
+            role: text("role"),
+            view: text("view"),
+        }),
+        _ => None,
+    }
+}
+
+/// The windows whose page listens for `assieme-open` and the menu commands: before it, an event would be lost.
+static READY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// A request taken from the brain, waiting for the page of the window it goes to.
+static PENDING: Mutex<Option<(Request, Instant)>> = Mutex::new(None);
+const PENDING_FOR: Duration = Duration::from_secs(60);
+
+/// The window a request goes to; None for a quit, which needs no page.
+fn request_window(app: &tauri::AppHandle, r: &Request) -> Option<String> {
+    match r {
+        Request::Open { team, role, view } => {
+            windows::target_label(app, team.as_deref(), role.as_deref(), view.as_deref())
+        }
+        Request::Settings | Request::NewTeam => windows::target_label(app, None, None, None),
+        Request::Quit => None,
+    }
+}
+
+fn carry_out(app: &tauri::AppHandle, r: Request) {
+    match r {
+        Request::Open { team, role, view } => {
+            windows::open_window(app, team.as_deref(), role.as_deref(), view.as_deref());
+        }
+        Request::Settings => windows::send_to_team_window(app, "assieme-settings"),
+        Request::NewTeam => windows::send_to_team_window(app, "assieme-new-team"),
+        // as "Stop agents and quit": the service and its agents stop, programs they left running too
+        Request::Quit => {
+            if let Err(e) = crate::quit::stop_service(app) {
+                eprintln!("assieme: stopping the service at a session's quit failed: {e}");
+                return;
+            }
+            app.exit(0);
+        }
+    }
+}
+
+/// Takes a session's request (or the one waiting for its page) and carries it out once its window's page listens.
+/// True when there was one.
+fn take_request(app: &tauri::AppHandle) -> bool {
+    let waiting = PENDING
+        .lock()
+        .unwrap()
+        .take()
+        .filter(|(_, at)| at.elapsed() < PENDING_FOR);
+    let request = match waiting {
+        Some((r, _)) => r,
+        None => {
+            let got = bridge::call_at_with(
+                &bridge::brain_socket(),
+                "app.take",
+                json!({}),
+                Duration::from_secs(1),
+            );
+            match got.ok().as_ref().and_then(requested) {
+                Some(r) => r,
+                None => return false,
+            }
+        }
+    };
+    let ready = |label: &String| READY.lock().unwrap().contains(label);
+    match request_window(app, &request) {
+        Some(label) if !ready(&label) => *PENDING.lock().unwrap() = Some((request, Instant::now())),
+        _ => carry_out(app, request),
+    }
+    true
+}
+
+/// macOS tells the running app it was opened again: a Dock click, or `open -g` from a session with a request.
+fn reopened(app: &tauri::AppHandle, has_visible_windows: bool) {
+    let any_page = !READY.lock().unwrap().is_empty();
+    if !(any_page && take_request(app)) && !has_visible_windows {
+        windows::open_window(app, None, None, None);
+    }
+    crate::repair_service(app);
+}
+
+/// A window's page listens now: a request waiting for it, or one a session left while the app was starting, is
+/// carried out.
+#[tauri::command]
+pub fn page_ready(app: tauri::AppHandle, window: WebviewWindow) {
+    let label = window.label().to_string();
+    {
+        let mut ready = READY.lock().unwrap();
+        if !ready.contains(&label) {
+            ready.push(label);
+        }
+    }
+    std::thread::spawn(move || {
+        take_request(&app);
+    });
+}
+
+pub fn run_event(app: &tauri::AppHandle, event: RunEvent) {
     match event {
         RunEvent::Reopen {
-            has_visible_windows: false,
+            has_visible_windows,
             ..
         } => {
-            windows::open_window(app, None, None, None);
+            let app = app.clone();
+            std::thread::spawn(move || reopened(&app, has_visible_windows));
         }
         // Every quit ends here; quitting from the Dock never sends `ExitRequested`.
         RunEvent::Exit => windows::save(app),
@@ -337,6 +457,48 @@ pub fn hide_panel<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sessions_request_is_read() {
+        let open = json!({"kind": "open", "team": "t", "role": "b", "view": "review"});
+        assert_eq!(
+            requested(&open),
+            Some(Request::Open {
+                team: Some("t".into()),
+                role: Some("b".into()),
+                view: Some("review".into())
+            })
+        );
+        let bare = json!({"kind": "open", "team": null, "role": null, "view": null});
+        assert_eq!(
+            requested(&bare),
+            Some(Request::Open {
+                team: None,
+                role: None,
+                view: None
+            })
+        );
+        assert_eq!(
+            requested(&json!({"kind": "open", "view": "settings"})),
+            Some(Request::Settings)
+        );
+        assert_eq!(
+            requested(&json!({"kind": "open", "view": "new_team"})),
+            Some(Request::NewTeam)
+        );
+        assert_eq!(
+            requested(&json!({"kind": "quit", "stops": ["t/b"]})),
+            Some(Request::Quit)
+        );
+        for unknown in [
+            Value::Null,
+            json!({"kind": "dance"}),
+            json!({"kind": "open", "view": "garden"}),
+            json!("open"),
+        ] {
+            assert_eq!(requested(&unknown), None, "{unknown}");
+        }
+    }
 
     fn event() -> Value {
         json!({"buttons": [{"id": "open", "label": "Open"}, {"id": "b1", "label": "Behind a flag"}]})

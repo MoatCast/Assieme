@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
@@ -170,6 +170,7 @@ export default function Shell() {
       setOpen({ team: t, role, view: view === "review" && role ? "review" : null, nonce: Date.now() });
       setTab("window");
     });
+    void Promise.all([stop, asked, newTeam]).then(() => pageReady()).catch(() => {});
     return () => { void stop.then((off) => off()); void asked.then((off) => off()); void newTeam.then((off) => off()); void palette.then((off) => off()); };
   }, []);
 

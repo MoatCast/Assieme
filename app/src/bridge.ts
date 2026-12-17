@@ -913,6 +913,8 @@ export const onOpen = (run: (r: OpenRequest) => void) => mine<OpenRequest>("assi
 export const onOpenSettings = (run: () => void) => mine("assieme-settings", () => run());
 /** New Team (⌘N) in the File menu. */
 export const onNewTeam = (run: () => void) => mine("assieme-new-team", () => run());
+/** This page listens for the events above: a session's request to open a view can come to it now. */
+export const pageReady = () => invoke<void>("page_ready");
 /** Command Palette (⌘K) in the View menu. */
 export const onPalette = (run: () => void) => mine("assieme-palette", () => run());
 /** Stop Team… (⌘.) and Stop All Teams… in the File menu; `stopMenu` says which of them can be chosen now. */

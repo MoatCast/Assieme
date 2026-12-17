@@ -258,6 +258,25 @@ pub fn open_window<R: Runtime>(
     Some(label)
 }
 
+/// The window `open_window` would bring forward for this team or agent.
+pub fn target_label<R: Runtime>(
+    app: &AppHandle<R>,
+    team: Option<&str>,
+    role: Option<&str>,
+    view: Option<&str>,
+) -> Option<String> {
+    let all = app.state::<Windows>().inner().0.lock().unwrap();
+    target(&all, team, role, view).map(|e| e.label.clone())
+}
+
+/// A menu command for the team window: Settings, New Team, the palette or a stop. The menus and a session's request
+/// both come here.
+pub fn send_to_team_window<R: Runtime>(app: &AppHandle<R>, event: &str) {
+    if let Some(label) = open_window(app, None, None, None) {
+        let _ = app.emit_to(label.as_str(), event, ());
+    }
+}
+
 /// ⌘Q while agents run: every window hides, the one used last at the end, so hiding moves no focus and the order stays.
 pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
     IN_BACKGROUND.store(true, Ordering::SeqCst);
