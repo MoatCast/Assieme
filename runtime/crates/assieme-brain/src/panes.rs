@@ -367,6 +367,21 @@ pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Pa
     crate::menubar::log_mark(marks, &mark, status::now_utc())
 }
 
+/// Whether an asking agent wants permission rather than an answer. Only a question known to be ordinary is not:
+/// Claude Code's question tool with a menu of its own, or a decision it reported or asked in its reply, with no
+/// prompt on its screen. A menu Assieme can't place, a trust prompt, the hook review and the question about resuming
+/// a large conversation are permission requests.
+pub fn asks_permission(ask_kind: &str, reported: bool, blocked: bool, special: bool, menu: &[(u32, String)]) -> bool {
+    if special {
+        return true;
+    }
+    let permission_menu = !prompts::permission_labels(menu).is_empty() || prompts::is_codex_approval(menu);
+    if ask_kind == "a question" {
+        return menu.is_empty() || permission_menu;
+    }
+    !((reported || ask_kind == "a question in its reply") && !blocked && menu.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn view(
     team_name: &str,
@@ -556,6 +571,10 @@ pub fn view(
             }
             p["why"] = json!(why);
             p["key"] = p["fix"]["id"].clone(); // the question: a new one is a new problem
+            let special = trust.is_some() || review || prompts::resume_question(&screen);
+            let blocked = r["status"]["state"] == "blocked";
+            p["asks_permission"] =
+                json!(asks_permission(ask_kind, report.is_some(), blocked, special, &prompts::menu(&screen)));
             strip.push(json!({"role": role, "state": state, "text": format!("{role} is asking: {text}")}));
         } else {
             let s = a.and_then(|a| suggestions.iter().find(|s| s["agent"] == a.name.as_str()));
@@ -1327,5 +1346,47 @@ mod matching_tests {
         let got = matching(&rows, &agents);
         assert_eq!(got.get("t1").map(|a| a.name.as_str()), Some("planner"));
         assert_eq!(got.get("t2").map(|a| a.name.as_str()), Some("builder"));
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_known_question_is_ordinary() {
+        let m = |labels: &[&str]| -> Vec<(u32, String)> {
+            labels.iter().enumerate().map(|(i, l)| (i as u32 + 1, l.to_string())).collect()
+        };
+        let pick = m(&["Postgres", "SQLite"]);
+        let yes = m(&["Yes", "No"]);
+        let codex = m(&["Allow", "Allow for this session", "Always allow", "Cancel"]);
+        let none = m(&[]);
+        let (q, reply) = ("a question", "a question in its reply");
+        let cases: [(&str, bool, bool, bool, &Vec<(u32, String)>, bool); 16] = [
+            (q, false, true, false, &pick, false),
+            (q, false, true, false, &yes, true),
+            (q, false, true, false, &codex, true),
+            (q, false, true, false, &none, true),
+            (reply, false, false, false, &none, false),
+            (reply, false, true, false, &none, true),
+            (reply, false, false, false, &yes, true),
+            (reply, false, false, false, &pick, true),
+            ("", true, false, false, &none, false),
+            ("", true, false, false, &pick, true),
+            ("", true, true, false, &none, true),
+            ("", true, false, false, &yes, true),
+            ("a plan to approve", false, true, false, &none, true),
+            ("an approval", false, true, false, &none, true),
+            ("", false, true, false, &pick, true),
+            (q, false, false, true, &none, true),
+        ];
+        for (kind, reported, blocked, special, menu, want) in cases {
+            assert_eq!(
+                asks_permission(kind, reported, blocked, special, menu),
+                want,
+                "{kind:?} reported={reported} blocked={blocked} special={special} {menu:?}"
+            );
+        }
     }
 }

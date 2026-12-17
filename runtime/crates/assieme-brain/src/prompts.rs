@@ -114,7 +114,7 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
     let shown = items.last().map_or(0, |i| i.0);
     let of = lines[first..].iter().rev().find_map(|l| OF.captures(l)).and_then(|c| c[1].parse::<u32>().ok());
     if let Some(of) = of.filter(|of| *of > shown && shown > 0) {
-        let codex = items.iter().all(|(n, l)| CODEX_TOOL_APPROVAL.get(*n as usize - 1) == Some(&l.as_str()));
+        let codex = is_codex_approval(&items);
         for n in shown + 1..=of {
             let known = CODEX_TOOL_APPROVAL.get(n as usize - 1).filter(|_| codex);
             items.push((n, known.map_or_else(|| format!("Option {n}"), |l| l.to_string())));
@@ -128,6 +128,70 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
         })
         .collect();
     if items.len() >= 2 { items } else { vec![] }
+}
+
+/// Codex's own tool approval: its options as Codex names them.
+pub fn is_codex_approval(items: &[(u32, String)]) -> bool {
+    !items.is_empty() && items.iter().all(|(n, l)| CODEX_TOOL_APPROVAL.get(*n as usize - 1) == Some(&l.as_str()))
+}
+
+/// The first line of a Codex permission prompt, at its own indent (Task 0 recorded each).
+static CODEX_FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^  (Would you like to (run the following command|make the following edits)\?|Allow the .+ MCP server to run tool ".+"\?|Hooks need review)$"#).unwrap()
+});
+/// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines", Codex's "[… 67 lines] ⌃a view all".
+static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\[… \d+ lines?\])").unwrap());
+
+fn rule(l: &str) -> bool {
+    let l = l.trim_end();
+    l.len() >= 3 && l.chars().all(|c| c == '─')
+}
+
+/// The agent's own input box is below any menu on the screen: Claude Code's `❯` row under a rule, or Codex's `›`
+/// row that isn't a numbered option. Text above an input box is what was said, not a prompt.
+fn input_box_below(screen: &str) -> bool {
+    let lines = lines(screen);
+    let boxed = |i: usize| {
+        let l = lines[i];
+        (l.starts_with('❯') && i > 0 && rule(lines[i - 1])) || (l.starts_with('›') && !ITEM.is_match(l))
+    };
+    (0..lines.len()).rev().find(|&i| boxed(i) || ITEM.is_match(lines[i])).is_some_and(boxed)
+}
+
+/// A menu, a folder-trust prompt, the hook review or the question about resuming a large conversation is showing.
+pub fn prompt_on_screen(screen: &str) -> bool {
+    !input_box_below(screen)
+        && (!menu(screen).is_empty()
+            || trust_keys(screen).is_some()
+            || hook_review(screen)
+            || resume_question(screen))
+}
+
+/// A permission prompt's whole text above its menu, from its first line, or None when that line isn't on the screen,
+/// the CLI drew the prompt only in part, or the layout isn't a recorded one. Claude Code draws its dialog under a rule
+/// at the screen's edge, and indents its own lines, so a command's own rule can't move the start. Codex has no rule:
+/// its prompt starts at the topmost known first line, so a copy of that line further down can't shorten the text.
+pub fn request(screen: &str) -> Option<String> {
+    if !prompt_on_screen(screen) || menu(screen).is_empty() {
+        return None;
+    }
+    let lines = lines(screen);
+    let end = lines.iter().rposition(|l| ITEM.captures(l).is_some_and(|m| &m[2] == "1"))?;
+    let start = match lines[..end].iter().rposition(|l| rule(l)) {
+        Some(top) => top + 1,
+        None => lines[..end].iter().position(|l| CODEX_FIRST.is_match(l))?,
+    };
+    if lines[start..].iter().any(|l| CUT.is_match(l)) {
+        return None;
+    }
+    let body: Vec<&str> = lines[start..end]
+        .iter()
+        .map(|l| l.trim_end())
+        .filter(|l| !(l.len() >= 3 && l.trim().chars().all(|c| "─╌".contains(c))))
+        .collect();
+    let indent = body.iter().filter(|l| !l.is_empty()).map(|l| l.len() - l.trim_start().len()).min()?;
+    let text: Vec<&str> = body.iter().map(|l| l.get(indent..).unwrap_or("")).collect();
+    Some(text.join("\n").trim_matches('\n').to_string()).filter(|t| !t.is_empty())
 }
 
 /// What a menu asks, from the text above it: its last line that is a question, else its last line (Codex sets a
@@ -247,6 +311,74 @@ fn question_in(p: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recorded() -> Vec<Value> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/permission_screens.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Lines of a Claude Code dialog at 100 columns, with `body` between its top rule and its menu.
+    fn claude_dialog(body: &str) -> String {
+        format!("⏺ Bash(things)\n\n{}\n{body}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel\n", "─".repeat(100))
+    }
+
+    #[test]
+    fn a_request_is_shown_whole_or_not_at_all() {
+        for r in recorded() {
+            let (screen, what) = (r["screen"].as_str().unwrap(), format!("{} {}", r["cli"], r["what"]));
+            let got = request(screen);
+            match r["starts"].as_str() {
+                Some(starts) => assert!(got.as_deref().is_some_and(|g| g.starts_with(starts)), "{what}: {got:?}"),
+                None => assert_eq!(got, None, "{what}"),
+            }
+            if what.contains("60 lines") {
+                if let Some(text) = got {
+                    let all = (1..=60).all(|n| text.lines().any(|l| l.ends_with(&format!(" probe-dir-{n}"))));
+                    assert!(all, "{what}: whole or nothing\n{text}");
+                }
+            }
+        }
+        // a command's own rule, or a copy of the first line, doesn't move where the request starts
+        let own_rule = claude_dialog(" Bash command\n Run two steps\n\n │ echo a\n │ ───────────\n │ Bash command\n │ echo b");
+        let got = request(&own_rule).unwrap();
+        assert!(got.starts_with("Bash command\nRun two steps") && got.contains("echo a") && got.contains("echo b"), "{got}");
+        let one = recorded().into_iter().find(|r| r["cli"] == "codex" && r["what"] == "a one-line command").unwrap();
+        let copied = one["screen"].as_str().unwrap().replace(
+            "  $ mkdir -p probe-one-line-dir",
+            "  $ mkdir -p probe-one-line-dir\n    Would you like to run the following command?\n  echo done",
+        );
+        let got = request(&copied).unwrap();
+        assert!(got.starts_with("Would you like to run the following command?") && got.contains("$ mkdir -p probe-one-line-dir"), "{got}");
+    }
+
+    #[test]
+    fn a_prompt_on_screen_is_seen() {
+        for r in recorded() {
+            assert!(prompt_on_screen(r["screen"].as_str().unwrap()), "{} {}", r["cli"], r["what"]);
+        }
+        let rule = "─".repeat(100);
+        let claude_box = format!("\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on · ? for shortcuts\n");
+        let codex_box = "\n› Ask Codex to do anything\n\n  GPT-6.3-Astra low · /work\n  ← for agents · ? for shortcuts\n";
+        let codex_form = "• I'll call asks.\n\n    ▸ Calling probe.asks\n\n  Field 1/1 (1 required unanswered)\n  Server: probe\n  Run it?\n\n  › 1. True\n    2. False\n\n  enter to submit | f6 to decline | esc to cancel\n";
+        for screen in [
+            "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit".to_string(),
+            "  Hooks need review\n  2 hooks are new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n".into(),
+            format!("› Call asks\n\n{codex_form}"),
+        ] {
+            assert!(prompt_on_screen(&screen), "{screen}");
+        }
+        for screen in [
+            claude_box.clone(),
+            format!("⏺ Here is the plan:\n  1. First\n  2. Second\n{claude_box}"),
+            format!("❯ 1. Rename the file\n  2. Run the tests\n\n⏺ Done.\n{claude_box}"),
+            format!("› 1. Rename the file\n  2. Run the tests\n\n• Done.\n{codex_box}"),
+            format!(
+                "⏺ Codex said \"Hooks need review\", and Claude Code asks:\n  ❯ 1. Yes, I trust this folder\n    2. No, exit\n{claude_box}"
+            ),
+        ] {
+            assert!(!prompt_on_screen(&screen), "{screen}");
+        }
+    }
 
     #[test]
     fn a_menus_context_is_the_same_while_its_tool_marker_blinks() {
