@@ -25,6 +25,7 @@ pub mod brief;
 pub mod bringover;
 pub mod budget;
 pub mod cli;
+pub mod codexhooks;
 pub mod comeback;
 pub mod connect;
 pub mod container;
@@ -72,6 +73,7 @@ pub mod tasks;
 pub mod team;
 pub mod teammap;
 pub mod tools;
+pub mod whole;
 pub mod wiring;
 pub mod worktree;
 

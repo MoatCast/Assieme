@@ -153,7 +153,7 @@ fn a_message_that_cannot_be_kept_is_an_error() {
 fn a_sessions_message_is_held_behind_text() {
     let w = world();
     let got = w.call("mcp.send", json!({"team": "shop", "role": "planner", "text": "Stop there"}));
-    assert_eq!(got, json!({"ok": true, "detail": TOLD_PLANNER}));
+    assert_eq!(got, json!({"ok": true, "held": true, "detail": TOLD_PLANNER}));
     assert_eq!(held(), one("your assistant", "Stop there"));
 }
 

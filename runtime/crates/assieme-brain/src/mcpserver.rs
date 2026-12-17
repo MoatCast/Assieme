@@ -378,7 +378,9 @@ fn approve_question(team: &str, agent: &str, answer: &str, request: &str, q: &Va
     if q.get("permission").is_none() {
         return Err(OLDER.into());
     }
-    if q["asking"] != true {
+    // an alert: a fix only the person decides, on an agent that asks nothing
+    let alert = q["asking"] != true && q["permission"] == true;
+    if q["asking"] != true && !alert {
         return Err(format!("{agent} isn't asking anything right now."));
     }
     if q["permission"] != true {
@@ -388,12 +390,14 @@ fn approve_question(team: &str, agent: &str, answer: &str, request: &str, q: &Va
         return Err(format!("The whole request can't be shown here. Open {agent}'s terminal in Assieme to answer it."));
     }
     let question = q["question"].as_str().unwrap_or("");
-    if request.trim() != question.trim() {
+    if !crate::mcptools::same_request(request, question, alert) {
         return Err(format!(
             "That isn't what {agent} is asking now. It asks: {question}. Call again with that as request."
         ));
     }
-    Ok(format!("{agent} in {team} asks for permission:\n\n{question}\n\nAnswer with: {answer}"))
+    let head =
+        if alert { format!("Alert on {agent} in {team}:") } else { format!("{agent} in {team} asks for permission:") };
+    Ok(format!("{head}\n\n{question}\n\nAnswer with: {answer}"))
 }
 
 fn changes(name: &str) -> Result<bool, String> {
@@ -598,7 +602,7 @@ impl Server {
         )
     }
 
-    /// What an agent asks permission for, in full, with the choices it offers. Pass its question and one of its choices to approve, word for word.
+    /// Read what an agent is asking permission for, or the alert on it, in full, with the choices it offers. Pass its question and one of its choices to approve, word for word.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     fn read_request(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
         done(self.call("mcp.question", json!({"team": p.team, "role": p.agent})))
@@ -617,7 +621,7 @@ impl Server {
         })())
     }
 
-    /// Answer an agent's permission request, once the person agrees: `request` is the question read_request gave and `answer` one of its choices, both word for word, as an approval prompt shows them to the person.
+    /// Answer an agent's permission request, or the alert on it, once the person agrees: `request` is the question read_request gave and `answer` one of its choices, both word for word, as an approval prompt shows them to the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     async fn approve(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Approve>) -> CallToolResult {
         done(
@@ -982,6 +986,11 @@ mod tests {
         assert_eq!(
             approve_question("t", "b", "Allow once", "Bash command\n\n  cargo build", &q).unwrap_err(),
             "That isn't what b is asking now. It asks: Bash command\n\n  cargo test. Call again with that as request."
+        );
+        let alert = json!({"asking": false, "permission": true, "complete": true, "question": "Its `npm` is hung\n\nSilent for 25 min."});
+        assert_eq!(
+            approve_question("t", "b", "Not a problem", "Its `npm` is hung\n\nSilent for 24 min.", &alert).unwrap(),
+            "Alert on b in t:\n\nIts `npm` is hung\n\nSilent for 25 min.\n\nAnswer with: Not a problem"
         );
         let mut ordinary = q.clone();
         ordinary["permission"] = json!(false);

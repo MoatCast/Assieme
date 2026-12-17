@@ -352,7 +352,9 @@ fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
 
 /// `needs.dismiss`: close one Needs you problem and keep the owner's "Not a problem" for the stuck reader. `marks`:
 /// the ladder's marks file. Only the owner's click calls this; Assieme never labels its own guesses.
-pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Path>) -> Value {
+/// `marks`: where the person's own "Not a problem" is kept as a label for the reader; None when an assistant
+/// answered, which is not the person's judgment.
+pub fn dismiss(team: &str, role: &str, key: &str, marks: Option<&Path>, file: Option<&Path>) -> Value {
     if team.is_empty() || role.is_empty() || key.is_empty() || key.len() > 256 {
         return json!({"ok": false, "detail": "This entry has changed. Take another look."});
     }
@@ -364,6 +366,7 @@ pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Pa
     if !saved {
         return json!({"ok": false, "detail": "This could not be saved."});
     }
+    let Some(marks) = marks else { return json!({"ok": true}) };
     let mark = json!({"key": format!("needs|{team}|{role}|{key}"), "kind": "needs_you", "useful": false});
     crate::menubar::log_mark(marks, &mark, status::now_utc())
 }
@@ -719,6 +722,11 @@ pub fn act(
         Err(e) => (false, e.message.chars().take(120).collect()),
     };
     let action = b["action"].as_str().unwrap_or(kind); // nudge, compact or tell; menu; answer
+    // the fix's own Activity line ("Told builder-2 to stop and rerun …"), as when it runs by itself
+    let mut extra = b["extra"].as_object().cloned().unwrap_or_default();
+    if let Some(t) = b["title"].as_str() {
+        extra.insert("title".into(), json!(t));
+    }
     live::record(live::Record {
         action,
         agent: role,
@@ -734,7 +742,7 @@ pub fn act(
         address: Some(address),
         log,
         now,
-        ..Default::default()
+        extra,
     });
     // an assistant's answer is never kept as the person's decision
     if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
@@ -1307,7 +1315,7 @@ mod needs_tests {
     fn a_dismissed_problem_reads_working_until_it_changes() {
         let d = tempfile::tempdir().unwrap();
         let (file, marks) = (d.path().join("dismissed.json"), d.path().join("ladder/marks.jsonl"));
-        assert_eq!(dismiss("shop", "builder", "stuck|2026-12-11T14:20:00Z", &marks, Some(&file))["ok"], true);
+        assert_eq!(dismiss("shop", "builder", "stuck|2026-12-11T14:20:00Z", Some(&marks), Some(&file))["ok"], true);
         let stored = read_dismissed(&file);
         let pane = |key: &str| json!({"role": "builder", "state": "stuck", "key": key, "fix": {"id": "f"}});
         let mut same = pane("stuck|2026-12-11T14:20:00Z");
@@ -1322,7 +1330,7 @@ mod needs_tests {
         assert_eq!(other_team["state"], "stuck");
         // the owner's label, beside the nudge marks
         assert_eq!(crate::menubar::mark_counts(&marks), json!({"needs_you": {"useful": 0, "not_useful": 1}}));
-        assert_eq!(dismiss("shop", "builder", "", &marks, Some(&file))["ok"], false);
+        assert_eq!(dismiss("shop", "builder", "", Some(&marks), Some(&file))["ok"], false);
     }
 }
 
