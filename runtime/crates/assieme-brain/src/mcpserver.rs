@@ -53,6 +53,41 @@ fn call(method: &str, params: Value, by: Option<&str>) -> Result<Value, String> 
     }
 }
 
+/// Whether the brain answers at `sock`; when it doesn't, `open` runs once and the socket is tried again until `limit`.
+fn reachable(sock: &Path, open: impl FnOnce(), limit: std::time::Duration) -> bool {
+    let up = || std::os::unix::net::UnixStream::connect(sock).is_ok();
+    if up() {
+        return true;
+    }
+    open();
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if up() {
+            return true;
+        }
+    }
+    false
+}
+
+/// The control face opens Assieme in the background when its service is closed, before a call is sent, so no call runs
+/// twice. Agents' own tools never open it.
+fn open_if_closed() -> Result<(), String> {
+    if std::env::var_os("ASSIEME_BRIDGE").is_some() {
+        return Ok(());
+    }
+    let open = || {
+        let _ = std::process::Command::new("open").args(["-g", "-b", "dev.assieme.app"]).status();
+    };
+    if reachable(&quiet::state_dir().join("brain.sock"), open, std::time::Duration::from_secs(20)) {
+        return Ok(());
+    }
+    let log = std::fs::read_to_string(quiet::state_dir().join("service.log")).unwrap_or_default();
+    let lines: Vec<&str> = log.lines().collect();
+    let last = lines[lines.len().saturating_sub(5)..].join("\n");
+    Err(if last.trim().is_empty() { NOT_RUNNING.into() } else { format!("{NOT_RUNNING} Its log ends:\n{last}") })
+}
+
 fn request(method: &str, params: Value, by: Option<&str>, key: Option<&str>) -> Value {
     let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     if let Some(by) = by {
@@ -310,6 +345,9 @@ fn names(names: &[String]) -> String {
 impl Server {
     /// The control face tells the brain the assistant is asking: its changes are logged as the assistant's.
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        if self.address.is_none() {
+            open_if_closed()?;
+        }
         call(method, params, self.address.is_none().then_some("assistant"))
     }
 
@@ -605,6 +643,11 @@ impl Server {
         let limit = p.timeout_seconds.unwrap_or(longest).clamp(1, longest.max(1));
         let start = tokio::time::Instant::now();
         let mut waiter = crate::mcpwait::Waiter::new(p.agents, p.seen);
+        if self.address.is_none()
+            && let Err(e) = tokio::task::spawn_blocking(open_if_closed).await.map_err(|e| e.to_string()).and_then(|r| r)
+        {
+            return done(Err(e));
+        }
         let (mut failed, mut last) = (0, start);
         loop {
             let by = self.address.is_none().then_some("assistant");
@@ -989,6 +1032,35 @@ pub fn main() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reachable_opens_assieme_only_when_closed() {
+        use std::os::unix::net::UnixListener;
+        use std::time::Duration;
+        let tmp = crate::testkit::Temp::new();
+        let sock = tmp.0.join("brain.sock");
+        let _up = UnixListener::bind(&sock).unwrap();
+        assert!(reachable(&sock, || panic!("opened a running Assieme"), Duration::from_secs(1)));
+        let later = tmp.0.join("later.sock");
+        let opened = std::cell::Cell::new(0);
+        let at = later.clone();
+        let started = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let keep = started.clone();
+        let open = || {
+            opened.set(opened.get() + 1);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                *keep.lock().unwrap() = Some(UnixListener::bind(&at).unwrap());
+            });
+        };
+        assert!(reachable(&later, open, Duration::from_secs(5)));
+        assert_eq!(opened.get(), 1);
+        assert!(started.lock().unwrap().is_some(), "the listener stays up until here");
+        let never = tmp.0.join("never.sock");
+        let at = std::time::Instant::now();
+        assert!(!reachable(&never, || {}, Duration::from_millis(600)));
+        assert!(at.elapsed() >= Duration::from_millis(600));
+    }
 
     #[test]
     fn only_the_control_server_sends_the_key() {
