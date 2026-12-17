@@ -483,8 +483,7 @@ impl Board {
     pub fn r#move(&self, team: &str, id: &str, status: &str) -> Result<Value, BrainError> {
         let c = undoable(team, id, || r#move(team, id, status, None, false, None))?;
         let mut out = shown(&c);
-        let text =
-            format!("Card {} was moved to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
+        let text = format!("Card {} was moved to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
         out["told"] =
             json!(status == "done" && self.tell(team, c["role"].as_str(), &text, "You moved its task to Done.")?);
         Ok(out)

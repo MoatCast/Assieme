@@ -161,10 +161,7 @@ fn input_box_below(screen: &str) -> bool {
 /// A menu, a folder-trust prompt, the hook review or the question about resuming a large conversation is showing.
 pub fn prompt_on_screen(screen: &str) -> bool {
     !input_box_below(screen)
-        && (!menu(screen).is_empty()
-            || trust_keys(screen).is_some()
-            || hook_review(screen)
-            || resume_question(screen))
+        && (!menu(screen).is_empty() || trust_keys(screen).is_some() || hook_review(screen) || resume_question(screen))
 }
 
 /// A permission prompt's whole text above its menu, from its first line, or None when that line isn't on the screen,
@@ -319,7 +316,10 @@ mod tests {
 
     /// Lines of a Claude Code dialog at 100 columns, with `body` between its top rule and its menu.
     fn claude_dialog(body: &str) -> String {
-        format!("⏺ Bash(things)\n\n{}\n{body}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel\n", "─".repeat(100))
+        format!(
+            "⏺ Bash(things)\n\n{}\n{body}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel\n",
+            "─".repeat(100)
+        )
     }
 
     #[test]
@@ -331,24 +331,32 @@ mod tests {
                 Some(starts) => assert!(got.as_deref().is_some_and(|g| g.starts_with(starts)), "{what}: {got:?}"),
                 None => assert_eq!(got, None, "{what}"),
             }
-            if what.contains("60 lines") {
-                if let Some(text) = got {
-                    let all = (1..=60).all(|n| text.lines().any(|l| l.ends_with(&format!(" probe-dir-{n}"))));
-                    assert!(all, "{what}: whole or nothing\n{text}");
-                }
+            if what.contains("60 lines")
+                && let Some(text) = got
+            {
+                let all = (1..=60).all(|n| text.lines().any(|l| l.ends_with(&format!(" probe-dir-{n}"))));
+                assert!(all, "{what}: whole or nothing\n{text}");
             }
         }
         // a command's own rule, or a copy of the first line, doesn't move where the request starts
-        let own_rule = claude_dialog(" Bash command\n Run two steps\n\n │ echo a\n │ ───────────\n │ Bash command\n │ echo b");
+        let own_rule =
+            claude_dialog(" Bash command\n Run two steps\n\n │ echo a\n │ ───────────\n │ Bash command\n │ echo b");
         let got = request(&own_rule).unwrap();
-        assert!(got.starts_with("Bash command\nRun two steps") && got.contains("echo a") && got.contains("echo b"), "{got}");
+        assert!(
+            got.starts_with("Bash command\nRun two steps") && got.contains("echo a") && got.contains("echo b"),
+            "{got}"
+        );
         let one = recorded().into_iter().find(|r| r["cli"] == "codex" && r["what"] == "a one-line command").unwrap();
         let copied = one["screen"].as_str().unwrap().replace(
             "  $ mkdir -p probe-one-line-dir",
             "  $ mkdir -p probe-one-line-dir\n    Would you like to run the following command?\n  echo done",
         );
         let got = request(&copied).unwrap();
-        assert!(got.starts_with("Would you like to run the following command?") && got.contains("$ mkdir -p probe-one-line-dir"), "{got}");
+        assert!(
+            got.starts_with("Would you like to run the following command?")
+                && got.contains("$ mkdir -p probe-one-line-dir"),
+            "{got}"
+        );
     }
 
     #[test]
@@ -358,11 +366,13 @@ mod tests {
         }
         let rule = "─".repeat(100);
         let claude_box = format!("\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on · ? for shortcuts\n");
-        let codex_box = "\n› Ask Codex to do anything\n\n  GPT-6.3-Astra low · /work\n  ← for agents · ? for shortcuts\n";
+        let codex_box =
+            "\n› Ask Codex to do anything\n\n  GPT-6.3-Astra low · /work\n  ← for agents · ? for shortcuts\n";
         let codex_form = "• I'll call asks.\n\n    ▸ Calling probe.asks\n\n  Field 1/1 (1 required unanswered)\n  Server: probe\n  Run it?\n\n  › 1. True\n    2. False\n\n  enter to submit | f6 to decline | esc to cancel\n";
         for screen in [
             "Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n 2. No, exit".to_string(),
-            "  Hooks need review\n  2 hooks are new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n".into(),
+            "  Hooks need review\n  2 hooks are new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n"
+                .into(),
             format!("› Call asks\n\n{codex_form}"),
         ] {
             assert!(prompt_on_screen(&screen), "{screen}");

@@ -1369,7 +1369,8 @@ mod permission_tests {
         let codex = m(&["Allow", "Allow for this session", "Always allow", "Cancel"]);
         let none = m(&[]);
         let (q, reply) = ("a question", "a question in its reply");
-        let cases: [(&str, bool, bool, bool, &Vec<(u32, String)>, bool); 16] = [
+        type Case<'a> = (&'a str, bool, bool, bool, &'a Vec<(u32, String)>, bool);
+        let cases: [Case; 16] = [
             (q, false, true, false, &pick, false),
             (q, false, true, false, &yes, true),
             (q, false, true, false, &codex, true),

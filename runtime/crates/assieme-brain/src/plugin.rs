@@ -3,10 +3,11 @@
 //!
 //! - one local marketplace, for Claude Code (.claude-plugin/marketplace.json) and Codex (.agents/plugins/marketplace.json)
 //! - one plugin folder: the MCP server, a "Use Assieme" skill, Claude Code's ask hook (in its own file, so Codex, which
-//!   reads hooks/hooks.json, doesn't run it) and Codex's per-tool "prompt" approval
+//!   reads hooks/hooks.json, doesn't run it) and Codex's per-tool approval
 //! - a Claude app extension (.mcpb: a zip holding manifest.json), listed there as a connector
 //!
-//! Every server entry sets CLIENT_ASKS: the client's own approval is the person's yes (see `mcpserver`).
+//! The Claude Code and Claude app entries set CLIENT_ASKS: their own approval is the person's yes (see `mcpserver`).
+//! Codex's doesn't: Assieme asks the person itself.
 use crate::prelude::*;
 use serde_json::json;
 use std::io::Write;
@@ -27,7 +28,8 @@ fn write(path: &Path, data: &str) -> Result<(), BrainError> {
 /// Returns `{market: the marketplace folder, extension: the .mcpb path}`.
 pub fn build(dest: &Path) -> Result<Value, BrainError> {
     let exe = std::env::current_exe().map_or_else(|_| "asm".into(), |p| p.to_string_lossy().into_owned());
-    let server = json!({"command": exe, "args": ["mcp"], "env": {crate::actions::CLIENT_ASKS: "1"}});
+    // "2": the client asks before each tool of askhook's ASK_TOOLS. An older plugin's "1" asked for an older list.
+    let server = json!({"command": exe, "args": ["mcp"], "env": {crate::actions::CLIENT_ASKS: "2"}});
     let _ = std::fs::remove_dir_all(dest);
     let p = dest.join("plugin");
     let json_at = |path: PathBuf, data: Value| write(&path, &format!("{data:#}"));
@@ -55,14 +57,17 @@ pub fn build(dest: &Path) -> Result<Value, BrainError> {
         p.join(".codex-plugin/plugin.json"),
         json!({"name": NAME, "version": "1.0.0", "description": DESCRIPTION, "mcpServers": "./codex-mcp.json", "author": {"name": "Assieme"}}),
     )?;
-    let prompt: Map<String, Value> = crate::askhook::CHANGE_TOOLS
+    // Codex may hand its own approval prompts to a model (approvals_reviewer = "auto_review"), so its yes isn't the
+    // person's: Assieme's tools run without Codex's prompt and Assieme asks the person itself (`with_yes`). A tool
+    // this list doesn't know gets Codex's prompt.
+    use crate::askhook::{AGENT_TOOLS, ASK_TOOLS, FREE_TOOLS, READ_TOOLS};
+    let approve: Map<String, Value> = [READ_TOOLS, FREE_TOOLS, ASK_TOOLS, AGENT_TOOLS]
+        .concat()
         .iter()
-        .chain(&["app_action"])
-        .map(|t| (t.to_string(), json!({"approval_mode": "prompt"})))
+        .map(|t| (t.to_string(), json!({"approval_mode": "approve"})))
         .collect();
-    let mut codex = server.clone();
-    codex["default_tools_approval_mode"] = json!("approve");
-    codex["tools"] = Value::Object(prompt);
+    let codex = json!({"command": server["command"], "args": server["args"], "env_vars": crate::launch::PASSED_VARS,
+        "default_tools_approval_mode": "prompt", "tools": approve});
     json_at(p.join("codex-mcp.json"), json!({"mcpServers": {NAME: codex}}))?;
     write(
         &p.join("skills/use-assieme/SKILL.md"),
@@ -84,4 +89,32 @@ pub fn build(dest: &Path) -> Result<Value, BrainError> {
     };
     zipped().map_err(|e| BrainError::new(format!("Couldn't write {}: {e}.", extension.display())))?;
     Ok(json!({"market": dest, "extension": extension}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::askhook::{AGENT_TOOLS, ASK_TOOLS, FREE_TOOLS, READ_TOOLS};
+
+    #[test]
+    fn codex_gets_assiemes_own_question() {
+        let dir = tempfile::tempdir().unwrap();
+        build(&dir.path().join("m")).unwrap();
+        let read = |f: &str| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("m/plugin").join(f)).unwrap()).unwrap()
+        };
+        let codex = read("codex-mcp.json")["mcpServers"][NAME].clone();
+        assert!(codex["env"].get(crate::actions::CLIENT_ASKS).is_none(), "{codex}");
+        assert_eq!(codex["default_tools_approval_mode"], "prompt");
+        let tools = codex["tools"].as_object().unwrap();
+        let mut named: Vec<&str> = tools.keys().map(String::as_str).collect();
+        named.sort();
+        let mut all = [READ_TOOLS, FREE_TOOLS, ASK_TOOLS, AGENT_TOOLS].concat();
+        all.sort();
+        assert_eq!(named, all);
+        assert!(tools.values().all(|t| t["approval_mode"] == "approve"), "{codex}");
+        assert_eq!(codex["env_vars"], json!(crate::launch::PASSED_VARS));
+        let claude = read(".mcp.json")["mcpServers"][NAME].clone();
+        assert_eq!(claude["env"][crate::actions::CLIENT_ASKS], "2");
+    }
 }

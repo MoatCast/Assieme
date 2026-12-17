@@ -1,8 +1,8 @@
 //! `asm mcp`: the MCP server, a thin process over the brain's socket.
 //!
 //! One command, two faces. Inside an Assieme terminal it offers agent tools only; anywhere else, the control tools and
-//! the team-design know-how. Actions that change something get the person's yes through a question the client shows
-//! them: a model can't answer it, and a client that can't ask gets "Not done".
+//! the team-design know-how. Reads and steering run without asking (`askhook::FREE_TOOLS`); the rest gets the person's
+//! yes through a question the client shows them: a model can't answer it, and a client that can't ask gets "Not done".
 use crate::prelude::*;
 use crate::util;
 use crate::{actions, newteam, preset, quiet};
@@ -19,7 +19,7 @@ use std::io::{BufRead, BufReader, Write};
 const NOT_RUNNING: &str =
     "Assieme's background service isn't running. Open the Assieme app and it will offer to start it.";
 const NOT_DONE: &str = "Not done: the person said no.";
-const TO_AUTOMATIC: &str = ", or turn this fix to Automatic in Settings";
+const OLDER: &str = "The Assieme on that team's machine is older. Update it first.";
 const CALL_TIMEOUT_S: u64 = 130; // starting a team creates worktrees first
 const TEAM_DESIGN: &str = include_str!("../assets/guide/team-design.md");
 const NUMBERS: &str = include_str!("../assets/guide/numbers.md");
@@ -208,6 +208,22 @@ struct Answer {
     answer: String,
 }
 #[derive(Deserialize, JsonSchema)]
+struct Approve {
+    team: String,
+    agent: String,
+    /// The question read_request gave, word for word.
+    request: String,
+    /// One of its choices, word for word.
+    answer: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct Keys {
+    team: String,
+    agent: String,
+    /// Key names, such as escape, enter, up, down, tab or ctrl+c, in order.
+    keys: Vec<String>,
+}
+#[derive(Deserialize, JsonSchema)]
 struct SendP {
     team: String,
     agent: String,
@@ -291,23 +307,21 @@ impl Server {
     }
 
     /// Carry out `method` only on the person's yes. Anything else, including a client that can't ask, isn't a yes.
-    /// Installed as a plugin or extension, the client asks before every change tool (Claude Code's hook, the Claude
-    /// app's and Codex's per-tool approval), and its question reaches the phone where ours doesn't (step 18a): that
-    /// is the yes.
+    /// Installed as a plugin or extension for Claude Code or the Claude app, the client asks before every asking tool
+    /// (Claude Code's hook, the Claude app's per-tool approval), and its question reaches the phone where ours doesn't
+    /// (step 18a): that is the yes. Codex's approval may come from a model, so Codex gets this question.
     async fn with_yes(
         &self,
         peer: &Peer<RoleServer>,
         question: &str,
-        how: &str,
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        if std::env::var(actions::CLIENT_ASKS).is_ok_and(|v| v == "1") {
+        if client_asks(std::env::var(actions::CLIENT_ASKS).ok().as_deref()) {
             return self.call(method, params);
         }
         let no_ask = || {
-            let how = if how.is_empty() { String::new() } else { how.to_string() };
-            Ok(format!("Not done: this needs the person's yes, and this client can't show them a question. They can do it in the Assieme app{how}.").into())
+            Ok("Not done: this needs the person's yes, and this client can't show them a question. They can do it in the Assieme app.".into())
         };
         if peer.supported_elicitation_modes().is_empty() {
             return no_ask();
@@ -319,25 +333,67 @@ impl Server {
         }
     }
 
-    async fn fix(&self, peer: &Peer<RoleServer>, p: TeamAgent, action: &str, words: &str) -> Result<Value, String> {
-        let base = json!({"team": p.team, "role": p.agent, "action": action});
-        let f = self.call("mcp.fix_check", base.clone())?;
-        if f["available"] != true {
-            return Ok(f["why"].clone());
-        }
-        if f["auto"] == true {
-            return self.call("mcp.fix", json!({"team": p.team, "role": p.agent, "action": action, "by": "auto"})); // the person's setting says this one doesn't ask
-        }
-        let question = format!("{}\n\n{words} {} in {}?", f["text"].as_str().unwrap_or(""), p.agent, p.team);
-        self.with_yes(
-            peer,
-            &question,
-            TO_AUTOMATIC,
-            "mcp.fix",
-            json!({"team": p.team, "role": p.agent, "action": action, "by": "you"}),
-        )
-        .await
+    /// Whether free steering may reach this agent now (an empty `role` checks only that the brain has the check). An
+    /// older Assieme on a team's machine has none of the checks, so it is never steered.
+    fn may_steer(&self, team: &str, role: &str) -> Result<(), String> {
+        let checked = self.call("mcp.may_steer", json!({"team": team, "role": role}));
+        checked.map(drop).map_err(|e| if older(&e) { OLDER.into() } else { e })
     }
+
+    /// A free change, once the brain says it may reach the agent.
+    fn steer(&self, team: &str, role: &str, method: &str, params: Value) -> CallToolResult {
+        done(self.may_steer(team, role).and_then(|()| self.call(method, params)))
+    }
+}
+
+/// The client asked the person before this call. "2": the plugin whose hook asks for every tool of `ASK_TOOLS`.
+fn client_asks(value: Option<&str>) -> bool {
+    value == Some("2")
+}
+
+/// A brain without a method this server needs.
+fn older(error: &str) -> bool {
+    error.starts_with("no method")
+}
+
+/// Whether `answer` may answer this question itself, or the reply that ends the call.
+fn answer_check(agent: &str, q: &Value) -> Result<(), String> {
+    if q.get("permission").is_none() {
+        return Err(OLDER.into());
+    }
+    if q["asking"] != true {
+        return Err(format!("{agent} isn't asking anything right now."));
+    }
+    if q["permission"] != false {
+        return Err(format!(
+            "{agent} is asking for permission. Read it with read_request, then use approve, which asks the person."
+        ));
+    }
+    Ok(())
+}
+
+/// The question to put to the person, or the reply that ends the call without asking. `request` must be what the
+/// agent asks now, word for word, so the person approves the text they see.
+fn approve_question(team: &str, agent: &str, answer: &str, request: &str, q: &Value) -> Result<String, String> {
+    if q.get("permission").is_none() {
+        return Err(OLDER.into());
+    }
+    if q["asking"] != true {
+        return Err(format!("{agent} isn't asking anything right now."));
+    }
+    if q["permission"] != true {
+        return Err(format!("{agent} is asking a question, not for permission. Use answer."));
+    }
+    if q["complete"] != true {
+        return Err(format!("The whole request can't be shown here. Open {agent}'s terminal in Assieme to answer it."));
+    }
+    let question = q["question"].as_str().unwrap_or("");
+    if request.trim() != question.trim() {
+        return Err(format!(
+            "That isn't what {agent} is asking now. It asks: {question}. Call again with that as request."
+        ));
+    }
+    Ok(format!("{agent} in {team} asks for permission:\n\n{question}\n\nAnswer with: {answer}"))
 }
 
 fn changes(name: &str) -> Result<bool, String> {
@@ -402,7 +458,7 @@ impl Server {
 
 #[tool_router(router = control_router)]
 impl Server {
-    /// Everything the Assieme app can do, as actions: each one's name, what it does, its params, and whether it changes something. `filter` keeps those whose name or description holds it. Run a read with app_read and a change with app_action.
+    /// Everything the Assieme app can do, as actions: each one's name, what it does, its params, whether it changes something and whether it asks the person. `filter` keeps those whose name or description holds it. Run a read with app_read, a change that doesn't ask with app_steer and one that asks with app_action.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     fn app_actions(&self, Parameters(p): Parameters<Filter>) -> CallToolResult {
         done(self.call("assistant.actions", json!({"filter": p.filter})).map(|a| json!({"actions": a})))
@@ -413,20 +469,40 @@ impl Server {
     fn app_read(&self, Parameters(p): Parameters<Do>) -> CallToolResult {
         done(match changes(&p.name) {
             Err(e) => Ok(e.into()),
-            Ok(true) => {
+            Ok(true) if actions::asks(&p.name) => {
                 Ok(format!("{} changes something: run it with app_action, which asks the person first.", p.name).into())
             }
+            Ok(true) => Ok(format!("{} changes something: run it with app_steer.", p.name).into()),
             Ok(false) => self.call("assistant.do", json!({"name": p.name, "params": p.params})),
         })
     }
 
-    /// Run one action from app_actions that changes something (changes: true), after the person agrees.
+    /// Run one action from app_actions that changes something without asking the person (asks: false), such as a hint or a card on a team's board. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn app_steer(&self, Parameters(p): Parameters<Do>) -> CallToolResult {
+        let get = |k: &str| p.params.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        match changes(&p.name) {
+            Err(e) => done(Ok(e.into())),
+            Ok(false) => done(Ok(format!("{} only reads: run it with app_read.", p.name).into())),
+            Ok(true) if actions::asks(&p.name) => {
+                done(Ok(format!("{} asks the person first: run it with app_action.", p.name).into()))
+            }
+            // a card may go to a paused agent, which gets it later: only a hint checks the agent
+            Ok(true) => {
+                let role = if p.name == "agent.hint" { get("role") } else { String::new() };
+                self.steer(&get("team"), &role, "assistant.do", json!({"name": p.name, "params": p.params}))
+            }
+        }
+    }
+
+    /// Run one action from app_actions that asks the person (asks: true), after the person agrees.
     // Changes only, so a client's approval of this tool (even "always allow") never comes from a harmless read.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     async fn app_action(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Do>) -> CallToolResult {
         done(match changes(&p.name) {
             Err(e) => Ok(e.into()),
             Ok(false) => Ok(format!("{} only reads: run it with app_read.", p.name).into()),
+            Ok(true) if !actions::asks(&p.name) => Ok(format!("{} runs without asking: use app_steer.", p.name).into()),
             Ok(true) if p.name == "review.note" => self.review_note(&peer, &p).await,
             Ok(true) => {
                 let details: Vec<String> = p
@@ -439,7 +515,7 @@ impl Server {
                     actions::CATALOGUE[p.name.as_str()].description,
                     if details.is_empty() { String::new() } else { format!("\n\n{}", details.join(", ")) }
                 );
-                self.with_yes(&peer, &question, "", "assistant.do", json!({"name": p.name, "params": p.params})).await
+                self.with_yes(&peer, &question, "assistant.do", json!({"name": p.name, "params": p.params})).await
             }
         })
     }
@@ -461,7 +537,7 @@ impl Server {
             n["file"].as_str().unwrap_or(""),
             n["text"].as_str().unwrap_or("")
         );
-        self.with_yes(peer, &question, "", "assistant.do", json!({"name": p.name, "params": p.params})).await
+        self.with_yes(peer, &question, "assistant.do", json!({"name": p.name, "params": p.params})).await
     }
 
     /// Start a team drafted with draft_team from here, once the person agrees: for when New team on the Mac is out of reach, as from a phone. `project` (the folder's name) and `agents` (the agents' names, in order) must match the draft: an approval prompt shows them, so the person sees what they agree to. On a no, the draft stays.
@@ -480,7 +556,7 @@ impl Server {
             }
             let question = draft_question(folder, d["roles"].as_array().map_or(&[][..], Vec::as_slice), d["task"].as_str().unwrap_or(""));
             let params = json!({"project": path, "task": d["task"].as_str().unwrap_or(""), "roles": d["roles"], "practices": d["practices"]});
-            let got = self.with_yes(&peer, &question, "", "team.start", params).await?;
+            let got = self.with_yes(&peer, &question, "team.start", params).await?;
             Ok(match got.get("team").and_then(Value::as_str) {
                 Some(team) => format!("Started {team}.").into(),
                 None if got == NOT_DONE => "Not done. The draft is waiting in New team on your Mac.".into(),
@@ -522,43 +598,77 @@ impl Server {
         )
     }
 
-    /// Answer an agent's question or menu, once the person agrees. Use a choice from `can_answer_with`, or words.
+    /// What an agent asks permission for, in full, with the choices it offers. Pass its question and one of its choices to approve, word for word.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    fn read_request(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
+        done(self.call("mcp.question", json!({"team": p.team, "role": p.agent})))
+    }
+
+    /// Answer an agent's question (not a permission request: use approve for those), with a choice from `can_answer_with` or in words. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn answer(&self, Parameters(p): Parameters<Answer>) -> CallToolResult {
+        done((|| {
+            let q = self.call("mcp.question", json!({"team": p.team, "role": p.agent}))?;
+            if let Err(reply) = answer_check(&p.agent, &q) {
+                return Ok(reply.into());
+            }
+            let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "question": q["question"], "approved": false});
+            self.call("mcp.answer", params)
+        })())
+    }
+
+    /// Answer an agent's permission request, once the person agrees: `request` is the question read_request gave and `answer` one of its choices, both word for word, as an approval prompt shows them to the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
-    async fn answer(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Answer>) -> CallToolResult {
+    async fn approve(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Approve>) -> CallToolResult {
         done(
             async {
                 let q = self.call("mcp.question", json!({"team": p.team, "role": p.agent}))?;
-                let question = match answer_question(&p.team, &p.agent, &p.answer, &q) {
+                let question = match approve_question(&p.team, &p.agent, &p.answer, &p.request, &q) {
                     Ok(question) => question,
                     Err(reply) => return Ok(reply.into()),
                 };
                 let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "question": q["question"], "approved": true});
-                self.with_yes(&peer, &question, "", "mcp.answer", params).await
+                self.with_yes(&peer, &question, "mcp.answer", params).await
             }
             .await,
         )
     }
 
-    /// Send an agent a message, once the person agrees.
-    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
-    async fn send_message(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<SendP>) -> CallToolResult {
-        let question = format!("Send this to {} in {}?\n\n{}", p.agent, p.team, p.text);
-        done(
-            self.with_yes(&peer, &question, "", "mcp.send", json!({"team": p.team, "role": p.agent, "text": p.text}))
-                .await,
-        )
+    /// Send an agent a message. It waits while the agent is paused or the person is typing in its prompt, and says so. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn send_message(&self, Parameters(p): Parameters<SendP>) -> CallToolResult {
+        self.steer(&p.team, &p.agent, "mcp.send", json!({"team": p.team, "role": p.agent, "text": p.text}))
     }
 
-    /// Ask a stuck agent to try another way, when the app offers this. Follows the Ask first / Automatic setting.
-    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
-    async fn nudge(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
-        done(self.fix(&peer, p, "nudge", "Nudge").await)
+    /// Ask a stuck agent to try another way, when team_status offers this fix. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn nudge(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
+        let params = json!({"team": p.team, "role": p.agent, "action": "nudge", "by": "assistant"});
+        self.steer(&p.team, &p.agent, "mcp.fix", params)
     }
 
-    /// Free up an agent's memory, when the app offers this. Follows the Ask first / Automatic setting.
+    /// Free up an agent's memory, when team_status offers this fix. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn compact(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
+        let params = json!({"team": p.team, "role": p.agent, "action": "compact", "by": "assistant"});
+        self.steer(&p.team, &p.agent, "mcp.fix", params)
+    }
+
+    /// Stop an agent's current turn, as Esc does. The agent stays open and keeps its conversation. Runs without asking the person.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
+    fn interrupt(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
+        self.steer(&p.team, &p.agent, "mcp.interrupt", json!({"team": p.team, "role": p.agent}))
+    }
+
+    /// Press keys in an agent's terminal, once the person agrees. Not for a permission request or a question: use approve or answer.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
-    async fn compact(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
-        done(self.fix(&peer, p, "compact", "Free up memory for").await)
+    async fn press_keys(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Keys>) -> CallToolResult {
+        if p.keys.is_empty() {
+            return done(Ok("Give the keys to press.".into()));
+        }
+        let question = format!("Press these keys in {}'s terminal in {}?\n\n{}", p.agent, p.team, p.keys.join(" "));
+        let params = json!({"team": p.team, "role": p.agent, "keys": p.keys});
+        done(self.with_yes(&peer, &question, "mcp.keys", params).await)
     }
 
     /// Undo a row from recent_activity, once the person agrees. `what` is the row's title, so an approval prompt shows what is being undone.
@@ -576,7 +686,7 @@ impl Server {
                     return Ok(format!("That row is \"{title}\": call again with that as what.").into());
                 }
                 let question = format!("{}\n\nUndo: {title}?", row["undo"]["confirm"].as_str().unwrap_or(""));
-                self.with_yes(&peer, question.trim(), "", "activity.undo", json!({"id": p.activity_id})).await
+                self.with_yes(&peer, question.trim(), "activity.undo", json!({"id": p.activity_id})).await
             }
             .await,
         )
@@ -590,7 +700,6 @@ impl Server {
             self.with_yes(
                 &peer,
                 &format!("Start {} again?{task}", p.team),
-                "",
                 "mcp.start_saved",
                 json!({"team": p.team, "task": p.task}),
             )
@@ -613,7 +722,7 @@ impl Server {
         if !p.brief.trim().is_empty() {
             question = format!("{question}\n\n{}", brief_excerpt(&p.brief));
         }
-        done(self.with_yes(&peer, &question, "", "team.add_agent", json!({"team": p.team, "role": role})).await)
+        done(self.with_yes(&peer, &question, "team.add_agent", json!({"team": p.team, "role": role})).await)
     }
 
     /// Stop one agent, once the person agrees. Its branch and files stay.
@@ -621,7 +730,7 @@ impl Server {
     async fn stop_agent(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
         let question =
             format!("Stop {} in {}? This ends anything it's doing. Its branch and files stay.", p.agent, p.team);
-        done(self.with_yes(&peer, &question, "", "mcp.stop_agent", json!({"team": p.team, "role": p.agent})).await)
+        done(self.with_yes(&peer, &question, "mcp.stop_agent", json!({"team": p.team, "role": p.agent})).await)
     }
 
     /// Stop every agent of a team, once the person agrees. Their branches and files stay.
@@ -629,10 +738,10 @@ impl Server {
     async fn stop_team(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<TeamP>) -> CallToolResult {
         let question =
             format!("Stop all of {}? This ends anything its agents are doing. Their branches and files stay.", p.team);
-        done(self.with_yes(&peer, &question, "", "team.stop", json!({"team": p.team})).await)
+        done(self.with_yes(&peer, &question, "team.stop", json!({"team": p.team})).await)
     }
 
-    /// Create a draft team. It opens prefilled in Assieme's New team screen, where the person reviews it and clicks Start; this never starts agents. `project`: a git repository's full path. Each role: `name` (lower-case letters, digits, dashes), `agent` (claude or codex), `kind` (planner, builder, reviewer or tester: fills in the brief and checkout), `job` (one line), `parent` (who it reports to), and optional `brief`, `model`, `effort`. Team practices stay on unless `practices` turns a group or rule off by id; `steward` and `research-pairs` set to true add agents for bigger teams. `why`: one sentence the person sees.
+    /// Create a draft team. It opens prefilled in Assieme's New team screen, where the person reviews it and clicks Start; this never starts agents. `project`: a git repository's full path. Each role: `name` (lower-case letters, digits, dashes), `agent` (claude or codex), `kind` (planner, builder, reviewer or tester: fills in the brief and checkout), `job` (one line), `parent` (who it reports to), and optional `brief`, `model`, `effort`. Team practices stay on unless `practices` turns a group or rule off by id; `steward` and `research-pairs` set to true add agents for bigger teams. `why`: one sentence the person sees. Runs without asking the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
     fn draft_team(&self, Parameters(p): Parameters<DraftTeam>) -> CallToolResult {
         let params =
@@ -676,18 +785,6 @@ fn draft_question(folder: &str, roles: &[Value], task: &str) -> String {
         .collect();
     let task = if task.is_empty() { String::new() } else { format!("\n\nTask: {task}") };
     format!("Start this team in {folder}?\n\n{}{task}", lines.join("\n"))
-}
-
-/// The question to put to the person, or the reply that ends the call without asking (nothing is sent).
-fn answer_question(team: &str, agent: &str, answer: &str, q: &Value) -> Result<String, String> {
-    if q["asking"] != true {
-        return Err(format!("{agent} isn't asking anything right now."));
-    }
-    // the id is what keeps a changed question from taking this answer
-    if q["id"].as_str().is_none_or(str::is_empty) {
-        return Err(format!("Not done: {agent}'s question can't be identified. Look again in the Assieme app."));
-    }
-    Ok(format!("{agent} in {team} asks: {}\n\nAnswer with: {answer}", q["question"].as_str().unwrap_or("")))
 }
 
 const AGENT_INSTRUCTIONS: &str = "You are an agent in an Assieme team. Use these tools instead of `asm send`: message_agent to reach a teammate, report when you are stuck or need the person to decide, then end your turn. The person follows the work on a board of cards: keep yours current with set_task, and make one with add_task for each piece of work you plan.";
@@ -857,18 +954,64 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_is_asked_only_for_an_identified_question() {
-        let asks = json!({"asking": true, "id": "f1", "question": "Proceed?"});
-        assert_eq!(answer_question("t", "b", "yes", &asks).unwrap(), "b in t asks: Proceed?\n\nAnswer with: yes");
-        let idle = json!({"asking": false, "id": null, "question": ""});
-        assert_eq!(answer_question("t", "b", "yes", &idle), Err("b isn't asking anything right now.".into()));
-        for id in [json!(null), json!(""), json!(3)] {
-            let q = json!({"asking": true, "id": id, "question": "Proceed?"});
-            assert!(
-                answer_question("t", "b", "yes", &q)
-                    .unwrap_err()
-                    .starts_with("Not done: b's question can't be identified")
-            );
+    fn every_tool_is_in_one_list() {
+        use crate::askhook::{AGENT_TOOLS, ASK_TOOLS, FREE_TOOLS, READ_TOOLS};
+        let names = |r: ToolRouter<Server>| {
+            let mut n: Vec<String> = r.list_all().into_iter().map(|t| t.name.to_string()).collect();
+            n.sort();
+            n
+        };
+        let mut lists: Vec<String> =
+            [READ_TOOLS, FREE_TOOLS, ASK_TOOLS].concat().iter().map(|s| s.to_string()).collect();
+        lists.sort();
+        let mut once = lists.clone();
+        once.dedup();
+        assert_eq!(once, lists, "a tool in two lists");
+        assert_eq!(names(Server::control_router()), lists);
+        let mut agents: Vec<String> = AGENT_TOOLS.iter().map(|s| s.to_string()).collect();
+        agents.sort();
+        assert_eq!(names(Server::agent_router()), agents);
+    }
+
+    #[test]
+    fn approve_needs_the_request_word_for_word() {
+        let q =
+            json!({"asking": true, "permission": true, "complete": true, "question": "Bash command\n\n  cargo test"});
+        let asked = approve_question("t", "b", "Allow once", " Bash command\n\n  cargo test\n", &q).unwrap();
+        assert_eq!(asked, "b in t asks for permission:\n\nBash command\n\n  cargo test\n\nAnswer with: Allow once");
+        assert_eq!(
+            approve_question("t", "b", "Allow once", "Bash command\n\n  cargo build", &q).unwrap_err(),
+            "That isn't what b is asking now. It asks: Bash command\n\n  cargo test. Call again with that as request."
+        );
+        let mut ordinary = q.clone();
+        ordinary["permission"] = json!(false);
+        assert_eq!(
+            approve_question("t", "b", "Yes", "Bash command\n\n  cargo test", &ordinary).unwrap_err(),
+            "b is asking a question, not for permission. Use answer."
+        );
+        let mut cut = q;
+        cut["complete"] = json!(false);
+        assert_eq!(
+            approve_question("t", "b", "Yes", "Bash command\n\n  cargo test", &cut).unwrap_err(),
+            "The whole request can't be shown here. Open b's terminal in Assieme to answer it."
+        );
+    }
+
+    #[test]
+    fn an_older_machine_is_never_steered() {
+        let older_q = json!({"asking": true, "question": "Proceed?"});
+        let want = "The Assieme on that team's machine is older. Update it first.";
+        assert_eq!(approve_question("t", "b", "Yes", "Proceed?", &older_q).unwrap_err(), want);
+        assert_eq!(answer_check("b", &older_q).unwrap_err(), want);
+        assert!(older("no method \"mcp.may_steer\"") && older("no method mcp.may_steer"));
+        assert!(!older("b is paused at its daily limit."));
+    }
+
+    #[test]
+    fn an_older_plugin_still_asks() {
+        assert!(client_asks(Some("2")));
+        for v in [None, Some("1"), Some(""), Some("yes")] {
+            assert!(!client_asks(v), "{v:?}");
         }
     }
 }

@@ -132,6 +132,15 @@ pub static CATALOGUE: LazyLock<BTreeMap<&'static str, Action>> = LazyLock::new(|
         .collect()
 });
 
+/// The changes an assistant makes without asking the person: a hint, and cards on a team's board. A new change asks.
+pub const FREE: &[&str] =
+    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo"];
+
+/// Whether this action needs the person's yes.
+pub fn asks(name: &str) -> bool {
+    CATALOGUE.get(name).is_some_and(|a| a.changes) && !FREE.contains(&name)
+}
+
 // Set in the server entry of the plugin, the Claude app extension and the Codex plugin: the client asks before each
 // change tool, so its own prompt is the person's yes. Here so the brain needn't load the SDK.
 pub const CLIENT_ASKS: &str = "ASSIEME_CLIENT_ASKS";
@@ -140,7 +149,7 @@ pub const CLIENT_ASKS: &str = "ASSIEME_CLIENT_ASKS";
 fn listing(filter: &str) -> Value {
     let f = filter.to_lowercase();
     CATALOGUE.iter().filter(|(n, a)| n.contains(&f) || a.description.to_lowercase().contains(&f)).map(|(n, a)| {
-        json!({"name": n, "description": a.description, "params": a.params.iter().copied().collect::<BTreeMap<_, _>>(), "changes": a.changes})
+        json!({"name": n, "description": a.description, "params": a.params.iter().copied().collect::<BTreeMap<_, _>>(), "changes": a.changes, "asks": asks(n)})
     }).collect()
 }
 
@@ -203,6 +212,20 @@ mod tests {
             (read("team.view"), read("brief.get")),
             (json!("password: <secret>"), json!("password: hunter2222"))
         );
+    }
+
+    #[test]
+    fn every_free_action_is_a_known_change() {
+        for name in FREE {
+            assert!(CATALOGUE.get(name).is_some_and(|a| a.changes), "{name}");
+            assert!(!asks(name), "{name}");
+        }
+        for name in ["review.merge", "review.ask", "preview.start", "held.send_now"] {
+            assert!(asks(name), "{name}");
+        }
+        assert!(!asks("teams.list"));
+        let row = &listing("board.move")[0];
+        assert_eq!((&row["name"], &row["asks"]), (&json!("board.move"), &json!(false)));
     }
 
     #[test]

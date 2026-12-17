@@ -34,7 +34,13 @@ fn pane(p: &Value) -> Value {
                 .collect()
         };
         out["about"] = fix["text"].clone();
-        out["can_answer_with"] = labels(&["menu", "answer"], "label").into();
+        // a permission request is answered with approve, word for word: its text is read with read_request, never
+        // carried in these rows, so they stay short
+        if p["state"] == crate::panes::ASKING && p["asks_permission"] != false {
+            out["read_with"] = "read_request".into();
+        } else {
+            out["can_answer_with"] = labels(&["menu", "answer"], "label").into();
+        }
         out["fixes"] = labels(&["action"], "action").into();
     }
     scrubbed(&out)
@@ -262,7 +268,9 @@ impl Tools {
                 out["mark"] = mark(p, row).into();
                 let asking_or_gone = p["state"] == crate::panes::ASKING || p["state"] == "exited";
                 out["starting"] = (p["briefed"] == false && p["brief_coming"] == true && !asking_or_gone).into();
-                if let Some(note) = reports::finished(team, role, row).and_then(|r| r["note"].as_str().map(scrub_secrets)) {
+                if let Some(note) =
+                    reports::finished(team, role, row).and_then(|r| r["note"].as_str().map(scrub_secrets))
+                {
                     out["summary"] = note.into();
                 }
                 out
@@ -390,7 +398,9 @@ impl Tools {
             return Ok(json!({"asking": false, "permission": false, "question": "", "complete": true}));
         }
         let (question, complete) = self.asked(&p)?;
-        Ok(json!({"asking": true, "permission": p["asks_permission"] != false, "question": question, "complete": complete}))
+        Ok(
+            json!({"asking": true, "permission": p["asks_permission"] != false, "question": question, "complete": complete}),
+        )
     }
 
     /// `question` is the text the assistant was shown (None from the app, which the brain key guards). `approved`: the
@@ -425,7 +435,10 @@ impl Tools {
         // or the prompt's own words for a choice, which the request the person saw shows ("1. Yes")
         let screen_menu = || {
             let screen = self.rt.read(p["address"].as_str().unwrap_or(""), 0).unwrap_or_default();
-            crate::prompts::menu(&screen).into_iter().find(|(_, l)| l.to_lowercase() == wanted).map(|(n, _)| n.to_string())
+            crate::prompts::menu(&screen)
+                .into_iter()
+                .find(|(_, l)| l.to_lowercase() == wanted)
+                .map(|(n, _)| n.to_string())
         };
         let chosen = choices.iter().find(same).or_else(|| {
             let n = screen_menu()?;
@@ -501,7 +514,9 @@ impl Tools {
         let p = self.reach(team, role)?;
         let address = p["address"].as_str().unwrap_or("");
         if crate::prompts::prompt_on_screen(&self.rt.read(address, 0)?) {
-            return Ok(json!({"ok": false, "detail": format!("{role} is showing a prompt. Use approve, or open its terminal.")}));
+            return Ok(
+                json!({"ok": false, "detail": format!("{role} is showing a prompt. Use approve, or open its terminal.")}),
+            );
         }
         let pressed = self.rt.keys(address, &keys.iter().map(String::as_str).collect::<Vec<_>>());
         live::record(live::Record {
@@ -521,21 +536,6 @@ impl Tools {
 
     fn fix_button(p: &Value, action: &str) -> Option<Value> {
         p["fix"]["buttons"].as_array()?.iter().find(|b| b["action"] == action).cloned()
-    }
-
-    /// Whether this fix is on offer right now, and whether its setting lets it run without asking.
-    fn fix_check(&self, team: &str, role: &str, action: &str) -> R {
-        let built = self.brain.map(team)?;
-        let p = built["panes"].as_array().and_then(|ps| ps.iter().find(|p| p["role"] == role));
-        let Some(p) = p.filter(|p| Self::fix_button(p, action).is_some()) else {
-            return Ok(json!({"available": false, "why": format!("{role} doesn't need this right now.")}));
-        };
-        // The same limits as teammap's automatic fixes.
-        let auto = settings::load(None)["fixes"][action] == "auto"
-            && built["found"] != true
-            && (action != "compact" || p["memory_full"] == true)
-            && Self::fix_button(p, action).is_some_and(|b| b["ask"] != true);
-        Ok(json!({"available": true, "auto": auto, "text": p["fix"]["text"]}))
     }
 
     fn fix(&self, team: &str, role: &str, action: &str, by: &str) -> R {
@@ -714,7 +714,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        let table: [(&'static str, Method<Tools>); 27] = [
+        let table: [(&'static str, Method<Tools>); 26] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -734,7 +734,6 @@ impl Tools {
                 t.keys(text(p, "team"), text(p, "role"), &keys)
             }),
             ("mcp.question", |t, p| t.question(text(p, "team"), text(p, "role"))),
-            ("mcp.fix_check", |t, p| t.fix_check(text(p, "team"), text(p, "role"), text(p, "action"))),
             ("mcp.fix", |t, p| {
                 let by = p["by"].as_str().unwrap_or("you");
                 t.fix(text(p, "team"), text(p, "role"), text(p, "action"), by)

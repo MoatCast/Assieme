@@ -56,7 +56,6 @@ pub const METHOD_NAMES: &[&str] = &[
     "mcp.draft_get",
     "mcp.draft_save",
     "mcp.fix",
-    "mcp.fix_check",
     "mcp.interrupt",
     "mcp.keys",
     "mcp.list_teams",

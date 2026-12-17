@@ -3,26 +3,45 @@ use assieme_brain::{ask, askhook};
 use serde_json::json;
 
 #[test]
-fn ask_hook_asks_for_changes_and_refuses_where_nobody_can_say_yes() {
-    let ask = |t: &str| {
-        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": t,
-        "permissionDecisionReason": if t == "ask" { "Assieme asks before changing anything." } else {
-            "Assieme changes need your own yes, and this session’s permission mode can approve without asking you. Switch to the default mode to make it." }}})
+fn ask_hook_allows_steering_and_asks_for_the_rest() {
+    let reply = |t: &str| {
+        let why = match t {
+            "allow" => "Assieme runs this without asking.",
+            "ask" => "Assieme asks before this.",
+            _ => {
+                "This needs your own yes, and this session’s permission mode can’t ask you. Switch to the default or auto mode to do it."
+            }
+        };
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": t, "permissionDecisionReason": why}})
     };
-    for (input, expected) in [
-        (r#"{"tool_name":"mcp__assieme__answer"}"#, Some("ask")),
-        (r#"{"tool_name":"mcp__plugin_assieme_assieme__app_action","permission_mode":"default"}"#, Some("ask")),
-        (r#"{"tool_name":"mcp__assieme__stop_team","permission_mode":"bypassPermissions"}"#, Some("deny")),
-        (r#"{"tool_name":"mcp__assieme__send_message","permission_mode":"dontAsk"}"#, Some("deny")),
-        (r#"{"tool_name":"mcp__assieme__app_action","permission_mode":"auto"}"#, Some("deny")),
-        (r#"{"tool_name":"mcp__assieme__list_teams"}"#, None),
-        (r#"{"tool_name":"mcp__assieme__app_read","permission_mode":"auto"}"#, None),
-        (r#"{}"#, None),
-        ("not json", Some("ask")),
-        ("[]", Some("ask")),
-        (r#"{"tool_name":5}"#, Some("ask")),
-    ] {
-        assert_eq!(askhook::answer(input.as_bytes()), expected.map(ask), "{input}");
+    let p = "mcp__plugin_assieme_assieme__";
+    let event = |tool: &str, mode: Option<&str>| match mode {
+        Some(m) => json!({"tool_name": tool, "permission_mode": m}).to_string(),
+        None => json!({"tool_name": tool}).to_string(),
+    };
+    let mut cases: Vec<(String, Option<&str>)> = vec![];
+    for m in ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"] {
+        cases.push((event(&format!("{p}send_message"), Some(m)), Some("allow")));
+    }
+    cases.push((event(&format!("{p}team_status"), Some("plan")), Some("allow")));
+    cases.push((event(&format!("{p}send_message"), Some("plan")), None));
+    for m in [Some("default"), Some("acceptEdits"), Some("plan"), Some("auto"), None] {
+        cases.push((event(&format!("{p}stop_team"), m), Some("ask")));
+    }
+    for m in ["dontAsk", "bypassPermissions"] {
+        cases.push((event(&format!("{p}stop_team"), Some(m)), Some("deny")));
+    }
+    cases.push((event(&format!("{p}message_agent"), Some("default")), None));
+    cases.push((event("mcp__assieme__send_message", Some("default")), None));
+    cases.push((event("mcp__my_assieme_tools__send_message", Some("default")), None));
+    cases.push((event("mcp__assieme__stop_team", Some("default")), Some("ask")));
+    cases.push((event(&format!("{p}a_new_tool"), Some("default")), Some("ask")));
+    for bad in ["not json", "[]", r#"{"tool_name":5}"#] {
+        cases.push((bad.into(), Some("ask")));
+    }
+    cases.push(("{}".into(), None));
+    for (input, expected) in cases {
+        assert_eq!(askhook::answer(input.as_bytes()), expected.map(reply), "{input}");
     }
 }
 

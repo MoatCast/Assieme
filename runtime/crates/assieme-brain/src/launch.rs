@@ -36,6 +36,9 @@ pub const NAMES: &[(&str, &str)] = &[
 ];
 
 /// Thinking effort each CLI accepts (claude --effort; codex model_reasoning_effort). Codex models list their own.
+/// The variables an MCP server needs to know which agent it serves; Codex and Cursor pass on only those named.
+pub const PASSED_VARS: [&str; 4] = ["ASM_SESSION", "ASM_TERMINAL_ID", "XDG_STATE_HOME", "ASSIEME_BRIDGE"];
+
 pub fn efforts(agent: &str) -> &'static [&'static str] {
     match agent {
         "claude" | "antigravity" => &["low", "medium", "high", "xhigh", "max"],
@@ -291,8 +294,7 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     let m = mcp(exe);
     c(format!("mcp_servers.assieme.command={}", m["command"]));
     c(format!("mcp_servers.assieme.args={}", m["args"]));
-    c("mcp_servers.assieme.env_vars=[\"ASM_SESSION\",\"ASM_TERMINAL_ID\",\"XDG_STATE_HOME\",\"ASSIEME_BRIDGE\"]"
-        .into());
+    c(format!("mcp_servers.assieme.env_vars={}", json!(PASSED_VARS)));
     c("mcp_servers.assieme.default_tools_approval_mode=\"approve\"".into());
     if let Some(m) = &role.model {
         a.extend(["-m".into(), m.clone()]);
@@ -677,10 +679,8 @@ fn cursor(role: &Role, cwd: &str, exe: Option<&str>, trusted: bool) -> Built {
         "sessionStart": hook("idle"), "beforeSubmitPrompt": hook("working"), "stop": hook("idle")}})),
     );
     // Cursor hands MCP servers none of the terminal's variables: these say which agent this is (as Codex's env_vars).
-    let passed: Map<String, Value> = ["ASM_SESSION", "ASM_TERMINAL_ID", "XDG_STATE_HOME", "ASSIEME_BRIDGE"]
-        .iter()
-        .map(|n| (n.to_string(), json!(format!("${{env:{n}}}"))))
-        .collect();
+    let passed: Map<String, Value> =
+        PASSED_VARS.iter().map(|n| (n.to_string(), json!(format!("${{env:{n}}}")))).collect();
     let mut server = mcp(exe);
     server["env"] = Value::Object(passed);
     let mcp_data = merge(cwd, ".cursor/mcp.json", &obj(json!({"mcpServers": {"assieme": server}})));
