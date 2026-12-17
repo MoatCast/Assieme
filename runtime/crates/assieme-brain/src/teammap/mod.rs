@@ -294,6 +294,11 @@ impl Brain {
         Ok(json!({"team": team_name, "strip": built["strip"], "panes": reachable}))
     }
 
+    #[cfg(test)]
+    pub(crate) fn answers(&self) -> &Answers {
+        &self.answers
+    }
+
     pub fn act(&self, team_name: &str, role: &str, fix: &str, button: &str, by: &str) -> Result<Value, BrainError> {
         if fix == format!("fixpause:{team_name}/{role}") && button == "resume" {
             return Ok(fixes::resume(team_name, role, &self.rt, None, None, by)); // it logs its own row; a second press does nothing

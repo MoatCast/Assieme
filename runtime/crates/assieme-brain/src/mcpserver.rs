@@ -532,7 +532,7 @@ impl Server {
                     Ok(question) => question,
                     Err(reply) => return Ok(reply.into()),
                 };
-                let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "fix_id": q["id"]});
+                let params = json!({"team": p.team, "role": p.agent, "answer": p.answer, "question": q["question"], "approved": true});
                 self.with_yes(&peer, &question, "", "mcp.answer", params).await
             }
             .await,

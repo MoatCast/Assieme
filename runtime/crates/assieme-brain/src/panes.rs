@@ -22,6 +22,7 @@ pub const NEEDS_YOU: [&str; 3] = [ASKING, STUCK, WAITING];
 const ACTIONS: [&str; 3] = ["nudge", "compact", "tell"]; // `quiet` stays in the command line
 pub const CHANGED: &str = "This question changed. Take a look.";
 pub const ANSWERED: &str = "You answered its question."; // never the question: the action log keeps no words of the agents'
+pub const ANSWERED_BY_ASSISTANT: &str = "Answered from your assistant.";
 const RUN_GAP_MS: i64 = 120_000; // agents of one start are created within seconds of each other
 
 use crate::quiet::real_opt as real;
@@ -721,7 +722,11 @@ pub fn act(
     live::record(live::Record {
         action,
         agent: role,
-        reason: if b["action"].is_null() { ANSWERED } else { f["text"].as_str().unwrap_or("") },
+        reason: match (b["action"].is_null(), by) {
+            (true, "assistant") => ANSWERED_BY_ASSISTANT,
+            (true, _) => ANSWERED,
+            (false, _) => f["text"].as_str().unwrap_or(""),
+        },
         failed: !ok,
         detail: &detail,
         team: Some(team_name),
@@ -731,7 +736,8 @@ pub fn act(
         now,
         ..Default::default()
     });
-    if let (true, "answer", Some(q)) = (ok, kind, f["question"].as_str()) {
+    // an assistant's answer is never kept as the person's decision
+    if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
         let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), "you", now);
     }
     let mut out = json!({"ok": ok, "detail": detail});
