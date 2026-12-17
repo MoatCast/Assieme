@@ -311,6 +311,7 @@ fn carry_out(app: &tauri::AppHandle, r: Request) {
         Request::NewTeam => windows::send_to_team_window(app, "assieme-new-team"),
         // as "Stop agents and quit": the service and its agents stop, programs they left running too
         Request::Quit => {
+            quitting();
             if let Err(e) = crate::quit::stop_service(app) {
                 eprintln!("assieme: stopping the service at a session's quit failed: {e}");
                 return;
@@ -318,6 +319,18 @@ fn carry_out(app: &tauri::AppHandle, r: Request) {
             app.exit(0);
         }
     }
+}
+
+/// Set once a session's quit starts: the app is exiting, so nothing installs the stopped service again.
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn quitting() {
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether `repair_service` may run: never while a session's quit is under way.
+pub fn may_repair() -> bool {
+    !QUITTING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Takes a session's request (or the one waiting for its page) and carries it out once its window's page listens.
@@ -457,6 +470,16 @@ pub fn hide_panel<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quit_ends_repairs() {
+        assert!(may_repair());
+        quitting();
+        assert!(
+            !may_repair(),
+            "a session's quit stops the service: nothing may install it again"
+        );
+    }
 
     #[test]
     fn a_sessions_request_is_read() {

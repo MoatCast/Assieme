@@ -331,6 +331,9 @@ fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
 /// Opening Assieme also repairs a service that is down: never from Downloads or a disk image, never twice at once,
 /// and only when it is still down once the lock is held.
 pub fn repair_service(app: &tauri::AppHandle) {
+    if !menubar::may_repair() {
+        return;
+    }
     let Ok(layout) = layout(app) else { return };
     if assieme_service::misplaced(&layout.resources) || assieme_service::running(&layout) {
         return;

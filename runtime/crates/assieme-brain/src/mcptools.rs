@@ -26,6 +26,10 @@ fn label<'a>(row: &'a Value, key: &str) -> &'a str {
 
 fn pane(p: &Value) -> Value {
     let mut out = json!({"agent": p["role"], "cli": p["agent"], "state": p["state"], "since_seconds": p["since_s"], "detail": p["detail"]});
+    // an alert the person closed reads as working, though nobody is: `wait` tells it apart
+    if p["dismissed"] == true {
+        out["dismissed"] = true.into();
+    }
     if let Some(fix) = p["fix"].as_object() {
         let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
         let labels = |kinds: &[&str], key: &str| -> Vec<Value> {
@@ -122,6 +126,8 @@ enum Choice {
 /// Codex's hook review, at the cursor's start (1. Review hooks), as recorded on 17 December 2026.
 const TRUST_ALL: (&str, &[&str]) = ("Trust all and continue", &["down", "enter"]);
 const NO_TRUST: (&str, &[&str]) = ("Continue without trusting", &["down", "down", "enter"]);
+/// The cursor on the first item, where TRUST_ALL and NO_TRUST start.
+const HOOK_START: &str = "› 1. Review hooks";
 
 /// The same request, as text: trimmed, and for an alert without its minutes or hours, which pass while the person
 /// reads it ("silent for 25 min").
@@ -588,6 +594,11 @@ impl Tools {
                 return Ok(crate::panes::dismiss(team, role, p["key"].as_str().unwrap_or(""), None, None));
             }
             Some(Choice::Keys(keys)) => {
+                // the keys count from the first item: the person may have moved the cursor in the terminal
+                let screen = self.rt.read(address, 0).unwrap_or_default();
+                if !screen.lines().any(|l| l.trim_start().starts_with(HOOK_START)) {
+                    return Ok(json!({"ok": false, "detail": format!("Open {role}'s terminal to answer this.")}));
+                }
                 let pressed = self.rt.keys(address, keys);
                 live::record(live::Record {
                     action: "answer",
@@ -1514,6 +1525,36 @@ pub(crate) mod tests {
             )
         });
         assert_eq!(tools.question("crew", "b").unwrap()["choices"], json!(["Continue without trusting"]));
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn a_closed_alert_lets_wait_see_a_resting_team() {
+        // panes::apply_dismissed: the alert closed with "Not a problem" reads as working
+        let closed = json!({"role": "b", "agent": "claude", "state": "working", "dismissed": true, "detail": ""});
+        let mut row = super::pane(&closed);
+        row["mark"] = json!("working|1|");
+        let status = json!({"team": "crew", "agents": [row]});
+        let mut w = crate::mcpwait::Waiter::new(vec![], Map::new());
+        assert!(w.read(&status, 0).is_none());
+        let got = w.read(&status, 30).unwrap();
+        assert_eq!(got["reason"], "nobody_working", "{got}");
+    }
+
+    #[test]
+    fn hook_keys_are_pressed_only_from_the_first_item() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp, _) = hook_review(2, false, json!(["codex"]));
+        let q = tools.question("crew", "b").unwrap();
+        // the person moved the cursor in the agent's terminal since
+        let moved = recorded("codex", "the hook review")
+            .replace("› 1. Review hooks", "  1. Review hooks")
+            .replace("  3. Continue without trusting", "› 3. Continue without trusting");
+        core.answer("terminal.read", json!({"text": moved}));
+        for choice in ["Trust all and continue", "Continue without trusting"] {
+            let got = tools.answer("crew", "b", choice, q["question"].as_str(), true).unwrap();
+            assert_eq!(got, json!({"ok": false, "detail": "Open b's terminal to answer this."}), "{choice}");
+        }
         assert!(untouched(&core));
     }
 
