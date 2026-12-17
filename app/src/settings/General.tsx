@@ -66,6 +66,10 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
                 : a.installed ? (
                   <>
                     <span className="state good">✓ Installed</span>
+                    {a.outdated && (
+                      <Key size="sm" disabled={busy} aria-label={`Install Assieme in ${a.label} again`}
+                        onClick={() => run(() => assistantsInstall(a.app))}>Install</Key>
+                    )}
                     <button type="button" className="link-small" disabled={busy} aria-label={`Remove Assieme from ${a.label}`}
                       onClick={() => run(() => assistantsRemove(a.app))}>Remove</button>
                   </>

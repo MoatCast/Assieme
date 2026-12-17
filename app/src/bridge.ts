@@ -859,7 +859,7 @@ export const setGroups = (groups: Record<string, string>) => call<Settings>("gro
 
 /** Step 18a: Assieme in each app, as that app expects (a plugin, or the Claude app's connector). */
 export type AssistantApp = { app: "claude-code" | "claude-app" | "codex"; label: string; kind: string; available: boolean;
-  installed: boolean; problem?: string | null };
+  installed: boolean; outdated?: boolean; problem?: string | null };
 export type Assistants = { apps: AssistantApp[] };
 /** These run each app's own command, which can take several seconds apiece. */
 export const assistantsStatus = () => call<Assistants>("assistants.status", {}, 60);

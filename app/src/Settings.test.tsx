@@ -366,6 +366,20 @@ test("Install and Remove act on one app", async () => {
   expect(screen.queryByText("✓ Installed")).toBeNull();
 });
 
+test("an older version offers Install again", async () => {
+  const older = APPS({ code: true });
+  older.apps[0] = { ...older.apps[0], outdated: true } as (typeof older.apps)[0];
+  b.assistantsStatus.mockResolvedValue(older);
+  b.assistantsInstall.mockResolvedValue(APPS({ code: true }));
+  await open();
+  screen.getByText("✓ Installed");
+  screen.getByRole("button", { name: "Remove Assieme from Claude Code" });
+  fireEvent.click(screen.getByRole("button", { name: "Install Assieme in Claude Code again" }));
+  await flush();
+  expect(b.assistantsInstall).toHaveBeenCalledWith("claude-code");
+  expect(screen.queryByRole("button", { name: "Install Assieme in Claude Code again" })).toBeNull();
+});
+
 test("A problem shows under its app; the others are unaffected", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true }, { "claude-app": "Finish in the Claude app’s install window." }));
   await open();

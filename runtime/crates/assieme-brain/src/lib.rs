@@ -141,6 +141,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
     if let Err(e) = quiet::install() {
         eprintln!("asm brain: can't write the asm stand-in: {e}");
     }
+    // the assistants' plugin follows this build: rewritten and updated in each app that has it, without holding the start
+    std::thread::spawn(connect::refresh);
     // A fresh key each start: only callers that can read this file change state (`server::open` lists the rest).
     let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     // renamed over the key: a caller never finds it missing
