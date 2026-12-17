@@ -42,6 +42,7 @@ pub mod live;
 pub mod machine;
 pub mod mcpserver;
 pub mod mcptools;
+pub mod mcpwait;
 pub mod menubar;
 pub mod model;
 pub mod musicians;

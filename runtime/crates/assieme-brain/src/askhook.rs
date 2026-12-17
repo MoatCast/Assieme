@@ -8,6 +8,7 @@ use serde_json::json;
 use std::io::Read;
 
 pub const READ_TOOLS: &[&str] = &[
+    "wait",
     "app_actions",
     "app_read",
     "list_teams",
