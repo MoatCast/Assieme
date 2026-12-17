@@ -67,6 +67,7 @@ pub mod setup;
 pub mod shell;
 pub mod signals;
 pub mod status;
+pub mod steer;
 pub mod tasks;
 pub mod team;
 pub mod teammap;

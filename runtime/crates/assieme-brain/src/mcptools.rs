@@ -66,11 +66,11 @@ pub fn forget_kept(project: &str) {
 }
 
 pub struct Tools {
-    rt: Runtime,
-    brain: Arc<Brain>,
-    starter: Arc<Starter>,
-    scheduler: Option<Arc<crate::schedule::Scheduler>>,
-    teams: PathBuf,
+    pub(crate) rt: Runtime,
+    pub(crate) brain: Arc<Brain>,
+    pub(crate) starter: Arc<Starter>,
+    pub(crate) scheduler: Option<Arc<crate::schedule::Scheduler>>,
+    pub(crate) teams: PathBuf,
 }
 
 impl Tools {
@@ -609,7 +609,7 @@ fn base(id: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testkit::{ENV, FakeCore, Temp};
     use crate::util::lock;
@@ -654,6 +654,15 @@ mod tests {
     }
 
     fn asking_on(screen: &str) -> (Tools, FakeCore, Temp) {
+        let row = json!({"address": "t2", "state": "live", "created_ms": 1,
+            "status": {"state": "blocked", "kind": "permission"},
+            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]});
+        crew(row, screen, &[])
+    }
+
+    /// Team `crew` with one agent `b`: its terminal `row` (given a `cwd` in the project when it has none), its
+    /// `screen`, and its Claude Code `log`, whose `$CWD` is that folder. The caller holds testkit::ENV.
+    pub(crate) fn crew(mut row: Value, screen: &str, log: &[Value]) -> (Tools, FakeCore, Temp) {
         let tmp = Temp::new();
         // SAFETY: the caller holds testkit::ENV
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -661,9 +670,16 @@ mod tests {
         let teams = tmp.0.join("teams");
         let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
         newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
-        let row = json!({"address": "t2", "state": "live", "created_ms": 1,
-            "status": {"state": "blocked", "kind": "permission"},
-            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]});
+        let cwd = project.to_string_lossy().into_owned();
+        if row["cwd"].is_null() {
+            row["cwd"] = json!(cwd);
+        }
+        if !log.is_empty() {
+            let dir = tmp.0.join("claude/-proj");
+            std::fs::create_dir_all(&dir).unwrap();
+            let text: String = log.iter().map(|r| format!("{}\n", r.to_string().replace("$CWD", &cwd))).collect();
+            std::fs::write(dir.join("log.jsonl"), text).unwrap();
+        }
         let sender = json!({"address": "t3", "labels": {"assieme.team": "crew", "assieme.role": "a"}});
         let sock = tmp.0.join("core.sock");
         let core = FakeCore::start(
