@@ -1,17 +1,37 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { PLAIN_TEXT } from "./Controls";
 import "./ui.css";
 
 const ITEMS = '[role^="menuitem"]:not(:disabled)';
+/** A menu's own items: not those of a row menu or submenu open inside it (each a `data-popover`). */
+const own = (box: HTMLElement | null, inside: HTMLElement | null = null) =>
+  [...(box?.querySelectorAll<HTMLElement>(ITEMS) ?? [])].filter((el) => el.parentElement?.closest("[data-popover]") === inside);
+/** Arrow keys, Home and End move between `items`; true when the key was one of them. */
+function moveFocus(e: React.KeyboardEvent, items: HTMLElement[]) {
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const go = (i: number) => {
+    e.preventDefault();
+    items[(i + items.length) % items.length]?.focus();
+  };
+  if (e.key === "ArrowDown") go(at + 1);
+  else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(-1);
+  else return false;
+  return true;
+}
 
 /** A button that opens a popover menu (Paper "Appearance menu open", "This Mac menu"). Arrow keys, Home and End move
  *  between items; Escape or Tab closes and focus returns to the button; a click outside or on an item closes it. */
-export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel }: {
+export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
   align?: "start" | "end";
   width?: number;
   ariaLabel?: string;
+  /** Runs each time the menu opens. */
+  onOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -19,9 +39,12 @@ export function MenuButton({ label, children, className = "", align = "start", w
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
 
+  const opened = useRef(onOpen);
+  opened.current = onOpen;
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLElement>(ITEMS)?.focus();
+    opened.current?.();
+    own(menu.current)[0]?.focus();
     const outside = (e: MouseEvent) => !anchor.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);
@@ -48,18 +71,26 @@ export function MenuButton({ label, children, className = "", align = "start", w
     setOpen(false);
     button.current?.focus();
   };
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const go = (i: number) => {
-      e.preventDefault();
-      items[(i + items.length) % items.length]?.focus();
+  // A name field done (MenuNameField): a name saved from a row menu ends the menu, as choosing an item does; otherwise
+  // focus goes to the row that takes the field's place.
+  useEffect(() => {
+    const el = menu.current;
+    if (!open || !el) return;
+    const done = (e: Event) => {
+      const field = e.target as HTMLElement;
+      const box = field.closest<HTMLElement>('[role="menu"]')!;
+      const inside = box.hasAttribute("data-popover") ? box : null;
+      if ((e as CustomEvent<{ saved: boolean }>).detail.saved && inside) return close();
+      const at = own(box, inside).filter((i) => i.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+      setTimeout(() => own(box, inside)[at]?.focus());
     };
-    if (e.key === "ArrowDown") go(at + 1);
-    else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
-    else if (e.key === "Home") go(0);
-    else if (e.key === "End") go(-1);
-    else if (e.key === "Escape") {
+    el.addEventListener("ui-name-done", done);
+    return () => el.removeEventListener("ui-name-done", done);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return; // Alt+arrows reorder rows (This Mac menu)
+    if (moveFocus(e, own(menu.current))) return;
+    if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -90,34 +121,198 @@ export function MenuButton({ label, children, className = "", align = "start", w
   );
 }
 
-/** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status).
- *  `keepOpen`: choosing it changes the open menu (shows more items) instead of closing it. `second`: another action
- *  of the same row, an item of its own drawn over the hint while the row is pointed at or holds focus (Paper
- *  "More windows 1"). It is hidden with opacity, so the arrow keys still reach it. */
-export function MenuItem({ children, onSelect, checked, hint, disabled, mono, keepOpen, second }: {
+/** A row menu or submenu: a `role="menu"` beside its row, inside the menu's element so a click in it is not "outside".
+ *  Its keys stay in it; Escape (and ArrowLeft for a submenu) closes only it, with focus back on its row, and a press
+ *  outside it and its row closes it. `focus`: its first item takes focus (not when it opened on pointing). */
+function Popover({ children, owner, onClose, sub, focus = true }: {
+  children: ReactNode; owner: React.RefObject<HTMLElement | null>; onClose: () => void; sub?: boolean; focus?: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<CSSProperties>({});
+  // Placed before the first paint; a hidden element could not take focus.
+  useLayoutEffect(() => {
+    const row = owner.current?.getBoundingClientRect(), me = box.current?.getBoundingClientRect();
+    if (!row || !me) return;
+    const GAP = 4, MARGIN = 8; // --spacing-1, and the menus' 8 px from the window's edges
+    const out = owner.current!.closest(".ui-menu")?.getBoundingClientRect();
+    const right = sub ? row.right + GAP : (out?.right ?? row.right) + GAP;
+    const left = right + me.width > window.innerWidth - MARGIN ? Math.max(MARGIN, row.left - GAP - me.width) : right;
+    const top = Math.max(MARGIN, Math.min(row.top - GAP * 1.5, window.innerHeight - MARGIN - me.height));
+    setAt({ left, top });
+  }, [owner, sub]);
+  useLayoutEffect(() => {
+    if (focus) own(box.current, box.current)[0]?.focus();
+  }, [focus]);
+  const closing = useRef(onClose);
+  closing.current = onClose;
+  useEffect(() => {
+    const press = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !owner.current?.contains(t)) closing.current();
+    };
+    document.addEventListener("mousedown", press);
+    return () => document.removeEventListener("mousedown", press);
+  }, [owner]);
+  const close = () => {
+    onClose();
+    owner.current?.focus();
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab") return; // the menu closes
+    e.stopPropagation();
+    if (moveFocus(e, own(box.current, box.current))) return;
+    if (e.key === "Escape" || (sub && e.key === "ArrowLeft")) {
+      e.preventDefault();
+      close();
+    }
+  };
+  return (
+    <div ref={box} role="menu" data-popover className={`ui-menu ui-menu-pop${sub ? " sub" : ""}`} style={at} onKeyDown={onKeyDown}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+      {children}
+    </div>
+  );
+}
+
+/** A row that may carry a row menu (Control-click, Shift+F10 or the ContextMenu key) and a submenu (pointing at it,
+ *  a click, Enter or ArrowRight; pointing at another item of the same menu closes it, unless a name is being typed
+ *  in it). `item` draws the row's own item with the props these need. */
+function MenuRow({ rowMenu, submenu, extra, item }: {
+  rowMenu?: ReactNode;
+  submenu?: ReactNode;
+  extra?: ReactNode;
+  item: (p: { ref: React.RefObject<HTMLButtonElement | null>; onKeyDown?: (e: React.KeyboardEvent) => void; onClick?: () => void;
+    onMouseEnter?: () => void; "aria-haspopup"?: "menu"; "aria-expanded"?: boolean }) => ReactNode;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const [pop, setPop] = useState(false);
+  const [sub, setSub] = useState<false | "point" | "focus">(false);
+  useEffect(() => {
+    const parent = wrap.current?.parentElement?.closest('[role="menu"]');
+    if (!sub || !parent) return;
+    const over = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('[role^="menuitem"]') && !wrap.current?.contains(t) && !wrap.current?.querySelector("input")) setSub(false);
+    };
+    parent.addEventListener("mouseover", over);
+    return () => parent.removeEventListener("mouseover", over);
+  }, [sub]);
+  if (!rowMenu && !submenu && !extra) return <>{item({ ref })}</>;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (rowMenu && ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) {
+      e.preventDefault();
+      e.stopPropagation();
+      setPop(true);
+    } else if (submenu && e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      setSub("focus");
+    }
+  };
+  return (
+    <div ref={wrap} className="ui-menu-row" onContextMenu={rowMenu ? (e) => { e.preventDefault(); setPop(true); } : undefined}>
+      {item({ ref, onKeyDown, ...(submenu ? { onClick: () => setSub("focus"), onMouseEnter: () => setSub((o) => o || "point"),
+        "aria-haspopup": "menu" as const, "aria-expanded": !!sub } : {}) })}
+      {extra}
+      {pop && <Popover owner={ref} onClose={() => setPop(false)}>{rowMenu}</Popover>}
+      {sub && <Popover owner={ref} sub focus={sub === "focus"} onClose={() => setSub(false)}>{submenu}</Popover>}
+    </div>
+  );
+}
+
+/** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status), and
+ *  `needs` follows it in the needs-you colour. `keepOpen`: choosing it changes the open menu (shows more items) instead
+ *  of closing it. `second`: another action of the same row, an item of its own drawn over the hint while the row is
+ *  pointed at or holds focus (Paper "More windows 1"). It is hidden with opacity, so the arrow keys still reach it.
+ *  `indent`: a team inside an open folder. `rowMenu`: the items of its row menu; `submenu`: the items it opens beside it. */
+export function MenuItem({ children, onSelect, checked, hint, needs, disabled, mono, keepOpen, second, indent, rowMenu, submenu }: {
   children: ReactNode;
   onSelect?: () => void;
   checked?: boolean;
   hint?: ReactNode;
+  needs?: string;
   disabled?: boolean;
   mono?: boolean;
   keepOpen?: boolean;
   second?: { label: string; spoken: string; onSelect: () => void };
+  indent?: boolean;
+  rowMenu?: ReactNode;
+  submenu?: ReactNode;
 }) {
   const radio = checked !== undefined;
-  const item = (
-    <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
-      className="ui-menu-item" disabled={disabled} onClick={onSelect} data-keep-open={keepOpen || undefined}>
-      {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
-      <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
-      {hint !== undefined && <span className="hint">{hint}</span>}
-    </button>
-  );
-  if (!second) return item;
   return (
-    <div className="ui-menu-row">
-      {item}
-      <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-second" aria-label={second.spoken} onClick={second.onSelect}>{second.label}</button>
+    <MenuRow rowMenu={rowMenu} submenu={submenu}
+      extra={second && <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-second" aria-label={second.spoken} onClick={second.onSelect}>{second.label}</button>}
+      item={({ onClick, ...p }) => (
+        <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
+          className={`ui-menu-item${indent ? " indent" : ""}`} disabled={disabled} onClick={() => { onClick?.(); onSelect?.(); }}
+          data-keep-open={keepOpen || submenu ? true : undefined} {...p}>
+          {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
+          <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
+          <Hint hint={hint ?? (submenu ? <span aria-hidden="true">›</span> : undefined)} needs={needs} />
+        </button>
+      )} />
+  );
+}
+
+/** The right-hand text, then " · " and `needs` in the needs-you colour. */
+function Hint({ hint, needs }: { hint?: ReactNode; needs?: string }) {
+  if (hint === undefined && !needs) return null;
+  return <span className="hint">{hint}{hint !== undefined && needs ? " · " : ""}{needs && <span className="needs">{needs}</span>}</span>;
+}
+
+/** A folder of teams (Paper MenuFolder): a chevron, its name, and when closed how many teams it holds and how many need
+ *  the person. Choosing it opens or closes it and keeps the menu open. */
+export function MenuFolder({ name, open, hint, needs, onToggle, rowMenu }: {
+  name: string;
+  open: boolean;
+  hint?: string;
+  needs?: string;
+  onToggle: () => void;
+  rowMenu?: ReactNode;
+}) {
+  return (
+    <MenuRow rowMenu={rowMenu} item={(p) => (
+      <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-item ui-menu-folder" aria-expanded={open} data-keep-open
+        onClick={onToggle} {...p}>
+        <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="label">{name}</span>
+        <Hint hint={hint} needs={needs} />
+      </button>
+    )} />
+  );
+}
+
+/** A folder name typed in a menu row (New folder…, Rename folder…): Enter saves, Escape cancels, and its keys stay in
+ *  it. `error` shows under it. `onSave` answers whether the name was taken; a refused one keeps the field. */
+export function MenuNameField({ initial = "", onSave, onCancel, error }: {
+  initial?: string;
+  onSave: (name: string) => boolean | void;
+  onCancel: () => void;
+  error?: string | null;
+}) {
+  const [name, setName] = useState(initial);
+  const id = useId();
+  return (
+    <div className="ui-menu-field" role="presentation">
+      <input {...PLAIN_TEXT} type="text" aria-label="Folder name" value={name} autoFocus onFocus={(e) => e.currentTarget.select()}
+        aria-invalid={!!error || undefined} aria-describedby={error ? id : undefined} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation(); // Tab included: the menu would close under it
+          const done = (saved: boolean) => e.currentTarget.dispatchEvent(new CustomEvent("ui-name-done", { bubbles: true, detail: { saved } }));
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (onSave(name) !== false) done(true);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+            done(false);
+          }
+        }} />
+      {error && <span id={id} className="error">{error}</span>}
     </div>
   );
 }

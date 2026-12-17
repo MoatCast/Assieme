@@ -93,3 +93,55 @@ fn broken_file_with_no_good_one_asks() {
         assert_eq!(got["fixes"][k], "ask", "{k}");
     }
 }
+
+#[test]
+fn folders_are_saved_and_read_back() {
+    let (_t, file) = fresh();
+    let v =
+        json!([{"team": "notes"}, {"folder": "Northwind", "open": false, "teams": ["checkout-service", "docs-site"]}]);
+    assert!(settings::set_value("folders", &v, Some(&file)).is_ok());
+    assert_eq!(settings::load(Some(&file))["folders"], v);
+}
+
+#[test]
+fn folders_are_checked() {
+    let (_t, file) = fresh();
+    let long = "a".repeat(41);
+    let bad = [
+        json!({}),
+        json!([{"folder": ""}]),
+        json!([{"folder": " A", "open": true, "teams": ["x"]}]),
+        json!([{"folder": "A", "open": "yes", "teams": []}]),
+        json!([{"team": 1}]),
+        json!([{"folder": "A", "open": true, "teams": ["x"]}, {"folder": "a", "open": true, "teams": ["y"]}]),
+        json!([{"team": "x"}, {"folder": "A", "open": true, "teams": ["x"]}]),
+        json!([{"folder": long, "open": true, "teams": ["x"]}]),
+    ];
+    for v in bad {
+        assert!(settings::set_value("folders", &v, Some(&file)).is_err(), "{v}");
+    }
+}
+
+#[test]
+fn folders_are_cleaned_on_load() {
+    let (_t, file) = fresh();
+    let raw = json!({"folders": [
+        {"folder": "Northwind", "open": true, "teams": ["checkout-service", "notes"]},
+        {"oops": 1},
+        {"team": "docs-site"},
+        {"team": "docs-site"},
+        {"team": "notes"},
+    ]});
+    std::fs::write(&file, raw.to_string()).unwrap();
+    assert_eq!(
+        settings::load(Some(&file))["folders"],
+        json!([{"folder": "Northwind", "open": true, "teams": ["checkout-service", "notes"]}, {"team": "docs-site"}])
+    );
+}
+
+#[test]
+fn no_folders_key_until_set() {
+    let (_t, file) = fresh();
+    std::fs::write(&file, r#"{"fixes": {"nudge": "off"}}"#).unwrap();
+    assert!(settings::load(Some(&file)).get("folders").is_none());
+}

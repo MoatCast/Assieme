@@ -80,12 +80,33 @@
 .ui-menu-item .hint { flex-shrink: 0; max-width: 160px; color: var(--color-text-mute); text-align: right; } /* a long hint wraps */
 .ui-menu-item:disabled .hint { font-size: var(--text-xs); }
 .ui-menu-row { position: relative; }
+.ui-menu-row, .ui-menu-folder { -webkit-user-select: none; user-select: none; } /* a Control-click opens the row menu, never a text selection */
+.ui-menu-field input { -webkit-user-select: text; user-select: text; }
 .ui-menu-second { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 var(--spacing-2_5); border: 0; border-radius: var(--radius-row);
   background: var(--color-surface); cursor: pointer; opacity: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui);
   text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; }
-.ui-menu-row:hover .ui-menu-second, .ui-menu-row:focus-within .ui-menu-second { opacity: 1; }
-.ui-menu-row:hover .ui-menu-item, .ui-menu-row:focus-within .ui-menu-item { background: var(--color-surface); }
+.ui-menu-row:hover > .ui-menu-second, .ui-menu-row:focus-within > .ui-menu-second { opacity: 1; }
+.ui-menu-row:hover > .ui-menu-item, .ui-menu-row:focus-within > .ui-menu-item { background: var(--color-surface); }
 .ui-menu-second:hover, .ui-menu-second:focus-visible { text-decoration-color: currentColor; }
+
+/* Folders (Paper "Projects in folders: the This Mac menu"): a team inside an open folder moves in by the chevron. */
+.ui-menu-item.indent { padding-left: calc(var(--spacing-2_5) + var(--spacing-5)); }
+.ui-menu-item .hint .needs { color: var(--color-needs-you-text); }
+.ui-menu-item .hint:has(.needs) { max-width: 220px; white-space: pre; }
+.ui-menu-folder { align-items: center; }
+.ui-menu-folder .chevron { flex-shrink: 0; }
+.ui-menu-folder[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.ui-menu-folder .label { font-weight: 600; }
+/* A row menu or submenu beside its row; fixed, so a menu that scrolls doesn't clip it. */
+.ui-menu-pop { position: fixed; z-index: 31; width: var(--size-row-menu); }
+.ui-menu-pop.sub { width: var(--size-submenu); }
+/* Beside a list of choices, a plain item lines up with their names, past the ✓ column (New folder…). */
+.ui-menu-pop:has(> [role="menuitemradio"]) > .ui-menu-item[role="menuitem"] { padding-left: calc(var(--spacing-2_5) + 14px + var(--spacing-2)); }
+.ui-menu-field { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-1) var(--spacing-1); }
+.ui-menu-field input { box-sizing: border-box; min-width: 0; padding: var(--spacing-1_5) var(--spacing-2); border: 0; border-radius: var(--radius-row);
+  background: var(--color-surface); box-shadow: var(--color-text) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+.ui-menu-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-menu-field .error { padding-inline: var(--spacing-1_5); color: var(--color-needs-you-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 
 /* Choices three to a row (Paper "Team and start: the four menus", Thinking effort); the chosen one an ivory key. */
 .ui-menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--spacing-0_5); padding: 0 var(--spacing-0_5); }

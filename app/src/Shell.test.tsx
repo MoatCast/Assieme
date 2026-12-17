@@ -107,6 +107,8 @@ const pressFile = (item: "onStopTeam" | "onStopAll") => act(() => file[item]());
 beforeEach(() => {
   b.setSetting.mockReset();
   b.setSetting.mockResolvedValue({});
+  b.getSettings.mockReset();
+  b.getSettings.mockResolvedValue({ folders: [] });
   snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c")]);
 });
 
@@ -547,4 +549,321 @@ test("a window keeps its team until the service answers", async () => {
   expect(b.windowShows).not.toHaveBeenCalled();
   act(() => snap.report!(SNAP([row("alpha", "a")])));
   expect(b.windowShows).toHaveBeenLastCalledWith("alpha");
+});
+
+// Projects in folders (Paper "Projects in folders: the This Mac menu (16 Dec)")
+const NW = (open = true, teams = ["alpha"]) => ({ folder: "Northwind", open, teams });
+const withFolders = async (folders: object[]) => {
+  b.getSettings.mockResolvedValue({ folders });
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  await flush();
+};
+const menuRows = () => [...screen.getAllByRole("menu")[0].querySelectorAll<HTMLElement>(":scope [role^=menuitem]:not(.ui-menu-second)")]
+  .filter((el) => !el.closest("[data-popover]")).map((el) => `${el.classList.contains("indent") ? "  " : ""}${el.textContent}`);
+const rowMenuOf = (name: RegExp, role = "menuitemradio") => {
+  fireEvent.contextMenu(screen.getByRole(role, { name }));
+  return screen.getAllByRole("menu")[1];
+};
+const openSubmenu = () => {
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  return screen.getAllByRole("menu")[2];
+};
+
+test("with no folders the menu is as before", async () => {
+  await withFolders([]);
+  expect(screen.getAllByRole("menuitemradio").map((t) => t.textContent)).toEqual(["alpha1 agent", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
+  expect(screen.getByRole("menu").querySelectorAll("[aria-expanded]")).toHaveLength(0);
+});
+
+test("teams show inside an open folder and a closed folder shows its count and who needs you", async () => {
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c"), row("delta", "d")]);
+  await withFolders([NW(), { folder: "Side projects", open: false, teams: ["beta", "gamma", "delta"] }]);
+  expect(menuRows()).toEqual(["Northwind", "  alpha1 agent", "Side projects3 teams · 1 needs you", "New team…⌘N", "Connect a machine…", "Stop beta…⌘."]);
+  expect(screen.getByRole("menuitem", { name: /^Northwind/ }).getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a failed read keeps the last layout", async () => {
+  await withFolders([NW()]);
+  fireEvent.click(switcher());
+  b.getSettings.mockRejectedValue(new Error("no answer"));
+  fireEvent.click(switcher());
+  await flush();
+  expect(menuRows()[0]).toBe("Northwind");
+});
+
+test("the menu reads folders each time it opens", async () => {
+  await withFolders([]);
+  fireEvent.click(switcher());
+  b.getSettings.mockResolvedValue({ folders: [NW(false)] });
+  fireEvent.click(switcher());
+  await flush();
+  expect(menuRows().slice(0, 3)).toEqual(["Northwind1 team", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
+});
+
+test("toggling a folder saves whether it is open", async () => {
+  await withFolders([NW()]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Northwind/ }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(false)]);
+  expect(menuRows()[0]).toBe("Northwind1 team");
+});
+
+test("a team's row menu matches the frame", async () => {
+  await withFolders([NW()]);
+  let menu = rowMenuOf(/^alpha/);
+  expect(menu.textContent).toBe("alphaOpen in new windowMove to folder›Remove from folder");
+  expect(menu.querySelector("[role=separator]")).not.toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  menu = rowMenuOf(/^gamma/);
+  expect(menu.textContent).toBe("gammaOpen in new windowMove to folder›");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in new window" }));
+  expect(b.windowNew).toHaveBeenCalledWith("gamma");
+});
+
+test("Move to folder moves a team and saves", async () => {
+  await withFolders([NW()]);
+  rowMenuOf(/^gamma/);
+  const sub = openSubmenu();
+  expect([...sub.querySelectorAll("[role^=menuitem]")].map((i) => i.textContent)).toEqual(["Northwind", "New folder…"]);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Northwind" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(true, ["alpha", "gamma"]), { team: "beta" }]);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("Remove from folder puts the team after its folder", async () => {
+  await withFolders([NW()]);
+  rowMenuOf(/^alpha/);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from folder" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "alpha" }, { team: "beta" }, { team: "gamma" }]);
+});
+
+test("New folder… asks for a name and refuses a duplicate", async () => {
+  await withFolders([NW()]);
+  rowMenuOf(/^beta/);
+  openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.change(field, { target: { value: " northwind " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(screen.getByText("A folder with this name already exists.")).toBeInTheDocument();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: " Clients " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(), { folder: "Clients", open: true, teams: ["beta"] }, { team: "gamma" }]);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("Rename folder… and Delete folder change the folder and save", async () => {
+  await withFolders([NW()]);
+  rowMenuOf(/^Northwind/, "menuitem");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename folder…" }));
+  expect(screen.getAllByRole("menu")).toHaveLength(1);
+  const field = screen.getByRole("textbox", { name: "Folder name" }) as HTMLInputElement;
+  expect(field.value).toBe("Northwind");
+  fireEvent.change(field, { target: { value: "Clients" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("folders", [{ ...NW(), folder: "Clients" }]);
+  await flush();
+  expect(menuRows()[0]).toBe("Clients");
+  rowMenuOf(/^Clients/, "menuitem");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete folder" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("folders", [{ team: "alpha" }]);
+});
+
+test("a remote team's Move to folder lists only that machine's folders", async () => {
+  const away = (team: string) => ({ ...row(team, "x"), machine: "gpu-box", reachable: true }) as ReturnType<typeof row>;
+  snap.current = SNAP([row("alpha", "a"), away("ml"), away("ml2")]);
+  await withFolders([NW(), { folder: "GPU", open: true, teams: ["ml"] }]);
+  rowMenuOf(/^ml2/);
+  const sub = openSubmenu();
+  expect([...sub.querySelectorAll("[role^=menuitem]")].map((i) => i.textContent)).toEqual(["GPU", "New folder…"]);
+});
+
+test("two quick changes are saved in order", async () => {
+  let answer: (v: object) => void = () => {};
+  b.setSetting.mockImplementation(() => new Promise((r) => (answer = r)));
+  await withFolders([NW()]);
+  const folder = () => screen.getByRole("menuitem", { name: /^Northwind/ });
+  fireEvent.click(folder());
+  fireEvent.click(folder());
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledTimes(1);
+  await act(async () => answer({ folders: [NW(false)] }));
+  expect(b.setSetting).toHaveBeenCalledTimes(2);
+  expect(b.setSetting).toHaveBeenLastCalledWith("folders", [NW(true)]);
+  expect(menuRows()[0]).toBe("Northwind"); // the first answer doesn't undo the second change
+  await act(async () => answer({ folders: [NW(true)] }));
+  expect(menuRows()[1]).toBe("  alpha1 agent");
+});
+
+test("a failed save shows a notice and reads the folders again", async () => {
+  b.setSetting.mockRejectedValue(new Error("Assieme can't read its settings file."));
+  await withFolders([NW()]);
+  const reads = b.getSettings.mock.calls.length;
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Northwind/ }));
+  await flush();
+  expect(screen.getByTestId("notice").textContent).toBe("Assieme can't read its settings file.");
+  expect(b.getSettings.mock.calls.length).toBe(reads + 1);
+  expect(menuRows()[0]).toBe("Northwind");
+});
+
+// Reordering: Alt+arrow keys, and dragging a row (rows are 32 points tall, from the menu's top, in DOM order)
+const rects = () => {
+  const zero = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.classList.contains("ui-menu") && !this.hasAttribute("data-popover")) return { ...zero, right: 360, bottom: 600, width: 360, height: 600 };
+    const i = [...document.querySelectorAll("[data-reorder]")].indexOf(this);
+    return i < 0 ? zero : { ...zero, top: i * 32, bottom: i * 32 + 32, right: 360, width: 360, height: 32, y: i * 32 };
+  });
+};
+const rowOf = (name: RegExp) => screen.getByRole("menuitemradio", { name });
+const press = (el: HTMLElement) => fireEvent.pointerDown(el, { clientX: 100, clientY: 10, button: 0, pointerId: 1 });
+const list = () => document.querySelector<HTMLElement>("[data-reorder-list]")!;
+const moveTo_ = (x: number, y: number) => fireEvent.pointerMove(list(), { clientX: x, clientY: y, pointerId: 1 });
+const release = (x: number, y: number) => fireEvent.pointerUp(list(), { clientX: x, clientY: y, pointerId: 1 });
+
+test("Alt+ArrowDown moves the focused team one place and saves", async () => {
+  await withFolders([]);
+  const alpha = rowOf(/^alpha/);
+  alpha.focus();
+  fireEvent.keyDown(alpha, { key: "ArrowDown", altKey: true });
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "beta" }, { team: "alpha" }, { team: "gamma" }]);
+  expect(document.activeElement).toBe(rowOf(/^alpha/));
+  expect(screen.getAllByRole("menuitemradio").map((t) => t.textContent!.replace(/^✓/, "").replace(/\d.*/, ""))).toEqual(["beta", "alpha", "gamma"]);
+});
+
+test("Alt+ArrowUp on the first row does not save", async () => {
+  await withFolders([]);
+  const alpha = rowOf(/^alpha/);
+  alpha.focus();
+  fireEvent.keyDown(alpha, { key: "ArrowUp", altKey: true });
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(alpha);
+});
+
+test("a cancelled drag saves nothing", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 80); // over gamma
+  expect(document.querySelector(".reorder-row.dragging")).not.toBeNull();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(document.querySelector(".reorder-row.dragging")).toBeNull();
+  release(100, 80);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 80);
+  release(500, 80); // outside the menu
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("a drag into another machine's section is refused", async () => {
+  const spy = rects();
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b"), { ...row("ml", "x"), machine: "gpu-box", reachable: true } as ReturnType<typeof row>]);
+  await withFolders([]);
+  press(rowOf(/^alpha/));
+  moveTo_(100, 70); // over ml, the third row
+  expect(document.querySelector(".drop-before, .drop-after, .drop-into")).toBeNull();
+  release(100, 70);
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+test("a drag onto a folder moves the team into it, and the click that ends a drag keeps the menu open and selects no team", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 16); // over Northwind, the first row
+  expect(document.querySelector(".reorder-row.drop-into")?.textContent).toContain("Northwind");
+  release(100, 16);
+  fireEvent.click(rowOf(/^alpha/));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [NW(true, ["alpha", "gamma"]), { team: "beta" }]);
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  spy.mockRestore();
+});
+
+test("a dragged row lifts in place, as the frame shows, so the row under the pointer stays in view", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 16); // over Northwind, far from gamma's place
+  expect(document.querySelector<HTMLElement>(".reorder-row.dragging")!.style.transform).toBe("translate(6px, -8px)");
+  release(500, 16);
+  spy.mockRestore();
+});
+
+test("dragging a team between rows shows where it lands and saves", async () => {
+  const spy = rects();
+  await withFolders([]);
+  press(rowOf(/^gamma/));
+  moveTo_(100, 4); // the top half of alpha
+  expect(document.querySelector(".reorder-row.drop-before")?.textContent).toContain("alpha");
+  moveTo_(100, 90); // the bottom half of gamma, the last row
+  expect(document.querySelector(".reorder-row.drop-after")?.textContent).toContain("gamma");
+  moveTo_(100, 4);
+  release(100, 4);
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ team: "gamma" }, { team: "alpha" }, { team: "beta" }]);
+  spy.mockRestore();
+});
+
+test("selecting text in the rename field does not drag the folder", async () => {
+  const spy = rects();
+  await withFolders([NW()]);
+  rowMenuOf(/^Northwind/, "menuitem");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.pointerDown(field, { clientX: 100, clientY: 10, button: 0, pointerId: 1 });
+  moveTo_(100, 80);
+  expect(document.querySelector(".reorder-row.dragging")).toBeNull();
+  release(100, 80);
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+test("New folder… with the name of a folder hidden here moves the team into it", async () => {
+  await withFolders([{ folder: "Work", open: true, teams: ["gone"] }]);
+  rowMenuOf(/^beta/);
+  openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.change(field, { target: { value: "work" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("folders", [{ folder: "Work", open: true, teams: ["gone", "beta"] }, { team: "alpha" }, { team: "gamma" }]);
+});
+
+test("no change is saved before the folders have been read once", async () => {
+  b.getSettings.mockRejectedValue(new Error("no answer"));
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  await flush();
+  rowMenuOf(/^beta/);
+  openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+  const field = screen.getByRole("textbox", { name: "Folder name" });
+  fireEvent.change(field, { target: { value: "Clients" } });
+  const reads = b.getSettings.mock.calls.length;
+  fireEvent.keyDown(field, { key: "Enter" });
+  await flush();
+  expect(b.setSetting).not.toHaveBeenCalled();
+  expect(screen.getByTestId("notice").textContent).toBe("Assieme couldn’t read your folders, so it kept them as they are. Try again in a moment.");
+  expect(b.getSettings.mock.calls.length).toBe(reads + 1);
 });
