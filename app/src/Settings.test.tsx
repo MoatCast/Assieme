@@ -339,7 +339,7 @@ test("Your assistants lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Your assistants");
-  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Every change asks you first.");
+  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering is free. Spending, merging and permanent changes ask you first.");
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");

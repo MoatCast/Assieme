@@ -42,7 +42,7 @@ export default function PhoneGuide({ apps, onClose, onValues }: { apps: Assistan
           <h2>Use your session from your phone</h2>
           <p className="big">
             Carry on in the Claude Code or Codex session you designed your team in. Assieme is
-            already there, so from your phone you can do what you do here. Every change asks you first.
+            already there, so from your phone you can do what you do here. Steering is free. Spending, merging and permanent changes ask you first.
           </p>
         </div>
         {SESSIONS.map((s) => (
