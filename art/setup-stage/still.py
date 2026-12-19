@@ -41,6 +41,11 @@ def sprite(who, name):
 HELD = ("score-open", "score-shut", "baton-raised")  # the held poses stand on a taller podium (rows 51-55)
 
 
+# The conductor is drawn in place on the small podium in his frames (bottom row x 17-38), so one x anchor serves every
+# motion and pose: that podium's centre. Anchoring each motion on its own box slid him 2-6 window px between motions.
+CONDUCTOR_X = 28.0
+
+
 def podium_rows(name):
     """How many bottom rows of a conductor frame are his own small podium."""
     return 5 if name in HELD else 2

@@ -50,7 +50,7 @@ def anchor_frames(boxes):
     """Append each frame's x anchor. A character drawn in place keeps its body at one canvas x in every pose, so one
     anchor serves all its poses: the centre of its standing pose's box (placements keep their old centre). Anything
     without a standing pose (the conductor, props) takes the centre of its animation's union box."""
-    ref = {}
+    ref = {"conductor": still.CONDUCTOR_X}
     for k, b in boxes.items():
         who, _, name = k.partition("/")
         if name in REFERENCE and who not in ref:

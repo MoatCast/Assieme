@@ -15,6 +15,8 @@ import sys
 
 from PIL import Image
 
+import still
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 HEX = [l.strip() for l in open(os.path.join(REPO, "art/palette/assieme.hex")) if l.strip()]
@@ -64,8 +66,9 @@ def check_manifest(path):
 
 def check_anchors(boxes):
     """Frames must not slide: a character with a standing pose (stand-case, stand) shares one x anchor across all its
-    poses, the centre of that pose's box; anything else shares one per animation (name-N), the centre of its union box."""
-    ref = {}
+    poses, the centre of that pose's box; the conductor shares one, his small podium's centre; anything else shares one
+    per animation (name-N), the centre of its union box."""
+    ref = {"conductor": still.CONDUCTOR_X}
     for k, b in boxes.items():
         who, _, name = k.partition("/")
         if name in ("stand-case", "stand") and who not in ref:
