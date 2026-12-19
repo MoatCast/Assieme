@@ -18,7 +18,8 @@
   "playing_group": "21ca2a33-508d-44fc-9f71-81b810f8e430",
   "needs_you_raise_v2": "a59e0810-14f8-4723-a390-c2ad17dbc6a4",
   "stopped_v2": "1b663ab7-c9b0-4a9f-be7d-d2e090173a3c",
-  "stopped_v4": "01d504fb-1147-4c4f-ac91-771dde641ae4"
+  "stopped_v4": "01d504fb-1147-4c4f-ac91-771dde641ae4",
+  "resting_v2": "19 Dec (BAND-5): edit_image_pro_flash of bass/idle.png, job 484d78f5-27bd-42f6-8ac5-a4cd49ab9a19 (seed 7), so resting keeps playing's position and angle; the leftover bow hand and a second left hand patched in PixelLab's editor (14 px). The old resting is bass/resting-v1.png."
  },
  "timpani": {
   "character": "26867b18-5683-4dd2-9b4c-20c38155c0f9",
