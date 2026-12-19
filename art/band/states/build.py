@@ -62,6 +62,7 @@ PAL = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in PALETTE]  # no cor
 HEX = [l.strip() for l in open(os.path.join(HERE, "..", "..", "palette", "assieme.hex")) if l.strip()]
 ASSIEME = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in HEX]
 PASS = json.load(open(os.path.join(HERE, "palette-map.json")))  # musician -> {built colour: palette colour}
+# "badge": the Needs you badge's colours as the shipped band's pass maps them, for every musician (3c4b661f)
 # The box (left, top, right, bottom, inclusive) whose pixels each musician's resting-1 takes from one row higher.
 BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 18, 25, 23), "flute": (18, 16, 27, 20),
           "pianist": (3, 20, 14, 25), "reviewer": (8, 19, 24, 24), "timpani": (4, 14, 11, 21),
@@ -86,7 +87,7 @@ ASSIEME_LAB = [(lab(c), c) for c in ASSIEME]
 def to_palette(im, name):
     """The last step: every pixel on the Assieme palette (the musician's recorded pass, else the nearest in CIELAB)."""
     known = {tuple(int(k[i:i + 2], 16) for i in (1, 3, 5)): tuple(int(v[i:i + 2], 16) for i in (1, 3, 5))
-             for k, v in PASS.get(name, {}).items()}
+             for k, v in {**PASS["badge"], **PASS.get(name, {})}.items()}
     out = im.copy()
     px = out.load()
     for y in range(out.height):
