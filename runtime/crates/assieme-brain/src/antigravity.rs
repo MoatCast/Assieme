@@ -3,14 +3,14 @@
 //! Antigravity loads MCP servers only from the person's own settings or from a plugin, so its agents get the team tools
 //! through a small plugin Assieme builds here and installs only when the person says yes (Paper "v2 — Antigravity:
 //! connect Assieme"). The plugin also shows in the person's own Antigravity sessions, where the tools read team status
-//! and ask before changing anything. Hooks and permissions don't need it: they go per agent (see `launch`).
+//! and steer; spending, merging and permanent changes ask first. Hooks and permissions don't need it: they go per agent (see `launch`).
 use crate::prelude::*;
 use crate::setup::{SetupError, TIMEOUT};
 use serde_json::json;
 use std::process::Command;
 
 const NAME: &str = "assieme";
-const DESCRIPTION: &str = "Assieme's team tools for the agents it starts. In your own sessions they read team status and ask before changing anything.";
+const DESCRIPTION: &str = "Assieme's team tools for the agents it starts. In your own sessions they read and steer your teams; spending, merging and permanent changes ask you first.";
 
 pub fn plugin_dir() -> PathBuf {
     crate::quiet::state_dir().join("agy-plugin")

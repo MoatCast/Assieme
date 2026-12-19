@@ -1,0 +1,37 @@
+[
+  {
+    "id": "notes@example",
+    "version": "3.1.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/Users/me/.claude/plugins/cache/example/notes/3.1.0",
+    "installedAt": "2026-12-14T00:46:36.431Z",
+    "lastUpdated": "2026-12-14T00:46:36.431Z",
+    "projectEnabled": false,
+    "mcpServers": {}
+  },
+  {
+    "id": "assieme@assieme",
+    "version": "1.0.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/Users/me/.claude/plugins/cache/assieme/assieme/1.0.0",
+    "readFromFolder": "/Users/me/.local/state/assieme/assistants-plugin/plugin",
+    "folderVersion": "1.0.0",
+    "installedAt": "2026-11-21T17:29:38.723Z",
+    "lastUpdated": "2026-11-21T17:29:38.723Z",
+    "mcpServers": {
+      "assieme": {
+        "command": "/Applications/Assieme.app/Contents/Resources/asm/Assieme Core.app/Contents/MacOS/assieme-core",
+        "args": [
+          "mcp"
+        ],
+        "env": {
+          "ASSIEME_CLIENT_ASKS": "1"
+        }
+      }
+    },
+    "mcpServerNamespace": "assieme",
+    "projectEnabled": false
+  }
+]

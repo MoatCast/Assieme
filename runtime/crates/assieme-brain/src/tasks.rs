@@ -349,14 +349,14 @@ fn s_of<'a>(c: &'a Value, k: &str) -> &'a str {
     c[k].as_str().unwrap_or("")
 }
 
-const TOLD: &str = "New task from the person, card {id} on the board: {title}\n\nCall set_task when you start it (doing) and when it is committed and ready to look at (review).";
+const TOLD: &str = "New task, card {id} on the board: {title}\n\nCall set_task when you start it (doing) and when it is committed and ready to look at (review).";
 
 /// The team boards: each card joined with what is true right now about its agent and branch.
 pub struct Board {
-    brain: Arc<Brain>,
-    reviews: Arc<Review>,
-    me: Box<Me>,
-    rt: Runtime,
+    pub(crate) brain: Arc<Brain>,
+    pub(crate) reviews: Arc<Review>,
+    pub(crate) me: Box<Me>,
+    pub(crate) rt: Runtime,
 }
 
 impl Board {
@@ -429,8 +429,17 @@ impl Board {
         let built = self.brain.map(team)?;
         let pane = built["panes"].as_array().and_then(|ps| ps.iter().find(|p| p["role"] == role));
         let Some(p) = pane.filter(|p| p["live"] == true && p["reachable"] != false) else { return Ok(false) };
+        // a paused agent gets the note when it carries on; a prompt on screen could take the text as its answer
+        let held = |r: std::io::Result<bool>| r.map_err(|e| BrainError::new(e.to_string()));
+        if held(crate::budget::hold(team, role, "you", text))? || held(crate::fixes::hold(team, role, "you", text))? {
+            return Ok(false);
+        }
+        let address = p["address"].as_str().unwrap_or("");
+        if crate::steer::check(team, role, address, &self.rt).is_err() {
+            return Ok(false);
+        }
         let from = quiet::Sender { name: "the board", caller: None };
-        let detail = match quiet::send_or_hold(&self.rt, p["address"].as_str().unwrap_or(""), text, &from)? {
+        let detail = match quiet::send_or_hold(&self.rt, address, text, &from)? {
             quiet::Went::Now(_) => String::new(),
             quiet::Went::Held => quiet::held_line(role),
         };
@@ -474,8 +483,7 @@ impl Board {
     pub fn r#move(&self, team: &str, id: &str, status: &str) -> Result<Value, BrainError> {
         let c = undoable(team, id, || r#move(team, id, status, None, false, None))?;
         let mut out = shown(&c);
-        let text =
-            format!("The person moved card {} to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
+        let text = format!("Card {} was moved to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
         out["told"] =
             json!(status == "done" && self.tell(team, c["role"].as_str(), &text, "You moved its task to Done.")?);
         Ok(out)
@@ -502,7 +510,7 @@ impl Board {
         let mut out = shown(&was);
         let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
         let text = format!(
-            "The person moved card {} back out of Done ({}): {}.",
+            "Card {} was moved back out of Done ({}): {}.",
             s_of(&was, "id"),
             s_of(&was, "status"),
             s_of(&was, "title")
@@ -513,7 +521,7 @@ impl Board {
         let given = replaced.as_ref().and_then(|r| r["role"].as_str()).filter(|r| Some(*r) != was["role"].as_str());
         if let Some(given) = given {
             let text = format!(
-                "The person took card {} back: {}. It is no longer yours; stop working on it.",
+                "Card {} was taken back: {}. It is no longer yours; stop working on it.",
                 s_of(&was, "id"),
                 s_of(&was, "title")
             );

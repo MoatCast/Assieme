@@ -12,7 +12,9 @@ pub const MAX_ROWS: usize = 500;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
-const TITLES: [(&str, &str); 12] = [
+const TITLES: [(&str, &str); 14] = [
+    ("interrupt", "Interrupted {}"),
+    ("keys", "Pressed keys for {}"),
     ("quiet", "Started holding notes from {}"),
     ("compact", "Freed up memory for {}"),
     ("nudge", "Asked {} to try another way"),

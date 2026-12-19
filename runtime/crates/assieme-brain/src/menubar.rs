@@ -745,7 +745,7 @@ impl Menubar {
             (
                 "needs.dismiss",
                 Box::new(move |p, _| {
-                    Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), &marks, None))
+                    Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), Some(&marks), None))
                 }),
             ),
             ("notifications.pause", on(&this, |m, _| Ok(m.pause()))),

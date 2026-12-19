@@ -23,6 +23,7 @@ const APPS: [(&str, &str, &str); 3] = [
 const FINISH_IN_APP: &str = "Finish in the Claude app’s install window.";
 const QUIT_APP: &str = "Quit the Claude app, then open Settings here again to remove its old Assieme entry.";
 const REMOVE_IN_APP: &str = "Remove it in the Claude app: Settings → Extensions → Assieme.";
+const APP_OUTDATED: &str = "An older version is installed. Install it again to update.";
 
 fn cli_of(app: &str) -> Option<&'static str> {
     match app {
@@ -69,23 +70,99 @@ fn desktop_open() -> bool {
     quiet(&["pgrep", "-x", "Claude"])
 }
 
-fn installed(app: &str, exe: Option<&str>) -> bool {
+/// The version of the plugin an app has installed and turned on.
+fn installed_version(app: &str, exe: Option<&str>) -> Option<String> {
     match (app, exe) {
-        ("claude-code", Some(exe)) => cli(&[exe, "plugin", "list", "--json"])
-            .ok()
-            .and_then(|out| serde_json::from_str::<Vec<Value>>(&out).ok())
-            .is_some_and(|plugins| plugins.iter().any(|p| p["id"] == PLUGIN)),
-        // `codex plugin list` refuses to run while any configured marketplace is broken, so its own config is read
-        ("codex", Some(_)) => std::fs::read_to_string(Path::new(&crate::rules::home()).join(".codex/config.toml"))
-            .ok()
-            .and_then(|t| t.parse::<toml::Table>().ok())
-            .is_some_and(|t| t["plugins"][PLUGIN]["enabled"].as_bool() == Some(true)),
-        ("claude-app", _) => load(&support().join("extensions-installations.json")).is_some_and(|f| {
-            f.get("extensions").and_then(Value::as_object).is_some_and(|exts| {
-                exts.iter().any(|(id, e)| id.starts_with("local.mcpb.") && e["manifest"]["name"] == NAME)
-            })
-        }),
-        _ => false,
+        ("claude-code", Some(exe)) => claude_code_version(&cli(&[exe, "plugin", "list", "--json"]).ok()?),
+        // `codex plugin list` refuses to run while any configured marketplace is broken, so its own files are read
+        ("codex", Some(_)) => codex_version(&codex_home()),
+        ("claude-app", _) => app_version(&support()),
+        _ => None,
+    }
+}
+
+/// From `claude plugin list --json`.
+fn claude_code_version(list: &str) -> Option<String> {
+    let plugins: Vec<Value> = serde_json::from_str(list).ok()?;
+    let p = plugins.iter().find(|p| p["id"] == PLUGIN && p["enabled"] != false)?;
+    p["version"].as_str().map(String::from)
+}
+
+fn codex_home() -> PathBuf {
+    std::env::var_os("CODEX_HOME").map_or_else(|| Path::new(&crate::rules::home()).join(".codex"), PathBuf::from)
+}
+
+/// From Codex's config (turned on) and its plugin cache (the version folder).
+fn codex_version(home: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(home.join("config.toml")).ok()?.parse::<toml::Table>().ok()?;
+    if config.get("plugins")?.get(PLUGIN)?.get("enabled")?.as_bool() != Some(true) {
+        return None;
+    }
+    let cached = std::fs::read_dir(home.join("plugins/cache").join(NAME).join(NAME)).ok()?;
+    let newest =
+        cached.flatten().filter(|e| e.path().is_dir()).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+    newest.map(|e| e.file_name().to_string_lossy().into_owned())
+}
+
+/// From the Claude app's list of extensions, unless it is turned off in its settings.
+fn app_version(support: &Path) -> Option<String> {
+    let all = load(&support.join("extensions-installations.json"))?;
+    let (id, e) = all
+        .get("extensions")?
+        .as_object()?
+        .iter()
+        .find(|(id, e)| id.starts_with("local.mcpb.") && e["manifest"]["name"] == NAME)?;
+    let settings = load(&support.join("Claude Extensions Settings").join(format!("{id}.json")));
+    if settings.is_some_and(|s| s.get("isEnabled") == Some(&Value::Bool(false))) {
+        return None;
+    }
+    e["manifest"]["version"].as_str().or(e["version"].as_str()).map(String::from)
+}
+
+fn market() -> PathBuf {
+    crate::quiet::state_dir().join("assistants-plugin")
+}
+
+/// Whether the plugin in `market` was written by this `asm`: another copy of Assieme (a build being tested, say) never
+/// takes over the person's plugin.
+fn ours(market: &Path, exe: &Path) -> bool {
+    let Some(mcp) = load(&market.join("plugin/.mcp.json")) else { return false };
+    let named = mcp.get("mcpServers").and_then(|s| s[NAME]["command"].as_str()).map(PathBuf::from);
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    named.is_some_and(|n| real(&n).is_some() && real(&n) == real(exe))
+}
+
+/// At the brain's start: a plugin written by this `asm` follows its version, and the apps that have it update.
+/// A failure is told on stderr and tried again at the next start.
+pub fn refresh() {
+    let (market, exe) = (market(), crate::plugin::exe());
+    if !ours(&market, Path::new(&exe)) {
+        return;
+    }
+    let want = crate::plugin::version(&exe);
+    let written = load(&market.join("plugin/.claude-plugin/plugin.json"))
+        .and_then(|p| p.get("version").and_then(Value::as_str).map(String::from));
+    if written.as_deref() != Some(want.as_str())
+        && let Err(e) = crate::plugin::build(&market)
+    {
+        eprintln!("assieme: rewriting the assistants' plugin failed: {}", e.message);
+        return;
+    }
+    for (app, steps) in [
+        ("claude-code", &[&["plugin", "marketplace", "update", NAME][..], &["plugin", "update", PLUGIN]][..]),
+        ("codex", &[&["plugin", "add", PLUGIN][..]][..]),
+    ] {
+        let Some(path) = cli_of(app).and_then(crate::setup::agent_path) else { continue };
+        let path = path.to_string_lossy();
+        if installed_version(app, Some(&path)).is_none_or(|v| v == want) {
+            continue;
+        }
+        for step in steps {
+            if let Err(e) = cli(&[&[path.as_ref()], *step].concat()) {
+                eprintln!("assieme: updating the plugin in {app} failed: {e}");
+                break;
+            }
+        }
     }
 }
 
@@ -108,16 +185,24 @@ fn drop_old_app_entry() -> Result<Option<String>, String> {
 }
 
 fn status(problem: Option<(&str, String)>) -> Value {
+    let exe = crate::plugin::exe();
+    let (want, mine) = (crate::plugin::version(&exe), ours(&market(), Path::new(&exe)));
     let rows = APPS.map(|(app, label, kind)| {
         let exe = cli_of(app).and_then(crate::setup::agent_path);
         let exe = exe.as_deref().and_then(Path::to_str);
         let available = if cli_of(app).is_some() { exe.is_some() } else { support().is_dir() };
-        let installed = available && installed(app, exe);
+        let version = available.then(|| installed_version(app, exe)).flatten();
+        let installed = version.is_some();
+        let outdated = version.is_some_and(|v| v != want) && mine;
         let mut problem = problem.as_ref().filter(|(a, _)| *a == app).map(|(_, p)| p.clone());
         if app == "claude-app" && installed && problem.is_none() {
             problem = drop_old_app_entry().unwrap_or(None);
         }
-        let mut row = json!({"app": app, "label": label, "kind": kind, "available": available, "installed": installed});
+        if app == "claude-app" && outdated && problem.is_none() {
+            problem = Some(APP_OUTDATED.into());
+        }
+        let mut row = json!({"app": app, "label": label, "kind": kind, "available": available, "installed": installed,
+            "outdated": outdated});
         if let Some(p) = problem {
             row["problem"] = json!(p);
         }
@@ -132,7 +217,7 @@ fn check(params: &Value) -> Result<(&'static str, &'static str), BrainError> {
 }
 
 fn install(app: &str) -> Result<Option<String>, String> {
-    let market = crate::quiet::state_dir().join("assistants-plugin");
+    let market = market();
     let built = crate::plugin::build(&market).map_err(|e| e.message)?;
     let Some(name) = cli_of(app) else {
         if !support().is_dir() {
@@ -140,7 +225,8 @@ fn install(app: &str) -> Result<Option<String>, String> {
         }
         let problem = drop_old_app_entry()?;
         cli(&["open", built["extension"].as_str().unwrap_or_default()])?; // the app's own install window
-        return Ok(problem.or_else(|| (!installed(app, None)).then(|| FINISH_IN_APP.to_string())));
+        let current = installed_version(app, None).is_some_and(|v| v == crate::plugin::version(&crate::plugin::exe()));
+        return Ok(problem.or_else(|| (!current).then(|| FINISH_IN_APP.to_string())));
     };
     let Some(exe) = crate::setup::agent_path(name) else {
         return Ok(Some(format!(
@@ -154,7 +240,13 @@ fn install(app: &str) -> Result<Option<String>, String> {
         cli(&[&[&exe, "mcp", "remove"], scope, &[NAME]].concat())?; // the old Connect button's entry
     }
     quiet(&[&exe, "plugin", "marketplace", "add", &market.to_string_lossy()]); // already added: fine
-    cli(&[&exe, "plugin", if app == "claude-code" { "install" } else { "add" }, PLUGIN])?;
+    // installed in another version: Claude Code updates it in place ("Install again"); Codex's add does either
+    if app == "claude-code" && installed_version(app, Some(&exe)).is_some() {
+        cli(&[&exe, "plugin", "marketplace", "update", NAME])?;
+        cli(&[&exe, "plugin", "update", PLUGIN])?;
+    } else {
+        cli(&[&exe, "plugin", if app == "claude-code" { "install" } else { "add" }, PLUGIN])?;
+    }
     Ok(None)
 }
 
@@ -182,4 +274,65 @@ pub fn handlers() -> Handlers {
         ("assistants.install", act("install", install)),
         ("assistants.remove", act("remove", remove)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_assieme_that_installed_the_plugin_refreshes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (market, exe) = (dir.path().join("market"), dir.path().join("asm"));
+        std::fs::write(&exe, "").unwrap();
+        assert!(!ours(&market, &exe), "no market folder");
+        let names = |program: &Path| {
+            let mcp = json!({"mcpServers": {NAME: {"command": program, "args": ["mcp"]}}});
+            std::fs::create_dir_all(market.join("plugin")).unwrap();
+            std::fs::write(market.join("plugin/.mcp.json"), mcp.to_string()).unwrap();
+        };
+        let other = dir.path().join("other-asm");
+        std::fs::write(&other, "").unwrap();
+        names(&other);
+        assert!(!ours(&market, &exe), "another program");
+        std::os::unix::fs::symlink(&exe, dir.path().join("link")).unwrap();
+        names(&dir.path().join("link"));
+        assert!(ours(&market, &exe), "the same file");
+    }
+
+    #[test]
+    fn installed_version() {
+        let recorded =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/claude_plugin_list.json"));
+        let list = recorded.unwrap();
+        assert_eq!(claude_code_version(&list).as_deref(), Some("1.0.0"));
+        let mut off: Vec<Value> = serde_json::from_str(&list).unwrap();
+        off[1]["enabled"] = json!(false);
+        assert_eq!(claude_code_version(&json!(off).to_string()), None);
+        off.remove(1);
+        assert_eq!(claude_code_version(&json!(off).to_string()), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let codex = dir.path().join("codex");
+        std::fs::create_dir_all(codex.join("plugins/cache/assieme/assieme/1.0.0")).unwrap();
+        assert_eq!(codex_version(&codex), None, "no config");
+        let on = "[plugins.\"assieme@assieme\"]\nenabled = true\n";
+        std::fs::write(codex.join("config.toml"), on).unwrap();
+        assert_eq!(codex_version(&codex).as_deref(), Some("1.0.0"));
+        std::fs::write(codex.join("config.toml"), on.replace("true", "false")).unwrap();
+        assert_eq!(codex_version(&codex), None);
+
+        let support = dir.path().join("Claude");
+        assert_eq!(app_version(&support), None);
+        let installs = json!({"extensions": {"local.mcpb.assieme.assieme": {"id": "local.mcpb.assieme.assieme",
+            "version": "1.0.0", "manifest": {"name": NAME, "version": "1.0.0"}}}});
+        std::fs::create_dir_all(support.join("Claude Extensions Settings")).unwrap();
+        std::fs::write(support.join("extensions-installations.json"), installs.to_string()).unwrap();
+        assert_eq!(app_version(&support).as_deref(), Some("1.0.0"));
+        let settings = support.join("Claude Extensions Settings/local.mcpb.assieme.assieme.json");
+        std::fs::write(&settings, r#"{"isEnabled": false}"#).unwrap();
+        assert_eq!(app_version(&support), None, "turned off");
+        std::fs::write(&settings, r#"{"isEnabled": true}"#).unwrap();
+        assert_eq!(app_version(&support).as_deref(), Some("1.0.0"));
+    }
 }

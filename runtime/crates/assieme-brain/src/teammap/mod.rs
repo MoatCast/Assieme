@@ -294,6 +294,11 @@ impl Brain {
         Ok(json!({"team": team_name, "strip": built["strip"], "panes": reachable}))
     }
 
+    #[cfg(test)]
+    pub(crate) fn answers(&self) -> &Answers {
+        &self.answers
+    }
+
     pub fn act(&self, team_name: &str, role: &str, fix: &str, button: &str, by: &str) -> Result<Value, BrainError> {
         if fix == format!("fixpause:{team_name}/{role}") && button == "resume" {
             return Ok(fixes::resume(team_name, role, &self.rt, None, None, by)); // it logs its own row; a second press does nothing
@@ -394,6 +399,7 @@ impl Brain {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let (address, cwd) = (text(&row, "address"), quiet::real(text(&row, "cwd")));
+        crate::steer::check(team_name, role, address, &self.rt)?;
         let got = quiet::send_now(&self.rt, address, &cwd, role, quiet::SEND_NOW_FOR);
         if got.sent > 0 {
             live::record(live::Record {
@@ -486,8 +492,9 @@ impl Brain {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
-        let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
         let address = util::text(&row, "address");
+        crate::steer::check(team_name, role, address, &self.rt)?;
+        let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
         let sent = quiet::send_or_hold(&self.rt, address, text, &quiet::Sender { name: "you", caller: None });
         live::record(live::Record {
             action: "hint",

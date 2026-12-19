@@ -167,45 +167,53 @@ impl FakeCore {
     ) -> FakeCore {
         let listener = UnixListener::bind(sock).unwrap();
         let log = Arc::new(Mutex::new(vec![]));
-        let kept = log.clone();
         let answers = Arc::new(Mutex::new(answers));
-        let shared = answers.clone();
         let each: Arc<Mutex<HashMap<&'static str, (usize, Each)>>> = Arc::default();
-        let by_turn = each.clone();
         let refused = Refusals::default();
-        let refusing = refused.clone();
-        std::thread::spawn(move || {
-            for conn in listener.incoming().flatten() {
-                let mut conn = BufReader::new(conn);
-                let mut line = String::new();
-                while conn.read_line(&mut line).unwrap_or(0) > 0 {
-                    let req: Value = serde_json::from_str(&line).unwrap();
-                    kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
-                    let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
-                    let method = req["method"].as_str().unwrap_or_default();
-                    let kind = refusing.lock().unwrap().get(method).copied();
-                    let turn = by_turn.lock().unwrap().get_mut(method).map(|(n, f)| {
-                        *n += 1;
-                        f(*n, &req["params"])
-                    });
-                    let answer = turn.or_else(|| shared.lock().unwrap().get(method).cloned());
-                    let reply = match answer {
-                        _ if kind.is_some() => {
-                            let (kind, message) = kind.unwrap();
-                            json!({"jsonrpc": "2.0", "id": req["id"],
-                                   "error": {"code": -32000, "message": message, "data": {"kind": kind}}})
-                        }
-                        Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
-                        Some(_) => {
-                            json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": message}})
-                        }
-                        None => {
-                            json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "no method"}})
-                        }
-                    };
-                    let _ = conn.get_mut().write_all(format!("{reply}\n").as_bytes());
-                    line.clear();
+        let (kept, shared, by_turn, refusing) = (log.clone(), answers.clone(), each.clone(), refused.clone());
+        // the reply to one request, logged
+        let reply = Arc::new(move |req: &Value| -> Value {
+            kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
+            let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
+            let method = req["method"].as_str().unwrap_or_default();
+            let kind = refusing.lock().unwrap().get(method).copied();
+            let turn = by_turn.lock().unwrap().get_mut(method).map(|(n, f)| {
+                *n += 1;
+                f(*n, &req["params"])
+            });
+            let answer = turn.or_else(|| shared.lock().unwrap().get(method).cloned());
+            match answer {
+                _ if kind.is_some() => {
+                    let (kind, message) = kind.unwrap();
+                    json!({"jsonrpc": "2.0", "id": req["id"],
+                           "error": {"code": -32000, "message": message, "data": {"kind": kind}}})
                 }
+                Some(result) if !refused => json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
+                Some(_) => json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": message}}),
+                None => json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "no method"}}),
+            }
+        });
+        let ended = log.clone();
+        std::thread::spawn(move || {
+            // each connection on its own thread: a viewer stays attached while other calls come and go
+            for conn in listener.incoming().flatten() {
+                let (reply, ended) = (reply.clone(), ended.clone());
+                std::thread::spawn(move || {
+                    let mut conn = BufReader::new(conn);
+                    let mut line = String::new();
+                    while conn.read_line(&mut line).unwrap_or(0) > 0 {
+                        let req: Value = serde_json::from_str(&line).unwrap();
+                        if req["method"] == "hello" && req["params"]["framed"] == true {
+                            let hello = json!({"jsonrpc": "2.0", "id": req["id"], "result": {"framed": true}});
+                            let _ = conn.get_mut().write_all(format!("{hello}\n").as_bytes());
+                            framed(&mut conn, &*reply);
+                            ended.lock().unwrap().push(json!({"method": "closed", "params": null}));
+                            return;
+                        }
+                        let _ = conn.get_mut().write_all(format!("{}\n", reply(&req)).as_bytes());
+                        line.clear();
+                    }
+                });
             }
         });
         FakeCore { log, answers, each, refused }
@@ -236,5 +244,29 @@ impl FakeCore {
     /// The params of every request for `method` (`terminal.send`, `terminal.kill`, `terminal.run`, ...).
     pub fn calls(&self, method: &str) -> Vec<Value> {
         self.log.lock().unwrap().iter().filter(|r| r["method"] == method).map(|r| r["params"].clone()).collect()
+    }
+}
+
+/// The core's framed mode, as a viewer uses it: requests on channel 0 are answered there; other frames are dropped.
+fn framed(conn: &mut BufReader<std::os::unix::net::UnixStream>, reply: &dyn Fn(&Value) -> Value) {
+    use assieme_core::wire;
+    use std::io::Read;
+    loop {
+        let mut header = [0u8; wire::HEADER];
+        if conn.read_exact(&mut header).is_err() {
+            return;
+        }
+        let Ok((channel, kind, len)) = wire::decode_header(&header) else { return };
+        let mut payload = vec![0; len];
+        if conn.read_exact(&mut payload).is_err() {
+            return;
+        }
+        if (channel, kind) == (0, wire::DATA) {
+            let req: Value = serde_json::from_slice(&payload).unwrap();
+            let answer = reply(&req).to_string();
+            if conn.get_mut().write_all(&wire::encode(0, wire::DATA, answer.as_bytes())).is_err() {
+                return;
+            }
+        }
     }
 }

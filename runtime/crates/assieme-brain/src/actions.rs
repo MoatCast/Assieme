@@ -77,6 +77,16 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("app.open", "Shows Assieme's window, on an agent, its review, Settings or New team.", &[("team", "optional team name"), ("role", "optional agent name in the team"), ("view", "optional: terminals, review, settings or new_team")], true),
+    ("app.quit", "Quits Assieme as Stop agents and quit does: its agents on this Mac and its background service stop, and their work stays in their copies.", &[("stops", "every agent it stops, as team/agent")], true),
+    ("service.status", "Shows the state of Assieme's background service and the end of its log.", &[], false),
+    ("service.restart", "Restarts Assieme's background service. Agents keep running.", &[], true),
+    ("review.test_command", "Shows the team's test command, or the one its agents ran most today.", &[("team", "team name")], false),
+    ("review.set_test_command", "Sets the command Assieme runs to test this team's work.", &[("team", "team name"), ("command", "one command, such as just check")], true),
+    ("review.run_tests", "Runs this test command on the team's machine, on a copy of the agent's last commit. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
+    ("reviewer.sources", "Lists the models that can check an agent's work before review.", &[], false),
+    ("reviewer.status", "Shows which model checks reviews, and whether it answers.", &[], false),
+    ("reviewer.choose", "Chooses the model that checks reviews. A computer on the network is paired in Settings first.", &[("source", "one from reviewer.sources, or {\"kind\": \"none\"}")], true),
     ("budget.warn_at", "Tells you when a team reaches a share of its daily limit.", &[("team", "team name"), ("percent", "1 to 99, or null for off")], true),
     ("budget.allow_more", "Allows more tokens for today only; a pause at that limit carries on.", &[("team", "team name"), ("scope", "* for the team or an agent name"), ("tokens", "how many more")], true),
     ("brief.get", "Shows a team’s shared brief: goal, decisions and rules.", &[("team", "team name")], false),
@@ -132,6 +142,15 @@ pub static CATALOGUE: LazyLock<BTreeMap<&'static str, Action>> = LazyLock::new(|
         .collect()
 });
 
+/// The changes an assistant makes without asking the person: a hint, and cards on a team's board. A new change asks.
+pub const FREE: &[&str] =
+    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo", "app.open"];
+
+/// Whether this action needs the person's yes.
+pub fn asks(name: &str) -> bool {
+    CATALOGUE.get(name).is_some_and(|a| a.changes) && !FREE.contains(&name)
+}
+
 // Set in the server entry of the plugin, the Claude app extension and the Codex plugin: the client asks before each
 // change tool, so its own prompt is the person's yes. Here so the brain needn't load the SDK.
 pub const CLIENT_ASKS: &str = "ASSIEME_CLIENT_ASKS";
@@ -140,7 +159,7 @@ pub const CLIENT_ASKS: &str = "ASSIEME_CLIENT_ASKS";
 fn listing(filter: &str) -> Value {
     let f = filter.to_lowercase();
     CATALOGUE.iter().filter(|(n, a)| n.contains(&f) || a.description.to_lowercase().contains(&f)).map(|(n, a)| {
-        json!({"name": n, "description": a.description, "params": a.params.iter().copied().collect::<BTreeMap<_, _>>(), "changes": a.changes})
+        json!({"name": n, "description": a.description, "params": a.params.iter().copied().collect::<BTreeMap<_, _>>(), "changes": a.changes, "asks": asks(n)})
     }).collect()
 }
 
@@ -203,6 +222,30 @@ mod tests {
             (read("team.view"), read("brief.get")),
             (json!("password: <secret>"), json!("password: hunter2222"))
         );
+    }
+
+    #[test]
+    fn every_free_action_is_a_known_change() {
+        for name in FREE {
+            assert!(CATALOGUE.get(name).is_some_and(|a| a.changes), "{name}");
+            assert!(!asks(name), "{name}");
+        }
+        for name in ["review.merge", "review.ask", "preview.start", "held.send_now"] {
+            assert!(asks(name), "{name}");
+        }
+        assert!(!asks("teams.list"));
+        let row = &listing("board.move")[0];
+        assert_eq!((&row["name"], &row["asks"]), (&json!("board.move"), &json!(false)));
+    }
+
+    #[test]
+    fn the_new_actions_ask() {
+        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose"] {
+            assert!(asks(name), "{name}");
+        }
+        for name in ["review.test_command", "reviewer.sources", "reviewer.status"] {
+            assert!(CATALOGUE.get(name).is_some_and(|a| !a.changes), "{name}");
+        }
     }
 
     #[test]

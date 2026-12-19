@@ -325,6 +325,35 @@ static SERVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn install_service(layout: &assieme_service::Layout) -> Result<(), String> {
     let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    install_locked(layout)
+}
+
+/// Opening Assieme also repairs a service that is down: never from Downloads or a disk image, never twice at once,
+/// and only when it is still down once the lock is held.
+pub fn repair_service(app: &tauri::AppHandle) {
+    if !menubar::may_repair() {
+        return;
+    }
+    let Ok(layout) = layout(app) else { return };
+    if assieme_service::misplaced(&layout.resources) || assieme_service::running(&layout) {
+        return;
+    }
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    {
+        let _one = SERVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !assieme_service::running(&layout)
+            && let Err(e) = install_locked(&layout)
+        {
+            eprintln!("assieme: repairing the service failed: {e}");
+        }
+    }
+    INSTALLING.store(false, Ordering::SeqCst);
+}
+
+/// `install_service` with `SERVICE_LOCK` already held.
+fn install_locked(layout: &assieme_service::Layout) -> Result<(), String> {
     let path = login_path();
     let got = assieme_service::install(layout, &path, "launchctl", |n| std::env::var(n).ok());
     *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = got.as_ref().err().cloned();
@@ -643,9 +672,7 @@ pub fn run() {
                 "stop-all" => "assieme-stop-all",
                 _ => return,
             };
-            if let Some(label) = windows::open_window(app, None, None, None) {
-                let _ = app.emit_to(label.as_str(), to, ());
-            }
+            windows::send_to_team_window(app, to);
         })
         .on_window_event(menubar::window_event)
         // The main window starts hidden (tauri.conf.json) so it never shows a frame in the wrong theme. Once its page
@@ -658,6 +685,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            menubar::page_ready,
             brain_call,
             terminal_open,
             terminal_input,

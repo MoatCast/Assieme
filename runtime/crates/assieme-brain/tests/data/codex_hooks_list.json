@@ -1,0 +1,94 @@
+{
+ "id": 2,
+ "result": {
+  "data": [
+   {
+    "cwd": "/Users/me/proj",
+    "hooks": [
+     {
+      "key": "/Users/me/.codex/hooks.json:session_start:0:0",
+      "eventName": "sessionStart",
+      "handlerType": "command",
+      "command": "echo probe-hook-one",
+      "async": false,
+      "matcher": null,
+      "timeoutSec": 5,
+      "statusMessage": null,
+      "additionalContextLimit": null,
+      "sourcePath": "/Users/me/.codex/hooks.json",
+      "source": "user",
+      "pluginId": null,
+      "environmentId": null,
+      "displayOrder": 0,
+      "enabled": true,
+      "isManaged": false,
+      "currentHash": "sha256:f2bb1987a1c62f754acf6aabbbe61761721be57ecaf7eb1fcf4c124ffe94464f",
+      "trustStatus": "trusted"
+     },
+     {
+      "key": "/Users/me/.codex/hooks.json:stop:0:0",
+      "eventName": "stop",
+      "handlerType": "command",
+      "command": "echo probe-hook-two-changed",
+      "async": false,
+      "matcher": null,
+      "timeoutSec": 5,
+      "statusMessage": null,
+      "additionalContextLimit": null,
+      "sourcePath": "/Users/me/.codex/hooks.json",
+      "source": "user",
+      "pluginId": null,
+      "environmentId": null,
+      "displayOrder": 1,
+      "enabled": true,
+      "isManaged": false,
+      "currentHash": "sha256:7b0d98c53b6796d278bffe311c3d1082e4d402922d3439bac0395f16c50e520d",
+      "trustStatus": "modified"
+     },
+     {
+      "key": "/Users/me/proj/.codex/hooks.json:pre_tool_use:0:0",
+      "eventName": "preToolUse",
+      "handlerType": "command",
+      "command": "./check.sh",
+      "async": false,
+      "matcher": null,
+      "timeoutSec": 5,
+      "statusMessage": null,
+      "additionalContextLimit": null,
+      "sourcePath": "/Users/me/proj/.codex/hooks.json",
+      "source": "project",
+      "pluginId": null,
+      "environmentId": null,
+      "displayOrder": 2,
+      "enabled": true,
+      "isManaged": false,
+      "currentHash": "sha256:f2bb1987a1c62f754acf6aabbbe61761721be57ecaf7eb1fcf4c124ffe94464f",
+      "trustStatus": "untrusted"
+     },
+     {
+      "key": "/Users/me/proj/.codex/hooks.json:post_tool_use:0:0",
+      "eventName": "postToolUse",
+      "handlerType": "command",
+      "command": "./log.sh",
+      "async": false,
+      "matcher": null,
+      "timeoutSec": 5,
+      "statusMessage": null,
+      "additionalContextLimit": null,
+      "sourcePath": "/Users/me/proj/.codex/hooks.json",
+      "source": "project",
+      "pluginId": null,
+      "environmentId": null,
+      "displayOrder": 3,
+      "enabled": false,
+      "isManaged": false,
+      "currentHash": "sha256:f2bb1987a1c62f754acf6aabbbe61761721be57ecaf7eb1fcf4c124ffe94464f",
+      "trustStatus": "untrusted"
+     }
+    ],
+    "warnings": [],
+    "errors": []
+   }
+  ]
+ }
+}

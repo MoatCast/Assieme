@@ -1,6 +1,7 @@
 //! Assieme's brain.
 #![cfg(unix)]
 
+pub mod appwindow;
 pub mod method_names;
 mod prelude;
 pub mod server;
@@ -25,6 +26,7 @@ pub mod brief;
 pub mod bringover;
 pub mod budget;
 pub mod cli;
+pub mod codexhooks;
 pub mod comeback;
 pub mod connect;
 pub mod container;
@@ -41,6 +43,7 @@ pub mod live;
 pub mod machine;
 pub mod mcpserver;
 pub mod mcptools;
+pub mod mcpwait;
 pub mod menubar;
 pub mod model;
 pub mod musicians;
@@ -67,10 +70,12 @@ pub mod setup;
 pub mod shell;
 pub mod signals;
 pub mod status;
+pub mod steer;
 pub mod tasks;
 pub mod team;
 pub mod teammap;
 pub mod tools;
+pub mod whole;
 pub mod wiring;
 pub mod worktree;
 
@@ -136,6 +141,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
     if let Err(e) = quiet::install() {
         eprintln!("asm brain: can't write the asm stand-in: {e}");
     }
+    // the assistants' plugin follows this build: rewritten and updated in each app that has it, without holding the start
+    std::thread::spawn(connect::refresh);
     // A fresh key each start: only callers that can read this file change state (`server::open` lists the rest).
     let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     // renamed over the key: a caller never finds it missing

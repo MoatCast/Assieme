@@ -582,7 +582,7 @@ impl Review {
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
             ("review.test_command", h(|r, p| r.test_command(&p.team))),
             ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
-            ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.dir, &p.argv))),
+            ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.command, &p.dir, &p.argv))),
             ("terminal.has_files", h(|r, p| r.has_files(&p.terminal, &p.paths))),
             ("terminal.open_file", h(|r, p| r.open_file(&p.terminal, &p.path, p.line))),
         ]

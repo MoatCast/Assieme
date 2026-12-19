@@ -467,6 +467,26 @@ test("an assistant's draft opens in New team, once", async () => {
   expect(screen.queryByText(/new team screen/)).toBeNull();
 });
 
+test("a draft an assistant started from its session closes, and its team shows", async () => {
+  b.windowIsCurrent.mockResolvedValue(true);
+  b.takeDraft.mockReset();
+  b.takeDraft.mockResolvedValue({ id: "d1", why: "small change", project: "/p/hand" });
+  snap.current = SNAP([], { draft: "d1" });
+  render(<Shell />);
+  await act(async () => {});
+  screen.getByText("new team screen, drafted: small change");
+  b.takeDraft.mockResolvedValue(null);
+  const start = (error: string | null) => ({ team: "hand", project: "/p/hand", done: !!error, error, roles: [] });
+  // a start in that folder that failed leaves the draft to try again
+  act(() => snap.report!(SNAP([], { starting: [start("no room")] })));
+  await act(async () => {});
+  screen.getByText("new team screen, drafted: small change");
+  act(() => snap.report!(SNAP([row("hand", "a")], { starting: [start(null)] })));
+  await act(async () => {});
+  expect(screen.queryByText(/new team screen/)).toBeNull();
+  expect(screen.getByText("window for hand")).toBeInTheDocument();
+});
+
 test("a link from the menu bar switches the team, then selects the agent or opens its review in the panel", async () => {
   render(<Shell />);
   await act(async () => {});

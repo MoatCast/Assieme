@@ -22,6 +22,7 @@ pub const NEEDS_YOU: [&str; 3] = [ASKING, STUCK, WAITING];
 const ACTIONS: [&str; 3] = ["nudge", "compact", "tell"]; // `quiet` stays in the command line
 pub const CHANGED: &str = "This question changed. Take a look.";
 pub const ANSWERED: &str = "You answered its question."; // never the question: the action log keeps no words of the agents'
+pub const ANSWERED_BY_ASSISTANT: &str = "Answered from your assistant.";
 const RUN_GAP_MS: i64 = 120_000; // agents of one start are created within seconds of each other
 
 use crate::quiet::real_opt as real;
@@ -351,7 +352,9 @@ fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
 
 /// `needs.dismiss`: close one Needs you problem and keep the owner's "Not a problem" for the stuck reader. `marks`:
 /// the ladder's marks file. Only the owner's click calls this; Assieme never labels its own guesses.
-pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Path>) -> Value {
+/// `marks`: where the person's own "Not a problem" is kept as a label for the reader; None when an assistant
+/// answered, which is not the person's judgment.
+pub fn dismiss(team: &str, role: &str, key: &str, marks: Option<&Path>, file: Option<&Path>) -> Value {
     if team.is_empty() || role.is_empty() || key.is_empty() || key.len() > 256 {
         return json!({"ok": false, "detail": "This entry has changed. Take another look."});
     }
@@ -363,8 +366,24 @@ pub fn dismiss(team: &str, role: &str, key: &str, marks: &Path, file: Option<&Pa
     if !saved {
         return json!({"ok": false, "detail": "This could not be saved."});
     }
+    let Some(marks) = marks else { return json!({"ok": true}) };
     let mark = json!({"key": format!("needs|{team}|{role}|{key}"), "kind": "needs_you", "useful": false});
     crate::menubar::log_mark(marks, &mark, status::now_utc())
+}
+
+/// Whether an asking agent wants permission rather than an answer. Only a question known to be ordinary is not:
+/// Claude Code's question tool with a menu of its own, or a decision it reported or asked in its reply, with no
+/// prompt on its screen. A menu Assieme can't place, a trust prompt, the hook review and the question about resuming
+/// a large conversation are permission requests.
+pub fn asks_permission(ask_kind: &str, reported: bool, blocked: bool, special: bool, menu: &[(u32, String)]) -> bool {
+    if special {
+        return true;
+    }
+    let permission_menu = !prompts::permission_labels(menu).is_empty() || prompts::is_codex_approval(menu);
+    if ask_kind == "a question" {
+        return menu.is_empty() || permission_menu;
+    }
+    !((reported || ask_kind == "a question in its reply") && !blocked && menu.is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -556,6 +575,10 @@ pub fn view(
             }
             p["why"] = json!(why);
             p["key"] = p["fix"]["id"].clone(); // the question: a new one is a new problem
+            let special = trust.is_some() || review || prompts::resume_question(&screen);
+            let blocked = r["status"]["state"] == "blocked";
+            p["asks_permission"] =
+                json!(asks_permission(ask_kind, report.is_some(), blocked, special, &prompts::menu(&screen)));
             strip.push(json!({"role": role, "state": state, "text": format!("{role} is asking: {text}")}));
         } else {
             let s = a.and_then(|a| suggestions.iter().find(|s| s["agent"] == a.name.as_str()));
@@ -699,10 +722,19 @@ pub fn act(
         Err(e) => (false, e.message.chars().take(120).collect()),
     };
     let action = b["action"].as_str().unwrap_or(kind); // nudge, compact or tell; menu; answer
+    // the fix's own Activity line ("Told builder-2 to stop and rerun …"), as when it runs by itself
+    let mut extra = b["extra"].as_object().cloned().unwrap_or_default();
+    if let Some(t) = b["title"].as_str() {
+        extra.insert("title".into(), json!(t));
+    }
     live::record(live::Record {
         action,
         agent: role,
-        reason: if b["action"].is_null() { ANSWERED } else { f["text"].as_str().unwrap_or("") },
+        reason: match (b["action"].is_null(), by) {
+            (true, "assistant") => ANSWERED_BY_ASSISTANT,
+            (true, _) => ANSWERED,
+            (false, _) => f["text"].as_str().unwrap_or(""),
+        },
         failed: !ok,
         detail: &detail,
         team: Some(team_name),
@@ -710,9 +742,10 @@ pub fn act(
         address: Some(address),
         log,
         now,
-        ..Default::default()
+        extra,
     });
-    if let (true, "answer", Some(q)) = (ok, kind, f["question"].as_str()) {
+    // an assistant's answer is never kept as the person's decision
+    if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
         let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), "you", now);
     }
     let mut out = json!({"ok": ok, "detail": detail});
@@ -1282,7 +1315,7 @@ mod needs_tests {
     fn a_dismissed_problem_reads_working_until_it_changes() {
         let d = tempfile::tempdir().unwrap();
         let (file, marks) = (d.path().join("dismissed.json"), d.path().join("ladder/marks.jsonl"));
-        assert_eq!(dismiss("shop", "builder", "stuck|2026-12-11T14:20:00Z", &marks, Some(&file))["ok"], true);
+        assert_eq!(dismiss("shop", "builder", "stuck|2026-12-11T14:20:00Z", Some(&marks), Some(&file))["ok"], true);
         let stored = read_dismissed(&file);
         let pane = |key: &str| json!({"role": "builder", "state": "stuck", "key": key, "fix": {"id": "f"}});
         let mut same = pane("stuck|2026-12-11T14:20:00Z");
@@ -1297,7 +1330,7 @@ mod needs_tests {
         assert_eq!(other_team["state"], "stuck");
         // the owner's label, beside the nudge marks
         assert_eq!(crate::menubar::mark_counts(&marks), json!({"needs_you": {"useful": 0, "not_useful": 1}}));
-        assert_eq!(dismiss("shop", "builder", "", &marks, Some(&file))["ok"], false);
+        assert_eq!(dismiss("shop", "builder", "", Some(&marks), Some(&file))["ok"], false);
     }
 }
 
@@ -1327,5 +1360,48 @@ mod matching_tests {
         let got = matching(&rows, &agents);
         assert_eq!(got.get("t1").map(|a| a.name.as_str()), Some("planner"));
         assert_eq!(got.get("t2").map(|a| a.name.as_str()), Some("builder"));
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_known_question_is_ordinary() {
+        let m = |labels: &[&str]| -> Vec<(u32, String)> {
+            labels.iter().enumerate().map(|(i, l)| (i as u32 + 1, l.to_string())).collect()
+        };
+        let pick = m(&["Postgres", "SQLite"]);
+        let yes = m(&["Yes", "No"]);
+        let codex = m(&["Allow", "Allow for this session", "Always allow", "Cancel"]);
+        let none = m(&[]);
+        let (q, reply) = ("a question", "a question in its reply");
+        type Case<'a> = (&'a str, bool, bool, bool, &'a Vec<(u32, String)>, bool);
+        let cases: [Case; 16] = [
+            (q, false, true, false, &pick, false),
+            (q, false, true, false, &yes, true),
+            (q, false, true, false, &codex, true),
+            (q, false, true, false, &none, true),
+            (reply, false, false, false, &none, false),
+            (reply, false, true, false, &none, true),
+            (reply, false, false, false, &yes, true),
+            (reply, false, false, false, &pick, true),
+            ("", true, false, false, &none, false),
+            ("", true, false, false, &pick, true),
+            ("", true, true, false, &none, true),
+            ("", true, false, false, &yes, true),
+            ("a plan to approve", false, true, false, &none, true),
+            ("an approval", false, true, false, &none, true),
+            ("", false, true, false, &pick, true),
+            (q, false, false, true, &none, true),
+        ];
+        for (kind, reported, blocked, special, menu, want) in cases {
+            assert_eq!(
+                asks_permission(kind, reported, blocked, special, menu),
+                want,
+                "{kind:?} reported={reported} blocked={blocked} special={special} {menu:?}"
+            );
+        }
     }
 }

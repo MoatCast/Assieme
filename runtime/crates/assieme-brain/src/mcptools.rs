@@ -5,7 +5,9 @@ use crate::prelude::*;
 use crate::server::{Method, on_all};
 use crate::team::{BRIEFED, ROLE, TEAM};
 use crate::util::text;
-use crate::{brief, bringover, budget, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings};
+use crate::{
+    brief, bringover, budget, codexhooks, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings,
+};
 use serde_json::json;
 
 const READ_MAX_LINES: i64 = 2000;
@@ -24,6 +26,10 @@ fn label<'a>(row: &'a Value, key: &str) -> &'a str {
 
 fn pane(p: &Value) -> Value {
     let mut out = json!({"agent": p["role"], "cli": p["agent"], "state": p["state"], "since_seconds": p["since_s"], "detail": p["detail"]});
+    // an alert the person closed reads as working, though nobody is: `wait` tells it apart
+    if p["dismissed"] == true {
+        out["dismissed"] = true.into();
+    }
     if let Some(fix) = p["fix"].as_object() {
         let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
         let labels = |kinds: &[&str], key: &str| -> Vec<Value> {
@@ -34,10 +40,30 @@ fn pane(p: &Value) -> Value {
                 .collect()
         };
         out["about"] = fix["text"].clone();
-        out["can_answer_with"] = labels(&["menu", "answer"], "label").into();
+        // a permission request is answered with approve, word for word: its text is read with read_request, never
+        // carried in these rows, so they stay short
+        if p["state"] == crate::panes::ASKING && p["asks_permission"] != false {
+            out["read_with"] = "read_request".into();
+        } else {
+            out["can_answer_with"] = labels(&["menu", "answer"], "label").into();
+        }
         out["fixes"] = labels(&["action"], "action").into();
     }
     scrubbed(&out)
+}
+
+/// Changes when the agent's state, its turn or its question does, and not with the time or suggested answers arriving:
+/// an asking pane's own `key` changes with those.
+fn mark(p: &Value, row: Option<&Value>) -> String {
+    let turn = row.and_then(reports::running_turn).map(|t| t.to_string()).unwrap_or_default();
+    let what = if p["state"] == crate::panes::ASKING {
+        let fix = &p["fix"];
+        let text = fix["question"].as_str().filter(|q| !q.is_empty()).or(fix["text"].as_str()).unwrap_or("");
+        crate::panes::id(&[p["command"].as_str().unwrap_or(""), text])
+    } else {
+        p["key"].as_str().unwrap_or("").to_string()
+    };
+    format!("{}|{turn}|{what}", p["state"].as_str().unwrap_or(""))
 }
 
 /// A copy the assistant can still start after the app took the draft into New team (step 18a, start_draft), until a
@@ -66,21 +92,68 @@ pub fn forget_kept(project: &str) {
 }
 
 pub struct Tools {
-    rt: Runtime,
-    brain: Arc<Brain>,
-    starter: Arc<Starter>,
-    scheduler: Option<Arc<crate::schedule::Scheduler>>,
-    teams: PathBuf,
+    pub(crate) rt: Runtime,
+    pub(crate) brain: Arc<Brain>,
+    pub(crate) starter: Arc<Starter>,
+    pub(crate) scheduler: Option<Arc<crate::schedule::Scheduler>>,
+    pub(crate) teams: PathBuf,
+    /// The screen read at 400 rows (`whole::read`), for a request whose start is off the screen.
+    pub(crate) whole: WholeRead,
+    /// The hooks Codex waits to have reviewed (`codexhooks::pending`).
+    pub(crate) hooks: HookList,
+}
+
+pub(crate) type WholeRead = Box<dyn Fn(&Runtime, &str, &dyn Fn(&str) -> bool) -> Option<String> + Send + Sync>;
+pub(crate) type HookList = Box<dyn Fn(&Path, &[String]) -> Option<Vec<codexhooks::Hook>> + Send + Sync>;
+
+/// What an agent asks, or the alert on it, as an assistant and the person see it.
+struct Asked {
+    /// False for an alert: a fix only the person decides, on an agent that asks nothing.
+    asking: bool,
+    permission: bool,
+    question: String,
+    /// Each choice and what it does.
+    choices: Vec<(String, Choice)>,
+    complete: bool,
+}
+
+enum Choice {
+    Button(String),
+    Keys(&'static [&'static str]),
+    NotAProblem,
+}
+
+/// Codex's hook review, at the cursor's start (1. Review hooks), as recorded on 17 December 2026.
+const TRUST_ALL: (&str, &[&str]) = ("Trust all and continue", &["down", "enter"]);
+const NO_TRUST: (&str, &[&str]) = ("Continue without trusting", &["down", "down", "enter"]);
+/// The cursor on the first item, where TRUST_ALL and NO_TRUST start.
+const HOOK_START: &str = "› 1. Review hooks";
+
+/// The same request, as text: trimmed, and for an alert without its minutes or hours, which pass while the person
+/// reads it ("silent for 25 min").
+pub(crate) fn same_request(a: &str, b: &str, alert: bool) -> bool {
+    static TIME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (min|h)\b").unwrap());
+    let plain = |s: &str| if alert { TIME.replace_all(s.trim(), "#").into_owned() } else { s.trim().to_string() };
+    plain(a) == plain(b)
 }
 
 impl Tools {
+    /// Without a tall reading or Codex's hook list, which a test gives its own.
+    #[cfg(test)]
+    pub(crate) fn bare(rt: Runtime, brain: Arc<Brain>, starter: Arc<Starter>) -> Tools {
+        let (whole, hooks): (WholeRead, HookList) = (Box::new(|_, _, _| None), Box::new(|_, _| None));
+        Tools { rt, brain, starter, scheduler: None, teams: PathBuf::new(), whole, hooks }
+    }
+
     pub fn new(
         rt: Runtime,
         brain: Arc<Brain>,
         starter: Arc<Starter>,
         scheduler: Option<Arc<crate::schedule::Scheduler>>,
     ) -> Tools {
-        Tools { rt, brain, starter, scheduler, teams: newteam::teams_dir() }
+        let whole: WholeRead = Box::new(|rt, address, whole| crate::whole::read(rt, address, whole));
+        let hooks: HookList = Box::new(codexhooks::pending);
+        Tools { rt, brain, starter, scheduler, teams: newteam::teams_dir(), whole, hooks }
     }
 
     // --- agents inside Assieme ---------------------------------------------------------------------------
@@ -238,8 +311,26 @@ impl Tools {
         if panes.is_empty() {
             return fail(format!("No team named {team} is running."));
         }
+        let rows = self.live(team);
+        let agents: Vec<Value> = panes
+            .iter()
+            .map(|p| {
+                let role = p["role"].as_str().unwrap_or("");
+                let row = rows.iter().find(|r| r["address"] == p["address"]);
+                let mut out = pane(p);
+                out["mark"] = mark(p, row).into();
+                let asking_or_gone = p["state"] == crate::panes::ASKING || p["state"] == "exited";
+                out["starting"] = (p["briefed"] == false && p["brief_coming"] == true && !asking_or_gone).into();
+                if let Some(note) =
+                    reports::finished(team, role, row).and_then(|r| r["note"].as_str().map(scrub_secrets))
+                {
+                    out["summary"] = note.into();
+                }
+                out
+            })
+            .collect();
         Ok(json!({"team": team, "title": built["title"], "summary": built["subtitle"], "stopped": built["stopped"],
-                  "started_outside_assieme": built["found"], "agents": panes.iter().map(pane).collect::<Vec<_>>(),
+                  "started_outside_assieme": built["found"], "agents": agents,
                   "tokens_today": built["spend"]["tokens"]}))
     }
 
@@ -287,104 +378,334 @@ impl Tools {
 
     // --- acting (the MCP process has already got the person's yes, or the setting says Automatic) --------
 
+    /// A message from the person's assistant. It waits, and says so, for an agent paused at a daily limit or after a
+    /// fix, or while the person's own text is in its prompt.
     fn send(&self, team: &str, role: &str, text: &str) -> R {
         let p = self.reach(team, role)?;
         let address = p["address"].as_str().unwrap_or("");
-        let from = quiet::Sender { name: "your assistant", caller: None };
-        let detail = match quiet::send_or_hold(&self.rt, address, text, &from)? {
-            quiet::Went::Now(_) => format!("Sent to {role}."),
-            quiet::Went::Held => quiet::held_line(role),
+        let row = self.live(team).into_iter().find(|r| label(r, ROLE) == role).unwrap_or_default();
+        if label(&row, BRIEFED) != "1" && !crate::team::brief_waits(&self.rt, address) {
+            return fail(match crate::team::pending_brief(&self.rt, address) {
+                Some(_) => format!("{role} is still starting. Send this when it has started."),
+                None => format!("{role} never got its brief. Restart it first (agent.restart)."), // it would be lost
+            });
+        }
+        let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
+        let sender = "your assistant";
+        let held = if budget::hold(team, role, sender, text).map_err(not_held)? {
+            Some(format!("{role} is paused at a daily spend limit. It gets this when the person lets it carry on."))
+        } else if fixes::hold(team, role, sender, text).map_err(not_held)? {
+            Some(format!("{role} is paused until the person resumes it. It gets this message when it carries on."))
+        } else {
+            None
+        };
+        let held = match held {
+            Some(h) => Some(h),
+            None => {
+                crate::steer::check(team, role, address, &self.rt)?;
+                let from = quiet::Sender { name: sender, caller: None };
+                match quiet::send_or_hold(&self.rt, address, text, &from)? {
+                    quiet::Went::Now(_) => None,
+                    quiet::Went::Held => Some(quiet::held_line(role)),
+                }
+            }
         };
         live::record(live::Record {
             action: "send",
             agent: role,
-            reason: "You approved this from your assistant.",
+            reason: "Your assistant sent this.",
+            detail: held.as_deref().unwrap_or(""),
             team: Some(team),
             address: Some(address),
             ..Default::default()
         });
-        Ok(json!({"ok": true, "detail": detail}))
+        Ok(match held {
+            Some(detail) => json!({"ok": true, "held": true, "detail": detail}),
+            None => json!({"ok": true, "detail": format!("Sent to {role}.")}),
+        })
     }
 
-    /// What the agent is asking right now, with the id of that question and, for a permission, what it would run.
-    fn question(&self, team: &str, role: &str) -> R {
-        let p = self.reach(team, role)?;
+    /// What the agent asks, or the alert on it, or None. A permission request is its prompt read whole from the screen
+    /// (at 400 rows when its start is off the screen); an ordinary question is the card's; an alert is a fix only the
+    /// person decides.
+    fn asked(&self, team: &str, p: &Value) -> Result<Option<Asked>, BrainError> {
         let fix = &p["fix"];
-        if p["state"] != crate::panes::ASKING || fix.is_null() {
-            return Ok(json!({"asking": false, "id": null, "question": ""}));
+        if fix.is_null() {
+            return Ok(None);
+        }
+        let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
+        let button = |b: &Value| {
+            (scrub_secrets(b["label"].as_str().unwrap_or("")), Choice::Button(b["id"].as_str().unwrap_or("").into()))
+        };
+        if p["state"] != crate::panes::ASKING {
+            let mut choices: Vec<(String, Choice)> =
+                buttons.iter().filter(|b| b["ask"] == true && b["kind"] != "budget").map(button).collect();
+            if p["key"].as_str().is_some_and(|k| !k.is_empty()) && !buttons.iter().any(|b| b["kind"] == "budget") {
+                choices.push(("Not a problem".into(), Choice::NotAProblem));
+            }
+            if choices.is_empty() {
+                return Ok(None);
+            }
+            let why = fix["why"].as_str().or(p["why"].as_str()).filter(|w| !w.is_empty());
+            let text = fix["text"].as_str().unwrap_or("");
+            let question = why.map_or_else(|| text.to_string(), |w| format!("{text}\n\n{w}"));
+            return Ok(Some(Asked {
+                asking: false,
+                permission: true,
+                question: scrub_secrets(&question),
+                choices,
+                complete: true,
+            }));
         }
         let text = fix["question"].as_str().filter(|q| !q.is_empty()).or(fix["text"].as_str()).unwrap_or("");
-        let text = match p["command"].as_str().filter(|c| !c.is_empty()) {
+        let shown = match p["command"].as_str().filter(|c| !c.is_empty()) {
             Some(c) => format!("{c}\n{text}"),
             None => text.to_string(),
         };
-        Ok(json!({"asking": true, "id": fix["id"], "question": text}))
+        let answers: Vec<(String, Choice)> =
+            buttons.iter().filter(|b| b["kind"] == "menu" || b["kind"] == "answer").map(button).collect();
+        if p["asks_permission"] == false {
+            let question = scrub_secrets(&shown);
+            return Ok(Some(Asked { asking: true, permission: false, question, choices: answers, complete: true }));
+        }
+        let address = p["address"].as_str().unwrap_or("");
+        let screen = self.rt.read(address, 0)?;
+        if crate::prompts::hook_review(&screen) {
+            return Ok(Some(self.hook_review(team, address, &screen)));
+        }
+        let request = crate::prompts::request(&screen).or_else(|| {
+            (self.whole)(&self.rt, address, &|s| crate::prompts::request(s).is_some())
+                .and_then(|s| crate::prompts::request(&s))
+        });
+        let (question, complete) = match request {
+            Some(whole) => (whole, true),
+            None => (shown, false),
+        };
+        Ok(Some(Asked {
+            asking: true,
+            permission: true,
+            question: scrub_secrets(&question),
+            choices: answers,
+            complete,
+        }))
     }
 
-    fn answer(&self, team: &str, role: &str, answer: &str, fix_id: Option<&str>) -> R {
+    /// Codex's hook review: each hook it would trust, when Codex lists as many as its screen counts and each file is
+    /// as it was when the agent started (a file changed since may hold hooks the person never saw). Else only
+    /// "Continue without trusting".
+    fn hook_review(&self, team: &str, address: &str, screen: &str) -> Asked {
+        static COUNT: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"(\d+) hooks? (is|are) new or changed").unwrap());
+        let row = self.live(team).into_iter().find(|r| r["address"] == address).unwrap_or_default();
+        let argv: Vec<String> =
+            row["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+        let started_s = row["created_ms"].as_i64().unwrap_or(0) / 1000;
+        let counted = COUNT.captures(screen).and_then(|c| c[1].parse::<usize>().ok());
+        let on_this_mac = argv.first().is_some_and(|a| Path::new(a).file_name().is_some_and(|f| f == "codex"));
+        let cwd = PathBuf::from(row["cwd"].as_str().unwrap_or(""));
+        let listed = on_this_mac.then(|| (self.hooks)(&cwd, &argv)).flatten();
+        let unchanged = |h: &codexhooks::Hook| {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&h.source).is_ok_and(|m| m.ctime() < started_s) && std::fs::read(&h.source).is_ok()
+        };
+        let usable = listed.filter(|l| Some(l.len()) == counted && !l.is_empty() && l.iter().all(unchanged));
+        let no_trust = (NO_TRUST.0.to_string(), Choice::Keys(NO_TRUST.1));
+        let (question, choices) = match usable {
+            Some(hooks) => {
+                let each: Vec<String> =
+                    hooks.iter().map(|h| format!("{}: {}\nfrom {}", h.event, h.command, h.source.display())).collect();
+                let question =
+                    format!("Codex will run these hooks outside its sandbox from now on:\n\n{}", each.join("\n\n"));
+                (question, vec![(TRUST_ALL.0.to_string(), Choice::Keys(TRUST_ALL.1)), no_trust])
+            }
+            None => (crate::prompts::request(screen).unwrap_or_else(|| screen.trim().to_string()), vec![no_trust]),
+        };
+        Asked { asking: true, permission: true, question: scrub_secrets(&question), choices, complete: true }
+    }
+
+    /// What the agent is asking right now, or the alert on it: whether it needs the person's yes (`permission`), its
+    /// choices, and whether the text is whole.
+    fn question(&self, team: &str, role: &str) -> R {
         let p = self.reach(team, role)?;
-        let fix = &p["fix"];
-        if p["state"] != crate::panes::ASKING || fix.is_null() {
+        Ok(match self.asked(team, &p)? {
+            Some(a) => json!({"asking": a.asking, "permission": a.permission, "question": a.question,
+                "choices": a.choices.iter().map(|c| c.0.clone()).collect::<Vec<_>>(), "complete": a.complete}),
+            None => json!({"asking": false, "permission": false, "question": "", "choices": [], "complete": true}),
+        })
+    }
+
+    /// `question` is the text the assistant was shown (None from the app, which the brain key guards). `approved`: the
+    /// person said yes to exactly this answer. An answer is never saved as the person's decision.
+    fn answer(&self, team: &str, role: &str, answer: &str, question: Option<&str>, approved: bool) -> R {
+        let p = self.reach(team, role)?;
+        // an alert is answered only with the person's yes
+        let Some(a) = self.asked(team, &p)?.filter(|a| a.asking || approved) else {
             return Ok(json!({"ok": false, "detail": format!("{role} isn't asking anything right now.")}));
-        }
-        // callers without a fix_id (the app) are guarded by the brain key, not by a question the person was shown
-        if fix_id.is_some_and(|id| fix["id"] != id) {
+        };
+        if question.is_some_and(|q| !same_request(q, &a.question, !a.asking)) {
             return Ok(
                 json!({"ok": false, "detail": format!("{role}'s question changed since you were asked. Look again.")}),
             );
         }
-        let is = |b: &&Value, kinds: &[&str]| kinds.contains(&b["kind"].as_str().unwrap_or(""));
-        let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
-        let choices: Vec<&Value> = buttons.iter().filter(|b| is(b, &["menu", "answer"])).collect();
-        let wanted = answer.trim().to_lowercase();
-        let lower = |v: &Value| v.as_str().unwrap_or("").to_lowercase();
-        // the assistant was shown the label without its secrets
-        let same = |b: &&&Value| [&b["label"], &b["send"], &scrubbed(&b["label"])].iter().any(|v| wanted == lower(v));
-        if let Some(b) = choices.iter().find(same) {
-            return self.brain.act(team, role, fix["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""), "you");
+        if a.permission && !approved {
+            return Ok(json!({"ok": false, "detail": format!(
+                "{role} is asking for permission, not for an answer. Use approve, which asks the person."
+            )}));
         }
-        if choices.iter().any(|b| b["kind"] == "menu") {
-            let labels: Vec<String> = choices.iter().filter_map(|b| b["label"].as_str()).map(scrub_secrets).collect();
+        if !approved && budget::is_paused(team, role) {
+            return fail(format!("{role} is paused at its daily limit. Raise the limit first (budget.allow_more)."));
+        }
+        let wanted = answer.trim().to_lowercase();
+        let address = p["address"].as_str().unwrap_or("");
+        let fix = &p["fix"];
+        let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
+        // a choice by its label, its key, or the prompt's own words for it, which the request the person saw shows
+        let by_send =
+            |b: &str| buttons.iter().find(|x| x["id"] == b).map(|x| x["send"].as_str().unwrap_or("").to_lowercase());
+        let on_screen = || {
+            let screen = self.rt.read(address, 0).unwrap_or_default();
+            crate::prompts::menu(&screen)
+                .into_iter()
+                .find(|(_, l)| l.to_lowercase() == wanted)
+                .map(|(n, _)| n.to_string())
+        };
+        let mut chosen = a.choices.iter().find(|(label, how)| {
+            label.to_lowercase() == wanted
+                || matches!(how, Choice::Button(b) if by_send(b).as_deref() == Some(wanted.as_str()))
+        });
+        if chosen.is_none()
+            && a.permission
+            && let Some(n) = on_screen()
+        {
+            chosen = a
+                .choices
+                .iter()
+                .find(|(_, how)| matches!(how, Choice::Button(b) if by_send(b).as_deref() == Some(n.as_str())));
+        }
+        if approved && (!a.complete || chosen.is_none()) {
+            return Ok(json!({"ok": false, "detail": format!("Open {role}'s terminal to answer this.")}));
+        }
+        match chosen.map(|c| &c.1) {
+            Some(Choice::Button(b)) => {
+                return self.brain.act(team, role, fix["id"].as_str().unwrap_or(""), b, "assistant");
+            }
+            Some(Choice::NotAProblem) => {
+                // the person's own "Not a problem" in the app trains the reader; one given through an assistant doesn't
+                return Ok(crate::panes::dismiss(team, role, p["key"].as_str().unwrap_or(""), None, None));
+            }
+            Some(Choice::Keys(keys)) => {
+                // the keys count from the first item: the person may have moved the cursor in the terminal
+                let screen = self.rt.read(address, 0).unwrap_or_default();
+                if !screen.lines().any(|l| l.trim_start().starts_with(HOOK_START)) {
+                    return Ok(json!({"ok": false, "detail": format!("Open {role}'s terminal to answer this.")}));
+                }
+                let pressed = self.rt.keys(address, keys);
+                live::record(live::Record {
+                    action: "answer",
+                    agent: role,
+                    reason: crate::panes::ANSWERED_BY_ASSISTANT,
+                    failed: pressed.is_err(),
+                    team: Some(team),
+                    by: "assistant",
+                    address: Some(address),
+                    ..Default::default()
+                });
+                pressed?;
+                return Ok(json!({"ok": true, "detail": "pressed"}));
+            }
+            None => {}
+        }
+        if buttons.iter().any(|b| b["kind"] == "menu") {
+            let labels: Vec<String> = a.choices.iter().map(|c| c.0.clone()).collect();
             return Ok(json!({"ok": false, "detail": format!("Choose one of: {}", labels.join(", "))}));
         }
-        let address = p["address"].as_str().unwrap_or("");
         self.rt.send(address, answer, 30.0)?;
         live::record(live::Record {
             action: "answer",
             agent: role,
-            reason: crate::panes::ANSWERED,
+            reason: crate::panes::ANSWERED_BY_ASSISTANT,
+            team: Some(team),
+            by: "assistant",
+            address: Some(address),
+            ..Default::default()
+        });
+        Ok(json!({"ok": true, "detail": "sent"}))
+    }
+
+    /// Whether free text, an interrupt or a fix may reach this agent now. An empty role checks no agent: it proves to
+    /// an assistant that this Assieme has the check.
+    fn may_steer(&self, team: &str, role: &str) -> R {
+        if role.is_empty() {
+            return Ok(json!({"ok": true}));
+        }
+        let p = self.reach(team, role)?;
+        crate::steer::check(team, role, p["address"].as_str().unwrap_or(""), &self.rt)?;
+        Ok(json!({"ok": true}))
+    }
+
+    /// End the agent's current turn, never its program.
+    fn interrupt(&self, team: &str, role: &str) -> R {
+        let p = self.reach(team, role)?;
+        // only an agent that reports its status gets Esc; the core would press ctrl+c for one that doesn't
+        if p["busy"] != true {
+            return Ok(json!({"ok": false, "detail": format!("{role} isn't in the middle of a turn.")}));
+        }
+        let address = p["address"].as_str().unwrap_or("");
+        crate::steer::check(team, role, address, &self.rt)?;
+        let got = self.rt.interrupt(address, 10.0)?;
+        let (ok, detail) = match got["outcome"].as_str().unwrap_or("") {
+            "stopped" => (true, format!("Stopped {role}'s turn.")),
+            "still_working" => (false, format!("{role} is still working. Try again in a moment.")),
+            "exited" => (false, format!("{role}'s program ended.")),
+            _ => (false, format!("{role} doesn't say whether its turn stopped.")),
+        };
+        live::record(live::Record {
+            action: "interrupt",
+            agent: role,
+            reason: "Your assistant stopped its turn.",
+            failed: !ok,
             team: Some(team),
             address: Some(address),
             ..Default::default()
         });
-        if let Some(q) = fix["question"].as_str().filter(|q| !q.is_empty()) {
-            brief::add(team, role, q, answer, "you", None)?;
+        Ok(json!({"ok": ok, "detail": detail}))
+    }
+
+    /// Press keys in the agent's terminal, once the person agreed. Never on a prompt: the person approved key names,
+    /// not what they would accept. The keys stay out of the log.
+    fn keys(&self, team: &str, role: &str, keys: &[String]) -> R {
+        let p = self.reach(team, role)?;
+        let address = p["address"].as_str().unwrap_or("");
+        if crate::prompts::prompt_on_screen(&self.rt.read(address, 0)?) {
+            return Ok(
+                json!({"ok": false, "detail": format!("{role} is showing a prompt. Use approve, or open its terminal.")}),
+            );
         }
-        Ok(json!({"ok": true, "detail": "sent"}))
+        let pressed = self.rt.keys(address, &keys.iter().map(String::as_str).collect::<Vec<_>>());
+        live::record(live::Record {
+            action: "keys",
+            agent: role,
+            reason: "You approved this from your assistant.",
+            failed: pressed.is_err(),
+            team: Some(team),
+            address: Some(address),
+            ..Default::default()
+        });
+        Ok(match pressed {
+            Ok(()) => json!({"ok": true, "detail": format!("Pressed the keys for {role}.")}),
+            Err(e) => json!({"ok": false, "detail": e.message}), // `draft`: the person's text is in its prompt
+        })
     }
 
     fn fix_button(p: &Value, action: &str) -> Option<Value> {
         p["fix"]["buttons"].as_array()?.iter().find(|b| b["action"] == action).cloned()
     }
 
-    /// Whether this fix is on offer right now, and whether its setting lets it run without asking.
-    fn fix_check(&self, team: &str, role: &str, action: &str) -> R {
-        let built = self.brain.map(team)?;
-        let p = built["panes"].as_array().and_then(|ps| ps.iter().find(|p| p["role"] == role));
-        let Some(p) = p.filter(|p| Self::fix_button(p, action).is_some()) else {
-            return Ok(json!({"available": false, "why": format!("{role} doesn't need this right now.")}));
-        };
-        // The same limits as teammap's automatic fixes.
-        let auto = settings::load(None)["fixes"][action] == "auto"
-            && built["found"] != true
-            && (action != "compact" || p["memory_full"] == true)
-            && Self::fix_button(p, action).is_some_and(|b| b["ask"] != true);
-        Ok(json!({"available": true, "auto": auto, "text": p["fix"]["text"]}))
-    }
-
     fn fix(&self, team: &str, role: &str, action: &str, by: &str) -> R {
         let p = self.pane_of(team, role)?;
         match Self::fix_button(&p, action) {
+            Some(b) if b["ask"] == true => Ok(json!({"ok": false, "detail":
+                "This fix was tried before, or may end a running command. Use approve, which asks the person."})),
             Some(b) => {
                 self.brain.act(team, role, p["fix"]["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""), by)
             }
@@ -556,7 +877,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        let table: [(&'static str, Method<Tools>); 24] = [
+        let table: [(&'static str, Method<Tools>); 26] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -565,9 +886,17 @@ impl Tools {
             ("mcp.needs_you", |t, _| t.needs_you()),
             ("mcp.read", |t, p| t.read(text(p, "team"), text(p, "role"), p["lines"].as_i64().unwrap_or(200))),
             ("mcp.send", |t, p| t.send(text(p, "team"), text(p, "role"), text(p, "text"))),
-            ("mcp.answer", |t, p| t.answer(text(p, "team"), text(p, "role"), text(p, "answer"), p["fix_id"].as_str())),
+            ("mcp.answer", |t, p| {
+                let approved = p["approved"] == true;
+                t.answer(text(p, "team"), text(p, "role"), text(p, "answer"), p["question"].as_str(), approved)
+            }),
+            ("mcp.may_steer", |t, p| t.may_steer(text(p, "team"), text(p, "role"))),
+            ("mcp.interrupt", |t, p| t.interrupt(text(p, "team"), text(p, "role"))),
+            ("mcp.keys", |t, p| {
+                let keys: Vec<String> = serde_json::from_value(p["keys"].clone()).unwrap_or_default();
+                t.keys(text(p, "team"), text(p, "role"), &keys)
+            }),
             ("mcp.question", |t, p| t.question(text(p, "team"), text(p, "role"))),
-            ("mcp.fix_check", |t, p| t.fix_check(text(p, "team"), text(p, "role"), text(p, "action"))),
             ("mcp.fix", |t, p| {
                 let by = p["by"].as_str().unwrap_or("you");
                 t.fix(text(p, "team"), text(p, "role"), text(p, "action"), by)
@@ -609,10 +938,11 @@ fn base(id: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testkit::{ENV, FakeCore, Temp};
     use crate::util::lock;
+    use std::sync::Mutex;
 
     #[test]
     fn stop_agent_keeps_the_role_saved() {
@@ -640,7 +970,7 @@ mod tests {
             starter.clone(),
             Arc::new(Answers::new()),
         );
-        let tools = Tools { rt, brain: Arc::new(brain), starter, scheduler: None, teams: teams.clone() };
+        let tools = Tools { scheduler: None, teams: teams.clone(), ..Tools::bare(rt, Arc::new(brain), starter) };
 
         tools.stop_agent("crew", "b").unwrap();
 
@@ -650,10 +980,19 @@ mod tests {
     }
     /// A team whose agent `b` asks a permission question on its screen.
     fn asking() -> (Tools, FakeCore, Temp) {
-        asking_on(" Bash command\n\n   cargo test\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No")
+        asking_on(&dialog(&["   cargo test"]))
     }
 
     fn asking_on(screen: &str) -> (Tools, FakeCore, Temp) {
+        let row = json!({"address": "t2", "state": "live", "created_ms": 1,
+            "status": {"state": "blocked", "kind": "permission"},
+            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]});
+        crew(row, screen, &[])
+    }
+
+    /// Team `crew` with one agent `b`: its terminal `row` (given a `cwd` in the project when it has none), its
+    /// `screen`, and its Claude Code `log`, whose `$CWD` is that folder. The caller holds testkit::ENV.
+    pub(crate) fn crew(mut row: Value, screen: &str, log: &[Value]) -> (Tools, FakeCore, Temp) {
         let tmp = Temp::new();
         // SAFETY: the caller holds testkit::ENV
         unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
@@ -661,9 +1000,16 @@ mod tests {
         let teams = tmp.0.join("teams");
         let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
         newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
-        let row = json!({"address": "t2", "state": "live", "created_ms": 1,
-            "status": {"state": "blocked", "kind": "permission"},
-            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]});
+        let cwd = project.to_string_lossy().into_owned();
+        if row["cwd"].is_null() {
+            row["cwd"] = json!(cwd);
+        }
+        if !log.is_empty() {
+            let dir = tmp.0.join("claude/-proj");
+            std::fs::create_dir_all(&dir).unwrap();
+            let text: String = log.iter().map(|r| format!("{}\n", r.to_string().replace("$CWD", &cwd))).collect();
+            std::fs::write(dir.join("log.jsonl"), text).unwrap();
+        }
         let sender = json!({"address": "t3", "labels": {"assieme.team": "crew", "assieme.role": "a"}});
         let sock = tmp.0.join("core.sock");
         let core = FakeCore::start(
@@ -686,7 +1032,7 @@ mod tests {
             starter.clone(),
             Arc::new(Answers::new()),
         );
-        (Tools { rt, brain: Arc::new(brain), starter, scheduler: None, teams }, core, tmp)
+        (Tools { teams, ..Tools::bare(rt, Arc::new(brain), starter) }, core, tmp)
     }
 
     /// Row 95: a message can't end its marker and open one that names another agent.
@@ -704,17 +1050,19 @@ mod tests {
     #[test]
     fn secrets_on_a_terminal_do_not_reach_the_assistant() {
         let _env = lock(&ENV);
-        let (tools, core, _tmp) = asking_on(
-            " Which key should the tests use?\n\n ❯ 1. API_TOKEN=abcdefghijkl\n   2. Ask me later\n\n \
-             Enter to select · ↑/↓ to navigate · Esc to cancel",
-        );
+        let screen = " Which key should the tests use?\n\n ❯ 1. API_TOKEN=abcdefghijkl\n   2. Ask me later\n\n \
+                      Enter to select · ↑/↓ to navigate · Esc to cancel";
+        let (tools, core, _tmp) = crew(row("blocked"), screen, &question_tool());
         let read = tools.read("crew", "b", 200).unwrap().to_string();
         assert!(read.contains("Which key") && read.contains("<secret>") && !read.contains("abcdefgh"), "{read}");
         let status = tools.status("crew").unwrap();
         let choices = &status["agents"][0]["can_answer_with"];
         assert!(!status.to_string().contains("abcdefgh"), "{status}");
         let shown = choices.as_array().unwrap().iter().filter_map(Value::as_str).find(|c| c.contains("<secret>"));
-        let got = tools.answer("crew", "b", shown.unwrap(), None).unwrap();
+        let q = tools.question("crew", "b").unwrap();
+        let text = q["question"].as_str().unwrap();
+        assert!(text.contains("Which key") && !text.contains("abcdefgh"), "{q}");
+        let got = tools.answer("crew", "b", shown.unwrap(), Some(text), false).unwrap();
         assert_eq!(got["ok"], true, "{got}");
         assert!(!core.calls("terminal.keys").is_empty() || !core.calls("terminal.send").is_empty());
     }
@@ -723,13 +1071,13 @@ mod tests {
     fn question_reports_the_current_fix() {
         let _env = lock(&ENV);
         let (tools, _core, _tmp) = asking();
-        let id = tools.reach("crew", "b").unwrap()["fix"]["id"].clone();
         let q = tools.question("crew", "b").unwrap();
-        assert_eq!(q["asking"], true, "{q}");
-        assert_eq!(q["id"], id, "{q}");
+        assert_eq!((&q["asking"], &q["permission"], &q["complete"]), (&json!(true), &json!(true), &json!(true)), "{q}");
         let listed = tools.brain.teams()["teams"][0].clone();
         assert_eq!((&listed["need"], &listed["asking"]), (&json!(1), &json!(["b"])), "{listed}");
-        assert!(q["question"].as_str().unwrap().contains("Do you want to proceed?"), "{q}");
+        let text = q["question"].as_str().unwrap();
+        assert!(text.starts_with("Bash command") && text.contains("cargo test"), "{q}");
+        assert!(text.contains("Do you want to proceed?"), "{q}");
     }
 
     /// Row 50: Settings › Privacy keeps an assistant's draft "until it starts or for 24 hours": opening it in New team
@@ -762,8 +1110,502 @@ mod tests {
     fn answer_refuses_a_changed_question() {
         let _env = lock(&ENV);
         let (tools, core, _tmp) = asking();
-        let got = tools.answer("crew", "b", "yes", Some("old-id")).unwrap();
+        let got = tools.answer("crew", "b", "yes", Some("Bash command\n\n  cargo build"), true).unwrap();
         assert_eq!(got, json!({"ok": false, "detail": "b's question changed since you were asked. Look again."}));
         assert!(core.calls("terminal.send").is_empty() && core.calls("terminal.keys").is_empty());
+    }
+
+    /// A Claude Code permission dialog as it draws it: under a rule, with its own lines indented.
+    fn dialog(body: &[&str]) -> String {
+        format!(
+            "⏺ Bash(things)\n\n{}\n Bash command\n\n{}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel",
+            "─".repeat(100),
+            body.join("\n")
+        )
+    }
+
+    fn row(state: &str) -> Value {
+        json!({"address": "t2", "state": "live", "created_ms": 1, "status": {"state": state}, "turn": 4,
+            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]})
+    }
+
+    fn box_below() -> String {
+        let rule = "─".repeat(100);
+        format!("⏺ Done.\n\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n")
+    }
+
+    fn recorded(cli: &str, what: &str) -> String {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/permission_screens.json");
+        let all: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let one = all.into_iter().find(|r| r["cli"] == cli && r["what"] == what).unwrap();
+        one["screen"].as_str().unwrap().to_string()
+    }
+
+    fn ago(s: i64) -> String {
+        (crate::status::now_utc() - jiff::SignedDuration::from_secs(s)).to_string()
+    }
+
+    /// Claude Code's log while its question tool waits.
+    fn question_tool() -> Vec<Value> {
+        vec![
+            json!({"type": "user", "timestamp": ago(60), "cwd": "$CWD", "message": {"content": "Set up the tests."}}),
+            json!({"type": "assistant", "timestamp": ago(50), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "AskUserQuestion", "input": {"questions": []}}]}}),
+        ]
+    }
+
+    /// Claude Code's log of a turn that ended asking the person in its reply.
+    fn asked_in_reply() -> Vec<Value> {
+        vec![
+            json!({"type": "user", "timestamp": ago(60), "cwd": "$CWD", "message": {"content": "Add the parser."}}),
+            json!({"type": "assistant", "timestamp": ago(50), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "The parser is in.\n\nShould I also update the docs?"}]}}),
+        ]
+    }
+
+    fn reply_screen() -> String {
+        format!("⏺ The parser is in.\n\n  Should I also update the docs?\n\n✻ Brewed for 3s\n{}", box_below())
+    }
+
+    fn pause_at_limit() {
+        let rec = json!({"crew": {"paused": {"*": {"at": "2026-12-17T10:00:00Z",
+            "roles": {"b": {"address": "t2", "stopped": true, "notes": []}}}}}});
+        quiet::write_json(&quiet::path(&["budgets.json"]), &rec).unwrap();
+    }
+
+    fn untouched(core: &FakeCore) -> bool {
+        core.calls("terminal.send").is_empty() && core.calls("terminal.keys").is_empty()
+    }
+
+    fn asked(tools: &Tools) -> String {
+        tools.question("crew", "b").unwrap()["question"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn answer_leaves_a_permission_request_to_approve() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = asking();
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!((&q["permission"], &q["complete"]), (&json!(true), &json!(true)), "{q}");
+        let got = tools.answer("crew", "b", "Yes", q["question"].as_str(), false).unwrap();
+        let want = "b is asking for permission, not for an answer. Use approve, which asks the person.";
+        assert_eq!(got, json!({"ok": false, "detail": want}));
+        assert!(untouched(&core));
+        let got = tools.answer("crew", "b", "Yes", q["question"].as_str(), true).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        assert_eq!(core.calls("terminal.keys").len(), 1);
+    }
+
+    #[test]
+    fn an_approval_is_only_for_the_text_the_person_saw() {
+        let _env = lock(&ENV);
+        let rest: Vec<String> = (2..=20).map(|n| format!(" │ echo step-{n}")).collect();
+        let screen = |first: &str| {
+            let mut body = vec![format!(" │ {first}")];
+            body.extend(rest.iter().cloned());
+            dialog(&body.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let (tools, core, _tmp) = crew(row("blocked"), &screen("echo safe"), &[]);
+        let seen = asked(&tools);
+        core.answer("terminal.read", json!({"text": screen("rm -rf ~")}));
+        let got = tools.answer("crew", "b", "Yes", Some(&seen), true).unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "b's question changed since you were asked. Look again."}));
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn an_approval_is_only_a_listed_choice() {
+        let _env = lock(&ENV);
+        let terminal = json!({"ok": false, "detail": "Open b's terminal to answer this."});
+        let (tools, core, _tmp) = asking();
+        let got = tools.answer("crew", "b", "go ahead please", Some(&asked(&tools)), true).unwrap();
+        assert_eq!(got, terminal);
+        assert!(untouched(&core));
+        let (tools, core, _tmp) = crew(row("blocked"), &recorded("codex", "the hook review"), &[]);
+        let got = tools.answer("crew", "b", "Trust all and continue", Some(&asked(&tools)), true).unwrap();
+        assert_eq!(got, terminal);
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn a_request_that_does_not_fit_is_not_approved_here() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("blocked"), &recorded("claude", "a command of 60 lines"), &[]);
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!((&q["permission"], &q["complete"]), (&json!(true), &json!(false)), "{q}");
+        let got = tools.answer("crew", "b", "Yes", q["question"].as_str(), true).unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "Open b's terminal to answer this."}));
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn an_ordinary_answer_respects_the_daily_limit() {
+        let _env = lock(&ENV);
+        let screen = " Which database?\n\n ❯ 1. Postgres\n   2. SQLite\n\n Enter to select · Esc to cancel";
+        let (tools, core, _tmp) = crew(row("blocked"), screen, &question_tool());
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!(q["permission"], false, "{q}");
+        pause_at_limit();
+        let got = tools.answer("crew", "b", "Postgres", q["question"].as_str(), false).unwrap_err();
+        assert_eq!(got.message, "b is paused at its daily limit. Raise the limit first (budget.allow_more).");
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn a_message_waits_for_an_agent_paused_after_a_fix() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &box_below(), &[]);
+        let fixes = json!({"paused": {"crew/b": {"address": "t2", "notes": []}}});
+        quiet::write_json(&quiet::path(&["fixes.json"]), &fixes).unwrap();
+        let got = tools.send("crew", "b", "Use the new port.").unwrap();
+        assert_eq!((&got["ok"], &got["held"]), (&json!(true), &json!(true)), "{got}");
+        pause_at_limit();
+        let got = tools.send("crew", "b", "Use the new port.").unwrap();
+        assert_eq!(got["held"], true, "{got}");
+        assert!(core.calls("terminal.send").is_empty());
+    }
+
+    #[test]
+    fn a_message_goes_through_the_check() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("working"), &recorded("codex", "a one-line command"), &[]);
+        let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
+        assert!(got.message.starts_with("b is showing a prompt"), "{}", got.message);
+        assert!(core.calls("terminal.send").is_empty());
+    }
+
+    #[test]
+    fn a_message_needs_the_brief_first() {
+        let _env = lock(&ENV);
+        let mut unbriefed = row("idle");
+        unbriefed["labels"]["assieme.briefed"] = json!(null);
+        let (tools, core, _tmp) = crew(unbriefed, &box_below(), &[]);
+        let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
+        assert_eq!(got.message, "b never got its brief. Restart it first (agent.restart).");
+        let pending = |draft: bool| {
+            let key = format!("t|{}|t2", tools.rt.sock.display());
+            let brief = json!({key: {"session": "t", "sock": tools.rt.sock, "address": "t2", "folder": "/x",
+                "role": "b", "task": null, "goal": false, "cont": false, "trusted": false, "since_ms": 1,
+                "sent": false, "draft": draft}});
+            let path = quiet::path(&["briefs", ".pending", "pending.json"]);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            quiet::write_json(&path, &brief).unwrap();
+        };
+        pending(false);
+        let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
+        assert_eq!(got.message, "b is still starting. Send this when it has started.");
+        assert!(core.calls("terminal.send").is_empty());
+        pending(true); // its brief waits behind the person's text: this waits behind it
+        let got = tools.send("crew", "b", "Use the new port.").unwrap();
+        assert_eq!(got["held"], true, "{got}");
+    }
+
+    #[test]
+    fn an_assistants_answer_is_not_the_persons_decision() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &reply_screen(), &asked_in_reply());
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!((&q["asking"], &q["permission"]), (&json!(true), &json!(false)), "{q}");
+        let text = "Should I also update the docs?";
+        let key = format!("crew/b/{}", crate::panes::id(&[text]));
+        tools.brain.answers().put(&key, json!(["Yes, update them", "No, leave them"]));
+        let got = tools.answer("crew", "b", "Yes, update them", q["question"].as_str(), false).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        let got = tools.answer("crew", "b", "Only the README", q["question"].as_str(), false).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        assert_eq!(core.calls("terminal.send").len(), 2);
+        assert!(!brief::text("crew", false).contains("README"), "{}", brief::text("crew", false));
+        assert!(!brief::text("crew", false).contains("update them"), "{}", brief::text("crew", false));
+        let rows = live::recent_actions(None, 20);
+        assert!(rows.iter().any(|r| r["reason"] == "Answered from your assistant."), "{rows:?}");
+    }
+
+    #[test]
+    fn interrupt_only_stops_a_turn() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("working"), &box_below(), &[]);
+        core.answer("terminal.interrupt", json!({"outcome": "stopped", "key": "esc"}));
+        assert_eq!(tools.interrupt("crew", "b").unwrap(), json!({"ok": true, "detail": "Stopped b's turn."}));
+        assert_eq!(core.calls("terminal.interrupt").len(), 1);
+        core.answer("terminal.interrupt", json!({"outcome": "exited", "key": "esc"}));
+        assert_eq!(tools.interrupt("crew", "b").unwrap()["ok"], false);
+
+        let (tools, core, _tmp) = crew(row("idle"), &box_below(), &[]);
+        let got = tools.interrupt("crew", "b").unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "b isn't in the middle of a turn."}));
+        assert!(core.calls("terminal.interrupt").is_empty());
+
+        let (tools, core, _tmp) = crew(row("working"), &recorded("codex", "a one-line command"), &[]);
+        assert!(tools.interrupt("crew", "b").unwrap_err().message.starts_with("b is showing a prompt"));
+        assert!(core.calls("terminal.interrupt").is_empty());
+    }
+
+    #[test]
+    fn keys_never_answer_a_prompt() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = asking();
+        let got = tools.keys("crew", "b", &["enter".into()]).unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "b is showing a prompt. Use approve, or open its terminal."}));
+        assert!(core.calls("terminal.keys").is_empty());
+    }
+
+    #[test]
+    fn keys_are_not_written_to_the_log() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &box_below(), &[]);
+        let got = tools.keys("crew", "b", &["down".into(), "enter".into()]).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        assert_eq!(core.calls("terminal.keys").len(), 1);
+        let rows = live::recent_actions(None, 20);
+        let row = rows.iter().find(|r| r["action"] == "keys").expect("an Activity row");
+        assert!(!row.to_string().contains("down") && !row.to_string().contains("enter"), "{row}");
+    }
+
+    #[test]
+    fn a_mark_changes_with_the_turn_and_the_question_only() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &reply_screen(), &asked_in_reply());
+        let marked = |tools: &Tools| tools.status("crew").unwrap()["agents"][0]["mark"].as_str().unwrap().to_string();
+        let first = marked(&tools);
+        assert!(first.starts_with("asking|"), "{first}");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // another since_s
+        let text = "Should I also update the docs?";
+        tools.brain.answers().put(&format!("crew/b/{}", crate::panes::id(&[text])), json!(["Yes", "No"]));
+        assert_eq!(marked(&tools), first, "the same question, now with suggested answers");
+        let mut later = row("idle");
+        later["turn"] = json!(5);
+        core.answer("terminal.list", json!({"terminals": [later]}));
+        let turned = marked(&tools);
+        assert_ne!(turned, first);
+        // another question in the same turn (once a turn moves on the brain keeps its earlier question answered)
+        let pane = |q: &str, key: &str| json!({"state": "asking", "key": key, "fix": {"question": q}});
+        let at = row("idle");
+        assert_eq!(mark(&pane("Docs?", "k1"), Some(&at)), mark(&pane("Docs?", "k2"), Some(&at)));
+        assert_ne!(mark(&pane("Docs?", "k1"), Some(&at)), mark(&pane("Changelog?", "k1"), Some(&at)));
+    }
+
+    fn blocked() -> Value {
+        json!({"address": "t2", "state": "live", "created_ms": 1, "status": {"state": "blocked", "kind": "permission"},
+            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]})
+    }
+
+    /// A tall reading that gives `screen` (when it is whole) and counts its calls.
+    fn tall(tools: &mut Tools, screen: String) -> Arc<Mutex<usize>> {
+        let calls = Arc::new(Mutex::new(0));
+        let n = calls.clone();
+        tools.whole = Box::new(move |_, _, whole| {
+            *n.lock().unwrap() += 1;
+            Some(screen.clone()).filter(|s| whole(s))
+        });
+        calls
+    }
+
+    #[test]
+    fn a_long_request_is_read_whole() {
+        let _env = lock(&ENV);
+        let short = recorded("claude", "a command of 60 lines");
+        let (mut tools, core, _tmp) = crew(blocked(), &short, &[]);
+        tall(&mut tools, recorded("claude", "a command of 60 lines, 400 rows"));
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!((&q["permission"], &q["complete"]), (&json!(true), &json!(true)), "{q}");
+        let text = q["question"].as_str().unwrap();
+        assert!(text.starts_with("Bash command") && text.contains("probe-dir-60"), "{q}");
+        assert_eq!(q["choices"][0], "Allow once", "{q}");
+        tall(&mut tools, short);
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!(q["complete"], false, "{q}");
+        let got = tools.answer("crew", "b", "Allow once", q["question"].as_str(), true).unwrap();
+        assert_eq!(got, json!({"ok": false, "detail": "Open b's terminal to answer this."}));
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn a_short_request_never_resizes_the_terminal() {
+        let _env = lock(&ENV);
+        let (mut tools, _core, _tmp) = asking();
+        let calls = tall(&mut tools, String::new());
+        assert_eq!(tools.question("crew", "b").unwrap()["complete"], true);
+        assert_eq!(*calls.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn status_never_resizes_a_terminal() {
+        let _env = lock(&ENV);
+        let (mut tools, _core, _tmp) = crew(blocked(), &recorded("claude", "a command of 60 lines"), &[]);
+        let calls = tall(&mut tools, recorded("claude", "a command of 60 lines, 400 rows"));
+        let row = &tools.status("crew").unwrap()["agents"][0];
+        assert_eq!(row["read_with"], "read_request", "{row}");
+        assert!(row.get("can_answer_with").is_none(), "{row}");
+        assert_eq!(tools.needs_you().unwrap()["needs_you"].as_array().unwrap().len(), 1);
+        assert_eq!(*calls.lock().unwrap(), 0);
+    }
+
+    /// Codex's hook review with `listed` hooks from Codex, in files made before the terminal started unless `late`.
+    fn hook_review(listed: usize, late: bool, argv: Value) -> (Tools, FakeCore, Temp, Vec<String>) {
+        let mut row = json!({"address": "t2", "state": "live", "created_ms": 1, "status": {},
+            "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1", "assieme.kind": "codex"},
+            "argv": argv});
+        let (mut tools, core, tmp) = crew(row.clone(), &recorded("codex", "the hook review"), &[]);
+        let files: Vec<PathBuf> = (1..=2).map(|n| tmp.0.join(format!("hooks-{n}.json"))).collect();
+        for f in &files {
+            std::fs::write(f, "{}").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // a later second than the files' change time
+        row["created_ms"] = json!(jiff::Timestamp::now().as_millisecond());
+        row["cwd"] = json!(tmp.0.join("proj"));
+        core.answer("terminal.list", json!({"terminals": [row]}));
+        if late {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            std::fs::write(&files[1], "{\"changed\": true}").unwrap();
+        }
+        let hooks: Vec<(String, String, PathBuf)> = [("sessionStart", "./setup.sh"), ("stop", "./notify.sh")]
+            .iter()
+            .zip(&files)
+            .take(listed)
+            .map(|((e, c), f)| (e.to_string(), c.to_string(), f.clone()))
+            .collect();
+        tools.hooks = Box::new(move |_, _| {
+            let hook = |(e, c, f): &(String, String, PathBuf)| crate::codexhooks::Hook {
+                event: e.clone(),
+                command: c.clone(),
+                source: f.clone(),
+            };
+            Some(hooks.iter().map(hook).collect())
+        });
+        let shown = files.iter().map(|f| f.display().to_string()).collect();
+        (tools, core, tmp, shown)
+    }
+
+    #[test]
+    fn trusting_hooks_shows_each_hook() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp, files) = hook_review(2, false, json!(["codex"]));
+        let q = tools.question("crew", "b").unwrap();
+        let text = q["question"].as_str().unwrap();
+        assert!(text.starts_with("Codex will run these hooks outside its sandbox from now on:"), "{q}");
+        for part in [
+            "sessionStart: ./setup.sh",
+            "stop: ./notify.sh",
+            &format!("from {}", files[0]),
+            &format!("from {}", files[1]),
+        ] {
+            assert!(text.contains(part), "{part}: {q}");
+        }
+        assert_eq!(q["choices"], json!(["Trust all and continue", "Continue without trusting"]));
+        assert_eq!((&q["permission"], &q["complete"]), (&json!(true), &json!(true)), "{q}");
+        let got = tools.answer("crew", "b", "Trust all and continue", Some(text), true).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        assert_eq!(core.calls("terminal.keys")[0]["keys"], json!(["down", "enter"]));
+        drop((tools, core));
+        for (listed, late, argv) in [
+            (1, false, json!(["codex"])),
+            (0, false, json!(["codex"])),
+            (2, true, json!(["codex"])),
+            (2, false, json!(["docker", "run", "codex"])),
+        ] {
+            let (tools, core, _tmp, _) = hook_review(listed, late, argv.clone());
+            let q = tools.question("crew", "b").unwrap();
+            assert_eq!(q["choices"], json!(["Continue without trusting"]), "{listed} {late} {argv}: {q}");
+            let got = tools.answer("crew", "b", "Trust all and continue", q["question"].as_str(), true).unwrap();
+            assert_eq!(got, json!({"ok": false, "detail": "Open b's terminal to answer this."}));
+            assert!(untouched(&core));
+        }
+        // a hook file that can't be read
+        let (mut tools, core, _tmp, _) = hook_review(2, false, json!(["codex"]));
+        tools.hooks = Box::new(|_, _| {
+            Some(
+                ["a", "b"]
+                    .iter()
+                    .map(|n| crate::codexhooks::Hook {
+                        event: "stop".into(),
+                        command: (*n).into(),
+                        source: PathBuf::from("/no/such/hooks.json"),
+                    })
+                    .collect(),
+            )
+        });
+        assert_eq!(tools.question("crew", "b").unwrap()["choices"], json!(["Continue without trusting"]));
+        assert!(untouched(&core));
+    }
+
+    #[test]
+    fn a_closed_alert_lets_wait_see_a_resting_team() {
+        // panes::apply_dismissed: the alert closed with "Not a problem" reads as working
+        let closed = json!({"role": "b", "agent": "claude", "state": "working", "dismissed": true, "detail": ""});
+        let mut row = super::pane(&closed);
+        row["mark"] = json!("working|1|");
+        let status = json!({"team": "crew", "agents": [row]});
+        let mut w = crate::mcpwait::Waiter::new(vec![], Map::new());
+        assert!(w.read(&status, 0).is_none());
+        let got = w.read(&status, 30).unwrap();
+        assert_eq!(got["reason"], "nobody_working", "{got}");
+    }
+
+    #[test]
+    fn hook_keys_are_pressed_only_from_the_first_item() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp, _) = hook_review(2, false, json!(["codex"]));
+        let q = tools.question("crew", "b").unwrap();
+        // the person moved the cursor in the agent's terminal since
+        let moved = recorded("codex", "the hook review")
+            .replace("› 1. Review hooks", "  1. Review hooks")
+            .replace("  3. Continue without trusting", "› 3. Continue without trusting");
+        core.answer("terminal.read", json!({"text": moved}));
+        for choice in ["Trust all and continue", "Continue without trusting"] {
+            let got = tools.answer("crew", "b", choice, q["question"].as_str(), true).unwrap();
+            assert_eq!(got, json!({"ok": false, "detail": "Open b's terminal to answer this."}), "{choice}");
+        }
+        assert!(untouched(&core));
+    }
+
+    /// Claude Code's log of a turn that left `npm test` silent in the background for 25 minutes.
+    fn hung() -> Vec<Value> {
+        vec![
+            json!({"type": "user", "timestamp": ago(1530), "cwd": "$CWD", "message": {"content": "Run the tests."}}),
+            json!({"type": "assistant", "timestamp": ago(1520), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "npm test", "run_in_background": true}}]}}),
+            json!({"type": "user", "timestamp": ago(1519), "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running in the background"}]}}),
+            json!({"type": "assistant", "timestamp": ago(1510), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "The tests run in the background."}]}}),
+        ]
+    }
+
+    #[test]
+    fn a_repeat_fix_goes_through_approve() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &box_below(), &hung());
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!((&q["asking"], &q["permission"]), (&json!(false), &json!(true)), "{q}");
+        assert_eq!(q["choices"], json!(["Tell it to stop and rerun", "Not a problem"]), "{q}");
+        let got = tools.answer("crew", "b", "Tell it to stop and rerun", q["question"].as_str(), false).unwrap();
+        assert_eq!(got["ok"], false, "an alert is only for approve: {got}");
+        let got = tools.answer("crew", "b", "Tell it to stop and rerun", q["question"].as_str(), true).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        let sent = core.calls("terminal.send");
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].to_string().contains(&crate::live::RERUN[..20]), "{sent:?}");
+        let rows = crate::live::recent_actions(None, 5);
+        assert!(rows.iter().any(|r| r.to_string().contains("Told b to stop and rerun its hung `npm`")), "{rows:?}");
+    }
+
+    #[test]
+    fn an_alert_survives_a_passing_minute() {
+        assert!(same_request("It has been silent for 25 min.", "It has been silent for 26 min.", true));
+        assert!(same_request("Silent since 2 h", "Silent since 3 h", true));
+        assert!(!same_request("It has been silent for 25 min.", "It has been silent for 26 min.", false));
+        assert!(!same_request("Its `npm` is hung", "Its `cargo` is hung", true));
+        assert!(same_request(" Proceed?\n", "Proceed?", false));
+    }
+
+    #[test]
+    fn not_a_problem_is_not_a_training_example() {
+        let _env = lock(&ENV);
+        let (tools, _core, _tmp) = crew(row("idle"), &box_below(), &hung());
+        let q = tools.question("crew", "b").unwrap();
+        let got = tools.answer("crew", "b", "Not a problem", q["question"].as_str(), true).unwrap();
+        assert_eq!(got["ok"], true, "{got}");
+        assert_eq!(tools.question("crew", "b").unwrap()["permission"], false, "dismissed");
+        assert!(!quiet::state_dir().join("ladder/marks.jsonl").exists());
     }
 }

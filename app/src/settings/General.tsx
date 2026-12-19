@@ -48,7 +48,7 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
   const [guide, setGuide] = useState(false);
   const apps = got?.apps ?? [];
   const sub = outdated ? "The background service is out of date, so it can’t add Assieme to your assistants yet. Your agents keep running while it updates."
-    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Every change asks you first.";
+    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering is free. Spending, merging and permanent changes ask you first.";
   return (
     <div className="assistants">
       <Row title="Your assistants" sub={sub}>
@@ -66,6 +66,10 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
                 : a.installed ? (
                   <>
                     <span className="state good">✓ Installed</span>
+                    {a.outdated && (
+                      <Key size="sm" disabled={busy} aria-label={`Install Assieme in ${a.label} again`}
+                        onClick={() => run(() => assistantsInstall(a.app))}>Install</Key>
+                    )}
                     <button type="button" className="link-small" disabled={busy} aria-label={`Remove Assieme from ${a.label}`}
                       onClick={() => run(() => assistantsRemove(a.app))}>Remove</button>
                   </>

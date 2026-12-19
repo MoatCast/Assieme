@@ -631,7 +631,7 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
-    if crate::prompts::resume_question(screen) {
+    if crate::prompts::resume_question(screen) || crate::prompts::sign_in(screen) {
         return Step::Blocked;
     }
     // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
@@ -1047,6 +1047,14 @@ mod tests {
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
     }
 
+    /// Claude Code 2.1.353's wording, as read on 19 Dec 2026: "No, exit" is first and holds the cursor.
+    #[test]
+    fn the_repository_trust_prompt_is_answered_too() {
+        let screen = " Trust this repository?\n /tmp/hand\n Files here can run code without asking. Learn more\n\n ❯ No, \
+                      exit\n   Yes, I trust this repository\n\n enter to confirm · esc to cancel";
+        assert_eq!(next_step(screen, &json!({"state": "blocked"})), Step::Trust(vec!["down", "enter"]));
+    }
+
     /// Row 50: the job New team shows is what the agent is told, so a rewritten job is never left to an old brief.
     #[test]
     fn the_brief_names_the_job_shown_in_new_team() {
@@ -1183,5 +1191,24 @@ mod tests {
         assert_eq!(next_step(resume, &Value::Null), Step::Blocked);
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
+    }
+
+    /// Claude Code 2.1.353's sign-in screens, as read on 19 Dec 2026: its SessionStart hook has already reported, and a
+    /// brief typed there picks a login method and its Enter finishes the sign-in, so the brief and the next message
+    /// were lost.
+    #[test]
+    fn a_sign_in_screen_keeps_the_brief_back() {
+        let idle = json!({"state": "idle"});
+        let method = " Claude Code can be used with your Claude subscription or billed based on API usage through your \
+                      Console account.\n\n Select login method:\n\n ❯ 1. Claude account with subscription · Individual, \
+                      Team, or Enterprise\n   2. Anthropic Console account · API usage billing";
+        assert_eq!(next_step(method, &idle), Step::Blocked);
+        assert_eq!(next_step(" ✢ Opening browser to sign in…\n\n esc to go back", &idle), Step::Blocked);
+        let code = " Browser didn't open? Use the URL below to sign in (c to copy)\n\n Paste code here if prompted\n > \n\n \
+                    esc to go back";
+        assert_eq!(next_step(code, &idle), Step::Blocked);
+        assert_eq!(next_step(" Login successful. Press Enter to continue…", &idle), Step::Blocked);
+        // after it, the conversation keeps the line: the prompt is clear
+        assert_eq!(next_step("❯ /login\n  ⎿  Login successful\n\n❯ ", &idle), Step::Brief);
     }
 }

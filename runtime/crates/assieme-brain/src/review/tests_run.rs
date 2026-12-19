@@ -419,20 +419,43 @@ impl Review {
         Ok(json!({"set": plain}))
     }
 
-    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit.
-    pub fn run_agent_tests(&self, team: &str, role: &str, dir: &str, argv: &[String]) -> Result<Value, ReviewError> {
-        let wanted = crate::reviewer::runs::Command { dir: dir.into(), argv: argv.to_vec() };
+    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit. The
+    /// app sends the command's folder and words; a session sends `command` as text. The team's chosen command runs
+    /// whatever it is called (`make verify`).
+    pub fn run_agent_tests(
+        &self,
+        team: &str,
+        role: &str,
+        command: &str,
+        dir: &str,
+        argv: &[String],
+    ) -> Result<Value, ReviewError> {
+        use crate::reviewer::runs;
+        let refused = || err("Assieme runs only a plain test command, without pipes, redirects or variables.");
+        let wanted = match argv {
+            [] => runs::plain(command).ok_or_else(refused)?,
+            _ => runs::Command { dir: dir.into(), argv: argv.to_vec() },
+        };
         let text = wanted.text();
-        let is_test = crate::reviewer::runs::test_run(&text, &[]).is_some();
-        if !is_test || crate::reviewer::runs::plain(&text).as_ref() != Some(&wanted) {
-            return Err(err("Assieme runs only a plain test command, without pipes, redirects or variables."));
+        let allowed = runs::test_run(&text, &[]).is_some() || self.team_test(team).as_ref() == Some(&wanted);
+        if runs::plain(&text).as_ref() != Some(&wanted) {
+            return Err(refused());
+        }
+        if !allowed {
+            return Err(err(
+                "Assieme runs only a test command it knows, such as npm test or cargo test, or the team's own \
+                 test command. Set it first with review.set_test_command.",
+            ));
         }
         let (project, _, branch, path) = self.worktree(team, role)?;
+        if worktree::is_clone(&path) {
+            return Err(err(CONTAINER_TESTS));
+        }
         let tip = tip(&project, &branch);
         let mut running = check("running", "Running the tests…", "");
         running["command"] = json!(wanted.text());
         lock(&self.state).tests.insert((project.clone(), tip.clone()), running.clone());
-        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(dir), argv.to_vec())], vec![]);
+        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![]);
         Ok(running)
     }
 }
