@@ -9,7 +9,6 @@ use crate::{actions, newteam, preset, quiet};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
-use rmcp::service::ElicitationError;
 use rmcp::{ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -212,6 +211,12 @@ struct Confirm {
     /// Go ahead?
     #[serde(default = "yes")]
     confirm: bool,
+}
+/// The yes/no form, without the title schemars adds: Codex cancels a question whose form has one.
+fn confirm_form() -> ElicitationSchema {
+    let mut form = ElicitationSchema::from_type::<Confirm>().expect("Confirm is a flat form");
+    form.title = None;
+    form
 }
 fn yes() -> bool {
     true
@@ -452,16 +457,28 @@ impl Server {
         if client_asks(std::env::var(actions::CLIENT_ASKS).ok().as_deref()) {
             return None;
         }
-        let no_ask = || {
-            Some(Ok("Not done: this needs the person's yes, and this client can't show them a question. They can do it in the Assieme app.".into()))
+        let no_ask = |why: String| {
+            Some(Ok(format!(
+                "Not done: this needs the person's yes, and this client can't show them a question{why}. They can do it in the Assieme app."
+            )
+            .into()))
         };
         if peer.supported_elicitation_modes().is_empty() {
-            return no_ask();
+            return no_ask(String::new());
         }
-        match peer.elicit::<Confirm>(question).await {
-            Ok(got) if got.as_ref().is_none_or(|c| c.confirm) => None,
-            Ok(_) | Err(ElicitationError::UserDeclined | ElicitationError::UserCancelled) => Some(Ok(NOT_DONE.into())),
-            Err(_) => no_ask(), // it failed to ask: never treated as a yes
+        let form = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: question.into(),
+            requested_schema: confirm_form(),
+        };
+        match peer.create_elicitation(form).await {
+            Ok(got) if got.action == ElicitationAction::Accept => {
+                let yes = got.content.is_none_or(|c| serde_json::from_value::<Confirm>(c).is_ok_and(|c| c.confirm));
+                if yes { None } else { Some(Ok(NOT_DONE.into())) }
+            }
+            Ok(_) => Some(Ok(NOT_DONE.into())),
+            // it failed to ask: never treated as a yes; the client's reason helps the person fix it
+            Err(e) => no_ask(format!(" ({e})")),
         }
     }
 
@@ -1076,6 +1093,11 @@ impl ServerHandler for Server {
         info.with_server_info(Implementation::new("assieme", env!("CARGO_PKG_VERSION")))
     }
 
+    /// Up to 2025-11-25: from 2026-07-28 a server can only ask the person by a second round trip, which `yes` doesn't do.
+    fn supported_protocol_versions(&self) -> std::borrow::Cow<'static, [ProtocolVersion]> {
+        std::borrow::Cow::Borrowed(ProtocolVersion::known_up_to(&ProtocolVersion::V_2025_11_25))
+    }
+
     async fn list_prompts(
         &self,
         _: Option<PaginatedRequestParams>,
@@ -1162,6 +1184,24 @@ pub fn main() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_form_has_only_what_codex_reads() {
+        // Codex cancels a form with any other top-level key, such as the title schemars adds.
+        let form = serde_json::to_value(confirm_form()).unwrap();
+        let keys: Vec<&str> = form.as_object().unwrap().keys().map(String::as_str).collect();
+        assert!(keys.iter().all(|k| ["$schema", "type", "properties", "required"].contains(k)), "{keys:?}");
+        assert!(form["properties"]["confirm"].is_object());
+    }
+
+    #[test]
+    fn the_server_keeps_to_protocols_where_it_can_ask() {
+        // Under 2026-07-28 a server can't ask mid-call, so Codex would get "can't show them a question".
+        let server = Server { router: Server::control_router(), address: None, reach: Arc::default() };
+        let versions = ServerHandler::supported_protocol_versions(&server);
+        assert!(versions.contains(&ProtocolVersion::V_2025_06_18));
+        assert!(!versions.contains(&ProtocolVersion::V_2026_07_28));
+    }
 
     #[test]
     fn reachable_opens_assieme_only_when_closed() {
