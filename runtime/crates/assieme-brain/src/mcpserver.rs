@@ -627,7 +627,7 @@ impl Server {
 
 #[tool_router(router = control_router)]
 impl Server {
-    /// Everything the Assieme app can do, as actions: each one's name, what it does, its params, whether it changes something and whether it asks the person. `filter` keeps those whose name or description holds it. Run a read with app_read, a change that doesn't ask with app_steer and one that asks with app_action.
+    /// All the Assieme app can do, as actions: each one's name, what it does, its params, whether it makes a change and whether it asks the person. `filter` keeps those whose name or description holds it. Run a read with app_read, a change that doesn't ask with app_steer and one that asks with app_action.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     fn app_actions(&self, Parameters(p): Parameters<Filter>) -> CallToolResult {
         done(self.call("assistant.actions", json!({"filter": p.filter})).map(|a| json!({"actions": a})))
@@ -639,15 +639,15 @@ impl Server {
         done(match changes(&p.name) {
             Err(e) => Ok(e.into()),
             Ok(true) if actions::asks(&p.name) => {
-                Ok(format!("{} changes something: run it with app_action, which asks the person first.", p.name).into())
+                Ok(format!("{} makes a change: run it with app_action, which asks the person first.", p.name).into())
             }
-            Ok(true) => Ok(format!("{} changes something: run it with app_steer.", p.name).into()),
+            Ok(true) => Ok(format!("{} makes a change: run it with app_steer.", p.name).into()),
             Ok(false) if p.name == "service.status" => service_here(&p.name),
             Ok(false) => self.call("assistant.do", json!({"name": p.name, "params": p.params})),
         })
     }
 
-    /// Run one action from app_actions that changes something without asking the person (asks: false), such as a hint or a card on a team's board. Runs without asking the person.
+    /// Run one action from app_actions that makes a change without asking the person (asks: false), such as a hint or a card on a team's board. Runs without asking the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
     fn app_steer(&self, Parameters(p): Parameters<Do>) -> CallToolResult {
         let get = |k: &str| p.params.get(k).and_then(Value::as_str).unwrap_or("").to_string();
