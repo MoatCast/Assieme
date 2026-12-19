@@ -322,7 +322,9 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         })}
         <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={45}
           style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
-        {notes.map((p, i) => <img key={i} className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />)}
+        {notes.map((p, i) => (  // whole art pixels: the stage never smooths its art
+          <img key={i} className="stage-note" src={note} alt="" width={10} height={14} style={{ left: Math.round(p.x - 5), top: Math.round(p.y - 7) }} />
+        ))}
       </div>
       {signs.map((g) => (g.name === hoverGroup ? null : (
         <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: px(BACK - 52) - 26 }}
