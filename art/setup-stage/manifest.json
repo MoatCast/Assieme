@@ -1144,7 +1144,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 2,
+       "trim_bottom": 5,
        "x": 522,
        "y": 304,
        "z": 3
@@ -1191,7 +1191,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 2,
+       "trim_bottom": 5,
        "x": 178,
        "y": 143,
        "sprite_scale": 1,
@@ -1256,7 +1256,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 2,
+       "trim_bottom": 5,
        "x": 178,
        "y": 143,
        "sprite_scale": 1,
@@ -1345,7 +1345,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 2,
+       "trim_bottom": 5,
        "x": 522,
        "y": 304,
        "z": 6

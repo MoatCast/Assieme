@@ -8,7 +8,8 @@ moments that have no stage in Paper yet, still.SCENES on the old 206 x 167 stage
 A layer's x and y are its feet (bottom centre) in its backdrop's 1x art px. Layers are listed in draw order
 (back to front, also given as z). "hold" is the frame the moment rests on: a "once" motion plays its frames and
 stays on the last one, which is the hold; with reduced motion, show the hold alone. "trim_bottom": clear that many
-rows at the bottom of each frame before drawing (the conductor's frames carry a small podium of their own).
+rows at the bottom of each frame before drawing (the conductor's frames carry a small podium of their own: 2 rows in
+his motions, 5 in his held poses).
 "flat": a floor mark, drawn at half its height after cropping to its pixels, under everyone.
 """
 import glob
@@ -81,7 +82,7 @@ def layer(who, name, x, y, dim=None, sprite_scale=None):
         if flip:
             out["flip"] = True
     if who == "conductor":
-        out["trim_bottom"] = 2
+        out["trim_bottom"] = still.podium_rows(name)
     out.update(x=x, y=y)
     if dim is not None:
         out["dim"] = dim

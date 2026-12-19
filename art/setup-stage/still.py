@@ -33,9 +33,17 @@ def sprite(who, name):
     else:
         p = os.path.join(HERE, "final", who, f"{name}.png")
     im = Image.open(p).convert("RGBA")
-    if who == "conductor":  # his frames carry a small podium in the bottom two rows; the stage has its own
-        im.paste((0, 0, 0, 0), (0, im.height - 2, im.width, im.height))
+    if who == "conductor":  # his frames carry a small podium in their bottom rows; the stage has its own
+        im.paste((0, 0, 0, 0), (0, im.height - podium_rows(name), im.width, im.height))
     return im
+
+
+HELD = ("score-open", "score-shut", "baton-raised")  # the held poses stand on a taller podium (rows 51-55)
+
+
+def podium_rows(name):
+    """How many bottom rows of a conductor frame are his own small podium."""
+    return 5 if name in HELD else 2
 
 
 # Each scene: backdrop ("stage" | "backstage"), lights, and layers (who, frame name, feet x, feet y[, dim]).
