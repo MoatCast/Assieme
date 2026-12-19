@@ -3,7 +3,7 @@
 python3 art/setup-stage/check.py <png>...            frames, 40 x 52 each
 python3 art/setup-stage/check.py --props <png>...    props and backdrops, any size
 python3 art/setup-stage/check.py --backdrop <png>... backdrops, any size, ground and curtain colours allowed
-python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames
+python3 art/setup-stage/check.py --size 56x56 <png>... setup cast frames (wider case frames: checked by their anchor)
 python3 art/setup-stage/check.py --manifest <json>
 python3 art/setup-stage/check.py --anchors <setupScene.gen.json>\npython3 art/setup-stage/check.py --body-x <final dir>
 Exits 1 and lists every failure.
@@ -25,10 +25,21 @@ PAL = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in HEX]
 BACKDROP_PAL = PAL + [(0x17, 0x13, 0x0F), (0x4A, 0x15, 0x19), (0x6B, 0x1F, 0x24), (0x8E, 0x2A, 0x30)]
 
 
-def check_frame(path, pal, size=(40, 52)):
+GEN = os.path.join(REPO, "app", "src", "setupScene.gen.json")
+
+
+def check_frame(path, pal, size=(40, 52), boxes=None):
+    """With boxes (setupScene.gen.json's), a frame widened past size (a case reaching past the canvas) passes when the
+    app anchors it with its character's other poses, so its body stays put."""
     im = Image.open(path).convert("RGBA")
     errs = []
-    if size and im.size != tuple(size):
+    widened = size and boxes is not None and im.height == size[1] and im.width > size[0]
+    if widened:
+        who, name = os.path.basename(os.path.dirname(path)), os.path.basename(path)[:-4]
+        b, ref = boxes.get(f"{who}/{name}"), boxes.get(f"{who}/stand-case") or boxes.get(f"{who}/stand")
+        if not b or not ref or len(b) < 7 or b[6] != ref[6]:
+            errs.append(f"widened to {im.width}x{im.height}, but not anchored with {who}'s standing pose")
+    elif size and im.size != tuple(size):
         errs.append(f"size {im.width}x{im.height}, want {size[0]}x{size[1]}")
     if size and any(im.getpixel((x, 0))[3] for x in range(im.width)):
         errs.append("touches the top edge: head cut off")
@@ -124,9 +135,11 @@ if __name__ == "__main__":
             size, pal, args = None, BACKDROP_PAL, args[1:]
         elif args[:1] == ["--props"]:
             size, args = None, args[1:]
-        elif args[:1] == ["--size"]:
+        boxes = None
+        if args[:1] == ["--size"]:  # the setup cast: widened case frames are checked by their anchor
             size, args = tuple(int(v) for v in args[1].split("x")), args[2:]
+            boxes = json.load(open(GEN))["boxes"]
         for p in args:
-            errs += [f"{p}: {e}" for e in check_frame(p, pal, size=size)]
+            errs += [f"{p}: {e}" for e in check_frame(p, pal, size=size, boxes=boxes)]
     print("\n".join(errs) or "ok")
     sys.exit(1 if errs else 0)

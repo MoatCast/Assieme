@@ -37,6 +37,28 @@ def test_rejects_figure_touching_top_edge():
     assert "touches the top edge: head cut off" in errs, errs
 
 
+def test_widened_case_frame_passes_on_its_anchor():
+    # CAST-16: open-case frames widened to fit the case pass when the app anchors them with the standing pose
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "a"))
+        p = os.path.join(d, "a", "open-case-5.png")
+        frame((61, 56), PAL[0], at=(20, 5)).save(p)
+        ok = {"a/stand-case": [56, 56, 10, 0, 30, 56, 20.0], "a/open-case-5": [61, 56, 10, 0, 50, 56, 20.0]}
+        assert check.check_frame(p, PAL, size=(56, 56), boxes=ok) == []
+        assert check.check_frame(p, PAL, size=(56, 56), boxes={**ok, "a/open-case-5": [61, 56, 10, 0, 50, 56, 30.0]})
+        assert check.check_frame(p, PAL, size=(56, 56))  # without the boxes, the size still fails
+        frame((61, 57), PAL[0]).save(p)
+        assert check.check_frame(p, PAL, size=(56, 56), boxes=ok)  # taller is never fine
+
+
+def test_shipped_cast_frames_pass_the_size_check():
+    gen = json.load(open(check.GEN))["boxes"]
+    files = [os.path.join(HERE, "final", w, f) for w in ("claude-code", "codex", "gemini-cli", "opencode", "cursor", "antigravity")
+             for f in os.listdir(os.path.join(HERE, "final", w)) if f.endswith(".png")]
+    errs = [(p, check.check_frame(p, PAL, size=(56, 56), boxes=gen)) for p in files]
+    assert not [e for e in errs if e[1]], [(os.path.basename(p), e) for p, e in errs if e]
+
+
 def test_size_none_skips_size():
     assert check.check_frame(saved(frame((48, 48), PAL[0])), PAL, size=None) == []
 
