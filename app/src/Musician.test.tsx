@@ -74,7 +74,7 @@ describe("the PixelLab sprites", () => {
     expect(screen.getByRole("img", { name: "v, violin, needs you" })).toBeInTheDocument();
   });
 
-  test("playing steps through the loop together, forward and back", () => {
+  test("playing steps through the loop together, its six frames in turn (the files already go forward and back)", () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const { container } = render(<><Musician instrument="violin" state="working" role="a" /><Musician instrument="cello" state="working" role="b" /></>);
@@ -86,7 +86,7 @@ describe("the PixelLab sprites", () => {
       expect(a).toBe(b);
       seen.push(a);
     }
-    expect(seen.join("")).toBe("01234543210");
+    expect(seen.join("")).toBe("01234501234");
     vi.useRealTimers();
   });
 
@@ -100,7 +100,7 @@ describe("the PixelLab sprites", () => {
       act(() => vi.advanceTimersByTime(FRAME_MS));
       seen.push(bob());
     }
-    expect(seen.join("")).toBe("01221012210");
+    expect("012210".repeat(3)).toContain(seen.join(""));  // the cycle, from wherever the shared clock stands
     vi.useRealTimers();
   });
 
@@ -114,7 +114,7 @@ describe("the PixelLab sprites", () => {
       act(() => vi.advanceTimersByTime(FRAME_MS));
       seen.push(breath());
     }
-    expect(seen.join("")).toBe("00011111000");
+    expect("000111".repeat(3)).toContain(seen.join(""));  // the cycle, from wherever the shared clock stands
     vi.useRealTimers();
   });
 
