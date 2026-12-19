@@ -28,6 +28,21 @@ const BAND = { from: 28, to: 312 }; // x the band sits across, clear of the left
 const BAR_MS = 150; // 8 conductor frames make a 1.2 s bar
 const FLIGHT_MS = 2500;
 const QUIET_MS = 4000;
+const FOCUS_FLIGHT_MS = 2000;
+
+export type Flight = { from: string; to: string; t: number };
+
+/** With an agent in focus only its traffic plays (spec 2026-11-25, "Only its traffic plays"): each of its links sends a
+ *  note in its own direction every 14 s / √messages (never more often than every 2.5 s), the links staggered 0.5 s
+ *  apart, each flight taking 2 s. The notes in the air `ms` after the focus began. */
+export function focusFlights(links: MapEdge[], ms: number): Flight[] {
+  return links.flatMap((e, i) => {
+    const since = ms - 500 * i;
+    if (since < 0) return [];
+    const t = (since % Math.max(2500, 14000 / Math.sqrt(e.wakes))) / FOCUS_FLIGHT_MS;
+    return t < 1 ? [{ from: e.from, to: e.to, t }] : [];
+  });
+}
 const BIG = 8; // more agents than this, with groups: sections
 const SPREAD = 96; // the widest gap between neighbours, so a small band still fills the stage
 const TAG_MAX = 128; // a name tag's widest, CSS px (Stage.css)
@@ -202,7 +217,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   useEffect(() => { setHover(null); setHoverGroup(null); }, [team]);
   const [hoverGroup, setHoverGroup] = useState<string | null>(null);
   const [bar, setBar] = useState(0);
-  const [flight, setFlight] = useState<{ from: string; to: string; t: number } | null>(null);
+  const [flights, setFlights] = useState<Flight[]>([]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -241,11 +256,17 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
     return () => clearInterval(t);
   }, [moving]);
 
-  // One note at a time along today's links, a busier link more often; with an agent in focus, only its traffic.
+  // One note at a time along today's links, a busier link more often; with an agent in focus, only its traffic, every
+  // link on its own clock.
   useEffect(() => {
-    if (!moving) return setFlight(null);
+    if (!moving) return setFlights([]);
     const links = edges.filter((e) => at.has(e.from) && at.has(e.to) && e.wakes > 0 && (!focus || e.from === focus || e.to === focus));
-    if (!links.length) return setFlight(null);
+    if (!links.length) return setFlights([]);
+    if (focus) {
+      const start = Date.now();
+      const t = setInterval(() => setFlights(focusFlights(links, Date.now() - start)), 100);
+      return () => { clearInterval(t); setFlights([]); };
+    }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
@@ -257,11 +278,11 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         if (stopped) return;
         const t = (Date.now() - start) / FLIGHT_MS;
         if (t >= 1) {
-          setFlight(null);
+          setFlights([]);
           timer = setTimeout(next, QUIET_MS);
           return;
         }
-        setFlight({ from: e.from, to: e.to, t });
+        setFlights([{ from: e.from, to: e.to, t }]);
         timer = setTimeout(step, 100);
       };
       step();
@@ -283,7 +304,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
 
   const waiting = nodes.filter((n) => (needsYou(n.state) && !checking.includes(n.role)) || n.paused).length;
   const label = `The band: ${nodes.length} ${nodes.length === 1 ? "agent" : "agents"}${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
-  const p = flight ? arc(head(flight.from), head(flight.to), flight.t) : null;
+  const notes = flights.map((f) => arc(head(f.from), head(f.to), f.t));
   const px = (n: number) => Math.round(n * k);
 
   return (
@@ -301,7 +322,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         })}
         <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={45}
           style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
-        {p && <img className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />}
+        {notes.map((p, i) => <img key={i} className="stage-note" src={note} alt="" width={10} height={14} style={{ left: p.x - 5, top: p.y - 7 }} />)}
       </div>
       {signs.map((g) => (g.name === hoverGroup ? null : (
         <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: px(BACK - 52) - 26 }}

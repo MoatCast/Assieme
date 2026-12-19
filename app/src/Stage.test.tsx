@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MapEdge, MapNode } from "./bridge";
-import Stage, { arc, partners, seat, STAGE_KEY, stageFit, tagBottom, tagRoom, useStageShown, W } from "./Stage";
+import Stage, { arc, focusFlights, partners, seat, STAGE_KEY, stageFit, tagBottom, tagRoom, useStageShown, W } from "./Stage";
 
 afterEach(() => {
   cleanup();
@@ -69,6 +69,16 @@ test("a note's arc starts and ends on the heads and rises between", () => {
   expect(arc(a, b, 0)).toEqual(a);
   expect(arc(a, b, 1)).toEqual(b);
   expect(arc(a, b, 0.5).y).toBeLessThan(40);
+});
+
+test("with an agent in focus each of its links sends on its own clock: 14 s / √messages, 2.5 s at least, staggered 0.5 s, 2 s flights", () => {
+  const links = [edge("a", "b", 4), edge("c", "a", 100)];  // every 7 s; every 2.5 s (14 / 10 = 1.4 s is too often)
+  const at = (ms: number) => focusFlights(links, ms).map((f) => `${f.from}${f.to}:${f.t.toFixed(2)}`);
+  expect(at(0)).toEqual(["ab:0.00"]);
+  expect(at(600)).toEqual(["ab:0.30", "ca:0.05"]);   // the second link starts 0.5 s later
+  expect(at(2100)).toEqual(["ca:0.80"]);             // a flight takes 2 s
+  expect(at(3100)).toEqual(["ca:0.05"]);             // the busy link again after 2.5 s
+  expect(at(7000)).toEqual(["ab:0.00", "ca:0.75"]);  // the quiet one again after 7 s
 });
 
 test("a big team sits in sections with a sign each", () => {
