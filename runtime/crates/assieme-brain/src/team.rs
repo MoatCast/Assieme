@@ -1047,6 +1047,14 @@ mod tests {
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
     }
 
+    /// Claude Code 2.1.353's wording, as read on 19 Dec 2026: "No, exit" is first and holds the cursor.
+    #[test]
+    fn the_repository_trust_prompt_is_answered_too() {
+        let screen = " Trust this repository?\n /tmp/hand\n Files here can run code without asking. Learn more\n\n ❯ No, \
+                      exit\n   Yes, I trust this repository\n\n enter to confirm · esc to cancel";
+        assert_eq!(next_step(screen, &json!({"state": "blocked"})), Step::Trust(vec!["down", "enter"]));
+    }
+
     /// Row 50: the job New team shows is what the agent is told, so a rewritten job is never left to an old brief.
     #[test]
     fn the_brief_names_the_job_shown_in_new_team() {

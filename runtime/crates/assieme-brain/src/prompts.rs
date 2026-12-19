@@ -26,7 +26,7 @@ fn strip(s: &str) -> &str {
 
 /// The keys that answer "yes" to a folder-trust prompt on screen, or None.
 pub fn trust_keys(screen: &str) -> Option<Vec<&'static str>> {
-    if screen.contains("Yes, I trust this folder") {
+    if screen.contains("Yes, I trust this folder") || screen.contains("Yes, I trust this repository") {
         Some(vec!["down", "enter"])
     } else if screen.contains("Trust and continue") {
         Some(vec!["enter"])
