@@ -3,7 +3,7 @@
 python3 art/setup-stage/handmade.py
 
 - close-case: open-case played backwards
-- turn-away: the standing frame, then its mirror (the app walks the mirrored sprite off)
+- turn-away: the standing frame, then its mirror, head kept in place (the app walks the mirrored sprite off)
 - step-forward: the first half of the walk, ending on the standing frame
 - wait, sit-idle, stagehand idle: a breathing loop, the upper body lowered by one pixel
 """
@@ -27,8 +27,22 @@ def breathe(im):
     return out
 
 
+def head_x(im):
+    """Mean x of the top 5 opaque rows, as check.check_body_x measures where a body stands."""
+    rows = [[x for x in range(im.width) if im.getpixel((x, y))[3]] for y in range(im.height)]
+    top = [r for r in rows if r][:5]
+    return sum(sum(r) / len(r) for r in top) / len(top)
+
+
 def turn_away(im):
-    return [im, ImageOps.mirror(im)]
+    """The stand, then its mirror shifted so the head stays at the same x: mirrored about the canvas centre, an
+    off-centre body jumped sideways on the flip (claude-code by 7 px)."""
+    shift = round(2 * head_x(im) - im.width + 1)
+    mirrored = Image.new("RGBA", im.size)
+    mirrored.paste(ImageOps.mirror(im), (shift, 0))
+    opaque = lambda f: sum(1 for p in f.getdata() if p[3])  # noqa: E731
+    assert opaque(mirrored) == opaque(im), "the shifted mirror would cut the figure at the canvas edge"
+    return [im, mirrored]
 
 
 def frames(who, motion):

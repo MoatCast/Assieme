@@ -85,7 +85,7 @@ def check_anchors(boxes):
     return errs
 
 
-STANDING = ("stand-case", "stand", "wait", "walk", "step-forward", "idle")
+STANDING = ("stand-case", "stand", "wait", "walk", "step-forward", "idle", "turn-away")
 
 
 def check_body_x(final_dir, tol=1.0):
