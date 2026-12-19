@@ -112,13 +112,18 @@ def test_breathe_lowers_upper_body_by_one_pixel():
     assert out.getpixel((20, 50))[:3] == PAL[1]
 
 
-def test_turn_away_ends_on_the_mirror():
+def test_turn_away_ends_on_the_mirror_with_the_head_in_place():
     import handmade
     from PIL import ImageOps
     im = Image.new("RGBA", (56, 56))
-    im.putpixel((5, 30), PAL[0] + (255,))
+    for xy, c in (((5, 30), PAL[0]), ((6, 30), PAL[1]), ((5, 31), PAL[0])):
+        im.putpixel(xy, c + (255,))
     frames = handmade.turn_away(im)
-    assert len(frames) == 2 and list(frames[1].getdata()) == list(ImageOps.mirror(im).getdata())
+    mirrored = ImageOps.mirror(im)
+    assert len(frames) == 2 and frames[0] is im
+    # the mirror, moved sideways only: its pixels are the mirror's, and its head stays within half a pixel (CAST-4)
+    assert frames[1].crop(frames[1].getbbox()).tobytes() == mirrored.crop(mirrored.getbbox()).tobytes()
+    assert abs(handmade.head_x(frames[1]) - handmade.head_x(im)) <= 0.5
 
 
 def test_dither_fade_keeps_lit_side_and_clears_faded_side():
