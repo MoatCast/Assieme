@@ -2,4 +2,6 @@
 /* The PixelLab sprites: whole pixels, a fixed 40 x 52 box per scale; the raised hand reaches above and beside it. */
 .musician.sprite { position: relative; overflow: visible; }
 .musician.sprite img { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; pointer-events: none; }
-.musician.sprite.stopped img { filter: grayscale(1); }
+/* Stopped: grey. The art is already darkened (x 0.82, build.py), so it is lifted back and its darks raised, or the
+   violinist and trumpeter vanish on the window ground; contrast under 1 keeps whites from blowing out. */
+.musician.sprite.stopped img { filter: grayscale(1) brightness(1.2) contrast(0.8); }
