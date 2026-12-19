@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { box, seatSpots } from "./setupScene";
+import { box, lightAt, seatSpots } from "./setupScene";
 
 // The widest seated player (the pianist), at the band's scale 2 on the setup stage.
 const WIDE = (() => { const [, , l, , r] = box("band/pianist")!; return (r - l) * 2; })();
@@ -17,4 +17,13 @@ test("New team seats: two sit side by side; no two in one row overlap up to seve
     expect(Math.max(...s.map((p) => p.x)) + 40).toBeLessThanOrEqual(486); // the podium starts at 486
     expect(Math.max(...s.map((p) => p.y))).toBeLessThanOrEqual(332); // feet above the floor's lit edge
   }
+});
+
+test("figures dim with the scene they stand in: the dark backstage, and the veil behind the text column", () => {
+  expect(lightAt({ backdrop: "backstage-lit", lights: "backstage" }, 348, 318)).toBe(1);
+  expect(lightAt({ backdrop: "backstage-dark", lights: "backstage" }, 348, 318)).toBe(0.7);
+  // a Team seat at x 336-358 stands where 40-42 % of the backdrop shows (service.veil), clear of it from x 407
+  for (const x of [336, 358]) expect(lightAt({ backdrop: "stage-full-team", lights: "full" }, x, 312)).toBeCloseTo(0.41, 1);
+  expect(lightAt({ backdrop: "stage-full-team", lights: "full" }, 446, 312)).toBe(1);
+  expect(lightAt({ backdrop: "stage-work-task", lights: "work" }, 448, 344)).toBe(0.75);
 });

@@ -245,8 +245,17 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
 }
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-/** How bright a figure stands under the scene's light (backdrop/lights.json), as a CSS brightness. */
-export function lightAt(lights: Stage["lights"], x: number, y: number): number {
+/** How bright a figure stands under the scene's light (backdrop/lights.json), as a CSS brightness. Like the approved
+ *  stills (service.py), figures dim with the scene: the dark backstage is the scene at 70 %, and the veil behind the text
+ *  column (service.veil: up to 60 % towards the ground left of the text edge, 328 art px or 362 on Team) dims seats there. */
+export function lightAt({ backdrop, lights }: Pick<Stage, "backdrop" | "lights">, x: number, y: number): number {
+  if (lights === "backstage") return backdrop === "backstage-dark" ? 0.7 : 1;
+  const edge = backdrop.endsWith("-team") ? 362 : 328;
+  const veil = 1 - 0.6 * (1 - smooth(edge - 10, edge + 45, x));
+  return veil * stageLight(lights, x, y);
+}
+
+function stageLight(lights: Lights, x: number, y: number): number {
   if (lights === "work") return 0.75;
   if (lights === "half") return 0.55;
   if (lights === "spot-wide") {  // dark outside a soft circle round the podium

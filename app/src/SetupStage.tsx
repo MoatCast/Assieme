@@ -55,7 +55,7 @@ function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: bo
   const [w, h, , , , bottom, ax] = b;
   const s = layer.scale * WIN;  // window px per sprite px
   const cx = layer.flip ? w - ax : ax;
-  const light = lightAt(stage.lights, layer.x, layer.y) * (layer.dim ?? 1);
+  const light = lightAt(stage, layer.x, layer.y) * (layer.dim ?? 1);
   return (
     <img className={`setup-figure${layer.arrive && !still ? " arrive" : ""}${layer.blink && !still ? " blink" : ""}`}
       src={src} alt="" draggable={false} width={w * s} height={h * s}
