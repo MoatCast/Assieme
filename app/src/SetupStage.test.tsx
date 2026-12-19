@@ -83,6 +83,21 @@ describe("setup stage", () => {
     expect(stageFor(scene, { arriving: ["claude", "gemini"] }).layers.find((l) => l.frames[0]?.includes("/open-case-"))?.play).toBe(true);
   });
 
+  it("whoever walks in faces the way it walks, and covers a stride a step so the feet don't slide", () => {
+    const walking = [
+      ...stageFor({ at: "ready", tools: [{ kind: "claude", state: "ready" }] }, { arriving: ["claude"] }).layers,
+      ...stageFor(scenes[4]).layers, ...stageFor(scenes[5]).layers,
+    ].filter((l) => l.arrive);
+    expect(walking.map((l) => l.key)).toEqual(["claude", "claude", "stagehand"]);
+    for (const l of walking) {
+      expect(!!l.flip, l.key).toBe(l.arrive! > 0);  // the art faces right
+      if (l.kind === "once") expect(walkMs(l.arrive!), l.key).toBe((l.frames.length - 1) * frameMs(l));  // stops on the last frame
+    }
+    const carry = walking[2].frames;
+    expect(carry.slice(0, -1)).not.toContain("stagehand/carry-chairs-0");  // feet together only once he stops
+    expect(carry[carry.length - 1]).toBe("stagehand/carry-chairs-0");
+  });
+
   it("keeps twelve seats right of the text column", () => {
     expect(Math.min(...seatSpots(12).map((p) => p.x))).toBeGreaterThanOrEqual(336);
   });

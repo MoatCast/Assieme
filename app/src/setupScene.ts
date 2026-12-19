@@ -174,6 +174,14 @@ const chairs = (n: number) => [
   ...Array.from({ length: Math.floor(n / 2) }, (_, i) => prop("chair", 464 - 40 * i, FRONT + 2)),
 ];
 
+/** The stagehand carries the chairs in from the left: two strides of the walk (frame 0, feet together, is not part of
+ *  it), then he stops with them on frame 0. */
+const carry = (x: number, y: number): Layer => {
+  const walk = framesOf("stagehand/carry-chairs").slice(1);
+  return who("stagehand", "stagehand/carry-chairs", "once", x, y,
+    { play: true, frames: [...walk, ...walk, "stagehand/carry-chairs-0"], arrive: -2 * walk.length * PACE });
+};
+
 const SERVICE = {
   working: { lit: true, board: "board-lit", motion: "throw-switches", kind: "loop", x: 352 },
   longer: { lit: true, board: "board-lit", motion: "check-watch", kind: "loop", x: 352 },
@@ -199,7 +207,7 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
     case "bring": return stage("work", [
       prop("chair", 450, BACK + 2),
       ...scene.found.slice(0, 4).map((k, i) => who(k, `${PLAYER[k]}/wait`, "loop", [480, 524, 500, 548][i], [BACK, FRONT, BACK, FRONT][i], { dim: 0.8 })),
-      who("stagehand", "stagehand/carry-chairs", "loop", 392, FRONT, { play: true }),
+      carry(392, FRONT),
     ]);
     case "becomes": return stage("work", [
       ...chairs(scene.chairs),
