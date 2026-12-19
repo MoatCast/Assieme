@@ -317,10 +317,12 @@
    "33,35": "#9c6a3cff",
    "33,37": "#9c6a3cff",
    "33,38": "#9c6a3cff",
-   "34,33": "#00000000"
+   "34,33": "#00000000",
+   "39,27": "#00000000"
   },
   "why": [
-   "BAND-6: the bass body stays fixed while playing: each frame keeps playing-0's head, left arm, bass and legs, only the bow arm and bow move, and the sleeve no longer covers his face"
+   "BAND-6: the bass body stays fixed while playing: each frame keeps playing-0's head, left arm, bass and legs, only the bow arm and bow move, and the sleeve no longer covers his face",
+   "BAND-7: shapes cut by the slot get closed edges (cello elbow and bow end, bass bow tip, bass body and shoe in stopped)"
   ]
  },
  "bass/playing-3": {
@@ -790,10 +792,12 @@
    "33,35": "#9c6a3cff",
    "33,37": "#9c6a3cff",
    "33,38": "#9c6a3cff",
-   "34,33": "#00000000"
+   "34,33": "#00000000",
+   "39,27": "#00000000"
   },
   "why": [
-   "BAND-6: the bass body stays fixed while playing: each frame keeps playing-0's head, left arm, bass and legs, only the bow arm and bow move, and the sleeve no longer covers his face"
+   "BAND-6: the bass body stays fixed while playing: each frame keeps playing-0's head, left arm, bass and legs, only the bow arm and bow move, and the sleeve no longer covers his face",
+   "BAND-7: shapes cut by the slot get closed edges (cello elbow and bow end, bass bow tip, bass body and shoe in stopped)"
   ]
  },
  "bass/playing-5": {
@@ -886,6 +890,10 @@
  },
  "bass/stopped": {
   "px": {
+   "0,36": "#00000000",
+   "0,37": "#00000000",
+   "0,42": "#00000000",
+   "0,43": "#00000000",
    "25,14": "#6e4526ff",
    "25,15": "#6e4526ff",
    "25,16": "#6e4526ff",
@@ -896,10 +904,37 @@
    "28,15": "#4e2f1fff",
    "28,16": "#4e2f1fff",
    "29,15": "#4e2f1fff",
-   "30,14": "#4e2f1fff"
+   "30,14": "#4e2f1fff",
+   "39,47": "#00000000",
+   "39,48": "#3b3a40ff",
+   "39,49": "#3b3a40ff"
   },
   "why": [
-   "BAND-4: stopped poses keep the person: the timpanist's hair, the reviewer's glasses, the pianist's face colour, the bass player's beard"
+   "BAND-4: stopped poses keep the person: the timpanist's hair, the reviewer's glasses, the pianist's face colour, the bass player's beard",
+   "BAND-7: shapes cut by the slot get closed edges (cello elbow and bow end, bass bow tip, bass body and shoe in stopped)"
+  ]
+ },
+ "cello/playing-0": {
+  "px": {
+   "38,27": "#6e4526ff",
+   "39,26": "#00000000",
+   "39,27": "#00000000"
+  },
+  "why": [
+   "BAND-7: shapes cut by the slot get closed edges (cello elbow and bow end, bass bow tip, bass body and shoe in stopped)"
+  ]
+ },
+ "cello/playing-3": {
+  "px": {
+   "0,21": "#00000000",
+   "0,22": "#00000000",
+   "0,23": "#00000000",
+   "1,21": "#b8791aff",
+   "1,22": "#b8791aff",
+   "1,23": "#b8791aff"
+  },
+  "why": [
+   "BAND-7: shapes cut by the slot get closed edges (cello elbow and bow end, bass bow tip, bass body and shoe in stopped)"
   ]
  },
  "pianist/resting": {
