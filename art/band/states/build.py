@@ -66,9 +66,12 @@ PASS = json.load(open(os.path.join(HERE, "palette-map.json")))  # musician -> {b
 # The box (left, top, right, bottom, inclusive) whose pixels each musician's resting-1 takes from one row higher.
 BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 18, 25, 23), "flute": (18, 16, 27, 20),
           "pianist": (3, 20, 14, 25), "reviewer": (8, 19, 24, 24), "timpani": (4, 14, 11, 21),
-          "trumpet": (12, 15, 22, 23), "violin": (7, 18, 18, 21)}
+          "trumpet": (12, 15, 22, 23), "violin": (7, 18, 18, 21),
+          "harp": (9, 20, 14, 24), "horn": (12, 18, 20, 22), "tuba": (5, 15, 14, 20)}
 # Hand fixes made in PixelLab's editor after a build: (musician, file) -> {(x, y): palette colour}.
 FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani", 1), ("timpani", 5))}  # the mallet head meets its stick (0a17bf47)
+# Colour maps made in the editor: (musician, file) -> (box, {from: to}), applied at once inside the box.
+RECOLOURS = {("horn", "needs-you"): ((20, 33, 40, 51), {"#e8e7e6": "#e3b94f", "#e3b94f": "#e0a21a", "#e0a21a": "#b8791a"})}  # the horn read washed out: one step darker along the brass ramp
 
 
 def lab(c):
@@ -114,6 +117,14 @@ def breathe(im, box):
 
 def save(im, d, name, file):
     im = to_palette(im, name)
+    if (name, file) in RECOLOURS:
+        (l, t, r, b), colours = RECOLOURS[name, file]
+        hx = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) + (255,)  # noqa: E731
+        swap, src = {hx(k): hx(v) for k, v in colours.items()}, im.copy()
+        for y in range(t, b + 1):
+            for x in range(l, r + 1):
+                if src.getpixel((x, y)) in swap:
+                    im.putpixel((x, y), swap[src.getpixel((x, y))])
     for (x, y), c in FIXES.get((name, file), {}).items():
         im.putpixel((x, y), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
     im.save(f"{d}/{file}.png")
