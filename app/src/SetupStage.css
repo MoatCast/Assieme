@@ -46,6 +46,11 @@
   50% { opacity: 0.2; }
 }
 
+/* The window is behind others: walk-ins, dips and blinks wait where they are. */
+.setup-stage.paused * {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .setup-stage-art.dip, .setup-figure.arrive, .setup-figure.blink { animation: none; }
 }

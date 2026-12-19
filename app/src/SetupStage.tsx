@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
+import { useInFront } from "./Stage";
 import { box, frameMs, lightAt, sceneFromSlot, stageFor, UNCOVER_BEAT, walkMs, WALK_IN, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
@@ -30,25 +31,26 @@ export function useReducedMotion() {
 }
 
 /** The frame a layer shows: a once motion plays to its last frame and holds; a loop plays while it is the moving
- *  layer. Still (Reduce Motion, Musicians Still): a once motion shows its last frame, a loop its first. */
-function useFrame(layer: Layer, moving: boolean) {
+ *  layer. Still (Reduce Motion, Musicians Still): a once motion shows its last frame, a loop its first. Paused (the
+ *  window behind others): it stays on the frame it shows. */
+function useFrame(layer: Layer, moving: boolean, paused: boolean) {
   const n = layer.frames.length;
   const [i, setI] = useState(0);
+  useEffect(() => setI(0), [moving, n, layer.kind, layer.frames[0], layer.arrive]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    setI(0);
-    if (!moving || n < 2 || layer.kind === "pose") return;
+    if (!moving || paused || n < 2 || layer.kind === "pose") return;
     const t = setInterval(() => setI((f) => {
       if (layer.kind === "once" && f >= n - 1) { clearInterval(t); return f; }
       return (f + 1) % n;
     }), frameMs(layer));
     return () => clearInterval(t);
-  }, [moving, n, layer.kind, layer.frames[0], layer.arrive]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [moving, paused, n, layer.kind, layer.frames[0], layer.arrive]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!moving && layer.kind === "once") return n - 1;
   return Math.min(i, n - 1);
 }
 
-function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: boolean }) {
-  const frame = layer.frames[useFrame(layer, !!layer.play && !still)];
+function Figure({ layer, stage, still, paused }: { layer: Layer; stage: Stage; still: boolean; paused: boolean }) {
+  const frame = layer.frames[useFrame(layer, !!layer.play && !still, paused)];
   const b = box(frame);
   const src = url(frame);
   if (!b || !src) return null;
@@ -84,6 +86,7 @@ function Stage({ scene }: { scene: SetupScene }) {
   const mode = useMusicianMode();
   const reduced = useReducedMotion();
   const still = reduced || mode === "still";
+  const paused = !useInFront();  // rests while the window is behind others, like the Team stage and Welcome
 
   // A tool that becomes ready walks in; tools ready in the same update walk in together.
   const readyNow = scene.at === "ready" ? scene.tools.filter((t) => t.state === "ready").map((t) => t.kind) : [];
@@ -134,12 +137,12 @@ function Stage({ scene }: { scene: SetupScene }) {
   const stage = stageFor(scene, { blink, arriving, uncovered: uncovered || still });
   const backdrop = url(stage.backdrop);
   return (
-    <div className="setup-stage" aria-hidden="true">
+    <div className={`setup-stage${paused ? " paused" : ""}`} aria-hidden="true">
       <div key={dip} className={`setup-stage-art${dip && !still ? " dip" : ""}`}
         style={{ width: stage.origin * WIN, height: 400 * WIN, ["--dip-ms" as string]: `${DIP_MS}ms`,
           ["--blink-ms" as string]: `${BLINK_MS}ms` }}>
         {backdrop && <img className="setup-backdrop" src={backdrop} alt="" draggable={false} width={stage.origin * WIN} height={400 * WIN} />}
-        {stage.layers.map((l) => <Figure key={`${l.key}:${l.frames[0]}`} layer={l} stage={stage} still={still} />)}
+        {stage.layers.map((l) => <Figure key={`${l.key}:${l.frames[0]}`} layer={l} stage={stage} still={still} paused={paused} />)}
       </div>
     </div>
   );

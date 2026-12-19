@@ -1,5 +1,5 @@
-import { render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
 import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, UNCOVER_BEAT, walkMs, type SetupScene } from "./setupScene";
@@ -16,7 +16,7 @@ const scenes: SetupScene[] = [
 ];
 
 describe("setup stage", () => {
-  afterEach(() => setMusicianMode("animated"));
+  afterEach(() => { setMusicianMode("animated"); vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it("has every frame it names, and at most one moving layer per moment", () => {
     for (const s of scenes) {
@@ -115,6 +115,22 @@ describe("setup stage", () => {
     const [mark, player] = [...container.querySelectorAll<HTMLImageElement>(".setup-figure")]
       .filter((i) => /mark|stand-case/.test(i.getAttribute("src") ?? ""));
     expect(/mark/.test(mark.getAttribute("src")!) && Number(mark.style.zIndex) < Number(player.style.zIndex)).toBe(true);
+  });
+
+  it("rests while the window is behind others, and plays in front", () => {
+    vi.useFakeTimers();
+    const tune = (front: boolean) => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(front);
+      const { container, unmount } = render(<SetupStage scene={{ at: "ready", tools: [{ kind: "codex", state: "signing-in" }] }} />);
+      const src = () => [...container.querySelectorAll("img")].map((i) => i.getAttribute("src")).find((u) => u?.includes("tune"));
+      const before = src();
+      act(() => { vi.advanceTimersByTime(700); });
+      const after = src();
+      unmount();
+      return before !== after;
+    };
+    expect(tune(false)).toBe(false);
+    expect(tune(true)).toBe(true);
   });
 
   it("is not drawn with Musicians off", () => {
