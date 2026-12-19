@@ -35,6 +35,9 @@ impl Review {
     }
 
     pub(super) fn same_tip(project: &str, branch: &str, expected: &str, role: &str) -> Result<(), ReviewError> {
+        if expected.is_empty() {
+            return Err(err(format!("Pass tip: the commit review.get shows for {role}.")));
+        }
         if tip(project, branch) == expected {
             Ok(())
         } else {

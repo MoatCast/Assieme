@@ -438,8 +438,14 @@ impl Review {
         };
         let text = wanted.text();
         let allowed = runs::test_run(&text, &[]).is_some() || self.team_test(team).as_ref() == Some(&wanted);
-        if !allowed || runs::plain(&text).as_ref() != Some(&wanted) {
+        if runs::plain(&text).as_ref() != Some(&wanted) {
             return Err(refused());
+        }
+        if !allowed {
+            return Err(err(
+                "Assieme runs only a test command it knows, such as npm test or cargo test, or the team's own \
+                 test command. Set it first with review.set_test_command.",
+            ));
         }
         let (project, _, branch, path) = self.worktree(team, role)?;
         if worktree::is_clone(&path) {

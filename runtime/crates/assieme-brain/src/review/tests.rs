@@ -451,14 +451,20 @@ fn a_session_runs_tests_by_command_text() {
     let done = finished(&w, &project, &tip);
     assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("cd sub && just check")), "{done}");
     let refusal = "Assieme runs only a plain test command, without pipes, redirects or variables.";
-    for command in ["npm test | tail", "rm -rf x", ""] {
+    for command in ["npm test | tail", ""] {
         let e = w.review.run_agent_tests("t1", "dev", command, "", &[]).unwrap_err();
         assert_eq!(e.message, refusal, "{command:?}");
     }
     let app = w.review.run_agent_tests("t1", "dev", "", "sub", &["just".into(), "check".into()]).unwrap();
     assert_eq!(app["command"], "cd sub && just check");
     finished(&w, &project, &tip);
-    assert!(w.review.run_agent_tests("t1", "dev", "make verify", "", &[]).is_err(), "not a test command");
+    let unknown = w.review.run_agent_tests("t1", "dev", "make verify", "", &[]).unwrap_err();
+    assert_eq!(
+        unknown.message,
+        "Assieme runs only a test command it knows, such as npm test or cargo test, or the team's own test command. \
+         Set it first with review.set_test_command.",
+        "not a test command"
+    );
     w.review.set_test_command("t1", "make verify").unwrap();
     let chosen = w.review.run_agent_tests("t1", "dev", "make verify", "", &[]).unwrap();
     assert_eq!((&chosen["state"], &chosen["command"]), (&json!("running"), &json!("make verify")));
@@ -622,6 +628,15 @@ fn refuses_a_tip_it_was_not_shown() {
     let e = w.review.merged(&w.team, "dev", &seen, false).unwrap_err();
     assert!(e.message.contains("added commits since you looked"));
     assert_eq!(sh(&w.project, &["rev-list", "--count", "main"]), "1");
+}
+
+/// A merge without the tip review.get showed says what it needs, not that commits were added.
+#[test]
+fn a_merge_without_a_tip_asks_for_it() {
+    let w = world("no-tip", false);
+    commit(&w.dev, "a", "a\n");
+    let e = w.review.merged(&w.team, "dev", "", false).unwrap_err();
+    assert_eq!(e.message, "Pass tip: the commit review.get shows for dev.");
 }
 
 /// Merge, then undo: main is back where it was, and the agent's branch and folder with its work.
