@@ -216,6 +216,18 @@ export default function Shell() {
     }).catch(() => {}); // the next snapshot tries again
   }, [waiting, creating, snap]);
 
+  // A draft whose team has started in its folder, from an assistant's session (or this window's own Start): New team
+  // can't start another there, so it closes and the team shows. A start that failed leaves the draft to try again.
+  const startedHere = creating && draft?.project
+    ? (snap?.starting ?? []).find((s) => s.project === draft.project && !s.error)?.team ?? null
+    : null;
+  useEffect(() => {
+    if (!startedHere) return;
+    setCreating(false);
+    setDraft(null);
+    startedTeam(startedHere);
+  }, [startedHere]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const undo = async (m: MergeResult) => {
     setMerged(null);
     try {
