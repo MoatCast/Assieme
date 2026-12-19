@@ -47,7 +47,7 @@ export type Layer = {
   key: string; frames: string[]; kind: Kind; x: number; y: number;
   scale: 1 | 2; dim?: number; flip?: boolean; squash?: boolean; onPodium?: boolean;
   play?: boolean;      // the scene's one moving layer (spec: at most one loop at a time), plus any 1.6 s walk-in
-  arrive?: boolean;    // walks in from the right wing to its mark, then holds
+  arrive?: number;     // walks in over this many art px to its mark at the stride's pace: > 0 from the right, < 0 from the left
   blink?: boolean;
 };
 
@@ -58,6 +58,12 @@ export function frameMs(layer: Pick<Layer, "kind" | "arrive" | "frames">): numbe
   if (layer.kind === "once" || layer.arrive) return 150;
   return layer.frames.length <= 2 ? 900 : 300;
 }
+/** Art px a walking figure covers per 150 ms frame: about 16 sprite px a step of four frames, at scale 2, so the feet
+ *  don't slide. */
+export const PACE = 8;
+export const walkMs = (travel: number) => (Math.abs(travel) / PACE) * 150;
+export const WALK_IN = 120;  // a ready tool's player walks in from the right wing
+
 export type Lights = "work" | "spot-wide" | "full" | "half";
 export type Stage = { backdrop: string; origin: number; lights: Lights | "backstage"; layers: Layer[] };
 
@@ -148,7 +154,8 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
       layers.push(who(t.kind, `${p}/${motion}`, kind, x, y, { play: moving, ...extra }));
     };
     const walks = arriving.includes(t.kind);
-    if (t.state === "ready") at(walks ? "walk" : "stand-case", walks ? "loop" : "pose", { arrive: walks });
+    // the walk faces right (the podium), so walking in from the right wing it is mirrored
+    if (t.state === "ready") at(walks ? "walk" : "stand-case", walks ? "loop" : "pose", walks ? { arrive: WALK_IN, flip: true } : {});
     else if (t.state === "waiting") layers.push(who(t.kind, `${p}/wait`, "loop", x, y, { dim: 0.75 }));
     else if (t.state === "installing") at("open-case", "once");
     else if (t.state === "signing-in") { at("tune", "loop"); layers.push(prop("case-small", x + 34, y + 1)); }

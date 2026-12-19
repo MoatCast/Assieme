@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
-import { box, frameMs, lightAt, sceneFromSlot, stageFor, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
+import { box, frameMs, lightAt, sceneFromSlot, stageFor, walkMs, WALK_IN, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
 export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
@@ -13,7 +13,7 @@ const url = (frame: string) => frame.startsWith("band/")
   : FILES[`./assets/setup-stage/${frame}.png`];
 
 const WIN = 2;          // window px per stage art px
-const ARRIVE_MS = 1600; // a tool's player walking in from the right wing
+const ARRIVE_MS = walkMs(WALK_IN); // a tool's player walking in from the right wing
 const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
 const BLINK_MS = 400;
 
@@ -65,6 +65,8 @@ function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: bo
         zIndex: layer.onPodium ? 1000 + layer.y : layer.y,
         transform: layer.flip ? "scaleX(-1)" : undefined,
         filter: light < 1 ? `brightness(${light.toFixed(2)})` : undefined,
+        ...(layer.arrive ? { ["--arrive-from" as string]: `${layer.arrive * WIN}px`, ["--arrive-ms" as string]: `${walkMs(layer.arrive)}ms`,
+          ["--arrive-steps" as string]: Math.abs(layer.arrive) / layer.scale } : {}),
       }} />
   );
 }
@@ -126,7 +128,7 @@ function Stage({ scene }: { scene: SetupScene }) {
     <div className="setup-stage" aria-hidden="true">
       <div key={dip} className={`setup-stage-art${dip && !still ? " dip" : ""}`}
         style={{ width: stage.origin * WIN, height: 400 * WIN, ["--dip-ms" as string]: `${DIP_MS}ms`,
-          ["--arrive-ms" as string]: `${ARRIVE_MS}ms`, ["--blink-ms" as string]: `${BLINK_MS}ms` }}>
+          ["--blink-ms" as string]: `${BLINK_MS}ms` }}>
         {backdrop && <img className="setup-backdrop" src={backdrop} alt="" draggable={false} width={stage.origin * WIN} height={400 * WIN} />}
         {stage.layers.map((l) => <Figure key={`${l.key}:${l.frames[0]}`} layer={l} stage={stage} still={still} />)}
       </div>

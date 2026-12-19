@@ -30,12 +30,13 @@
 @keyframes setup-dip {
   40%, 55% { opacity: 0.15; }
 }
-/* A tool's player walks in from the right wing to its mark. */
+/* A figure walks in to its mark (a tool's player from the right wing, the stagehand from the left), one figure pixel a
+   step so it stays on whole pixels. */
 .setup-figure.arrive {
-  animation: setup-arrive var(--arrive-ms) steps(60); /* 4 px a step = one figure pixel (scale 2 x WIN 2), so whole pixels only */
+  animation: setup-arrive var(--arrive-ms) steps(var(--arrive-steps));
 }
 @keyframes setup-arrive {
-  from { translate: 240px 0; }
+  from { translate: var(--arrive-from) 0; }
 }
 /* A changed seat's light blinks; the seat changes while it is dark. */
 .setup-figure.blink {

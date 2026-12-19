@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, type SetupScene } from "./setupScene";
+import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, walkMs, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -30,13 +30,13 @@ describe("setup stage", () => {
   it("Start plays the whole downbeat, arms out, and holds its last frame", () => {
     const beat = stageFor(scenes[13]).layers.find((l) => l.key === "conductor");
     expect(beat?.frames).toEqual(framesOf("conductor/downbeat"));
-    expect(beat?.frames.at(-1)).toBe("conductor/downbeat-7");
+    expect(beat?.frames.slice(-1)[0]).toBe("conductor/downbeat-7");
   });
 
   it("cancelled closes the whole case and holds it shut, unlike installing", () => {
     const close = stageFor({ at: "ready", tools: [{ kind: "codex", state: "cancelled" }] }).layers.find((l) => l.key === "codex");
     expect(close?.frames).toEqual(framesOf("codex/close-case"));
-    expect(close?.frames.at(-1)).toBe("codex/close-case-8");
+    expect(close?.frames.slice(-1)[0]).toBe("codex/close-case-8");
   });
 
   it("signing in plays the tune loop, not the single tune pose", () => {
@@ -79,7 +79,7 @@ describe("setup stage", () => {
     const scene: SetupScene = { at: "ready", tools: [{ kind: "codex", state: "installing" }, { kind: "claude", state: "ready" }, { kind: "gemini", state: "ready" }] };
     const walks = stageFor(scene, { arriving: ["claude", "gemini"] }).layers.filter((l) => l.frames[0]?.includes("/walk-"));
     expect(walks).toHaveLength(2);
-    expect(walks.every((l) => l.play && l.arrive)).toBe(true);
+    expect(walks.every((l) => l.play && l.arrive! > 0 && l.flip)).toBe(true);  // from the right wing, facing the way they walk
     expect(stageFor(scene, { arriving: ["claude", "gemini"] }).layers.find((l) => l.frames[0]?.includes("/open-case-"))?.play).toBe(true);
   });
 
