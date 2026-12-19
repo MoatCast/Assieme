@@ -173,7 +173,9 @@ def _variants():
 def test_manifest_conductor_layers_trim_their_own_podium():
     _, vs = _variants()
     cond = [l for _, _, v in vs for l in v["layers"] if l.get("who") == "conductor"]
-    assert cond and all(l.get("trim_bottom") == 2 for l in cond)
+    held = [l for l in cond if l.get("pose") in ("score-open", "score-shut", "baton-raised")]
+    assert held and all(l["trim_bottom"] == 5 for l in held)  # their small podium is 5 rows (CON-1)
+    assert all(l.get("trim_bottom") == 2 for l in cond if l not in held)
 
 
 def test_manifest_layers_are_in_draw_order():
@@ -218,6 +220,15 @@ def test_anchors_shared_per_character_and_animation():
     assert check.check_anchors({**ok, "a/walk-1": [56, 56, 12, 0, 40, 56, 26.0]})  # slid in the animation
     assert check.check_anchors({**ok, "a/step-forward-0": [56, 56, 10, 0, 30, 56, 30.0]})  # jump between poses
     assert check.check_anchors({"a/walk-0": [56, 56, 10, 0, 30, 56]})  # no anchor
+
+
+def test_conductor_is_drawn_in_place_on_his_small_podium():
+    # CON-2: one anchor serves every conductor frame only if his own podium's bottom row sits at one x in all of them
+    d = os.path.join(HERE, "final", "conductor")
+    for f in sorted(os.listdir(d)):
+        im = Image.open(os.path.join(d, f)).convert("RGBA")
+        xs = [x for x in range(im.width) if im.getpixel((x, im.height - 1))[3]]
+        assert (min(xs) + max(xs) + 1) / 2 == check.still.CONDUCTOR_X, (f, min(xs), max(xs))
 
 
 def test_body_x_fails_when_a_pose_moves_the_head():
