@@ -6,7 +6,7 @@ type Seat = { musician: Instrument; palette: 0 | 1 };
 type Draft = { kind?: string | null; musician?: string | null };
 
 const BY_KIND: Record<string, Instrument> = { planner: "piano", reviewer: "reviewer", tester: "timpani" };
-const STRINGS: Instrument[] = ["violin", "cello", "bass"];
+const BUILDERS: Instrument[] = ["violin", "cello", "bass", "harp", "horn", "tuba"];
 const WINDS: Instrument[] = ["flute", "clarinet", "trumpet"];
 const known = (m: unknown): m is Instrument => INSTRUMENTS.includes(m as Instrument);
 
@@ -18,8 +18,8 @@ export function assignMusicians(roles: Draft[]): Seat[] {
     let rule: Instrument;
     let palette: 0 | 1 = 0;
     if (r.kind === "builder") {
-      rule = STRINGS[builders % 3];
-      palette = builders >= 3 ? 1 : 0;
+      rule = BUILDERS[builders % 6];
+      palette = builders >= 6 ? 1 : 0;
       builders += 1;
     } else if (r.kind && BY_KIND[r.kind]) {
       rule = BY_KIND[r.kind];
@@ -36,7 +36,7 @@ export function guessSeat(role: string): Seat {
   const kind = Object.keys(BY_KIND).find((k) => role.startsWith(k)) ?? (role.startsWith("builder") ? "builder" : null);
   if (kind !== "builder") return assignMusicians([{ kind }])[0];
   const n = Number(/(\d+)$/.exec(role)?.[1] ?? "1");
-  return { musician: STRINGS[(Math.max(n, 1) - 1) % 3], palette: n > 3 ? 1 : 0 };
+  return { musician: BUILDERS[(Math.max(n, 1) - 1) % 6], palette: n > 6 ? 1 : 0 };
 }
 
 const cache = new Map<string, { band: Band; at: number }>();

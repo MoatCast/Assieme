@@ -7,17 +7,20 @@ import { assignMusicians, guessSeat, useBand } from "./band";
 
 
 test("the rule matches the brain's (musicians.rs)", () => {
-  const kinds = ["planner", "builder", "builder", "builder", "builder", "reviewer", "tester", null, null];
-  expect(assignMusicians(kinds.map((kind) => ({ kind }))).map((s) => s.musician))
-    .toEqual(["piano", "violin", "cello", "bass", "violin", "reviewer", "timpani", "flute", "clarinet"]);
-  expect(assignMusicians(kinds.map((kind) => ({ kind }))).map((s) => s.palette)).toEqual([0, 0, 0, 0, 1, 0, 0, 0, 0]);
+  const b = "builder";
+  const kinds = ["planner", b, b, b, b, b, b, b, "reviewer", "tester", null, null];
+  expect(assignMusicians(kinds.map((kind) => ({ kind }))).map((s) => s.musician)).toEqual(["piano", "violin", "cello", "bass",
+    "harp", "horn", "tuba", "violin", "reviewer", "timpani", "flute", "clarinet"]);
+  expect(assignMusicians(kinds.map((kind) => ({ kind }))).map((s) => s.palette)).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
   expect(assignMusicians([{ kind: "builder", musician: "trumpet" }, { kind: "builder", musician: "kazoo" }]).map((s) => s.musician))
     .toEqual(["trumpet", "cello"]);
 });
 
 test("a found agent's instrument is guessed from its name", () => {
   expect(guessSeat("builder-2")).toEqual({ musician: "cello", palette: 0 });
-  expect(guessSeat("builder-4")).toEqual({ musician: "violin", palette: 1 });
+  expect(guessSeat("builder-4")).toEqual({ musician: "harp", palette: 0 });
+  expect(guessSeat("builder-6")).toEqual({ musician: "tuba", palette: 0 });
+  expect(guessSeat("builder-7")).toEqual({ musician: "violin", palette: 1 });
   expect(guessSeat("tester")).toEqual({ musician: "timpani", palette: 0 });
   expect(guessSeat("docs-writer").musician).toBe("flute");
 });

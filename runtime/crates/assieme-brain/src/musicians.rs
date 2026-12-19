@@ -2,10 +2,11 @@
 //! changes when other agents come or go. The pictures are drawn by the app (app/src/Musician.tsx).
 use crate::prelude::*;
 
-pub const INSTRUMENTS: &[&str] =
-    &["piano", "reviewer", "violin", "cello", "bass", "timpani", "flute", "clarinet", "trumpet"];
+pub const INSTRUMENTS: &[&str] = &[
+    "piano", "reviewer", "violin", "cello", "bass", "timpani", "flute", "clarinet", "trumpet", "harp", "horn", "tuba",
+];
 
-const STRINGS: [&str; 3] = ["violin", "cello", "bass"]; // builders, in turn
+const BUILDERS: [&str; 6] = ["violin", "cello", "bass", "harp", "horn", "tuba"]; // builders, in turn
 const WINDS: [&str; 3] = ["flute", "clarinet", "trumpet"]; // a role of the person's own, in turn
 const ORDINALS: [&str; 12] = [
     "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
@@ -33,7 +34,7 @@ pub fn rules(kinds: &[Option<&str>]) -> Vec<(&'static str, String)> {
                     .get(builders)
                     .map_or_else(|| format!("builder {}", builders + 1), |o| format!("the {o} builder"));
                 builders += 1;
-                (STRINGS[(builders - 1) % 3], why)
+                (BUILDERS[(builders - 1) % 6], why)
             }
             Some(k) if by_kind(k).is_some() => (by_kind(k).unwrap_or("piano"), format!("the {k}")),
             _ => {
@@ -63,10 +64,25 @@ pub fn assign(roles: &[Role]) -> Vec<String> {
     pick(&items)
 }
 
-/// 0, or 1 for the fourth builder on: the strings come round again in the second colours.
+/// 0, or 1 for the seventh builder on: the builders' instruments come round again in the second colours.
 pub fn palette(kinds: &[Option<&str>], i: usize) -> u8 {
     if kinds[i] != Some("builder") {
         return 0;
     }
-    u8::from(kinds[..i].iter().filter(|k| **k == Some("builder")).count() >= 3)
+    u8::from(kinds[..i].iter().filter(|k| **k == Some("builder")).count() >= 6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builders_four_to_six_play_harp_horn_and_tuba_then_the_second_colours() {
+        let kinds = vec![Some("builder"); 8];
+        let picked: Vec<_> = rules(&kinds).into_iter().map(|(m, _)| m).collect();
+        assert_eq!(picked, ["violin", "cello", "bass", "harp", "horn", "tuba", "violin", "cello"]);
+        let colours: Vec<_> = (0..8).map(|i| palette(&kinds, i)).collect();
+        assert_eq!(colours, [0, 0, 0, 0, 0, 0, 1, 1]);
+        assert!(["harp", "horn", "tuba"].iter().all(|m| INSTRUMENTS.contains(m)));
+    }
 }

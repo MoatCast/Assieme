@@ -92,7 +92,8 @@ function ToolsSection({ team, role, onChanged }: { team: string; role: string; o
 }
 
 const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["reviewer", "Score"], ["violin", "Violin"], ["cello", "Cello"],
-  ["bass", "Bass"], ["timpani", "Timpani"], ["flute", "Flute"], ["clarinet", "Clarinet"], ["trumpet", "Trumpet"]];
+  ["bass", "Bass"], ["timpani", "Timpani"], ["flute", "Flute"], ["clarinet", "Clarinet"], ["trumpet", "Trumpet"],
+  ["harp", "Harp"], ["horn", "Horn"], ["tuba", "Tuba"]];
 
 /** Step 31: the instrument this agent plays (Paper "v2 — Musicians: agent details, instrument"). Only how it looks changes. */
 function InstrumentSection({ team, role }: { team: string; role: string }) {

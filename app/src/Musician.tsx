@@ -14,7 +14,8 @@ export function poseFor(state: string): Pose {
 }
 
 const NAMES: Record<Instrument, string> = { piano: "piano", reviewer: "score", violin: "violin", cello: "cello", bass: "bass",
-  timpani: "timpani", flute: "flute", clarinet: "clarinet", trumpet: "trumpet" };
+  timpani: "timpani", flute: "flute", clarinet: "clarinet", trumpet: "trumpet",
+  harp: "harp", horn: "horn", tuba: "tuba" };
 const WORDS: Record<string, string> = { working: "working", asking: "needs you", stuck: "needs you", idle: "idle",
   waiting: "has work waiting", exited: "stopped", done: "done", checking: "Assieme is checking" };
 
