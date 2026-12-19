@@ -88,7 +88,7 @@ SCENES = {
                              (P, "case-small@half", 124, FLOOR + 3), ("conductor", "score-open", *PODIUM)]),
     "8b": ("stage", "half", [("stagehand", "carry-chairs-5", 50, FLOOR)]),
     "start": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR),
-                                ("conductor", "downbeat-4", *PODIUM)]),
+                                ("conductor", "downbeat-7", *PODIUM)]),
 }
 # Paper Setup frames that reuse another frame's still.
 REUSE = {"4b": "4", "4c": "4", "6b-choose": "6b"}

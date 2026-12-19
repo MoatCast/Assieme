@@ -27,6 +27,12 @@ describe("setup stage", () => {
     expect(framesOf("stagehand/throw-switches")).toHaveLength(16);
   });
 
+  it("Start plays the whole downbeat, arms out, and holds its last frame", () => {
+    const beat = stageFor(scenes[13]).layers.find((l) => l.key === "conductor");
+    expect(beat?.frames).toEqual(framesOf("conductor/downbeat"));
+    expect(beat?.frames.at(-1)).toBe("conductor/downbeat-7");
+  });
+
   it("cancelled closes the whole case and holds it shut, unlike installing", () => {
     const close = stageFor({ at: "ready", tools: [{ kind: "codex", state: "cancelled" }] }).layers.find((l) => l.key === "codex");
     expect(close?.frames).toEqual(framesOf("codex/close-case"));

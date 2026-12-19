@@ -80,7 +80,7 @@ const FLOOR_Y = 318;                     // backstage floor
 const prop = (name: string, x: number, y: number, scale: 1 | 2 = 2, extra: Partial<Layer> = {}): Layer =>
   ({ key: `${name}@${x},${y}`, frames: [`props/${name}`], kind: "pose", x, y, scale, ...extra });
 /** A once motion holds the frame the manifest names (art/setup-stage/manifest.json), so it plays up to that frame. */
-const HOLD: Record<string, number> = { "pick-score": 4, downbeat: 4, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
+const HOLD: Record<string, number> = { "pick-score": 4, downbeat: 7, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
   "close-case": 8, "turn-away": 1 };
 const who = (key: string, motion: string, kind: Kind, x: number, y: number, extra: Partial<Layer> = {}): Layer => {
   const hold = kind === "once" ? HOLD[motion.split("/")[1]] : undefined;

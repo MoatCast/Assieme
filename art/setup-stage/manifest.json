@@ -1874,13 +1874,16 @@
        "motion": "downbeat",
        "kind": "once",
        "fps": 8,
-       "hold": "final/conductor/downbeat-4.png",
+       "hold": "final/conductor/downbeat-7.png",
        "frames": [
         "final/conductor/downbeat-0.png",
         "final/conductor/downbeat-1.png",
         "final/conductor/downbeat-2.png",
         "final/conductor/downbeat-3.png",
-        "final/conductor/downbeat-4.png"
+        "final/conductor/downbeat-4.png",
+        "final/conductor/downbeat-5.png",
+        "final/conductor/downbeat-6.png",
+        "final/conductor/downbeat-7.png"
        ],
        "trim_bottom": 2,
        "x": 178,
