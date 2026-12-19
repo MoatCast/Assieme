@@ -236,6 +236,13 @@ def test_conductor_is_drawn_in_place_on_his_small_podium():
         assert (min(xs) + max(xs) + 1) / 2 == check.still.CONDUCTOR_X, (f, min(xs), max(xs))
 
 
+def test_props_anchor_on_their_own_centre():
+    # props/stand is the music stand: it must not give every prop its anchor (the podium sat 12 px right of the stills)
+    boxes = {"props/stand": [48, 48, 16, 2, 36, 43, 26.0], "props/podium": [76, 31, 0, 0, 76, 31, 38.0]}
+    assert check.check_anchors(boxes) == []
+    assert check.check_anchors({**boxes, "props/podium": [76, 31, 0, 0, 76, 31, 26.0]})
+
+
 def test_body_x_fails_when_a_pose_moves_the_head():
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "a"))

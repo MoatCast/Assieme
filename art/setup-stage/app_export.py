@@ -53,7 +53,7 @@ def anchor_frames(boxes):
     ref = {"conductor": still.CONDUCTOR_X}
     for k, b in boxes.items():
         who, _, name = k.partition("/")
-        if name in REFERENCE and who not in ref:
+        if name in REFERENCE and who not in ref and who != "props":  # props/stand is the music stand, not a pose
             ref[who] = (b[2] + b[4]) / 2
     stems = {}
     for k, b in boxes.items():

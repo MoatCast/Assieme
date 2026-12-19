@@ -71,7 +71,7 @@ def check_anchors(boxes):
     ref = {"conductor": still.CONDUCTOR_X}
     for k, b in boxes.items():
         who, _, name = k.partition("/")
-        if name in ("stand-case", "stand") and who not in ref:
+        if name in ("stand-case", "stand") and who not in ref and who != "props":  # props/stand is the music stand
             ref[who] = (b[2] + b[4]) / 2
     groups, errs = {}, []
     for k, b in boxes.items():
