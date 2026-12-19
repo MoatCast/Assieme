@@ -138,7 +138,8 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
   if (offer) {
     offer.kinds.filter((k) => k !== offer.highlight).forEach((k, i) =>
       layers.push(who(k, `${PLAYER[k]}/wait`, "loop", 412 + 44 * i, BACK, { dim: 0.6 })));
-    if (offer.highlight) layers.push(who(offer.highlight, `${PLAYER[offer.highlight]}/step-forward`, "once", 500, FRONT, { play: true }));
+    // four walking frames, then the stand: four frames' travel
+    if (offer.highlight) layers.push(who(offer.highlight, `${PLAYER[offer.highlight]}/step-forward`, "once", 500, FRONT, { play: true, arrive: -4 * PACE }));
     return layers;
   }
   let main = false;  // one moving layer: the first tool doing anything
