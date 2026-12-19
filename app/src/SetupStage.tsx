@@ -54,15 +54,14 @@ function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: bo
   if (!b || !src) return null;
   const [w, h, , , , bottom, ax] = b;
   const s = layer.scale * WIN;  // window px per sprite px
-  const sy = layer.squash ? s / 2 : s;
   const cx = layer.flip ? w - ax : ax;
   const light = lightAt(stage.lights, layer.x, layer.y) * (layer.dim ?? 1);
   return (
     <img className={`setup-figure${layer.arrive && !still ? " arrive" : ""}${layer.blink && !still ? " blink" : ""}`}
-      src={src} alt="" draggable={false} width={w * s} height={h * sy}
+      src={src} alt="" draggable={false} width={w * s} height={h * s}
       style={{
-        left: layer.x * WIN - cx * s, top: layer.y * WIN - bottom * sy,
-        zIndex: layer.squash ? 0 : layer.onPodium ? 1000 + layer.y : layer.y,  // a floor mark lies under everyone's feet
+        left: layer.x * WIN - cx * s, top: layer.y * WIN - bottom * s,
+        zIndex: layer.flat ? 0 : layer.onPodium ? 1000 + layer.y : layer.y,  // a floor mark lies under everyone's feet
         transform: layer.flip ? "scaleX(-1)" : undefined,
         filter: light < 1 ? `brightness(${light.toFixed(2)})` : undefined,
         ...(layer.arrive ? { ["--arrive-from" as string]: `${layer.arrive * WIN}px`, ["--arrive-ms" as string]: `${walkMs(layer.arrive)}ms`,

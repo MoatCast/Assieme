@@ -45,7 +45,7 @@ export function sceneFromSlot({ step, tools, service }: StageProps): SetupScene 
 export type Kind = "pose" | "once" | "loop";
 export type Layer = {
   key: string; frames: string[]; kind: Kind; x: number; y: number;
-  scale: 1 | 2; dim?: number; flip?: boolean; squash?: boolean; onPodium?: boolean;
+  scale: 1 | 2; dim?: number; flip?: boolean; flat?: boolean; onPodium?: boolean;
   play?: boolean;      // the scene's one moving layer (spec: at most one loop at a time), plus any 1.6 s walk-in
   arrive?: number;     // walks in over this many art px to its mark at the stride's pace: > 0 from the right, < 0 from the left
   blink?: boolean;
@@ -147,7 +147,7 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
     const [x, y] = PLACES[i];
     const p = PLAYER[t.kind];
     if (!p) return;
-    layers.push(prop("mark", x, y + 1, 1, { key: `mark:${t.kind}`, dim: 0.55, squash: true }));
+    layers.push(prop("mark-flat", x, y + 1, 1, { key: `mark:${t.kind}`, dim: 0.55, flat: true }));  // lies flat on the boards
     const at = (motion: string, kind: Kind, extra: Partial<Layer> = {}) => {
       // A walk-in always walks; it doesn't take the one moving layer from a tool that is busy.
       const moving = kind !== "pose" && (!!extra.arrive || !main);

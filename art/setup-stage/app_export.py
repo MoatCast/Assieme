@@ -43,6 +43,14 @@ def backstage_backdrop(dim):
                                service.GROUND)
 
 
+def flat_mark():
+    """A floor mark lying flat: cropped to its pixels and every other row kept, as service.compose_stage draws it, so
+    its pixels stay square (squashing it in CSS made them half as tall as wide)."""
+    m = Image.open(os.path.join(HERE, "props", "mark.png")).convert("RGBA")
+    m = m.crop(m.getbbox())
+    return m.resize((m.width, max(1, m.height // 2)), Image.NEAREST)
+
+
 REFERENCE = ("stand-case", "stand")  # the standing pose that fixes a character's body x
 
 
@@ -89,6 +97,9 @@ def main():
         im = Image.open(os.path.join(HERE, "props", f)).convert("RGBA")
         im.save(os.path.join(OUT, "props", f))
         boxes[f"props/{f[:-4]}"] = [*im.size, *im.getbbox()]
+    mark = flat_mark()
+    mark.save(os.path.join(OUT, "props", "mark-flat.png"))
+    boxes["props/mark-flat"] = [*mark.size, *mark.getbbox()]
     band = os.path.join(ROOT, "app", "src", "assets", "musicians")
     for inst in sorted(os.listdir(band)):
         p = os.path.join(band, inst, "resting.png")
