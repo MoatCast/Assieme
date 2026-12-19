@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
-import { box, frameMs, lightAt, sceneFromSlot, stageFor, walkMs, WALK_IN, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
+import { box, frameMs, lightAt, sceneFromSlot, stageFor, UNCOVER_BEAT, walkMs, WALK_IN, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
 export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
@@ -121,8 +121,18 @@ function Stage({ scene }: { scene: SetupScene }) {
     }
   }, [seatKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 8a: the podium's sheet comes off when the stagehand takes it, after his beat beside it.
+  const covering = scene.at === "kept" && !scene.seats.length;
+  const [uncovered, setUncovered] = useState(false);
+  useEffect(() => {
+    setUncovered(false);
+    if (!covering) return;
+    const t = setTimeout(() => setUncovered(true), UNCOVER_BEAT * 150);
+    return () => clearTimeout(t);
+  }, [covering]);
+
   if (mode === "off") return null;
-  const stage = stageFor(scene, { blink, arriving });
+  const stage = stageFor(scene, { blink, arriving, uncovered: uncovered || still });
   const backdrop = url(stage.backdrop);
   return (
     <div className="setup-stage" aria-hidden="true">

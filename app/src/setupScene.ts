@@ -190,8 +190,13 @@ const SERVICE = {
   move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 384 },
 } as const;
 
-/** The stage for a moment. blink: roles whose seat just changed. arriving: the tools walking in. */
-export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind[] } = {}): Stage {
+/** 8a: the stagehand stands by the covered podium this many frames, then takes the sheet off (it is in his hands from
+ *  uncover's first frame), so the podium shows plain from then on. */
+export const UNCOVER_BEAT = 4;
+
+/** The stage for a moment. blink: roles whose seat just changed. arriving: the tools walking in. uncovered: 8a's sheet
+ *  is off the podium. */
+export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arriving?: AgentKind[]; uncovered?: boolean } = {}): Stage {
   const stage = (lights: Lights, layers: Layer[], edge: "task" | "team" = "task", covered = false): Stage =>
     ({ backdrop: `stage-${lights}-${edge}`, origin: STAGE_W, lights, layers: [...layers, podium(covered)] });
   switch (scene.at) {
@@ -222,7 +227,10 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
       if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true })], "team");  // while it works
       return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose")], "team");
     case "kept": {
-      if (!scene.seats.length) return stage("half", [who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true })], "task", true);
+      if (!scene.seats.length) {
+        const uncover = who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true });
+        return stage("half", [{ ...uncover, frames: [...Array(UNCOVER_BEAT).fill("stagehand/stand"), ...uncover.frames] }], "task", !opts.uncovered);
+      }
       const spots = seatSpots(scene.seats.length);
       return stage("half", [...spots.map(({ x, y }) => prop("dust-sheet", x, y + 2)),
         who("stagehand", "stagehand/uncover", "once", 500, FRONT, { play: true })], "team");

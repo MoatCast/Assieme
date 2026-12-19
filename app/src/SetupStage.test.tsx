@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, walkMs, type SetupScene } from "./setupScene";
+import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, UNCOVER_BEAT, walkMs, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -96,6 +96,14 @@ describe("setup stage", () => {
     const carry = walking[2].frames;
     expect(carry.slice(0, -1)).not.toContain("stagehand/carry-chairs-0");  // feet together only once he stops
     expect(carry[carry.length - 1]).toBe("stagehand/carry-chairs-0");
+  });
+
+  it("8a: the podium stays covered until the stagehand takes the sheet, then shows plain while he holds it", () => {
+    const podium = (uncovered: boolean) => stageFor(scenes[11], { uncovered }).layers.find((l) => l.key.startsWith("podium"))?.frames[0];
+    expect(podium(false)).toBe("props/podium-covered");
+    expect(podium(true)).toBe("props/podium");
+    const hand = stageFor(scenes[11]).layers.find((l) => l.key === "stagehand")!;
+    expect(hand.frames.indexOf("stagehand/uncover-0")).toBe(UNCOVER_BEAT);  // the sheet leaves the podium on this frame
   });
 
   it("keeps twelve seats right of the text column", () => {
