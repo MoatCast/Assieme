@@ -27,6 +27,12 @@ describe("setup stage", () => {
     expect(framesOf("stagehand/throw-switches")).toHaveLength(16);
   });
 
+  it("signing in plays the tune loop, not the single tune pose", () => {
+    const tune = stageFor(scenes[3]).layers.find((l) => l.key === "claude");
+    expect(tune?.frames).toEqual(Array.from({ length: 8 }, (_, i) => `claude-code/tune-${i}`));
+    expect(framesOf("codex/stand-case")).toEqual(["codex/stand-case"]);
+  });
+
   it("the stagehand presses the switches with the whole motion, a frame every 300 ms like the band", () => {
     const hand = stageFor(scenes[0]).layers.find((l) => l.key === "stagehand");
     expect(hand?.frames).toEqual(framesOf("stagehand/throw-switches"));

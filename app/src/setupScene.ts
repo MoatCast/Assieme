@@ -64,11 +64,11 @@ export type Stage = { backdrop: string; origin: number; lights: Lights | "backst
 const BOXES = (GEN as { boxes: Record<string, number[]> }).boxes;
 export const box = (frame: string) => BOXES[frame] as [number, number, number, number, number, number, number] | undefined;
 
-/** "codex/wait" → its frames in order; a single pose ("codex/stand-case") is itself. */
+/** "codex/wait" → its frames in order; a single pose ("codex/stand-case") is itself. A motion with a pose of the
+ *  same name ("codex/tune") plays its frames. */
 export function framesOf(motion: string): string[] {
-  if (BOXES[motion]) return [motion];
   const n = Object.keys(BOXES).filter((k) => k.startsWith(`${motion}-`) && /^\d+$/.test(k.slice(motion.length + 1))).length;
-  return Array.from({ length: n }, (_, i) => `${motion}-${i}`);
+  return n ? Array.from({ length: n }, (_, i) => `${motion}-${i}`) : BOXES[motion] ? [motion] : [];
 }
 
 const FRONT = 344, BACK = 312;           // feet lines: the front of the stage and a row further back
