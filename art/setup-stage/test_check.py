@@ -311,3 +311,23 @@ def test_band_and_team_stage_in_palette():
     wall = [(0x22, 0x1E, 0x1B), (0x32, 0x25, 0x1C), (0x36, 0x2D, 0x26), (0x44, 0x36, 0x2D)]
     errs.append(("backdrop", check.check_frame(os.path.join(app, "stage", "backdrop.png"), check.BACKDROP_PAL + wall, size=None)))
     assert not [e for e in errs if e[1]], [(os.path.relpath(p, app), e[:3]) for p, e in errs if e]
+
+
+def test_band_build_reproduces_the_shipped_band():
+    # CONS-4: a rebuild keeps the palette pass, the mallet fix, resting-1 and the bobbing needs-you frames
+    import subprocess
+    states = os.path.join(HERE, "..", "band", "states")
+    shipped = ["bass", "cello", "clarinet", "conductor", "flute", "pianist", "reviewer", "timpani", "trumpet", "violin"]
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run([sys.executable, os.path.join(states, "build.py"), "--out", out, *shipped], check=True, capture_output=True)
+        diffs = []
+        for name in shipped:
+            built = sorted(os.listdir(os.path.join(out, name)))
+            final = sorted(f for f in os.listdir(os.path.join(states, "final", name)) if f != "done.png")  # done: the Why page's pose
+            assert built == final, (name, built, final)
+            for f in built:
+                a = Image.open(os.path.join(out, name, f)).convert("RGBA")
+                b = Image.open(os.path.join(states, "final", name, f)).convert("RGBA")
+                if a.size != b.size or any(x != y and (x[3] or y[3]) for x, y in zip(a.getdata(), b.getdata())):
+                    diffs.append(f"{name}/{f}")
+        assert diffs == [], diffs

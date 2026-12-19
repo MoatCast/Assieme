@@ -12,8 +12,15 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
 - Loops play forward and back (1 2 3 4 3 2), so there is no jump where the loop restarts.
 - Needs you: the one badge goes beside the raised hand (badge.py). That image is 56 x 66: the
   40 x 52 window sits at (8, 14), so the badge has room on either side and above.
+- The Assieme palette, last: every pixel goes to art/palette/assieme.hex. A shipped musician's colours follow the
+  palette pass done by hand in PixelLab's editor (29 Nov, commit 3c4b661f), recorded in palette-map.json; any
+  other colour goes to its nearest palette colour (CIELAB).
+- Breathing: resting-1 is resting with the shoulders 1 px lower under a still head (BREATH: the box the editor
+  moved). Bobbing: needs-you-1 and -2 raise the "!" bubble (bob.py).
+- Hand fixes made after the build (FIXES) are replayed, so a rebuild keeps them.
 
-Output: final/<name>/{playing-0..5, resting, needs-you, stopped}.png
+Output: final/<name>/{playing-0..5, resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
+    python3 art/band/states/build.py [--out <scratch folder>] [musician...]
 """
 import json
 import os
@@ -21,6 +28,8 @@ import sys
 from PIL import Image
 
 from badge import BH, BW, badge, overlap  # noqa: F401  (badge and its size)
+from bob import bob
+from pathlib import Path
 from PIL import ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,6 +57,66 @@ BAND = {
 # The band palette from the pixel art brief (the Needs you palette used for every state).
 PALETTE = ["#fbfbf8", "#f5f5f2", "#e8e7e6", "#c9c6bf", "#8e8c8b", "#646261", "#4f4d4c", "#2b2a28", "#171717", "#e3f1fb", "#bfdff7", "#8ec5f0", "#5fa6e6", "#2f84d8", "#1a6fd1", "#d6e4f0", "#afc6dc", "#c9e6a0", "#9fd08a", "#6fb85e", "#549f4b", "#3c7f3a", "#2a5f2e", "#1b4224", "#fff1b8", "#f9d84a", "#f4c430", "#e0a21a", "#b8791a", "#e8c79a", "#c8955e", "#9c6a3c", "#6e4526", "#432a17", "#fbe6a2", "#e3b94f", "#b58a2e", "#f6d7bf", "#e2b08e", "#b77b57", "#7f4e33", "#4e2f1f", "#4a4950", "#3b3a40", "#26252b", "#141418"]
 PAL = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in PALETTE]  # no coral: coral is the badge's only
+
+
+HEX = [l.strip() for l in open(os.path.join(HERE, "..", "..", "palette", "assieme.hex")) if l.strip()]
+ASSIEME = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in HEX]
+PASS = json.load(open(os.path.join(HERE, "palette-map.json")))  # musician -> {built colour: palette colour}
+# The box (left, top, right, bottom, inclusive) whose pixels each musician's resting-1 takes from one row higher.
+BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 18, 25, 23), "flute": (18, 16, 27, 20),
+          "pianist": (3, 20, 14, 25), "reviewer": (8, 19, 24, 24), "timpani": (4, 14, 11, 21),
+          "trumpet": (12, 15, 22, 23), "violin": (7, 18, 18, 21)}
+# Hand fixes made in PixelLab's editor after a build: (musician, file) -> {(x, y): palette colour}.
+FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani", 1), ("timpani", 5))}  # the mallet head meets its stick (0a17bf47)
+
+
+def lab(c):
+    def lin(v):
+        v /= 255
+        return ((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92
+    r, g, b = map(lin, c)
+    x, y, z = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047, r * 0.2126 + g * 0.7152 + b * 0.0722, (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883
+    f = lambda t: t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116  # noqa: E731
+    return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
+
+
+ASSIEME_LAB = [(lab(c), c) for c in ASSIEME]
+
+
+def to_palette(im, name):
+    """The last step: every pixel on the Assieme palette (the musician's recorded pass, else the nearest in CIELAB)."""
+    known = {tuple(int(k[i:i + 2], 16) for i in (1, 3, 5)): tuple(int(v[i:i + 2], 16) for i in (1, 3, 5))
+             for k, v in PASS.get(name, {}).items()}
+    out = im.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, a = px[x, y]
+            if a:
+                c = (r, g, b)
+                if c not in known:
+                    L = lab(c)
+                    known[c] = min(ASSIEME_LAB, key=lambda q: sum((u - v) ** 2 for u, v in zip(q[0], L)))[1]
+                px[x, y] = known[c] + (255,)
+    return out
+
+
+def breathe(im, box):
+    """resting-1: the pixels in box taken from one row higher (the shoulders drop 1 px)."""
+    out = im.copy()
+    l, t, r, b = box
+    for y in range(t, b + 1):
+        for x in range(l, r + 1):
+            out.putpixel((x, y), im.getpixel((x, y - 1)))
+    return out
+
+
+def save(im, d, name, file):
+    im = to_palette(im, name)
+    for (x, y), c in FIXES.get((name, file), {}).items():
+        im.putpixel((x, y), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
+    im.save(f"{d}/{file}.png")
+    return im
 
 
 def rgba(p):
@@ -162,11 +231,13 @@ def needs_you_canvas(raised56, origin, pal):
 
 if __name__ == "__main__":
     report = {}
-    only = sys.argv[1:]  # build only these musicians (all when empty)
+    args = sys.argv[1:]
+    out = args[args.index("--out") + 1] if "--out" in args else f"{HERE}/final"  # a scratch folder, to diff against final/
+    only = [a for a in args if a != "--out" and a != out]  # build only these musicians (all when empty)
     for name, s in BAND.items():
         if only and name not in only:
             continue
-        d = f"{HERE}/final/{name}"
+        d = f"{out}/{name}"
         os.makedirs(d, exist_ok=True)
         play = rgba(s["play"])
         pal = sorted(colours(play) | set(PAL))
@@ -186,17 +257,20 @@ if __name__ == "__main__":
         for key in ("resting", "stopped"):
             if key in aligned:
                 img, rep[key] = cut(aligned[key], origin)
-                finish(img, pal, stopped=key == "stopped").save(f"{d}/{key}.png")
+                img = save(finish(img, pal, stopped=key == "stopped"), d, name, key)
+                if key == "resting" and name in BREATH:
+                    save(breathe(img, BREATH[name]), d, name, "resting-1")
         if "raise_" in aligned:
             img, rep["needs-you"] = needs_you_canvas(aligned["raise_"], origin, pal)
-            img.save(f"{d}/needs-you.png")
+            save(img, d, name, "needs-you")
+            bob(Path(d) / "needs-you.png")
         lost = 0
         for k, i in enumerate([0, 1, 2, 3, 2, 1]):  # forward and back: no jump at the restart
             img, n = cut(loop[i], origin)
             lost = max(lost, n)
-            finish(img, pal).save(f"{d}/playing-{k}.png")
+            save(finish(img, pal), d, name, f"playing-{k}")
         rep["playing"] = lost
         report[name] = rep
         print(name, rep)
     if not only:
-        json.dump(report, open(f"{HERE}/final/clipped-pixels.json", "w"), indent=1)
+        json.dump(report, open(f"{out}/clipped-pixels.json", "w"), indent=1)

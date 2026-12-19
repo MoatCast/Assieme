@@ -3,9 +3,9 @@
 The figure stays still; only the bubble bobs (owner's choice, 29 Nov 2026). The bubble is the sprite's
 smallest separate shape. Reads and writes app/src/assets/musicians/<name>/ and final/<name>/.
 
-resting-1.png (idle breathing) is drawn by hand in PixelLab's pixelart_workbench, not here: the
-shoulders and upper chest of resting.png moved down 1 px under the chin with copy_region, in a box that
-leaves the head, the chair and the instrument where they are (owner's choice: shoulders only).
+resting-1.png (idle breathing) was drawn by hand in PixelLab's pixelart_workbench: the shoulders and upper
+chest of resting.png moved down 1 px under the chin with copy_region, in a box that leaves the head, the
+chair and the instrument where they are (owner's choice: shoulders only). build.py replays those boxes.
 
     uv run --with pillow python art/band/states/bob.py
 """
@@ -50,9 +50,15 @@ def bobbed(img, up):
     return out
 
 
-for folder in FOLDERS:
-    for still in sorted(folder.glob("*/needs-you.png")):
-        img = Image.open(still).convert("RGBA")
-        for up in (1, 2):
-            bobbed(img, up).save(still.with_name(f"needs-you-{up}.png"))
-        print(still.parent.name, "ok")
+def bob(still):
+    """Write needs-you-1.png and needs-you-2.png beside a needs-you.png."""
+    img = Image.open(still).convert("RGBA")
+    for up in (1, 2):
+        bobbed(img, up).save(still.with_name(f"needs-you-{up}.png"))
+
+
+if __name__ == "__main__":
+    for folder in FOLDERS:
+        for still in sorted(folder.glob("*/needs-you.png")):
+            bob(still)
+            print(still.parent.name, "ok")

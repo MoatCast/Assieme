@@ -8,9 +8,10 @@ kept.
 - `palette/`: the Assieme pixel palette (`.gpl` for Aseprite, `.hex`).
 - `band/`: the band (12 musicians and the conductor) and the Team stage.
   - `states/build.py` builds `states/final/<musician>/` from the PixelLab sources in `states/`, `pianist/` and
-    `picks/`; `states/bob.py` adds the bobbing Needs you frames. The app copies are in `app/src/assets/musicians/`.
-    Some final frames were then edited by hand in PixelLab's editor (the palette pass, `resting-1.png`), so a rebuild
-    replaces those edits.
+    `picks/`, bobbing Needs you frames (`states/bob.py`) included. The app copies are in `app/src/assets/musicians/`.
+    The hand edits made in PixelLab's editor are replayed by the build, so a rebuild keeps them: the palette pass
+    (`states/palette-map.json`, applied last), `resting-1.png` (the shoulder box) and the timpani mallet pixel.
+    Check a rebuild with `build.py --out <scratch folder>` before writing `final/`.
   - `stage/welcome.py` builds the Welcome scene (`app/src/assets/setup-pictures/welcome-scene.*`) from `stage-a.png`,
     the conductor frames and the band.
   - `logo/final/`: the app icon, menu bar and top bar marks.
