@@ -10,8 +10,9 @@ kept.
   - `states/build.py` builds `states/final/<musician>/` from the PixelLab sources in `states/`, `pianist/` and
     `picks/`, bobbing Needs you frames (`states/bob.py`) included. The app copies are in `app/src/assets/musicians/`.
     The hand edits made in PixelLab's editor are replayed by the build, so a rebuild keeps them: the palette pass
-    (`states/palette-map.json`, applied last), `resting-1.png` (the shoulder box) and the timpani mallet pixel.
-    Check a rebuild with `build.py --out <scratch folder>` before writing `final/`.
+    (`states/palette-map.json`, applied last), `resting-1.png` (the shoulder box), the timpani mallet pixel and
+    the later editor patches in `states/hand-edits.json` (`build.py --record "why" <musician>` adds the pixels where
+    `final/` differs from a build). Check a rebuild with `build.py --out <scratch folder>` before writing `final/`.
   - `stage/welcome.py` builds the Welcome scene (`app/src/assets/setup-pictures/welcome-scene.*`) from `stage-a.png`,
     the conductor frames and the band.
   - `logo/final/`: the app icon, menu bar and top bar marks.

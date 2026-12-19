@@ -17,7 +17,7 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
   other colour goes to its nearest palette colour (CIELAB).
 - Breathing: resting-1 is resting with the shoulders 1 px lower under a still head (BREATH: the box the editor
   moved). Bobbing: needs-you-1 and -2 raise the "!" bubble (bob.py).
-- Hand fixes made after the build (FIXES) are replayed, so a rebuild keeps them.
+- Hand fixes made after the build (FIXES, RECOLOURS, hand-edits.json) are replayed, so a rebuild keeps them.
 
 Output: final/<name>/{playing-0..5, resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
     python3 art/band/states/build.py [--out <scratch folder>] [musician...]
@@ -71,6 +71,9 @@ BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 1
 # Hand fixes made in PixelLab's editor after a build: (musician, file) -> {(x, y): palette colour}.
 FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani", 1), ("timpani", 5))}  # the mallet head meets its stick (0a17bf47)
 # Colour maps made in the editor: (musician, file) -> (box, {from: to}), applied at once inside the box.
+# Hand edits made in PixelLab's editor on final/ (19 Dec review fixes): "musician/file" -> {"why": [...], "px": {"x,y":
+# "#rrggbbaa"}}, replayed last. `build.py --record "why" <musician>` adds the pixels where final/ differs from a build.
+HAND = json.load(open(os.path.join(HERE, "hand-edits.json")))
 RECOLOURS = {("horn", "needs-you"): ((20, 33, 40, 51), {"#e8e7e6": "#e3b94f", "#e3b94f": "#e0a21a", "#e0a21a": "#b8791a"})}  # the horn read washed out: one step darker along the brass ramp
 
 
@@ -127,6 +130,8 @@ def save(im, d, name, file):
                     im.putpixel((x, y), swap[src.getpixel((x, y))])
     for (x, y), c in FIXES.get((name, file), {}).items():
         im.putpixel((x, y), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
+    for xy, c in HAND.get(f"{name}/{file}", {}).get("px", {}).items():
+        im.putpixel(tuple(map(int, xy.split(","))), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5, 7)))
     im.save(f"{d}/{file}.png")
     return im
 
@@ -241,9 +246,35 @@ def needs_you_canvas(raised56, origin, pal):
     raise ValueError("no clear spot for the badge")
 
 
+def record(why, names):
+    """Add to hand-edits.json the pixels where final/ differs from a fresh build: resting-1 only after resting is
+    recorded (it is built from resting), and never the bobbing frames (bob.py makes them from needs-you)."""
+    import subprocess
+    import tempfile
+    for derived in (False, True):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, __file__, "--out", out, *names], check=True, capture_output=True)
+            for name in names:
+                for f in sorted(os.listdir(f"{out}/{name}")):
+                    if f.startswith("needs-you-") or (f == "resting-1.png") != derived:
+                        continue
+                    a, b = rgba(f"{out}/{name}/{f}"), rgba(f"{HERE}/final/{name}/{f}")
+                    px = {f"{x},{y}": "#%02x%02x%02x%02x" % b.getpixel((x, y)) for y in range(b.height) for x in range(b.width)
+                          if a.getpixel((x, y)) != b.getpixel((x, y)) and (a.getpixel((x, y))[3] or b.getpixel((x, y))[3])}
+                    if px:
+                        e = HAND.setdefault(f"{name}/{f[:-4]}", {"why": [], "px": {}})
+                        e["why"] += [why] if why not in e["why"] else []
+                        e["px"].update(px)
+                        print(name, f, len(px), "px")
+        json.dump(HAND, open(os.path.join(HERE, "hand-edits.json"), "w"), indent=1, sort_keys=True)
+
+
 if __name__ == "__main__":
     report = {}
     args = sys.argv[1:]
+    if args[:1] == ["--record"]:
+        record(args[1], args[2:])
+        sys.exit()
     out = args[args.index("--out") + 1] if "--out" in args else f"{HERE}/final"  # a scratch folder, to diff against final/
     only = [a for a in args if a != "--out" and a != out]  # build only these musicians (all when empty)
     for name, s in BAND.items():
