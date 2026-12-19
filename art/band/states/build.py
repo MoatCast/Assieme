@@ -66,14 +66,17 @@ PASS = json.load(open(os.path.join(HERE, "palette-map.json")))  # musician -> {b
 # The box (left, top, right, bottom, inclusive) whose pixels each musician's resting-1 takes from one row higher.
 BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 18, 25, 23), "flute": (18, 16, 27, 20),
           "pianist": (3, 20, 14, 25), "reviewer": (8, 19, 24, 24), "timpani": (4, 14, 11, 21),
-          "trumpet": (12, 15, 22, 23), "violin": (7, 18, 18, 21),
+          "trumpet": (12, 15, 22, 23), "violin": (7, 19, 18, 22),
           "harp": (9, 20, 14, 24), "horn": (12, 18, 20, 22), "tuba": (5, 15, 14, 20)}
 # Hand fixes made in PixelLab's editor after a build: (musician, file) -> {(x, y): palette colour}.
 FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani", 1), ("timpani", 5))}  # the mallet head meets its stick (0a17bf47)
-# Colour maps made in the editor: (musician, file) -> (box, {from: to}), applied at once inside the box.
+# Musicians whose playing, resting and needs-you poses sit this many rows lower than the shared window (their feet
+# rest 1 px above stopped's floor otherwise): the violinist moved down to row 51 in PixelLab's editor (BAND-8).
+DROP = {"violin": 1}
 # Hand edits made in PixelLab's editor on final/ (19 Dec review fixes): "musician/file" -> {"why": [...], "px": {"x,y":
 # "#rrggbbaa"}}, replayed last. `build.py --record "why" <musician>` adds the pixels where final/ differs from a build.
 HAND = json.load(open(os.path.join(HERE, "hand-edits.json")))
+# Colour maps made in the editor: (musician, file) -> (box, {from: to}), applied at once inside the box.
 RECOLOURS = {("horn", "needs-you"): ((20, 33, 40, 51), {"#e8e7e6": "#e3b94f", "#e3b94f": "#e0a21a", "#e0a21a": "#b8791a"})}  # the horn read washed out: one step darker along the brass ramp
 
 
@@ -297,19 +300,20 @@ if __name__ == "__main__":
         bottom = max(b[3] for b in boxes)
         origin = ((l + r) // 2 - W // 2, bottom - H)
         rep = {"union_width": r - l}
+        low = (origin[0], origin[1] - DROP.get(name, 0))  # the window over a pose that sits lower
         for key in ("resting", "stopped"):
             if key in aligned:
-                img, rep[key] = cut(aligned[key], origin)
+                img, rep[key] = cut(aligned[key], origin if key == "stopped" else low)
                 img = save(finish(img, pal, stopped=key == "stopped"), d, name, key)
                 if key == "resting" and name in BREATH:
                     save(breathe(img, BREATH[name]), d, name, "resting-1")
         if "raise_" in aligned:
-            img, rep["needs-you"] = needs_you_canvas(aligned["raise_"], origin, pal)
+            img, rep["needs-you"] = needs_you_canvas(aligned["raise_"], low, pal)
             save(img, d, name, "needs-you")
             bob(Path(d) / "needs-you.png")
         lost = 0
         for k, i in enumerate([0, 1, 2, 3, 2, 1]):  # forward and back: no jump at the restart
-            img, n = cut(loop[i], origin)
+            img, n = cut(loop[i], low)
             lost = max(lost, n)
             save(finish(img, pal), d, name, f"playing-{k}")
         rep["playing"] = lost
