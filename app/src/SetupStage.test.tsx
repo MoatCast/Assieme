@@ -110,6 +110,13 @@ describe("setup stage", () => {
     expect(Math.min(...seatSpots(12).map((p) => p.x))).toBeGreaterThanOrEqual(336);
   });
 
+  it("draws floor marks under the players' shoes", () => {
+    const { container } = render(<SetupStage scene={{ at: "ready", tools: [{ kind: "claude", state: "ready" }] }} />);
+    const [mark, player] = [...container.querySelectorAll<HTMLImageElement>(".setup-figure")]
+      .filter((i) => /mark|stand-case/.test(i.getAttribute("src") ?? ""));
+    expect(/mark/.test(mark.getAttribute("src")!) && Number(mark.style.zIndex) < Number(player.style.zIndex)).toBe(true);
+  });
+
   it("is not drawn with Musicians off", () => {
     setMusicianMode("off");
     const { container } = render(<SetupStage scene={{ at: "task" }} />);

@@ -62,7 +62,7 @@ function Figure({ layer, stage, still }: { layer: Layer; stage: Stage; still: bo
       src={src} alt="" draggable={false} width={w * s} height={h * sy}
       style={{
         left: layer.x * WIN - cx * s, top: layer.y * WIN - bottom * sy,
-        zIndex: layer.onPodium ? 1000 + layer.y : layer.y,
+        zIndex: layer.squash ? 0 : layer.onPodium ? 1000 + layer.y : layer.y,  // a floor mark lies under everyone's feet
         transform: layer.flip ? "scaleX(-1)" : undefined,
         filter: light < 1 ? `brightness(${light.toFixed(2)})` : undefined,
         ...(layer.arrive ? { ["--arrive-from" as string]: `${layer.arrive * WIN}px`, ["--arrive-ms" as string]: `${walkMs(layer.arrive)}ms`,
