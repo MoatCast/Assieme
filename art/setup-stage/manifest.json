@@ -692,10 +692,17 @@
        "motion": "close-case",
        "kind": "once",
        "fps": 8,
-       "hold": "final/claude-code/close-case-1.png",
+       "hold": "final/claude-code/close-case-8.png",
        "frames": [
         "final/claude-code/close-case-0.png",
-        "final/claude-code/close-case-1.png"
+        "final/claude-code/close-case-1.png",
+        "final/claude-code/close-case-2.png",
+        "final/claude-code/close-case-3.png",
+        "final/claude-code/close-case-4.png",
+        "final/claude-code/close-case-5.png",
+        "final/claude-code/close-case-6.png",
+        "final/claude-code/close-case-7.png",
+        "final/claude-code/close-case-8.png"
        ],
        "x": 452,
        "y": 344,

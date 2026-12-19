@@ -58,7 +58,7 @@ SCENES = {
                              ("claude-code", "tune-2", 44, FLOOR)]),
     "2b-installing": ("stage", "work", [(P, "mark", 104, FLOOR + 2, 0.55), ("codex", "wait-0", 104, FLOOR, 0.8),
                                         ("claude-code", "open-case-8", 44, FLOOR)]),
-    "2b-cancelled": ("stage", "work", [("codex", "wait-0", 96, FLOOR, 0.8), ("claude-code", "close-case-4", 44, FLOOR)]),
+    "2b-cancelled": ("stage", "work", [("codex", "wait-0", 96, FLOOR, 0.8), ("claude-code", "close-case-8", 44, FLOOR)]),
     "2b-timed-out": ("stage", "work", [("codex", "wait-0", 96, FLOOR, 0.8), ("claude-code", "check-watch-4", 44, FLOOR)]),
     "2b-not-in-plan": ("stage", "work", [("codex", "wait-0", 96, FLOOR, 0.8), ("claude-code", "turn-away-1", 36, FLOOR)]),
     "2c": ("stage", "work", [("codex", "wait-0", 96, FLOOR, 0.8), ("claude-code", "sit-case", 44, FLOOR)]),

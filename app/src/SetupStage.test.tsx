@@ -27,6 +27,12 @@ describe("setup stage", () => {
     expect(framesOf("stagehand/throw-switches")).toHaveLength(16);
   });
 
+  it("cancelled closes the whole case and holds it shut, unlike installing", () => {
+    const close = stageFor({ at: "ready", tools: [{ kind: "codex", state: "cancelled" }] }).layers.find((l) => l.key === "codex");
+    expect(close?.frames).toEqual(framesOf("codex/close-case"));
+    expect(close?.frames.at(-1)).toBe("codex/close-case-8");
+  });
+
   it("signing in plays the tune loop, not the single tune pose", () => {
     const tune = stageFor(scenes[3]).layers.find((l) => l.key === "claude");
     expect(tune?.frames).toEqual(Array.from({ length: 8 }, (_, i) => `claude-code/tune-${i}`));

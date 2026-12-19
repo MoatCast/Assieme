@@ -127,7 +127,7 @@ STAGE = {
                     ("claude-code", "step-forward-4", 500, FRONT)]),
     "2b": ("work", [STAND, WAITING, ("claude-code", "tune-2", 448, FRONT), (P, "case-small", 482, FRONT + 1)]),
     "2b-installing": ("work", [STAND, WAITING, ("claude-code", "open-case-8", 452, FRONT)]),
-    "2b-cancelled": ("work", [STAND, WAITING, ("claude-code", "close-case-1", 452, FRONT)]),
+    "2b-cancelled": ("work", [STAND, WAITING, ("claude-code", "close-case-8", 452, FRONT)]),
     "2b-timed-out": ("work", [STAND, WAITING, ("claude-code", "check-watch-4", 448, FRONT)]),
     "2b-not-in-plan": ("work", [STAND, WAITING, ("claude-code", "turn-away-1", 448, FRONT)]),
     "2c": ("work", [STAND, WAITING, ("claude-code", "sit-case", 448, FRONT)]),
