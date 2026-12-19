@@ -1377,7 +1377,7 @@
       {
        "who": "conductor",
        "motion": "turn-page",
-       "kind": "once",
+       "kind": "loop",
        "fps": 8,
        "hold": "final/conductor/turn-page-15.png",
        "frames": [

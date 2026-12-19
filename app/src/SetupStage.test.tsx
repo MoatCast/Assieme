@@ -68,10 +68,11 @@ describe("setup stage", () => {
     expect(layers.some((l) => l.frames[0] === "band/reviewer")).toBe(false);
   });
 
-  it("turns the page once while the team reads, as the art manifest says (5e)", () => {
+  it("turns pages in a slow loop while Help me choose works, as the spec says (5e)", () => {
     const page = stageFor(scenes[10]).layers.find((l) => l.frames[0] === "conductor/turn-page-0");
-    expect(page?.kind).toBe("once");
-    expect(page?.frames[page.frames.length - 1]).toBe("conductor/turn-page-15");
+    expect(page?.kind).toBe("loop");
+    expect(page?.frames).toEqual(framesOf("conductor/turn-page"));
+    expect(frameMs(page!)).toBe(300);
   });
 
   it("walks every arriving tool in, even while another tool installs", () => {
