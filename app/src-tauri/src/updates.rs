@@ -15,12 +15,17 @@ const RELEASES: &str = "https://api.github.com/repos/MoatCast/assieme/releases?p
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Phase {
+    /// Nothing asked or found yet.
     #[default]
     Idle,
     /// Only while the person asked: the hourly check runs without a sign.
     Checking,
+    /// A newer release was found and is coming down.
+    Downloading,
     /// Downloaded and verified; installs at restart or quit.
     Ready,
+    /// The last check found nothing newer.
+    Latest,
     /// The person asked and Assieme could not reach GitHub.
     Failed,
 }
@@ -30,6 +35,9 @@ struct Inner {
     phase: Phase,
     busy: bool,
     found: Option<(Update, Vec<u8>)>,
+    /// The version being downloaded.
+    coming: Option<String>,
+    error: Option<String>,
     downloaded_at: Option<u64>,
     checked_at: Option<u64>,
     /// The version just installed, until its "Updated to" notice is dealt with.
@@ -51,21 +59,42 @@ impl Updates {
     }
 }
 
-/// What the pages see.
+/// What the pages see (`UpdateState` in bridge.ts, plus `notes`, `downloaded_at` and `updated`).
 #[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct State {
-    phase: Phase,
-    /// This build.
-    current: String,
-    /// The version downloaded and ready, with the notes its release came with.
+    state: Phase,
+    /// The version downloaded and ready, or coming down; and this build.
     version: Option<String>,
+    current: String,
+    /// ISO times of the last answer from GitHub and of the download.
+    checked_at: Option<String>,
+    downloaded_at: Option<String>,
+    error: Option<String>,
+    /// The notes the ready release came with.
     notes: Option<String>,
-    /// Milliseconds since 1970 of the last answer from GitHub, and of the download.
-    checked_at: Option<u64>,
-    downloaded_at: Option<u64>,
     /// Set once after a restart into a new version: "Updated to 0.5.0".
     updated: Option<String>,
+}
+
+/// "2026-12-21T14:02:03Z" from milliseconds since 1970.
+fn iso(ms: u64) -> String {
+    let (days, secs) = ((ms / 1000 / 86_400) as i64, ms / 1000 % 86_400);
+    // civil date from days since 1970 (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
 }
 
 fn now_ms() -> u64 {
@@ -82,12 +111,17 @@ fn state(app: &AppHandle) -> State {
     let u = app.state::<Updates>();
     let g = lock(&u);
     State {
-        phase: g.phase,
+        state: g.phase,
+        version: g
+            .found
+            .as_ref()
+            .map(|(u, _)| u.version.clone())
+            .or_else(|| g.coming.clone()),
         current: app.package_info().version.to_string(),
-        version: g.found.as_ref().map(|(u, _)| u.version.clone()),
+        checked_at: g.checked_at.map(iso),
+        downloaded_at: g.downloaded_at.map(iso),
+        error: g.error.clone(),
         notes: g.found.as_ref().and_then(|(u, _)| u.body.clone()),
-        checked_at: g.checked_at,
-        downloaded_at: g.downloaded_at,
         updated: g.updated.clone(),
     }
 }
@@ -98,12 +132,12 @@ fn publish(app: &AppHandle) {
     let _ = app
         .state::<Updates>()
         .item
-        .set_text(if s.phase == Phase::Ready {
+        .set_text(if s.state == Phase::Ready {
             RESTART
         } else {
             CHECK
         });
-    let _ = app.emit("assieme-update", s);
+    let _ = app.emit("update-state", s);
 }
 
 /// The last version whose "Updated to" notice was dealt with lives in the app's data folder.
@@ -148,8 +182,8 @@ fn remember(app: &AppHandle, version: &str) {
     }
 }
 
-/// Looks for a newer signed release and downloads it. A debug build can name a test feed and its key.
-async fn find(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
+/// Looks for a newer signed release. A debug build can name a test feed and its key.
+async fn look(app: &AppHandle) -> Result<Option<Update>, String> {
     #[allow(unused_mut)]
     let mut builder = app.updater_builder();
     #[cfg(debug_assertions)]
@@ -165,14 +199,7 @@ async fn find(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
         }
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
-    let bytes = update
-        .download(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Some((update, bytes)))
+    updater.check().await.map_err(|e| e.to_string())
 }
 
 /// One check. By hand it shows "Checking…" and a failure; the hourly one stays silent. Nothing new to look for once an
@@ -185,16 +212,34 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
             return;
         }
         g.busy = true;
+        g.error = None;
         if by_hand {
             g.phase = Phase::Checking;
         }
     }
     publish(app);
-    let found = find(app).await;
+    let result = match look(app).await {
+        Ok(Some(update)) => {
+            {
+                let mut g = lock(&u);
+                g.phase = Phase::Downloading;
+                g.coming = Some(update.version.clone());
+            }
+            publish(app);
+            update
+                .download(|_, _| {}, || {})
+                .await
+                .map(|bytes| Some((update, bytes)))
+                .map_err(|e| e.to_string())
+        }
+        Ok(None) => Ok(None),
+        Err(e) => Err(e),
+    };
     {
         let mut g = lock(&u);
         g.busy = false;
-        match found {
+        g.coming = None;
+        match result {
             Ok(Some(f)) => {
                 g.found = Some(f);
                 g.phase = Phase::Ready;
@@ -202,14 +247,16 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
                 g.checked_at = Some(now_ms());
             }
             Ok(None) => {
-                g.phase = Phase::Idle;
+                g.phase = Phase::Latest;
                 g.checked_at = Some(now_ms());
             }
             Err(e) => {
                 eprintln!("assieme: the update check failed: {e}");
+                // The hourly check is silent: a failure there leaves what the person last saw.
                 g.phase = if by_hand {
+                    g.error = Some("Couldn’t reach GitHub".into());
                     Phase::Failed
-                } else if g.phase == Phase::Checking {
+                } else if matches!(g.phase, Phase::Checking | Phase::Downloading) {
                     Phase::Idle
                 } else {
                     g.phase
@@ -311,11 +358,19 @@ pub struct Release {
     version: String,
     /// "2026-12-13", as GitHub publishes it.
     date: String,
-    body: String,
+    /// Markdown.
+    notes: String,
+    /// The running version.
+    installed: bool,
+}
+
+#[derive(Serialize)]
+pub struct Releases {
+    releases: Vec<Release>,
 }
 
 /// The published releases, newest first, without drafts and pre-releases; "v0.4.0" becomes "0.4.0".
-fn releases(json: &[u8]) -> Result<Vec<Release>, String> {
+fn releases(json: &[u8], current: &str) -> Result<Vec<Release>, String> {
     #[derive(Deserialize)]
     struct Raw {
         tag_name: String,
@@ -330,22 +385,26 @@ fn releases(json: &[u8]) -> Result<Vec<Release>, String> {
     Ok(all
         .into_iter()
         .filter(|r| !r.draft && !r.prerelease)
-        .map(|r| Release {
-            version: r.tag_name.trim_start_matches('v').to_string(),
-            date: r
-                .published_at
-                .unwrap_or_default()
-                .chars()
-                .take(10)
-                .collect(),
-            body: r.body.unwrap_or_default(),
+        .map(|r| {
+            let version = r.tag_name.trim_start_matches('v').to_string();
+            Release {
+                installed: version == current,
+                version,
+                date: r
+                    .published_at
+                    .unwrap_or_default()
+                    .chars()
+                    .take(10)
+                    .collect(),
+                notes: r.body.unwrap_or_default(),
+            }
         })
         .collect())
 }
 
 /// The change log of every published release, from GitHub. curl ships with the Mac, so no HTTP library is added.
 #[tauri::command]
-pub async fn release_notes() -> Result<Vec<Release>, String> {
+pub async fn release_notes(app: AppHandle) -> Result<Releases, String> {
     let out = tauri::async_runtime::spawn_blocking(|| {
         std::process::Command::new("/usr/bin/curl")
             .args(["--fail", "--silent", "--location", "--max-time", "15"])
@@ -358,18 +417,26 @@ pub async fn release_notes() -> Result<Vec<Release>, String> {
     if !out.status.success() {
         return Err("Couldn’t reach GitHub".into());
     }
-    releases(&out.stdout)
+    let current = app.package_info().version.to_string();
+    releases(&out.stdout, &current).map(|releases| Releases { releases })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Release, releases, updated};
+    use super::{Release, iso, releases, updated};
 
     #[test]
     fn the_notice_shows_only_after_a_restart_into_another_version() {
         assert_eq!(updated(None, "0.5.0"), None); // first launch
         assert_eq!(updated(Some("0.5.0"), "0.5.0"), None); // already dealt with
         assert_eq!(updated(Some("0.4.0"), "0.5.0"), Some("0.5.0".into()));
+    }
+
+    #[test]
+    fn times_are_iso() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso(1_797_873_455_410), "2026-12-21T17:17:35Z");
+        assert_eq!(iso(951_782_400_000 + 86_399_000), "2000-02-29T23:59:59Z");
     }
 
     #[test]
@@ -380,21 +447,18 @@ mod tests {
             {"tag_name":"v0.3.1","prerelease":true,"published_at":"2026-11-30T10:00:00Z","body":null},
             {"tag_name":"0.3.0","published_at":"2026-11-29T08:00:00Z","body":null}
         ]"#;
+        let got = releases(json, "0.4.0").unwrap();
+        assert_eq!(got.len(), 2);
         assert_eq!(
-            releases(json).unwrap(),
-            vec![
-                Release {
-                    version: "0.4.0".into(),
-                    date: "2026-12-13".into(),
-                    body: "Smarter\nText".into()
-                },
-                Release {
-                    version: "0.3.0".into(),
-                    date: "2026-11-29".into(),
-                    body: String::new()
-                },
-            ]
+            (got[0].version.as_str(), got[0].date.as_str()),
+            ("0.4.0", "2026-12-13")
         );
-        assert!(releases(b"not json").is_err());
+        assert_eq!(got[0].notes, "Smarter\nText");
+        assert!(got[0].installed && !got[1].installed);
+        assert_eq!(
+            (got[1].version.as_str(), got[1].notes.as_str()),
+            ("0.3.0", "")
+        );
+        assert!(releases(b"not json", "0.4.0").is_err());
     }
 }

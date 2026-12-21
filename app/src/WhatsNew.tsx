@@ -40,7 +40,7 @@ const compare = (a: string, b: string) => {
 };
 
 /** When the update came down: "today", "yesterday" or a date. */
-function downloaded(at: number | null, now = new Date()) {
+function downloaded(at: string | null | undefined, now = new Date()) {
   if (!at) return "Downloaded";
   const d = new Date(at);
   const days = Math.round((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
@@ -65,7 +65,7 @@ function OlderRow({ release }: { release: Release }) {
           <path d="M4.5 3l3 3-3 3" fill="none" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && <div className="notes"><Notes body={release.body} /></div>}
+      {open && <div className="notes"><Notes body={release.notes} /></div>}
     </div>
   );
 }
@@ -76,21 +76,21 @@ export function WhatsNew({ state, onClose }: { state: UpdateState | null; onClos
   const [releases, setReleases] = useState<Release[] | "failed" | null>(null);
   useEffect(() => {
     let live = true;
-    releaseNotes().then((r) => live && setReleases(r), () => live && setReleases("failed"));
+    releaseNotes().then((r) => live && setReleases(r.releases), () => live && setReleases("failed"));
     return () => { live = false; };
   }, []);
   const list = Array.isArray(releases) ? releases : [];
-  const installed = state && list.find((r) => r.version === state.current);
+  const installed = list.find((r) => r.installed);
   const older = state ? list.filter((r) => compare(r.version, state.current) < 0) : [];
   return (
     // shortcut: a Close key in the footer until the shared Sheet has its × (Foundation); then `size="lg"` and `close`
     <Sheet title="What’s new in Assieme" width={720} onClose={onClose} actions={<Key onClick={onClose}>Close</Key>}>
       <div className="whats-new">
-        {state?.phase === "ready" && state.version && (
+        {state?.state === "ready" && state.version && (
           <section>
             <header>
               <h3 className="big">{state.version}</h3>
-              <span className="when">{downloaded(state.downloadedAt)}, ready to install</span>
+              <span className="when">{downloaded(state.downloaded_at)}, ready to install</span>
               <Key kind="primary" size="sm" onClick={() => void updateRestart()}>Restart to update</Key>
             </header>
             {state.notes && <Notes body={state.notes} />}
@@ -102,7 +102,7 @@ export function WhatsNew({ state, onClose }: { state: UpdateState | null; onClos
               <h3>{state.current}</h3>
               <span className="when">{installed && `${day(installed.date)} · `}Installed</span>
             </header>
-            {installed && <Notes body={installed.body} />}
+            {installed && <Notes body={installed.notes} />}
           </section>
         )}
         {releases === "failed" && <p className="when">Couldn’t reach GitHub</p>}

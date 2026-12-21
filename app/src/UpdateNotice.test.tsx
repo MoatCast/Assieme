@@ -4,6 +4,7 @@ import { answers, handlers, invoke, listen, state } from "./test/updateMock";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen }) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: (...a: unknown[]) => listen(...(a as [string, never])) }));
 
 import { UPDATED_NOTICE_MS, UpdateNotice, UpdatedNotice } from "./UpdateNotice";
 import { onOpenWhatsNew } from "./updates";
@@ -14,9 +15,9 @@ const calls = () => invoke.mock.calls.map((c) => c[0]);
 test("no notice until an update is downloaded; then a menu with Restart to update and What's new", async () => {
   answers({ state: state() });
   const { container } = render(<UpdateNotice />);
-  await waitFor(() => expect(handlers.has("assieme-update")).toBe(true));
+  await waitFor(() => expect(handlers.has("update-state")).toBe(true));
   expect(container).toBeEmptyDOMElement();
-  act(() => handlers.get("assieme-update")!({ payload: state({ phase: "ready", version: "0.5.0" }) }));
+  act(() => handlers.get("update-state")!({ payload: state({ state: "ready", version: "0.5.0" }) }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Assieme 0.5.0 is ready" })); });
   expect(screen.getByText("Your agents keep running. Assieme is back in a few seconds.")).toBeInTheDocument();
   const whats = vi.fn();

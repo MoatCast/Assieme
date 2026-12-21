@@ -7,7 +7,7 @@ import "./UpdateNotice.css";
  *  window that places it (the top bar's one notice slot) decides when it shows; it renders nothing without a download. */
 export function UpdateNotice() {
   const update = useUpdateState();
-  if (update?.phase !== "ready" || !update.version) return null;
+  if (update?.state !== "ready" || !update.version) return null;
   return (
     <MenuButton className="update-pill" ariaLabel={`Assieme ${update.version} is ready`} label={<>
       <span>Assieme {update.version} is ready</span>

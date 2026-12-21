@@ -4,14 +4,15 @@ import { answers, handlers, invoke, listen, state } from "./test/updateMock";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen }) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: (...a: unknown[]) => listen(...(a as [string, never])) }));
 
 import { WhatsNew, WhatsNewHost, notesBlocks } from "./WhatsNew";
 
 const RELEASES = [
-  { version: "0.5.0", date: "2026-12-20", body: "### Already installed? no" },
-  { version: "0.4.0", date: "2026-12-13", body: "## Smarter about your agents\nAssieme reads each agent’s window.\n\nAbout 100 bugs fixed." },
-  { version: "0.3.1", date: "2026-11-30", body: "- A fix" },
-  { version: "0.1.0", date: "2026-11-14", body: "First" },
+  { version: "0.5.0", date: "2026-12-20", notes: "### Not downloaded here", installed: false },
+  { version: "0.4.0", date: "2026-12-13", notes: "## Smarter about your agents\nAssieme reads each agent’s window.\n\nAbout 100 bugs fixed.", installed: true },
+  { version: "0.3.1", date: "2026-11-30", notes: "- A fix", installed: false },
+  { version: "0.1.0", date: "2026-11-14", notes: "First", installed: false },
 ];
 
 beforeEach(() => { invoke.mockReset(); handlers.clear(); });
@@ -25,8 +26,8 @@ test("notes: headings are bold lines, lines of a paragraph join, list items stan
 test("a downloaded update leads, with its key; the installed version is open; older ones fold", async () => {
   answers({ releases: RELEASES });
   const restart = vi.fn();
-  invoke.mockImplementation(async (c: string) => (c === "release_notes" ? RELEASES : c === "update_restart" ? restart() : undefined));
-  render(<WhatsNew onClose={() => {}} state={state({ phase: "ready", version: "0.5.0", notes: "## Windows\nOpen a team.", downloadedAt: Date.now() })} />);
+  invoke.mockImplementation(async (c: string) => (c === "release_notes" ? { releases: RELEASES } : c === "update_restart" ? restart() : undefined));
+  render(<WhatsNew onClose={() => {}} state={state({ state: "ready", version: "0.5.0", notes: "## Windows\nOpen a team.", downloaded_at: new Date().toISOString() })} />);
   expect(screen.getByText("Downloaded today, ready to install")).toBeInTheDocument();
   expect(screen.getByText("Windows")).toBeInTheDocument();
   expect(await screen.findByText("13 December · Installed")).toBeInTheDocument();

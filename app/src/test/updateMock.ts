@@ -10,7 +10,7 @@ export const listen = vi.fn(async (event: string, run: (e: { payload: unknown })
 });
 
 export const state = (over: Partial<UpdateState> = {}): UpdateState => ({
-  phase: "idle", current: "0.4.0", version: null, notes: null, checkedAt: null, downloadedAt: null, updated: null, ...over,
+  state: "idle", current: "0.4.0", version: null, checked_at: null, notes: null, downloaded_at: null, updated: null, ...over,
 });
 
 /** What each command answers; anything else answers undefined. */
@@ -19,7 +19,7 @@ export function answers(a: { state?: UpdateState; releases?: Release[] | Error }
     if (cmd === "update_state") return a.state ?? state();
     if (cmd === "release_notes") {
       if (a.releases instanceof Error) throw a.releases;
-      return a.releases ?? [];
+      return { releases: a.releases ?? [] };
     }
   });
 }
