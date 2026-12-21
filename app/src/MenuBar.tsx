@@ -123,6 +123,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [endingAll, setEndingAll] = useState<TeamListing[] | null>(null); // Stop all teams asks
   const asking = !!ending || !!endingAll;
   const panel = useRef<HTMLDivElement>(null);
+  const opened = useRef(false); // focus has been placed since the panel last opened
 
   const refresh = useCallback(() => {
     menuState().then((got) => { setM(got); setOff(false); }).catch(() => setOff(true));
@@ -134,7 +135,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { opened.current = false; setNote(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
@@ -255,15 +256,34 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   }, [quitting, stopping]);
 
   // The panel is a menu: its items take no Tab stop of their own, so the arrow keys move between them.
+  // The panel is menus between ordinary content: the arrow keys, Home and End move between all their items.
   const moveInPanel = (e: React.KeyboardEvent) => {
-    const items = [...(panel.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])].filter((i) => !i.closest("[data-popover]"));
+    const items = menuItems();
     if (!items.length || (e.target as HTMLElement).closest("[data-popover]")) return;
     const at = items.indexOf(document.activeElement as HTMLElement);
     const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? -1 : null;
-    if (to === null) return;
+    if (to === null || at < 0) return;
     e.preventDefault();
     items[(to + items.length) % items.length].focus();
   };
+  // MenuItem takes no Tab stop of its own: the first enabled item of the panel is the one stop (a roving tabindex that follows
+  // focus), so Tab reaches the menu after any card keys above it. Where nothing above has a key, focus starts on it.
+  const menuItems = () => [...(panel.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])].filter((i) => !i.closest("[data-popover]"));
+  const rove = (e?: React.FocusEvent) => {
+    const items = menuItems();
+    const stop = (e && items.find((i) => i === e.target)) || items[0];
+    for (const i of items) i.tabIndex = i === stop ? 0 : -1;
+  };
+  const focusMenu = () => {
+    const first = menuItems()[0];
+    if (!first || panel.current?.contains(document.activeElement)) return;
+    const keysAbove = [...panel.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")].some((b) => !b.getAttribute("role")?.startsWith("menuitem") && !!(first.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING));
+    if (!keysAbove) first.focus();
+  };
+  useLayoutEffect(() => {
+    rove();
+    if (m && !opened.current) { opened.current = true; focusMenu(); }
+  });
   const day = new Date().toLocaleDateString("sv"); // yyyy-mm-dd, as Activity's rows carry it
   const fixed = m ? fixes.filter((r) => r.day === day && r.outcome === "fixed").length : null;
   const needing = new Set((m?.teams ?? []).flatMap((t) => t.items.map((i) => `${t.name}|${i.role}`)));
@@ -294,7 +314,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const topGroup = off || needy.length > 0 || checking.length > 0;
   const teamsGroup = quiet.length > 0 || elsewhere.length > 0 || (m && !busy);
   return (
-    <div className="mb-panel" ref={panel} role="menu" aria-label="Assieme" onKeyDown={moveInPanel}>
+    <div className="mb-panel" ref={panel} onKeyDown={moveInPanel} onFocus={rove}>
       {update?.state === "ready" && update.version && (
         <>
           <div className="mb-update">
@@ -338,8 +358,12 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       ))}
       {topGroup && teamsGroup && <MenuDivider />}
       {m && !busy && <div className="mb-none">No team is running</div>}
-      {quiet.map((t) => <QuietTeam key={t.name} team={t} agents={agentsOf(t.name)} />)}
-      {elsewhere.map((t) => <MenuItem key={t.name} mono hint={`${t.agents} agent${t.agents === 1 ? "" : "s"} working`} detail={`On ${t.label}`}>{t.name}</MenuItem>)}
+      {(quiet.length > 0 || elsewhere.length > 0) && (
+        <div className="mb-menu" role="menu" aria-label="Teams">
+          {quiet.map((t) => <QuietTeam key={t.name} team={t} agents={agentsOf(t.name)} />)}
+          {elsewhere.map((t) => <MenuItem key={t.name} mono hint={`${t.agents} agent${t.agents === 1 ? "" : "s"} working`} detail={`On ${t.label}`}>{t.name}</MenuItem>)}
+        </div>
+      )}
       {note && <div className="mb-row mb-note" role="alert">{note}</div>}
       {held && <div className="mb-row"><HeldLine /></div>}
       {(topGroup || teamsGroup) && <MenuDivider />}
@@ -350,6 +374,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <Key size="sm" onClick={() => void notificationSettingsOpen()}>Turn on</Key>
         </div>
       )}
+      <div className="mb-menu" role="menu" aria-label="Assieme">
       <MenuItem onSelect={() => void windowOpen()}>Open Assieme</MenuItem>
       {m?.paused_until
         ? <MenuItem hint={`Paused until ${m.paused_until}`} onSelect={() => void pause(notificationsResume)}>Resume notifications</MenuItem>
@@ -371,6 +396,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       )}
       <MenuDivider />
       <MenuItem onSelect={() => void quit()}>Quit Assieme…</MenuItem>
+      </div>
     </div>
   );
 }

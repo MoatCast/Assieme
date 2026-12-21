@@ -465,3 +465,38 @@ test("Stop all teams with one team that didn’t stop names what stopped and wha
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(b.quitApp).not.toHaveBeenCalled();
 });
+
+/** What Tab visits, in order: buttons and anything with tabindex 0, not the items a menu moves between with arrows. */
+const tabOrder = () => [...document.querySelectorAll<HTMLElement>("button, [tabindex]")].filter((e) => e.tabIndex >= 0 && !(e as HTMLButtonElement).disabled);
+
+test("with no card keys the menu is reached at once: focus starts on Open Assieme and the arrow keys walk to Quit", async () => {
+  b.menuState.mockResolvedValue({ ...STATE, count: 0, teams: [] });
+  render(<MenuBar />);
+  await flush();
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Open Assieme" }));
+  expect(tabOrder().map((e) => e.textContent)).toEqual(["Open Assieme"]); // one Tab stop for the whole menu
+  for (const next of ["Pause notifications for 1 hour", "Check for updates…", "Quit Assieme…"]) {
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: next }));
+  }
+  expect(tabOrder().map((e) => e.textContent)).toEqual(["Quit Assieme…"]); // the stop follows focus
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Open Assieme" }));
+});
+
+test("with a question card, Tab reaches the card's keys and then the menu, and focus is not taken from the card", async () => {
+  render(<MenuBar />);
+  await flush();
+  expect(document.activeElement).toBe(document.body);
+  expect(tabOrder().map((e) => e.textContent)).toEqual(["Behind a flag", "Reply", "Try another way", expect.stringContaining("docs-site")]);
+});
+
+test("only menu items sit inside a menu: cards, keys and notes stay ordinary content", async () => {
+  b.notificationsOff.mockResolvedValue(true);
+  render(<MenuBar />);
+  await flush();
+  const menus = screen.getAllByRole("menu");
+  expect(menus.length).toBeGreaterThan(0);
+  for (const m of menus) expect(m.querySelectorAll("button:not([role^='menuitem'])")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Turn on" }).closest("[role='menu']")).toBeNull();
+});
