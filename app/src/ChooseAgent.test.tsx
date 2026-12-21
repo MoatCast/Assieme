@@ -11,17 +11,30 @@ const COMMANDS = { claude: { install: "curl claude" }, codex: { install: "curl c
 
 beforeEach(() => { Object.values(b).forEach((f) => f.mockReset()); b.setupCommands.mockResolvedValue(COMMANDS); });
 
-test("lists the six agents with their plans and shows how the chosen one installs", async () => {
+test("shows Claude Code and Codex, folds the other four, and shows how the chosen one installs", async () => {
   render(<ChooseAgent onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
   screen.getByText("Anthropic: paid Claude plan, recommended");
-  screen.getByText("Google: paid key only");
-  screen.getByText("Anysphere: Cursor plan");
+  screen.getByText("OpenAI: ChatGPT plan, limited on the free plan");
   screen.getByText("curl claude");
-  expect(button(/^(✓\s+)?Claude Code\s*Anthropic/).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.queryByText("Google: paid key only")).toBeNull();
+  expect(screen.queryByText(/install guide/)).toBeNull();
+  expect(button(/^Claude Code\s*Anthropic/).getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(button(/^Codex/));
   screen.getByText("curl codex");
-  expect(button(/^(✓\s+)?Claude Code\s*Anthropic/).getAttribute("aria-expanded")).toBe("false");
+  expect(button(/^Claude Code\s*Anthropic/).getAttribute("aria-expanded")).toBe("false");
+  const more = button(/^Other coding agents \(4\) ›/);
+  expect(more).toHaveTextContent("Gemini CLI, Antigravity, OpenCode, Cursor");
+  fireEvent.click(more);
+  screen.getByText("Google: paid key only");
+  screen.getByText("Anysphere: Cursor plan");
+});
+
+test("an agent from the folded four opens with the others unfolded", async () => {
+  render(<ChooseAgent initial="cursor" onInstall={vi.fn()} onClose={vi.fn()} />);
+  await flush();
+  screen.getByText("Anysphere: Cursor plan");
+  button("Install Cursor");
 });
 
 test("nothing installs until Install is pressed", async () => {

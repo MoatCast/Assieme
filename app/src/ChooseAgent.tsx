@@ -1,9 +1,8 @@
-import { useEffect, useId, useState } from "react";
-import { openLink, setupCommands, type AgentKind, type SetupCommands } from "./bridge";
+import { useEffect, useState } from "react";
+import { setupCommands, type AgentKind, type SetupCommands } from "./bridge";
 import { CONFIRM } from "./InstallFlow";
 import { AGENT_KINDS } from "./kinds";
-import { SetupSheetFrame, SheetHead } from "./SetupSheet";
-import { Key, TextAction } from "./ui";
+import { Key, Sheet, TextAction } from "./ui";
 import { errorText } from "./format";
 
 /** Who makes each agent and what it needs, from Paper 2a (the line at the right of each row). */
@@ -15,48 +14,62 @@ const PLAN: Record<AgentKind, string> = {
   opencode: "Open source: you supply the API keys",
   cursor: "Anysphere: Cursor plan",
 };
-const ORDER: AgentKind[] = ["claude", "codex", "gemini", "antigravity", "opencode", "cursor"];
+const FIRST: AgentKind[] = ["claude", "codex"];
+const OTHERS: AgentKind[] = ["gemini", "antigravity", "opencode", "cursor"];
 
-/** Paper 2a "Choose a coding agent": a centred sheet; choosing a row shows how it installs, and nothing installs until
- *  the person presses Install. */
+/** Paper 2a "Choose a coding agent": a 560 sheet. Claude Code and Codex are shown; the other four fold into one row.
+ *  Choosing a row opens it as a card with how it installs, and nothing installs until the person presses Install. */
 export default function ChooseAgent({ initial = "claude", onInstall, onClose }: {
   initial?: AgentKind;
   onInstall: (agent: AgentKind) => void;
   onClose: () => void;
 }) {
   const [picked, setPicked] = useState<AgentKind>(initial);
+  const [more, setMore] = useState(OTHERS.includes(initial));
   const [commands, setCommands] = useState<SetupCommands | null>(null);
   const [error, setError] = useState("");
-  const id = useId();
   useEffect(() => { setupCommands().then(setCommands, (e) => setError(errorText(e))); }, []);
   const name = (k: AgentKind) => AGENT_KINDS.find((a) => a.id === k)!.name;
   const c = CONFIRM[picked];
-  return (
-    <SetupSheetFrame titleId={id} escape={onClose} deps={[picked, !!commands]}>
-      <SheetHead id={id} title="Which coding agent should your team use?" onClose={onClose}
-        subtitle="Assieme runs it for you. Choosing one shows how it installs; it installs only when you say so. New to coding agents: Claude Code works with a paid Claude plan, and Codex works with a free ChatGPT account, with limits." />
-      <div className="choose-list">
-        {ORDER.map((k) => (
-          <div key={k} className={`choose-item${k === picked ? " open" : ""}`}>
-            <button type="button" className="choose-pick" aria-expanded={k === picked} onClick={() => setPicked(k)}>
-              <b>{k === picked ? `✓${"  "}${name(k)}` : name(k)}</b><span>{PLAN[k]}</span>
-            </button>
-            {k === picked && (
-              <div className="setup-card">
-                <p>{c.body}</p>
-                <div className="command">
-                  <small>The exact command, if you want to check it</small>
-                  <pre>{commands?.[k]?.install ?? "…"}</pre>
-                </div>
-                <p><TextAction onClick={() => openLink(c.guide)}>{c.guideName}</TextAction>. Prefer another way? Install it yourself and Assieme will find it.</p>
-                {error && <p className="ready-error" role="alert">{error}</p>}
-                <div className="where sheet-actions"><Key kind="primary" disabled={!commands} onClick={() => onInstall(k)}>Install {name(k)}</Key></div>
-              </div>
-            )}
+  const item = (k: AgentKind) => {
+    const open = k === picked;
+    const pick = (
+      <button type="button" className="choose-pick" aria-expanded={open} onClick={() => setPicked(k)}>
+        <b>{name(k)}</b><span>{PLAN[k]}</span>
+      </button>
+    );
+    return (
+      <div key={k} className={`choose-item${open ? " open" : ""}`}>
+        {open ? (
+          <div className="choose-card">
+            {pick}
+            <p>{c.body}</p>
+            <div className="command">
+              <small>The exact command, if you want to check it</small>
+              <pre>{commands?.[k]?.install ?? "…"}</pre>
+            </div>
+            {error && <p className="ready-error" role="alert">{error}</p>}
+            <div className="where"><Key kind="primary" disabled={!commands} onClick={() => onInstall(k)}>Install {name(k)}</Key></div>
           </div>
-        ))}
+        ) : pick}
       </div>
-      <div className="setup-sheet-foot"><div className="setup-foot-links"><TextAction className="soft" onClick={onClose}>Not now</TextAction></div></div>
-    </SetupSheetFrame>
+    );
+  };
+  return (
+    <Sheet size="md" title="Which coding agent should your team use?" close onClose={onClose}
+      actions={<TextAction onClick={onClose}>Not now</TextAction>}>
+      <div className="setup-sheet-content">
+        <p>Assieme runs it for you. Choosing one shows how it installs; it installs only when you say so. New to coding agents: Claude Code works with a paid Claude plan, and Codex works with a free ChatGPT account, with limits.</p>
+        <div className="choose-list">
+          {FIRST.map(item)}
+          <div className="choose-item">
+            <button type="button" className="choose-pick" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+              <b>Other coding agents ({OTHERS.length}) ›</b><span>{OTHERS.map(name).join(", ")}</span>
+            </button>
+          </div>
+          {more && OTHERS.map(item)}
+        </div>
+      </div>
+    </Sheet>
   );
 }

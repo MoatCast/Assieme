@@ -12,12 +12,13 @@ vi.mock("./ReadyCheck", () => ({
   ),
 }));
 vi.mock("./NewTeam", () => ({
-  default: ({ clis, draft, onClose, onStarted }: { clis: { codex: boolean } | null; draft?: { task: string } | null; onClose: () => void; onStarted?: () => void }) => (
+  default: ({ clis, draft, onBack, onClose, onStarted }: { clis: { codex: boolean } | null; draft?: { task: string } | null; onBack?: () => void; onClose: () => void; onStarted?: () => void }) => (
     <div>
       <h2>New team screen</h2>
       {draft && <span>{`draft: ${draft.task}`}</span>}
       <span>{clis?.codex ? "codex on" : "codex off"}</span>
-      <button type="button" onClick={onClose}>close new team</button>
+      <button type="button" onClick={onBack}>back to ready check</button>
+      <button type="button" onClick={onClose}>cancel new team</button>
       <button type="button" onClick={() => { onStarted?.(); onClose(); }}>start the team</button>
     </div>
   ),
@@ -90,46 +91,61 @@ test("the service coming back replaces the stopped screen with Welcome", async (
   screen.getByRole("heading", { name: /Run a team of coding agents/ });
 });
 
-test("Welcome, Why Assieme, Ready check, then New team", async () => {
+test("Welcome, Ready check, then New team: Back goes one page back", async () => {
   b.snapshot.mockResolvedValue(SNAP);
   render(<FirstRun pollMs={5000} />);
   await flush();
-  screen.getByText("Setup is a few short pages: why Assieme, what’s on this Mac, the task and the team.");
+  screen.getByText("Setup takes three short pages: this one, what’s on this Mac, and the task and team.");
   fireEvent.click(button("Continue"));
-  screen.getByRole("heading", { name: "Assieme keeps your agents working." });
-  fireEvent.click(button("Set up my first team"));
   screen.getByText("ready check");
   fireEvent.click(button("back"));
-  screen.getByRole("heading", { name: "Assieme keeps your agents working." });
-  fireEvent.click(button("Set up my first team"));
+  screen.getByRole("heading", { name: /Run a team of coding agents/ });
+  fireEvent.click(button("Continue"));
   fireEvent.click(button("continue"));
   screen.getByText("New team screen");
   screen.getByText("codex off");
-});
-
-test("closing New team returns to Ready check; starting the team opens the window", async () => {
-  b.snapshot.mockResolvedValue(SNAP);
-  const open = vi.fn();
-  render(<FirstRun pollMs={5000} onOpenTeam={open} />);
-  await flush();
-  fireEvent.click(button("Continue"));
-  fireEvent.click(button("Set up my first team"));
-  fireEvent.click(button("continue"));
-  fireEvent.click(button("close new team"));
+  fireEvent.click(button("back to ready check"));
   screen.getByText("ready check");
-  fireEvent.click(button("continue"));
-  fireEvent.click(button("start the team"));
-  expect(open).toHaveBeenCalledTimes(1);
 });
 
-test("Cancel on Ready check only leaves setup: it does not say setup is done", async () => {
+test("Back from Task returns to Ready check; starting the team opens the window and does not leave", async () => {
   b.snapshot.mockResolvedValue(SNAP);
   const open = vi.fn();
   const leave = vi.fn();
   render(<FirstRun pollMs={5000} onOpenTeam={open} onLeave={leave} />);
   await flush();
   fireEvent.click(button("Continue"));
-  fireEvent.click(button("Set up my first team"));
+  fireEvent.click(button("continue"));
+  fireEvent.click(button("back to ready check"));
+  screen.getByText("ready check");
+  expect(leave).not.toHaveBeenCalled();
+  fireEvent.click(button("continue"));
+  fireEvent.click(button("start the team"));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(leave).not.toHaveBeenCalled();
+});
+
+test("Cancel on Task or Team and start lands on the empty main window, without saying setup is done", async () => {
+  b.snapshot.mockResolvedValue(SNAP);
+  const open = vi.fn();
+  const leave = vi.fn();
+  render(<FirstRun pollMs={5000} onOpenTeam={open} onLeave={leave} />);
+  await flush();
+  fireEvent.click(button("Continue"));
+  fireEvent.click(button("continue"));
+  fireEvent.click(button("cancel new team"));
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+});
+
+test("Cancel on Welcome has no key, and Cancel on Ready check leaves setup the same way", async () => {
+  b.snapshot.mockResolvedValue(SNAP);
+  const open = vi.fn();
+  const leave = vi.fn();
+  render(<FirstRun pollMs={5000} onOpenTeam={open} onLeave={leave} />);
+  await flush();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  fireEvent.click(button("Continue"));
   fireEvent.click(button("cancel"));
   expect(leave).toHaveBeenCalledTimes(1);
   expect(open).not.toHaveBeenCalled();
@@ -146,7 +162,7 @@ test("a service that stops mid-setup shows the stopped screen over the pages, wh
   b.snapshot.mockResolvedValue(SNAP);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   expect(screen.queryByText("service stopped")).toBeNull();
-  screen.getByRole("heading", { name: "Assieme keeps your agents working." });
+  screen.getByText("ready check");
 });
 
 test("the pages stay mounted while another tab shows, and Show first run starts again at Welcome", async () => {
@@ -154,7 +170,6 @@ test("the pages stay mounted while another tab shows, and Show first run starts 
   const { rerender, container } = render(<FirstRun pollMs={5000} shown />);
   await flush();
   fireEvent.click(button("Continue"));
-  fireEvent.click(button("Set up my first team"));
   fireEvent.click(button("continue"));
   screen.getByText("New team screen");
   rerender(<FirstRun pollMs={5000} shown={false} />);
@@ -172,15 +187,6 @@ test("Moving from another tool opens the import, then New team from the pick", a
   fireEvent.click(button("Moving from another tool?"));
   fireEvent.click(button("pick a herdr team"));
   screen.getByText("draft: Add a cart");
-});
-
-test("Privacy opens Settings at Privacy", async () => {
-  b.snapshot.mockResolvedValue(SNAP);
-  const settings = vi.fn();
-  render(<FirstRun pollMs={5000} onOpenSettings={settings} />);
-  await flush();
-  fireEvent.click(button("Settings › Privacy"));
-  expect(settings).toHaveBeenCalledWith("privacy");
 });
 
 test("it hands the shell each snapshot, and tells it while the setup pages cover the window", async () => {

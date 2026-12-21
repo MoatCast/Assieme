@@ -5,21 +5,20 @@ import BringOver from "./BringOver";
 import NewTeam from "./NewTeam";
 import ServiceScreen from "./ServiceScreen";
 import SetupPages from "./SetupPages";
-import { TextAction } from "./ui";
 import { usePoll } from "./usePoll";
 import "./Setup.css";
 
-/** First run: the service screens while the background service isn't up, then the setup pages (Welcome, Why Assieme,
- *  Ready check), then New team from the Task page on. It also keeps the one snapshot poll the shell reuses.
+/** First run: the service screens while the background service isn't up, then the setup pages (Welcome, Ready check), then New team from the Task page on. It also keeps the one snapshot poll the shell reuses.
  *  onSnapshot: the shell reuses this poll for its team list (one snapshot poll for the whole app). */
-export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeave, onOpenSettings, onCovering, shown = true }: {
+export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeave, onCovering, shown = true }: {
   pollMs?: number;
   /** false while the shell keeps this screen mounted behind another one: the poll goes on, the pages are not drawn. */
   shown?: boolean;
   onSnapshot?: (s: Snapshot) => void;
   onOpenTeam?: () => void;
-  /** Cancel on Ready check: leaves setup for the window without saying setup is done. */
+  /** Cancel on any setup page: leaves setup for the window without saying setup is done. */
   onLeave?: () => void;
+  /** No longer used: the Welcome page has no Settings link now. The shell may still pass it. */
   onOpenSettings?: (section: string) => void;
   /** True while the setup pages cover the window: the shell's Settings strip behind them is then inert. */
   onCovering?: (covering: boolean) => void;
@@ -39,6 +38,13 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   useEffect(() => {
     if (shown) { setReady(false); setBack(false); setImported(null); setImporting(false); }
   }, [shown]);
+  // Cancel on Task or Team and start leaves for the empty main window (Paper A2); a team that started opens itself.
+  const started = useRef(false);
+  const close = () => {
+    setReady(false); setBack(true); setImported(null);
+    if (!started.current) onLeave?.();
+    started.current = false;
+  };
   const report = useRef(onSnapshot);
   report.current = onSnapshot;
 
@@ -69,10 +75,6 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   covers.current = onCovering;
   useEffect(() => { covers.current?.(covering); }, [covering]);
 
-  const privacy = onOpenSettings ? (
-    <TextAction onClick={() => onOpenSettings("privacy")}>Settings › Privacy</TextAction>
-  ) : "Settings › Privacy";
-
   const stage = readying ? <ServiceScreen phase="starting" /> : offline ? <ServiceScreen phase="stopped" /> : null;
   if (!snap) return stage ?? <div className="setup" aria-busy="true" />; // else the first answer is on its way
   const clis = installedOf(snap.clis);
@@ -82,10 +84,10 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
       {ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
           onBack={() => { setReady(false); setBack(true); setImported(null); }}
-          onClose={() => { setReady(false); setBack(true); setImported(null); }} onStarted={onOpenTeam} />
+          onClose={close} onStarted={() => { started.current = true; onOpenTeam?.(); }} />
       ) : (
         <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}
-          onCancel={onLeave} onBringOver={() => setImporting(true)} privacy={privacy} />
+          onCancel={onLeave} onBringOver={() => setImporting(true)} />
       )}
       {importing && (
         <BringOver onClose={() => setImporting(false)} onImported={(d) => { setImporting(false); setImported(d); }} />

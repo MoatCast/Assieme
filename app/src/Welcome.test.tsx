@@ -8,7 +8,7 @@ const picture = (c: HTMLElement) => (c.querySelector(".welcome-demo") as HTMLEle
 
 test("the Welcome picture rests on its still while the window is behind others", () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { container } = render(<Welcome onContinue={() => {}} privacy="Privacy" />);
+  const { container } = render(<Welcome onContinue={() => {}} />);
   expect(picture(container)).toContain(".gif");
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   act(() => { window.dispatchEvent(new Event("blur")); });

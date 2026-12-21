@@ -74,13 +74,13 @@ test("Install starts the installer behind Show details, and Not now stops it", a
   fireEvent.click(button("Install Claude Code"));
   await flush();
   expect(b.installAgent).toHaveBeenCalledWith("claude");
-  screen.getByRole("heading", { name: "Installing Claude Code" });
-  screen.getByText("This can take a minute. It may look still while it downloads. You can ignore any setup notes: Assieme will find it.");
+  screen.getByRole("heading", { name: "Setting up this Mac" });
+  screen.getByText("Assieme is running Anthropic’s installer from claude.ai. It usually takes about a minute; this sheet updates by itself.");
   expect(screen.getByTestId("terminal").textContent).toBe("assieme:t7:typing");
   expect(document.querySelector(".setup-terminal")!.className).toContain("off");
-  fireEvent.click(button("Show details ›"));
+  fireEvent.click(button("Show details"));
   expect(document.querySelector(".setup-terminal")!.className).not.toContain("off");
-  fireEvent.click(button("Not now"));
+  fireEvent.click(button("Stop installing"));
   await flush();
   expect(b.installStop).toHaveBeenCalledWith("t7");
   expect(close).toHaveBeenCalled();
@@ -89,7 +89,8 @@ test("Install starts the installer behind Show details, and Not now stops it", a
 test("already agreed to in Choose a coding agent, the install begins at once", async () => {
   await open("install", status(false, false), vi.fn(), { confirmed: true });
   expect(b.installAgent).toHaveBeenCalledTimes(1);
-  screen.getByRole("heading", { name: "Installing Claude Code" });
+  screen.getByRole("heading", { name: "Setting up this Mac" });
+  screen.getByText("Installing Claude Code", { selector: ".say" });
   expect(screen.queryByText("The exact command, if you want to check it")).toBeNull();
 });
 
@@ -98,7 +99,8 @@ test("a failed Install call shows why and can be retried", async () => {
   await open();
   fireEvent.click(button("Install Claude Code"));
   await flush();
-  screen.getByRole("heading", { name: "Claude Code did not install" });
+  screen.getByText("Claude Code didn’t install. Assieme stopped before signing in.");
+  screen.getByText("Not installed");
   screen.getByText(/no runtime/);
   expect(screen.queryByTestId("terminal")).toBeNull();
   fireEvent.click(button("Try again"));
@@ -119,7 +121,7 @@ test("install moves to sign-in when the agent is found", async () => {
   await finishInstall();
   expect(b.signinAgent).toHaveBeenCalledWith("claude");
   screen.getByRole("heading", { name: "Setting up this Mac" });
-  screen.getByText("Sign in once and every agent on this Mac can use Claude Code, except agents in a container, which sign in once inside it.");
+  screen.getByText("Sign in once and every agent on this Mac can use Claude Code.");
   screen.getByText("Waiting for you in the browser");
   expect(screen.getByTestId("terminal").textContent).toBe("assieme:t8:typing");
 });
@@ -138,14 +140,13 @@ test("install failed names the agent, shows the installer's last line, and offer
   act(() => printed.say("\x1b[1mcurl: (6) Could not resolve host: claude.ai\x1b[0m\r\n"));
   b.terminalState.mockResolvedValue("finished");
   await tick(1000);
-  screen.getByRole("heading", { name: "Claude Code did not install" });
-  screen.getByText("Setting up this Mac");
-  screen.getByText("The installer couldn’t reach the internet. Check the connection, then try again.");
+  screen.getByText("Claude Code didn’t install. Assieme stopped before signing in.");
+  screen.getByText("The installer couldn’t reach claude.ai. Check the internet connection, then try again.");
   screen.getByText("curl: (6) Could not resolve host: claude.ai");
   fireEvent.click(button("Try again"));
   await flush();
   expect(b.installAgent).toHaveBeenCalledTimes(2);
-  screen.getByRole("heading", { name: "Installing Claude Code" });
+  screen.getByText("Installing Claude Code", { selector: ".say" });
   b.terminalState.mockResolvedValue("finished");
   await tick(1000);
   fireEvent.click(button("Choose another coding agent"));
@@ -274,7 +275,7 @@ test("closing always works, even if the terminal can't be stopped", async () => 
   const close = await open();
   fireEvent.click(button("Install Claude Code"));
   await flush();
-  fireEvent.click(button("Not now"));
+  fireEvent.click(button("Stop installing"));
   await flush();
   expect(close).toHaveBeenCalledTimes(1);
 });
@@ -285,13 +286,16 @@ test("signing in starts one terminal even when React mounts twice", async () => 
   expect(b.signinAgent).toHaveBeenCalledTimes(1);
 });
 
-test("it is a modal dialog, with focus on the primary action at the confirmation", async () => {
+test("it is a modal dialog, with focus on the primary action at the confirmation and on Stop installing while it runs", async () => {
   await open();
   expect(screen.getByRole("dialog").getAttribute("aria-modal")).toBe("true");
   expect(document.activeElement).toBe(button("Install Claude Code"));
+  fireEvent.click(button("Install Claude Code"));
+  await flush();
+  expect(document.activeElement).toBe(button("Stop installing"));
 });
 
-test("Escape and × do what Not now does, but Escape is left to a terminal", async () => {
+test("Escape and × close the confirmation, but do nothing while a step runs", async () => {
   const close = await open();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await flush();
@@ -301,12 +305,24 @@ test("Escape and × do what Not now does, but Escape is left to a terminal", asy
   const close2 = await open();
   fireEvent.click(button("Install Claude Code"));
   await flush();
-  fireEvent.keyDown(screen.getByTestId("terminal"), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await flush();
   expect(close2).not.toHaveBeenCalled();
-  fireEvent.click(button("Close"));
+  expect(b.installStop).not.toHaveBeenCalled();
+  fireEvent.click(button("Stop installing"));
   await flush();
   expect(b.installStop).toHaveBeenCalledWith("t7");
-  expect(close2).toHaveBeenCalled();
+  expect(close2).toHaveBeenCalledTimes(1);
+});
+
+test("once a sign-in stops, × and Escape work again", async () => {
+  const close = await open("signin", status(true, false));
+  b.signinOutcome.mockResolvedValue(outcome("cancelled"));
+  await tick(1000);
+  fireEvent.click(button("Close"));
+  await flush();
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 test("Tab stays inside the sheet", async () => {
@@ -349,4 +365,47 @@ test("with a link shown, or nothing said, Show details stays closed", async () =
   await open("signin", status(true, false));
   await tick(4000);
   expect(document.querySelector(".setup-terminal")!.className).toContain("off");
+});
+
+test("install progress with amounts shows megabytes, time left and a progress bar", async () => {
+  b.installProgress.mockResolvedValue({ done: 38e6, total: 61e6, eta_s: 30 });
+  await open();
+  fireEvent.click(button("Install Claude Code"));
+  await flush();
+  await tick(1000);
+  screen.getByText("Downloading Claude Code");
+  screen.getByText("38 of 61 MB, about 30 s left");
+  const bar = screen.getByRole("progressbar", { name: "Downloading Claude Code" });
+  expect(bar.getAttribute("aria-valuenow")).toBe("38000000");
+  expect(bar.getAttribute("aria-valuemax")).toBe("61000000");
+  expect(b.installProgress).toHaveBeenCalledWith("t7");
+});
+
+test("install progress without amounts (npm prints none) shows the step without a percentage", async () => {
+  b.installProgress.mockResolvedValue({ done: null, total: null, eta_s: null });
+  await open();
+  fireEvent.click(button("Install Claude Code"));
+  await flush();
+  await tick(1000);
+  screen.getByText("Installing Claude Code", { selector: ".say" });
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText(/ of .* MB/)).toBeNull();
+});
+
+test("without Apple’s developer tools the sheet opens macOS’s installer first, then installs the agent", async () => {
+  b.installTools.mockResolvedValue(undefined);
+  const noGit = { ...status(false, false), git: false };
+  const { rerender } = render(<InstallSheet agent="claude" start="install" status={noGit} onClose={vi.fn()} pollMs={1000} />);
+  await flush();
+  fireEvent.click(button("Install Claude Code"));
+  await flush();
+  expect(b.installTools).toHaveBeenCalledTimes(1);
+  expect(b.installAgent).not.toHaveBeenCalled();
+  screen.getByText("Waiting for macOS to finish");
+  fireEvent.click(button("Open the macOS window again"));
+  await flush();
+  expect(b.installTools).toHaveBeenCalledTimes(2);
+  rerender(<InstallSheet agent="claude" start="install" status={status(false, false)} onClose={vi.fn()} pollMs={1000} />);
+  await flush();
+  expect(b.installAgent).toHaveBeenCalledWith("claude");
 });
