@@ -4,6 +4,7 @@ mod cli_install;
 mod frame;
 mod menubar;
 mod quit;
+mod updates;
 mod windows;
 #[doc(hidden)] // for tests/order_front.rs
 pub use windows::order_front;
@@ -277,25 +278,6 @@ async fn terminal_read(session: String, address: String) -> Result<Value, String
 }
 
 /// Every window checks for updates; only one a day asks (`updates.ts`).
-const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-static UPDATE_ASKED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-
-fn due(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
-    if last.is_some_and(|t| now.duration_since(t) < DAY) {
-        return false;
-    }
-    *last = Some(now);
-    true
-}
-
-#[tauri::command]
-fn update_due() -> bool {
-    due(
-        &mut UPDATE_ASKED.lock().unwrap_or_else(|e| e.into_inner()),
-        std::time::Instant::now(),
-    )
-}
-
 /// True while the start-up install (after the app moved or updated) is running.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
@@ -526,11 +508,31 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
             continue;
         };
         if i == 0 {
+            // Under About: the update item (it reads "Restart to Update" once one is downloaded) and the change log
+            let check = MenuItem::with_id(
+                app,
+                "check-updates",
+                "Check for Updates…",
+                true,
+                None::<&str>,
+            )?;
+            sub.insert(&check, 1)?;
             sub.insert(
-                &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+                &MenuItem::with_id(
+                    app,
+                    "whats-new",
+                    "What’s New in Assieme",
+                    true,
+                    None::<&str>,
+                )?,
                 2,
             )?;
-            sub.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+            app.manage(updates::Updates::new(check));
+            sub.insert(
+                &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+                4,
+            )?;
+            sub.insert(&PredefinedMenuItem::separator(app)?, 5)?;
             // macOS's own Quit ends the app outright; Assieme's decides whether agents keep it in the menu bar
             let quit = sub.items()?.into_iter().position(|x| {
                 x.as_predefined_menuitem()
@@ -568,6 +570,21 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                 2,
             )?;
             app.manage(windows::StopItems(one, all));
+        } else if sub.text()? == "Help" {
+            sub.append(&MenuItem::with_id(
+                app,
+                "help-whats-new",
+                "What’s New",
+                true,
+                None::<&str>,
+            )?)?;
+            sub.append(&MenuItem::with_id(
+                app,
+                "getting-started",
+                "Getting started",
+                true,
+                None::<&str>,
+            )?)?;
         } else if sub.text()? == "View" {
             sub.insert(
                 &MenuItem::with_id(
@@ -597,6 +614,8 @@ pub fn run() {
         .manage(windows::Windows::default())
         .setup(|app| {
             app_menu(app.handle())?;
+            updates::init(app.handle());
+            updates::watch(app.handle());
             windows::restore(app.handle())?;
             if let Ok(layout) = layout(app.handle()) {
                 // The app moved or updated: the job or brain.json names another Resources folder.
@@ -664,7 +683,13 @@ pub fn run() {
                 });
                 return;
             }
+            if event.id().as_ref() == "check-updates" {
+                updates::menu_pressed(app);
+                return;
+            }
             let to = match event.id().as_ref() {
+                "whats-new" | "help-whats-new" => "assieme-whats-new",
+                "getting-started" => "assieme-getting-started",
                 "settings" => "assieme-settings",
                 "new-team" => "assieme-new-team",
                 "palette" => "assieme-palette",
@@ -718,17 +743,27 @@ pub fn run() {
             quit::quit_check,
             quit::quit_sheet,
             quit::quit,
-            update_due
+            updates::update_state,
+            updates::update_check,
+            updates::update_restart,
+            updates::update_seen,
+            updates::update_whats_new,
+            updates::release_notes
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(menubar::run_event);
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                updates::install_at_exit(app);
+            }
+            menubar::run_event(app, event);
+        });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ELSEWHERE, Held, due, timeout_for};
-    use std::time::{Duration, Instant};
+    use super::{ELSEWHERE, Held, timeout_for};
+    use std::time::Duration;
 
     #[test]
     fn another_window_is_told_apart_from_this_one() {
@@ -773,15 +808,6 @@ mod tests {
         let mut held = Held::default();
         assert!(held.keep(1, "t3", "agent-1", true, false).is_err());
         assert!(held.0.is_empty());
-    }
-
-    #[test]
-    fn an_update_is_offered_once_a_day() {
-        let (t, mut last, h) = (Instant::now(), None, Duration::from_secs(3600));
-        assert!(due(&mut last, t));
-        assert!(!due(&mut last, t + 23 * h));
-        assert!(due(&mut last, t + 24 * h));
-        assert!(!due(&mut last, t + 25 * h));
     }
 
     #[test]

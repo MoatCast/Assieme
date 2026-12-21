@@ -1,0 +1,400 @@
+//! The one update state (Paper "Updates", 20 Dec). Assieme checks once an hour and downloads a newer signed release by
+//! itself, with no dialog. The downloaded `Update` is kept here and installed at quit, or at "Restart to update". The
+//! pages read the state (`update_state`) and follow `assieme-update`; the Assieme menu item follows it too.
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::menu::MenuItem;
+use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+const CHECK: &str = "Check for Updates…";
+const RESTART: &str = "Restart to Update";
+const RELEASES: &str = "https://api.github.com/repos/MoatCast/assieme/releases?per_page=30";
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    #[default]
+    Idle,
+    /// Only while the person asked: the hourly check runs without a sign.
+    Checking,
+    /// Downloaded and verified; installs at restart or quit.
+    Ready,
+    /// The person asked and Assieme could not reach GitHub.
+    Failed,
+}
+
+#[derive(Default)]
+struct Inner {
+    phase: Phase,
+    busy: bool,
+    found: Option<(Update, Vec<u8>)>,
+    downloaded_at: Option<u64>,
+    checked_at: Option<u64>,
+    /// The version just installed, until its "Updated to" notice is dealt with.
+    updated: Option<String>,
+}
+
+/// Managed state: the update, and the Assieme menu item that reads "Check for Updates…" or "Restart to Update".
+pub struct Updates {
+    inner: Mutex<Inner>,
+    item: MenuItem<Wry>,
+}
+
+impl Updates {
+    pub fn new(item: MenuItem<Wry>) -> Self {
+        Self {
+            inner: Mutex::default(),
+            item,
+        }
+    }
+}
+
+/// What the pages see.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    phase: Phase,
+    /// This build.
+    current: String,
+    /// The version downloaded and ready, with the notes its release came with.
+    version: Option<String>,
+    notes: Option<String>,
+    /// Milliseconds since 1970 of the last answer from GitHub, and of the download.
+    checked_at: Option<u64>,
+    downloaded_at: Option<u64>,
+    /// Set once after a restart into a new version: "Updated to 0.5.0".
+    updated: Option<String>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn lock(u: &Updates) -> std::sync::MutexGuard<'_, Inner> {
+    u.inner.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn state(app: &AppHandle) -> State {
+    let u = app.state::<Updates>();
+    let g = lock(&u);
+    State {
+        phase: g.phase,
+        current: app.package_info().version.to_string(),
+        version: g.found.as_ref().map(|(u, _)| u.version.clone()),
+        notes: g.found.as_ref().and_then(|(u, _)| u.body.clone()),
+        checked_at: g.checked_at,
+        downloaded_at: g.downloaded_at,
+        updated: g.updated.clone(),
+    }
+}
+
+/// Tells every page, and keeps the menu item's words right.
+fn publish(app: &AppHandle) {
+    let s = state(app);
+    let _ = app
+        .state::<Updates>()
+        .item
+        .set_text(if s.phase == Phase::Ready {
+            RESTART
+        } else {
+            CHECK
+        });
+    let _ = app.emit("assieme-update", s);
+}
+
+/// The last version whose "Updated to" notice was dealt with lives in the app's data folder.
+fn seen_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("update.json"))
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Seen {
+    version: Option<String>,
+}
+
+/// The notice to show: only after a restart into a version other than the one last dealt with. A first launch shows none.
+fn updated(seen: Option<&str>, current: &str) -> Option<String> {
+    seen.filter(|s| *s != current).map(|_| current.to_string())
+}
+
+/// At start: reads the last version dealt with, and keeps a first launch's version as its own.
+pub fn init(app: &AppHandle) {
+    let current = app.package_info().version.to_string();
+    let seen: Seen = seen_file(app)
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    lock(&app.state::<Updates>()).updated = updated(seen.version.as_deref(), &current);
+    if seen.version.is_none() {
+        remember(app, &current);
+    }
+}
+
+fn remember(app: &AppHandle, version: &str) {
+    if let Some(f) = seen_file(app) {
+        let body = serde_json::to_vec(&Seen {
+            version: Some(version.into()),
+        })
+        .unwrap_or_default();
+        if let Err(e) = std::fs::write(f, body) {
+            eprintln!("assieme: the update notice's version wasn't saved: {e}");
+        }
+    }
+}
+
+/// Looks for a newer signed release and downloads it. A debug build can name a test feed and its key.
+async fn find(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
+    #[allow(unused_mut)]
+    let mut builder = app.updater_builder();
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(url) = std::env::var("ASSIEME_UPDATE_URL") {
+            let url = url
+                .parse()
+                .map_err(|e| format!("ASSIEME_UPDATE_URL: {e}"))?;
+            builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+        }
+        if let Ok(key) = std::env::var("ASSIEME_UPDATE_PUBKEY") {
+            builder = builder.pubkey(key);
+        }
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Some((update, bytes)))
+}
+
+/// One check. By hand it shows "Checking…" and a failure; the hourly one stays silent. Nothing new to look for once an
+/// update is downloaded: it stays until Assieme restarts.
+pub async fn check(app: &AppHandle, by_hand: bool) {
+    let u = app.state::<Updates>();
+    {
+        let mut g = lock(&u);
+        if g.busy || g.phase == Phase::Ready {
+            return;
+        }
+        g.busy = true;
+        if by_hand {
+            g.phase = Phase::Checking;
+        }
+    }
+    publish(app);
+    let found = find(app).await;
+    {
+        let mut g = lock(&u);
+        g.busy = false;
+        match found {
+            Ok(Some(f)) => {
+                g.found = Some(f);
+                g.phase = Phase::Ready;
+                g.downloaded_at = Some(now_ms());
+                g.checked_at = Some(now_ms());
+            }
+            Ok(None) => {
+                g.phase = Phase::Idle;
+                g.checked_at = Some(now_ms());
+            }
+            Err(e) => {
+                eprintln!("assieme: the update check failed: {e}");
+                g.phase = if by_hand {
+                    Phase::Failed
+                } else if g.phase == Phase::Checking {
+                    Phase::Idle
+                } else {
+                    g.phase
+                };
+            }
+        }
+    }
+    publish(app);
+}
+
+/// At start, then every hour; the app stays open in the menu bar for weeks. A debug build checks only by hand, unless a
+/// test feed is named.
+pub fn watch(app: &AppHandle) {
+    if cfg!(debug_assertions) && std::env::var("ASSIEME_UPDATE_URL").is_err() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            tauri::async_runtime::block_on(check(&app, false));
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
+}
+
+/// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
+fn install(app: &AppHandle) -> Result<bool, String> {
+    let found = lock(&app.state::<Updates>()).found.take();
+    let Some((update, bytes)) = found else {
+        return Ok(false);
+    };
+    update.install(bytes).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Quitting with an update downloaded installs it, so the next launch is the new version.
+pub fn install_at_exit(app: &AppHandle) {
+    if let Err(e) = install(app) {
+        eprintln!("assieme: installing the update at quit failed: {e}");
+    }
+}
+
+/// The menu's Assieme item and the buttons: restart when an update is ready, else look now.
+pub fn menu_pressed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if lock(&app.state::<Updates>()).phase == Phase::Ready {
+            if let Err(e) = restart(app.clone()).await {
+                eprintln!("assieme: restarting to update failed: {e}");
+            }
+        } else {
+            check(&app, true).await;
+        }
+    });
+}
+
+#[tauri::command]
+pub fn update_state(app: AppHandle) -> State {
+    state(&app)
+}
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> State {
+    check(&app, true).await;
+    state(&app)
+}
+
+/// Installs and starts the new version. The agents belong to the service, which keeps running through it.
+#[tauri::command]
+pub async fn update_restart(app: AppHandle) -> Result<(), String> {
+    restart(app).await
+}
+
+async fn restart(app: AppHandle) -> Result<(), String> {
+    crate::windows::save(&app);
+    if !install(&app)? {
+        return Err("no update is downloaded".into());
+    }
+    app.restart()
+}
+
+/// The "Updated to" notice is dealt with (clicked, closed, or the window open for an hour): it does not come back.
+#[tauri::command]
+pub fn update_seen(app: AppHandle) {
+    let current = app.package_info().version.to_string();
+    remember(&app, &current);
+    lock(&app.state::<Updates>()).updated = None;
+    publish(&app);
+}
+
+/// Help › What's New, the Assieme menu's item, and the panel's "What's new": the change log in a window of its own.
+#[tauri::command]
+pub fn update_whats_new(app: AppHandle) {
+    crate::windows::send_to_team_window(&app, "assieme-whats-new");
+}
+
+#[derive(Serialize, PartialEq, Debug)]
+pub struct Release {
+    version: String,
+    /// "2026-12-13", as GitHub publishes it.
+    date: String,
+    body: String,
+}
+
+/// The published releases, newest first, without drafts and pre-releases; "v0.4.0" becomes "0.4.0".
+fn releases(json: &[u8]) -> Result<Vec<Release>, String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        tag_name: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+        published_at: Option<String>,
+        body: Option<String>,
+    }
+    let all: Vec<Raw> = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    Ok(all
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .map(|r| Release {
+            version: r.tag_name.trim_start_matches('v').to_string(),
+            date: r
+                .published_at
+                .unwrap_or_default()
+                .chars()
+                .take(10)
+                .collect(),
+            body: r.body.unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// The change log of every published release, from GitHub. curl ships with the Mac, so no HTTP library is added.
+#[tauri::command]
+pub async fn release_notes() -> Result<Vec<Release>, String> {
+    let out = tauri::async_runtime::spawn_blocking(|| {
+        std::process::Command::new("/usr/bin/curl")
+            .args(["--fail", "--silent", "--location", "--max-time", "15"])
+            .args(["--header", "Accept: application/vnd.github+json", RELEASES])
+            .output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Couldn’t reach GitHub".into());
+    }
+    releases(&out.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Release, releases, updated};
+
+    #[test]
+    fn the_notice_shows_only_after_a_restart_into_another_version() {
+        assert_eq!(updated(None, "0.5.0"), None); // first launch
+        assert_eq!(updated(Some("0.5.0"), "0.5.0"), None); // already dealt with
+        assert_eq!(updated(Some("0.4.0"), "0.5.0"), Some("0.5.0".into()));
+    }
+
+    #[test]
+    fn releases_skip_drafts_and_drop_the_v() {
+        let json = br#"[
+            {"tag_name":"v0.5.0","draft":true,"published_at":"2026-12-20T10:00:00Z","body":"x"},
+            {"tag_name":"v0.4.0","published_at":"2026-12-13T10:00:00Z","body":"Smarter\nText"},
+            {"tag_name":"v0.3.1","prerelease":true,"published_at":"2026-11-30T10:00:00Z","body":null},
+            {"tag_name":"0.3.0","published_at":"2026-11-29T08:00:00Z","body":null}
+        ]"#;
+        assert_eq!(
+            releases(json).unwrap(),
+            vec![
+                Release {
+                    version: "0.4.0".into(),
+                    date: "2026-12-13".into(),
+                    body: "Smarter\nText".into()
+                },
+                Release {
+                    version: "0.3.0".into(),
+                    date: "2026-11-29".into(),
+                    body: String::new()
+                },
+            ]
+        );
+        assert!(releases(b"not json").is_err());
+    }
+}
