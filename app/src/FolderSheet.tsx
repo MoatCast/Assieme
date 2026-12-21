@@ -3,6 +3,7 @@ import { folderPreview, folderSave, type FolderPreview } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
 import useModal from "./useModal";
 import { errorText } from "./format";
+import { Key, TextAction } from "./ui";
 import "./ui/ui.css";
 
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
@@ -56,8 +57,8 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
         <p className="folder-small">{`Git said: ${error}`}</p>
       </div>
       <div className="sheet-actions">
-        <button type="button" className="btn-quiet" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn-primary" disabled={busy} onClick={preview ? save : load}>Try again</button>
+        <TextAction disabled={busy} onClick={onClose}>Cancel</TextAction>
+        <Key kind="primary" disabled={busy} onClick={preview ? save : load}>Try again</Key>
       </div>
     </>);
   }
@@ -65,7 +66,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
   if (!preview)
     return dialog("Looking through this folder", <>
       <div className="modal-head"><h2>Looking through this folder…</h2></div>
-      <div className="sheet-actions"><button type="button" className="btn-quiet" onClick={onClose}>Not now</button></div>
+      <div className="sheet-actions"><TextAction onClick={onClose}>Not now</TextAction></div>
     </>);
 
   const { first, empty, sample, left_out: out } = preview;
@@ -104,8 +105,8 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
       </div>
     )}
     <div className="sheet-actions">
-      <button type="button" className="btn-quiet" disabled={busy} onClick={onClose}>Not now</button>
-      <button type="button" className="btn-primary" disabled={busy} onClick={save}>{empty ? "Start project" : "Save and continue"}</button>
+      <TextAction disabled={busy} onClick={onClose}>Not now</TextAction>
+      <Key kind="primary" disabled={busy} onClick={save}>{empty ? "Start project" : "Save and continue"}</Key>
     </div>
   </>);
 }

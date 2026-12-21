@@ -6,7 +6,7 @@ import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
-import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
@@ -456,18 +456,18 @@ export default function Shell() {
       )}
       {merged && (
         <Notice key={merged.undo} ms={10_000} onDone={() => setMerged(null)}
-          action={<button type="button" onClick={() => undo(merged)}>Undo</button>}>
+          action={<TextAction size="sm" onClick={() => undo(merged)}>Undo</TextAction>}>
           Merged <strong>{merged.role}</strong> into {merged.base}.{merged.problem && <> {merged.problem}</>}
           {merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
         </Notice>
       )}
       {discarded && (
         <Notice key={discarded.undo} ms={10_000} onDone={() => setDiscarded(null)}
-          action={<button type="button" onClick={() => undoDiscard(discarded)}>Undo</button>}>{discarded.text}</Notice>
+          action={<TextAction size="sm" onClick={() => undoDiscard(discarded)}>Undo</TextAction>}>{discarded.text}</Notice>
       )}
       {notifyOff && (
         <Notice ms={30_000} onDone={() => setNotifyOff(false)}
-          action={<button type="button" onClick={() => void notificationSettingsOpen()}>Open notification settings</button>}>
+          action={<TextAction size="sm" onClick={() => void notificationSettingsOpen()}>Open notification settings</TextAction>}>
           Notifications are off, so Assieme can’t tell you when an agent needs you.
         </Notice>
       )}

@@ -46,10 +46,9 @@
 .brief-side { width: 260px; flex-shrink: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 20px 22px;
   background: var(--color-ground); border-left: 1px solid var(--color-border); overflow: auto; }
 .owned { display: flex; flex-wrap: wrap; gap: 6px; }
-.owned-file { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 8px; background: var(--color-ground); border-radius: var(--radius-key-sm);
+.owned-file { display: inline-flex; align-items: center; gap: 2px; padding: 0 0 0 8px; background: var(--color-ground); border-radius: var(--radius-key-sm);
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text); }
 .brief-side .owned-file { background: var(--color-surface); }
-.owned-file button { padding: 0 4px; border: 0; background: none; color: var(--color-text-mute); font-size: var(--text-sm); line-height: 16px; cursor: pointer; }
 .owned-add { padding: 3px 8px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-key-sm); background: none;
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); cursor: pointer; }
 .owned-input { width: 100%; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-key-sm);
@@ -81,11 +80,9 @@
 .perm-list code { font-size: var(--text-xs); }
 .perm-rule code { color: var(--color-text-soft); }
 .perm-note { font-size: var(--text-xs); color: var(--color-text-mute); }
-.perm-remove { padding: 0 2px; border: 0; background: none; color: var(--color-text-mute); font-size: var(--text-sm); line-height: 16px; cursor: pointer; }
+.perm-rule .perm-remove { margin-block: calc(-1 * var(--spacing-1)); margin-right: calc(-1 * var(--spacing-1)); } /* the 24 px hit area keeps the row's height */
 .perm-add { display: flex; flex-direction: column; gap: 8px; padding: 4px 28px 18px; }
 .perm-add-row { display: flex; align-items: center; gap: 8px; }
-.perm-add-row .btn-secondary { padding: 8px 12px; font-size: var(--text-sm); line-height: 16px; }
-.perm-add-row .btn-secondary:disabled { opacity: 0.45; cursor: default; }
 .perm-becomes { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--color-ground); border-radius: var(--radius-row);
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); }
 .perm-becomes code { color: var(--color-text); }

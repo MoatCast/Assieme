@@ -3,6 +3,6 @@
 .agent-window > .panel-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: auto; color: var(--color-text-soft); font-size: var(--text-sm); }
 .agent-window .panel-offline { margin: var(--spacing-3_5) var(--spacing-6) 0; }
 .agent-window > .panel-said { margin-top: var(--spacing-3); }
-.agent-left { align-items: center; justify-content: center; gap: var(--spacing-4); color: var(--color-text); font: var(--text-md)/var(--leading-sm) var(--font-ui); }
+.agent-left { align-items: center; justify-content: center; gap: var(--spacing-4); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-left p { margin: 0; }
 .agent-left code { font-family: var(--font-code); }

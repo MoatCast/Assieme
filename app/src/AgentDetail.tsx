@@ -6,7 +6,7 @@ import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
-import { SidePanel } from "./ui";
+import { Key, SidePanel } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
@@ -77,8 +77,8 @@ function ToolsSection({ team, role, onChanged }: { team: string; role: string; o
         <div className="detail-tools-next">
           <p>{`This applies when ${role} next starts. Restarting now stops what it is doing and picks up its conversation.`}</p>
           <div>
-            <button type="button" className="btn-primary" disabled={busy} onClick={restart}>Restart with these</button>
-            <button type="button" className="btn-secondary" onClick={() => setChanged(false)}>Later</button>
+            <Key kind="primary" disabled={busy} onClick={restart}>Restart with these</Key>
+            <Key onClick={() => setChanged(false)}>Later</Key>
           </div>
         </div>
       )}

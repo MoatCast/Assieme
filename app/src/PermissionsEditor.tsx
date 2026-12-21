@@ -1,4 +1,4 @@
-import { PLAIN_TEXT } from "./ui";
+import { IconButton, Key, PLAIN_TEXT, TextAction } from "./ui";
 import { kindName } from "./kinds";
 import { useState } from "react";
 import { fieldOf, ruleDraft, type Level, type PermissionTable, type RoleDraft, type Rule } from "./bridge";
@@ -69,8 +69,8 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
   const ruleRow = (r: Rule) => (
     <li key={`${r.decision} ${r.program.join(" ")}`} className="perm-rule">
       <span className="grow">{r.words || "Your rule"} <code>{r.program.join(" ")}</code></span>
-      <button type="button" className="perm-remove" aria-label={`Remove the rule ${r.words || r.program.join(" ")}`}
-        onClick={() => setRules(rules.filter((x) => x !== r))}>×</button>
+      <IconButton icon="close" className="perm-remove" aria-label={`Remove the rule ${r.words || r.program.join(" ")}`}
+        onClick={() => setRules(rules.filter((x) => x !== r))} />
     </li>
   );
   const list = (keys: string[], decision: Rule["decision"]) => (
@@ -125,7 +125,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
               <input {...PLAIN_TEXT} id="perm-words" className="editor-input" value={words} placeholder="Don’t run the cloud launcher"
                 onChange={(e) => setWords(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
-              <button type="button" className="btn-secondary" disabled={!words.trim() || checking} onClick={() => void add()}>Add</button>
+              <Key size="sm" disabled={!words.trim() || checking} onClick={() => void add()}>Add</Key>
             </div>
             {(checking || ready) && (
               <div className="perm-becomes" role="status">
@@ -146,8 +146,8 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
         </div>
         <div className="editor-foot">
           <span className="grow editor-small">Codex gets these as program rules, and Read only as its sandbox; Claude Code as allow and deny settings.</span>
-          <button type="button" className="btn-quiet" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={() => onSave({ level, rules })}>Save</button>
+          <TextAction onClick={onCancel}>Cancel</TextAction>
+          <Key kind="primary" onClick={() => onSave({ level, rules })}>Save</Key>
         </div>
       </div>
     </div>

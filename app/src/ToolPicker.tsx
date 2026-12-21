@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { RoleDraft, ToolChoice, ToolItem } from "./bridge";
-import { PLAIN_TEXT, AssiemeBadge, MenuDivider, MenuHeading, MenuItem, Toggle } from "./ui";
+import { PLAIN_TEXT, AssiemeBadge, Key, MenuDivider, MenuHeading, MenuItem, TextAction, Toggle } from "./ui";
 import useModal from "./useModal";
 import "./ToolPicker.css";
 
@@ -117,8 +117,8 @@ export default function ToolPicker({ items, value, suggested, roleName, roleKind
             className={`tools-switch ${fresh ? "on" : ""}`} onClick={() => setFresh(!fresh)}><span /></button>
         </div>
         <div className="sheet-actions">
-          <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={() => onDone({ tools_off: off, tools_new: fresh })}>Done</button>
+          <TextAction onClick={onClose}>Cancel</TextAction>
+          <Key kind="primary" onClick={() => onDone({ tools_off: off, tools_new: fresh })}>Done</Key>
         </div>
       </div>
     </div>

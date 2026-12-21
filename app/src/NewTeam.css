@@ -140,7 +140,7 @@
 /* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
 .agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. */
-.agent-groups { max-height: var(--size-list); overflow-y: auto; }
+.agent-groups { max-height: 320px; overflow-y: auto; }
 .agent-group + .agent-group { border-top: 1px solid var(--color-border); }
 .agent-group-title { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1); color: var(--color-text-mute);
   font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }

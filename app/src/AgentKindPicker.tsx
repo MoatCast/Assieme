@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { setupStatus, type AgentKind } from "./bridge";
 import ConnectSheet from "./ConnectSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
-import { MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
+import { MenuButton, MenuDivider, MenuHeading, MenuItem, StatusMark } from "./ui";
 import "./Sheets.css";
 import "./AgentKindPicker.css";
 
@@ -75,7 +75,7 @@ export default function AgentKindPicker({ value, installed, look, container, tea
             <MenuDivider />
             <button type="button" role="menuitemcheckbox" aria-checked={!!container} tabIndex={-1} className="ui-menu-item sealed"
               onClick={() => onChange({ container: !container })}>
-              <span className="check" aria-hidden="true">{container ? "✓" : ""}</span>
+              <span className="check" aria-hidden="true">{container && <StatusMark state="done" />}</span>
               <span className="label">Run sealed off<small>Sees only its copy of {team || "the project"}. Uses Docker.</small></span>
             </button>
           </>

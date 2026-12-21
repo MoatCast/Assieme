@@ -7,7 +7,7 @@ import Offline, { brainGone } from "./Offline";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
-import { AnswerKeys, AssiemeBadge, Key, Spinner, TextAction, Toast } from "./ui";
+import { AnswerKeys, AssiemeBadge, Key, Notice, Spinner, TextAction } from "./ui";
 import { usePoll } from "./usePoll";
 
 // idle says only that it isn't working: an agent waiting for work, or one stopped at a screen, isn't done
@@ -231,9 +231,10 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       <div className="grid" style={{ "--tile-columns": Math.min(view.panes.length, 3) } as CSSProperties}>{view.panes.map((p) => card(p))}</div>
       {pv.sheet}
       {held && (
-        <Toast onUndo={() => void undo()} onClose={() => setHeld(null)}>
+        <Notice ms={5000} onDone={() => setHeld(null)}
+          action={<TextAction size="sm" onClick={() => { void undo(); setHeld(null); }}>Undo</TextAction>}>
           Sent to <span className="mono">{held.role}</span> at {held.at}: “{held.text}”
-        </Toast>
+        </Notice>
       )}
     </div>
   );

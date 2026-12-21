@@ -1,4 +1,4 @@
-import { PLAIN_TEXT } from "./ui";
+import { IconButton, Key, PLAIN_TEXT, TextAction } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import { fieldOf, improveBrief, type AgentKind, type KindInfo, type PermissionTable, type RoleDraft } from "./bridge";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -147,8 +147,8 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
                 {draft.owns!.map((p) => (
                   <span key={p} className="owned-file">
                     <code>{p}</code>
-                    <button type="button" aria-label={`${role.name} no longer owns ${p}`}
-                      onClick={() => change({ owns: draft.owns!.filter((x) => x !== p) })}>×</button>
+                    <IconButton icon="close" aria-label={`${role.name} no longer owns ${p}`}
+                      onClick={() => change({ owns: draft.owns!.filter((x) => x !== p) })} />
                   </span>
                 ))}
                 {adding === null ? (
@@ -203,8 +203,8 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
             )}
             {error && <span className="editor-error" role="alert">{error}</span>}
           </span>
-          <button type="button" className="btn-quiet" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={save}>Save brief</button>
+          <TextAction onClick={onCancel}>Cancel</TextAction>
+          <Key kind="primary" onClick={save}>Save brief</Key>
         </div>
       </div>
     </div>

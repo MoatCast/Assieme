@@ -16,7 +16,6 @@
   border: 1px solid var(--color-note-border); border-radius: var(--radius-row); }
 .detail-tools-next p { margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-note-text); }
 .detail-tools-next div { display: flex; gap: 8px; }
-.detail-tools-next button { padding: 7px 14px; font-size: var(--text-sm); }
 .meter-head { display: flex; justify-content: space-between; }
 .meter-head b { font-weight: 600; }
 .meter-head span.amber { color: var(--color-note-text); }

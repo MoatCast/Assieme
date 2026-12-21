@@ -3,6 +3,7 @@ import { connectAntigravity, installStop, setupStatus, terminalState } from "./b
 import Terminal from "./Terminal";
 import useModal from "./useModal";
 import { errorText } from "./format";
+import { Key, TextAction } from "./ui";
 import "./ui/ui.css";
 
 /** Paper "v2 — Antigravity: connect Assieme": the person's OK before Assieme's plugin goes into Antigravity, then the
@@ -81,11 +82,11 @@ export default function ConnectSheet({ command, onConnected, onClose, pollMs = 1
         {failed && <p className="modal-error">The plugin didn’t connect. The terminal above says why.</p>}
         {error && <p className="modal-error">{error}</p>}
         <div className="sheet-actions">
-          <button type="button" className="btn-quiet" onClick={() => void close()}>{address ? "Close" : "Not now"}</button>
+          <TextAction onClick={() => void close()}>{address ? "Close" : "Not now"}</TextAction>
           {(!address || failed) && (
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => void connect()}>
+            <Key kind="primary" disabled={busy} onClick={() => void connect()}>
               {failed ? "Try again" : "Connect Antigravity"}
-            </button>
+            </Key>
           )}
         </div>
       </div>
