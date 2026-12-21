@@ -10,6 +10,11 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK: &str = "Check for Updates…";
 const RESTART: &str = "Restart to Update";
+const CHECKING: &str = "Checking for Updates…";
+const LATEST: &str = "Assieme is up to date";
+const OFFLINE: &str = "Couldn’t reach GitHub";
+/// How long the menu item keeps its answer to a check by hand.
+const ANSWER_FOR: Duration = Duration::from_secs(5);
 const RELEASES: &str = "https://api.github.com/repos/MoatCast/assieme/releases?per_page=30";
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
@@ -34,6 +39,11 @@ enum Phase {
 struct Inner {
     phase: Phase,
     busy: bool,
+    /// A check by hand is out: the native item says so until it is answered.
+    asked: bool,
+    /// The answer the native item shows for a few seconds after a check by hand, and which answer is current.
+    answer: Option<Phase>,
+    answers: u64,
     found: Option<(Update, Vec<u8>)>,
     /// The version being downloaded.
     coming: Option<String>,
@@ -126,17 +136,28 @@ fn state(app: &AppHandle) -> State {
     }
 }
 
+/// What the Assieme menu's update item says, and whether it can be pressed. Once an update is downloaded it is
+/// "Restart to Update"; a check by hand shows "Checking…", then its answer for a few seconds; the hourly check shows nothing.
+fn menu_label(phase: Phase, asked: bool, answer: Option<Phase>) -> (&'static str, bool) {
+    match (phase, asked, answer) {
+        (Phase::Ready, ..) => (RESTART, true),
+        (Phase::Checking | Phase::Downloading, true, _) => (CHECKING, false),
+        (_, _, Some(Phase::Latest)) => (LATEST, false),
+        (_, _, Some(Phase::Failed)) => (OFFLINE, false),
+        _ => (CHECK, true),
+    }
+}
+
 /// Tells every page, and keeps the menu item's words right.
 fn publish(app: &AppHandle) {
     let s = state(app);
-    let _ = app
-        .state::<Updates>()
-        .item
-        .set_text(if s.state == Phase::Ready {
-            RESTART
-        } else {
-            CHECK
-        });
+    let u = app.state::<Updates>();
+    let (text, enabled) = {
+        let g = lock(&u);
+        menu_label(g.phase, g.asked, g.answer)
+    };
+    let _ = u.item.set_text(text);
+    let _ = u.item.set_enabled(enabled);
     let _ = app.emit("update-state", s);
 }
 
@@ -215,6 +236,8 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         g.error = None;
         if by_hand {
             g.phase = Phase::Checking;
+            g.asked = true;
+            g.answer = None;
         }
     }
     publish(app);
@@ -264,7 +287,31 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
             }
         }
     }
+    let answered = {
+        let mut g = lock(&u);
+        g.asked = false;
+        if by_hand && matches!(g.phase, Phase::Latest | Phase::Failed) {
+            g.answer = Some(g.phase);
+            g.answers += 1;
+            Some(g.answers)
+        } else {
+            None
+        }
+    };
     publish(app);
+    if let Some(n) = answered {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(ANSWER_FOR);
+            let u = app.state::<Updates>();
+            let mut g = lock(&u);
+            if g.answers == n {
+                g.answer = None;
+                drop(g);
+                publish(&app);
+            }
+        });
+    }
 }
 
 /// At start, then every hour; the app stays open in the menu bar for weeks. A debug build checks only by hand, unless a
@@ -423,13 +470,41 @@ pub async fn release_notes(app: AppHandle) -> Result<Releases, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Release, iso, releases, updated};
+    use super::{Phase, Release, iso, menu_label, releases, updated};
 
     #[test]
     fn the_notice_shows_only_after_a_restart_into_another_version() {
         assert_eq!(updated(None, "0.5.0"), None); // first launch
         assert_eq!(updated(Some("0.5.0"), "0.5.0"), None); // already dealt with
         assert_eq!(updated(Some("0.4.0"), "0.5.0"), Some("0.5.0".into()));
+    }
+
+    #[test]
+    fn the_menu_item_answers_a_check_by_hand_in_place() {
+        use Phase::*;
+        let at = |p, asked, a| menu_label(p, asked, a);
+        assert_eq!(at(Idle, false, None), ("Check for Updates…", true));
+        assert_eq!(at(Checking, true, None), ("Checking for Updates…", false));
+        assert_eq!(
+            at(Downloading, true, None),
+            ("Checking for Updates…", false)
+        ); // still the person's check
+        assert_eq!(
+            at(Latest, false, Some(Latest)),
+            ("Assieme is up to date", false)
+        );
+        assert_eq!(at(Latest, false, None), ("Check for Updates…", true)); // 5 s later
+        assert_eq!(
+            at(Failed, false, Some(Failed)),
+            ("Couldn’t reach GitHub", false)
+        );
+        assert_eq!(at(Failed, false, None), ("Check for Updates…", true));
+        // the hourly check says nothing, before or after
+        assert_eq!(at(Downloading, false, None), ("Check for Updates…", true));
+        assert_eq!(at(Latest, false, None), ("Check for Updates…", true));
+        // once downloaded it stays "Restart to Update", over any answer
+        assert_eq!(at(Ready, false, None), ("Restart to Update", true));
+        assert_eq!(at(Ready, false, Some(Latest)), ("Restart to Update", true));
     }
 
     #[test]
