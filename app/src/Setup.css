@@ -2,13 +2,22 @@
    (S4's SetupStage) fills the slot behind them. Colours come from tokens only. */
 .setup { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--color-ground); color: var(--color-text);
   font-family: var(--font-ui); overflow: auto; }
-.setup > :not(.setup-stage-slot) { position: relative; z-index: 1; }
+/* Every setup page, Welcome to Team and start, is one full-window page: the bar, the stage behind, a body, a footer. */
+.setup.setup-page { position: fixed; inset: 0; z-index: 10; isolation: isolate; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.setup > :not(.setup-stage-slot):not(.setup-stage) { position: relative; z-index: 1; }
 .setup-stage-slot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+/* The part with an open menu sits above the footer, which comes later and would cover the menu. */
+.setup.setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }
 .setup button { font-family: inherit; }
 
-.setup-bar { display: flex; align-items: center; gap: var(--spacing-3_5); height: var(--size-bar); flex-shrink: 0; box-sizing: border-box;
-  padding: 0 var(--spacing-4_5) 0 92px; /* 14 px past the window buttons' visible edge */ }
-.setup-bar .grow { flex: 1; align-self: stretch; }
+/* The 52 px bar: Back at the left, the position label centred, Cancel at the right; the left padding clears the window's
+   own buttons. The page scrolls under it, so it gets the ground once the page has scrolled. */
+.setup-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--spacing-3); height: var(--size-bar); flex-shrink: 0;
+  box-sizing: border-box; padding: 0 var(--spacing-4) 0 92px; position: sticky; top: 0; z-index: 3; }
+.setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
+.setup-bar-start { justify-self: start; }
+.setup-bar-end { justify-self: end; }
+.setup-position { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: pre; }
 .setup-bar .ui-text-action { font-size: var(--text-sm); text-decoration: none; color: var(--color-text-soft); }
 .setup-bar .ui-text-action:hover { color: var(--color-text); }
 /* Scoped to .setup: NewTeam.css has its own .setup-body, .setup-head and .setup-foot for the pages after Ready check, and

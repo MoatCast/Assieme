@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
 import FolderNote, { type FolderNoteProps } from "./FolderSetup";
+import SetupPage from "./SetupPage";
 import { PLAIN_TEXT, Key } from "./ui";
 import "./Setup.css";
 import "./NewTeam.css";
@@ -8,23 +9,7 @@ import "./NewTeam.css";
 // true of any project: a project whose tests pass was offered "Fix the failing tests"
 const STARTERS = ["Review the code for bugs", "Add missing tests", "Bring the README up to date"];
 
-/** The page shell every Setup page shares: the top bar (Back, Cancel), the stage behind, a body and a footer. */
-export function SetupPage({ stage, onBack, onCancel, children, footer, className = "" }: {
-  stage?: ReactNode; onBack?: () => void; onCancel?: () => void; children: ReactNode; footer?: ReactNode; className?: string;
-}) {
-  const [scrolled, setScrolled] = useState(false); // at the top the bar is clear, so the stage shows behind it
-  return (
-    <div className={`setup-page ${className}`.trim()} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
-      {stage}
-      <div className={`setup-bar${scrolled ? " over" : ""}`} data-tauri-drag-region>
-        {onBack && <button type="button" className="setup-bar-action" onClick={onBack}>‹ Back</button>}
-        {onCancel && <button type="button" className="setup-bar-action cancel" onClick={onCancel}>Cancel</button>}
-      </div>
-      {children}
-      {footer && <div className="setup-foot">{footer}</div>}
-    </div>
-  );
-}
+export { SetupPage }; // the one page shell lives in SetupPage.tsx
 
 /** Task (Paper 4, 4c, 4d): one line for the team, the project and machine as chips in the field, then starters, or
  *  the project's Board cards for a later team. A folder that needs something shows one note under the field (4b). */

@@ -86,7 +86,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
   return (
     <>
       <SetupPage stage={{ step: "ready", git: !!git, tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
-        inert={!!sheet}
+        position="2 of 3 · This Mac" bodyClass="setup-body" inert={!!sheet}
         footer={<div className="keys" style={{ marginLeft: "auto" }}><Key kind="primary" onClick={onContinue}>Continue</Key></div>}>
         <div className="setup-head">
           <h1 className="setup-title">What Assieme found on this Mac</h1>

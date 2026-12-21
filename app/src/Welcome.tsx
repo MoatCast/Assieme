@@ -21,7 +21,7 @@ export default function Welcome({ onContinue, onBringOver, privacy }: { onContin
   const still = useReducedMotion() || mode === "still" || !front;
   const scene = mode === "off" ? undefined : `url(${still ? sceneStill : sceneGif})`;
   return (
-    <SetupPage stage={{ step: "welcome", git: false, tools: {} }} bodyClass="welcome-main"
+    <SetupPage stage={{ step: "welcome", git: false, tools: {} }} position="1 of 3 · Welcome" bodyClass="welcome-main"
       footer={<>
         <div className="notes">
           <p className="soft">You need Apple’s developer tools and one coding agent. Assieme sets up both.</p>
