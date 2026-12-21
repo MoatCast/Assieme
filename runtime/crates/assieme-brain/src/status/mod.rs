@@ -664,16 +664,16 @@ mod collect_cache_tests {
     }
 
     fn user(cwd: &Path) -> Value {
-        json!({"type": "user", "timestamp": at(10), "cwd": cwd, "message": {"role": "user", "content": "go"}})
+        json!({"type": "user", "timestamp": at(5), "cwd": cwd, "message": {"role": "user", "content": "go"}})
     }
 
     fn done() -> Value {
-        json!({"type": "assistant", "timestamp": at(9), "message": {"content": [{"type": "text", "text": "ok"}],
+        json!({"type": "assistant", "timestamp": at(4), "message": {"content": [{"type": "text", "text": "ok"}],
                "stop_reason": "end_turn"}})
     }
 
     fn bash(cmd: &str) -> Value {
-        json!({"type": "assistant", "timestamp": at(8), "message": {"content": [{"type": "tool_use", "id": "t1",
+        json!({"type": "assistant", "timestamp": at(3), "message": {"content": [{"type": "tool_use", "id": "t1",
                "name": "Bash", "input": {"command": cmd}}], "stop_reason": "tool_use"}})
     }
 

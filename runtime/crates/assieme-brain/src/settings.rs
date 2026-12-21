@@ -72,7 +72,7 @@ pub fn defaults() -> Value {
            "groups": {},
            "first_run_done": false,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
-           "thresholds": {"quiet_minutes": 15, "memory_full": 0.75},
+           "thresholds": {"quiet_minutes": 10, "memory_full": 0.75},
            "ladder": {"nudges": "ladder", "attention": "ladder"},
            "pause_rules": {"high_tokens": false, "keeps_acting": false}})
 }

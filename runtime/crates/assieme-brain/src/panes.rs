@@ -703,7 +703,7 @@ pub fn act(
         "budget" => return budget::resume(team_name, send, b["add"].as_i64().unwrap_or(0), rt, now, by, log),
         _ => {}
     }
-    let mut waiting = false;
+    let mut held = None;
     let result = if kind == "menu" {
         // a digit, or a few keys for a prompt that isn't numbered (the trust prompt: "down enter")
         rt.keys(address, &send.split_whitespace().collect::<Vec<_>>()).map(|_| format!("pressed {send}"))
@@ -711,9 +711,12 @@ pub fn act(
         rt.send(address, send, 30.0).map(|_| "sent".into()) // never held: the question may be gone by then
     } else {
         let from = crate::quiet::Sender { name: "you", caller: None };
-        crate::quiet::send_or_hold(rt, address, send, &from).map(|went| {
-            waiting = matches!(went, crate::quiet::Went::Held);
-            if waiting { crate::quiet::HELD_APP } else { "sent" }.into()
+        crate::quiet::send_or_hold(rt, address, send, &from).map(|went| match went {
+            crate::quiet::Went::Held(id) => {
+                held = Some(id);
+                crate::quiet::HELD_APP.into()
+            }
+            crate::quiet::Went::Now(_) => "sent".into(),
         })
     };
     // a failed press is a message on the pane, never a dead brain call
@@ -726,6 +729,9 @@ pub fn act(
     let mut extra = b["extra"].as_object().cloned().unwrap_or_default();
     if let Some(t) = b["title"].as_str() {
         extra.insert("title".into(), json!(t));
+    }
+    if let Some(id) = &held {
+        extra.insert("held".into(), json!(id)); // Undo takes it back until the agent reads it
     }
     live::record(live::Record {
         action,
@@ -749,7 +755,7 @@ pub fn act(
         let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), "you", now);
     }
     let mut out = json!({"ok": ok, "detail": detail});
-    if waiting {
+    if held.is_some() {
         out["waiting"] = json!(true);
     }
     out

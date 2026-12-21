@@ -1,4 +1,5 @@
 [
+ "activity.clear",
  "activity.list",
  "activity.undo",
  "agent.bring_in",

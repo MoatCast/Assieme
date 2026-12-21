@@ -1,6 +1,7 @@
 //! Every socket method, sorted; `tests/it/declared.rs` checks the table against `tests/data/methods.json`.
 
 pub const METHOD_NAMES: &[&str] = &[
+    "activity.clear",
     "activity.list",
     "activity.undo",
     "agent.bring_in",

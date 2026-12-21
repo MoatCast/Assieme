@@ -165,16 +165,14 @@ fn cursors(events: &[Event]) -> impl Iterator<Item = Cursor> + '_ {
 
 const TRAIL_MAX: usize = 20_000;
 
-/// Calls without a successful edit or a passing test, inside an open non-polling stretch, that raise "No progress".
-pub(crate) const TAIL_ALERT: usize = 40;
 const TAIL_FRESH_S: i64 = 5 * 60;
 
-/// An agent's latest "No progress" row: the alarm's time and the calls since its last edit or passing test.
+/// An agent's latest "No progress" row: the alarm's time and the minutes since its last edit or passing test.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Tail {
     pub agent: String,
     pub alarm: Timestamp,
-    pub calls: u64,
+    pub minutes: u64,
 }
 
 /// The "No progress" rows logged in the last 5 minutes, the latest per agent.
@@ -184,11 +182,12 @@ pub(crate) fn tails(log: &Path, now: Timestamp) -> Vec<Tail> {
     let text = crate::menubar::tail(log, 64 * 1024);
     let rows = text.lines().filter_map(|l| Decision::from_json(&serde_json::from_str(l).ok()?));
     for d in rows.filter(|d| d.detector == "unproductive_tail") {
-        let (Some(calls), true) = (d.evidence["value"].as_u64(), now.as_second() - d.logged.as_second() < TAIL_FRESH_S)
+        let (Some(minutes), true) =
+            (d.evidence["value"].as_u64(), now.as_second() - d.logged.as_second() < TAIL_FRESH_S)
         else {
             continue;
         };
-        let tail = Tail { agent: d.agent.clone(), alarm: d.at, calls };
+        let tail = Tail { agent: d.agent.clone(), alarm: d.at, minutes };
         if latest.get(&d.agent).is_none_or(|(l, _)| d.logged >= *l) {
             latest.insert(d.agent, (d.logged, tail));
         }
@@ -211,9 +210,12 @@ struct Watched {
     open: bool,
     /// The index, among the last `push`'s alarms, of the loop alarm that opened a stretch.
     opened: Option<usize>,
-    /// The open stretch's alarm time and start, whether its alarm is polling, and whether "No progress" fired for it.
+    /// The open stretch's alarm time and start, and whether its alarm is polling.
     stretch: Option<(Timestamp, Timestamp)>,
     polling: bool,
+    /// The last successful edit or passing test, or the turn's start: where "No progress" counts from.
+    progress_at: Option<Timestamp>,
+    /// "No progress" fired since `progress_at`.
     tail_fired: bool,
     seen: Timestamp,
     /// The repository id, from the folder the agent was first seen in; none without one.
@@ -244,8 +246,11 @@ impl Watched {
         {
             (self.open, self.opened) = (true, Some(i));
             let a = &alarms[i];
-            (self.stretch, self.polling, self.tail_fired) =
-                (Some((a.at, a.since)), super::moments::is_polling(a.detector, &e), false);
+            (self.stretch, self.polling) = (Some((a.at, a.since)), super::moments::is_polling(a.detector, &e));
+        }
+        let progress = !e.edits.is_empty() || e.test.as_ref().is_some_and(|t| t.passed);
+        if matches!(e.kind, Kind::Prompt { .. }) || (e.kind == Kind::Call && progress) || self.progress_at.is_none() {
+            (self.progress_at, self.tail_fired) = (Some(e.at), false);
         }
         if matches!(e.kind, Kind::Prompt { .. }) {
             self.turn.clear();
@@ -262,14 +267,15 @@ impl Watched {
         alarms
     }
 
-    /// The stretch's alarm time and start and the tail's length, once, when the open stretch's tail reaches
-    /// `TAIL_ALERT` without polling.
-    fn tail_alert(&mut self) -> Option<(Timestamp, Timestamp, usize)> {
-        let (at, since) = self.stretch.filter(|_| self.open && !self.polling && !self.tail_fired)?;
-        let n = super::stretches::unproductive_tail(&self.trail, self.trail.len().checked_sub(1)?);
-        (n >= TAIL_ALERT).then(|| {
+    /// "No progress", once: the latest call comes `quiet_s` or more after the last successful edit or passing test (or
+    /// the turn's start), outside a polling loop. The call's time, where it counts from, and the whole minutes.
+    fn tail_alert(&mut self, quiet_s: f64) -> Option<(Timestamp, Timestamp, u64)> {
+        let last = self.trail.last().filter(|e| e.kind == Kind::Call)?;
+        let since = self.progress_at.filter(|_| !self.tail_fired && !(self.open && self.polling))?;
+        let secs = (last.at - since).as_secs_f64();
+        (secs >= quiet_s).then(|| {
             self.tail_fired = true;
-            (at, since, n)
+            (last.at, since, (secs / 60.0) as u64)
         })
     }
 }
@@ -335,6 +341,7 @@ impl Runner {
     pub fn tick(&self, agents: &[(PathBuf, String)], now: Timestamp, file: Option<&Path>) -> Vec<Decision> {
         let mut watched = lock(&self.agents);
         let (mut out, mut stuck) = (vec![], vec![]);
+        let quiet_s = crate::settings::threshold("quiet_minutes") * 60.0; // Settings › Fixes, "No progress for"
         // the repository normals and their salt sit beside the shadow log
         let dir = file.and_then(Path::parent).map_or_else(quiet::state_dir, Path::to_path_buf);
         let normals_file = dir.join("ladder-repos.json");
@@ -394,6 +401,7 @@ impl Runner {
                     opened: None,
                     stretch: None,
                     polling: false,
+                    progress_at: None,
                     tail_fired: false,
                     seen: now,
                     repo,
@@ -429,8 +437,8 @@ impl Runner {
                     super::moments::LOOPS.iter().copied().filter(|d| super::moments::is_polling(d, &e)).collect();
                 let alarms = w.push(e);
                 out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
-                if let Some((alarm, since, n)) = w.tail_alert() {
-                    let evidence = json!({"value": n, "threshold": TAIL_ALERT});
+                if let Some((alarm, since, minutes)) = w.tail_alert(quiet_s) {
+                    let evidence = json!({"value": minutes, "threshold": quiet_s / 60.0});
                     out.push(Decision {
                         at: alarm,
                         logged: now,

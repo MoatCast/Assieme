@@ -115,8 +115,8 @@ pub fn same_terminal(n: &Value, info: &Value) -> bool {
 /// What became of a message.
 pub enum Went {
     Now(Value),
-    /// It waits for the person's text.
-    Held,
+    /// It waits for the person's text: the held note's id, which `take_back` takes it back by.
+    Held(String),
 }
 
 /// Who a message is from. `caller`: the sending agent's address.
@@ -156,12 +156,29 @@ pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> R
         }
     }
     let info = rt.get(address)?;
-    hold_draft(address, &info, text, from, Some(&rt.session), Some(&rt.sock)).map_err(|e| RuntimeError {
+    let id = hold_draft(address, &info, text, from, Some(&rt.session), Some(&rt.sock)).map_err(|e| RuntimeError {
         kind: "not_held".into(),
         message: format!("Not held: {e}"),
         hint: String::new(),
     })?;
-    Ok(Went::Held)
+    Ok(Went::Held(id))
+}
+
+/// Whether the held note `id` still waits.
+pub fn is_held(id: &str) -> bool {
+    notes().iter().any(|n| n["id"] == id)
+}
+
+/// Takes the held note `id` back before it is delivered (Undo of an answer). False once it went.
+pub fn take_back(id: &str) -> bool {
+    let mut found = false;
+    let _ = edit(|all| {
+        if let Some(i) = all.iter().position(|n| n["id"] == id) {
+            all.remove(i);
+            found = true;
+        }
+    });
+    found
 }
 
 /// Whether a message goes behind those `waiting` at its address: `info` is the live terminal they were held for.
@@ -169,7 +186,7 @@ fn joins(waiting: &[Value], info: &Value) -> bool {
     info["state"] == "live" && waiting.iter().any(|n| same_terminal(n, info))
 }
 
-/// Holds a message for the terminal at `address`, which is `info`.
+/// Holds a message for the terminal at `address`, which is `info`. Returns the held note's id.
 fn hold_draft(
     address: &str,
     info: &Value,
@@ -177,12 +194,16 @@ fn hold_draft(
     from: &Sender,
     session: Option<&str>,
     socket: Option<&Path>,
-) -> std::io::Result<()> {
+) -> std::io::Result<String> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
     // no `from_cwd`: that counts what quiet pairs save
-    hold(json!({"at": epoch(None), "why": "draft", "from_cwd": "", "from": from.name, "caller": from.caller,
+    hold(
+        json!({"id": id, "at": epoch(None), "why": "draft", "from_cwd": "", "from": from.name, "caller": from.caller,
                 "to": address, "to_cwd": real(info["cwd"].as_str().unwrap_or("")), "created_ms": info["created_ms"],
                 "team": info["labels"]["assieme.team"], "role": info["labels"]["assieme.role"], "text": text,
-                "session": session, "socket": socket}))
+                "session": session, "socket": socket}),
+    )?;
+    Ok(id)
 }
 
 /// A file in the state folder.

@@ -242,7 +242,7 @@ impl Tools {
         let from = quiet::Sender { name: &me, caller: Some(address) };
         Ok(match quiet::send_or_hold(&self.rt, target_address, text, &from)? {
             quiet::Went::Now(_) => json!({"sent": "now", "detail": format!("Sent to {to}.")}),
-            quiet::Went::Held => held(quiet::held_line(to)),
+            quiet::Went::Held(_) => held(quiet::held_line(to)),
         })
     }
 
@@ -406,7 +406,7 @@ impl Tools {
                 let from = quiet::Sender { name: sender, caller: None };
                 match quiet::send_or_hold(&self.rt, address, text, &from)? {
                     quiet::Went::Now(_) => None,
-                    quiet::Went::Held => Some(quiet::held_line(role)),
+                    quiet::Went::Held(_) => Some(quiet::held_line(role)),
                 }
             }
         };

@@ -8,7 +8,8 @@ use crate::{launch, live, newteam, permissions, preset, quiet, settings, status,
 use serde_json::json;
 
 const UNDO_S: f64 = 24.0 * 3600.0;
-pub const MAX_ROWS: usize = 500;
+/// Rows older than this leave the log (21 Dec: replaces the 500-row cap).
+pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
@@ -42,6 +43,23 @@ static MERGES: Mutex<Option<Arc<Review>>> = Mutex::new(None);
 
 pub fn register_merge(review: Arc<Review>) {
     *lock(&MERGES) = Some(review);
+}
+
+/// The Activity log's entries of the last `KEEP_DAYS` days, oldest first. Older ones are removed from the file.
+pub fn entries(path: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
+    let cutoff = now.unwrap_or_else(status::now_utc) - jiff::SignedDuration::from_hours(24 * KEEP_DAYS);
+    let old = |e: &Value| status::parse_ts(&e["at"]).is_some_and(|t| t < cutoff);
+    let all = live::recent_actions(path, 0);
+    if all.iter().any(old) {
+        live::forget(path, &|e| old(e));
+    }
+    all.into_iter().filter(|e| !old(e)).collect()
+}
+
+/// Settings › Privacy › "Clear activity…": every row goes.
+pub fn clear(path: Option<&Path>) -> Value {
+    live::forget(path, &|_| true);
+    json!({"ok": true})
 }
 
 /// The ids of entries an undo already took back.
@@ -80,6 +98,11 @@ fn title(e: &Value) -> String {
     }
 }
 
+/// `undo_kind` for an entry: an answer still held for its agent can be taken back until the agent reads it.
+fn kind_of(e: &Value) -> Option<(&'static str, Option<f64>)> {
+    if e["held"].is_string() { Some(("Undo", None)) } else { undo_kind(text(e, "action")) }
+}
+
 /// (button label, seconds it stays available or None for as long as it applies); None where nothing can be undone.
 fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
     match action {
@@ -104,7 +127,7 @@ fn confirm(e: &Value) -> Option<String> {
 fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&'static str> {
     let action = text(e, "action");
     let id = text(e, "id");
-    let Some((_, limit)) = undo_kind(action).filter(|_| !id.is_empty() && ok(e)) else {
+    let Some((_, limit)) = kind_of(e).filter(|_| !id.is_empty() && ok(e)) else {
         return Some("This can't be undone.");
     };
     if undone.contains(id) {
@@ -115,6 +138,7 @@ fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&
         return Some("It has been more than 24 hours, so this can no longer be undone.");
     }
     let applies = match action {
+        _ if e["held"].is_string() => quiet::is_held(text(e, "held")),
         "quiet" => e["pair"]
             .as_array()
             .is_some_and(|p| p.len() > 1 && quiet::is_quiet(p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""))),
@@ -124,14 +148,51 @@ fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&
     (!applies).then_some("This has already stopped.")
 }
 
+/// Why Undo has ended, in the words after "Undo has ended: ", for a row that had one; None while it is open, for an
+/// undone row (its "Undid" row says so) and for a Stop.
+fn ended(e: &Value, entries: &[Value], undone: &BTreeSet<String>, now: Timestamp) -> Option<String> {
+    let (label, _) = kind_of(e).filter(|_| ok(e) && !undone.contains(text(e, "id")))?;
+    let why = unavailable(e, undone, now).filter(|_| label == "Undo")?;
+    let agent = e["agent"].as_str().unwrap_or("the agent");
+    if e["held"].is_string() && why == "This has already stopped." {
+        // the first delivery to that agent after the answer is when it read it
+        let at = status::parse_ts(&e["at"]);
+        let read = entries.iter().find(|d| {
+            d["action"] == "deliver"
+                && d["agent"] == e["agent"]
+                && d["team"] == e["team"]
+                && status::parse_ts(&d["at"]).zip(at).is_some_and(|(d, a)| d >= a)
+        });
+        return Some(match read.and_then(|d| hhmm(status::parse_ts(&d["at"])).as_str().map(String::from)) {
+            Some(t) => format!("{agent} read it at {t}."),
+            None => format!("{agent} read it."),
+        });
+    }
+    Some(match why {
+        "It has been more than 24 hours, so this can no longer be undone." => "24 hours have passed.".into(),
+        _ => "this can no longer be undone here.".into(),
+    })
+}
+
 fn hhmm(t: Option<Timestamp>) -> Value {
     t.map_or(Value::Null, |t| json!(t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()))
 }
 
-/// The action log as rows, newest first. `filter` is "all", "you" or "auto".
+/// The action log as rows, newest first. `filter` is "all", "you", "auto" or "agent".
 pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Option<Timestamp>) -> Value {
+    list_rows_of(team, filter, None, path, now)
+}
+
+/// `list_rows` for one agent ("Show activity for"), or every agent for None.
+pub fn list_rows_of(
+    team: Option<&str>,
+    filter: &str,
+    agent: Option<&str>,
+    path: Option<&Path>,
+    now: Option<Timestamp>,
+) -> Value {
     let now = now.unwrap_or_else(status::now_utc);
-    let entries = live::recent_actions(path, MAX_ROWS);
+    let entries = entries(path, Some(now));
     let undone = undone(&entries);
     let outcomes: BTreeMap<&str, &Value> =
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| Some((e["of"].as_str()?, e))).collect();
@@ -141,6 +202,9 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
         let action = text(e, "action");
         let theirs = e["team"].as_str() == team || (e["team"].is_null() && EVERY_TEAM.contains(&action));
         if (filter != "all" && by != filter) || (team.is_some_and(|t| !t.is_empty()) && !theirs) {
+            continue;
+        }
+        if agent.is_some_and(|a| e["agent"].as_str() != Some(a)) {
             continue;
         }
         let at = status::parse_ts(&e["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()));
@@ -162,8 +226,15 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
             (None, Some(u)) if now < u => json!("checking"),
             _ => Value::Null,
         };
-        let undo = unavailable(e, &undone, now).is_none().then(|| {
-            let mut u = json!({"label": undo_kind(action).map_or("Undo", |k| k.0)});
+        let open = unavailable(e, &undone, now).is_none();
+        let undo_until = kind_of(e)
+            .and_then(|(_, limit)| {
+                Some(*status::parse_ts(&e["at"]).as_ref()? + jiff::SignedDuration::from_secs_f64(limit?))
+            })
+            .filter(|_| open)
+            .map(quiet::stamp);
+        let undo = open.then(|| {
+            let mut u = json!({"label": kind_of(e).map_or("Undo", |k| k.0)});
             if let Some(c) = confirm(e) {
                 u["confirm"] = json!(c);
             }
@@ -175,6 +246,7 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
             "title": title(e), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
             "outcome": outcome, "outcome_at": out.map_or(Value::Null, |o| hhmm(status::parse_ts(&o["at"]))),
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
+            "undo_until": undo_until, "undo_ended": ended(e, &entries, &undone, now),
             "team": e["team"],
             // a held-notes row: who the notes are held for, the last name of its "from -> to" label
             "held_for": e["pair"][2].as_str().and_then(|p| p.rsplit(" -> ").next()).filter(|_| action == "quiet"),
@@ -206,7 +278,7 @@ pub fn without_stopped(mut out: Value, rt: &Runtime) -> Value {
 
 pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>) -> Value {
     let now = now.unwrap_or_else(status::now_utc);
-    let entries = live::recent_actions(path, MAX_ROWS);
+    let entries = entries(path, Some(now));
     let Some(e) = entries.iter().find(|x| x["id"] == id) else {
         return json!({"ok": false, "detail": "This can't be undone."});
     };
@@ -237,6 +309,12 @@ pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>)
 
 fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
     let s = |k: &str| e[k].as_str().unwrap_or("");
+    if let Some(id) = e["held"].as_str() {
+        return match quiet::take_back(id) {
+            true => Ok(()),
+            false => Err(BrainError::new(format!("{} has already read it.", s("agent")))),
+        };
+    }
     match s("action") {
         "quiet" => {
             let p = e["pair"].as_array().ok_or_else(|| BrainError::new("This has already stopped."))?;
@@ -379,4 +457,103 @@ pub fn change_fix(fix: &str, mode: &str, log: Option<&Path>, now: Option<Timesta
         extra,
         ..Default::default()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{ENV, Temp};
+
+    fn write(log: &Path, entries: &[Value]) {
+        std::fs::write(log, entries.iter().map(|e| format!("{e}\n")).collect::<String>()).unwrap();
+    }
+
+    fn ts(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    /// 30 days replace the 500-row cap: older rows leave the file; Clear removes every row.
+    #[test]
+    fn rows_older_than_30_days_leave_the_log() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let row = |id: &str, at: &str| json!({"id": id, "at": at, "action": "stop_agent", "agent": "a", "team": "t"});
+        write(
+            &log,
+            &[row("old", "2026-11-20T11:00:00Z"), row("new", "2026-11-22T11:00:00Z"), json!({"id": "no time"})],
+        );
+        let now = ts("2026-12-21T12:00:00Z");
+        let ids: Vec<Value> = entries(Some(&log), Some(now)).iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids, [json!("new"), json!("no time")]);
+        assert!(!std::fs::read_to_string(&log).unwrap().contains("\"old\""), "removed from the file too");
+        assert_eq!(clear(Some(&log)), json!({"ok": true}));
+        assert!(entries(Some(&log), Some(now)).is_empty());
+    }
+
+    /// "By agents" and "Show activity for" one agent.
+    #[test]
+    fn filters_by_agents_and_by_one_agent() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let row = |id: &str, by: &str, agent: &str| json!({"id": id, "at": "2026-12-21T11:00:00Z", "action": "finished", "agent": agent, "team": "t", "by": by});
+        write(&log, &[row("a", "agent", "tester"), row("b", "you", "tester"), row("c", "agent", "builder-2")]);
+        let now = Some(ts("2026-12-21T12:00:00Z"));
+        let ids = |v: Value| v["rows"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(list_rows_of(Some("t"), "agent", None, Some(&log), now)), [json!("c"), json!("a")]);
+        assert_eq!(ids(list_rows_of(Some("t"), "all", Some("tester"), Some(&log), now)), [json!("b"), json!("a")]);
+        assert_eq!(ids(list_rows_of(Some("t"), "agent", Some("tester"), Some(&log), now)), [json!("a")]);
+    }
+
+    /// A timed Undo says until when; past it, why it ended.
+    #[test]
+    fn a_timed_undo_says_until_when_and_then_why_it_ended() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let e = json!({"id": "p1", "at": "2026-12-21T11:00:00Z", "action": "practice", "agent": "Small steps",
+                       "by": "you", "ok": true, "group": "g", "old": true, "new": false});
+        write(&log, &[e]);
+        let row = |now: &str| list_rows(None, "all", Some(&log), Some(ts(now)))["rows"][0].clone();
+        let open = row("2026-12-21T12:00:00Z");
+        assert_eq!((&open["undo_until"], &open["undo_ended"]), (&json!("2026-12-22T11:00:00Z"), &Value::Null));
+        let late = row("2026-12-22T11:00:01Z");
+        assert_eq!((&late["undo"], &late["undo_until"]), (&Value::Null, &Value::Null));
+        assert_eq!(late["undo_ended"], "24 hours have passed.");
+        let never = json!({"id": "s1", "at": "2026-12-21T11:00:00Z", "action": "send", "agent": "x", "by": "you"});
+        write(&log, &[never]);
+        assert_eq!(row("2026-12-21T12:00:00Z")["undo_ended"], Value::Null, "a row with no Undo has nothing ended");
+    }
+
+    /// An answer held for its agent has Undo until the agent reads it; Undo takes it back. Once delivered, the row
+    /// says when it was read.
+    #[test]
+    fn a_held_answer_can_be_taken_back_until_the_agent_reads_it() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let log = tmp.0.join("actions.jsonl");
+        let held = |id: &str| json!([{"id": id, "why": "draft", "to": "t1", "to_cwd": "/w", "text": "x", "at": 1.0}]);
+        quiet::write_json(&quiet::path(&["held.json"]), &held("h1")).unwrap();
+        let answer = |id: &str, h: &str| {
+            json!({"id": id, "at": "2026-12-21T11:40:00Z", "action": "hint", "agent": "reviewer", "team": "t",
+                   "by": "you", "ok": true, "held": h})
+        };
+        write(&log, &[answer("a1", "h1")]);
+        let now = Some(ts("2026-12-21T11:41:00Z"));
+        let row = || list_rows(Some("t"), "all", Some(&log), now)["rows"][0].clone();
+        let open = row();
+        assert_eq!((&open["undo"]["label"], &open["undo_until"]), (&json!("Undo"), &Value::Null), "{open}");
+        let rt = Runtime::new("t", Some(tmp.0.join("none.sock")));
+        assert_eq!(undo("a1", &rt, Some(&log), now)["ok"], true);
+        assert!(!quiet::is_held("h1"), "taken back");
+
+        // delivered at 11:41 before Undo: the row says so
+        let deliver = json!({"id": "d1", "at": "2026-12-21T11:41:00Z", "action": "deliver", "agent": "reviewer",
+                             "team": "t", "by": "auto"});
+        write(&log, &[answer("a2", "h2"), deliver]);
+        let read = list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T11:42:00Z")))["rows"][1].clone();
+        assert_eq!(read["undo"], Value::Null);
+        let at = hhmm(Some(ts("2026-12-21T11:41:00Z")));
+        assert_eq!(read["undo_ended"], format!("reviewer read it at {}.", at.as_str().unwrap()));
+        assert_eq!(undo("a2", &rt, Some(&log), now)["detail"], "This has already stopped.");
+    }
 }

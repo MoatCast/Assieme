@@ -331,8 +331,17 @@ impl Brain {
         Ok(apply_tip(team_name, tip, &self.map(team_name)?))
     }
 
-    pub fn stop(&self, team_name: &str) -> Result<Value, BrainError> {
-        let n = team::stop(&self.rt, team_name)?;
+    /// Stop a team: working agents get `team::STOP_WAIT_S` to finish their step, and those still working are named
+    /// in `running`. `force` ends every agent at once, without saving its last step.
+    pub fn stop(&self, team_name: &str, force: bool) -> Result<Value, BrainError> {
+        let (n, running) = if force {
+            (team::stop(&self.rt, team_name)?, vec![])
+        } else {
+            team::stop_gently(&self.rt, team_name, team::STOP_WAIT_S)?
+        };
+        if n == 0 && !running.is_empty() {
+            return Ok(json!({"stopped": 0, "running": running}));
+        }
         let extra = Map::from_iter([("title".into(), json!(format!("Stopped {team_name}")))]);
         let reason = format!("You stopped its {n} agent(s).");
         live::record(live::Record {
@@ -343,7 +352,7 @@ impl Brain {
             extra,
             ..Default::default()
         });
-        Ok(json!({"stopped": n}))
+        Ok(json!({"stopped": n, "running": running}))
     }
 
     /// "Today, agent by agent": each agent's busy spans from its logs, and its current wait (asking, stuck,
@@ -496,6 +505,10 @@ impl Brain {
         crate::steer::check(team_name, role, address, &self.rt)?;
         let _ = fixes::resume(team_name, role, &self.rt, None, None, "you"); // not paused: nothing to resume
         let sent = quiet::send_or_hold(&self.rt, address, text, &quiet::Sender { name: "you", caller: None });
+        let mut extra = fixes::obj(json!({"title": format!("Gave {role} a hint")}));
+        if let Ok(quiet::Went::Held(id)) = &sent {
+            extra.insert("held".into(), json!(id)); // Undo takes it back until the agent reads it
+        }
         live::record(live::Record {
             action: "hint",
             agent: role,
@@ -503,7 +516,7 @@ impl Brain {
             failed: sent.is_err(),
             team: Some(team_name),
             address: Some(address),
-            extra: fixes::obj(json!({"title": format!("Gave {role} a hint")})),
+            extra,
             ..Default::default()
         });
         let at = status::now_utc().to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
@@ -511,7 +524,7 @@ impl Brain {
             quiet::Went::Now(_) => {
                 json!({"ok": true, "detail": format!("Sent your hint. {role} is working again."), "at": at})
             }
-            quiet::Went::Held => json!({"ok": true, "detail": quiet::HELD_APP, "at": at, "waiting": true}),
+            quiet::Went::Held(_) => json!({"ok": true, "detail": quiet::HELD_APP, "at": at, "waiting": true}),
         })
     }
 
@@ -748,7 +761,7 @@ impl Brain {
         let now = status::now_utc();
         let rows = self.assieme_rows(None);
         let day = midnight(now);
-        let today_only: Vec<Value> = live::recent_actions(None, activity::MAX_ROWS)
+        let today_only: Vec<Value> = activity::entries(None, Some(now))
             .into_iter()
             .filter(|e| status::parse_ts(&e["at"]).unwrap_or(day) >= day)
             .collect();

@@ -9,9 +9,29 @@ pub const NOTIFY_MAX_AGE: i64 = 2 * 3600; // older items are shown, but never po
 pub const REFUSAL_WINDOW: i64 = 30 * 60; // two refusals of the same command within this window trigger the breaker
 pub const COMPACT_AT: i64 = 150_000; // suggest compacting an idle agent whose context is at least this big
 
+/// Held while a log is appended to or rewritten, so a row written meanwhile is never lost.
+static LOG: Mutex<()> = Mutex::new(());
+
+/// Removes the Activity log's entries `gone` says, keeping lines it can't read.
+pub fn forget(path: Option<&Path>, gone: &dyn Fn(&Value) -> bool) {
+    let path = path.map(PathBuf::from).unwrap_or_else(log_path);
+    let _one = crate::util::lock(&LOG);
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let kept: String = crate::adapters::text_lines(&text)
+        .iter()
+        .filter(|l| !crate::adapters::loads(l).is_some_and(|e| e.is_object() && gone(&e)))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let tmp = path.with_extension("jsonl.tmp");
+    if std::fs::write(&tmp, kept).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 /// Append one entry to a JSONL log. A log that cannot be written must not stop the brain.
 pub fn log(path: &Path, entry: &Value) {
     use std::io::Write;
+    let _one = crate::util::lock(&LOG);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }

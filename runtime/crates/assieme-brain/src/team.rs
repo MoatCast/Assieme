@@ -108,6 +108,39 @@ pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
     Ok(live.len())
 }
 
+/// How long Stop waits for a working agent to finish its step (21 Dec: "didn't exit within 10 seconds").
+pub const STOP_WAIT_S: f64 = 10.0;
+
+/// Stop a team, letting each working agent finish its current step for up to `wait_s`. An agent between steps stops
+/// at once; one still working after that keeps running and is named in the answer, for Force stop. Returns (how many
+/// stopped, the roles still running).
+pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<String>), RuntimeError> {
+    let working = |r: &Value| r["status"] == crate::status::WORKING;
+    let live: Vec<Value> = status(rt, Some(name))?.into_iter().filter(|r| r["state"] == "live").collect();
+    let busy: Vec<&str> = live.iter().filter(|r| working(r)).filter_map(|r| r["address"].as_str()).collect();
+    std::thread::scope(|s| {
+        for a in &busy {
+            s.spawn(move || rt.wait(a, wait_s)); // all at once: the team waits 10 s, not 10 s an agent
+        }
+    });
+    let now: Vec<Value> = if busy.is_empty() { live } else { status(rt, Some(name))? };
+    let (mut ended, mut running) = (vec![], vec![]);
+    for r in now.iter().filter(|r| r["state"] == "live") {
+        let address = r["address"].as_str().unwrap_or_default().to_string();
+        if working(r) {
+            running.push(r["role"].as_str().unwrap_or(&address).to_string());
+        } else {
+            rt.kill(&address)?;
+            ended.push(address);
+        }
+    }
+    crate::bridge::revoke(&ended);
+    if running.is_empty() {
+        crate::comeback::withdraw(name, None);
+    }
+    Ok((ended.len(), running))
+}
+
 /// All the core accepts in a name.
 pub fn terminal_name(team_name: &str, role_name: &str) -> String {
     format!("{team_name}-{role_name}")
@@ -1210,5 +1243,34 @@ mod tests {
         assert_eq!(next_step(" Login successful. Press Enter to continue…", &idle), Step::Blocked);
         // after it, the conversation keeps the line: the prompt is clear
         assert_eq!(next_step("❯ /login\n  ⎿  Login successful\n\n❯ ", &idle), Step::Brief);
+    }
+
+    /// 21 Dec, B2: Stop ends the agents between steps at once and leaves one still working after the wait running,
+    /// named, for Force stop.
+    #[test]
+    fn stop_leaves_an_agent_still_working_after_the_wait_running() {
+        use crate::testkit::{ENV, FakeCore, Temp};
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let sock = tmp.0.join("core.sock");
+        let row = |a: &str, role: &str, state: &str| {
+            json!({"address": a, "state": "live", "status": {"state": state},
+                   "labels": {TEAM: "shop", ROLE: role}})
+        };
+        let list = json!({"terminals": [row("t1", "planner", "idle"), row("t2", "builder-3", "working")]});
+        let core = FakeCore::start(
+            &sock,
+            [("terminal.list", list), ("terminal.wait", json!({"ended": false})), ("terminal.kill", json!(null))]
+                .into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let (stopped, running) = stop_gently(&rt, "shop", 0.1).unwrap();
+        assert_eq!((stopped, running), (1, vec!["builder-3".to_string()]));
+        let killed: Vec<Value> = core.calls("terminal.kill").iter().map(|c| c["terminal"].clone()).collect();
+        assert_eq!(killed, [json!("t1")], "the working agent is not ended");
+        assert_eq!(core.calls("terminal.wait").len(), 1, "only the working agent is waited for");
+        // Force stop: the old stop, every live agent at once
+        assert_eq!(stop(&rt, "shop").unwrap(), 2);
     }
 }

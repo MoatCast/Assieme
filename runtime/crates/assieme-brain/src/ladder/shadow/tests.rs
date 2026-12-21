@@ -58,6 +58,10 @@ impl Log {
     fn prompt(&mut self) {
         self.add(json!({"type": "user", "message": {"content": "go on"}}));
     }
+    /// The next row comes `secs` later.
+    fn wait(&mut self, secs: usize) {
+        self.rows += secs;
+    }
     fn call(&mut self, name: &str, input: Value) {
         let id = format!("t{}", self.rows);
         self.add(json!({"type": "assistant", "message":
@@ -74,13 +78,6 @@ impl Log {
     }
     fn stop(&mut self) {
         self.add(json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}}));
-    }
-    fn failing(&mut self, command: &str) {
-        let id = format!("t{}", self.rows);
-        self.add(json!({"type": "assistant", "message":
-            {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}}));
-        self.add(json!({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "exit 1"}]}}));
     }
 }
 fn setup(tmp: &tempfile::TempDir) -> (Log, Vec<(PathBuf, String)>, PathBuf) {
@@ -326,49 +323,51 @@ fn verdict_decision_names_test_evidence() {
     assert_eq!(d.step, 2);
 }
 
-/// A loop alarm that is not polling, then `n` more failing calls in ticks of ten; `edit` puts a successful edit
-/// after that many of them. Returns the log.
-fn tail_run(n: usize, edit: Option<usize>, alarm: bool) -> (tempfile::TempDir, PathBuf) {
+/// Reads, then `gap` seconds with no call, then more reads; `edit` puts a successful edit that many seconds into the
+/// gap. Returns the log.
+fn tail_run(gap: usize, edit: Option<usize>) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let (mut t, agents, log) = setup(&tmp);
     t.prompt();
     let r = Runner::new(Thresholds::default());
     r.tick(&agents, at(100), Some(&log));
     t.prompt();
-    if alarm {
-        (0..4).for_each(|_| t.failing("make"));
-    }
-    for i in 0..n {
-        match (edit == Some(i), alarm) {
-            (true, _) => t.call("Edit", json!({"file_path": "src/foo.rs"})),
-            (_, true) => t.failing(&format!("make step{i}")),
-            _ => t.call("Read", json!({"file_path": format!("src/{i}.rs")})),
+    (0..3).for_each(|i| t.call("Read", json!({"file_path": format!("src/{i}.rs")})));
+    match edit {
+        Some(e) => {
+            t.wait(e);
+            t.call("Edit", json!({"file_path": "src/foo.rs"}));
+            t.wait(gap - e);
         }
-        if i % 10 == 9 {
+        None => t.wait(gap),
+    }
+    for i in 0..12 {
+        t.call("Read", json!({"file_path": format!("src/more{i}.rs")}));
+        if i % 4 == 3 {
             r.tick(&agents, at(100), Some(&log));
         }
     }
-    r.tick(&agents, at(100), Some(&log));
     (tmp, log)
 }
 fn tail_rows(log: &Path) -> Vec<Decision> {
     read(Some(log)).into_iter().filter(|d| d.detector == "unproductive_tail").collect()
 }
 
+/// "No progress" (21 Dec): `quiet_minutes` (10 by default) without a saved edit or a passing test, once.
 #[test]
-fn a_long_tail_in_a_stretch_logs_once() {
-    let (_tmp, log) = tail_run(45, None, true);
+fn ten_minutes_without_an_edit_or_a_passing_test_logs_once() {
+    let (_tmp, log) = tail_run(600, None);
     let rows = tail_rows(&log);
     assert_eq!(rows.len(), 1, "{rows:?}");
-    let (value, threshold) = (rows[0].evidence["value"].as_u64().unwrap(), &rows[0].evidence["threshold"]);
-    assert!(value >= 40 && *threshold == json!(40) && rows[0].step == 2, "{rows:?}");
-    let (_tmp, log) = tail_run(45, Some(30), true);
-    assert!(tail_rows(&log).is_empty());
+    assert_eq!((&rows[0].evidence["value"], &rows[0].evidence["threshold"]), (&json!(10), &json!(10.0)));
+    assert_eq!(rows[0].step, 2);
+    let (_tmp, log) = tail_run(600, Some(300));
+    assert!(tail_rows(&log).is_empty(), "an edit starts the count again");
 }
 
 #[test]
-fn a_tail_outside_a_stretch_does_not_fire() {
-    let (_tmp, log) = tail_run(45, None, false);
+fn a_shorter_quiet_stretch_does_not_fire() {
+    let (_tmp, log) = tail_run(500, None);
     assert!(tail_rows(&log).is_empty());
 }
 
@@ -376,16 +375,16 @@ fn a_tail_outside_a_stretch_does_not_fire() {
 fn tails_keep_the_latest_fresh_row_per_agent() {
     let tmp = tempfile::tempdir().unwrap();
     let log = tmp.path().join("shadow.jsonl");
-    let row = |agent: &str, logged: i64, calls: u64| Decision {
+    let row = |agent: &str, logged: i64, minutes: u64| Decision {
         at: at(logged - 5),
         logged: at(logged),
         agent: agent.into(),
         step: 2,
         detector: "unproductive_tail".into(),
         since: at(0),
-        evidence: json!({"value": calls, "threshold": 40}),
+        evidence: json!({"value": minutes, "threshold": 10.0}),
     };
-    for d in [row("/a", 100, 41), row("/a", 200, 50), row("/b", 100, 42), row("/c", 10, 43)] {
+    for d in [row("/a", 100, 11), row("/a", 200, 20), row("/b", 100, 12), row("/c", 10, 13)] {
         assert!(record(&d, Some(&log)));
     }
     assert!(record(&decision("repeat_error"), Some(&log)));
@@ -399,7 +398,10 @@ fn tails_keep_the_latest_fresh_row_per_agent() {
     found.sort_by(|x, y| x.agent.cmp(&y.agent));
     assert_eq!(
         found,
-        [Tail { agent: "/a".into(), alarm: at(195), calls: 50 }, Tail { agent: "/b".into(), alarm: at(95), calls: 42 }]
+        [
+            Tail { agent: "/a".into(), alarm: at(195), minutes: 20 },
+            Tail { agent: "/b".into(), alarm: at(95), minutes: 12 }
+        ]
     );
 }
 

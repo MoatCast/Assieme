@@ -77,7 +77,7 @@ impl World {
     fn hold(&self, texts: &[&str]) {
         for text in texts {
             let went = quiet::send_or_hold(&self.rt, "t7", text, &APP).unwrap();
-            assert!(matches!(went, Went::Held), "{text}");
+            assert!(matches!(went, Went::Held(_)), "{text}");
         }
     }
 
@@ -103,7 +103,7 @@ fn a_refused_message_is_held_with_its_sender() {
     let w = world();
     let from = Sender { name: "builder-1", caller: Some("t3") };
     let went = quiet::send_or_hold(&w.rt, "t7", "Tests pass", &from).unwrap();
-    assert!(matches!(went, Went::Held));
+    assert!(matches!(went, Went::Held(_)));
     let held = file();
     assert_eq!(held.len(), 1);
     assert!(held[0]["at"].as_f64().is_some_and(|at| at > 1e9));
@@ -168,7 +168,11 @@ fn the_same_message_twice_goes_twice() {
     let w = world();
     w.hold(&["go on", "go on"]);
     quiet::moved("shop", "planner", "t7", "t7", Some(1000), None); // now their times are the same too
-    assert_eq!(file()[0], file()[1]);
+    let without_id = |mut n: Value| {
+        n.as_object_mut().unwrap().remove("id"); // each held note has its own id, for Undo
+        n
+    };
+    assert_eq!(without_id(file()[0].clone()), without_id(file()[1].clone()));
     prompt_empty(&w.core);
     w.forget_calls();
     let kept = Arc::new(Mutex::new(vec![]));
@@ -374,7 +378,7 @@ fn restarted_kit() -> (Kit, FakeCore, Runtime) {
     let (core, rt) = crate::agent_start::core(&k, vec![], "");
     core.answer("terminal.get", terminal("planner", 1000));
     text_in_prompt(&core);
-    assert!(matches!(quiet::send_or_hold(&rt, "t7", "Tests pass", &APP).unwrap(), Went::Held));
+    assert!(matches!(quiet::send_or_hold(&rt, "t7", "Tests pass", &APP).unwrap(), Went::Held(_)));
     prompt_empty(&core);
     core.log.lock().unwrap().clear();
     core.answer("terminal.run", json!({"address": "t9"}));
@@ -629,7 +633,7 @@ fn deliver_now_sends_all_oldest_first() {
     quiet_note("t7", "quiet one");
     quiet_note("t7", "quiet two");
     for text in ["a", "b"] {
-        assert!(matches!(quiet::send_or_hold(&rt, "t7", text, &APP).unwrap(), Went::Held));
+        assert!(matches!(quiet::send_or_hold(&rt, "t7", text, &APP).unwrap(), Went::Held(_)));
     }
     brief_behind_text(&k, &core, &rt);
     core.answer("terminal.send", json!({"text": "back"}));

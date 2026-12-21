@@ -32,7 +32,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -87,7 +87,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -142,7 +142,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -197,7 +197,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -252,7 +252,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -300,7 +300,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -346,7 +346,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -401,7 +401,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -449,7 +449,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -559,7 +559,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -607,7 +607,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -653,7 +653,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -701,7 +701,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -896,7 +896,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -944,7 +944,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -990,7 +990,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1045,7 +1045,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1093,7 +1093,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1139,7 +1139,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1187,7 +1187,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1233,7 +1233,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1281,7 +1281,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1329,7 +1329,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1369,7 +1369,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1417,7 +1417,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1457,7 +1457,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1535,7 +1535,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1575,7 +1575,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1645,7 +1645,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1687,7 +1687,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1755,7 +1755,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1795,7 +1795,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1863,7 +1863,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1903,7 +1903,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1953,7 +1953,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -1995,7 +1995,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2045,7 +2045,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2087,7 +2087,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2135,7 +2135,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2177,7 +2177,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2235,7 +2235,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2275,7 +2275,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2323,7 +2323,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2363,7 +2363,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2411,7 +2411,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2451,7 +2451,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2513,7 +2513,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2555,7 +2555,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -2939,7 +2939,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.5
    },
    "ladder": {
@@ -2979,7 +2979,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.5
    },
    "ladder": {
@@ -3027,7 +3027,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.95
    },
    "ladder": {
@@ -3067,7 +3067,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.95
    },
    "ladder": {
@@ -5468,7 +5468,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5508,7 +5508,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5556,7 +5556,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5596,7 +5596,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5674,7 +5674,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5714,7 +5714,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5784,7 +5784,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5826,7 +5826,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5894,7 +5894,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -5934,7 +5934,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6002,7 +6002,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6042,7 +6042,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6092,7 +6092,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6134,7 +6134,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6184,7 +6184,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6226,7 +6226,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6274,7 +6274,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6316,7 +6316,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6374,7 +6374,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6414,7 +6414,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6462,7 +6462,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6502,7 +6502,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6550,7 +6550,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6590,7 +6590,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6652,7 +6652,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -6694,7 +6694,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.75
    },
    "ladder": {
@@ -7078,7 +7078,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.5
    },
    "ladder": {
@@ -7118,7 +7118,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.5
    },
    "ladder": {
@@ -7166,7 +7166,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.95
    },
    "ladder": {
@@ -7206,7 +7206,7 @@
     "plan_cap": 50
    },
    "thresholds": {
-    "quiet_minutes": 15,
+    "quiet_minutes": 10,
     "memory_full": 0.95
    },
    "ladder": {

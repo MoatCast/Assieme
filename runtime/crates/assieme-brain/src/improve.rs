@@ -171,7 +171,7 @@ struct Ctx {
 impl Ctx {
     fn new(brain: &Brain, now: Timestamp, log: Option<&Path>) -> Ctx {
         let chosen = crate::settings::load(None)["practices"].as_object().cloned().unwrap_or_default();
-        let entries = crate::live::recent_actions(log, crate::activity::MAX_ROWS);
+        let entries = crate::activity::entries(log, Some(now));
         let on = group_rules(&crate::preset::practices(None), &chosen);
         Ctx { now, today: brain.today(), on, undone: crate::activity::undone(&entries), entries }
     }

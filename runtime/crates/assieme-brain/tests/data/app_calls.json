@@ -1,7 +1,12 @@
 [
  {
+  "method": "activity.clear",
+  "keys": []
+ },
+ {
   "method": "activity.list",
   "keys": [
+   "agent",
    "filter",
    "team"
   ]
@@ -376,6 +381,7 @@
  {
   "method": "team.stop",
   "keys": [
+   "force",
    "team"
   ]
  },

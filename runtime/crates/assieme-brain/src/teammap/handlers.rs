@@ -110,7 +110,7 @@ impl Brain {
                 Ok(json!({"ok": true}))
             }),
         );
-        add("team.stop", Box::new(|b, p| b.stop(arg(p, "team")?)));
+        add("team.stop", Box::new(|b, p| b.stop(arg(p, "team")?, p["force"] == true)));
         add(
             "budget.set",
             Box::new(|b, p| b.set_budget(arg(p, "team")?, &p["limits"], p["at_limit"].as_str().unwrap_or("pause"))),
@@ -119,10 +119,12 @@ impl Brain {
         add(
             "activity.list",
             Box::new(|b, p| {
-                let rows = activity::list_rows(p["team"].as_str(), p["filter"].as_str().unwrap_or("all"), None, None);
+                let filter = p["filter"].as_str().unwrap_or("all");
+                let rows = activity::list_rows_of(p["team"].as_str(), filter, p["agent"].as_str(), None, None);
                 Ok(activity::without_stopped(rows, &b.rt))
             }),
         );
+        add("activity.clear", Box::new(|_, _| Ok(activity::clear(None))));
         add("activity.undo", Box::new(|b, p| Ok(activity::undo(arg(p, "id")?, &b.rt, None, None))));
         add("settings.get", Box::new(|_, _| Ok(settings::load(None))));
         add("settings.set", Box::new(|b, p| b.change_setting(arg(p, "key")?, &p["value"])));

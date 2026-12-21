@@ -441,7 +441,7 @@ impl Board {
         let from = quiet::Sender { name: "the board", caller: None };
         let detail = match quiet::send_or_hold(&self.rt, address, text, &from)? {
             quiet::Went::Now(_) => String::new(),
-            quiet::Went::Held => quiet::held_line(role),
+            quiet::Went::Held(_) => quiet::held_line(role),
         };
         live::record(Record {
             action: "send",

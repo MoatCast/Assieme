@@ -586,10 +586,7 @@ impl Menubar {
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
                 let role = text(p, "role");
-                let body = format!(
-                    "{role} in {name} has made {} calls since its last successful edit or passing test.",
-                    t.calls
-                );
+                let body = format!("{role} in {name} has had no saved edit or passing test for {} minutes.", t.minutes);
                 out.push((
                     format!("tail|{path}|{}", &iso(t.alarm)[..16]),
                     event(
@@ -889,7 +886,7 @@ mod tests {
     }
 
     /// A "No progress" row for `agent`, as the runner logs it.
-    fn tail_row(tmp: &Temp, agent: &str, calls: u64) {
+    fn tail_row(tmp: &Temp, agent: &str, minutes: u64) {
         let d = Decision {
             at: now() - jiff::SignedDuration::from_secs(90),
             logged: now(),
@@ -897,7 +894,7 @@ mod tests {
             step: 2,
             detector: "unproductive_tail".into(),
             since: now() - jiff::SignedDuration::from_secs(600),
-            evidence: json!({"value": calls, "threshold": 40}),
+            evidence: json!({"value": minutes, "threshold": 10.0}),
         };
         assert!(record(&d, Some(&tmp.state().join("assieme/shadow.jsonl"))));
     }
@@ -911,7 +908,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
-        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        tail_row(&tmp, "/logs/solo.jsonl", 10);
         let st = json!({});
         let sent = poll(&bar, &teams, &st);
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -921,7 +918,7 @@ mod tests {
             (
                 "progress",
                 "solo is not making progress",
-                "solo in t has made 42 calls since its last successful edit or passing test."
+                "solo in t has had no saved edit or passing test for 10 minutes."
             )
         );
         assert_eq!(key, format!("tail|/logs/solo.jsonl|{}", &iso(now() - jiff::SignedDuration::from_secs(90))[..16]));
@@ -937,7 +934,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
-        tail_row(&tmp, "/logs/other.jsonl", 42);
+        tail_row(&tmp, "/logs/other.jsonl", 10);
         assert!(poll(&bar, &teams, &json!({})).is_empty());
     }
 
@@ -946,7 +943,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
-        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        tail_row(&tmp, "/logs/solo.jsonl", 10);
         assert!(poll(&bar, &teams, &json!({"notify": {"needs_you": false}})).is_empty());
         assert_eq!(poll(&bar, &teams, &json!({"notify": {"needs_you": true}})).len(), 1);
     }
@@ -956,7 +953,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "stuck");
-        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        tail_row(&tmp, "/logs/solo.jsonl", 10);
         let sent = poll(&bar, &teams, &json!({}));
         assert!(sent.iter().all(|e| text(e, "kind") != "progress"), "{sent:?}");
         // the same row notifies while the pane is working and the alarm is recent
@@ -977,7 +974,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
-        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        tail_row(&tmp, "/logs/solo.jsonl", 10);
         let later = now() + jiff::SignedDuration::from_secs(301);
         assert!(bar.events(&teams, &[], &[], later, &json!({}), &Value::Null).is_empty());
     }
@@ -991,7 +988,7 @@ mod tests {
         let _env = lock(&ENV);
         let tmp = Temp::new();
         let (bar, teams, _home) = bar(&tmp, "working");
-        tail_row(&tmp, "/logs/solo.jsonl", 42);
+        tail_row(&tmp, "/logs/solo.jsonl", 10);
         let sent = poll(&bar, &teams, &json!({}));
         let tail = sent.iter().find(|e| text(e, "kind") == "progress").unwrap();
         assert_eq!(tail["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());

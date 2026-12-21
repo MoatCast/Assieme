@@ -415,7 +415,7 @@ impl Review {
         if restarted {
             let from = crate::quiet::Sender { name: "you", caller: None };
             let went = crate::quiet::send_or_hold(&self.rt, agent["address"].as_str().unwrap_or(""), text, &from);
-            if matches!(went.map_err(|e| err(e.message))?, crate::quiet::Went::Held) {
+            if matches!(went.map_err(|e| err(e.message))?, crate::quiet::Went::Held(_)) {
                 out["waiting"] = json!(true);
             }
         } else {
