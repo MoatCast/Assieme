@@ -9,6 +9,7 @@ impl Brain {
             out.push((name, Box::new(move |p, _| f(&brain, &p))));
         };
         let teams_dir = newteam::teams_dir;
+        add("usage.today", Box::new(|b, _| Ok(b.usage_today())));
         add("team.improve", Box::new(|b, p| improve::check(b, arg(p, "team")?, None, None, None)));
         add(
             "team.improve_apply",
@@ -126,8 +127,8 @@ impl Brain {
         );
         add("activity.clear", Box::new(|_, _| Ok(activity::clear(None))));
         add("activity.undo", Box::new(|b, p| Ok(activity::undo(arg(p, "id")?, &b.rt, None, None))));
-        add("settings.get", Box::new(|_, _| Ok(settings::load(None))));
-        add("settings.set", Box::new(|b, p| b.change_setting(arg(p, "key")?, &p["value"])));
+        add("settings.get", Box::new(|_, _| Ok(with_pending(settings::load(None)))));
+        add("settings.set", Box::new(|b, p| b.change_setting(arg(p, "key")?, &p["value"]).map(with_pending)));
         add("quiet.pairs", Box::new(|b, p| Ok(b.pairs(p["team"].as_str()))));
         add("ladder.status", Box::new(|_, _| Ok(crate::ladder::pauserules::status(&crate::quiet::state_dir()))));
         add(
@@ -189,6 +190,20 @@ impl Brain {
             "agent.signin",
             Box::new(move |p: Value, _: &crate::server::Call| b.signin(arg(&p, "team")?, arg(&p, "role")?)),
         ));
+        let b = this.clone();
+        out.push((
+            "team.bring_in",
+            Box::new(move |p: Value, _: &crate::server::Call| b.bring_team_in(arg(&p, "team")?, p["stop_old"] == true)),
+        ));
         out
     }
+}
+
+/// Settings with `practices_pending`: the agents still to get a team rule change, held for their next task
+/// ("Waiting: 4 agents get your latest change at their next task").
+fn with_pending(mut s: Value) -> Value {
+    if s.is_object() {
+        s["practices_pending"] = json!(crate::activity::practices_pending());
+    }
+    s
 }

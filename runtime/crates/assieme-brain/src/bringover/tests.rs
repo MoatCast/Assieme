@@ -103,3 +103,17 @@ fn matches_the_recorded_answers() {
         assert_eq!(kind_of(c["program"].as_str()), c["out"].as_str(), "{c}");
     }
 }
+
+/// "Show script": the file a script line runs, inside the project only.
+#[test]
+fn a_script_line_shows_the_file_it_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("proj");
+    write(&p.join("scripts/cleanup.sh"), b"#!/bin/sh\nrm -rf tmp\n");
+    write(&dir.path().join("outside.sh"), b"secret\n");
+    let project = p.to_str().unwrap();
+    assert_eq!(script_text(project, "./scripts/cleanup.sh").as_deref(), Some("#!/bin/sh\nrm -rf tmp\n"));
+    assert_eq!(script_text(project, "sh scripts/cleanup.sh --all").as_deref(), Some("#!/bin/sh\nrm -rf tmp\n"));
+    assert_eq!(script_text(project, "npm run dev"), None);
+    assert_eq!(script_text(project, "sh ../outside.sh"), None, "never a file outside the project");
+}

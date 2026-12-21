@@ -240,6 +240,31 @@ fn who(roles: &[crate::preset::Role]) -> String {
     format!("{}, {}", join(agents), join(models))
 }
 
+/// A schedule's own one-agent team (21 Dec): `{role, agent, model, level, daily_limit}`, checked as New team would.
+fn check_inline(i: &Value) -> Result<(), ScheduleError> {
+    let role = text(i, "role");
+    let named = !role.is_empty()
+        && role.len() <= 40
+        && role.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let agent = crate::launch::CLIS.iter().any(|(k, _)| *k == text(i, "agent"));
+    let level = ["safe", "read-only", "trusted"].contains(&text(i, "level"));
+    let model = i["model"].is_null() || i["model"].is_string();
+    let limit = i["daily_limit"].is_null() || i["daily_limit"].as_f64().is_some_and(|n| n > 0.0);
+    if named && agent && level && model && limit {
+        Ok(())
+    } else {
+        Err(ScheduleError::new("preset", "Choose the agent, its permissions and its daily limit again."))
+    }
+}
+
+/// The row's words for a one-agent team: "One agent", "Claude Code, default model".
+fn inline_described(i: &Value) -> Value {
+    let model = i["model"].as_str().map_or("default model".into(), |m| {
+        crate::newteam::CLAUDE_MODELS.iter().find(|(k, _)| *k == m).map_or(m.to_string(), |(_, n)| n.to_string())
+    });
+    json!({"preset_label": "One agent", "who": format!("{}, {model}", crate::launch::name_of(text(i, "agent")))})
+}
+
 /// What the row says about its team, kept on the schedule so polling the rows reads no team folders.
 fn described(teams: &Path, id: &str) -> Value {
     let Some((folder, tm)) = folder(teams, id).ok().and_then(|f| crate::preset::load(&f, false).ok().map(|tm| (f, tm)))
@@ -435,7 +460,18 @@ impl Scheduler {
 
     /// The preset's roles, each named after the schedule's team: a role named plain `builder` would share the worktree of
     /// the person's own team's builder in the same project (worktrees are per role name).
-    fn roles(&self, preset: &str, team: &str) -> Result<(Vec<Value>, Value), ScheduleError> {
+    fn roles(&self, preset: &str, team: &str, inline: &Value) -> Result<(Vec<Value>, Value), ScheduleError> {
+        if inline.is_object() {
+            let role = text(inline, "role");
+            let kind = if crate::newteam::kind_known(role) { role } else { "builder" };
+            let mut d = json!({"name": format!("{team}-{role}"), "agent": inline["agent"], "job": role, "parent": null,
+                               "checkout": if kind == "reviewer" { "read-only" } else { "branch" },
+                               "brief": crate::newteam::kind_brief(kind), "kind": kind, "level": inline["level"]});
+            if inline["model"].is_string() {
+                d["model"] = inline["model"].clone();
+            }
+            return Ok((vec![d], crate::settings::load(None)["practices"].clone()));
+        }
         let folder = folder(&self.teams, preset)?;
         let tm = crate::preset::load(&folder, false)
             .map_err(|e| ScheduleError::new("preset", &format!("This team can no longer be loaded: {}", e.0)))?;
@@ -456,7 +492,7 @@ impl Scheduler {
     fn run(&self, s: &Value, now: Timestamp) {
         let (id, team, preset) = (text(s, "id"), text(s, "team"), text(s, "preset"));
         let started = self
-            .roles(preset, team)
+            .roles(preset, team, &s["inline"])
             .map_err(|e| e.0.split_once(": ").map_or(e.0.clone(), |(_, m)| m.into()))
             .and_then(|(roles, practices)| {
                 let task = format!("{}\n\n{DONE_NOTE}", text(s, "task").trim());
@@ -475,7 +511,13 @@ impl Scheduler {
             id,
             json!({"running": true, "done": false, "skipped": null, "review_role": review, "last": {"at": iso(now), "result": "started"}}),
         );
-        update(id, described(&self.teams, preset));
+        if let Some(n) = s["inline"]["daily_limit"].as_f64().filter(|n| *n > 0.0) {
+            // its daily limit applies to every run
+            let limit = json!({crate::budget::TEAM: n as i64});
+            let _ = crate::budget::set_limits(team, &limit, "pause", &self.rt, &BTreeMap::new(), 0, None, None);
+        } else {
+            update(id, described(&self.teams, preset));
+        }
         let reason = format!(
             "{}. Its agents stop when they say they are done; their work waits in Review.",
             when_words(&s["every"])
@@ -528,6 +570,8 @@ impl Scheduler {
 
     // --- what the app asks -----------------------------------------------------------------------------------------
 
+    /// `inline`: a one-agent team of the schedule's own instead of `preset` (which is then left empty).
+    #[allow(clippy::too_many_arguments)]
     pub fn save(
         &self,
         name: &str,
@@ -536,7 +580,10 @@ impl Scheduler {
         task: &str,
         every: &Value,
         id: Option<&str>,
+        inline: &Value,
     ) -> Result<Value, ScheduleError> {
+        let inline = if inline.is_object() { inline.clone() } else { Value::Null };
+        let preset = if inline.is_object() { "" } else { preset };
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.is_empty() {
             return Err(ScheduleError::new("name", "Give it a name."));
@@ -550,7 +597,11 @@ impl Scheduler {
         if !flag(&check, "ok") {
             return Err(ScheduleError::new("project", text(&check, "reason")));
         }
-        folder(&self.teams, preset)?;
+        if inline.is_object() {
+            check_inline(&inline)?;
+        } else {
+            folder(&self.teams, preset)?;
+        }
         let (team, old) = {
             let _lock = lock(&LOCK);
             let mut items = load();
@@ -568,9 +619,13 @@ impl Scheduler {
                     crate::newteam::team_name(&name, &taken)
                 }
             };
-            self.roles(preset, &team)?; // refuses a saved team that no longer loads
-            let mut fields = json!({"name": name.chars().take(60).collect::<String>(), "project": project, "preset": preset, "task": task.trim(), "every": every});
-            put(&mut fields, described(&self.teams, preset));
+            self.roles(preset, &team, &inline)?; // refuses a saved team that no longer loads
+            let mut fields = json!({"name": name.chars().take(60).collect::<String>(), "project": project, "preset": preset,
+                                    "task": task.trim(), "every": every, "inline": inline});
+            put(
+                &mut fields,
+                if inline.is_object() { inline_described(&inline) } else { described(&self.teams, preset) },
+            );
             match old {
                 Some(i) => {
                     if items[i]["every"] != every {
@@ -726,6 +781,7 @@ impl Scheduler {
                 "preset_label": label, "who": text(s, "who"), "task": s["task"], "every": s["every"], "when": when_words(&s["every"]),
                 "paused": paused, "state": if running { "running" } else if paused { "paused" } else { "waiting" },
                 "result": result, "line": line, "note": note, "next": iso(nxt), "review_role": s["review_role"],
+                "inline": s["inline"],
             }));
         }
         out
@@ -744,7 +800,13 @@ impl Scheduler {
             ("schedule.save", |s, p| {
                 let t =
                     |k: &str| p[k].as_str().map(String::from).ok_or_else(|| BrainError::new(format!("Missing {k}.")));
-                Ok(s.save(&t("name")?, &t("project")?, &t("preset")?, &t("task")?, &p["every"], p["id"].as_str())?)
+                // a one-agent team of its own needs no preset
+                let preset = p["preset"].as_str().unwrap_or("").to_string();
+                let inline = &p["inline"];
+                if !inline.is_object() && preset.is_empty() {
+                    t("preset")?;
+                }
+                Ok(s.save(&t("name")?, &t("project")?, &preset, &t("task")?, &p["every"], p["id"].as_str(), inline)?)
             }),
             // `paused` defaults to true.
             ("schedule.pause", |s, p| {

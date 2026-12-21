@@ -13,6 +13,7 @@ mod bring_back;
 mod draft;
 mod save;
 mod start;
+mod waiting;
 #[cfg(test)]
 use draft::*;
 pub use draft::{edit_draft, improve_brief, rule_draft, suggest};
@@ -20,7 +21,8 @@ use save::*;
 pub use save::{clear_resume, clear_worktree, forget_role, rewrite_role, save, team_folder};
 #[cfg(test)]
 use start::*;
-pub use start::{Starter, one_lead};
+pub use start::{Starter, failed as start_failed, one_lead};
+pub use waiting::{met as wait_met, waiting, waits_for};
 
 pub const BUILTIN: &[&str] = &["one-agent", "builder-reviewer", "full"];
 
@@ -155,6 +157,11 @@ pub fn kind_brief(kind: &str) -> String {
     EMBEDDED.iter().find(|(r, _)| *r == format!("briefs/{file}")).map_or_else(String::new, |(_, t)| t.to_string())
 }
 
+/// Whether `kind` is one of New team's roles (builder, reviewer, …).
+pub fn kind_known(kind: &str) -> bool {
+    kind_checkout(kind).is_some()
+}
+
 fn kind_checkout(kind: &str) -> Option<&'static str> {
     KINDS.iter().find(|(k, _)| *k == kind).map(|(_, (_, c))| *c)
 }
@@ -222,6 +229,7 @@ pub fn presets(teams: Option<&Path>) -> Value {
         let mut p = as_preset(f, &f.file_name()?.to_string_lossy(), Some("Same as last time")).ok()?;
         p["project"] = json!(read_toml(&f.join("team.toml"))?.get("project")?.as_str());
         p["task"] = crate::brief::load(p["id"].as_str()?)["goal"].clone();
+        p["at"] = json!(saved_at(f)); // "checkout-service, yesterday"
         Some(p)
     });
     // the Project step's recent folders: newest first, each once
@@ -240,6 +248,64 @@ pub fn presets(teams: Option<&Path>) -> Value {
         .collect();
     json!({"presets": builtin, "practices": preset::practices(None), "last": last, "recent": recent, "models": model_options(),
            "practice_defaults": crate::settings::load(None)["practices"], "kinds": kinds, "permissions": d2::table()})
+}
+
+/// When the team in `folder` was last saved (started), ISO.
+fn saved_at(folder: &Path) -> Option<String> {
+    let t = std::fs::metadata(folder).and_then(|m| m.modified()).ok()?;
+    Some(crate::quiet::stamp(jiff::Timestamp::try_from(t).ok()?))
+}
+
+/// `projects.list`: the folders teams used, newest first with when, then the git repositories in the home folder and
+/// one level below it (`~/code/shop`), by name. shortcut: two levels deep only; go deeper if people keep code lower.
+pub fn projects_list(teams: Option<&Path>, home: &Path) -> Value {
+    let teams = teams.map_or_else(teams_dir, Path::to_path_buf);
+    let mut used: Vec<(String, String)> = vec![];
+    for f in std::fs::read_dir(&teams).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(project) = read_toml(&f.join("team.toml")).and_then(|d| d.get("project")?.as_str().map(String::from))
+        else {
+            continue;
+        };
+        let at = saved_at(&f).unwrap_or_default();
+        match used.iter_mut().find(|(p, _)| *p == project) {
+            Some(u) => u.1 = u.1.clone().max(at),
+            None if Path::new(&project).is_dir() => used.push((project, at)),
+            None => {}
+        }
+    }
+    used.sort_by(|a, b| b.1.cmp(&a.1));
+    let hidden = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    let dirs = |p: &Path| -> Vec<PathBuf> {
+        let mut d: Vec<PathBuf> = std::fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && !hidden(p) && !p.ends_with("Library"))
+            .collect();
+        d.sort();
+        d
+    };
+    let mut repos = vec![];
+    for d in dirs(home) {
+        if d.join(".git").exists() {
+            repos.push(d);
+        } else {
+            repos.extend(dirs(&d).into_iter().filter(|s| s.join(".git").exists()));
+        }
+    }
+    let entry = |path: &str, at: Option<&str>| {
+        let name = Path::new(path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        json!({"path": path, "name": name, "git": Path::new(path).join(".git").exists(), "last_used": at})
+    };
+    let mut out: Vec<Value> =
+        used.iter().map(|(p, at)| entry(p, Some(at.as_str()).filter(|a| !a.is_empty()))).collect();
+    for r in repos.iter().map(|r| r.to_string_lossy().into_owned()) {
+        if !used.iter().any(|(p, _)| *p == r) {
+            out.push(entry(&r, None));
+        }
+    }
+    json!({"projects": out})
 }
 
 /// The models and thinking efforts New team offers. Codex's come from the list Codex keeps on this Mac (an

@@ -269,6 +269,21 @@ pub fn run(cwd: &str, args: &[&str]) -> Git {
     }
 }
 
+/// The branch `setup::folder_save` saves a folder's unsaved files on.
+pub const START: &str = "assieme/start";
+
+/// What a new copy starts from: `assieme/start` when it holds the current version plus the files saved for this
+/// start (its parent is HEAD), or the first version while the branch has none; otherwise the current version.
+pub fn base(project: &str) -> &'static str {
+    let rev = |r: &str| Some(run(project, &["rev-parse", "--verify", "--quiet", r])).filter(|o| o.ok).map(|o| o.out);
+    match (rev(&format!("refs/heads/{START}^{{commit}}")), rev("HEAD^{commit}")) {
+        (None, _) => "HEAD",
+        (Some(_), None) => START,
+        (Some(_), Some(head)) if rev(&format!("refs/heads/{START}^")).as_ref() == Some(&head) => START,
+        _ => "HEAD",
+    }
+}
+
 pub fn check_repo(project: &str) -> Result<(), WorktreeError> {
     if !run(project, &["rev-parse", "--show-toplevel"]).ok {
         return Err(WorktreeError::new(
@@ -279,7 +294,7 @@ pub fn check_repo(project: &str) -> Result<(), WorktreeError> {
             "",
         ));
     }
-    if !run(project, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok {
+    if !run(project, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok && base(project) != START {
         return Err(WorktreeError::new(
             format!(
                 "{} has no saved version yet. Choose it in New team to save a first version.",
@@ -438,7 +453,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     let exists = |b: &str| run(&team.project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok;
     let start = match &role.branch {
         Some(b) if !b.is_empty() && !Path::new(&path).is_dir() && exists(b) => b.as_str(),
-        _ => "HEAD",
+        _ => base(&team.project),
     };
     exclude(&team.project, ".assieme/");
     if Path::new(&path).is_dir() {

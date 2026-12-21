@@ -201,6 +201,10 @@
   ]
  },
  {
+  "method": "projects.list",
+  "keys": []
+ },
+ {
   "method": "quiet.pairs",
   "keys": [
    "team"
@@ -348,6 +352,13 @@
   ]
  },
  {
+  "method": "team.bring_in",
+  "keys": [
+   "stop_old",
+   "team"
+  ]
+ },
+ {
   "method": "team.improve_apply",
   "keys": [
    "ids",
@@ -375,6 +386,13 @@
   "method": "team.run_found",
   "keys": [
    "on",
+   "team"
+  ]
+ },
+ {
+  "method": "team.set_project",
+  "keys": [
+   "project",
    "team"
   ]
  },
@@ -433,5 +451,9 @@
    "project",
    "role_kind"
   ]
+ },
+ {
+  "method": "usage.today",
+  "keys": []
  }
 ]

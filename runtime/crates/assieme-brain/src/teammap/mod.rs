@@ -550,43 +550,14 @@ impl Brain {
         else {
             return Err(BrainError::new(format!("{name} isn't running outside Assieme any more.")));
         };
-        let kind = a.source.as_str();
-        if !["claude", "codex"].contains(&kind) {
-            return Err(BrainError::new("Only Claude Code and Codex conversations can be picked up."));
-        }
-        let cwd = a.cwd.clone().unwrap_or_default();
-        let top = crate::worktree::run(&cwd, &["rev-parse", "--show-toplevel"]);
-        if !top.ok {
-            return Err(BrainError::new(format!(
-                "{name} isn't working in a git project, so it can't get its own copy."
-            )));
-        }
-        let session = match kind {
-            "claude" => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()),
-            _ => a.thread.clone(),
-        };
+        let top = Self::project_of_agent(a)?;
         // a running team of that name joins only when it works in the same project: elsewhere `--resume` wouldn't
         // find the conversation copied for this project's copy
-        let same =
-            self.starter.project_of(group).is_some_and(|p| real(Some(p.as_str())) == real(Some(top.out.as_str())));
+        let same = self.starter.project_of(group).is_some_and(|p| real(Some(p.as_str())) == real(Some(top.as_str())));
         let running = same && self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
         let taken: BTreeSet<String> = newteam::roster(group, None).into_keys().collect();
-        let role_name = (1..)
-            .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
-            .find(|n| !taken.contains(n))
-            .unwrap_or_default();
-        let mut role = json!({"name": role_name, "agent": kind, "job": "builder", "checkout": "branch", "parent": null,
-                              "brief": newteam::kind_brief("builder"), "kind": "builder", "level": "safe"});
-        if let Some(id) = &session {
-            role["resume"] = json!(id);
-            if kind == "claude" {
-                // Claude Code finds a conversation by the folder it runs in: copy it to the new copy's folder.
-                let copy = format!("{}/.assieme/worktrees/{role_name}", top.out);
-                let dir = self.claude_dir.join(crate::adapters::claude_project_name(&copy));
-                let _ =
-                    std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&a.path, dir.join(format!("{id}.jsonl"))));
-            }
-        }
+        let role_name = free_builder(&taken);
+        let role = self.picked_up(a, &role_name, &top);
         let got = if running {
             self.starter.add_agent(group, &role)?
         } else {
@@ -594,7 +565,7 @@ impl Brain {
             let saved = newteam::team_folder(&newteam::teams_dir(), group).is_ok_and(|f| f.join("team.toml").exists())
                 || self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
             self.starter.start(
-                &top.out,
+                &top,
                 "",
                 &[role],
                 &json!({}),
@@ -604,6 +575,118 @@ impl Brain {
             )?
         };
         Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
+    }
+
+    /// The git project an agent started outside Assieme works in; only Claude Code and Codex conversations go on.
+    fn project_of_agent(a: &status::Agent) -> Result<String, BrainError> {
+        if !["claude", "codex"].contains(&a.source.as_str()) {
+            return Err(BrainError::new("Only Claude Code and Codex conversations can be picked up."));
+        }
+        let top = crate::worktree::run(&a.cwd.clone().unwrap_or_default(), &["rev-parse", "--show-toplevel"]);
+        if !top.ok {
+            return Err(BrainError::new(format!(
+                "{} isn't working in a git project, so it can't get its own copy.",
+                a.name
+            )));
+        }
+        Ok(top.out)
+    }
+
+    /// The New team role that picks `a`'s conversation up as `role_name`, in its own copy of `top`.
+    fn picked_up(&self, a: &status::Agent, role_name: &str, top: &str) -> Value {
+        let kind = a.source.as_str();
+        let session = match kind {
+            "claude" => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+            _ => a.thread.clone(),
+        };
+        let mut role = json!({"name": role_name, "agent": kind, "job": "builder", "checkout": "branch", "parent": null,
+                              "brief": newteam::kind_brief("builder"), "kind": "builder", "level": "safe"});
+        if let Some(id) = &session {
+            role["resume"] = json!(id);
+            if kind == "claude" {
+                // Claude Code finds a conversation by the folder it runs in: copy it to the new copy's folder.
+                let copy = format!("{top}/.assieme/worktrees/{role_name}");
+                let dir = self.claude_dir.join(crate::adapters::claude_project_name(&copy));
+                let _ =
+                    std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&a.path, dir.join(format!("{id}.jsonl"))));
+            }
+        }
+        role
+    }
+
+    /// "Bring notes into Assieme?": every agent of a team found on this Mac starts again in Assieme, in one new team,
+    /// each in its own copy with the team rules on. `stop_old`: once the new team has started, the old agents' own
+    /// processes get a stop signal, for an agent alone in its folder only (another program there may be the person's).
+    pub fn bring_team_in(self: &Arc<Self>, group: &str, stop_old: bool) -> Result<Value, BrainError> {
+        let (_, groups) = self.found(status::now_utc());
+        let Some((_, agents)) = groups.into_iter().find(|(g, _)| g == group) else {
+            return Err(BrainError::new(format!("{group} isn't running outside Assieme any more.")));
+        };
+        let mut picked: Vec<(&status::Agent, String)> = vec![];
+        for a in &agents {
+            picked.push((a, Self::project_of_agent(a)?));
+        }
+        let Some(top) = picked.first().map(|p| p.1.clone()) else {
+            return Err(BrainError::new(format!("{group} has no agents to bring in.")));
+        };
+        if picked.iter().any(|(_, t)| real(Some(t.as_str())) != real(Some(top.as_str()))) {
+            return Err(BrainError::new(format!(
+                "{group}'s agents work in different projects. Bring them in one at a time."
+            )));
+        }
+        let mut taken = BTreeSet::new();
+        let roles: Vec<Value> = picked
+            .iter()
+            .map(|(a, _)| {
+                let own = a.name.to_lowercase();
+                let fits = !own.is_empty()
+                    && own.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    && !taken.contains(&own);
+                let name = if fits { own } else { free_builder(&taken) };
+                taken.insert(name.clone());
+                self.picked_up(a, &name, &top)
+            })
+            .collect();
+        let live = self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
+        let saved = newteam::team_folder(&newteam::teams_dir(), group).is_ok_and(|f| f.join("team.toml").exists());
+        let name = (!saved && !live && newteam::valid_team_name(group)).then_some(group);
+        let got = self.starter.start(&top, "", &newteam::one_lead(&roles), &json!({}), name, None, &[])?;
+        let team = got["team"].as_str().unwrap_or(group).to_string();
+        if stop_old {
+            let olds: Vec<(String, String)> =
+                agents.iter().filter_map(|a| Some((a.source.clone(), real(a.cwd.as_deref())?))).collect();
+            let (brain, team_) = (self.clone(), team.clone());
+            std::thread::spawn(move || brain.stop_old_after_start(&team_, &olds));
+        }
+        Ok(json!({"team": team, "agents": roles.len()}))
+    }
+
+    /// Once `team` has started with no failed agent, each old agent (kind, folder) alone of its kind in its folder gets
+    /// a stop signal; a failed start leaves the old agents running.
+    fn stop_old_after_start(&self, team: &str, olds: &[(String, String)]) {
+        for _ in 0..120 {
+            let recs = self.starter.records();
+            match recs.iter().find(|r| r["team"] == team) {
+                Some(r) if r["done"] == true => {
+                    if newteam::start_failed(r) {
+                        return;
+                    }
+                    break;
+                }
+                None => break,
+                _ => std::thread::sleep(std::time::Duration::from_secs(1)),
+            }
+        }
+        let procs = crate::bringover::running_agents();
+        for (kind, cwd) in olds {
+            let here: Vec<_> = procs
+                .iter()
+                .filter(|p| p.kind == *kind && real(Some(p.cwd.as_str())).as_deref() == Some(cwd))
+                .collect();
+            if let [one] = here.as_slice() {
+                unsafe { libc::kill(one.pid, libc::SIGTERM) };
+            }
+        }
     }
 
     /// Sign in for an agent that couldn't start; it restarts by itself once its tool says it is signed in.
@@ -848,6 +931,24 @@ impl Brain {
     }
 
     /// The loop's step: fixes, budgets, notifications. Returns what it logged.
+    /// Tokens Assieme's running agents used today, against the default daily limit (Team and start, before a team
+    /// exists). shortcut: a team stopped earlier today no longer counts; keep a day's total per team if that matters.
+    pub fn usage_today(&self) -> Value {
+        let now = status::now_utc();
+        self.today.refresh(now);
+        let rows: Vec<Value> = self
+            .rt
+            .list(&BTreeMap::new(), true)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| !text(&r["labels"], team::TEAM).is_empty())
+            .collect();
+        let rep = team_report(&rows, &self.today.sessions(), now);
+        let used: i64 = rep["agents"].as_object().map_or(0, |a| a.values().filter_map(|x| x["tokens"].as_i64()).sum());
+        let limit = settings::load(None)["defaults"]["daily_limit"].as_f64().filter(|n| *n > 0.0).map(|n| n as i64);
+        json!({"used": used, "limit": limit, "reached": limit.is_some_and(|l| used >= l)})
+    }
+
     pub fn tick(&self, now: Option<Timestamp>, announce: Option<&Notify>) -> Vec<Value> {
         let now = now.unwrap_or_else(status::now_utc);
         self.today.refresh(now);
@@ -1263,4 +1364,12 @@ mod headline_tests {
         let (title, _) = view::headline(&[paused, pane("lead", panes::IDLE)], &None, &bud);
         assert_eq!(title, "Paused at today’s limit");
     }
+}
+
+/// The first of builder, builder-2, … not in `taken`.
+fn free_builder(taken: &BTreeSet<String>) -> String {
+    (1..)
+        .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default()
 }

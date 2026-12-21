@@ -36,7 +36,7 @@ pub(super) fn record(team: &str, project: &str, roles: &[&str]) -> Shared {
 /// The end states of a start that didn't run: "failed" is a start error, the rest an agent that never got going.
 pub(super) const FAILED: [&str; 3] = ["failed", "not-reporting", "exited"];
 
-pub(super) fn failed(r: &Value) -> bool {
+pub fn failed(r: &Value) -> bool {
     r["done"] == true
         && (!r["error"].is_null()
             || r["roles"].as_array().into_iter().flatten().any(|x| FAILED.iter().any(|s| x["state"] == *s)))
@@ -162,10 +162,18 @@ impl Starter {
         }
         let project = preset::absolute(Path::new(&project)).to_string_lossy().into_owned();
         let name = self.reserve(&project, &roles.iter().filter_map(|r| str_of(r, "name")).collect(), name, false)?;
+        // agents waiting for a sign-in or Docker are saved with the team and started by the tick (waiting.rs)
+        let waits: Vec<Value> = roles
+            .iter()
+            .filter(|r| r["wait_for"].is_object())
+            .map(|r| json!({"role": r["name"], "for": r["wait_for"]}))
+            .collect();
         let built = (|| -> Result<(Team, BTreeMap<String, String>), NewTeamError> {
             let folder =
                 save(&project, roles, practices.as_object().unwrap_or(&Map::new()), &name, &self.teams, scripts_)?;
-            let tm = preset::load(&folder, true)?;
+            waiting::save_waiting(&folder, &waits)?;
+            let mut tm = preset::load(&folder, true)?;
+            tm.roles.retain(|r| !waits.iter().any(|w| w["role"] == r.name.as_str()));
             for which in allow_scripts {
                 if let Some(line) = tm.scripts.get(which) {
                     scripts::allow(&name, which, line)?;
@@ -198,12 +206,24 @@ impl Starter {
             let _ = crate::tasks::add_once(&name, task.trim(), lead);
         }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
+        for w in &waits {
+            let row = json!({"role": w["role"], "state": "waiting", "detail": waiting::waits_for(&w["for"]).0});
+            if let Some(a) = lock(&rec)["roles"].as_array_mut() {
+                a.push(row);
+            }
+        }
         let notes = gone_notes(&tm.roles);
         if !notes.is_empty() {
             lock(&rec)["notes"] = json!(notes);
         }
         crate::mcptools::forget_kept(&project); // an assistant's draft for this folder has started, or is replaced
-        lock(&self.recs).0.push(rec.clone());
+        let mut st = lock(&self.recs);
+        st.0.retain(|r| {
+            let r = lock(r);
+            !(r["team"] == name.as_str() && r["done"] == true) // an earlier failed start goes
+        });
+        st.0.push(rec.clone());
+        drop(st);
         let (rt, teams, task) = (self.rt.clone(), self.teams.clone(), task.to_string());
         std::thread::spawn(move || {
             // anything here would otherwise vanish with the thread
@@ -233,11 +253,85 @@ impl Starter {
         else {
             return Err(BrainError::new(format!("No saved team named {team_name}.")));
         };
+        if !Path::new(&tm.project).is_dir() {
+            // "Didn't start at 14:30": a record says why, and "Choose the folder…" (team.set_project) starts it
+            return Ok(self.project_missing(&tm));
+        }
         let roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
         let goal = crate::brief::load(team_name)["goal"].as_str().unwrap_or("").to_string();
         let task = if task.trim().is_empty() { goal.as_str() } else { task };
         let practices = Value::Object(tm.practices.clone());
         self.start(&tm.project, task, &roles, &practices, Some(team_name), Some(&tm.scripts), &[])
+    }
+
+    /// A failed start of `tm` whose project folder isn't there, with the steps Assieme took.
+    fn project_missing(&self, tm: &Team) -> Value {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let shown = match tm.project.strip_prefix(&home).filter(|r| r.starts_with('/') && !home.is_empty()) {
+            Some(rest) => format!("~{rest}"),
+            None => tm.project.clone(),
+        };
+        let kinds: BTreeSet<String> = tm.roles.iter().map(|r| launch::name_of(&r.agent)).collect();
+        let kinds: Vec<String> = kinds.into_iter().collect();
+        let names = match kinds.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => kinds.join(""),
+        };
+        let mut steps = vec![];
+        if launch::missing_clis(&tm.roles).is_empty() {
+            steps.push(json!({"state": "done", "text": format!("Checked that {names} {} installed",
+                if kinds.len() == 1 { "is" } else { "are" })}));
+        }
+        steps.push(json!({"state": "failed", "text": format!("Looked for {shown}: not found")}));
+        steps.push(json!({"state": "pending",
+            "text": "Did not make the agents' copies; the team starts when the folder is found"}));
+        let rec = record(&tm.name, &tm.project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
+        {
+            let mut r = lock(&rec);
+            for row in r["roles"].as_array_mut().into_iter().flatten() {
+                (row["state"], row["detail"]) = (json!("failed"), json!("Waiting for the project folder"));
+            }
+            r["cause"] = json!({"kind": "project_missing", "at": crate::quiet::stamp(crate::status::now_utc()),
+                                "steps": steps});
+            (r["error"], r["done"], r["done_at"]) =
+                (json!("The project folder isn't there."), json!(true), json!(now()));
+        }
+        let mut st = lock(&self.recs);
+        st.0.retain(|r| lock(r)["team"] != tm.name.as_str()); // one record a team: Try again replaces it
+        st.0.push(rec);
+        json!({"team": tm.name, "started": false})
+    }
+
+    /// "Choose the folder…": the team's project is now `project` (moved or renamed); its copies are told where the
+    /// repository went, and the team starts again.
+    pub fn set_project(&self, team_name: &str, project: &str) -> Result<Value, BrainError> {
+        let project = preset::absolute(Path::new(&expanduser(project))).to_string_lossy().into_owned();
+        let check = project_check(&project);
+        if check["ok"] != true {
+            return Err(NewTeamError::new("project", check["reason"].as_str().unwrap_or("")).into());
+        }
+        let folder = team_folder(&self.teams, team_name)?;
+        let file = folder.join("team.toml");
+        {
+            let _one = lock(&TEAM_FILES);
+            let mut t = read_toml(&file).ok_or_else(|| BrainError::new(format!("No saved team named {team_name}.")))?;
+            t.insert("project".into(), toml::Value::String(project.clone()));
+            std::fs::write(&file, toml::to_string(&t).unwrap_or_default())
+                .map_err(|e| BrainError::new(e.to_string()))?;
+        }
+        let tm = preset::load(&folder, false)?;
+        let copies: Vec<String> =
+            tm.roles.iter().map(|r| worktree::folder(&tm, r)).filter(|f| Path::new(f).join(".git").is_file()).collect();
+        if !copies.is_empty() {
+            // a moved repository: each copy's link to it is rewritten (git worktree repair)
+            let _ = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&project)
+                .args(["worktree", "repair"])
+                .args(&copies)
+                .output();
+        }
+        self.start_again(team_name, "")
     }
 
     /// One more agent for a running team: added to its saved folder, then started like any other.

@@ -87,6 +87,7 @@
  "preview.start",
  "preview.stop",
  "project.check",
+ "projects.list",
  "quiet.pairs",
  "quiet.set",
  "remote.check",
@@ -152,6 +153,7 @@
  "team.allow_script",
  "team.band",
  "team.bring_back",
+ "team.bring_in",
  "team.edit_draft",
  "team.improve",
  "team.improve_apply",
@@ -162,6 +164,7 @@
  "team.presets",
  "team.rule_draft",
  "team.run_found",
+ "team.set_project",
  "team.start",
  "team.start_again",
  "team.stop",
@@ -175,5 +178,6 @@
  "terminal.open_file",
  "tip.apply",
  "tools.find",
- "tools.suggest"
+ "tools.suggest",
+ "usage.today"
 ]

@@ -112,8 +112,19 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         }),
     ));
     table.push(("team.presets", Box::new(|_, _| Ok(newteam::presets(None)))));
+    table.push(("projects.list", Box::new(|_, _| Ok(newteam::projects_list(None, &crate::adapters::home())))));
+    let moved = starter.clone();
+    let waiter = starter.clone();
+    table.push((
+        "team.set_project",
+        typed(move |p: BTreeMap<String, String>| {
+            let get = |k: &str| p.get(k).map_or("", String::as_str);
+            moved.set_project(get("team"), get("project"))
+        }),
+    ));
     let start_team = {
         let remember = previews.clone();
+        let budget_rt = rt.clone();
         typed(move |p: StartTeam| {
             let (mut roles, mut skipped) = (p.roles, vec![]);
             if let Some(o) = &p.origin {
@@ -130,6 +141,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 &p.allow_scripts,
             )?;
             let team_name = got["team"].as_str().unwrap_or("").to_string();
+            crate::budget::apply_default(&team_name, &budget_rt);
             tasks::fresh(&team_name, &p.task); // a new team, a new board; restarting a saved team keeps its cards
             if !p.task.trim().is_empty() {
                 // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
@@ -289,6 +301,19 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let s = sched;
     steps.step("schedule", Box::new(move || s.tick()));
     steps.step("briefs", Box::new(team::rearm)); // briefs a brain stopped before sending
+    let checked = Mutex::new(0i64);
+    steps.step(
+        "waiting",
+        Box::new(move || {
+            // once a minute: a sign-in check runs the agent's own status command
+            let now = status::now_utc().as_second();
+            let mut last = crate::util::lock(&checked);
+            if now - *last >= 60 {
+                *last = now;
+                drop(waiter.start_waiting(&newteam::wait_met));
+            }
+        }),
+    );
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));

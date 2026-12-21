@@ -13,7 +13,7 @@ pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
-const TITLES: [(&str, &str); 14] = [
+const TITLES: [(&str, &str); 15] = [
     ("interrupt", "Interrupted {}"),
     ("keys", "Pressed keys for {}"),
     ("quiet", "Started holding notes from {}"),
@@ -22,6 +22,7 @@ const TITLES: [(&str, &str); 14] = [
     ("tell", "Told {} why a command is blocked"),
     ("add_agent", "Added {}"),
     ("menu", "Answered {}"),
+    ("start_waiting", "Started {}"),
     ("answer", "Answered {}"),
     ("deliver", "Delivered held notes to {}"),
     ("dropped", "Couldn't deliver held notes to {}"),
@@ -383,6 +384,21 @@ pub fn practice_item(key: &str) -> (String, Vec<Value>, bool) {
     (b.map_or(key, |b| text(b, "title")).into(), vec![], false)
 }
 
+/// How a rule change told to the running agents begins: held until each agent's next task.
+const PRACTICE_NOTE: &str = "assieme: the team practice \"";
+
+/// The agents still holding a team rule change for their next task.
+pub fn practices_pending() -> usize {
+    let held = quiet::held();
+    let to: BTreeSet<&str> = held
+        .values()
+        .flatten()
+        .filter(|n| n["text"].as_str().is_some_and(|t| t.starts_with(PRACTICE_NOTE)))
+        .filter_map(|n| n["to"].as_str())
+        .collect();
+    to.len()
+}
+
 fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
     let chosen = |s: &Value| s["practices"].as_object().cloned().unwrap_or_default();
     let before = chosen(&settings::load(None));
@@ -397,7 +413,7 @@ fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
     if !tell || rules.is_empty() {
         return Ok(());
     }
-    let mut note = format!("assieme: the team practice \"{title}\" is now {}.", if on { "on" } else { "off" });
+    let mut note = format!("{PRACTICE_NOTE}{title}\" is now {}.", if on { "on" } else { "off" });
     if on {
         let list: Vec<String> = rules.iter().map(|r| format!("- {}", text(r, "text"))).collect();
         note += &format!(" From your next task, follow these:\n{}", list.join("\n"));
@@ -555,5 +571,18 @@ mod tests {
         let at = hhmm(Some(ts("2026-12-21T11:41:00Z")));
         assert_eq!(read["undo_ended"], format!("reviewer read it at {}.", at.as_str().unwrap()));
         assert_eq!(undo("a2", &rt, Some(&log), now)["detail"], "This has already stopped.");
+    }
+
+    /// "Waiting: 4 agents get your latest change at their next task": agents with a rule change still held.
+    #[test]
+    fn counts_the_agents_still_to_get_a_rule_change() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let note = |to: &str, text: &str| json!({"id": to, "why": "assieme", "to": to, "to_cwd": format!("/w/{to}"), "text": text, "at": 1.0});
+        let rule = "assieme: the team practice \"Small steps\" is now on.";
+        let notes = json!([note("t1", rule), note("t1", rule), note("t2", rule), note("t3", "assieme: a plain note")]);
+        quiet::write_json(&quiet::path(&["held.json"]), &notes).unwrap();
+        assert_eq!(practices_pending(), 2);
     }
 }

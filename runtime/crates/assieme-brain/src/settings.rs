@@ -190,11 +190,15 @@ fn cautious() -> Value {
     s
 }
 
-/// Defaults for new teams: {agent, model, level, container}, each optional.
+/// Defaults for new teams: {agent, model, level, container, daily_limit}, each optional; `daily_limit` is tokens a day
+/// above zero, or null for none.
 fn team_defaults_ok(d: &Value) -> bool {
     let text_or_null = |k: &str| d.get(k).is_none_or(|v| v.is_null() || v.is_string());
     let level = d.get("level").is_none_or(|v| v.is_null() || ["safe", "read-only", "trusted"].iter().any(|l| v == l));
-    d.as_object().is_some_and(|o| o.keys().all(|k| ["agent", "model", "level", "container"].contains(&k.as_str())))
+    let limit = d.get("daily_limit").is_none_or(|v| v.is_null() || v.as_f64().is_some_and(|n| n > 0.0));
+    let keys = ["agent", "model", "level", "container", "daily_limit"];
+    d.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())))
+        && limit
         && text_or_null("agent")
         && text_or_null("model")
         && level

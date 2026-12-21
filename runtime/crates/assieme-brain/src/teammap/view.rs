@@ -394,7 +394,11 @@ fn budget_pauses(pane_list: &mut [Value], nodes: &mut [Value], bud: &mut Value) 
             let role = text(p, "role").to_string();
             let mut b = panes::button(&role, "budget", text(&ask, "label"), ask["scope"].as_str(), "");
             b["add"] = ask["add"].clone();
-            let mut f = panes::fix(&role, vec![b], text(&ask, "text"), None);
+            // 21 Dec: keeping the pause is the recommended answer; it changes nothing until midnight
+            let mut keep = panes::button(&role, "keep", text(&ask, "keep"), ask["scope"].as_str(), "");
+            keep["recommended"] = json!(true);
+            let mut f = panes::fix(&role, vec![keep, b], text(&ask, "text"), None);
+            f["ask"] = json!("assieme");
             f["budget"] = ask["scope"].clone();
             f["who"] = ask["who"].clone();
             f["detail"] = ask["detail"].clone();
@@ -588,6 +592,13 @@ pub(super) fn build(
     });
     if found {
         out["run_by_assieme"] = json!(st["run_found"][team_name] == true);
+    }
+    // agents that start by themselves once a sign-in or Docker is ready
+    let waiting = crate::newteam::team_folder(&crate::newteam::teams_dir(), team_name)
+        .map(|f| crate::newteam::waiting(&f))
+        .unwrap_or_default();
+    if !waiting.is_empty() {
+        out["waiting"] = json!(waiting);
     }
     out
 }

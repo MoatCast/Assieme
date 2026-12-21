@@ -129,6 +129,12 @@ fn who<'a>(team: &'a str, scope: &'a str) -> &'a str {
     if scope == TEAM { team } else { scope }
 }
 
+/// What "Allow … more" adds past today's use: a fifth of the limit in whole millions, at least 1M and never more than
+/// the limit itself (3M gives 1M, 10M gives 2M).
+pub fn step(limit: i64) -> i64 {
+    ((limit as f64 / 5e6).round() as i64 * 1_000_000).max(1_000_000).min(limit.max(1))
+}
+
 /// What the Team tab shows: limits, today's use, and one question for each pause. `used` is {role: tokens}.
 pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp) -> Value {
     let (b, today) = (get(team), day(now));
@@ -138,10 +144,10 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
         .map(|(scope, entry)| {
             let (who, u, allowed) = (who(team, scope), used_by(scope, used, total), b.allowed(scope, &today));
             let over = allowed.is_some_and(|a| u >= a);
-            let quarter = (b.limits.get(scope).copied().unwrap_or(0) / 4).max(1);
+            let step = step(b.limits.get(scope).copied().unwrap_or(0));
             let its = if scope == TEAM { "the team’s" } else { "its" };
             let allowed = allowed.unwrap_or(0);
-            let add = if over { u - allowed + quarter } else { 0 }; // past what it already used, then a quarter more
+            let add = if over { u - allowed + step } else { 0 }; // past what it already used, then the step
             let detail = if over {
                 format!("{who} used {} of {its} {} tokens. ", words(u), words(allowed))
             } else {
@@ -150,9 +156,10 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             json!({"scope": scope, "who": who,
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
-               "text": if over { "Carry on past today’s limit?" } else { "Carry on?" },
+               "text": if over { format!("{who} reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
                "detail": detail + "Messages to it wait until you decide.",
-               "label": if over { format!("Add {} and carry on", words(add)) } else { "Carry on".into() },
+               "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
+               "keep": if scope == TEAM { "Keep the team paused until midnight" } else { "Keep it paused until midnight" },
                "add": add,
                "since_s": parse_ts(&json!(entry.at)).map(|at| (now - at).as_secs().max(0))})
         })
@@ -396,6 +403,14 @@ pub fn resume(
         return json!({"ok": false, "detail": GONE});
     }
     carry_on(team, &mut b, scope, add, rt, now.unwrap_or_else(crate::status::now_utc), by, "You let it carry on.", log)
+}
+
+/// A new team's daily limit from Settings › Teams (`defaults.daily_limit`); a team with limits of its own keeps them.
+pub fn apply_default(team: &str, rt: &Runtime) {
+    let Some(n) = crate::settings::load(None)["defaults"]["daily_limit"].as_f64().filter(|n| *n > 0.0) else { return };
+    if get(team).limits.is_empty() {
+        let _ = set_limits(team, &json!({TEAM: n as i64}), "pause", rt, &BTreeMap::new(), 0, None, None);
+    }
 }
 
 /// Save the limits (tokens a day; none or 0 removes one). A pause the new limits no longer call for carries on.

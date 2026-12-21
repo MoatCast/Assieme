@@ -637,6 +637,8 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
     let mut task: Option<String> = None;
     // (role's herdr name, its parent as read)
     let mut links: Vec<(Word, Word)> = vec![];
+    // B3: who stays behind and why, and whose name changes on the way
+    let (mut left_out, mut renamed): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
     for (n, (name, prog, args, env_names, cwd, parent)) in members.into_iter().enumerate() {
         let n = n + 1;
         let shown = name.clone().filter(|n| !n.is_empty());
@@ -647,6 +649,9 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
         if prog != "claude" && prog != "codex" {
             if has(HERDR_KINDS, &prog) {
                 // anything else (a shell, a dev server) isn't an agent
+                let kind = crate::launch::name_of(&prog);
+                left_out.push(json!({"name": shown.clone().unwrap_or(prog.clone()), "why": format!(
+                    "Bringing over a {kind} agent’s memory isn’t supported yet. You can add a {kind} agent on Team and start.")}));
                 notes.push(("other-cli".into(), Some(shown.unwrap_or(prog.clone())), prog));
             }
             continue;
@@ -662,6 +667,9 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
             k += 1;
         }
         taken.insert(stem.clone());
+        if let Some(from) = name.as_deref().filter(|n| !n.is_empty() && *n != stem) {
+            renamed.push(json!({"from": from, "to": stem}));
+        }
         let leads = task.is_none() && parent.as_deref() == Some("");
         let folder = cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| base.to_string());
         let (mut role, said) = agent_role(env, &stem, &prog, &args, &env_names, leads, &folder);
@@ -736,15 +744,21 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
             ),
         ));
     }
+    let mut shared = vec![];
     for r in &roles {
         let own = r["name"].as_str().unwrap_or("");
-        let Some((main, Some(branch))) = places.get(own) else { continue };
+        let Some((main, branch)) = places.get(own) else { continue };
         let cwd = &cwds.iter().find(|(s, _)| s == own).map(|c| c.1.clone()).unwrap_or_default();
-        if r["checkout"] == "branch" && crate::quiet::real(cwd) != *main {
+        let in_main = crate::quiet::real(cwd) == *main;
+        if r["checkout"] == "branch" && in_main && !main.is_empty() {
+            shared.push(own.to_string()); // worked in the one shared folder: gets a fresh copy here
+        }
+        if let (Some(branch), false, true) = (branch, in_main, r["checkout"] == "branch") {
             notes.push(("branch".into(), Some(own.into()), branch.clone()));
         }
     }
-    json!({"project": project, "task": task.unwrap_or_default(), "roles": roles, "notes": grouped(&notes)})
+    json!({"project": project, "task": task.unwrap_or_default(), "roles": roles, "notes": grouped(&notes),
+           "left_out": left_out, "shared": shared, "renamed": renamed})
 }
 
 fn count(n: usize) -> String {

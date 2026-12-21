@@ -45,7 +45,7 @@ fn pane(p: &Value) -> Value {
         if p["state"] == crate::panes::ASKING && p["asks_permission"] != false {
             out["read_with"] = "read_request".into();
         } else {
-            out["can_answer_with"] = labels(&["menu", "answer"], "label").into();
+            out["can_answer_with"] = labels(&["menu", "deny", "answer"], "label").into();
         }
         out["fixes"] = labels(&["action"], "action").into();
     }
@@ -462,8 +462,11 @@ impl Tools {
             Some(c) => format!("{c}\n{text}"),
             None => text.to_string(),
         };
-        let answers: Vec<(String, Choice)> =
-            buttons.iter().filter(|b| b["kind"] == "menu" || b["kind"] == "answer").map(button).collect();
+        let answers: Vec<(String, Choice)> = buttons
+            .iter()
+            .filter(|b| ["menu", "deny", "answer"].contains(&b["kind"].as_str().unwrap_or("")))
+            .map(button)
+            .collect();
         if p["asks_permission"] == false {
             let question = scrub_secrets(&shown);
             return Ok(Some(Asked { asking: true, permission: false, question, choices: answers, complete: true }));
@@ -615,7 +618,7 @@ impl Tools {
             }
             None => {}
         }
-        if buttons.iter().any(|b| b["kind"] == "menu") {
+        if buttons.iter().any(|b| b["kind"] == "menu" || b["kind"] == "deny") {
             let labels: Vec<String> = a.choices.iter().map(|c| c.0.clone()).collect();
             return Ok(json!({"ok": false, "detail": format!("Choose one of: {}", labels.join(", "))}));
         }

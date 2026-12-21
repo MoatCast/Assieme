@@ -164,6 +164,14 @@ pub fn button(role: &str, kind: &str, label: &str, send: Option<&str>, about: &s
     json!({"id": id(&[role, kind, label, send.unwrap_or("\0"), about]), "label": label, "kind": kind, "send": send})
 }
 
+/// A menu choice the agent marked "(Recommended)": its words without the mark, and true.
+fn recommended(label: &str) -> (&str, bool) {
+    match label.trim_end().strip_suffix("(Recommended)") {
+        Some(rest) => (rest.trim_end(), true),
+        None => (label, false),
+    }
+}
+
 /// `question`: the agent's plain-word question, when that is what it waits on (an answer goes in the team brief).
 pub fn fix(role: &str, buttons: Vec<Value>, text: &str, question: Option<&str>) -> Value {
     let ids: Vec<&str> = buttons.iter().filter_map(|b| b["id"].as_str()).collect();
@@ -517,7 +525,20 @@ pub fn view(
             let mut buttons: Vec<Value> = menu
                 .iter()
                 .map(|(n, label)| {
-                    button(role, "menu", ours.get(n).copied().unwrap_or(label), Some(&n.to_string()), &about)
+                    let send = n.to_string();
+                    match ours.get(n).copied() {
+                        // 21 Dec: the permission card's "Don't allow" answers No, and is logged as an answer
+                        Some("Block") => button(role, "deny", "Don't allow", Some(&send), &about),
+                        Some(ours) => button(role, "menu", ours, Some(&send), &about),
+                        None => {
+                            let (label, recommended) = recommended(label);
+                            let mut b = button(role, "menu", label, Some(&send), &about);
+                            if recommended {
+                                b["recommended"] = json!(true);
+                            }
+                            b
+                        }
+                    }
                 })
                 .collect();
             if let Some(keys) = &trust {
@@ -533,8 +554,12 @@ pub fn view(
                     .map(|x| button(role, "answer", x, Some(x), ""))
                     .collect();
             }
+            let permission = !ours.is_empty();
             if !review {
-                buttons.push(button(role, "reply", "Reply", None, ""));
+                // a reply goes before "Don't allow", which stands apart at the right
+                let reply = button(role, "reply", "Reply", None, "");
+                let at = buttons.iter().position(|b| b["kind"] == "deny").unwrap_or(buttons.len());
+                buttons.insert(at, reply);
             }
             let blocks = a.and_then(|a| holds.get(a.name.as_str())).map_or(0, Vec::len);
             p["detail"] = json!(if blocks > 0 {
@@ -548,6 +573,7 @@ pub fn view(
                 .find(|t| !t.is_empty())
                 .unwrap_or("");
             p["fix"] = fix(role, buttons, text, q.as_deref().filter(|_| menu.is_empty()));
+            p["fix"]["ask"] = json!(if permission { "permission" } else { "question" });
             let asked = a.and_then(|a| a.ask_since).map(|t| status::ago((now - t).as_secs_f64().max(0.0)));
             let mut why = if note.is_some() {
                 "It reported that it needs your decision.".to_string()
@@ -665,6 +691,9 @@ pub fn view(
                 p["fix"] = rerun_fix(role, &program, earlier.as_ref(), &why, idle);
                 p["why"] = p["fix"]["why"].take();
             }
+            if note.is_none() && p["fix"].is_object() {
+                p["fix"]["ask"] = json!("assieme"); // Assieme's own card: no numbered keys
+            }
         }
         apply_dismissed(&mut p, team_name, &dismissed);
         out.push(p);
@@ -699,12 +728,13 @@ pub fn act(
         (b["kind"].as_str().unwrap_or(""), b["send"].as_str().unwrap_or(""), p["address"].as_str().unwrap_or(""));
     match kind {
         "reply" => return json!({"ok": true, "detail": ""}), // the app opens the pane for typing
+        "keep" => return json!({"ok": true, "detail": ""}),  // a pause at a daily limit stays until midnight
         // carry on after a pause at a daily limit; it logs its own row
         "budget" => return budget::resume(team_name, send, b["add"].as_i64().unwrap_or(0), rt, now, by, log),
         _ => {}
     }
     let mut held = None;
-    let result = if kind == "menu" {
+    let result = if kind == "menu" || kind == "deny" {
         // a digit, or a few keys for a prompt that isn't numbered (the trust prompt: "down enter")
         rt.keys(address, &send.split_whitespace().collect::<Vec<_>>()).map(|_| format!("pressed {send}"))
     } else if kind == "answer" {
@@ -724,7 +754,8 @@ pub fn act(
         Ok(d) => (true, d),
         Err(e) => (false, e.message.chars().take(120).collect()),
     };
-    let action = b["action"].as_str().unwrap_or(kind); // nudge, compact or tell; menu; answer
+    // nudge, compact or tell; menu (a deny is an answer too); answer
+    let action = b["action"].as_str().unwrap_or(if kind == "deny" { "menu" } else { kind });
     // the fix's own Activity line ("Told builder-2 to stop and rerun …"), as when it runs by itself
     let mut extra = b["extra"].as_object().cloned().unwrap_or_default();
     if let Some(t) = b["title"].as_str() {
@@ -948,6 +979,55 @@ mod trust_tests {
             ),
             "Bash command\nRun the tests\npython3 -m pytest"
         );
+    }
+
+    /// 21 Dec: a permission card's No is "Don't allow", at the right after the reply; an agent's own question keeps its
+    /// words, and the choice it marked "(Recommended)" says so.
+    #[test]
+    fn a_permission_card_has_dont_allow_and_a_question_its_recommended_choice() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder-1", team::KIND: "claude"}, "argv": ["claude"]});
+        let ask = |screen: &'static str| {
+            let v = view(
+                "shop",
+                std::slice::from_ref(&row),
+                &[],
+                status::now_utc(),
+                &|_: &str| screen.to_string(),
+                &Answers::new(),
+                false,
+            );
+            v["panes"][0]["fix"].clone()
+        };
+        let fix = ask(
+            "● Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for rm commands in /work\n   3. No, and tell Claude what to do differently (esc)\n",
+        );
+        let keys: Vec<(&str, &str)> = fix["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["label"].as_str().unwrap(), b["kind"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                ("Allow once", "menu"),
+                ("Always allow for this agent", "menu"),
+                ("Reply", "reply"),
+                ("Don't allow", "deny")
+            ]
+        );
+        assert_eq!((&fix["ask"], &fix["buttons"][3]["send"]), (&json!("permission"), &json!("3")));
+
+        let fix = ask("⏺ Where should the flag go?\n ❯ 1. Behind a flag (Recommended)\n   2. To main\n");
+        let keys: Vec<(&str, bool)> = fix["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["label"].as_str().unwrap(), b["recommended"] == true))
+            .collect();
+        assert_eq!(keys, [("Behind a flag", true), ("To main", false), ("Reply", false)], "{fix}");
+        assert_eq!(fix["ask"], "question");
     }
 
     /// Bug 56: Codex's tool approval. Its question is the heading, not the line under it; each option is named

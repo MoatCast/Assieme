@@ -47,8 +47,13 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     let used = BTreeMap::from([("dev".to_string(), 500), ("qa".to_string(), 700)]);
     let view = budget::view("t", &used, 1200, now);
     let team = view["asks"].as_array().unwrap().iter().find(|a| a["scope"] == "*").unwrap().clone();
-    // the button names what it adds: the 200 already over the limit and a quarter of it more (bug 66)
-    assert_eq!((team["add"].as_i64(), team["label"].as_str()), (Some(1200 - 1000 + 250), Some("Add 450 and carry on")));
+    // the 200 already over the limit and the step more (bug 66); the button names the step, and keeping the pause is the
+    // other answer (21 Dec)
+    assert_eq!((team["add"].as_i64(), team["label"].as_str()), (Some(1200 - 1000 + 1000), Some("Allow 1K more")));
+    assert_eq!(team["keep"], "Keep the team paused until midnight");
+    assert_eq!(team["text"], "t reached its 1K limit for today.");
+    let steps: Vec<i64> = [3_000_000, 10_000_000, 400].map(budget::step).into();
+    assert_eq!(steps, [1_000_000, 2_000_000, 400]);
     // only dev is stopped: qa's question is the person's first, and ops couldn't be interrupted (no core)
     assert_eq!(team["roles"], json!(["dev"]));
     assert_eq!(team["detail"], "t used 1K of the team’s 1K tokens. Messages to it wait until you decide.");

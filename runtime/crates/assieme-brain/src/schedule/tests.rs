@@ -89,3 +89,33 @@ fn a_removed_schedule_is_kept_when_core_does_not_answer() {
     sched.app_tick();
     assert_eq!(load().len(), 1, "its finish couldn't reach the core, so it is not deleted");
 }
+
+/// A schedule with a one-agent team of its own: no preset, its agent named after the schedule's team.
+#[test]
+fn a_schedule_can_run_one_agent_of_its_own() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("inline", vec![]);
+    let project = tmp.0.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let git = |args: &[&str]| {
+        let ok =
+            std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"]);
+    let inline = json!({"role": "reviewer", "agent": "claude", "model": "sonnet", "level": "read-only", "daily_limit": 2_000_000});
+    let every = json!({"kind": "hours", "n": 4});
+    let saved = sched.save("Check PRs", project.to_str().unwrap(), "", "Review open work", &every, None, &inline);
+    assert!(saved.is_ok(), "{saved:?}");
+    let row = sched.rows().into_iter().find(|r| r["name"] == "Check PRs").unwrap();
+    assert_eq!((row["preset"].as_str(), row["preset_label"].as_str()), (Some(""), Some("One agent")));
+    assert_eq!(row["inline"], inline);
+    let team = row["team"].as_str().unwrap();
+    let (roles, _) = sched.roles("", team, &inline).unwrap();
+    assert_eq!(roles.len(), 1);
+    assert_eq!(roles[0]["name"], format!("{team}-reviewer"));
+    assert_eq!((roles[0]["checkout"].as_str(), roles[0]["model"].as_str()), (Some("read-only"), Some("sonnet")));
+    let bad = json!({"role": "Reviewer!", "agent": "claude", "level": "safe"});
+    assert!(sched.save("Bad", project.to_str().unwrap(), "", "t", &every, None, &bad).is_err());
+}

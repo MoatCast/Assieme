@@ -82,6 +82,7 @@ pub(crate) struct Sess {
 pub(crate) struct Proc {
     pub kind: String,
     pub cwd: String,
+    pub pid: i32,
 }
 
 use crate::quiet::real;
@@ -178,14 +179,14 @@ pub(crate) fn running_agents() -> Vec<Proc> {
 
 /// `lsof -Fpcn` lines: a `p` line starts a process, its `c` line names its command, each `n` line is a folder.
 fn parse_lsof(text: &str) -> Vec<Proc> {
-    let (mut out, mut kind) = (vec![], None::<&str>);
+    let (mut out, mut kind, mut pid) = (vec![], None::<&str>, 0);
     for line in text.lines() {
         let (tag, value) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
         match tag {
-            "p" => kind = None,
+            "p" => (kind, pid) = (None, value.parse().unwrap_or(0)),
             // lsof cuts a command's name at nine characters
             "c" => kind = AGENT_PROGRAMS.iter().find(|(p, _)| value.starts_with(&p[..p.len().min(9)])).map(|(_, k)| *k),
-            "n" => out.extend(kind.map(|k| Proc { kind: k.into(), cwd: value.to_string() })),
+            "n" => out.extend(kind.map(|k| Proc { kind: k.into(), cwd: value.to_string(), pid })),
             _ => {}
         }
     }
@@ -879,8 +880,17 @@ pub fn find(folder: Option<&str>) -> Value {
             items: its,
         };
         let where_ = tool_label(&tool);
+        // shortcut: a workspace folder's own time moves when files are added or removed there, not on every edit
+        let last_used = group
+            .items
+            .iter()
+            .filter_map(|f| std::fs::metadata(f.folder.as_deref()?).and_then(|m| m.modified()).ok())
+            .max()
+            .and_then(|t| jiff::Timestamp::try_from(t).ok())
+            .map(crate::quiet::stamp);
         projects.push(json!({
             "id": id, "tool": tool, "label": base_name(&project), "summary": summary(&group.items), "count": group.items.len(),
+            "last_used": last_used,
             "running": if group.items.iter().any(|f| f.running_elsewhere) { json!(format!("Still running in {where_}: stop it there first.")) } else { Value::Null },
         }));
         last.insert(id, Arc::new(group));
@@ -920,6 +930,18 @@ fn becomes(f: &Found, n: usize) -> String {
     format!("Becomes builder-{n} · {who} · {work}")
 }
 
+/// "Show script": the file a script line runs (`./scripts/cleanup.sh`, `sh scripts/x.sh`), when it is in the project;
+/// None for a line that is the whole script.
+fn script_text(project: &str, line: &str) -> Option<String> {
+    let root = std::fs::canonicalize(project).ok()?;
+    let file = line.split_whitespace().take(2).filter(|w| w.contains('/') || w.ends_with(".sh")).find_map(|w| {
+        let f = std::fs::canonicalize(root.join(w)).ok()?;
+        (f.starts_with(&root) && f.is_file()).then_some(f)
+    })?;
+    let text = std::fs::read_to_string(file).ok()?;
+    Some(text.chars().take(20_000).collect())
+}
+
 /// `{label, tool, rows, scripts}`: the "What it becomes" step for one project.
 pub fn workspaces(id: &str) -> Result<Value, BrainError> {
     let g = group(id)?;
@@ -933,7 +955,10 @@ pub fn workspaces(id: &str) -> Result<Value, BrainError> {
     let lines: Vec<Value> = SCRIPT_ORDER
         .iter()
         .filter_map(|k| {
-            Some(json!({"which": k, "line": crate::scripts::rewrite(g.scripts.get(*k)?).0, "becomes": script_words(k)}))
+            let line = crate::scripts::rewrite(g.scripts.get(*k)?).0;
+            // "Off until you read it": a cleanup script starts unticked
+            Some(json!({"which": k, "line": line, "becomes": script_words(k), "text": script_text(&g.project, &line),
+                        "ticked": *k != "archive"}))
         })
         .collect();
     Ok(json!({"label": base_name(&g.project), "tool": tool_label(&g.tool), "rows": rows, "scripts": lines}))

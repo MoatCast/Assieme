@@ -95,6 +95,22 @@ fn the_last_team_names_its_project_and_task() {
     let got = presets(Some(&save_at));
     assert_eq!(got["last"]["project"].as_str(), Some(preset::absolute(&project).to_str().unwrap()));
     assert_eq!(got["last"]["task"], "Fix login");
+    assert!(got["last"]["at"].as_str().is_some_and(|a| a.ends_with('Z')), "{}", got["last"]);
+
+    // projects.list: the folder a team used, with when, then the home folder's repositories two levels down
+    let home = root.join("home");
+    for repo in ["code/shop/.git", "notes/.git", "Library/x/.git", ".hidden/y/.git", "code/deep/a/.git"] {
+        std::fs::create_dir_all(home.join(repo)).unwrap();
+    }
+    std::fs::create_dir_all(home.join("plain")).unwrap();
+    let got = projects_list(Some(&save_at), &home);
+    let rows: Vec<(String, bool)> = got["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["name"].as_str().unwrap().to_string(), p["last_used"].is_string()))
+        .collect();
+    assert_eq!(rows, [("proj".into(), true), ("shop".into(), false), ("notes".into(), false)]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -310,4 +326,59 @@ fn a_container_role_gets_no_setup_script() {
         ..Team::default()
     };
     assert_eq!(fresh_copies(&tm).into_keys().collect::<Vec<_>>(), vec!["dev".to_string()]);
+}
+
+/// 21 Dec: a team whose project folder went says so with the steps taken; "Choose the folder…" saves the new place and
+/// starts it there.
+#[test]
+fn a_missing_project_folder_is_a_cause_and_choosing_it_starts_the_team() {
+    let root = std::env::temp_dir().join(format!("moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(&project).status().unwrap().success())
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"]);
+    let teams = root.join("teams");
+    std::fs::create_dir_all(teams.join("shop")).unwrap();
+    let gone = root.join("gone");
+    let toml = format!(
+        "name = \"shop\"\nproject = {:?}\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n",
+        gone.display()
+    );
+    std::fs::write(teams.join("shop/team.toml"), toml).unwrap();
+    std::fs::write(teams.join("shop/dev.md"), "Build it.\n").unwrap();
+    let starter =
+        Starter::new(Runtime::new("t", Some(root.join("no-core.sock"))), teams.clone(), Box::new(BTreeSet::new));
+
+    assert_eq!(starter.start_again("shop", "").unwrap(), json!({"team": "shop", "started": false}));
+    let rec = starter.records().pop().unwrap();
+    assert_eq!(
+        (&rec["error"], &rec["cause"]["kind"]),
+        (&json!("The project folder isn't there."), &json!("project_missing"))
+    );
+    let steps: Vec<(&str, &str)> = rec["cause"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["state"].as_str().unwrap(), s["text"].as_str().unwrap()))
+        .collect();
+    let looked = format!("Looked for {}: not found", gone.display());
+    assert_eq!(
+        steps[steps.len() - 2..],
+        [
+            ("failed", looked.as_str()),
+            ("pending", "Did not make the agents' copies; the team starts when the folder is found")
+        ]
+    );
+    assert_eq!(rec["roles"][0]["detail"], "Waiting for the project folder");
+    assert!(failed(&rec), "the row stays until the folder is chosen");
+
+    let _ = starter.set_project("shop", project.to_str().unwrap()); // whether the agent starts here doesn't matter
+    let saved = read_toml(&teams.join("shop/team.toml")).unwrap();
+    assert_eq!(saved["project"].as_str(), project.to_str());
+    assert!(starter.records().iter().all(|r| r["cause"].is_null()), "the failed start went");
+    let _ = std::fs::remove_dir_all(&root);
 }

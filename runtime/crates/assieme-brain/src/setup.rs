@@ -255,6 +255,11 @@ fn status_with(paths: &BTreeMap<&str, Option<PathBuf>>) -> Value {
     json!({"git": git_ready(), "agents": agents})
 }
 
+/// Whether an agent of `kind` is installed and signed in now (a waiting agent starts once it is).
+pub fn signed_in_now(kind: &str) -> bool {
+    STATUS.iter().any(|(n, _)| *n == kind) && agent_path(program(kind)).is_some_and(|p| signed_in(&p, kind))
+}
+
 pub fn status() -> Value {
     let paths = STATUS.iter().map(|(n, _)| (*n, agent_path(program(n)))).collect();
     status_with(&paths)
@@ -311,8 +316,18 @@ pub fn too_broad(project: &str) -> bool {
 /// Runs git; returns (stdout bytes, stderr text). Optional locks off, so a read never refreshes the index.
 /// Not `worktree::git`: these reads keep locks off and may pass input on stdin, which that runner does not offer.
 fn git(cwd: &str, args: &[&str], timeout: Duration, stdin: Option<Vec<u8>>) -> Result<(Vec<u8>, String), SetupError> {
+    git_with(cwd, args, timeout, stdin, &[])
+}
+
+fn git_with(
+    cwd: &str,
+    args: &[&str],
+    timeout: Duration,
+    stdin: Option<Vec<u8>>,
+    env: &[(&str, &str)],
+) -> Result<(Vec<u8>, String), SetupError> {
     let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0");
+    cmd.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0").envs(env.iter().copied());
     let out = match run(cmd, stdin, timeout) {
         Ok(Some(o)) => o,
         Ok(None) => return Err(SetupError::TooLarge(TooLarge("Listing this folder took too long.".into()))),
@@ -469,10 +484,16 @@ fn add_exclusions(project: &str) -> Result<(), SetupError> {
 
 /// A git call that changes the repository. Killed for taking too long, git leaves .git/index.lock, which would fail
 /// every later git command, so one that was not there before the call is removed.
-fn write(project: &str, lock: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Result<(), SetupError> {
+fn write(
+    project: &str,
+    lock: &Path,
+    args: &[&str],
+    stdin: Option<Vec<u8>>,
+    env: &[(&str, &str)],
+) -> Result<Vec<u8>, SetupError> {
     let had = lock.exists();
-    match git(project, args, SAVE_TIMEOUT, stdin) {
-        Ok(_) => Ok(()),
+    match git_with(project, args, SAVE_TIMEOUT, stdin, env) {
+        Ok((out, _)) => Ok(out),
         Err(SetupError::TooLarge(_)) => {
             // only the timeout gives `git` this error
             if !had {
@@ -488,7 +509,9 @@ fn configured(project: &str, key: &str) -> bool {
     read(project, &["config", key]).is_ok_and(|(out, _)| !out.iter().all(u8::is_ascii_whitespace))
 }
 
-/// git init if needed, the exclusions, stage exactly the previewed files, one commit. Safe to repeat after a failure.
+/// git init if needed, the exclusions, then the current version plus exactly the previewed files as one commit on
+/// `assieme/start` (21 Dec): the person's branch, index and files stay as they are, and new copies start from it
+/// (`worktree::base`). Safe to repeat after a failure.
 pub fn folder_save(project: &str) -> Result<Value, SetupError> {
     let project = expanduser(project);
     let plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
@@ -499,31 +522,37 @@ pub fn folder_save(project: &str) -> Result<Value, SetupError> {
         read(&project, &["init", "-q"])?;
     }
     add_exclusions(&project)?;
-    let lock = Path::new(&repo_state(&project)?.0).join("index.lock");
-    let names = plan.files.iter().map(|f| f.as_bytes().to_vec()).collect::<Vec<_>>().join(&0u8);
-    if !plan.files.is_empty() {
-        // -A with a pathspec also stages deletions of those paths
-        let args = ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
-        write(&project, &lock, &args, Some(names.clone()))?;
-    }
-    let mut args: Vec<&str> = vec![];
-    // Named paths: anything the person staged elsewhere in the repository stays out of this commit.
-    if !plan.files.is_empty() {
-        args.push("--literal-pathspecs");
-    }
-    if !["user.name", "user.email"].iter().all(|k| configured(&project, k)) {
-        args.extend(["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"]); // this one commit only
-    }
-    args.extend(["commit", "-q"]);
-    if plan.first {
-        args.push("--allow-empty");
-    }
-    args.extend(["-m", if plan.first { FIRST_MESSAGE } else { BEFORE_TEAM_MESSAGE }]);
-    if !plan.files.is_empty() {
-        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    }
-    write(&project, &lock, &args, Some(names))?;
-    Ok(json!({"ok": true}))
+    // a separate index, so what the person staged stays staged and nothing of theirs is touched
+    let index = Path::new(&repo_state(&project)?.0).join("assieme-start.index");
+    let _ = std::fs::remove_file(&index);
+    let index_s = index.to_string_lossy().into_owned();
+    let (env, lock) = ([("GIT_INDEX_FILE", index_s.as_str())], PathBuf::from(format!("{index_s}.lock")));
+    let head = has_commits(&project)?;
+    let saved = (|| -> Result<String, SetupError> {
+        if head {
+            write(&project, &lock, &["read-tree", "HEAD"], None, &env)?;
+        }
+        if !plan.files.is_empty() {
+            let names = plan.files.iter().map(|f| f.as_bytes().to_vec()).collect::<Vec<_>>().join(&0u8);
+            // -A with a pathspec also stages deletions of those paths
+            let args = ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
+            write(&project, &lock, &args, Some(names), &env)?;
+        }
+        let tree = String::from_utf8_lossy(&write(&project, &lock, &["write-tree"], None, &env)?).trim().to_string();
+        let mut args: Vec<&str> = vec![];
+        if !["user.name", "user.email"].iter().all(|k| configured(&project, k)) {
+            args.extend(["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"]); // this one commit only
+        }
+        args.extend(["commit-tree", &tree]);
+        if head {
+            args.extend(["-p", "HEAD"]);
+        }
+        args.extend(["-m", if plan.first { FIRST_MESSAGE } else { BEFORE_TEAM_MESSAGE }]);
+        Ok(String::from_utf8_lossy(&write(&project, &lock, &args, None, &[])?).trim().to_string())
+    })();
+    let _ = std::fs::remove_file(&index);
+    read(&project, &["update-ref", &format!("refs/heads/{}", crate::worktree::START), &saved?])?;
+    Ok(json!({"ok": true, "branch": crate::worktree::START}))
 }
 
 fn folder_create(path: &str) -> Result<Value, SetupError> {
