@@ -58,6 +58,74 @@ fn run(program: &str, args: &[&str], seconds: u64) -> Option<std::process::Outpu
     crate::setup::run(cmd, None, Duration::from_secs(seconds)).ok().flatten()
 }
 
+/// `ssh-keyscan` lines' fingerprints: (type, fingerprint) from `ssh-keygen -lf -` lines such as
+/// "256 SHA256:abc… host (ED25519)", ED25519 first.
+fn fingerprints(listed: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = listed
+        .lines()
+        .filter_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            let kind = words.last()?.trim_matches(|c| c == '(' || c == ')');
+            Some((kind.to_string(), words.get(1).filter(|f| f.starts_with("SHA256:"))?.to_string()))
+        })
+        .collect();
+    out.sort_by_key(|(k, _)| match k.as_str() {
+        "ED25519" => 0,
+        "ECDSA" => 1,
+        _ => 2,
+    });
+    out
+}
+
+/// The host a target reaches and its port, as ssh resolves them (its config included).
+fn host_and_port(target: &str) -> Option<(String, String)> {
+    let out = run("ssh", &["-G", target], 5)?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let value = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k} ")).map(String::from));
+    Some((value("hostname")?, value("port").unwrap_or_else(|| "22".into())))
+}
+
+/// The machine's host keys, as it offers them now: (keyscan lines, [(type, fingerprint)]).
+fn scan_keys(host: &str, port: &str) -> Option<(String, Vec<(String, String)>)> {
+    let scanned = run("ssh-keyscan", &["-T", "5", "-p", port, host], 10)?;
+    let lines = String::from_utf8_lossy(&scanned.stdout).into_owned();
+    let mut cmd = std::process::Command::new("ssh-keygen");
+    cmd.args(["-lf", "-"]);
+    let listed = crate::setup::run(cmd, Some(lines.clone().into_bytes()), Duration::from_secs(5)).ok().flatten()?;
+    Some((lines, fingerprints(&String::from_utf8_lossy(&listed.stdout))))
+}
+
+/// "Trust build-server?": the key the machine offers, `{type, fingerprint, address}`, for the person to compare.
+fn host_key(target: &str) -> Option<Value> {
+    let (host, port) = host_and_port(target)?;
+    let (_, keys) = scan_keys(&host, &port)?;
+    let (kind, fingerprint) = keys.into_iter().next()?;
+    Some(json!({"type": kind, "fingerprint": fingerprint, "address": host}))
+}
+
+/// "Trust and connect": saves the machine's keys in ~/.ssh/known_hosts, only while it still offers `fingerprint`.
+fn trust_host(target: &str, fingerprint: &str) -> Result<Value, RemoteError> {
+    if !target_ok(target) {
+        return Err(err(HOST_HELP));
+    }
+    let Some((host, port)) = host_and_port(target) else { return Err(err("ssh couldn't read this machine's name.")) };
+    let Some((lines, keys)) = scan_keys(&host, &port) else {
+        return Err(err(format!("{host} didn't answer. Check that it is on and try again.")));
+    };
+    if !keys.iter().any(|(_, f)| f == fingerprint) {
+        return Err(err(format!("{host} now offers a different key, so Assieme saved none. Check it again.")));
+    }
+    let dir = crate::adapters::home().join(".ssh");
+    let file = dir.join("known_hosts");
+    let keep: String =
+        lines.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| format!("{l}\n")).collect();
+    let saved = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&file))
+        .and_then(|mut f| std::io::Write::write_all(&mut f, keep.as_bytes()));
+    saved.map_err(|e| err(format!("Couldn't save the key in ~/.ssh/known_hosts: {e}")))?;
+    Ok(json!({"ok": true}))
+}
+
 fn quote(s: &str) -> String {
     shlex::try_quote(s).map_or_else(|_| s.to_string(), |q| q.into_owned())
 }
@@ -752,6 +820,60 @@ impl Remotes {
         Ok(merged(&c, json!({"result": result})))
     }
 
+    /// `remote.test` with the key the machine offers when ssh doesn't know it or it changed ("Trust build-server?").
+    pub fn test_with_key(&self, target: &str) -> Result<Value, RemoteError> {
+        let mut got = self.test(target)?;
+        if matches!(got["result"].as_str(), Some("new_host_key" | "host_key_changed")) {
+            got["key"] = host_key(target.trim()).unwrap_or(Value::Null);
+        }
+        Ok(got)
+    }
+
+    /// "Installing Assieme's background service · 40%": the share of the install's steps done.
+    /// shortcut: counts whole steps, not bytes; read the copy's progress if a step takes long.
+    fn install_progress(&self, target: &str) -> Value {
+        let job = self.job(target.trim());
+        let steps = job["steps"].as_array().cloned().unwrap_or_default();
+        if steps.is_empty() {
+            return json!({"done": null, "total": null, "eta_s": null});
+        }
+        let done = steps.iter().filter(|s| s["state"] == "done").count();
+        json!({"done": done, "total": steps.len(), "eta_s": null})
+    }
+
+    /// "Stop and remove the install": the install stops before its next step, then what it copied to a machine it
+    /// added for the first time goes (assieme-core, its asm link and the assieme launcher in ~/.local/bin) and the
+    /// machine is forgotten here. A machine that had Assieme before keeps it.
+    fn install_stop(&self, target: &str) -> Result<Value, RemoteError> {
+        let target = target.trim().to_string();
+        if self.job(&target).is_null() {
+            return Err(err(format!("Assieme isn't installing on {target}.")));
+        }
+        self.job_edit(&target, |j| j["stop"] = json!(true));
+        self.spawn(move |me| {
+            // shortcut: a step already running finishes first (a copy can take minutes); kill it if that matters
+            for _ in 0..600 {
+                if me.job(&target)["done"] == true {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let job = me.job(&target);
+            if job["fresh"] != true {
+                return;
+            }
+            let remove = concat!(
+                r#"d="$HOME/.local/bin"; pkill -f "$d/assieme-core" 2>/dev/null; "#,
+                r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core""#
+            );
+            let _ = run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", &target, remove], 30);
+            if let Some(machine) = job["machine"].as_str().filter(|m| !m.is_empty()) {
+                me.forget(machine);
+            }
+        });
+        Ok(json!({"ok": true}))
+    }
+
     fn job(&self, target: &str) -> Value {
         self.state().jobs.get(target).cloned().unwrap_or(Value::Null)
     }
@@ -784,6 +906,9 @@ impl Remotes {
     fn run_setup(&self, target: &str) {
         let result = (|| -> Result<(), RemoteError> {
             for i in 0..3 {
+                if self.job(target)["stop"] == true {
+                    return Err(err("Stopped."));
+                }
                 self.job_edit(target, |j| j["steps"][i]["state"] = json!("doing"));
                 let machine = self.job(target)["machine"].as_str().unwrap_or_default().to_string();
                 match i {
@@ -849,7 +974,10 @@ impl Remotes {
             Some(m) if m["state"] == "needs_update" => {
                 self.asm_cli(&["machine", "update", m["name"].as_str().unwrap_or_default()])?;
             }
-            None => known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?),
+            None => {
+                known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?);
+                self.job_edit(target, |j| j["fresh"] = json!(true)); // Assieme wasn't there: Stop may remove it
+            }
             _ => {}
         }
         self.forget_cached();
@@ -958,13 +1086,16 @@ impl Remotes {
     }
 
     pub fn handlers(this: Arc<Remotes>) -> Handlers {
-        let table: [(&'static str, Method<Remotes>); 9] = [
+        let table: [(&'static str, Method<Remotes>); 12] = [
             ("remote.hosts", |me, _| {
                 Ok(json!({"ssh": ssh_hosts(), "tailscale": tailscale_hosts(), "machines": me.machines_view()}))
             }),
             ("remote.machines", |me, _| Ok(json!(me.machines_view()))),
             ("remote.check", |me, p| Ok(me.check(text(p, "machine"))?)),
-            ("remote.test", |me, p| Ok(me.test(text(p, "target"))?)),
+            ("remote.test", |me, p| Ok(me.test_with_key(text(p, "target"))?)),
+            ("remote.trust_host", |_, p| Ok(trust_host(text(p, "target").trim(), text(p, "fingerprint"))?)),
+            ("remote.install_progress", |me, p| Ok(me.install_progress(text(p, "target")))),
+            ("remote.install_stop", |me, p| Ok(me.install_stop(text(p, "target"))?)),
             ("remote.setup", |me, p| Ok(me.setup(text(p, "target"))?)),
             ("remote.job", |me, p| Ok(json!({"job": me.job(text(p, "target"))}))),
             ("remote.connect", |me, p| Ok(me.connect(text(p, "machine"))?)),
@@ -1135,5 +1266,15 @@ mod tests {
         for c in cases {
             assert_eq!(json!(parse_ssh(c["config"].as_str().unwrap())), c["hosts"], "{}", c["config"]);
         }
+    }
+
+    /// "ED25519 key fingerprint SHA256:…": the fingerprints ssh-keygen lists for a machine's keys, ED25519 first.
+    #[test]
+    fn host_key_fingerprints_put_ed25519_first() {
+        let listed = "3072 SHA256:rsaRSA build-server (RSA)\n256 SHA256:edEDed build-server (ED25519)\n\
+                      256 SHA256:ecEC build-server (ECDSA)\nnot a key line\n";
+        let got = fingerprints(listed);
+        let want = [("ED25519", "SHA256:edEDed"), ("ECDSA", "SHA256:ecEC"), ("RSA", "SHA256:rsaRSA")];
+        assert_eq!(got, want.map(|(k, f)| (k.to_string(), f.to_string())));
     }
 }

@@ -718,6 +718,46 @@ fn terminal_state(rt: &Runtime, address: &str) -> Result<Value, SetupError> {
     Ok(json!(if live { "running" } else { "finished" }))
 }
 
+/// (done, total) from an installer's last lines: "38 of 61 MB", "38.2MB/61MB" or "40%" (out of 100), the latest one.
+pub fn progress_words(screen: &str) -> Option<(f64, f64)> {
+    let bytes = Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*([kmg]i?b)?\s*(?:/|of)\s*(\d+(?:\.\d+)?)\s*([kmg]i?b)\b").unwrap();
+    let unit = |u: Option<&str>| match u.map(|u| u.to_lowercase().chars().next()) {
+        Some(Some('k')) => 1e3,
+        Some(Some('g')) => 1e9,
+        _ => 1e6,
+    };
+    let sized = bytes.captures_iter(screen).last().and_then(|c| {
+        let total_unit = unit(c.get(4).map(|m| m.as_str()));
+        let done_unit = c.get(2).map_or(total_unit, |m| unit(Some(m.as_str())));
+        let (done, total) = (c[1].parse::<f64>().ok()? * done_unit, c[3].parse::<f64>().ok()? * total_unit);
+        (total > 0.0 && done <= total).then_some((c.get(0)?.end(), done, total))
+    });
+    let pct = Regex::new(r"(\d{1,3}(?:\.\d+)?)\s?%").unwrap();
+    let percent = pct.captures_iter(screen).last().and_then(|c| {
+        let p = c[1].parse::<f64>().ok().filter(|p| *p <= 100.0)?;
+        Some((c.get(0)?.end(), p, 100.0))
+    });
+    // the one written last wins
+    [sized, percent].into_iter().flatten().max_by_key(|(at, ..)| *at).map(|(_, d, t)| (d, t))
+}
+
+/// When each install was first seen with progress, by address, for the time left.
+static PROGRESS_SEEN: LazyLock<Mutex<BTreeMap<String, (std::time::Instant, f64)>>> = LazyLock::new(Mutex::default);
+
+/// "Downloading Claude Code 38 of 61 MB, about 30 s left": `{done, total, eta_s}` read from the install terminal's
+/// screen; nulls while the installer shows no amounts.
+fn install_progress(rt: &Runtime, address: &str) -> Result<Value, SetupError> {
+    setup_terminal(rt, address)?;
+    let Some((done, total)) = progress_words(&rt.read(address, 30).unwrap_or_default()) else {
+        return Ok(json!({"done": null, "total": null, "eta_s": null}));
+    };
+    let mut seen = lock(&PROGRESS_SEEN);
+    let (since, first) = *seen.entry(address.to_string()).or_insert((std::time::Instant::now(), done));
+    let rate = (done - first) / since.elapsed().as_secs_f64().max(0.001);
+    let eta = (rate > 0.0 && since.elapsed().as_secs() >= 2).then(|| ((total - done) / rate).round() as i64);
+    Ok(json!({"done": done.round() as i64, "total": total.round() as i64, "eta_s": eta}))
+}
+
 fn install_stop(rt: &Runtime, address: &str) -> Result<Value, SetupError> {
     if setup_terminal(rt, address)?.is_some_and(|i| i["state"] == "live") {
         rt.kill(address).map_err(|e| SetupError::failed(e.message))?;
@@ -746,12 +786,13 @@ fn container_open() -> Value {
 
 /// The `setup.*` methods.
 pub fn handlers(rt: Runtime) -> Handlers {
-    let table: [(&'static str, Method<Runtime>); 15] = [
+    let table: [(&'static str, Method<Runtime>); 16] = [
         ("setup.commands", |_, _| Ok(agents())),
         ("setup.install_agent", |r, p| Ok(install_agent(r, arg(p, "agent")?)?)),
         ("setup.signin_agent", |r, p| signin(r, arg(p, "agent")?)),
         ("setup.terminal_state", |r, p| Ok(terminal_state(r, arg(p, "address")?)?)),
         ("setup.install_stop", |r, p| Ok(install_stop(r, arg(p, "address")?)?)),
+        ("setup.install_progress", |r, p| Ok(install_progress(r, arg(p, "address")?)?)),
         ("setup.connect_antigravity", |r, _| Ok(crate::antigravity::connect(r)?)),
         ("setup.status", |_, _| Ok(status())),
         ("setup.signin_outcome", |r, p| Ok(signin_outcome(r, arg(p, "agent")?, arg(p, "address")?))),

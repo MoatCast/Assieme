@@ -79,3 +79,14 @@ fn a_finished_sign_in_says_what_went_wrong_only_in_the_tool_s_words() {
     let (state, last) = signin_words("something broke\nexit status 2\n\n");
     assert_eq!((state, last.as_str()), ("failed", "exit status 2"));
 }
+
+/// "Downloading Claude Code 38 of 61 MB": the amounts an installer's last lines show, the latest one.
+#[test]
+fn install_progress_reads_the_installer_amounts() {
+    assert_eq!(progress_words("Downloading Claude Code 38 of 61 MB"), Some((38e6, 61e6)));
+    assert_eq!(progress_words("12.5MB/61MB\n40.0MiB / 61.0MiB"), Some((40e6, 61e6)));
+    assert_eq!(progress_words("512 kB of 2 MB"), Some((512e3, 2e6)));
+    assert_eq!(progress_words("##########  40%"), Some((40.0, 100.0)));
+    assert_eq!(progress_words("1 of 2 MB\n... 75%"), Some((75.0, 100.0)), "the one written last");
+    assert_eq!(progress_words("added 312 packages in 4s"), None);
+}

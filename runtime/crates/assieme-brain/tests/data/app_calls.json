@@ -223,6 +223,25 @@
   "keys": []
  },
  {
+  "method": "remote.install_progress",
+  "keys": [
+   "target"
+  ]
+ },
+ {
+  "method": "remote.install_stop",
+  "keys": [
+   "target"
+  ]
+ },
+ {
+  "method": "remote.trust_host",
+  "keys": [
+   "fingerprint",
+   "target"
+  ]
+ },
+ {
   "method": "review.folder_edits",
   "keys": [
    "role",
@@ -319,6 +338,12 @@
   "method": "setup.install_agent",
   "keys": [
    "agent"
+  ]
+ },
+ {
+  "method": "setup.install_progress",
+  "keys": [
+   "address"
   ]
  },
  {
