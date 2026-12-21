@@ -11,9 +11,9 @@ import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
-import { PLAIN_TEXT, AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
-import { errorText, NOT_YET, plural } from "./format";
+import { clock, errorText, NOT_YET, plural } from "./format";
 import { usePoll } from "./usePoll";
 
 const Refused = ({ text }: { text: string }) => {
@@ -22,8 +22,11 @@ const Refused = ({ text }: { text: string }) => {
 };
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
-/** Paper marks a check that was not run, like a note, with "!"; a running one shows the spinner. */
-const MARKS: Record<ReviewCheck["state"], ReactNode> = { ok: "✓", bad: "✕", warn: "!", running: <Spinner label={null} />, none: "!" };
+/** Paper's StatusMark for each check; the label is what a screen reader says before the check's words. */
+const MARKS: Record<ReviewCheck["state"], { state: Mark; label: string }> = {
+  ok: { state: "done", label: "Passed" }, bad: { state: "failed", label: "Problem" }, warn: { state: "note", label: "Note" },
+  running: { state: "checking", label: "Running" }, none: { state: "note", label: "Not checked" },
+};
 
 /** File names inside a check's words are set in the code face, as in Paper. */
 function rich(id: string, text: string): ReactNode {
@@ -31,14 +34,17 @@ function rich(id: string, text: string): ReactNode {
   if (conflicts) return <>{conflicts[1]}<code>{conflicts[2]}</code></>;
   const also = text.match(/^(\S+) also changed (.+)$/);
   if (also) return <><code>{also[1]}</code> also changed <code>{also[2]}</code></>;
+  const unsaved = text.match(/^(\S+)( has unsaved edits in its copy)$/);
+  if (unsaved) return <><code>{unsaved[1]}</code>{unsaved[2]}</>;
   return text;
 }
 
 function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
+  const mark = MARKS[check.state];
   return (
     <>
       <div className={`check check-${check.state}`}>
-        <span className="check-mark" aria-label={{ ok: "Passed", bad: "Problem", warn: "Note", running: "Running", none: "Not checked" }[check.state]}>{MARKS[check.state]}</span>
+        <span className="check-mark"><StatusMark state={mark.state} label={mark.label} /></span>
         <div className="check-body"><span>{rich(check.id, check.text)}{sub}</span>{links}</div>
       </div>
       {check.detail && <pre className="check-detail">{check.detail}</pre>}
@@ -46,6 +52,16 @@ function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: Rea
   );
 }
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** When an undo ends, as Paper writes it: "tomorrow, 14:32". */
+export function undoWhen(t: Date, now = new Date()): string {
+  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400e3);
+  return `${days === 0 ? "today" : days === 1 ? "tomorrow" : DAYS[t.getDay()]}, ${clock(t)}`;
+}
+const DAY_MS = 24 * 3600e3;
+
+/** Below this width the panel stacks, as Paper "Narrow window 750: review": a summary strip over the diff. */
+const NARROW = 640;
 
 type Dialog = "ask" | "discard" | "merge" | null;
 
@@ -53,7 +69,7 @@ type Dialog = "ask" | "discard" | "merge" | null;
 const UNSAVED_REFUSAL = /uncommitted changes in the same files/;
 
 /** Review, from Paper "Review: states" and "Main window: review in the panel": one agent's copy, its checks and diff,
- *  and what to do with it. */
+ *  and what to do with it in a footer pinned under the diff. */
 export default function Review({ team, role, pollMs = 5000, from = role, onBack, onMerged, onDiscarded }: {
   team: string;
   role: string;
@@ -75,9 +91,21 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
+  const [narrow, setNarrow] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
   const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
   const pv = usePreviews(pollMs);
+
+  useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+
+  useEffect(() => { if (dialog === "ask") document.getElementById("review-request")?.focus(); }, [dialog]); // after Sheet's own focus
 
   const refresh = usePoll(async (live) => {
     try {
@@ -86,7 +114,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
         loaded.current = true;
         setData(d);
-        setCheckedAt(new Date().toTimeString().slice(0, 5));
+        setCheckedAt(clock(new Date()));
       }
     } catch (e) {
       if (live() && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
@@ -115,18 +143,18 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     }
   };
 
-  // Paper "Main window: review in the panel": back to the agent, then the branch.
+  // Paper "Main window: review in the panel": back to the agent, then the task.
   const crumbs = (
     <div className="crumbs">
-      <button type="button" className="crumb" onClick={onBack}>‹ <span className="mono">{from}</span></button>
+      <button type="button" className="crumb" onClick={onBack}>‹ <code>{from}</code></button>
       <span className="crumb-sep">/</span>
       <strong>{title ?? data?.project ?? team}</strong>
     </div>
   );
   if (!data)
     return (
-      <div className="review">
-        <div className="review-bar-wrap"><div className="review-bar">{crumbs}</div></div>
+      <div className="review" ref={root}>
+        <div className="review-head">{crumbs}</div>
         {problem && <Refused text={problem} />}
       </div>
     );
@@ -134,7 +162,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const file = data.files.find((f) => f.path === picked) ?? data.files[0];
   const check = (id: string) => data.checks.find((c) => c.id === id);
   const blocked = check("conflicts")?.state === "bad" || !!check("uncommitted") || data.ahead === 0;
-  const tests = check("tests")?.state;
+  const testCheck = check("tests");
+  const tests = testCheck?.state;
   const working = data.agent.working;
   const merge = () => {
     forced.current = dialog === "merge";
@@ -160,35 +189,76 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     if (pr.url) await openLink(pr.url);
     setSent(pr.url ? `The pull request is open: ${pr.url}` : pr.detail ?? "");
   });
-  const link = (text: string, onClick: () => void) => <button type="button" className="check-link" disabled={busy} onClick={onClick}>{text}</button>;
-  /** The follow-up under a check that needs one. */
+  const link = (text: string, onClick: () => void) => <TextAction size="sm" className="check-link" disabled={busy} onClick={onClick}>{text}</TextAction>;
+  /** The follow-up beside a check that needs one. */
   const follow = (c: ReviewCheck): ReactNode => {
     if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, () => setDialog("ask"));
     if (c.id === "conflicts" && c.state === "bad") return link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)));
-    if (c.id === "uncommitted") return link("Show unsaved changes ›", () => void show(() => reviewUnsaved(team, role)));
+    if (c.id === "uncommitted") return link("Show unsaved edits ›", () => void show(() => reviewUnsaved(team, role)));
     return null;
   };
   const unsaved = UNSAVED_REFUSAL.test(problem);
   const showStep = (row: number, n: number, when: string | null) =>
     void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
 
+  // The footer, from Paper "Review: footer": the consequence over the keys, the key for the next step filled.
+  const until = undoWhen(new Date(Date.now() + DAY_MS));
+  const failing = testCheck?.failed ?? 0;
+  const ran = failing + (testCheck?.passed ?? 0);
+  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
+  const caption = <>Merging stops <code>{role}</code> and cleans up its copy. You can undo it until {until}.</>;
+  const line = open === 0 && tests === "bad"
+    ? <>{failing ? `${failing} of ${ran} tests fail` : "The tests fail"}. Merge asks first, in “{failWords}”.</>
+    : caption;
+  const nextKey = open > 0
+    ? <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>
+    : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={() => setDialog("ask")}>Ask {role} to fix it</Key>
+    : null;
+  const mergeKey = (
+    <Key kind={nextKey ? "secondary" : "primary"} disabled={busy || blocked}
+      onClick={() => (tests === "bad" || tests === "running" || working ? setDialog("merge") : void merge())}>
+      Merge into {data.base}
+    </Key>
+  );
+  const discardLabel = <>Discard <code>{role}</code>’s work…</>;
+
+  const checks = data.checks.map((c) => c.id === "own-files" && c.state === "warn"
+    ? c.text.split("; ").map((seg) => {
+      const other = seg.match(/^(\S+) also changed/)?.[1];
+      return <ReviewCheckRow key={seg} check={{ ...c, text: seg }}
+        links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
+    })
+    : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
+    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />);
+  const comments = open > 0 && (
+    <div className="check check-warn">
+      <span className="check-mark"><StatusMark state="note" label="Note" /></span>
+      <div className="check-body"><span>{plural(open, "reviewer comment")} open</span>
+        {link("Show ›", () => pick(data.notes[0].file))}</div>
+    </div>
+  );
+  const evidence = (
+    <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
+      onShowStep={showStep}
+      onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
+      onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh()} />
+  );
+  const counts = (f: { add: number; del: number }) => (
+    <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
+  );
+  const checkedLine = checkedAt && (
+    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {plural(data.ahead, "change")} · {plural(data.files.length, "file")}</>}</span></div>
+  );
+
   return (
-    <div className="review">
-      <div className="review-bar-wrap">
-        <div className="review-bar">
-          {crumbs}
-          {open > 0 && <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>}
-          <Key kind={open ? "secondary" : "primary"} disabled={busy || blocked}
-            onClick={() => (tests === "bad" || tests === "running" || working ? setDialog("merge") : void merge())}>
-            Merge into {data.base}
-          </Key>
-          <TextAction disabled={busy} onClick={() => setDialog("discard")}>Discard changes</TextAction>
-          <MenuButton label="•••" className="more" ariaLabel="More" align="end" width={240}>
-            <MenuItem onSelect={() => setDialog("ask")}>Ask for changes</MenuItem>
-            <MenuItem disabled={busy || data.ahead === 0} onSelect={() => void pullRequest()}>Open pull request</MenuItem>
-          </MenuButton>
-        </div>
-        <p className="merge-caption">Merging stops <code>{role}</code> and cleans up its copy. You can undo it for 24 hours.</p>
+    <div className={`review${narrow ? " narrow" : ""}`} ref={root}>
+      <div className="review-head">
+        {crumbs}
+        <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
+          <MenuItem onSelect={() => setDialog("ask")}>Ask for changes</MenuItem>
+          <MenuItem disabled={busy || data.ahead === 0} onSelect={() => void pullRequest()}>Open pull request</MenuItem>
+          {narrow && <MenuItem disabled={busy} onSelect={() => setDialog("discard")}>{discardLabel}</MenuItem>}
+        </MenuButton>
       </div>
       {unsaved ? (
         <div className="refused" role="alert">
@@ -197,46 +267,46 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         </div>
       ) : problem && <Refused text={problem} />}
       <div className="review-body">
-        <aside className="review-side">
-          <div className="side-group title">
-            {title ? <h1 className="task">{title}</h1> : <h1>{role}</h1>}
-            <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
+        {narrow ? (
+          <div className="review-strip">
+            {checkedLine}
+            <div className="strip-checks">{checks}{comments}</div>
+            {evidence}
+            <PreviewGroup team={team} role={role} pv={pv} />
+            <div className="strip-files" role="group" aria-label="Files">
+              {data.files.map((f) => (
+                <button key={f.path} type="button" className={`file-chip${f === file ? " on" : ""}`} aria-current={f === file} title={f.path}
+                  onClick={() => pick(f.path)}>
+                  <span className="file-path">{f.path.split("/").pop()}</span>{counts(f)}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="side-group">
-            {checkedAt && <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}</span></div>}
-            {data.checks.map((c) => c.id === "own-files" && c.state === "warn"
-              ? c.text.split("; ").map((seg) => {
-                const other = seg.match(/^(\S+) also changed/)?.[1];
-                return <ReviewCheckRow key={seg} check={{ ...c, text: seg }}
-                  links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
-              })
-              : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
-              : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />)}
-            {open > 0 && (
-              <div className="check check-warn">
-                <span className="check-mark">!</span>
-                <div className="check-body"><span>{open === 1 ? "1 reviewer comment open" : `${open} reviewer comments open`}</span>
-                  {link("Show ›", () => pick(data.notes[0].file))}</div>
-              </div>
-            )}
-          </div>
-          <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
-            onShowStep={showStep}
-            onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
-            onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh()} />
-          <PreviewGroup team={team} role={role} pv={pv} />
-          <div className="side-group files">
-            <h2>Files</h2>
-            {data.files.map((f) => (
-              <button key={f.path} type="button" className={`file${f === file ? " on" : ""}`} aria-current={f === file}
-                onClick={() => pick(f.path)}>
-                <span className="file-path">{f.path}</span>
-                <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
-              </button>
-            ))}
-            {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
-          </div>
-        </aside>
+        ) : (
+          <aside className="review-side">
+            <div className="side-group title">
+              {title ? <h1 className="task">{title}</h1> : <h1>{role}</h1>}
+              <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
+            </div>
+            <div className="side-group">
+              {checkedLine}
+              {checks}
+              {comments}
+            </div>
+            {evidence}
+            <PreviewGroup team={team} role={role} pv={pv} />
+            <div className="side-group files">
+              <h2>Files</h2>
+              {data.files.map((f) => (
+                <button key={f.path} type="button" className={`file${f === file ? " on" : ""}`} aria-current={f === file}
+                  onClick={() => pick(f.path)}>
+                  <span className="file-path">{f.path}</span>{counts(f)}
+                </button>
+              ))}
+              {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
+            </div>
+          </aside>
+        )}
         <main className="review-main">
           {view ? ("diff" in view ? <ViewPane view={view} onBack={() => setView(null)} /> : <StepPane step={view} onBack={() => setView(null)} />) : (
             <>
@@ -245,7 +315,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                 <>
                   <div className="file-head">
                     <span className="file-name">{file.path}</span>
-                    <span className="count">{file.add > 0 && <i className="add">+{file.add}</i>} {file.del > 0 && <i className="del">−{file.del}</i>}</span>
+                    {counts(file)}
                     <div className="grow" />
                     <button type="button" className="open-editor" disabled={file.missing} onClick={() => act(() => {
                       const parsed = data.diff ? fileIn(parseDiff(data.diff), file.path) : undefined;
@@ -259,11 +329,18 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           )}
         </main>
       </div>
+      <footer className="review-foot">
+        {!narrow && <TextAction className="review-discard" disabled={busy} onClick={() => setDialog("discard")}>{discardLabel}</TextAction>}
+        <div className="review-foot-end">
+          <p className="review-foot-line">{line}</p>
+          <div className="review-keys">{mergeKey}{nextKey}</div>
+        </div>
+      </footer>
 
       {dialog === "ask" && (
-        <Sheet title={<>What should <code>{role}</code> change?</>} onClose={() => !busy && setDialog(null)}
+        <Sheet size="md" close title={<>What should <code>{role}</code> change?</>} onClose={() => !busy && setDialog(null)}
           actions={<>
-            <TextAction disabled={busy} onClick={() => setDialog(null)}>Cancel</TextAction>
+            <TextAction size="sm" disabled={busy} onClick={() => setDialog(null)}>Cancel</TextAction>
             <Key kind="primary" disabled={busy || !request.trim()} onClick={() => act(async () => {
               const r = await reviewAsk(team, role, request);
               setRequest("");
@@ -271,8 +348,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               refresh();
             })}>Send to {role}</Key>
           </>}>
-          <textarea {...PLAIN_TEXT} className="review-ask" aria-label="Your request" autoFocus rows={4} value={request}
-            onChange={(e) => setRequest(e.target.value)} />
+          <TextField id="review-request" aria-label="Your request" lines={4} value={request} onChange={setRequest} />
         </Sheet>
       )}
       {dialog === "discard" && (
@@ -281,20 +357,20 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             <Key disabled={busy} onClick={() => act(async () => {
               const r = await reviewDiscard(team, role, data.tip);
               onDiscarded(r.problem ?? `Discarded ${role}'s work.${r.unsaved ? " Its unsaved changes are kept in git." : ""}`);
-            })}>Discard</Key>
+            })}>Discard {plural(data.ahead, "change")}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>
-          <p>This stops <code>{role}</code> and removes its copy, including its {plural(data.ahead, "change")} and any unsaved edits.</p>
+          <p>This stops <code>{role}</code> and removes its copy. Undo brings back its {plural(data.ahead, "change")} and its unsaved edits until {until}, from its row in Activity.</p>
         </Sheet>
       )}
       {dialog === "merge" && (
-        <Sheet title={tests === "bad" ? "The tests fail in this copy" : tests === "running" ? "The tests are still running" : <><code>{role}</code> is still working</>}
+        <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : <><code>{role}</code> is still working</>}
           onClose={() => !busy && setDialog(null)}
           actions={<>
-            <Key disabled={busy} onClick={() => void merge()}>Merge anyway</Key>
+            <Key disabled={busy} onClick={() => void merge()}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Not yet</Key>
           </>}>
-          <p>Merging also stops <code>{role}</code> and cleans up its copy.</p>
+          <p>{tests === "bad" && failing ? `${failing} of ${ran} tests fail. ` : ""}Merging also stops <code>{role}</code> and cleans up its copy. You can undo this until {until}, from its row in Activity.</p>
         </Sheet>
       )}
       {sent && <Notice key={sent} ms={6000} onDone={() => setSent("")}>{sent}</Notice>}
@@ -302,3 +378,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     </div>
   );
 }
+
+/** The ••• of Paper IconButton, as the label of a menu's button. */
+const Dots = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <g fill="currentColor"><circle cx="3" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="13" cy="8" r="1.5" /></g>
+  </svg>
+);

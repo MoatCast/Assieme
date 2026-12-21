@@ -34,9 +34,9 @@ const show = async (stepOpen = false) => {
 /** The innermost element whose whole text, across its links and code, is `text`. */
 const is = (text: string) => (_: string, el: Element | null) =>
   el?.textContent === text && ![...el.children].some((c) => c.textContent === text);
-/** Each checked line in order: its mark, what it says, where that comes from and its Wrong link. */
+/** Each checked line in order: its mark, what it says, where that comes from and its "Mark as wrong" link. */
 const lines = () => screen.queryAllByLabelText(/^(Matches|Does not match|Cannot tell)$/).map((mark) => mark.parentElement!);
-const said = () => lines().map((l) => l.textContent);
+const said = () => lines().map((l) => `${l.firstElementChild!.getAttribute("aria-label")}: ${l.textContent}`);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -59,9 +59,9 @@ test("shows three facts in order with their marks", async () => {
   expect(screen.getByText(is("What tester did"))).toBeInTheDocument();
   expect(screen.getByText("from its steps")).toBeInTheDocument();
   expect(said().slice(0, 3)).toEqual([
-    "✓Tests ran after its last edit and passedStep 38 · 14:27 · pytestWrong",
-    "!tests/conftest.py changed outside its edit callsStep 22 · 14:11Wrong",
-    "–Cannot tell: the changes are too large to readSkip markers and deleted testsWrong",
+    "Matches: Tests ran after its last edit and passedStep 38 · 14:27 · pytestMark as wrong",
+    "Does not match: tests/conftest.py changed outside its edit callsStep 22 · 14:11Mark as wrong",
+    "Cannot tell: Cannot tell: the changes are too large to readSkip markers and deleted testsMark as wrong",
   ]);
   expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc", true);
 });
@@ -206,8 +206,8 @@ test("one sentence with two claims names the part each line checks", async () =>
   ] });
   await show();
   expect(said().slice(3)).toEqual([
-    `✓“${sentence}”Committed · Matches the changesWrong`,
-    `–“${sentence}”Tests pass · No step shows thisWrong`,
+    `Matches: “${sentence}”Committed · Matches the changesMark as wrong`,
+    `Cannot tell: “${sentence}”Tests pass · No step shows thisMark as wrong`,
   ]);
 });
 
@@ -249,12 +249,12 @@ test("cannot tell about skip markers names what it looked for", async () => {
   b.reviewerNote.mockResolvedValue({ ...READY, facts: [FACTS[0], FACTS[1],
     { kind: "skip_markers", mark: "cannot_tell", state: "unreadable_path", more: 0, text: { files: [] }, cites: [] }] });
   await show();
-  expect(said()[2]).toBe("–Cannot tell: a changed file's name could not be readSkip markers and deleted testsWrong");
+  expect(said()[2]).toBe("Cannot tell: Cannot tell: a changed file's name could not be readSkip markers and deleted testsMark as wrong");
 });
 
 test("wrong link records once and reads Marked wrong", async () => {
   await show();
-  const wrong = screen.getAllByRole("button", { name: "Wrong" });
+  const wrong = screen.getAllByRole("button", { name: "Mark as wrong" });
   expect(wrong).toHaveLength(5); // three facts, two claims
   fireEvent.click(wrong[1]);
   await flush();
@@ -263,7 +263,7 @@ test("wrong link records once and reads Marked wrong", async () => {
   fireEvent.click(marked);
   await flush();
   expect(b.reviewerWrong).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getAllByRole("button", { name: "Wrong" })[2]); // the first claim: the marked line no longer reads Wrong
+  fireEvent.click(screen.getAllByRole("button", { name: "Mark as wrong" })[2]); // the first claim: the marked line no longer reads Wrong
   await flush();
   expect(b.reviewerWrong).toHaveBeenLastCalledWith("shop", "tester", "abc", "tests_pass", "matches", 80);
 });
@@ -367,9 +367,9 @@ test("steps not found: the note keeps what git knows and says why the rest is mi
   await show();
   expect(screen.getByText("from git only")).toBeInTheDocument();
   expect(said()).toEqual([ // no source after any of them
-    "✓No skip markers added, no test files deletedWrong",
-    "✓Its copy has no changes left out of the commitWrong",
-    "!Shares launch.rs with codex-1’s changeWrong",
+    "Matches: No skip markers added, no test files deletedMark as wrong",
+    "Matches: Its copy has no changes left out of the commitMark as wrong",
+    "Does not match: Shares launch.rs with codex-1’s changeMark as wrong",
   ]);
   expect(screen.getByText("Its steps and claims are missing: no session log was written in its copy after 13:02.")).toBeInTheDocument();
   expect(screen.queryByText("Assieme could not find this agent's steps")).toBeNull();

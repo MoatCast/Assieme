@@ -48,7 +48,7 @@ test("a doing card shows its agent, and its fix when the agent needs you", async
     card("1", { status: "doing", agent: { role: "builder-1", state: "working", since_s: 120, detail: "", fix: null, reachable: true } }),
     card("2", { status: "doing", role: "builder-3", agent: { role: "builder-3", state: "stuck", since_s: 1080, detail: "", fix, reachable: true } }),
   ]));
-  expect(screen.getByTestId("task-1").textContent).toContain("working for 2 min");
+  expect(screen.getByTestId("task-1").textContent).toContain("Working for 2 min");
   const stuck = screen.getByTestId("task-2");
   expect(stuck.className).toContain("needs");
   expect(stuck.textContent).toContain("seems stuck · 18 min");
@@ -100,7 +100,7 @@ test("no team offers New team, and a new refresh key reads again", async () => {
   await flush();
   expect(b.boardGet).toHaveBeenCalledTimes(2);
   expect(screen.getByText("No tasks yet")).toBeInTheDocument();
-  fireEvent.click(column("To do").getByRole("button", { name: "New task" }));
+  fireEvent.click(column("To do").getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
 });
 
@@ -112,9 +112,9 @@ test("a card's menu moves it to another column, or removes it, and each change c
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do", "✓Doing", "Review", "Done" + "builder-1 is told the task is done"]);
-  expect((menu.getByRole("menuitemradio", { name: "Doing" }) as HTMLButtonElement)).toBeDisabled();
-  fireEvent.click(menu.getByRole("menuitemradio", { name: "Review" }));
+  expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do⌘1", "✓Doing⌘2", "Review⌘3", "Done builder-1 is told the task is done⌘4"]);
+  expect((menu.getByRole("menuitemradio", { name: /^Doing/ }) as HTMLButtonElement)).toBeDisabled();
+  fireEvent.click(menu.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
   expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "review");
   expect(screen.queryByRole("menu")).toBeNull();
@@ -127,7 +127,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Remove/ }));
   await flush();
   expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
   expect(screen.getByRole("status").textContent).toContain("Removed “task 1”.");
@@ -148,7 +148,7 @@ test("the undo toast stays as long as the brain keeps the undo: 30 s", async () 
     b.boardRemove.mockResolvedValue({ ok: true });
     await open(BOARD([card("1")]));
     fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove/ }));
     await flush();
     await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
     expect(screen.getByRole("status")).toBeInTheDocument();
@@ -269,10 +269,10 @@ test("a review card previews its branch: start, then open and stop, or see why i
   expect(b.previewStart).toHaveBeenCalledWith("shop", "builder-1", null, false, null);
   await flush();
   const two = screen.getByTestId("task-2");
-  expect(two.textContent).toContain("Running at localhost:5175");
+  expect(two.textContent).toContain("Preview running at localhost:5175");
   fireEvent.click(within(two).getByRole("button", { name: "Open preview" }));
   expect(b.openLink).toHaveBeenCalledWith("http://localhost:5175");
-  fireEvent.click(within(two).getByRole("button", { name: "Stop" }));
+  fireEvent.click(within(two).getByRole("button", { name: "Stop preview" }));
   await flush();
   expect(b.previewStop).toHaveBeenCalledWith("shop", "builder-2");
   const three = screen.getByTestId("task-3");
@@ -286,9 +286,9 @@ test("faces: a card's agent chip shows its musician", async () => { // step 31
   expect(within(screen.getByTestId("task-2")).getByRole("img", { name: "builder-3, bass, needs you" })).toBeInTheDocument();
 });
 
-test("New task sits in the Board's own header", async () => {
+test("New task sits in the To do column's head", async () => {
   const { task } = await open(BOARD([card("1")]));
-  const head = screen.getByRole("heading", { name: "Retry with backoff" }).parentElement!.parentElement!;
+  const head = screen.getByRole("heading", { name: "To do" }).parentElement!;
   fireEvent.click(within(head).getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
 });
@@ -298,11 +298,11 @@ test("a second change restarts the toast, and a team switch clears it", async ()
   const { rerender, term, review, task, neu } = await open(BOARD([card("1", { status: "doing" })]));
   const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   more();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Review" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
   const first = screen.getByRole("status");
   more();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "To do" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^To do/ }));
   await flush();
   expect(screen.getByRole("status")).not.toBe(first); // a new toast, so its wait starts again
   expect(screen.getByRole("status").textContent).toContain("Moved to To do.");
@@ -316,7 +316,7 @@ test("an older service says so plainly on a card", async () => {
   b.boardMoveTell.mockRejectedValue(new Error("no method board.move"));
   await open(BOARD([card("1")]));
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Review" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
   expect(screen.getByRole("status").textContent).toBe("This action isn’t available yet. Update Assieme to use it.");
 });

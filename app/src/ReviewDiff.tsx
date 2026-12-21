@@ -6,7 +6,7 @@ import {
 import "react-diff-view/style/index.css";
 import { type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView } from "./bridge";
 import { plural } from "./format";
-import { Key, TextAction } from "./ui";
+import { StatusMark, TextAction } from "./ui";
 import "./Review.css";
 
 /** The diff viewer of Review: one agent's change file by file, a check's view, and a step opened from the evidence note. */
@@ -18,13 +18,24 @@ function NoteCard({ note, role, away, busy, onAct }: {
   busy: boolean;
   onAct: (id: string, action: "fix" | "ignore") => void;
 }) {
+  // Paper "Review: a note for a line no longer in the diff": the mark, "commented on", and Hide in place of Ignore.
+  if (away)
+    return (
+      <div className="note away">
+        <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on line {note.line}, which this change no longer includes:</span></div>
+        <div className="note-text">{note.text}</div>
+        <div className="note-actions">
+          <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</TextAction>
+          <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Hide</TextAction>
+        </div>
+      </div>
+    );
   return (
     <div className="note">
-      <div className="note-head"><span className="mono">{note.author}</span> on line {note.line}{away ? ", which this change no longer includes" : ""}</div>
+      <div className="note-head"><span><code>{note.author}</code> on line {note.line}</span></div>
       <div className="note-text">{note.text}</div>
       <div className="note-actions">
-        <Key size="sm" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</Key>
-        <TextAction className="note-ignore" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Ignore</TextAction>
+        <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Ignore</TextAction>
       </div>
     </div>
   );
@@ -82,7 +93,7 @@ export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => voi
   }, [view.diff]);
   return (
     <>
-      <div className="view-head"><strong>{view.title}</strong><span className="grow" /><TextAction onClick={onBack}>Back to the changes</TextAction></div>
+      <div className="view-head"><strong>{view.title}</strong><span className="grow" /><TextAction size="sm" onClick={onBack}>Back to the changes</TextAction></div>
       {view.files.length > 0 && <p className="view-files">{view.files.join(", ")}</p>}
       <div className="diff-area">
         {files.length === 0 ? <p className="diff-message">This change has no lines to show.</p> : files.map((f) => (

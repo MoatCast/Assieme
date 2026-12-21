@@ -117,18 +117,21 @@ test("a note sits under its line; one whose line has gone sits at the top", asyn
   expect(screen.getByText("logs nothing").closest(".note")!.parentElement).toHaveClass("diff-area");
 });
 
-test("Ignore calls the brain", async () => {
+test("Ignore on a note under its line, and Hide on one whose line has gone, call the brain", async () => {
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Ignore" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
   await flush();
-  expect(b.reviewNote).toHaveBeenCalledWith("shop", "builder-1", "n2", "ignore");
+  expect(b.reviewNote).toHaveBeenCalledWith("shop", "builder-1", "n1", "ignore");
+  fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+  await flush();
+  expect(b.reviewNote).toHaveBeenLastCalledWith("shop", "builder-1", "n2", "ignore");
 });
 
-test("Ask to fix sends and confirms", async () => {
+test("Ask to fix on a note whose line has gone sends and confirms", async () => {
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
   await flush();
-  expect(b.reviewNote).toHaveBeenCalledWith("shop", "builder-1", "n1", "fix");
+  expect(b.reviewNote).toHaveBeenCalledWith("shop", "builder-1", "n2", "fix");
   expect(screen.getByText("Sent the note to builder-1.")).toBeInTheDocument();
 });
 
@@ -149,7 +152,8 @@ test("failing tests and a working agent ask first", async () => {
   await click("Merge into main");
   expect(b.reviewMerge).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog", { name: "The tests fail in this copy" })).toBeInTheDocument();
-  expect(within(screen.getByRole("dialog")).getByText(/Merging also stops/).textContent).toBe("Merging also stops builder-1 and cleans up its copy.");
+  expect(within(screen.getByRole("dialog")).getByText(/Merging also stops/).textContent).toMatch(
+    /^Merging also stops builder-1 and cleans up its copy\. You can undo this until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
   await click("Merge anyway");
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
 });
@@ -201,12 +205,14 @@ test("no Details without a detail", async () => {
 
 test("Discard asks first and says what goes", async () => {
   await open();
-  await click("Discard changes");
-  expect(within(screen.getByRole("dialog")).getByText(/This stops/).textContent).toBe("This stops builder-1 and removes its copy, including its 3 changes and any unsaved edits.");
+  await click("Discard builder-1’s work…");
+  expect(screen.getByRole("dialog", { name: "Discard builder-1’s work?" })).toBeInTheDocument();
+  expect(within(screen.getByRole("dialog")).getByText(/This stops/).textContent).toMatch(
+    /^This stops builder-1 and removes its copy\. Undo brings back its 3 changes and its unsaved edits until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
   await click("Keep it");
   expect(b.reviewDiscard).not.toHaveBeenCalled();
-  await click("Discard changes");
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard" }));
+  await click("Discard builder-1’s work…");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
   expect(b.reviewDiscard).toHaveBeenCalledWith("shop", "builder-1", "abc");
   expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1's work.");
@@ -347,7 +353,7 @@ test("with no comment open, Merge is the filled key, with what follows under it"
   await open();
   expect(screen.queryByText(/reviewer comment/)).toBeNull();
   expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
-  expect(screen.getByText(/You can undo it for 24 hours\./).textContent).toBe("Merging stops builder-1 and cleans up its copy. You can undo it for 24 hours.");
+  expect(screen.getByText(/You can undo it until/).textContent).toMatch(/^Merging stops builder-1 and cleans up its copy\. You can undo it until tomorrow, \d\d:\d\d\.$/);
 });
 
 const FAILING = [
@@ -372,10 +378,13 @@ test("each check that needs a follow-up links to it", async () => {
   expect(b.reviewCompare).toHaveBeenCalledWith("shop", "builder-1", "builder-2");
   expect(screen.getByText("Compared with builder-2")).toBeInTheDocument();
   await click("Back to the changes");
-  await click("Show unsaved changes ›");
+  await click("Show unsaved edits ›");
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
   await click("Back to the changes");
-  await click("Ask builder-1 to fix it");
+  const [inCheck, inFooter] = screen.getAllByRole("button", { name: "Ask builder-1 to fix it" });
+  expect(inFooter).toHaveClass("ui-key-primary"); // failing tests: asking for the fix is the next step
+  fireEvent.click(inCheck);
+  await flush();
   expect(screen.getByRole("dialog", { name: "What should builder-1 change?" })).toBeInTheDocument();
 });
 

@@ -76,7 +76,7 @@ test("a preview that didn't start says why, shows its last lines, and names what
   await flush();
   expect(screen.getByText("The preview didn’t start")).toBeInTheDocument();
   expect(screen.getByText("sh: vite: command not found")).toBeInTheDocument();
-  expect(screen.getByText(/’s copy, which downloads its packages/).textContent).toBe("Runs npm install in builder-1’s copy, which downloads its packages.");
+  expect(screen.getByText(/opens first and lists any script/).textContent).toBe("Runs npm install in builder-1’s copy. “Start builder-1’s preview?” opens first and lists any script the agent changed.");
   fireEvent.click(screen.getByRole("button", { name: "Install and try again" }));
   await flush();
   expect(b.previewStart).toHaveBeenCalledWith("shop", "builder-1", null, true, null);
@@ -108,7 +108,7 @@ test("an agent's first preview shows every changed script it runs, links to the 
   expect(sheet.querySelector(".preview-steps")!.textContent).toBe(
     "npm install" + "postinstall, changed in this copy:" + "node scripts/setup.js" +
     "npm run dev" + "dev, changed in this copy:" + "next dev --turbo");
-  expect(sheet.textContent).toContain("builder-1 changed the postinstall and dev scripts in its copy. Read them before you run them.");
+  expect(sheet.textContent).toContain("builder-1 changed the postinstall and dev scripts in its copy. Read the changes before you run them.");
   expect(sheet.textContent).toContain("npm install comes first");
   const run = within(sheet).getByRole("button", { name: "Start preview" });
   expect(document.activeElement).not.toBe(run); // read first
@@ -142,14 +142,15 @@ test("with nothing changed, Start preview has the focus and the main script is s
   expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("button", { name: "Start preview" }));
 });
 
-test("Cancel runs nothing", async () => {
+test("Not now runs nothing, and the scripts are said to match main", async () => {
   b.previewStart.mockResolvedValueOnce({ ...P({ state: "confirm", url: null }), changed: [], fingerprint: "f1",
     steps: [{ line: "npm run dev", scripts: [] }] });
   render(<Harness />);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("dialog").textContent).toContain("Scripts match main.");
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(b.previewStart).toHaveBeenCalledTimes(1);
 });

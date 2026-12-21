@@ -3,14 +3,15 @@ import {
   reviewRunTests, reviewerChoose, reviewerLater, reviewerNote, reviewerSources, reviewerWrong,
   type CheckedClaim, type Cite, type Fact, type Mark, type ReviewerNote, type ReviewerSource,
 } from "./bridge";
-import { Key, TextAction } from "./ui";
+import { Key, StatusMark, TextAction, type Mark as MarkState } from "./ui";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
 
 /** How often the panel asks again while the claims are being listed or the agent is still working. */
 const PENDING_MS = 3000;
 
-const MARKS: Record<Mark, string> = { matches: "✓", mismatch: "!", cannot_tell: "–" };
+/** Paper StatusMark for each mark: a claim it could not check is the dashed ring of a check not made. */
+const MARKS: Record<Mark, MarkState> = { matches: "done", mismatch: "note", cannot_tell: "pending" };
 
 const SHORT: Record<Exclude<ReviewerNote["state"], "ready">, string> = {
   working: "The agent is still working",
@@ -119,7 +120,7 @@ function CiteText({ fact, cite, named, open }: { fact: Fact; cite: Cite; named: 
 function Wrong({ marked, onMark }: { marked: boolean; onMark: () => void }) {
   return (
     <button type="button" className={`evidence-wrong${marked ? " marked" : ""}`} aria-disabled={marked} onClick={() => !marked && onMark()}>
-      {marked ? "Marked wrong" : "Wrong"}
+      {marked ? "Marked wrong" : "Mark as wrong"}
     </button>
   );
 }
@@ -135,7 +136,7 @@ function Line({ mark, text, cite, cited, marked, onMark, after }: {
 }) {
   return (
     <div className={`evidence-line evidence-${mark}${cited ? " cited" : ""}`}>
-      <span className="evidence-mark" aria-label={{ matches: "Matches", mismatch: "Does not match", cannot_tell: "Cannot tell" }[mark]}>{MARKS[mark]}</span>
+      <span className="evidence-mark" aria-label={{ matches: "Matches", mismatch: "Does not match", cannot_tell: "Cannot tell" }[mark]}><StatusMark state={MARKS[mark]} /></span>
       <div className="evidence-body">
         <div className="evidence-text">{text}</div>
         <div className="evidence-foot">
@@ -221,7 +222,7 @@ function Choice({ cap, current, onChoose, onNotNow }: {
 }
 
 /** The brain's evidence note, from Paper "Main window: review with an evidence note (row D, 7 Dec)": what the agent
- *  did, from its steps, and what it said, each claim checked. Every line cites its step and has a Wrong link. */
+ *  did, from its steps, and what it said, each claim checked. Every line cites its step and has a "Mark as wrong" link. */
 export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, onShowDiff, onNote, onTestsStarted }: {
   team: string;
   role: string;

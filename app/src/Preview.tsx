@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
-import { PLAIN_TEXT, Key, Spinner, TextAction } from "./ui";
-import useModal from "./useModal";
+import { Key, Sheet, StatusMark, TextAction, TextField } from "./ui";
 import "./Preview.css";
 import { andList, errorText } from "./format";
 
@@ -137,8 +136,8 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
 }
 
 
-/** Paper "v2 — Preview: states", row 4: what runs, shown before an agent's first preview, since the agent may have
- *  written it. */
+/** Paper "Preview: states", the confirmation before an agent's first preview: what runs, since the agent may have
+ *  written it. When the agent changed a script it runs, "See the changes" is the filled key. */
 function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   p: Preview;
   busy: boolean;
@@ -147,55 +146,53 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   onSee: () => void;
   onRun: () => void;
 }) {
-  const { ref: dialog, onKeyDown } = useModal(onCancel, []);
   const changed = p.changed ?? [];
-  useEffect(() => (changed.length ? dialog.current : dialog.current?.querySelector<HTMLElement>(".ui-key-primary"))?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const scripts = changed.filter((n) => n !== "manage.py");
   const what = [scripts.length ? `the ${andList(scripts)} script${scripts.length > 1 ? "s" : ""}` : "",
     changed.includes("manage.py") ? "manage.py" : ""].filter(Boolean);
   const many = scripts.length > 1 || what.length > 1;
   return (
-    <div className="ui-scrim">
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-confirm-title" ref={dialog} tabIndex={-1} onKeyDown={onKeyDown}>
-        <h2 id="preview-confirm-title" className="ui-sheet-title">Start <code>{p.role}</code>’s preview?</h2>
-        <div className="ui-sheet-body">
-          <p>This runs in <code>{p.role}</code>’s copy with your permissions, not the agent’s:</p>
-          <div className="preview-steps">
-            {(p.steps ?? []).map((step) => (
-              <Fragment key={step.line}>
-                <div>{step.line}</div>
-                {step.scripts.map((s) => (
-                  <Fragment key={s.name}>
-                    <div className="preview-label">{s.name}{s.changed ? ", changed in this copy:" : ":"}</div>
-                    <div className="preview-script">{s.runs}</div>
-                  </Fragment>
-                ))}
-              </Fragment>
-            ))}
+    <Sheet title={<>Start <code>{p.role}</code>’s preview?</>} onClose={onCancel}
+      actions={<>
+        <TextAction size="sm" onClick={onCancel}>Not now</TextAction>
+        {what.length > 0 ? <>
+          <Key disabled={busy} onClick={onRun}>Start preview</Key>
+          <Key kind="primary" onClick={onSee}>See the changes</Key>
+        </> : <Key kind="primary" disabled={busy} onClick={onRun}>Start preview</Key>}
+      </>}>
+      <div className="preview-sheet">
+        <p>This runs in <code>{p.role}</code>’s copy with your permissions, not the agent’s:</p>
+        <div className="preview-steps">
+          {(p.steps ?? []).map((step) => (
+            <Fragment key={step.line}>
+              <div>{step.line}</div>
+              {step.scripts.map((s) => (
+                <Fragment key={s.name}>
+                  <div className="preview-label">{s.name}{s.changed ? ", changed in this copy:" : ":"}</div>
+                  <div className="preview-script">{s.runs}</div>
+                </Fragment>
+              ))}
+            </Fragment>
+          ))}
+        </div>
+        {p.install && (
+          <p className="preview-small"><code>{p.install}</code> comes first: this copy has no packages yet, and it downloads them.</p>
+        )}
+        {what.length > 0 ? (
+          <div className="preview-warn">
+            <StatusMark state="needs" />
+            <p><code>{p.role}</code> changed {what.join(" and ")} in its copy. Read the changes before you run {many ? "them" : "it"}.</p>
           </div>
-          {p.install && (
-            <p className="preview-small"><code>{p.install}</code> comes first: this copy has no packages yet, and it downloads them.</p>
-          )}
-          {what.length > 0 && (
-            <div className="preview-warn">
-              <p><code>{p.role}</code> changed {what.join(" and ")} in its copy. Read {many ? "them" : "it"} before you run {many ? "them" : "it"}.</p>
-              <button type="button" className="pv-link" onClick={onSee}>See the changes</button>
-            </div>
-          )}
-          {problem && <p className="preview-bad">{problem}</p>}
-        </div>
-        <div className="ui-actions preview-actions">
-          <TextAction onClick={onCancel}>Cancel</TextAction>
-          <Key kind="primary" disabled={busy} onClick={onRun}>Start preview</Key>
-        </div>
+        ) : <p className="preview-small">Scripts match main.</p>}
+        {problem && <p className="preview-bad">{problem}</p>}
       </div>
-    </div>
+    </Sheet>
   );
 }
 
 export type Previews = ReturnType<typeof usePreviews>;
 
-/** Paper "v2 — Preview: states": how the project starts its dev server, asked once per project. */
+/** Paper "Preview: states": how the project starts its dev server, asked once per project. */
 function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
   asking: Asking;
   busy: boolean;
@@ -204,36 +201,31 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
   onStart: (command: string) => void;
 }) {
   const [command, setCommand] = useState(asking.command);
-  const input = useRef<HTMLInputElement>(null);
-  const { ref, onKeyDown } = useModal(onCancel, []);
-  useEffect(() => input.current?.focus(), []);
   const go = () => command.trim() && !busy && onStart(command.trim());
+  useEffect(() => document.getElementById("preview-command")?.focus(), []); // after Sheet's own focus, which goes to its key
   return (
-    <div className="ui-scrim">
-      <div className="ui-sheet preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>
-        <label id="preview-sheet-title" className="ui-sheet-title" htmlFor="preview-command">
-          How does <code>{asking.project}</code> start its dev server?
-        </label>
-        <input {...PLAIN_TEXT} id="preview-command" ref={input} value={command} placeholder="npm run dev"
-          onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
+    <Sheet size="md" close title={<>How does <code>{asking.project}</code> start its dev server?</>} onClose={onCancel}
+      actions={<>
+        <TextAction size="sm" onClick={onCancel}>Cancel</TextAction>
+        <Key kind="primary" disabled={busy || !command.trim()} onClick={go}>Start preview</Key>
+      </>}>
+      <div className="preview-sheet">
+        <TextField mono id="preview-command" aria-label="Start command" value={command} placeholder="npm run dev" onChange={setCommand}
+          onKeyDown={(e) => e.key === "Enter" && go()} />
         <p className="preview-small">
           {asking.command ? "" : "Assieme couldn’t find one in the project. "}It’s saved for <code>{asking.project}</code> and used for
           every agent. Each agent’s preview gets its own port (<code>$PORT</code> if your server needs it).
         </p>
         {problem && <p className="preview-bad">{problem}</p>}
-        <div className="ui-actions preview-actions">
-          <TextAction onClick={onCancel}>Cancel</TextAction>
-          <Key kind="primary" disabled={busy || !command.trim()} onClick={go}>Start preview</Key>
-        </div>
       </div>
-    </div>
+    </Sheet>
   );
 }
 
-/** The Preview group in Review's sidebar, from Paper "Preview: states". */
+/** The Preview group in Review's summary, from Paper "Preview: states". */
 export function PreviewGroup({ team, role, pv }: { team: string; role: string; pv: Previews }) {
   const p = pv.of(team, role);
-  const stop = <TextAction disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop</TextAction>;
+  const stop = <TextAction size="sm" disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop</TextAction>;
   return (
     <div className="side-group preview-group">
       <h2>Preview</h2>
@@ -247,15 +239,15 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
       )}
       {p?.state === "starting" && (
         <>
-          <div className="preview-state"><Spinner label="Starting" />Starting <code>{p.command}</code>…</div>
-          <div className="preview-buttons indent">{stop}</div>
+          <div className="preview-state"><StatusMark state="checking" label="Starting" /><span>Starting <code>{p.command}</code>…</span></div>
+          <div className="preview-buttons">{stop}</div>
         </>
       )}
       {p?.state === "running" && (
         <>
-          <div className="preview-state"><span className="preview-tick">✓</span>Running at <code>{host(p)}</code></div>
+          <div className="preview-state"><StatusMark state="checking" label="Running" /><span>Running at <code>{host(p)}</code></span></div>
           <div className="preview-sub"><code>{p.command}</code>, in <code>{role}</code>’s copy</div>
-          <div className="preview-buttons indent">
+          <div className="preview-buttons">
             <Key size="sm" onClick={() => p.url && openLink(p.url)}>Open preview</Key>
             {stop}
           </div>
@@ -263,17 +255,17 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
       )}
       {p?.state === "failed" && (
         <>
-          <div className="preview-state bad"><span className="preview-cross">✕</span>The preview didn’t start</div>
+          <div className="preview-state bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>
           <div className="preview-sub">{p.reason}</div>
           {p.output && <pre className="preview-out">{p.output}</pre>}
           <div className="preview-buttons">
             <Key size="sm" disabled={pv.busy} onClick={() => pv.start(team, role, null, p.fix === "install")}>
               {p.fix === "install" ? "Install and try again" : "Try again"}
             </Key>
-            <TextAction disabled={pv.busy} onClick={() => pv.change(p)}>Change the start command</TextAction>
+            <TextAction size="sm" disabled={pv.busy} onClick={() => pv.change(p)}>Change the start command</TextAction>
           </div>
           {p.fix === "install" && p.install && (
-            <div className="preview-sub small">Runs <code>{p.install}</code> in <code>{role}</code>’s copy, which downloads its packages.</div>
+            <div className="preview-sub small">Runs <code>{p.install}</code> in <code>{role}</code>’s copy. “Start <code>{role}</code>’s preview?” opens first and lists any script the agent changed.</div>
           )}
         </>
       )}

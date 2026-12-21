@@ -8,7 +8,7 @@ import Offline, { brainGone } from "./Offline";
 import FixButtons from "./FixButtons";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
-import { PLAIN_TEXT, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Sheet, SidePanel, TextAction, Toast } from "./ui";
+import { PLAIN_TEXT, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, SidePanel, Spinner, StatusMark, TextAction } from "./ui";
 import "./Board.css";
 import { errorText, NOT_YET, plural } from "./format";
 import { useQueuedPoll } from "./usePoll";
@@ -19,7 +19,7 @@ const DOING: Record<Pane["state"], string> = {
   asking: "is asking you", stuck: "seems stuck", waiting: "has work waiting", working: "working", "at-limit": "waiting for a limit", idle: "not working right now", exited: "has stopped",
 };
 const MERGED_GLOW_S = 120;
-/** The brain keeps a card's undo for 30 s, so the toast that offers it stays that long (Foundation's Toast closes after 5 s). */
+/** The brain keeps a card's undo for 30 s, so the notice that offers it stays that long. */
 export const UNDO_MS = 30_000;
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
@@ -53,6 +53,13 @@ function Seat({ team, role, state }: { team: string; role: string; state: string
 
 type Run = (card: BoardCard, change: () => Promise<unknown>, done: (told: boolean) => ReactNode) => Promise<void>;
 
+/** The ••• of Paper IconButton, as the label of a menu's button. */
+const Dots = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <g fill="currentColor"><circle cx="3" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="13" cy="8" r="1.5" /></g>
+  </svg>
+);
+
 /** A card's "•••": give it to an agent, edit it, move it to another column, or remove it. Paper "Board: card menu". */
 function CardMenu({ card, run, onGive, onEdit, team }: {
   team: string;
@@ -62,20 +69,21 @@ function CardMenu({ card, run, onGive, onEdit, team }: {
   onEdit: () => void;
 }) {
   return (
-    <MenuButton label="•••" className="task-more" ariaLabel={`More for ${card.title}`} align="end" width={250}>
-      <MenuItem hint={card.role ?? undefined} onSelect={onGive}>Give it to…</MenuItem>
+    <MenuButton label={<Dots />} className="ui-icon-button task-more" ariaLabel={`More for ${card.title}`} align="end" width={312}>
+      <MenuItem hint={card.role ? <code>{card.role}</code> : undefined} onSelect={onGive}>Give it to…</MenuItem>
       <MenuItem onSelect={onEdit}>Edit…</MenuItem>
       <MenuDivider />
       <MenuHeading>Move to</MenuHeading>
-      {COLUMNS.map(([id, label]) => (
-        <MenuItem key={id} checked={card.status === id} disabled={card.status === id}
+      {COLUMNS.map(([id, label], i) => (
+        <MenuItem key={id} checked={card.status === id} disabled={card.status === id} hint={`⌘${i + 1}`}
+          detail={id === "done" && card.role && card.status !== "done" ? <><code>{card.role}</code> is told the task is done</> : undefined}
           onSelect={() => run(() => boardMoveTell(team, card.id, id as BoardStatus), `Moved to ${label}.`)}>
           {label}
-          {id === "done" && card.role && card.status !== "done" && <span className="task-menu-sub"><code>{card.role}</code> is told the task is done</span>}
         </MenuItem>
       ))}
       <MenuDivider />
-      <MenuItem onSelect={() => run(() => boardRemove(team, card.id), `Removed “${card.title}”.`)}><span className="remove">Remove</span></MenuItem>
+      <MenuItem hint="⌫" detail={card.role ? <><code>{card.role}</code> stops this task. Its edits stay in its copy.</> : undefined}
+        onSelect={() => run(() => boardRemove(team, card.id), `Removed “${card.title}”.`)}>Remove</MenuItem>
     </MenuButton>
   );
 }
@@ -218,10 +226,11 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, run, onGive
   const branch = card.status === "review" ? card.branch ?? null : null;
   const needs = !!agent && !!SAYS[agent.state];
   const done = card.status === "done";
-  const line = agent ? (agent.state === "working" ? `working for ${since(agent.since_s ?? 0)}` : [DOING[agent.state], since(agent.since_s ?? 0)].join(" · "))
+  const line = agent ? (agent.state === "working" ? `Working for ${since(agent.since_s ?? 0)}` : [DOING[agent.state], since(agent.since_s ?? 0)].join(" · "))
     : done ? [card.note, card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`].filter(Boolean).join(" · ") : "";
   const shown = branch && branch.ahead > 0 && card.role ? card.role : null; // Paper "Preview: states"
   const pr = shown ? pv.of(team, shown) : undefined;
+  const asker = card.role ?? (card.by !== "you" ? card.by : null); // who waits for the answer
   const classes = ["task", needs && "needs", done && "finished", done && card.note.startsWith("merged into") && card.moved_s < MERGED_GLOW_S && "merged"];
   return (
     <div className={classes.filter(Boolean).join(" ")} data-testid={`task-${card.id}`}>
@@ -230,7 +239,17 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, run, onGive
         <CardMenu team={team} card={card} onGive={onGive} onEdit={onEdit}
           run={(change, text) => run(card, change, (told) => <>{text}{card.role && told && /^Moved to Done/.test(String(text)) ? <> <code>{card.role}</code> was told the task is done.</> : null}</>)} />
       </div>
-      {card.needs_you && <div className="task-waits"><i />{card.note || "Waiting for your answer"}</div>}
+      {card.needs_you && (
+        <div className="task-line task-waits"><StatusMark state="needs" label="Needs you" />
+          <span>{card.note || "Waiting for your answer"}</span>
+        </div>
+      )}
+      {!card.role && !done && (
+        <div className="task-unassigned">
+          <span className="task-quiet">Not assigned yet</span>
+          {card.needs_you && asker && <Key size="sm" onClick={() => onOpenTerminal(asker)}>Answer</Key>}
+        </div>
+      )}
       {(card.role || line) && (
         <div className="task-who">
           {card.role && <Seat team={team} role={card.role} state={cardState(card, agent?.state)} />}
@@ -238,31 +257,34 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, run, onGive
             : line && <span className={needs ? "says" : ""}>{line}</span>}
         </div>
       )}
-      {!card.role && !done && <div className="task-quiet">Not assigned yet</div>}
       {!done && !card.needs_you && card.note && <div>{card.note}</div>}
       {agent?.state === "asking" && agent.fix && <div>“{agent.fix.text}”</div>}
       {branch && (branch.tests || branch.notes.length > 0 || pr) && (
         <div className="task-checks">
           {branch.tests && (
-            <div className={`check-${branch.tests.state}`}>
-              <b>{branch.tests.state === "ok" ? "✓" : branch.tests.state === "bad" ? "✕" : "◌"}</b>{branch.tests.text}
+            <div className={`task-line check-${branch.tests.state}`}>
+              <StatusMark state={branch.tests.state === "ok" ? "done" : branch.tests.state === "bad" ? "failed" : branch.tests.state === "running" ? "checking" : "note"} />
+              <span>{branch.tests.text}</span>
             </div>
           )}
           {noted(branch.notes).map(({ author, n }) => (
-            <div key={author} className="check-warn"><b>!</b><span><code>{author}</code> left {plural(n, "comment")}</span></div>
+            <div key={author} className="task-line check-warn"><StatusMark state="note" /><span><code>{author}</code> left {plural(n, "comment")}</span></div>
           ))}
-          {pr?.state === "running" && <div>Running at <code>{host(pr)}</code>. <TextAction disabled={pv.busy} onClick={() => pv.stop(team, shown!)}>Stop</TextAction></div>}
-          {pr?.state === "starting" && <div className="check-running"><b>◌</b>Starting the preview…</div>}
-          {pr?.state === "failed" && <div className="check-bad"><b>✕</b>The preview didn’t start</div>}
+          {pr?.state === "running" && (
+            <div className="task-line"><StatusMark state="checking" label="Running" /><span>Preview running at <code>{host(pr)}</code></span>
+              <TextAction size="sm" disabled={pv.busy} onClick={() => pv.stop(team, shown!)}>Stop preview</TextAction></div>
+          )}
+          {pr?.state === "starting" && <div className="task-line check-running"><StatusMark state="checking" label="Starting" /><span>Starting the preview…</span></div>}
+          {pr?.state === "failed" && <div className="task-line check-bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>}
         </div>
       )}
       {agent && needs && agent.fix && <FixButtons team={team} pane={agent} onChanged={onChanged} onOpenTerminal={onOpenTerminal} />}
       {shown && (
         <div className="card-buttons">
-          <Key kind="primary" size="sm" onClick={() => onReview(team, shown)}>Review changes</Key>
-          {!pr && <Key size="sm" disabled={pv.busy} onClick={() => pv.start(team, shown)}>Start preview</Key>}
-          {pr?.state === "running" && <Key size="sm" onClick={() => pr.url && openLink(pr.url)}>Open preview</Key>}
-          {pr?.state === "failed" && <Key size="sm" onClick={() => onReview(team, shown)}>See why</Key>}
+          <Key size="sm" onClick={() => onReview(team, shown)}>Review changes</Key>
+          {!pr && <TextAction size="sm" disabled={pv.busy} onClick={() => pv.start(team, shown)}>Start preview</TextAction>}
+          {pr?.state === "running" && <TextAction size="sm" onClick={() => pr.url && openLink(pr.url)}>Open preview</TextAction>}
+          {pr?.state === "failed" && <TextAction size="sm" onClick={() => onReview(team, shown)}>See why</TextAction>}
         </div>
       )}
     </div>
@@ -284,7 +306,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
 }) {
   const [data, setData] = useState<BoardData | null>(null);
   const [offline, setOffline] = useState(false);
-  const [toast, setToast] = useState<{ text: ReactNode; card?: string; n: number } | null>(null);
+  const [toast, setToast] = useState<{ text: ReactNode; card?: string; n: number; failed?: boolean } | null>(null);
   const shown = useRef(0); // each toast has its own key, so a second change restarts the wait
   const [giving, setGiving] = useState<BoardCard | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
@@ -317,12 +339,14 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       </div>
     );
   }
-  if (!data) return <div className="board">{offline && <Offline team />}</div>;
+  if (!data)
+    return <div className="board">{offline ? <Offline team /> : <p className="board-loading"><Spinner label={null} />Loading the tasks…</p>}</div>;
 
   const cards = data.cards;
   const planners = [...new Set(cards.map((c) => c.by).filter((by) => by !== "you"))];
   const count = (s: string) => cards.filter((c) => c.status === s).length;
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
+  const planner = planners[0] ?? givable.find((r) => /plan/i.test(r)); // who the empty board names
 
   /** A change to a card: what the brain says back is the toast, with Undo for as long as the brain keeps it. */
   const run = async (card: BoardCard, change: () => Promise<unknown>, done: (told: boolean) => ReactNode) => {
@@ -330,7 +354,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       const got = await change();
       setToast({ text: done(!!(got as { told?: boolean } | null)?.told), card: card.id, n: ++shown.current });
     } catch (e) {
-      setToast({ text: words(e), n: ++shown.current });
+      setToast({ text: words(e), n: ++shown.current, failed: true });
     }
     refresh();
   };
@@ -341,7 +365,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       await boardUndo(team, id);
       setToast({ text: "Undone.", n: ++shown.current });
     } catch (e) {
-      setToast({ text: words(e), n: ++shown.current });
+      setToast({ text: words(e), n: ++shown.current, failed: true });
     }
     refresh();
   };
@@ -351,30 +375,34 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       {offline && <Offline team />}
       <div className="board-body">
         <div className="board-head">
-          <div className="board-title">
-            <h1>{data.title || "Board"}</h1>
-            <p>{cards.length === 0 ? "No tasks yet"
-              : <>{plural(cards.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {count("done")} done</>}</p>
-          </div>
-          {cards.length > 0 && <Key size="sm" className="board-new" onClick={onNewTask}>+ New task</Key>}
+          <h1>{data.title || "Board"}</h1>
+          {cards.length > 0 && <p>{plural(cards.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {count("done")} done</p>}
         </div>
         <div className="board-columns">
           {COLUMNS.map(([id, label]) => (
             <section key={id} className="board-col" aria-label={label}>
-              <h2>{label} <span>{count(id)}</span></h2>
-              {cards.filter((c) => c.status === id).map((c) => (
-                <Task key={c.id} team={data.team} card={c} pv={pv} onChanged={refresh} onOpenTerminal={onOpenTerminal}
-                  onReview={onReview} run={run} onGive={() => setGiving(c)} onEdit={() => setEditing(c)} />
-              ))}
-              {id === "todo" && cards.length === 0 && (
-                <div className="board-none">
-                  No tasks yet. Agents add a card for each piece of work as they plan it, and move it along as they go.
-                  <Key size="sm" onClick={onNewTask}>New task</Key>
-                </div>
-              )}
-              {id === "review" && cards.length > 0 && count(id) === 0 && (
-                <div className="board-none">No work to review yet. Finished work lands here with its diff and checks.</div>
-              )}
+              <div className="board-col-head">
+                <h2>{label}</h2>
+                <span className="board-count">{count(id)}</span>
+                <span className="grow" />
+                {id === "todo" && cards.length > 0 && <Key size="xs" onClick={onNewTask}>+ New task</Key>}
+              </div>
+              <div className="board-cards">
+                {cards.filter((c) => c.status === id).map((c) => (
+                  <Task key={c.id} team={data.team} card={c} pv={pv} onChanged={refresh} onOpenTerminal={onOpenTerminal}
+                    onReview={onReview} run={run} onGive={() => setGiving(c)} onEdit={() => setEditing(c)} />
+                ))}
+                {id === "todo" && cards.length === 0 && (
+                  <div className="board-empty">
+                    <h3>No tasks yet</h3>
+                    <p>{planner ? <><code>{planner}</code> adds tasks here when it plans the work.</> : "Agents add tasks here when they plan the work."} You can add one yourself.</p>
+                    <Key size="sm" onClick={onNewTask}>+ New task</Key>
+                  </div>
+                )}
+                {id === "review" && cards.length > 0 && count(id) === 0 && (
+                  <div className="board-none">No work to review yet. Finished work lands here with its diff and checks.</div>
+                )}
+              </div>
             </section>
           ))}
         </div>
@@ -395,7 +423,12 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
             void run(card, () => boardEdit(team, card.id, change), () => "Saved.");
           }} />
       )}
-      {toast && <Toast key={toast.n} duration={UNDO_MS} onUndo={toast.card ? () => void undo() : undefined} onClose={() => setToast(null)}>{toast.text}</Toast>}
+      {toast && (
+        <Notice key={toast.n} ms={UNDO_MS} state={toast.failed ? "failed" : "done"} onDone={() => setToast(null)}
+          action={toast.card && <TextAction size="sm" onClick={() => { setToast(null); void undo(); }}>Undo</TextAction>}>
+          {toast.text}
+        </Notice>
+      )}
       {pv.sheet}
     </div>
   );

@@ -1,4 +1,4 @@
-import { PLAIN_TEXT } from "./ui";
+import { Key, PLAIN_TEXT, TextAction } from "./ui";
 import { useEffect, useState } from "react";
 import { getSettings, listTeams, setGroups, type FoundAgent } from "./bridge";
 import useModal from "./useModal";
@@ -72,8 +72,8 @@ export default function ChangeGroups({ onClose }: { onClose: () => void }) {
         )}
         {error && <p className="modal-error">{error}</p>}
         <div className="sheet-actions">
-          <button type="button" className="btn-quiet" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary" disabled={!agents} onClick={save}>Save</button>
+          <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
+          <Key kind="primary" disabled={!agents} onClick={save}>Save</Key>
         </div>
       </div>
     </div>
