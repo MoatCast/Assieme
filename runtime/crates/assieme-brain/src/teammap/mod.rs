@@ -9,7 +9,8 @@ use crate::quiet::real_opt as real;
 use crate::server::arg;
 use crate::util::{self, lock, text};
 use crate::{
-    activity, adapters, agenttools, budget, comeback, fixes, improve, limits, live, newteam, panes, quiet, report,
+    activity, adapters, agenttools, budget, comeback, fixes, improve, limits, live, newteam, panes, prompts, quiet,
+    report,
 };
 use crate::{settings, status, tasks, team};
 use jiff::tz::TimeZone;
@@ -152,6 +153,8 @@ pub struct Brain {
     nudges: Option<(crate::gate::Gate, Arc<crate::ladder::nudge::Outbox>)>,
     /// hint id -> (team, role, address, arm, detector, text): what its Activity row says once delivered
     hinted: Mutex<BTreeMap<String, [String; 6]>>,
+    /// address -> (a screen whose menu is folded, the same prompt read whole): read once, not at every poll
+    whole: Mutex<BTreeMap<String, (String, String)>>,
 }
 
 impl Brain {
@@ -163,7 +166,17 @@ impl Brain {
         answers: Arc<Answers>,
     ) -> Brain {
         let today = Today::new(&claude_dir, &codex_dir);
-        Brain { claude_dir, codex_dir, rt, starter, answers, today, nudges: None, hinted: Mutex::default() }
+        Brain {
+            claude_dir,
+            codex_dir,
+            rt,
+            starter,
+            answers,
+            today,
+            nudges: None,
+            hinted: Mutex::default(),
+            whole: Mutex::default(),
+        }
     }
 
     /// The brain also acts on the ladder's nudges, through `gate`.
@@ -227,8 +240,26 @@ impl Brain {
     fn read(&self) -> impl Fn(&str) -> String + '_ {
         // a terminal that just went away reads as empty, never as a failed poll
         |address| {
-            if address.starts_with("log:") { String::new() } else { self.rt.read(address, 40).unwrap_or_default() }
+            if address.starts_with("log:") {
+                return String::new();
+            }
+            self.unfolded(address, self.rt.read(address, 40).unwrap_or_default())
         }
+    }
+
+    /// The screen, or its prompt read whole when a short terminal folds the menu's options.
+    fn unfolded(&self, address: &str, screen: String) -> String {
+        if !prompts::menu_cut(&screen) {
+            lock(&self.whole).remove(address);
+            return screen;
+        }
+        if let Some((_, whole)) = lock(&self.whole).get(address).filter(|(cut, _)| *cut == screen) {
+            return whole.clone();
+        }
+        let whole = |s: &str| !prompts::menu(s).is_empty() && !prompts::menu_cut(s);
+        let got = crate::whole::read(&self.rt, address, whole).unwrap_or_else(|| screen.clone());
+        lock(&self.whole).insert(address.into(), (screen, got.clone()));
+        got
     }
 
     /// The team's data, its terminal rows and its agents. The menu bar reads all three.
@@ -303,6 +334,8 @@ impl Brain {
         if fix == format!("fixpause:{team_name}/{role}") && button == "resume" {
             return Ok(fixes::resume(team_name, role, &self.rt, None, None, by)); // it logs its own row; a second press does nothing
         }
+        // two prompts can look the same once folded: a press is checked against a fresh reading, never a kept one
+        lock(&self.whole).clear();
         let now = &|| self.map(team_name).unwrap_or_default();
         Ok(panes::act(team_name, role, fix, button, now, &self.rt, None, None, by))
     }
@@ -531,7 +564,9 @@ impl Brain {
     /// What the agent works on (its card in Doing) and, once it reported done, its own summary.
     pub fn work(&self, team_name: &str, role: &str) -> Value {
         let board = tasks::board(team_name);
-        let card = objects(&board, "cards").into_iter().find(|c| (c["status"] == "doing" || c["status"] == "review") && c["role"] == role);
+        let card = objects(&board, "cards")
+            .into_iter()
+            .find(|c| (c["status"] == "doing" || c["status"] == "review") && c["role"] == role);
         let finished = crate::reports::finished(team_name, role, self.live_row(team_name, role).as_ref());
         let at =
             finished.as_ref().and_then(|f| f["ms"].as_f64()).and_then(|ms| Timestamp::from_millisecond(ms as i64).ok());
@@ -1183,6 +1218,49 @@ mod briefed_tests {
         let coming =
             objects(&built, "panes").into_iter().find(|p| p["role"] == "codex-1").unwrap()["brief_coming"].clone();
         assert_eq!(coming, json!(false), "no brief is on its way: the window says to restart it");
+    }
+
+    /// A short terminal folds the menu's options: the prompt is read whole once, and again for a press.
+    #[test]
+    fn a_folded_permission_menu_is_read_whole_once_and_again_for_a_press() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: the environment lock is held
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "cols": 80, "rows": 12, "cwd": tmp.0,
+            "status": {"state": "blocked", "kind": "permission"}, "argv": ["claude"],
+            "labels": {team::TEAM: "crew", team::ROLE: "builder", team::KIND: "claude", team::BRIEFED: "1"}});
+        let core = FakeCore::start(
+            &sock,
+            [("terminal.list", json!({"terminals": [row.clone()]})), ("terminal.get", row)].into(),
+        );
+        let tall = Arc::new(AtomicUsize::new(0));
+        let t = tall.clone();
+        core.answer_each("terminal.attach", move |_, _| {
+            t.store(2, SeqCst); // drawn at 400 rows for the two readings that must agree
+            json!({"channel": 1})
+        });
+        core.answer_each("terminal.read", move |_, _| {
+            let whole = tall.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok();
+            let options = if whole { "❯ 1. Yes\n   2. No\n" } else { "❯ 1. Yes\n ↑ 5 more lines\n" };
+            let above = if whole { "──────\n Bash command\n date -u\n\n" } else { "" };
+            json!({"text": format!("{above} Do you want to proceed?\n {options} esc to cancel")})
+        });
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        for _ in 0..3 {
+            let p = brain.map("crew").unwrap()["panes"][0].take();
+            assert_eq!(p["command"], "Bash command\ndate -u", "{p}");
+            let kinds: Vec<&str> =
+                p["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["kind"].as_str()).collect();
+            assert_eq!(kinds, ["menu", "reply", "deny"], "{p}");
+        }
+        assert_eq!(core.calls("terminal.attach").len(), 1, "three polls, one tall reading");
+        brain.act("crew", "builder", "none", "none", "person").unwrap();
+        assert_eq!(core.calls("terminal.attach").len(), 2, "a press reads afresh");
     }
 
     #[test]

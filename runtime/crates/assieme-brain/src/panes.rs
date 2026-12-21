@@ -70,6 +70,11 @@ fn without_tips(text: &str) -> String {
         .join("\n")
 }
 
+/// Claude Code's own lines between a command and its question: which rule made it ask. Not what is approved.
+fn about_mode(l: &str) -> bool {
+    l.starts_with("/permissions to ") || (l.starts_with("Rule ") && l.ends_with(" overrides auto mode."))
+}
+
 /// A short stable id. Never stored: a button is only ever compared with the ones on the pane right now.
 pub fn id(parts: &[&str]) -> String {
     crate::util::hex(&Sha1::digest(parts.join("\u{1f}"))[..5])
@@ -524,6 +529,11 @@ pub fn view(
             }
             let about = if menu.is_empty() { String::new() } else { prompts::menu_context(&screen) };
             let ours = prompts::permission_labels(&menu);
+            // all of a permission request when it is whole on the screen, not the last lines above its menu
+            let about = match prompts::request(&screen).filter(|_| !ours.is_empty()) {
+                Some(all) => all.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"),
+                None => about,
+            };
             // what a permission menu approves (the tool line or command above the question): the card shows it, as
             // the person can't judge "Do you want to proceed?" alone
             if let Some((above, _)) = about.rsplit_once('\n').filter(|_| !ours.is_empty()) {
@@ -582,7 +592,11 @@ pub fn view(
                 .unwrap_or("");
             p["fix"] = fix(role, buttons, text, q.as_deref().filter(|_| menu.is_empty()));
             p["fix"]["ask"] = json!(if permission { "permission" } else { "question" });
-            let asked = a.and_then(|a| a.ask_since).map(|t| status::ago((now - t).as_secs_f64().max(0.0)));
+            let asked = a
+                .and_then(|a| a.ask_since)
+                .map(|t| (now - t).as_secs_f64())
+                .filter(|&s| s >= 60.0) // not "0 min ago"
+                .map(status::ago);
             let mut why = if note.is_some() {
                 "It reported that it needs your decision.".to_string()
             } else if trust.is_some() {
@@ -590,7 +604,7 @@ pub fn view(
             } else if review {
                 "Hooks run only after you review them in its terminal.".into()
             } else if let Some(cmd) =
-                p["command"].as_str().and_then(|c| c.lines().map(str::trim).rfind(|l| !l.is_empty()))
+                p["command"].as_str().and_then(|c| c.lines().map(str::trim).rfind(|l| !l.is_empty() && !about_mode(l)))
             {
                 format!("It needs your permission to run `{cmd}`.")
             } else if !menu.is_empty() {
@@ -984,7 +998,8 @@ mod trust_tests {
             "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
         let screen = " Bash command\n\n   python3 -c \"print(add(2, 3))\"\n   Check add\n\n Do you want to proceed?\n \
             ❯ 1. Yes\n   2. Yes, and don't ask again for python3 commands in /work\n   3. No";
-        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let v =
+            view("shop", &[row.clone()], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
         let p = &v["panes"][0];
         assert_eq!(p["fix"]["text"], "Do you want to proceed?", "{v}");
         assert_eq!(p["command"], "Bash command\npython3 -c \"print(add(2, 3))\"\nCheck add", "{v}");
@@ -994,6 +1009,13 @@ mod trust_tests {
             ),
             "Bash command\nRun the tests\npython3 -m pytest"
         );
+        // the lines saying which rule made it ask are not the command
+        let screen = "⏺ Printing the date\n  ⎿ $ date -u\n────────\n Bash command\n Print the date\n╌╌╌╌\n date -u\n╌╌╌╌\n Rule Bash(date:*) from project local settings overrides \
+            auto mode.\n /permissions to let auto mode decide\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        assert_eq!(v["panes"][0]["why"], "It needs your permission to run `date -u`.", "{v}");
+        let command = v["panes"][0]["command"].as_str().unwrap();
+        assert!(command.starts_with("Bash command\nPrint the date\ndate -u\n"), "not the lines before it: {command}");
     }
 
     /// 21 Dec: a permission card's No is "Don't allow", at the right after the reply; an agent's own question keeps its

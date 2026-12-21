@@ -25,6 +25,9 @@ static NO_DECISION: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// The team rule's own choice of words copied as a label, "done, blocked, or needs a decision: blocked": not a decision.
+static REPORT_LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bdone, blocked,? or needs a decision\b[*_]*\s*([:–—-]\s*)?").unwrap());
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
 fn strip(s: &str) -> &str {
@@ -159,6 +162,15 @@ static CODEX_FIRST: LazyLock<Regex> = LazyLock::new(|| {
 /// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines", Codex's "[… 67 lines] ⌃a view all".
 static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\[… \d+ lines?\])").unwrap());
 
+/// A menu the CLI drew only in part because the terminal is short ("❯ 1. Yes", then "↑ 5 more lines"): its other
+/// options, or what it asks about, can't be read from this screen.
+pub fn menu_cut(screen: &str) -> bool {
+    let lines = tail(screen);
+    lines.iter().any(|l| CUT.is_match(l))
+        && lines.iter().any(|l| ITEM.captures(l).is_some_and(|m| m.get(1).is_some()))
+        && !input_box_below(screen)
+}
+
 fn rule(l: &str) -> bool {
     let l = l.trim_end();
     l.len() >= 3 && l.chars().all(|c| c == '─')
@@ -291,6 +303,7 @@ pub fn question(screen: &str) -> Option<String> {
 pub fn asked_in(text: &str) -> Option<String> {
     let paragraphs: Vec<&str> = text.split("\n\n").filter(|p| !strip(p).is_empty()).collect();
     let flat = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = |p: &str| REPORT_LABEL.replace(&flat(p), "").into_owned();
     let bare = |s: &str| s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_')).to_string();
     let last = bare(&flat(paragraphs.last()?));
     if last.ends_with('?') {
@@ -304,12 +317,12 @@ pub fn asked_in(text: &str) -> Option<String> {
         .find(|p| p.ends_with('?'))
         .or_else(|| {
             let i = paragraphs.iter().rposition(|p| {
-                let p = flat(p);
+                let p = said(p);
                 DECIDE.is_match(&p) && !NO_DECISION.is_match(&p)
             })?;
             // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
             let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
-            Some(asked.unwrap_or_else(|| bare(&flat(paragraphs[i]))))
+            Some(asked.unwrap_or_else(|| bare(&said(paragraphs[i]))))
         })
 }
 
@@ -472,10 +485,14 @@ mod tests {
             "**Needs a decision:** none.",
             "Needs a decision — no.",
             "I don't need your approval for this.",
+            "done, blocked, or needs a decision: **blocked**",
+            "Done, blocked or needs a decision: done.",
         ] {
             assert_eq!(asked_in(&format!("The tests pass.\n\n{none}")), None, "{none}");
         }
         assert!(asked_in("The tests pass.\n\nNeeds a decision: Redis or Postgres.").is_some());
+        let label = "The tests pass.\n\nDone, blocked, or needs a decision: needs a decision, Redis or Postgres.";
+        assert_eq!(asked_in(label).as_deref(), Some("needs a decision, Redis or Postgres."));
     }
 
     #[test]
@@ -520,6 +537,20 @@ mod tests {
         assert_eq!(menu(screen), want);
         assert_eq!(menu_question("Server: x\nAllow it?\nApp: Assieme"), "Allow it?");
         assert_eq!(menu_question("Bash command\nls"), "ls");
+    }
+
+    /// A short terminal: Claude Code folds the options after the first.
+    #[test]
+    fn a_folded_menu_is_known_from_a_whole_one_and_from_text() {
+        let folded = " Do you want to proceed?\n ❯ 1. Yes\n ↑ 5 more lines\n tab to amend · esc to cancel";
+        assert!(menu_cut(folded) && menu(folded).is_empty());
+        assert!(
+            menu_cut(" ↑ 46 more lines\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel"),
+            "its command"
+        );
+        assert!(!menu_cut(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel"));
+        assert!(!menu_cut(&format!("{folded}\n\n────────\n❯ \n────────")), "an input box below: it is over");
+        assert!(!menu_cut(" 1. First\n ↑ 5 more lines"), "a list, no pointer");
     }
 
     /// An abbreviation followed by a capital doesn't start a sentence.

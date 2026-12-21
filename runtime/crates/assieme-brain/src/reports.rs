@@ -46,7 +46,7 @@ pub fn save(
     let had = reports.remove(&key).is_some_and(|r| crate::util::is_set(&r));
     if SHOWN.contains(&state) {
         let ms = crate::adapters::seconds(now.unwrap_or_else(Timestamp::now)) * 1000.0;
-        let note: String = note.chars().take(300).collect();
+        let note = short(note);
         reports.insert(key, json!({"state": state, "note": note, "ms": ms, "turn": turn, "noted": 0}));
     }
     if had || SHOWN.contains(&state) {
@@ -100,13 +100,22 @@ pub fn current(team: &str, role: &str, row: &Value) -> Option<Value> {
     Some(rep)
 }
 
+/// A note kept to 300 characters: a longer one ends at a word, with "…".
+fn short(note: &str) -> String {
+    if note.chars().count() <= 300 {
+        return note.into();
+    }
+    let head: String = note.chars().take(299).collect();
+    format!("{}…", head.rsplit_once(char::is_whitespace).map_or(head.as_str(), |(h, _)| h).trim_end())
+}
+
 fn finished_file() -> PathBuf {
     quiet::state_dir().join("finished.json")
 }
 
 /// An agent reported done with a summary: kept, like a report, only until its next turn.
 pub fn finish(team: &str, role: &str, note: &str, now: Option<Timestamp>, turn: Option<i64>) {
-    let note: String = note.trim_matches(char::is_whitespace).chars().take(300).collect();
+    let note = short(note.trim_matches(char::is_whitespace));
     if note.is_empty() {
         return;
     }
@@ -125,4 +134,14 @@ pub fn finished(team: &str, role: &str, row: Option<&Value>) -> Option<Value> {
     let rep = quiet::read_json(&finished_file(), json!({})).get(format!("{team}/{role}")).cloned()?;
     let later = row.and_then(running_turn).zip(rep["turn"].as_i64()).is_some_and(|(now, at)| now > at);
     (!later).then_some(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_long_note_ends_at_a_word() {
+        assert_eq!(super::short("Tests fail."), "Tests fail.");
+        let cut = super::short(&"change ".repeat(60));
+        assert!(cut.ends_with("change…") && cut.chars().count() <= 300, "{cut}");
+    }
 }

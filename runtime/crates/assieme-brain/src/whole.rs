@@ -35,7 +35,9 @@ pub fn read(rt: &Runtime, address: &str, whole: impl Fn(&str) -> bool) -> Option
     let _ = conn.shutdown(std::net::Shutdown::Both);
     // a key pressed now must meet the prompt drawn whole again, never half of it
     let back = Instant::now();
-    while back.elapsed() < REDRAWN && rt.read(address, 0).is_ok_and(|s| crate::prompts::menu(&s).is_empty()) {
+    while back.elapsed() < REDRAWN
+        && rt.read(address, 0).is_ok_and(|s| crate::prompts::menu(&s).is_empty() && !crate::prompts::menu_cut(&s))
+    {
         std::thread::sleep(Duration::from_millis(100));
     }
     got

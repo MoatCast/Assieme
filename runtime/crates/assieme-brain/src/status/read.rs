@@ -383,7 +383,7 @@ pub(super) fn read_claude(
                 agent.ask_since = Some(ts);
             }
             if blocks.iter().any(|b| is(b, "tool_use")) {
-                agent.asked = false;
+                (agent.asked, agent.ask_since) = (false, None);
             }
             for b in blocks.iter().filter(|b| is(b, "tool_use")) {
                 let name = b.get("name").and_then(Value::as_str);
@@ -429,7 +429,7 @@ pub(super) fn read_claude(
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
                 agent.pending.clear();
-                agent.asked = false;
+                (agent.asked, agent.ask_since) = (false, None);
                 note_wake(agent, ts, &text);
             }
             for b in blocks.iter().filter(|b| is(b, "tool_result")) {
@@ -499,7 +499,7 @@ pub(super) fn read_codex(
                 let text = crate::adapters::joined(get(p, "content"), " ")?;
                 if !crate::adapters::injected(&text) {
                     note_wake(agent, ts, &text);
-                    agent.asked = false;
+                    (agent.asked, agent.ask_since) = (false, None);
                 }
             }
             Some("message") if role == Some("assistant") => {
