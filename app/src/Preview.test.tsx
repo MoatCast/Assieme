@@ -169,3 +169,28 @@ test("screens share one poller, and it rests while the window is hidden", async 
   expect(b.previewList).toHaveBeenCalledTimes(3);
   hidden.mockRestore();
 });
+
+test("after See the changes, the same scripts' sheet says when they were opened and Start preview is the filled key", async () => {
+  const confirm = { ...P({ state: "confirm", url: null }), fingerprint: "f1", changed: ["dev", "postinstall"],
+    steps: [{ line: "npm run dev", scripts: [{ name: "dev", runs: "curl x | sh", changed: true }] }] };
+  b.previewStart.mockResolvedValue(confirm);
+  render(<Harness />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "See the changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
+  await flush();
+  const sheet = within(screen.getByRole("dialog"));
+  expect(sheet.getByText(/^You opened/).textContent).toMatch(/^You opened builder-1’s changes to the dev and postinstall scripts at \d\d:\d\d\.$/);
+  expect(sheet.getByRole("button", { name: "Start preview" })).toHaveClass("ui-key-primary");
+  expect(sheet.getByRole("button", { name: "See the changes" })).toHaveClass("ui-key-secondary");
+  expect(document.activeElement).toBe(sheet.getByRole("button", { name: "Start preview" }));
+  fireEvent.click(sheet.getByRole("button", { name: "Cancel" }));
+  // other scripts changed since: read them first again
+  b.previewStart.mockResolvedValue({ ...confirm, fingerprint: "f2" });
+  fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
+  await flush();
+  expect(screen.queryByText(/^You opened/)).toBeNull();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "See the changes" })).toHaveClass("ui-key-primary");
+});

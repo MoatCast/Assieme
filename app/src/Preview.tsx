@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
 import { Key, Sheet, StatusMark, TextAction, TextField } from "./ui";
 import "./Preview.css";
-import { andList, errorText } from "./format";
+import { andList, clock, errorText } from "./format";
 
 const keyOf = (team: string, role: string) => `${team}/${role}`;
 /** "localhost:5174", as Paper shows it. */
@@ -18,6 +18,7 @@ const store = {
   renders: new Set<() => void>(),
   wants: new Map<symbol, number>(), // each screen's poll interval
   opening: new Set<string>(), // started from a screen: opened once, when it runs
+  looked: new Map<string, { fingerprint: string | null; at: string }>(), // "See the changes" pressed, for these scripts, at this time
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
 };
 const show = (list: Preview[]) => {
@@ -73,7 +74,7 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
         clearTimeout(store.timer);
         document.removeEventListener("visibilitychange", wake);
         store.list = [];
-        store.opening.clear();
+        store.opening.clear(); // `looked` stays: See the changes swaps the Board for that agent's Review
       }
     };
   }, [pollMs]);
@@ -117,7 +118,10 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
       )}
       {confirming && !asking && (
         <ConfirmSheet p={confirming} busy={busy} problem={problem} onCancel={() => setConfirming(null)}
+          looked={store.looked.get(keyOf(confirming.team, confirming.role))?.fingerprint === (confirming.fingerprint ?? null)
+            ? store.looked.get(keyOf(confirming.team, confirming.role))!.at : null}
           onSee={() => {
+            store.looked.set(keyOf(confirming.team, confirming.role), { fingerprint: confirming.fingerprint ?? null, at: clock(new Date()) });
             setConfirming(null);
             onSeeChanges?.(confirming.team, confirming.role);
           }}
@@ -138,8 +142,10 @@ export function usePreviews(pollMs = 3000, onSeeChanges?: (team: string, role: s
 
 /** Paper "Preview: states", the confirmation before an agent's first preview: what runs, since the agent may have
  *  written it. When the agent changed a script it runs, "See the changes" is the filled key. */
-function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
+function ConfirmSheet({ p, looked, busy, problem, onCancel, onSee, onRun }: {
   p: Preview;
+  /** When the person opened these changed scripts, from this sheet: Start preview is then the filled key. */
+  looked: string | null;
   busy: boolean;
   problem: string;
   onCancel: () => void;
@@ -154,8 +160,11 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
   return (
     <Sheet title={<>Start <code>{p.role}</code>’s preview?</>} onClose={onCancel}
       actions={<>
-        <TextAction size="sm" onClick={onCancel}>Not now</TextAction>
-        {what.length > 0 ? <>
+        <TextAction size="sm" onClick={onCancel}>{what.length > 0 && looked ? "Cancel" : "Not now"}</TextAction>
+        {what.length > 0 && looked ? <>
+          <Key onClick={onSee}>See the changes</Key>
+          <Key kind="primary" disabled={busy} onClick={onRun}>Start preview</Key>
+        </> : what.length > 0 ? <>
           <Key disabled={busy} onClick={onRun}>Start preview</Key>
           <Key kind="primary" onClick={onSee}>See the changes</Key>
         </> : <Key kind="primary" disabled={busy} onClick={onRun}>Start preview</Key>}
@@ -178,7 +187,12 @@ function ConfirmSheet({ p, busy, problem, onCancel, onSee, onRun }: {
         {p.install && (
           <p className="preview-small"><code>{p.install}</code> comes first: this copy has no packages yet, and it downloads them.</p>
         )}
-        {what.length > 0 ? (
+        {what.length > 0 && looked ? (
+          <div className="preview-looked">
+            <StatusMark state="done" />
+            <p>You opened <code>{p.role}</code>’s changes to {what.join(" and ")} at {looked}.</p>
+          </div>
+        ) : what.length > 0 ? (
           <div className="preview-warn">
             <StatusMark state="needs" />
             <p><code>{p.role}</code> changed {what.join(" and ")} in its copy. Read the changes before you run {many ? "them" : "it"}.</p>

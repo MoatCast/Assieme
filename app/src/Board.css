@@ -54,6 +54,21 @@
 .task-checks .check-running { color: var(--color-assieme); }
 .task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); }
 .task > .ui-key { align-self: flex-start; }
+.task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.task.dragging { opacity: 0.4; }
+.task-head .ui-checkbox { margin: calc(-1 * var(--spacing-0_5)) 0; }
+
+/* Dragging: the place a card would land, and the chosen cards' bar (Paper "Board: dragging", "two cards chosen"). */
+.board-drop { flex-shrink: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding: var(--spacing-3);
+  border: 1px dashed var(--color-control-edge); border-radius: var(--radius-card); background: var(--color-ground);
+  color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.board-columns.choosing { padding-bottom: 60px; }
+.board { position: relative; }
+.board-chosen { position: absolute; left: var(--spacing-4); bottom: var(--spacing-4); z-index: 5; display: flex; align-items: center; gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-4); border-radius: var(--radius-card); background: var(--color-raised);
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; font-size: var(--text-sm); line-height: var(--leading-body); }
+.board-chosen strong { font-weight: 600; }
+.board-chosen-rule { width: 1px; height: 20px; background: var(--color-border-strong); }
 
 /* The sheets behind "Give it to…" and "Edit…", and the New task panel. */
 .board-field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }

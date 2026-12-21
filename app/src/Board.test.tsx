@@ -330,3 +330,101 @@ test("a card's musician shows the card's own state; only Doing follows the agent
   expect(cardState(card("doing"), undefined)).toBe("idle");
   expect(cardState(card("review", true), "working")).toBe("asking");
 });
+
+test("⌘-click and Shift-click choose two cards; Move to… moves both, tells their agents, and one Undo takes both back", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: true });
+  b.boardUndo.mockResolvedValue({ told: false });
+  await open(BOARD([card("1", { role: "builder-3" }), card("2", { status: "doing" }), card("3")]));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByTestId("task-1"), { metaKey: true });
+  fireEvent.click(screen.getByTestId("task-2"), { shiftKey: true });
+  // once one is chosen, every card shows its checkbox
+  expect(screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "true"]);
+  const bar = within(screen.getByRole("toolbar", { name: "Chosen tasks" }));
+  expect(bar.getByText("2 tasks chosen")).toBeInTheDocument();
+  fireEvent.click(bar.getByRole("button", { name: "Move to…" }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getByText("Move 2 tasks to")).toBeInTheDocument();
+  expect(menu.getByRole("menuitemradio", { name: /^Done/ }).textContent).toContain("builder-3 and builder-1 are told their tasks are done");
+  fireEvent.click(menu.getByRole("menuitemradio", { name: /^Review/ }));
+  await flush();
+  expect(b.boardMoveTell.mock.calls).toEqual([["shop", "1", "review"], ["shop", "2", "review"]]);
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("Moved 2 tasks to Review.");
+  fireEvent.click(within(status).getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(b.boardUndo.mock.calls).toEqual([["shop", "1"], ["shop", "2"]]);
+  expect(screen.getByRole("status").textContent).toContain("Undone.");
+});
+
+test("a column every chosen card is in is ticked and off; Escape and Clear let the cards go", async () => {
+  await open(BOARD([card("1"), card("2")]));
+  fireEvent.click(screen.getByTestId("task-1"), { metaKey: true });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Choose task 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  const todo = screen.getByRole("menuitemradio", { name: /^To do/ });
+  expect(todo).toHaveAttribute("aria-checked", "true");
+  expect(todo).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(screen.getByText("2 tasks chosen")).toBeInTheDocument(); // Escape closed the menu first
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  fireEvent.click(screen.getByTestId("task-2"), { ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+test("dragging a card to Done shows where it lands and who is told, then moves it", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: true });
+  await open(BOARD([card("1", { status: "doing" })]));
+  const task = screen.getByTestId("task-1");
+  const data = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+  fireEvent.dragStart(task, { dataTransfer: data });
+  expect(task).toHaveClass("dragging");
+  const done = screen.getByRole("region", { name: "Done" });
+  fireEvent.dragOver(done, { dataTransfer: data });
+  expect(done.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done");
+  fireEvent.drop(done, { dataTransfer: data });
+  await flush();
+  expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "done");
+  expect(document.querySelector(".board-drop")).toBeNull();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("Moved to Done. builder-1 was told the task is done.");
+  expect(within(status).getByRole("button", { name: "Move back" })).toBeInTheDocument();
+});
+
+test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's removal says it stays stopped", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: false });
+  b.boardRemove.mockResolvedValue({ ok: true, told: true });
+  b.boardUndo.mockResolvedValue({ told: false });
+  await open(BOARD([card("1", { status: "doing", title: "Backoff in retry.py" })]));
+  const task = screen.getByTestId("task-1");
+  fireEvent.keyDown(task, { key: "2", metaKey: true }); // already in Doing
+  expect(b.boardMoveTell).not.toHaveBeenCalled();
+  fireEvent.keyDown(task, { key: "3", metaKey: true });
+  await flush();
+  expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "review");
+  fireEvent.keyDown(task, { key: "Backspace" });
+  await flush();
+  expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("Removed “Backoff in retry.py”. builder-1 stopped this task and stays stopped. Its edits stay in its copy.");
+  fireEvent.click(within(status).getByRole("button", { name: "Put it back" }));
+  await flush();
+  expect(b.boardUndo).toHaveBeenCalledWith("shop", "1");
+});
+
+test("an empty board names its planner and offers + New task; it says so while it loads", async () => {
+  b.boardGet.mockReturnValue(new Promise(() => {}));
+  const view = render(<Board team="shop" pollMs={100000} roles={["planner", "builder-1"]} onNewTeam={vi.fn()} onNewTask={vi.fn()} onOpenTerminal={vi.fn()} onReview={vi.fn()} />);
+  await flush();
+  expect(screen.getByText("Loading the tasks…")).toBeInTheDocument();
+  view.unmount();
+  const { task } = await open(BOARD([]), { roles: ["planner", "builder-1"] });
+  expect(screen.getByRole("heading", { name: "No tasks yet" })).toBeInTheDocument();
+  expect(screen.getByText(/adds tasks here/).textContent).toBe("planner adds tasks here when it plans the work. You can add one yourself.");
+  fireEvent.click(screen.getByRole("button", { name: "+ New task" }));
+  expect(task).toHaveBeenCalled();
+});

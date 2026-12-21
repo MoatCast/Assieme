@@ -5,7 +5,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import Review from "./Review";
+import Review, { undoWhen } from "./Review";
 import { flush } from "./test/helpers";
 
 const DIFF = `diff --git a/retry.py b/retry.py
@@ -215,7 +215,7 @@ test("Discard asks first and says what goes", async () => {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
   expect(b.reviewDiscard).toHaveBeenCalledWith("shop", "builder-1", "abc");
-  expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1's work.");
+  expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work.", { role: "builder-1", problem: null });
 });
 
 test("Ask for changes sends the words and needs some", async () => {
@@ -388,28 +388,6 @@ test("each check that needs a follow-up links to it", async () => {
   expect(screen.getByRole("dialog", { name: "What should builder-1 change?" })).toBeInTheDocument();
 });
 
-test("a project folder with unsaved changes offers to set them aside, then merges", async () => {
-  b.reviewMerge.mockRejectedValue("Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.");
-  b.reviewSetAsideAndMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u2", stash: "stash@{0}" });
-  await open();
-  await click("Merge into main");
-  expect(screen.getByText("Your project folder has unsaved changes in the same files. Save them or set them aside, then merge again.")).toBeInTheDocument();
-  expect(onMerged).not.toHaveBeenCalled();
-  await click("Set them aside and merge");
-  expect(b.reviewSetAsideAndMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", false);
-  expect(onMerged).toHaveBeenCalledWith(expect.objectContaining({ undo: "u2", stash: "stash@{0}" })); // the window says where the edits went
-});
-
-test("a failed set-aside shows the brain's words and keeps the screen", async () => {
-  b.reviewMerge.mockRejectedValue("Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.");
-  b.reviewSetAsideAndMerge.mockRejectedValue("A merge is in progress in your project folder, so its changes can't be set aside.");
-  await open();
-  await click("Merge into main");
-  await click("Set them aside and merge");
-  expect(screen.getByText(/A merge is in progress/)).toBeInTheDocument();
-  expect(onMerged).not.toHaveBeenCalled();
-});
-
 test("merge anyway after a failing test run forces the merge", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [FAILING[0], ...(OK.slice(1) as ReviewData["checks"])] }));
   await open();
@@ -419,17 +397,96 @@ test("merge anyway after a failing test run forces the merge", async () => {
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
 });
 
-test("after Merge anyway, setting the unsaved changes aside keeps the merge forced", async () => {
-  const unsaved = "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
-  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "" }, OK[1], OK[2]] as ReviewData["checks"] }));
-  b.reviewMerge.mockRejectedValue(unsaved);
-  b.reviewSetAsideAndMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u3", stash: "stash@{0}" });
+test("a merge refused for the folder's uncommitted edits names its files, and clears once the folder is clean", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
+  b.reviewMerge.mockRejectedValueOnce("This merge changes retry.py and config.py, which have uncommitted edits in your folder. Assieme does not change your folder. Commit or set those edits aside.");
+  b.reviewFolderEdits.mockResolvedValueOnce({ files: ["retry.py", "config.py"] }).mockResolvedValue({ files: [] });
   await open();
   await click("Merge into main");
-  await click("Merge anyway");
-  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
-  await click("Set them aside and merge");
-  expect(b.reviewSetAsideAndMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+  expect(onMerged).not.toHaveBeenCalled();
+  const card = screen.getByRole("alert");
+  expect(within(card).getByText("Not merged: your project folder has uncommitted edits")).toBeInTheDocument();
+  expect([...card.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["retry.py", "config.py"]);
+  expect(card.textContent).toContain("Assieme does not change your folder. Commit or set those edits aside.");
+  expect(b.reviewFolderEdits).toHaveBeenCalledWith("shop", "builder-1");
+  expect(screen.getByText("Merge is unavailable until your project folder has no uncommitted edits.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); // the next look at the folder finds it clean
+  expect(screen.queryByText("Not merged: your project folder has uncommitted edits")).toBeNull();
+  expect(screen.getByText(/has no uncommitted edits now/).textContent).toBe("Your project folder has no uncommitted edits now. builder-1 can be merged.");
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
+  await click("Merge into main");
+  expect(onMerged).toHaveBeenCalledWith({ role: "builder-1", base: "main", problem: null, undo: "u1" });
+});
+
+test("a refusal for the edits the team started from is shown as the service words it", async () => {
+  const words = "README still has the uncommitted edits this team started from. Commit them in your folder, then merge again.";
+  b.reviewMerge.mockRejectedValue(words);
+  await open();
+  await click("Merge into main");
+  expect(screen.getByText(words)).toBeInTheDocument();
+  expect(screen.queryByText(/^Not merged/)).toBeNull();
+  expect(b.reviewFolderEdits).not.toHaveBeenCalled();
+});
+
+test("uncommitted edits the review read turn Merge off and say why", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], uncommitted: ["retry.py"] }));
+  await open();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  expect(screen.getByText("Merge is unavailable until your project folder has no uncommitted edits.")).toBeInTheDocument();
+});
+
+test("while the claim is checked on main, Merge waits", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } }));
+  await open();
+  expect(screen.getByText("Checking on main…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(screen.queryByText("Checking on main…")).toBeNull();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
+});
+
+test("Discard hands out its Undo and says until when, in the time of day", async () => {
+  const until = new Date();
+  until.setDate(until.getDate() + 1);
+  until.setHours(14, 32, 0, 0);
+  const result = { role: "builder-1", problem: null, undo: "a7", undo_until: until.toISOString() };
+  b.reviewDiscard.mockResolvedValue(result);
+  await open();
+  await click("Discard builder-1’s work…");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
+  await flush();
+  expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", result);
+  expect(undoWhen(new Date(2026, 11, 21, 9, 5), new Date(2026, 11, 21, 8))).toBe("today, 09:05");
+  expect(undoWhen(new Date(2026, 11, 25, 14, 32), new Date(2026, 11, 21, 8))).toBe("Friday, 14:32");
+});
+
+test("at 750 px the panel stacks, and the footer stays pinned under the diff with its keys", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private seen: (e: { contentRect: { width: number } }[]) => void) {}
+    observe() { this.seen([{ contentRect: { width: 474 } }]); } // the review panel of a 750 px window
+    disconnect() {}
+  });
+  try {
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
+    await open();
+    const review = document.querySelector(".review")!;
+    expect(review).toHaveClass("narrow");
+    const foot = review.querySelector(".review-foot")!;
+    expect(foot.parentElement).toBe(review); // outside the body that scrolls
+    expect(review.querySelector(".review-body")!.contains(foot)).toBe(false);
+    expect(within(foot as HTMLElement).getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
+    expect(foot.textContent).toMatch(/^Merging stops builder-1 and cleans up its copy\. You can undo it until tomorrow, \d\d:\d\d\.Merge into main$/);
+    expect(screen.getByText(/^Checked by Assieme at \d\d:\d\d · 3 changes · 2 files$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^config\.py/ })).toHaveClass("file-chip");
+    await menu("Discard builder-1’s work…"); // Discard moves into •••
+    expect(screen.getByRole("dialog", { name: "Discard builder-1’s work?" })).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("an older service says so plainly, not \"no method\"", async () => {

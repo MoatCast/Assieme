@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseDiff } from "react-diff-view";
 import {
-  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet, reviewMerge, reviewNote, reviewPullRequest,
-  reviewSetAsideAndMerge, reviewUnsaved, reviewerStep,
-  type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
+  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewFolderEdits, reviewGet,
+  reviewMerge, reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
+  type DiscardResult, type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { EvidenceNote } from "./EvidenceNote";
@@ -65,8 +65,17 @@ const NARROW = 640;
 
 type Dialog = "ask" | "discard" | "merge" | null;
 
-/** The brain's refusal when the project folder has the person's own edits in the files the merge touches. */
-const UNSAVED_REFUSAL = /uncommitted changes in the same files/;
+/** The brain's refusal when the project folder has the person's own uncommitted edits: "This merge changes …, which have
+ *  uncommitted edits in your folder" or "Your project folder has uncommitted edits in …". The refusal about the edits a
+ *  team started from ("… still has the uncommitted edits this team started from") is shown as the brain words it. */
+const FOLDER_REFUSAL = /uncommitted edits in /;
+
+/** The refusal's words with its file names in the code face, as in Paper. */
+function withFiles(text: string, files: string[]): ReactNode {
+  const names = files.filter(Boolean).sort((a, b) => b.length - a.length).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!names.length) return text;
+  return text.split(new RegExp(`(${names.join("|")})`)).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+}
 
 /** Review, from Paper "Review: states" and "Main window: review in the panel": one agent's copy, its checks and diff,
  *  and what to do with it in a footer pinned under the diff. */
@@ -77,7 +86,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   from?: string;
   onBack: () => void;
   onMerged: (result: MergeResult) => void;
-  onDiscarded: (text: string) => void;
+  /** `result` carries the Activity row whose Undo brings the work back, and until when. */
+  onDiscarded: (text: string, result: DiscardResult) => void;
 }) {
   const [data, setData] = useState<ReviewData | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -92,6 +102,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
   const [narrow, setNarrow] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null); // a merge refused for the project folder's uncommitted edits
+  const [folder, setFolder] = useState<string[] | null>(null); // those edits, watched while the refusal stands
   const root = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
   const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
@@ -120,6 +132,16 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       if (live() && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
     }
   }, pollMs, [team, role]);
+
+  // While a merge is refused, watch the folder: the card turns to "can be merged" once its edits are committed.
+  usePoll(async (live) => {
+    try {
+      const { files } = await reviewFolderEdits(team, role);
+      if (live()) setFolder(files);
+    } catch (e) {
+      if (isNotAvailableYet(e)) return false; // an older service: the refusal stands as it was said
+    }
+  }, pollMs, [team, role, refused], !!refused);
 
   useEffect(() => {
     let stopped = false;
@@ -167,9 +189,22 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const working = data.agent.working;
   const merge = () => {
     forced.current = dialog === "merge";
-    return act(async () => onMerged(await reviewMerge(team, role, data.tip, forced.current)));
+    setRefused(null);
+    setFolder(null);
+    return act(async () => {
+      try {
+        onMerged(await reviewMerge(team, role, data.tip, forced.current));
+      } catch (e) {
+        const text = words(e);
+        if (!FOLDER_REFUSAL.test(text)) throw e;
+        setRefused(text);
+      }
+    });
   };
-  const setAside = () => act(async () => onMerged(await reviewSetAsideAndMerge(team, role, data.tip, forced.current)));
+  // The folder's uncommitted edits: watched after a refusal, else as the review read them. Merge waits for none.
+  const edits = refused ? folder ?? data.uncommitted ?? [] : data.uncommitted ?? [];
+  const folderClear = !!refused && folder !== null && folder.length === 0;
+  const claim = data.claim_check?.state === "pending";
   const open = data.notes.length; // reviewer comments not yet sent or ignored
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
     const r = await reviewNote(team, role, id, action);
@@ -197,7 +232,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     if (c.id === "uncommitted") return link("Show unsaved edits ›", () => void show(() => reviewUnsaved(team, role)));
     return null;
   };
-  const unsaved = UNSAVED_REFUSAL.test(problem);
   const showStep = (row: number, n: number, when: string | null) =>
     void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
 
@@ -207,7 +241,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const ran = failing + (testCheck?.passed ?? 0);
   const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
   const caption = <>Merging stops <code>{role}</code> and cleans up its copy. You can undo it until {until}.</>;
-  const line = open === 0 && tests === "bad"
+  const line = claim ? <><StatusMark state="checking" label="Checking" /><span>Checking on main…</span></>
+    : edits.length > 0 ? "Merge is unavailable until your project folder has no uncommitted edits."
+    : open === 0 && tests === "bad"
     ? <>{failing ? `${failing} of ${ran} tests fail` : "The tests fail"}. Merge asks first, in “{failWords}”.</>
     : caption;
   const nextKey = open > 0
@@ -215,7 +251,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={() => setDialog("ask")}>Ask {role} to fix it</Key>
     : null;
   const mergeKey = (
-    <Key kind={nextKey ? "secondary" : "primary"} disabled={busy || blocked}
+    <Key kind={nextKey ? "secondary" : "primary"} disabled={busy || blocked || claim || edits.length > 0}
       onClick={() => (tests === "bad" || tests === "running" || working ? setDialog("merge") : void merge())}>
       Merge into {data.base}
     </Key>
@@ -230,6 +266,21 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     })
     : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
     : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />);
+  // Paper "Review: footer", Merge refused: the report under Checks, and the same card once the folder is clear.
+  const refusal = refused && (folderClear ? (
+    <div className="merge-report clear" role="status">
+      <StatusMark state="done" />
+      <p>Your project folder has no uncommitted edits now. <code>{role}</code> can be merged.</p>
+    </div>
+  ) : (
+    <div className="merge-report" role="alert">
+      <StatusMark state="needs" label="Needs you" />
+      <div>
+        <strong>Not merged: your project folder has uncommitted edits</strong>
+        <p>{withFiles(refused, edits)}</p>
+      </div>
+    </div>
+  ));
   const comments = open > 0 && (
     <div className="check check-warn">
       <span className="check-mark"><StatusMark state="note" label="Note" /></span>
@@ -260,17 +311,13 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           {narrow && <MenuItem disabled={busy} onSelect={() => setDialog("discard")}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
-      {unsaved ? (
-        <div className="refused" role="alert">
-          <span>Your project folder has unsaved changes in the same files. Save them or set them aside, then merge again.</span>
-          <Key size="sm" disabled={busy} onClick={() => void setAside()}>Set them aside and merge</Key>
-        </div>
-      ) : problem && <Refused text={problem} />}
+      {problem && <Refused text={problem} />}
       <div className="review-body">
         {narrow ? (
           <div className="review-strip">
             {checkedLine}
             <div className="strip-checks">{checks}{comments}</div>
+            {refusal}
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
             <div className="strip-files" role="group" aria-label="Files">
@@ -292,6 +339,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               {checkedLine}
               {checks}
               {comments}
+              {refusal}
             </div>
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
@@ -356,7 +404,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           actions={<>
             <Key disabled={busy} onClick={() => act(async () => {
               const r = await reviewDiscard(team, role, data.tip);
-              onDiscarded(r.problem ?? `Discarded ${role}'s work.${r.unsaved ? " Its unsaved changes are kept in git." : ""}`);
+              onDiscarded(r.problem ?? (r.undo_until ? `Discarded ${role}’s work. Undo stays in Activity until ${undoWhen(new Date(r.undo_until))}.`
+                : `Discarded ${role}’s work.`), r);
             })}>Discard {plural(data.ahead, "change")}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>
