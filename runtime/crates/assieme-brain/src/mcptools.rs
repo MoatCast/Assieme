@@ -643,6 +643,9 @@ impl Tools {
         }
         let p = self.reach(team, role)?;
         crate::steer::check(team, role, p["address"].as_str().unwrap_or(""), &self.rt)?;
+        // Getting started's "Steer the team from Claude Code": every steer from a session asks this first.
+        // shortcut: ticked when the steer may go, before it is sent; tick after the call if a refused send matters.
+        crate::settings::tick_getting_started("steer");
         Ok(json!({"ok": true}))
     }
 

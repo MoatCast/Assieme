@@ -350,6 +350,7 @@ fn details_of(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
         &layout,
         INSTALLING.load(Ordering::Relaxed),
         error.as_deref(),
+        "launchctl",
     ))
 }
 

@@ -52,6 +52,23 @@ fn off_keep_awake_and_team_defaults_are_kept_and_checked() {
     assert!(set("defaults", json!({"colour": "red"})).is_err());
 }
 
+/// Getting started: the ticked rows in the order ticked, once each; Hide is a plain switch; the runtime ticks "steer".
+#[test]
+fn getting_started_keeps_its_ticks_and_hidden_flag() {
+    let _env = util::lock(&testkit::ENV);
+    let t = testkit::Temp::new();
+    t.set_env();
+    let set = |k: &str, v: Value| settings::set_value(k, &v, None);
+    assert_eq!(settings::load(None)["getting_started_done"], json!([]));
+    assert!(set("getting_started_done", json!(["review", "first_team"])).is_ok());
+    assert!(set("getting_started_done", json!(["review", "review"])).is_err(), "once each");
+    assert!(set("getting_started_done", json!(["deploy"])).is_err(), "known rows only");
+    settings::tick_getting_started("steer");
+    settings::tick_getting_started("steer");
+    assert_eq!(settings::load(None)["getting_started_done"], json!(["review", "first_team", "steer"]));
+    assert_eq!(set("getting_started_hidden", json!(true)).unwrap()["getting_started_hidden"], true);
+}
+
 /// A folder of its own (removed when the first half is dropped) and the settings file in it.
 fn fresh() -> (testkit::Temp, std::path::PathBuf) {
     let t = testkit::Temp::new();

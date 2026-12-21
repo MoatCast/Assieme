@@ -71,6 +71,7 @@ pub fn defaults() -> Value {
            "show_found_teams": false,
            "groups": {},
            "first_run_done": false,
+           "getting_started_done": [], "getting_started_hidden": false,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
            "thresholds": {"quiet_minutes": 10, "memory_full": 0.75},
            "ladder": {"nudges": "ladder", "attention": "ladder"},
@@ -118,6 +119,8 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["show_found_teams"] = is_true("show_found_teams");
     s["notify_paused_until"] = raw.get("notify_paused_until").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
     s["first_run_done"] = is_true("first_run_done");
+    s["getting_started_done"] = json!(getting_started(raw.get("getting_started_done")));
+    s["getting_started_hidden"] = is_true("getting_started_hidden");
     s["fixes_notice"] = is_true("fixes_notice");
     s["fixes_version"] = int(raw.get("fixes_version")).unwrap_or(json!(1)); // a file without it is from before 2
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
@@ -238,6 +241,32 @@ fn clean_folders(raw: &Value) -> Value {
     Value::Array(out)
 }
 
+/// Getting started's rows, in the order the main window lists them.
+const GETTING_STARTED: [&str; 7] = ["first_team", "review", "board", "rules", "steer", "agent_window", "folders"];
+
+/// The ticked Getting started rows, known and once each, in the order they were ticked.
+fn getting_started(v: Option<&Value>) -> Vec<&str> {
+    let mut out: Vec<&str> = vec![];
+    for s in v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        if let Some(k) = GETTING_STARTED.iter().find(|k| **k == s)
+            && !out.contains(k)
+        {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Ticks a Getting started row the runtime sees done itself ("steer": a team steered from Claude Code).
+pub fn tick_getting_started(step: &str) {
+    let done = load(None)["getting_started_done"].clone();
+    let mut rows = getting_started(Some(&done));
+    if !rows.contains(&step) {
+        rows.push(step);
+        let _ = set_value("getting_started_done", &json!(rows), None);
+    }
+}
+
 fn folders_ok(value: &Value) -> bool {
     value.is_array() && clean_folders(value) == *value
 }
@@ -258,7 +287,10 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
         "practices" | "run_found" => !sub.is_empty() && value.is_boolean(),
-        "show_commands" | "show_found_teams" | "fixes_notice" | "first_run_done" => {
+        "getting_started_done" => {
+            sub.is_empty() && value.as_array().is_some_and(|a| a.len() == getting_started(Some(value)).len())
+        }
+        "show_commands" | "show_found_teams" | "fixes_notice" | "first_run_done" | "getting_started_hidden" => {
             sub.is_empty() && value.is_boolean()
         }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),

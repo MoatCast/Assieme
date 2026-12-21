@@ -302,8 +302,35 @@ fn tail(path: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// The service as "Show details" sees it: its state, each part's state in words, and the log's last lines.
-pub fn details(layout: &Layout, installing: bool, last_error: Option<&str>) -> serde_json::Value {
+/// Whether launchd's `print-disabled` list has `label` turned off: how macOS records a login item switched off in
+/// System Settings › General › Login Items (`"dev.assieme.service" => disabled`, or `=> true` on older macOS).
+fn disabled_in(listed: &str, label: &str) -> bool {
+    let quoted = format!("\"{label}\"");
+    listed
+        .lines()
+        .map(str::trim)
+        .any(|l| l.starts_with(&quoted) && (l.ends_with("disabled") || l.ends_with("true")))
+}
+
+/// "Likely cause: macOS turned off Assieme in System Settings › General › Login Items."
+fn login_items_off(launchctl: &str) -> bool {
+    let Ok(domain) = gui_domain() else {
+        return false;
+    };
+    Command::new(launchctl)
+        .args(["print-disabled", &domain])
+        .output()
+        .is_ok_and(|o| disabled_in(&String::from_utf8_lossy(&o.stdout), LABEL))
+}
+
+/// The service as "Show details" sees it: its state, each part's state in words, the log's last lines, and
+/// `cause` "login_items_off" when it isn't running because macOS turned its login job off.
+pub fn details(
+    layout: &Layout,
+    installing: bool,
+    last_error: Option<&str>,
+    launchctl: &str,
+) -> serde_json::Value {
     let status = bridge::call_at_with(
         &layout.core_socket(),
         "server.status",
@@ -347,8 +374,10 @@ pub fn details(layout: &Layout, installing: bool, last_error: Option<&str>) -> s
         ),
         format!("Background service: {brain}"),
     ];
+    let off = state != "running" && state != "setting_up" && login_items_off(launchctl);
     serde_json::json!({"state": state, "reason": last_error, "steps": steps,
-                       "log": tail(&layout.state.join("service.log"), 40)})
+                       "log": tail(&layout.state.join("service.log"), 40),
+                       "cause": off.then_some("login_items_off")})
 }
 
 /// Copy diagnostics: what helps someone else see why the service won't start. Versions, the state and the service
@@ -1058,18 +1087,37 @@ mod tests {
         assert!(answers(&p, Duration::from_secs(1)));
     }
 
+    /// Login Items turned off: launchd lists the login job as disabled, in either form macOS writes.
+    #[test]
+    fn a_login_job_turned_off_in_login_items_is_found() {
+        let listed = "disabled services = {\n\t\"com.other\" => enabled\n\t\"dev.assieme.service\" => disabled\n}";
+        assert!(disabled_in(listed, LABEL));
+        assert!(disabled_in("\t\"dev.assieme.service\" => true", LABEL));
+        assert!(!disabled_in("\t\"dev.assieme.service\" => enabled", LABEL));
+        assert!(!disabled_in(
+            "\t\"dev.assieme.service.other\" => disabled",
+            LABEL
+        ));
+    }
+
     #[test]
     fn details_say_what_is_missing_and_diagnostics_carry_them() {
         let root = root("details");
         let l = layout(&root, "Assieme.app");
         std::fs::create_dir_all(&l.state).unwrap();
         std::fs::write(l.state.join("service.log"), "one\ntwo\nthree\n").unwrap();
-        let d = details(&l, false, Some("the service didn't answer after 30 s"));
+        let d = details(
+            &l,
+            false,
+            Some("the service didn't answer after 30 s"),
+            "true",
+        );
         assert_eq!(d["state"], "failed");
         assert_eq!(d["steps"][0], "Login job: not installed");
         assert_eq!(d["steps"][1], "Core: does not answer");
         assert_eq!(d["log"], "one\ntwo\nthree");
-        assert_eq!(details(&l, true, None)["state"], "setting_up");
+        assert_eq!(details(&l, true, None, "true")["state"], "setting_up");
+        assert!(d["cause"].is_null(), "launchctl listed no disabled job");
         let text = diagnostics(&d, "0.1.0", &l.home);
         assert!(text.starts_with("Assieme 0.1.0\nmacOS"), "{text}");
         assert!(
@@ -1084,7 +1132,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let text = diagnostics(&details(&l, false, None), "0.1.0", &l.home);
+        let text = diagnostics(&details(&l, false, None, "true"), "0.1.0", &l.home);
         assert!(
             text.contains("signed in as [email]\nread ~/.zshrc\n"),
             "{text}"
