@@ -123,6 +123,43 @@ pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String
     names.out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
 }
 
+/// The commit `branch`'s team started from when it was saved on assieme/start: the branch's oldest commit not on
+/// `base`, when Assieme wrote it (`setup::folder_save`). None for a team that started from the folder's own commits.
+pub(super) fn start_commit(project: &str, base: &str, branch: &str) -> Option<String> {
+    let listed = git(project, &["rev-list", "--reverse", branch, "--not", base, "--"]);
+    let first = listed.out.lines().next().filter(|_| listed.ok())?.trim().to_string();
+    let said = git(project, &["log", "-1", "--format=%s", &first]).out;
+    [crate::setup::FIRST_MESSAGE, crate::setup::BEFORE_TEAM_MESSAGE].contains(&said.trim()).then_some(first)
+}
+
+/// Whether each file in `checkout` holds what it held in `commit`: content alike, or absent from both.
+pub(super) fn same_as_commit(checkout: &str, commit: &str, files: &[String]) -> bool {
+    files.iter().all(|f| {
+        let there = git(checkout, &["rev-parse", "--verify", "--quiet", &format!("{commit}:{f}")]);
+        let here = Path::new(checkout).join(f);
+        if !here.exists() {
+            return !there.ok();
+        }
+        let now = git(checkout, &["hash-object", "--", f]);
+        there.ok() && now.ok() && there.out.trim() == now.out.trim()
+    })
+}
+
+/// The files a refusal names: those the merge changes, else every uncommitted edit.
+pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String> {
+    let same: Vec<String> = edits.iter().filter(|e| merging.contains(e)).cloned().collect();
+    if same.is_empty() { edits.to_vec() } else { same }
+}
+
+/// The refusal when every refused file still holds the uncommitted edits the team started from (assieme/start).
+pub(super) fn start_edits_refusal(files: &[String]) -> String {
+    format!(
+        "{} still {} the uncommitted edits this team started from. Commit them in your folder, then merge again.",
+        util::and_list(files, 3),
+        if files.len() == 1 { "has" } else { "have" }
+    )
+}
+
 /// Why a merge into a checkout with the person's own edits is refused, naming the files.
 pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
     let same: Vec<String> = edits.iter().filter(|e| merging.contains(e)).cloned().collect();

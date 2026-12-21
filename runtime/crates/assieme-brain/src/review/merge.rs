@@ -297,7 +297,13 @@ impl Review {
         // the person's own edits: never stashed, reset or merged over, whatever `force` says
         let edits = self.base_edits(&project, &base, expected)?;
         if !edits.is_empty() {
-            return Err(err(edits_refusal(&edits, &merge_files(&project, &base, expected))));
+            let merging = merge_files(&project, &base, expected);
+            let named = refused_files(&edits, &merging);
+            let from_start = start_commit(&project, &base, expected).zip(checkout_of(&project, &base));
+            if from_start.is_some_and(|(start, checkout)| same_as_commit(&checkout, &start, &named)) {
+                return Err(err(start_edits_refusal(&named)));
+            }
+            return Err(err(edits_refusal(&edits, &merging)));
         }
         let tests = lock(&self.state).tests.get(&(project.clone(), expected.to_string())).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"

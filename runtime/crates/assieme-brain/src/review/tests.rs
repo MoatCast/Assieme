@@ -558,6 +558,32 @@ fn folder_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+/// The edits a team started from (saved on assieme/start) are still uncommitted in the folder: the refusal says so.
+/// Any other edit among the refused files keeps the usual words.
+#[test]
+fn a_refusal_names_the_edits_the_team_started_from() {
+    let w = world("mine", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    commit(&w.project, "README", "base\n");
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    let saved = crate::setup::folder_save(w.project.to_str().unwrap()).unwrap();
+    assert_eq!(saved["branch"], "assieme/start");
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]); // as worktree::ensure starts the agent's copy
+    commit(&w.dev, "a.py", "dev\n");
+    let e = w.merge().unwrap_err();
+    assert_eq!(
+        e.message,
+        "README still has the uncommitted edits this team started from. Commit them in your folder, then merge again."
+    );
+    std::fs::write(w.project.join("a.py"), "mine as well\n").unwrap();
+    let e = w.merge().unwrap_err();
+    assert!(e.message.starts_with("This merge changes README and a.py, which have uncommitted edits"), "{}", e.message);
+    std::fs::remove_file(w.project.join("a.py")).unwrap();
+    std::fs::write(w.project.join("README"), "mine, changed since\n").unwrap();
+    let e = w.merge().unwrap_err();
+    assert!(e.message.starts_with("This merge changes README, which has uncommitted edits"), "{}", e.message);
+}
+
 /// Review focus 2: with the person's own edits in the project folder a merge is refused, forced or not, names the
 /// files, and leaves the folder byte for byte as it was; nothing is stashed. Once the edits are gone it goes through.
 #[test]

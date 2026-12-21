@@ -300,8 +300,8 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(110);
 const UNFINISHED: [&str; 6] =
     ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"];
 const ASSIEME_DIR: &str = ".assieme";
-const FIRST_MESSAGE: &str = "First version, saved by Assieme";
-const BEFORE_TEAM_MESSAGE: &str = "Saved by Assieme before starting a team";
+pub(crate) const FIRST_MESSAGE: &str = "First version, saved by Assieme";
+pub(crate) const BEFORE_TEAM_MESSAGE: &str = "Saved by Assieme before starting a team";
 
 fn real(path: &str) -> String {
     crate::quiet::real(&expanduser(path))
