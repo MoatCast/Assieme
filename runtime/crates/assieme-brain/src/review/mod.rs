@@ -15,6 +15,7 @@ use std::any::Any;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
+mod claim;
 mod git;
 mod merge;
 mod tests_run;
@@ -85,6 +86,8 @@ struct State {
     tests: BTreeMap<(String, String), Value>,
     test_locks: BTreeMap<String, Arc<Mutex<()>>>,
     undos: BTreeMap<String, Undo>,
+    /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
+    claims: BTreeMap<(String, String), &'static str>,
     transcripts: BTreeMap<PathBuf, (SystemTime, Box<dyn Any + Send>)>,
     /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
     waiting: BTreeMap<String, (String, Vec<Value>)>,
@@ -374,10 +377,12 @@ impl Review {
         if dirty(&path) {
             checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
         }
+        let uncommitted = self.base_edits(&project, &base, &tip).unwrap_or_default();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": base, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch),
+                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": uncommitted,
+                  "claim_check": self.claim_check(team, role),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
     }
@@ -539,7 +544,6 @@ impl Review {
             action: String,
             file: String,
             force: bool,
-            stash: bool,
             other: String,
             retest: bool,
             run_tests: bool,
@@ -561,16 +565,8 @@ impl Review {
         vec![
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
             ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
-            (
-                "review.merge",
-                h(|r, p| {
-                    if p.stash {
-                        r.merge_set_aside(&p.team, &p.role, &p.tip, p.force)
-                    } else {
-                        r.merge(&p.team, &p.role, &p.tip, p.force)
-                    }
-                }),
-            ),
+            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force))),
+            ("review.folder_edits", h(|r, p| r.folder_edits(&p.team, &p.role))),
             ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
             ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),
             ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),

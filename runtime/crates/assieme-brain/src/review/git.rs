@@ -1,4 +1,4 @@
-//! Git for review: runs with a time limit, a branch's tip, diff and state, and setting local changes aside.
+//! Git for review: runs with a time limit, a branch's tip, diff and state, and the person's own edits.
 use super::*;
 
 #[cfg(test)]
@@ -96,41 +96,43 @@ pub(crate) fn status(path: &str) -> Option<bool> {
     r.ok().then(|| !r.out.trim().is_empty())
 }
 
-/// Stash the base checkout's own changes, then `merge`. They stay in the stash for the person; a merge that then
-/// fails puts them back.
-pub(super) fn set_aside(
-    project: &str,
-    base: &str,
-    role: &str,
-    merge: impl FnOnce() -> Result<Value, ReviewError>,
-) -> Result<Value, ReviewError> {
-    let Some(checkout) = checkout_of(project, base).filter(|c| dirty(c)) else {
-        return merge(); // nothing to set aside
+/// The person's uncommitted edits in their checkout, which a merge never touches: every changed tracked file, and an
+/// untracked file the merge would write (`merging`). Assieme's own folder is left out. None when git can't read it.
+pub(crate) fn folder_edits(checkout: &str, merging: &[String]) -> Option<Vec<String>> {
+    let r = git(checkout, &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    if !r.ok() {
+        return None;
+    }
+    let (mut out, mut entries) = (BTreeSet::new(), r.out.split('\0'));
+    while let Some(e) = entries.next().filter(|e| e.len() > 3) {
+        let (xy, path) = e.split_at(3);
+        if xy.starts_with('R') || xy.starts_with('C') {
+            entries.next(); // the path it was renamed or copied from
+        }
+        let untracked = xy.starts_with("??");
+        if !path.starts_with(".assieme/") && (!untracked || merging.iter().any(|m| m == path)) {
+            out.insert(path.to_string());
+        }
+    }
+    Some(out.into_iter().collect())
+}
+
+/// The files a merge of `commit` into `base` changes.
+pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String> {
+    let names = git(project, &["-c", "core.quotepath=off", "diff", "--name-only", "-z", &format!("{base}...{commit}")]);
+    names.out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
+}
+
+/// Why a merge into a checkout with the person's own edits is refused, naming the files.
+pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
+    let same: Vec<String> = edits.iter().filter(|e| merging.contains(e)).cloned().collect();
+    let first = if same.is_empty() {
+        format!("Your project folder has uncommitted edits in {}.", util::and_list(edits, 3))
+    } else {
+        let verb = if same.len() == 1 { "has" } else { "have" };
+        format!("This merge changes {}, which {verb} uncommitted edits in your folder.", util::and_list(&same, 3))
     };
-    if git(&checkout, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok() {
-        // stashing would throw away a merge the person resolved and hasn't committed yet
-        return Err(err(format!("Your {base} checkout is in the middle of a merge. Finish it, then merge again.")));
-    }
-    let message = format!("Set aside by Assieme before merging {role}");
-    let stashed = git_for(&checkout, &["stash", "push", "--include-untracked", "-m", &message], TESTS_TIMEOUT);
-    if !stashed.ok() {
-        return Err(err(format!("Couldn't set your changes aside: {}", stashed.err.trim())));
-    }
-    match merge() {
-        Ok(mut out) => {
-            out["stash"] = json!(message);
-            Ok(out)
-        }
-        Err(e) => {
-            if git_for(&checkout, &["stash", "pop"], TESTS_TIMEOUT).ok() {
-                return Err(e);
-            }
-            Err(err(format!(
-                "{} Your changes couldn't be put back: they are in the stash as \"{message}\" (git stash list).",
-                e.message
-            )))
-        }
-    }
+    format!("{first} Assieme does not change your folder. Commit or set those edits aside.")
 }
 
 /// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index

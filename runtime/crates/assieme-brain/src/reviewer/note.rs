@@ -605,7 +605,9 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
         } else {
             turn::sessions(Path::new(&b.path), since, &home.join(".claude/projects"), &home.join(".codex/sessions"))
         };
-        Ok(headline(&p.team, &p.role, b, stored, &sessions, Timestamp::now()))
+        let mut out = headline(&p.team, &p.role, b, stored, &sessions, Timestamp::now());
+        out["claim_check"] = r.claim_check(&p.team, &p.role);
+        Ok(out)
     });
     let r = reviews;
     let wrong: Handler = Box::new(move |p, _| {

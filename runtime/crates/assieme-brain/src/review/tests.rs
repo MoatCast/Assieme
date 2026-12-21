@@ -1,3 +1,4 @@
+use super::claim::{claimed, verdict};
 use super::*;
 use crate::testkit::{self, FakeCore, Temp};
 
@@ -510,7 +511,7 @@ fn refuses_what_would_hurt() {
                 commit(&w.dev, "README", "dev\n");
                 std::fs::write(w.project.join("README"), "mine\n").unwrap();
             },
-            "uncommitted changes in the same files",
+            "This merge changes README, which has uncommitted edits in your folder.",
         ),
         ("nothing", |_| {}, "nothing new to merge"),
         (
@@ -536,24 +537,85 @@ fn refuses_what_would_hurt() {
     }
 }
 
-/// Set them aside and merge: the person's own changes go to the stash and the merge goes through; the views
-/// show the conflicts, another agent's overlap and the copy's unsaved changes.
-#[test]
-fn sets_local_changes_aside_and_shows_the_three_views() {
-    let w = world("aside", false);
-    commit(&w.dev, "README", "dev\n");
-    std::fs::write(w.project.join("README"), "mine\n").unwrap();
-    let p = w.project.to_str().unwrap();
-    std::fs::write(w.project.join(".git/MERGE_HEAD"), w.main()).unwrap();
-    let e = set_aside(p, "main", "dev", || w.merge()).unwrap_err();
-    assert!(e.message.contains("middle of a merge"), "{}", e.message);
-    assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "mine\n", "nothing was set aside");
-    std::fs::remove_file(w.project.join(".git/MERGE_HEAD")).unwrap();
-    let out = set_aside(p, "main", "dev", || w.merge()).unwrap();
-    assert!(out["stash"].as_str().unwrap().contains("dev"));
-    assert_eq!(std::fs::read_to_string(w.project.join("README")).unwrap(), "dev\n");
-    assert_eq!(sh(&w.project, &["stash", "list"]).lines().count(), 1);
+/// Every file of the project folder outside .git and .assieme, its index and its HEAD, byte for byte.
+fn folder_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = vec![];
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            if d == dir && (name == ".git" || name == ".assieme") {
+                continue;
+            }
+            if p.is_dir() { todo.push(p) } else { out.push((p.clone(), std::fs::read(&p).unwrap())) }
+        }
+    }
+    for f in [".git/index", ".git/HEAD"] {
+        out.push((dir.join(f), std::fs::read(dir.join(f)).unwrap_or_default()));
+    }
+    out.sort();
+    out
+}
 
+/// Review focus 2: with the person's own edits in the project folder a merge is refused, forced or not, names the
+/// files, and leaves the folder byte for byte as it was; nothing is stashed. Once the edits are gone it goes through.
+#[test]
+fn a_merge_never_touches_the_project_folder() {
+    let w = world("mine", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+    commit(&w.project, "config.py", "base\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.dev, "config.py", "dev\n");
+    commit(&w.dev, "new.py", "dev\n");
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    std::fs::write(w.project.join("config.py"), "mine too\n").unwrap();
+    std::fs::write(w.project.join("new.py"), "untracked, mine\n").unwrap();
+    std::fs::write(w.project.join("scratch.txt"), "an untracked file the merge doesn't write\n").unwrap();
+    let (before, main) = (folder_bytes(&w.project), w.main());
+    for force in [false, true] {
+        let key = (w.project.display().to_string(), w.tip());
+        lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+        let e = w.review.merged(&w.team, "dev", &w.tip(), force).unwrap_err();
+        assert_eq!(
+            e.message,
+            "This merge changes README, config.py and new.py, which have uncommitted edits in your folder. Assieme does \
+             not change your folder. Commit or set those edits aside.",
+            "force {force}"
+        );
+        assert_eq!(folder_bytes(&w.project), before, "force {force}: the folder changed");
+        assert_eq!(w.main(), main);
+        assert_eq!(sh(&w.project, &["stash", "list"]), "", "nothing was stashed");
+        assert!(w.branch_exists() && w.dev.is_dir());
+    }
+    let watched = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(watched["files"], json!(["README", "config.py", "new.py"]), "scratch.txt is not the merge's");
+    assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["uncommitted"], watched["files"]);
+
+    // edits only elsewhere still keep the merge back, in other words
+    sh(&w.project, &["checkout", "-q", "--", "README", "config.py"]);
+    std::fs::remove_file(w.project.join("new.py")).unwrap();
+    commit(&w.project, "other.txt", "x\n");
+    std::fs::write(w.project.join("other.txt"), "edited\n").unwrap();
+    let e = w.merge().unwrap_err();
+    assert!(e.message.starts_with("Your project folder has uncommitted edits in other.txt."), "{}", e.message);
+    sh(&w.project, &["checkout", "-q", "--", "other.txt"]);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]));
+    let done = w.merge().unwrap();
+    assert_eq!(done["problem"], Value::Null, "{done}");
+    assert_eq!(
+        std::fs::read_to_string(w.project.join("scratch.txt")).unwrap(),
+        "an untracked file the merge doesn't write\n"
+    );
+    let until: jiff::Timestamp = done["undo_until"].as_str().unwrap().parse().unwrap();
+    let left = (until - jiff::Timestamp::now()).as_secs();
+    assert!((24 * 3600 - 60..=24 * 3600).contains(&left), "undo until a day from now: {left} s");
+}
+
+/// The views show the conflicts, another agent's overlap and the copy's unsaved changes.
+#[test]
+fn shows_the_three_views() {
     let w = world("views", false);
     commit(&w.dev, "README", "dev\n");
     commit(&w.project, "README", "main\n");
@@ -868,7 +930,14 @@ fn another_teams_copy_is_never_removed() {
         assert_eq!(out["problem"], Value::Null, "{out}");
         assert!(w.dev.join("theirs").is_file() && !w.branch_exists());
         if let Some(uid) = out["undo"].as_str() {
-            w.review.undone(uid).unwrap();
+            if discard {
+                let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+                let row: Value = serde_json::from_str(logged.lines().last().unwrap()).unwrap();
+                assert_eq!(row["id"], uid);
+                w.review.undo_discard(&row["restore"]).unwrap(); // the branch only: the folder is the other team's
+            } else {
+                w.review.undone(uid).unwrap();
+            }
             assert_eq!(w.tip(), tip);
             assert!(w.dev.join("theirs").is_file());
         }
@@ -1017,4 +1086,94 @@ fn a_note_to_fix_says_when_it_waits_behind_text() {
     w.core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
     assert_eq!(w.review.note(&w.team, "dev", &ids[1], "fix").unwrap(), json!({"ok": true, "waiting": true}));
     assert_eq!(w.review.note(&w.team, "dev", &ids[2], "ignore").unwrap(), json!({"ok": true}));
+}
+
+/// 21 Dec, B1: Undo of a discard brings back the branch at its tip, the copy and its unsaved edits (changed, new and
+/// deleted files); a second Undo, or one after the role started again, is refused.
+#[test]
+fn undo_brings_back_discarded_work_with_its_unsaved_edits() {
+    let w = world("undisc", false);
+    commit(&w.dev, "a", "a\n");
+    commit(&w.dev, "gone", "g\n");
+    std::fs::write(w.dev.join("a"), "edited\n").unwrap();
+    std::fs::write(w.dev.join("new"), "new\n").unwrap();
+    std::fs::remove_file(w.dev.join("gone")).unwrap();
+    let tip = w.tip();
+    let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
+    assert!(out["undo"].is_string(), "{out}");
+    assert!(out["undo_until"].is_string(), "{out}");
+    assert!(!w.branch_exists() && !w.dev.exists());
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    let row: Value = serde_json::from_str(logged.lines().last().unwrap()).unwrap();
+    assert_eq!((&row["action"], &row["undo"]), (&json!("discard"), &json!(true)));
+
+    w.review.undo_discard(&row["restore"]).unwrap();
+    assert!(w.branch_exists());
+    assert_eq!(w.tip(), tip, "the branch is back where it was");
+    let read = |f: &str| std::fs::read_to_string(w.dev.join(f)).ok();
+    assert_eq!((read("a"), read("new"), read("gone")), (Some("edited\n".into()), Some("new\n".into()), None));
+    let status = sh(&w.dev, &["status", "--porcelain", "--untracked-files=all"]);
+    assert_eq!(status.lines().map(str::trim).collect::<Vec<_>>(), ["M a", "D gone", "?? new"], "unsaved again");
+    let again = w.review.undo_discard(&row["restore"]).unwrap_err();
+    assert_eq!(again.message, "dev has started again, so this can't be undone here.");
+}
+
+#[test]
+fn a_report_says_which_tests_already_fail_on_main() {
+    let names = |r: &str| claimed(r, "main");
+    assert_eq!(
+        names("Done. `test_retry_jitter` and checkout::tests::total already fail on main, so I left them."),
+        Some(vec!["test_retry_jitter".to_string(), "checkout::tests::total".to_string()])
+    );
+    assert_eq!(names("Two tests were failing before my change; they fail on main too."), Some(vec![]));
+    assert_eq!(names("test_retry_jitter no longer fails on main."), None, "negated");
+    assert_eq!(names("test_retry_jitter fails on my branch."), None, "not the base branch");
+    assert_eq!(names("All tests pass."), None);
+}
+
+#[test]
+fn the_run_on_main_tells_whether_the_claim_holds() {
+    let run = |rc: i32, out: &str| vec![(PathBuf::new(), vec!["pytest".to_string()], Ok(Some((rc, out.to_string()))))];
+    let named = vec!["test_retry_jitter".to_string()];
+    assert_eq!(verdict(&named, &run(1, "FAILED tests/t.py::test_retry_jitter\n1 failed, 3 passed")), "matches");
+    assert_eq!(verdict(&named, &run(0, "tests/t.py::test_retry_jitter PASSED\n4 passed")), "mismatch");
+    assert_eq!(verdict(&named, &run(0, "4 passed")), "mismatch", "a clean run means it passes on main");
+    assert_eq!(verdict(&named, &run(2, "could not collect")), "cannot_tell");
+    assert_eq!(verdict(&[], &run(1, "1 failed")), "cannot_tell", "no test named");
+    assert_eq!(verdict(&named, &[]), "cannot_tell", "no run");
+}
+
+/// The claim check runs the team's test command on main's tip in the background and settles to a verdict; a report
+/// with no claim shows none. A pending check keeps a merge back unless forced.
+#[test]
+fn a_claimed_failure_is_checked_on_main() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("claim", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let gate = w._tmp.0.join("go");
+    let script = format!("while [ ! -f {:?} ]; do sleep 0.02; done\necho 'FAILED test_retry_jitter'\nexit 1\n", gate);
+    commit(&w.project, "check.sh", &script);
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "b", "b\n");
+    w.review.set_test_command(&w.team, "sh check.sh").unwrap();
+    assert_eq!(w.review.claim_check(&w.team, "dev"), Value::Null, "no report, no claim");
+    crate::reports::finish(&w.team, "dev", "Added b. test_retry_jitter already fails on main.", None, None);
+    let first = w.review.claim_check(&w.team, "dev");
+    assert_eq!((&first["state"], &first["tests"]), (&json!("pending"), &json!(["test_retry_jitter"])), "{first}");
+    let e = w.merge().unwrap_err();
+    assert!(e.message.starts_with("Assieme is still checking on main"), "{}", e.message);
+    std::fs::write(&gate, "").unwrap();
+    let at = std::time::Instant::now();
+    let settled = loop {
+        let c = w.review.claim_check(&w.team, "dev");
+        if c["state"] != "pending" {
+            break c;
+        }
+        assert!(at.elapsed() < Duration::from_secs(30), "the check never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(settled["state"], "matches", "{settled}");
+    assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["claim_check"]["state"], "matches");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }

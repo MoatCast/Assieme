@@ -19,12 +19,39 @@ pub(super) struct Undo {
     kept: bool,
 }
 
+/// What Undo needs to bring discarded work back: its branch at `tip`, its copy, and the unsaved edits kept under
+/// `unsaved`. It is the discard row's `restore` in the Activity log.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Discarded {
+    team: String,
+    role: String,
+    project: String,
+    base: String,
+    branch: String,
+    path: String,
+    tip: String,
+    unsaved: Option<String>,
+    clone: bool,
+}
+
+/// Until when a merge or discard made now can be undone, as Activity counts it.
+fn undo_until() -> String {
+    crate::quiet::stamp(status::now_utc() + jiff::SignedDuration::from_hours(24))
+}
+
 impl Review {
-    /// Set them aside and merge: the base checkout's own changes are stashed, then the merge runs. They stay in the
-    /// stash for the person; a merge that then fails puts them back.
-    pub fn merge_set_aside(&self, team: &str, role: &str, tip: &str, force: bool) -> Result<Value, ReviewError> {
-        let (project, base, ..) = self.worktree(team, role)?;
-        set_aside(&project, &base, role, || self.merge(team, role, tip, force))
+    /// The person's uncommitted edits in the checkout of `base`, which a merge of `commit` must not touch; empty when
+    /// `base` is checked out nowhere.
+    pub(super) fn base_edits(&self, project: &str, base: &str, commit: &str) -> Result<Vec<String>, ReviewError> {
+        let Some(checkout) = checkout_of(project, base) else { return Ok(vec![]) };
+        folder_edits(&checkout, &merge_files(project, base, commit))
+            .ok_or_else(|| err(format!("Couldn't read your {base} checkout with git, so nothing was merged.")))
+    }
+
+    /// `review.folder_edits`: what the review watches while a merge is refused for the person's own edits.
+    pub fn folder_edits(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let (project, base, branch, _) = self.worktree(team, role)?;
+        Ok(json!({"files": self.base_edits(&project, &base, &branch)?}))
     }
 
     pub(super) fn write_log(&self, mut entry: Value) {
@@ -267,6 +294,11 @@ impl Review {
                 found.join(", ")
             )));
         }
+        // the person's own edits: never stashed, reset or merged over, whatever `force` says
+        let edits = self.base_edits(&project, &base, expected)?;
+        if !edits.is_empty() {
+            return Err(err(edits_refusal(&edits, &merge_files(&project, &base, expected))));
+        }
         let tests = lock(&self.state).tests.get(&(project.clone(), expected.to_string())).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
         if !force {
@@ -282,6 +314,11 @@ impl Review {
         }
         if !force && agent["working"] == true {
             return Err(err(format!("{role} is still working.")));
+        }
+        if !force && self.claim_check(team, role)["state"] == "pending" {
+            return Err(err(format!(
+                "Assieme is still checking on {base} whether the tests {role} named fail there too."
+            )));
         }
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
@@ -312,7 +349,8 @@ impl Review {
                               "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
-            json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests}),
+            json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests,
+                   "undo_until": undo_until()}),
         )
     }
 
@@ -396,9 +434,10 @@ impl Review {
 
     pub(super) fn discarded(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let (project, _, branch, path) = self.worktree(team, role)?;
+        let (project, base, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
         self.agent(team, role)?;
+        let (clone, kept_folder) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect())
@@ -409,12 +448,65 @@ impl Review {
         let kept = git(&project, &["rev-parse", "--verify", "--quiet", &keep]).ok().then_some(keep);
         let reason = problem.clone().unwrap_or("Its copy was removed.".into())
             + &kept.as_ref().map_or(String::new(), |k| format!(" Its unsaved changes are kept in git as {k}."));
-        self.write_log(
-            json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "action": "discard",
-                              "tip": expected, "undo": false, "title": format!("Discarded {role}'s work"),
-                              "reason": reason}),
-        );
-        Ok(json!({"role": role, "problem": problem, "unsaved": kept}))
+        // Undo only when the branch and its folder went: a copy left in place, or another team's copy in that folder,
+        // would be in the way. The unsaved commit sits on the last tip.
+        let undoable = !kept_folder && !has_branch(&project, &branch) && !Path::new(&path).exists();
+        let tip_now = kept.as_ref().map(|k| git(&project, &["rev-parse", &format!("{k}^")]).out.trim().to_string());
+        let restore = Discarded {
+            team: team.into(),
+            role: role.into(),
+            project,
+            base,
+            branch,
+            path,
+            tip: tip_now.filter(|t| !t.is_empty()).unwrap_or_else(|| expected.to_string()),
+            unsaved: kept.clone(),
+            clone,
+        };
+        let uid = uuid::Uuid::new_v4().simple().to_string();
+        let mut row = json!({"id": uid, "team": team, "agent": role, "action": "discard", "tip": expected, "undo": undoable,
+                             "title": format!("Discarded {role}'s work"), "reason": reason});
+        if undoable {
+            row["restore"] = json!(restore);
+        }
+        self.write_log(row);
+        Ok(json!({"role": role, "problem": problem, "unsaved": kept, "undo": undoable.then_some(&uid),
+                  "undo_until": undoable.then(undo_until)}))
+    }
+
+    /// Undo of a discard, from its Activity row's `restore`: the branch, its copy and its unsaved edits come back,
+    /// ready to review; the agent stays stopped.
+    pub fn undo_discard(&self, restore: &Value) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let rec: Discarded =
+            serde_json::from_value(restore.clone()).map_err(|_| err("This can no longer be undone here."))?;
+        let Discarded { project, base, branch, path, tip, unsaved, clone, role, .. } = &rec;
+        if has_branch(project, branch) || (!path.is_empty() && Path::new(path).exists()) {
+            return Err(err(format!("{role} has started again, so this can't be undone here.")));
+        }
+        let r = git(project, &["branch", branch, tip]);
+        if !r.ok() {
+            return Err(err(format!("Couldn't bring back {role}'s branch: {}", r.err.trim())));
+        }
+        if branch.starts_with("assieme/") {
+            worktree::set_started_from(project, branch, base);
+        }
+        if !path.is_empty() && !clone {
+            // a container's copy is cloned again when it starts
+            let r = git(project, &["worktree", "add", path, branch]);
+            if !r.ok() {
+                return Err(err(format!("Its branch is back, but its copy didn't come back: {}", r.err.trim())));
+            }
+            if let Some(u) = unsaved {
+                // the kept tree into the copy, then the index back to the branch: the edits are unsaved again
+                if !(git(path, &["read-tree", "-m", "-u", u]).ok() && git(path, &["reset", "-q"]).ok()) {
+                    return Err(err(format!(
+                        "Its branch and copy are back, but not its unsaved edits: they are kept in git as {u}."
+                    )));
+                }
+            }
+        }
+        Ok(json!({"role": role, "base": base}))
     }
 
     pub fn pull_request(&self, team: &str, role: &str) -> Result<Value, ReviewError> {

@@ -489,6 +489,17 @@ impl Board {
         Ok(out)
     }
 
+    /// The person removes a card. An agent that has it open is told to stop that task; its edits stay in its copy.
+    pub fn remove(&self, team: &str, id: &str) -> Result<Value, BrainError> {
+        let c = card(&mut board(team), id)?.clone();
+        let mut out = remove(team, id)?;
+        let text =
+            format!("Card {} was removed from the board: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
+        out["told"] =
+            json!(c["status"] != "done" && self.tell(team, c["role"].as_str(), &text, "You removed its task.")?);
+        Ok(out)
+    }
+
     /// Give it to…: a running agent is sent the card; None takes it back to nobody.
     pub fn assign(&self, team: &str, id: &str, role: Option<&str>) -> Result<Value, BrainError> {
         let role = role.filter(|r| !r.is_empty());
@@ -600,7 +611,7 @@ impl Board {
             ("board.undo", |b, p| b.undo(text(p, "team"), text(p, "id"))),
             ("board.for_project", |_, p| Ok(for_project(text(p, "project"), &crate::newteam::teams_dir()))),
             ("board.move", |b, p| b.r#move(text(p, "team"), text(p, "id"), text(p, "status"))),
-            ("board.remove", |_, p| remove(text(p, "team"), text(p, "id"))),
+            ("board.remove", |b, p| b.remove(text(p, "team"), text(p, "id"))),
             ("mcp.tasks", |b, p| b.tasks(text(p, "address"))),
             ("mcp.task_add", |b, p| b.task_add(text(p, "address"), text(p, "title"), text(p, "assignee"))),
             ("mcp.task_set", |b, p| {

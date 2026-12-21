@@ -225,10 +225,60 @@ pub(super) fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, run: i
     }
 }
 
+/// How one test command ended: its exit code and output, None past the time limit, Err when it couldn't start.
+pub(super) type Ran = Result<Option<(i32, String)>, String>;
+
+/// Each command of `runs` (a folder, relative to the top, and the command run there) one after another, in a throwaway
+/// checkout of `tip` that goes afterwards. None when no checkout could be made.
+pub(super) fn run_in_checkout(
+    project: &str,
+    path: &str,
+    tip: &str,
+    runs: &[(PathBuf, Vec<String>)],
+) -> Option<Vec<(PathBuf, Vec<String>, Ran)>> {
+    let checkout = format!("{project}/.assieme/test-runs/{tip}");
+    git(project, &["worktree", "remove", "--force", &checkout]); // left behind if the brain stopped mid-run
+    if !git_for(project, &["worktree", "add", "--detach", &checkout, tip], TESTS_TIMEOUT).ok() {
+        return None;
+    }
+    let mut results = vec![];
+    for (dir, cmd) in runs {
+        for name in DEPENDENCIES {
+            // installed in the agent's worktree, and not part of the commit: at the top and in the command's folder
+            for at in [Path::new(""), dir.as_path()] {
+                let (from, to) = (Path::new(path).join(at).join(name), Path::new(&checkout).join(at).join(name));
+                if from.is_dir() && !to.exists() {
+                    let _ = std::os::unix::fs::symlink(from, to);
+                }
+            }
+        }
+        let at = Path::new(&checkout).join(dir);
+        let env = crate::runtime::clean_env(&std::env::vars().collect()); // no watch mode, no colour codes
+        let mut run = Command::new(&cmd[0]);
+        run.args(&cmd[1..])
+            .current_dir(&at)
+            .env_clear()
+            .envs(env)
+            .envs(run_limits(&at))
+            .env("CI", "1")
+            .env("NO_COLOR", "1");
+        let ran = match setup::run(run, None, TESTS_TIMEOUT) {
+            Ok(Some(o)) => Ok(Some((
+                o.status.code().unwrap_or(-1),
+                format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            ))),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e.to_string()), // the command itself is missing
+        };
+        results.push((dir.clone(), cmd.clone(), ran));
+    }
+    git(project, &["worktree", "remove", "--force", &checkout]);
+    Some(results)
+}
+
 /// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
 /// can't look like the agent's uncommitted work.
-/// `runs`: each folder, relative to the top, and the command run there, one after another; `blocked`: the packages
-/// whose tests can't run, named in the result.
+/// `blocked`: the packages whose tests can't run, named in the result.
 pub(super) fn run_tests(
     state: &Mutex<State>,
     project: &str,
@@ -239,54 +289,29 @@ pub(super) fn run_tests(
 ) {
     let gate = lock(state).test_locks.entry(project.to_string()).or_default().clone();
     let _one_suite_at_a_time = lock(&gate);
-    let checkout = format!("{project}/.assieme/test-runs/{tip}");
-    git(project, &["worktree", "remove", "--force", &checkout]); // left behind if the brain stopped mid-run
-    let cant =
-        || check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it.");
-    let result = if !git_for(project, &["worktree", "add", "--detach", &checkout, tip], TESTS_TIMEOUT).ok() {
-        cant()
-    } else {
-        let mut results = vec![];
-        for (dir, cmd) in runs {
-            for name in DEPENDENCIES {
-                // installed in the agent's worktree, and not part of the commit: at the top and in the command's folder
-                for at in [Path::new(""), dir.as_path()] {
-                    let (from, to) = (Path::new(path).join(at).join(name), Path::new(&checkout).join(at).join(name));
-                    if from.is_dir() && !to.exists() {
-                        let _ = std::os::unix::fs::symlink(from, to);
-                    }
-                }
+    let result = match run_in_checkout(project, path, tip, runs) {
+        None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
+        Some(ran) => {
+            let results = ran
+                .into_iter()
+                .map(|(dir, cmd, ran)| {
+                    let one = match ran {
+                        Ok(Some((rc, output))) => test_result(&cmd, rc, &output),
+                        Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
+                        Err(e) => test_result(&cmd, 127, &e),
+                    };
+                    (dir, one)
+                })
+                .collect();
+            let mut combined = combine(results, blocked);
+            if let [(dir, cmd)] = runs {
+                let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
+                combined["command"] = json!(c.text());
             }
-            let at = Path::new(&checkout).join(dir);
-            let env = crate::runtime::clean_env(&std::env::vars().collect()); // no watch mode, no colour codes
-            let mut run = Command::new(&cmd[0]);
-            run.args(&cmd[1..])
-                .current_dir(&at)
-                .env_clear()
-                .envs(env)
-                .envs(run_limits(&at))
-                .env("CI", "1")
-                .env("NO_COLOR", "1");
-            let one = match setup::run(run, None, TESTS_TIMEOUT) {
-                Ok(Some(o)) => {
-                    let output =
-                        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-                    test_result(cmd, o.status.code().unwrap_or(-1), &output)
-                }
-                Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
-                Err(e) => test_result(cmd, 127, &e.to_string()), // the command itself is missing
-            };
-            results.push((dir.clone(), one));
+            combined
         }
-        let mut combined = combine(results, blocked);
-        if let [(dir, cmd)] = runs {
-            let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
-            combined["command"] = json!(c.text());
-        }
-        combined
     };
     lock(state).tests.insert((project.to_string(), tip.to_string()), result);
-    git(project, &["worktree", "remove", "--force", &checkout]);
 }
 
 impl Review {
@@ -319,15 +344,7 @@ impl Review {
         if !start {
             return check("none", "Not tested yet", "Open Review to run the tests.");
         }
-        // no changed files: the top folder's command
-        let top = [String::new()];
-        let changed = if changed.is_empty() { &top[..] } else { changed };
-        // the team's own command, once the person chose one, else the one nearest the changed files
-        let (runs, blocked) = match self.team_test(team) {
-            Some(c) => (vec![(PathBuf::from(c.dir), c.argv)], vec![]),
-            None if Path::new(path).is_dir() => nearest_test(Path::new(path), changed),
-            None => (vec![], vec![]),
-        };
+        let (runs, blocked) = self.runs_for(team, path, changed);
         let first = match (runs.is_empty(), blocked.is_empty()) {
             (false, _) => check("running", "Running the tests…", ""),
             (true, false) => blocked_check(&blocked),
@@ -341,6 +358,23 @@ impl Review {
         drop(st);
         self.start_tests(project, path, tip, runs, blocked);
         first
+    }
+
+    /// What runs as the tests, and the packages that can't: the team's own command, once the person chose one, else
+    /// the one nearest the changed files (none changed: the top folder's).
+    pub(super) fn runs_for(
+        &self,
+        team: &str,
+        path: &str,
+        changed: &[String],
+    ) -> (Vec<(PathBuf, Vec<String>)>, Vec<PathBuf>) {
+        let top = [String::new()];
+        let changed = if changed.is_empty() { &top[..] } else { changed };
+        match self.team_test(team) {
+            Some(c) => (vec![(PathBuf::from(c.dir), c.argv)], vec![]),
+            None if Path::new(path).is_dir() => nearest_test(Path::new(path), changed),
+            None => (vec![], vec![]),
+        }
     }
 
     /// Runs the tests of `tip` in the background; its check holds "running" until they end.

@@ -132,6 +132,17 @@ pub fn words(s: &str) -> Vec<&str> {
 }
 
 /// A mutex's guard, also when another thread panicked holding it: the brain's state stays readable.
+/// "a", "a and b", "a, b and c"; past `most` names, "a, b and 3 more".
+pub fn and_list(names: &[String], most: usize) -> String {
+    let (shown, more) = (&names[..names.len().min(most)], names.len().saturating_sub(most));
+    match (shown, more) {
+        ([], _) => String::new(),
+        ([one], 0) => one.clone(),
+        (all, 0) => format!("{} and {}", all[..all.len() - 1].join(", "), all[all.len() - 1]),
+        (all, n) => format!("{} and {n} more", all.join(", ")),
+    }
+}
+
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }

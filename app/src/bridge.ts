@@ -676,7 +676,8 @@ export type ReviewData = {
   /** B1: the agent's "already failing on main" claim, checked by running the named tests on main; null when it made
    *  none. Merge stays off while it is `pending`. */
   claim_check?: ClaimCheck | null;
-  /** B1: files this merge changes that have uncommitted edits in the project folder; Merge is off while any remain. */
+  /** B1: the project folder's uncommitted edits (and untracked files the merge would write); Merge is off while any
+   *  remain. */
   uncommitted?: string[];
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
@@ -684,10 +685,10 @@ export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_t
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
-/** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `uncommitted` (B1): a refusal because these files
- *  have uncommitted edits in the project folder, which the merge never touches; `problem` says so too. */
+/** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." A merge with uncommitted edits in the project
+ *  folder is refused with an error naming the files; the folder is never touched. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
-  undo_until?: string | null; uncommitted?: string[];
+  undo_until?: string | null;
   /** @deprecated B1 removes setting edits aside, so this is never set; kept until S1 and S5 drop their reads. */
   stash?: string };
 /** B1: discard keeps the branch 24 h; `undo` is the Activity row that brings it back until `undo_until` (ISO). */
@@ -705,7 +706,8 @@ export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, 
 export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
-/** The project folder's uncommitted edits among the files this merge changes (B1), for the review to watch. */
+/** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
+ *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
 export const reviewFolderEdits = (team: string, role: string) => soon<{ files: string[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. */
 export const reviewPullRequest = (team: string, role: string) =>

@@ -105,6 +105,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "review.compare",
     "review.conflicts",
     "review.discard",
+    "review.folder_edits",
     "review.get",
     "review.merge",
     "review.note",

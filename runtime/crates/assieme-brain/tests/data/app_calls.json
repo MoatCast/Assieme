@@ -206,6 +206,13 @@
   "keys": []
  },
  {
+  "method": "review.folder_edits",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
   "method": "review.open_editor",
   "keys": [
    "file",

@@ -85,7 +85,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
     match action {
         "quiet" => Some(("Stop", None)),
         "add_agent" => Some(("Stop", Some(UNDO_S))),
-        "merge" => lock(&MERGES).is_some().then_some(("Undo", Some(UNDO_S))),
+        "merge" | "discard" => lock(&MERGES).is_some().then_some(("Undo", Some(UNDO_S))),
         "tools" | "bringover" | "fix_mode" | "run_found" | "practice" | "improve" => Some(("Undo", Some(UNDO_S))),
         _ => None,
     }
@@ -118,7 +118,7 @@ fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&
         "quiet" => e["pair"]
             .as_array()
             .is_some_and(|p| p.len() > 1 && quiet::is_quiet(p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""))),
-        "merge" => is_set(&e["restore"]), // after a brain restart the record is only in the log
+        "merge" | "discard" => is_set(&e["restore"]), // after a brain restart the record is only in the log
         _ => true,
     };
     (!applies).then_some("This has already stopped.")
@@ -178,7 +178,7 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
             "team": e["team"],
             // a held-notes row: who the notes are held for, the last name of its "from -> to" label
             "held_for": e["pair"][2].as_str().and_then(|p| p.rsplit(" -> ").next()).filter(|_| action == "quiet"),
-            "kind": match action { "finished" => "finished", "menu" | "answer" => "answer", _ => "fix" },
+            "kind": match action { "finished" | "merge" | "discard" => action, "menu" | "answer" => "answer", _ => "fix" },
         }));
     }
     json!({"rows": rows})
@@ -280,6 +280,10 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
         "merge" => {
             let review = lock(&MERGES).clone();
             review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo(s("id"))?;
+        }
+        "discard" => {
+            let review = lock(&MERGES).clone();
+            review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo_discard(&e["restore"])?;
         }
         _ => return Err(BrainError::new("This can't be undone.")),
     }
