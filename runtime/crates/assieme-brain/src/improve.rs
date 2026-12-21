@@ -140,6 +140,18 @@ fn command_line(env: &Env, name: &str, t: &Value) -> Option<(String, Vec<String>
     ))
 }
 
+/// The finding's key, labelled by what it does ("Improve this team", 20 Dec): a restart brings the team into Assieme.
+fn action(id: &str, restart: bool) -> &'static str {
+    match id.split(':').next().unwrap_or("") {
+        _ if restart => "Bring into Assieme…",
+        "refused" => "Review the rule",
+        "stopping" => "Add stop rules",
+        "machine" => "Add the Mac rules",
+        "messages" => "Add the message rules",
+        _ => "Add the team rules…",
+    }
+}
+
 fn finding(
     id: &str,
     title: &str,
@@ -400,6 +412,7 @@ fn findings(c: &Ctx, team_name: &str, got: Option<&Got>) -> Value {
     }
 
     for f in &mut findings {
+        f.insert("action".into(), json!(action(f["id"].as_str().unwrap_or(""), f["restart"] == true)));
         if f["kind"] == "apply" {
             let group = f["group"].as_str().unwrap_or("").to_string();
             let groups: Vec<&Group> =
@@ -557,4 +570,17 @@ pub fn undo(e: &Value, _rt: &Runtime) -> Result<(), BrainError> {
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    /// Each finding's key says what it does.
+    #[test]
+    fn a_finding_is_labelled_by_its_consequence() {
+        let got: Vec<&str> = [("folder:a", true), ("refused:a:rm", false), ("stopping:a", false), ("practices", false)]
+            .iter()
+            .map(|(id, restart)| super::action(id, *restart))
+            .collect();
+        assert_eq!(got, ["Bring into Assieme…", "Review the rule", "Add stop rules", "Add the team rules…"]);
+    }
 }
