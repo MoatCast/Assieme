@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { activityUndo, type ActivityRow } from "./bridge";
-import { Key, TextAction } from "./ui";
+import { TextAction } from "./ui";
 
 /** A row's Undo or Stop. Where the brain gives a warning, it asks first: an agent is never ended on one click. */
 export function UndoButton({ row, onDone, onNote, className = "" }: {
@@ -24,11 +24,11 @@ export function UndoButton({ row, onDone, onNote, className = "" }: {
     return (
       <span className="undo-ask">
         <span>{row.undo!.confirm}</span>
-        <TextAction onClick={() => setAsking(false)}>Keep it running</TextAction>
-        <TextAction onClick={act}>{row.undo!.label} it</TextAction>
+        <TextAction size="sm" onClick={() => setAsking(false)}>Keep it running</TextAction>
+        <TextAction size="sm" onClick={act}>{row.undo!.label} it</TextAction>
       </span>
     );
   return (
-    <Key size="sm" className={className} disabled={pending} onClick={() => (row.undo!.confirm ? setAsking(true) : act())}>{row.undo!.label}</Key>
+    <TextAction size="sm" className={className} disabled={pending} onClick={() => (row.undo!.confirm ? setAsking(true) : act())}>{row.undo!.label}</TextAction>
   );
 }

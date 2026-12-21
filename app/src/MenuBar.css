@@ -1,41 +1,33 @@
 /* The panel's window is see-through, so the panel's own rounded corners show (Paper "Menu bar and notifications"). */
 html.menu-window, html.menu-window body { background: transparent; overflow: hidden; }
-.mb-panel { box-sizing: border-box; width: 360px; max-height: 640px; overflow-y: auto; padding: var(--spacing-1_5); display: flex; flex-direction: column;
-  background: var(--color-surface); border-radius: var(--radius-panel); box-shadow: inset 0 0 0 1px var(--color-border-strong);
-  font: var(--text-sm)/var(--leading-sm) var(--font-ui); color: var(--color-text); cursor: default; user-select: none; -webkit-user-select: none; }
+.mb-panel { box-sizing: border-box; width: 360px; max-height: 640px; overflow-y: auto; padding: var(--spacing-1); display: flex; flex-direction: column;
+  background: var(--color-raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text); cursor: default; user-select: none; -webkit-user-select: none; }
+.mb-panel > * { flex-shrink: 0; }
 .mb-code { font-family: var(--font-code); color: var(--color-text); }
 .mb-grow { flex: 1 1 0; min-width: 0; }
 .mb-mute { color: var(--color-text-mute); }
-.mb-soft { color: var(--color-text-soft); }
-.mb-assieme { color: var(--color-assieme); }
-.mb-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2) var(--spacing-2_5) var(--spacing-2_5); }
+.mb-assieme { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-assieme); }
+.mb-head { display: flex; align-items: baseline; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); }
 .mb-head .mb-code { font-weight: 500; }
-.mb-head .mb-grow { margin-left: var(--spacing-1_5); }
 .mb-need { color: var(--color-needs-you-text); font-weight: 500; white-space: nowrap; }
-.mb-ask, .mb-paused { display: flex; align-items: flex-end; gap: var(--spacing-1_5); box-sizing: border-box; background: var(--color-needs-you-tint);
-  border: 1px solid var(--color-needs-you-border); border-radius: var(--radius-card); padding: var(--spacing-2_5) var(--spacing-3) var(--spacing-3) var(--spacing-1_5);
+/* Paper QuestionCard (compact): the agent that needs you on a coral card, the question under its label, the answers as keys. */
+.mb-card { display: flex; align-items: flex-end; gap: var(--spacing-2); box-sizing: border-box; background: var(--color-needs-you-tint);
+  border: 1px solid var(--color-needs-you-border); border-radius: var(--radius-card); padding: var(--spacing-2) var(--spacing-3) var(--spacing-3) var(--spacing-1_5);
   overflow-wrap: anywhere; }
-.mb-paused { align-items: center; color: var(--color-needs-you-text); padding-block: var(--spacing-2); min-height: 60px; }
-.mb-ask + .mb-ask, .mb-ask + .mb-paused, .mb-paused + .mb-ask { margin-top: var(--spacing-1); }
-.mb-ask-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-2_5); line-height: var(--leading-code); }
-.mb-buttons { display: flex; flex-wrap: wrap; gap: var(--spacing-2_5); }
+.mb-card + .mb-card { margin-top: var(--spacing-1); }
+.mb-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-2); }
+.mb-label { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); font-weight: 600; }
+.mb-label .mb-code { color: inherit; }
+.mb-buttons { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
 .mb-face { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 40px; height: 52px; overflow: visible; } /* the 40 x 52 sprite at 1x, never shrunk (Paper "Menu bar") */
-.mb-row { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1_5) var(--spacing-2_5) var(--spacing-1_5) var(--spacing-1_5); }
-.mb-line-row { padding: var(--spacing-2) var(--spacing-2_5); }
-.mb-link { min-height: 0; padding: 0; font-size: var(--text-sm); white-space: nowrap; }
-.mb-paused .mb-link { color: var(--color-text); }
+.mb-checking { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3) var(--spacing-1) var(--spacing-2); }
+.mb-checking .mb-code { font-weight: 500; }
+.mb-row { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3); }
+.mb-none { padding: var(--spacing-2) var(--spacing-3); color: var(--color-text-soft); }
 .mb-note { color: var(--color-needs-you-text); }
 .mb-service { color: var(--color-note-text); }
-.mb-line { height: 1px; flex-shrink: 0; margin: var(--spacing-1) var(--spacing-2_5); background: var(--color-border); }
-.mb-item { display: block; width: 100%; box-sizing: border-box; text-align: left; font: inherit; color: var(--color-text); background: none; border: 0;
-  border-radius: var(--radius-row); padding: var(--spacing-2) var(--spacing-2_5); cursor: pointer; }
-.mb-item:hover:not(:disabled) { background: var(--color-raised); }
-.mb-item:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.mb-paused-line { display: flex; align-items: center; cursor: default; }
-.mb-paused-line:hover { background: none; }
-.mb-resume { min-height: 0; padding: 0; margin-left: var(--spacing-1_5); font: 500 var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.mb-foot { padding: var(--spacing-2) var(--spacing-2_5) var(--spacing-2_5); color: var(--color-text-mute); }
 /* The quit sheet is drawn in the panel's own window, which Rust has made as big as the sheet and centred; no scrim over a see-through window. */
 .menu-window .ui-scrim { background: transparent; }
-.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3_5); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-prose) var(--font-ui); }
+.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3_5); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .mb-quit p { margin: 0; }

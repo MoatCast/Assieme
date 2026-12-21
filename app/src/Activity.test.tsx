@@ -88,7 +88,7 @@ test("Stop on an added agent asks first, and Keep it running changes nothing", a
 test("Assieme's fixes are fix rows, with their outcome as icon and words", async () => {
   await open([row("f", { by: "auto", action: "nudge", agent: "builder-3", title: "Asked builder-3 to try another way", outcome: "still_stuck",
     measured: { minutes: 9, what: "the same test failed 4 times", tokens: null } })]);
-  expect(screen.getByText("! Still stuck")).toBeInTheDocument();
+  expect(screen.getByText("Still stuck")).toBeInTheDocument();
   expect(screen.getByTestId("fix-text").textContent).toBe("builder-3 made no progress for 9 min → Assieme asked it to try another way");
   expect(screen.getByLabelText("Assieme")).toBeInTheDocument();
   expect(screen.getByText("The same test failed 4 times.")).toBeInTheDocument();
@@ -125,9 +125,9 @@ test("a checking fix shows its end time, and the agent filter narrows the rows",
     row("a", { by: "auto", action: "nudge", agent: "builder-3", outcome: "checking", check_until: "14:32" }),
     row("b", { agent: "builder-1", title: "You answered builder-1" }),
   ]);
-  expect(screen.getByText("◌ Checking until 14:32")).toBeInTheDocument();
+  expect(screen.getByText("Checking until 14:32")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Agent filter" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
-  expect(screen.queryByText("◌ Checking until 14:32")).toBeNull();
+  expect(screen.queryByText("Checking until 14:32")).toBeNull();
   expect(screen.getByTestId("row-b")).toBeInTheDocument();
 });

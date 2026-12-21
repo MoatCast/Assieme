@@ -3,10 +3,12 @@ import { activityList, heldSendNow, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
 import { dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, withCode } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, StatusMark, withCode } from "./ui";
 import "./Activity.css";
 import { usePoll } from "./usePoll";
 
+const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
+  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg>;
 const FILTERS = [{ value: "all", label: "All" }, { value: "you", label: "By you" }, { value: "auto", label: "By Assieme" }] as const;
 type Filter = (typeof FILTERS)[number]["value"];
 
@@ -31,10 +33,11 @@ function withAgent(text: string, agent: string | null) {
 
 function Tag({ row }: { row: ActivityRow }) {
   if (!row.outcome) return null;
-  const text = row.outcome === "checking" ? `◌ Checking${row.check_until ? ` until ${row.check_until}` : ""}`
-    : row.outcome === "fixed" ? `✓ Fixed${row.measured?.tokens ? `: about ${tokens(row.measured.tokens)} tokens saved` : ""}`
-    : row.outcome === "stopped" ? "Stopped" : "! Still stuck";
-  return <span className={`activity-tag ${row.outcome}`}>{text}</span>;
+  const mark = row.outcome === "checking" ? "checking" : row.outcome === "fixed" ? "done" : row.outcome === "still_stuck" ? "needs" : null;
+  const text = row.outcome === "checking" ? `Checking${row.check_until ? ` until ${row.check_until}` : ""}`
+    : row.outcome === "fixed" ? `Fixed${row.measured?.tokens ? `: about ${tokens(row.measured.tokens)} tokens saved` : ""}`
+    : row.outcome === "stopped" ? "Stopped" : "Still stuck";
+  return <span className={`activity-tag ${row.outcome}`}>{mark && <StatusMark state={mark} />}{text}</span>;
 }
 
 function Lines({ row }: { row: ActivityRow }) {
@@ -47,7 +50,7 @@ function Lines({ row }: { row: ActivityRow }) {
       <span className="activity-title" data-testid="fix-text">
         {stuck ? <><code>{row.agent}</code> {stuck} → Assieme {didText(row)}</> : withAgent(row.title, row.agent)}
       </span>
-      {(sentence || row.outcome) && <span className="activity-sub">{sentence} <Tag row={row} /></span>}
+      {(sentence || row.outcome) && <span className="activity-sub">{sentence && <span>{sentence}</span>}<Tag row={row} /></span>}
     </>
   );
 }
@@ -91,16 +94,19 @@ export default function Activity({ team, pollMs = 10000 }: { team: string | null
       <div className="activity-head">
         <div>
           <h1>Activity</h1>
-          <p>What Assieme did, and why. An action you can undo keeps its Undo for 24 hours.</p>
+          <p>What agents, you and Assieme did, and why. Undo stays on its row for 24 hours; an answer can be undone until the agent reads it.</p>
         </div>
         <div className="activity-filters">
           <Segmented label="Show" options={[...FILTERS]} value={filter} onChange={setFilter} />
-          <span className="activity-filters-line" aria-hidden="true" />
-          <MenuButton className="activity-agents" align="end" label={<>{agent ? <code>{agent}</code> : "All agents"} ⌄</>} ariaLabel="Agent filter">
-            <MenuHeading>Show activity for</MenuHeading>
-            <MenuItem checked={agent === null} onSelect={() => setAgent(null)}>All agents</MenuItem>
-            {agents.map((a) => <MenuItem key={a} mono checked={agent === a} onSelect={() => setAgent(a)}>{a}</MenuItem>)}
-          </MenuButton>
+          {/* The Dropdown's look with the menu heading Paper draws ("Show activity for"), which Dropdown has no room for. */}
+          <div className="ui-dropdown inline">
+            <MenuButton className="ui-dropdown-field" align="end" ariaLabel="Agent filter"
+              label={<><span className="value">{agent ? <code>{agent}</code> : "All agents"}</span>{CHEVRON}</>}>
+              <MenuHeading>Show activity for</MenuHeading>
+              <MenuItem checked={agent === null} onSelect={() => setAgent(null)}>All agents</MenuItem>
+              {agents.map((a) => <MenuItem key={a} mono checked={agent === a} onSelect={() => setAgent(a)}>{a}</MenuItem>)}
+            </MenuButton>
+          </div>
         </div>
       </div>
       <div className="activity-body">
