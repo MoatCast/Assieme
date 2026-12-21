@@ -176,7 +176,8 @@ test("Give it to… hands a card to an agent; Edit… changes its words", async 
   await open(BOARD([card("1", { role: null, by: "you" }), card("2", { status: "doing", role: "builder-3" })]));
   fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
   fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "builder-3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-3" }));
   fireEvent.click(screen.getByRole("button", { name: "Give it" }));
   await flush();
   expect(b.boardAssign).toHaveBeenCalledWith("shop", "1", "builder-3");
@@ -195,12 +196,13 @@ test("New task adds a card, for nobody or for an agent", async () => {
   const add = screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement;
   expect(add).toBeDisabled(); // nothing to add yet
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Add retry metrics" } });
-  expect(screen.getByText(/Nobody is told/)).toBeInTheDocument();
+  expect(document.querySelector(".new-task-says")!.textContent).toBe("The card goes in To do. planner, or you, can give it to an agent later.");
   fireEvent.click(add);
   await flush();
   expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null, undefined);
   expect(close).toHaveBeenCalledWith(true, undefined);
-  fireEvent.change(screen.getByLabelText(/Give it to/), { target: { value: "builder-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
   expect(screen.getByText(/gets it after its current task/).textContent).toContain("builder-1");
   b.boardAdd.mockResolvedValue({ card: card("10"), told: false });
   fireEvent.click(add);
@@ -377,19 +379,36 @@ test("a column every chosen card is in is ticked and off; Escape and Clear let t
 });
 
 test("dragging a card to Done shows where it lands and who is told, then moves it", async () => {
+  // Pointer events, as the real window sends them: Tauri takes every HTML drag before the page sees it.
   b.boardMoveTell.mockResolvedValue({ told: true });
   await open(BOARD([card("1", { status: "doing" })]));
-  const task = screen.getByTestId("task-1");
-  const data = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
-  fireEvent.dragStart(task, { dataTransfer: data });
+  const cols = ["todo", "doing", "review", "done"];
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const i = cols.indexOf(this.dataset.column ?? "");
+    return new DOMRect(i < 0 ? 0 : i * 200, 0, 200, i < 0 ? 100 : 600);
+  });
+  const task = screen.getByTestId("task-1"), done = screen.getByRole("region", { name: "Done" });
+  const columns = task.closest(".board-columns")!;
+  const at = (x: number) => ({ clientX: x, clientY: 50, pointerId: 1, button: 0 });
+  const lifted = () => document.querySelector(".task.lifted");
+  fireEvent.pointerDown(task, at(250));
+  fireEvent.pointerMove(columns, at(253));
+  expect(lifted()).toBeNull(); // a press, not yet a drag
+  fireEvent.pointerMove(columns, at(700));
   expect(task).toHaveClass("dragging");
-  const done = screen.getByRole("region", { name: "Done" });
-  fireEvent.dragOver(done, { dataTransfer: data });
+  expect(lifted()).toHaveAttribute("aria-hidden", "true");
   expect(done.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done");
-  fireEvent.drop(done, { dataTransfer: data });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(lifted()).toBeNull();
+  fireEvent.pointerUp(columns, at(700));
+  expect(b.boardMoveTell).not.toHaveBeenCalled(); // Escape let go of it
+  fireEvent.pointerDown(task, at(250));
+  fireEvent.pointerMove(columns, at(700));
+  fireEvent.pointerUp(columns, at(700));
   await flush();
+  spy.mockRestore();
   expect(b.boardMoveTell).toHaveBeenCalledWith("shop", "1", "done");
-  expect(document.querySelector(".board-drop")).toBeNull();
+  expect(document.querySelector(".board-drop, .task.lifted")).toBeNull();
   const status = screen.getByRole("status");
   expect(status.textContent).toContain("Moved to Done. builder-1 was told the task is done.");
   expect(within(status).getByRole("button", { name: "Move back" })).toBeInTheDocument();

@@ -8,9 +8,10 @@ import Offline, { brainGone } from "./Offline";
 import FixButtons from "./FixButtons";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
-import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, SidePanel, Spinner, StatusMark, TextAction } from "./ui";
+import { PLAIN_TEXT, Checkbox, Dropdown, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, SidePanel, Spinner, StatusMark, TextAction } from "./ui";
 import "./Board.css";
 import { andList, errorText, NOT_YET, plural } from "./format";
+import { useCardDrag } from "./useCardDrag";
 import { useQueuedPoll } from "./usePoll";
 
 export const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["review", "Review"], ["done", "Done"]] as const;
@@ -72,7 +73,7 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
   onEdit: () => void;
 }) {
   return (
-    <MenuButton label={<Dots />} className="ui-icon-button task-more" ariaLabel={`More for ${card.title}`} align="end" width={312}>
+    <MenuButton label={<Dots />} className="ui-icon-button task-more" ariaLabel={`More for ${card.title}`} width={312}>
       <MenuItem hint={card.role ? <code>{card.role}</code> : undefined} onSelect={onGive}>Give it to…</MenuItem>
       <MenuItem onSelect={onEdit}>Edit…</MenuItem>
       <MenuDivider />
@@ -91,19 +92,22 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
   );
 }
 
+/** Who gets the card: an agent, or not assigned yet. */
+const GiveTo = ({ roles, role, onChange }: { roles: string[]; role: string; onChange: (role: string) => void }) => (
+  <Dropdown label="Give it to" mono={!!role} value={role} onChange={onChange}
+    options={[{ value: "", label: "Not assigned yet" }, ...roles.map((r) => ({ value: r, label: <code>{r}</code> }))]} />
+);
+
 /** "Give it to…": hand a card to an agent, or take it back. */
 function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: string[]; onClose: () => void; onGive: (role: string | null) => void }) {
   const [role, setRole] = useState(card.role ?? "");
   return (
     <Sheet title="Give it to…" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
-      <label className="board-field">
+      <div className="board-field">
         <span>{card.title}</span>
-        <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="">Not assigned yet</option>
-          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-        </select>
-      </label>
+        <GiveTo roles={roles} role={role} onChange={setRole} />
+      </div>
     </Sheet>
   );
 }
@@ -159,6 +163,7 @@ export function NewTask({ team, roles, onClose }: {
   const [note, setNote] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const planner = roles.find((r) => /plan/i.test(r));
   const adding = useRef(false); // a second Enter before React re-renders must not add a second card
   const first = useRef<HTMLInputElement>(null);
 
@@ -193,14 +198,10 @@ export function NewTask({ team, roles, onClose }: {
       </>}>
       <form id="new-task" className="new-task" onSubmit={add}>
         <TitleField ref={first} title={title} setTitle={setTitle} setNote={setNote} />
-        <label className="board-field">
+        <div className="board-field">
           <span>Give it to</span>
-          <select className={role ? "mono" : ""} value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="">Not assigned yet</option>
-            {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-          <small>Or choose “Not assigned yet”. The planner, or you, can hand it out later.</small>
-        </label>
+          <GiveTo roles={roles} role={role} onChange={setRole} />
+        </div>
         <label className="board-field">
           <span>Notes <em>Optional</em></span>
           <textarea {...PLAIN_TEXT} rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
@@ -208,13 +209,14 @@ export function NewTask({ team, roles, onClose }: {
         {error && <p className="error" role="alert">{error}</p>}
         <p className="new-task-says">{role
           ? <>The card goes in To do. <code>{role}</code> gets it after its current task and moves the card as it works.</>
-          : "The card goes in To do. Nobody is told about it until it is given to an agent."}</p>
+          : planner ? <>The card goes in To do. <code>{planner}</code>, or you, can give it to an agent later.</>
+          : "The card goes in To do. You can give it to an agent later."}</p>
       </form>
     </SidePanel>
   );
 }
 
-function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging, onDrag }: {
+function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
   team: string;
   card: BoardCard;
   pv: Previews;
@@ -230,7 +232,6 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
   choosing: boolean;
   onChoose: () => void;
   dragging: boolean;
-  onDrag: (height: number | null) => void;
 }) {
   const agent = card.status === "doing" ? card.agent ?? null : null;
   const branch = card.status === "review" ? card.branch ?? null : null;
@@ -258,11 +259,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
   };
   return (
     <div className={classes.filter(Boolean).join(" ")} data-testid={`task-${card.id}`} tabIndex={0} role="group" aria-label={card.title}
-      draggable onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", card.id);
-        e.dataTransfer.effectAllowed = "move";
-        onDrag(e.currentTarget.offsetHeight);
-      }} onDragEnd={() => onDrag(null)}
+      data-card-id={card.id}
       onClick={(e) => {
         if (!(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as Element).closest("button, a, input, select, textarea")) return;
         e.preventDefault();
@@ -343,8 +340,10 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const [offline, setOffline] = useState(false);
   const [toast, setToast] = useState<{ text: ReactNode; cards?: string[]; undo?: string; n: number; failed?: boolean } | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [drag, setDrag] = useState<{ id: string; height: number } | null>(null);
-  const [over, setOver] = useState<BoardStatus | null>(null);
+  const { drag, over, props: dragProps } = useCardDrag((id, to) => {
+    const card = data?.cards.find((c) => c.id === id);
+    if (card && card.status !== to) void move(card, to as BoardStatus);
+  });
   const shown = useRef(0); // each toast has its own key, so a second change restarts the wait
   const [giving, setGiving] = useState<BoardCard | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
@@ -456,23 +455,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
           <h1>{data.title || "Board"}</h1>
           {cards.length > 0 && <p>{plural(cards.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {count("done")} done</p>}
         </div>
-        <div className={`board-columns${choosing ? " choosing" : ""}`}>
+        <div className={`board-columns${choosing ? " choosing" : ""}`} {...dragProps}>
           {COLUMNS.map(([id, label]) => (
-            <section key={id} className="board-col" aria-label={label}
-              onDragOver={(e) => {
-                if (!dropping) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                setOver(id);
-              }}
-              onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                const card = dropping;
-                setDrag(null);
-                setOver(null);
-                if (card && card.status !== id) void move(card, id);
-              }}>
+            <section key={id} className="board-col" aria-label={label} data-column={id}>
               <div className="board-col-head">
                 <h2>{label}</h2>
                 <span className="board-count">{count(id)}</span>
@@ -489,7 +474,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
                       if (!now.delete(c.id)) now.add(c.id);
                       return now;
                     })}
-                    dragging={drag?.id === c.id} onDrag={(height) => { setDrag(height === null ? null : { id: c.id, height }); if (height === null) setOver(null); }} />
+                    dragging={drag?.id === c.id} />
                 ))}
                 {dropping && over === id && dropping.status !== id && (
                   <div className="board-drop" style={{ height: drag!.height }}>

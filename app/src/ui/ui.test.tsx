@@ -242,9 +242,9 @@ test("a menu that would pass the window's bottom opens upward, or scrolls when n
   };
   vi.stubGlobal("innerHeight", 800);
   expect(open(100, 300).bottom).toBe(""); // fits below
-  expect(open(600, 300).bottom).toBe("calc(100% + var(--spacing-1_5))"); // room above
+  expect(open(600, 300).bottom).toBe("206px"); // room above: 6 px over the button
   const tall = open(300, 700);
-  expect([tall.maxHeight, tall.overflowY]).toEqual(["468px", "auto"]); // the room below
+  expect([tall.maxHeight, tall.overflowY]).toEqual(["462px", "auto"]); // the room below, 8 px inside the edge
   spy.mockRestore();
   vi.unstubAllGlobals();
 });
@@ -264,8 +264,8 @@ test("a menu that would pass the window's right edge moves left to stay inside i
   };
   vi.stubGlobal("innerWidth", 1000);
   vi.stubGlobal("innerHeight", 800);
-  expect(open(100)).toBe(""); // fits
-  expect(open(800)).toBe("-160px"); // 800 + 352 ends at 1152: 160 px left, 8 px inside the edge
+  expect(open(100)).toBe("100px"); // fits: under its button
+  expect(open(800)).toBe("640px"); // 800 + 352 would end at 1152: 8 px inside the edge instead
   spy.mockRestore();
   vi.unstubAllGlobals();
 });

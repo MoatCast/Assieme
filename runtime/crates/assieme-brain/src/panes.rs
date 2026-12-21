@@ -355,11 +355,13 @@ fn read_dismissed(file: &Path) -> Map<String, Value> {
     std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// A pane the owner closed with "Not a problem" reads as working while the same problem lasts; a new one shows.
+/// A pane the owner closed with "Not a problem" loses its alert while the same problem lasts; a new one shows. A stuck
+/// agent reads as working again; one that asked has ended its turn, so it reads as idle and its work can be reviewed.
 fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
     let key = format!("{team}/{}", p["role"].as_str().unwrap_or(""));
     if NEEDS_YOU.contains(&p["state"].as_str().unwrap_or("")) && dismissed.get(&key) == Some(&p["key"]) {
-        (p["state"], p["fix"], p["dismissed"]) = (json!(WORKING), Value::Null, json!(true));
+        let state = if p["state"] == STUCK { WORKING } else { IDLE };
+        (p["state"], p["fix"], p["dismissed"], p["detail"]) = (json!(state), Value::Null, json!(true), json!(""));
     }
 }
 
@@ -1467,6 +1469,10 @@ mod needs_tests {
         apply_dismissed(&mut same, "shop", &stored);
         assert_eq!((same["state"].as_str(), same["dismissed"].as_bool()), (Some("working"), Some(true)));
         assert!(same["fix"].is_null());
+        let mut asked = pane("stuck|2026-12-11T14:20:00Z");
+        (asked["state"], asked["detail"]) = (json!("asking"), json!("Waiting for you"));
+        apply_dismissed(&mut asked, "shop", &stored);
+        assert_eq!((asked["state"].as_str(), asked["detail"].as_str()), (Some("idle"), Some("")), "its turn has ended");
         let mut next = pane("stuck|2026-12-11T15:02:00Z");
         apply_dismissed(&mut next, "shop", &stored);
         assert_eq!(next["state"], "stuck", "a new problem shows again");

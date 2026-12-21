@@ -34,8 +34,8 @@ impl Waiter {
         let watched: Vec<&Value> =
             rows.iter().filter(|r| self.agents.is_empty() || self.agents.contains(&name(r))).collect();
         let working = |r: &Value| r["starting"] == true || (r["state"] == "working" && r["dismissed"] != true);
-        // a dismissed alert reads as working, but nobody is: it is no news either
-        let resting = |r: &Value| r["starting"] == true || r["state"] == "working";
+        // a dismissed alert is no news either
+        let resting = |r: &Value| r["starting"] == true || r["state"] == "working" || r["dismissed"] == true;
         let news: Vec<Value> = watched
             .iter()
             .filter(|r| !resting(r) && self.seen.get(&name(r)) != Some(&r["mark"]))

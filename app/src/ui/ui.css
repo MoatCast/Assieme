@@ -75,12 +75,11 @@
 
 /* Paper Menu: a popover under its trigger, 312 wide (360 for menus that list teams or machines). */
 .ui-menu-anchor { position: relative; display: inline-flex; }
-.ui-menu { position: absolute; top: calc(100% + var(--spacing-1_5)); left: 0; z-index: 30; display: flex; flex-direction: column;
+.ui-menu { position: fixed; z-index: 30; display: flex; flex-direction: column;
   width: 312px; box-sizing: border-box; padding: var(--spacing-1); background: var(--color-raised); border-radius: var(--radius-card);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; }
 /* Rows keep their height and a tall menu scrolls; shrinking two-line rows to fit made them overlap. */
 .ui-menu > * { flex-shrink: 0; }
-.ui-menu.end { left: auto; right: 0; }
 .ui-menu-heading { display: flex; justify-content: space-between; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3);
   color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .ui-menu-note { padding: var(--spacing-0_5) var(--spacing-3) var(--spacing-1_5); color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -124,7 +123,7 @@
 .ui-menu-folder .label { font-weight: 600; }
 .ui-menu-folder .hint { max-width: none; white-space: pre; }
 /* A row menu or submenu beside its row; fixed, so a menu that scrolls doesn't clip it. A submenu takes its content's width. */
-.ui-menu-pop { position: fixed; z-index: 31; }
+.ui-menu-pop { z-index: 31; }
 .ui-menu-pop.sub { width: max-content; }
 /* Beside a list of choices, a plain item lines up with their names, past the ✓ column (New folder…). */
 .ui-menu-pop:has(> [role="menuitemradio"]) > .ui-menu-item[role="menuitem"] { padding-left: calc(var(--spacing-3) + 14px + var(--spacing-2)); }

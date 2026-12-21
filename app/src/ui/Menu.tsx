@@ -56,21 +56,32 @@ export function MenuButton({ label, children, className = "", align = "start", w
     return () => document.removeEventListener("mousedown", outside);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A menu that would run past the window's bottom opens upward when that fits, else scrolls on the side with more room;
-  // one that would run past its right edge moves left to stay inside (bug 7: Add agent's Coding agent menu).
-  const [place, setPlace] = useState<CSSProperties>({});
+  // Placed against the window, so no scrolling column or panel cuts it off. A menu that would run past the window's
+  // bottom opens upward when that fits, else scrolls on the side with more room; one that would run past its right edge
+  // moves left to stay inside (bug 7: Add agent's Coding agent menu). It follows its button when the page scrolls.
+  const [at, setAt] = useState<CSSProperties>({});
   useLayoutEffect(() => {
-    if (!open || !menu.current || !anchor.current) return setPlace({});
-    const MARGIN = 8;
-    const box = menu.current.getBoundingClientRect(), at = anchor.current.getBoundingClientRect();
-    const past = box.right - (window.innerWidth - MARGIN);
-    const x: CSSProperties = align === "start" && past > 0 ? { left: -Math.min(past, box.left - MARGIN) } : {};
-    const below = window.innerHeight - at.bottom - MARGIN, above = at.top - MARGIN;
-    const up = { top: "auto", bottom: "calc(100% + var(--spacing-1_5))" };
-    if (box.height <= below) setPlace({ ...x, maxHeight: below, overflowY: "auto" }); // room to grow, then it scrolls
-    else if (box.height <= above) setPlace({ ...x, ...up });
-    else if (above > below) setPlace({ ...x, ...up, maxHeight: above, overflowY: "auto" });
-    else setPlace({ ...x, maxHeight: Math.max(below, 160), overflowY: "auto" });
+    if (!open || !menu.current || !anchor.current) return setAt({});
+    const GAP = 6, MARGIN = 8; // --spacing-1_5, and the menus' 8 px from the window's edges
+    const box = menu.current.getBoundingClientRect(); // its own size, before any limit
+    const place = () => {
+      const to = anchor.current!.getBoundingClientRect();
+      const left = Math.max(MARGIN, Math.min(align === "end" ? to.right - box.width : to.left, window.innerWidth - MARGIN - box.width));
+      const below = window.innerHeight - to.bottom - MARGIN, above = to.top - MARGIN;
+      const down = { left, top: to.bottom + GAP }, up = { left, bottom: window.innerHeight - to.top + GAP };
+      if (box.height + GAP <= below) setAt({ ...down, maxHeight: below - GAP, overflowY: "auto" }); // room to grow, then it scrolls
+      else if (box.height + GAP <= above) setAt(up);
+      else if (above > below) setAt({ ...up, maxHeight: above - GAP, overflowY: "auto" });
+      else setAt({ ...down, maxHeight: Math.max(below - GAP, 160), overflowY: "auto" });
+    };
+    place();
+    const scrolled = (e: Event) => !menu.current?.contains(e.target as Node) && place();
+    window.addEventListener("scroll", scrolled, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", place);
+    };
   }, [open, align]);
 
   const close = () => {
@@ -118,7 +129,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
         {label}
       </button>
       {open && (
-        <div ref={menu} id={id} role="menu" className={`ui-menu${align === "end" ? " end" : ""}`} style={{ ...(width ? { width } : {}), ...place }}
+        <div ref={menu} id={id} role="menu" className="ui-menu" style={{ ...(width ? { width } : {}), ...at }}
           onKeyDown={onKeyDown} onClick={onClick}>
           {children}
         </div>
