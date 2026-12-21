@@ -3,7 +3,7 @@ import ImproveTeam from "../ImproveTeam";
 import { ruleCount } from "../Practices";
 import { teamPresets, type Practices, type Settings as Values, type TeamDraft } from "../bridge";
 import { errorText } from "../format";
-import { Key, TextAction, Toggle } from "../ui";
+import { Key, Spinner, TextAction, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 /** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
@@ -15,10 +15,14 @@ export function PracticesPane({ values, set, onDraft }: { values: Values; set: (
   useEffect(() => {
     void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(errorText(e)));
   }, []);
+  const waiting = values.practices_pending ?? 0;
   const change = (key: string, on: boolean) => set(`practices.${key}`, on);
   return (
     <>
-      <Head title="Team rules">Rules from teams that ran for weeks. New teams start with all of them; turn any off here. Changes reach each agent at its next task.</Head>
+      <Head title="Team rules" extra={waiting > 0 && (
+        <div className="set-waiting"><Spinner kind="pending" label={null} />
+          <span>Waiting: {waiting === 1 ? "1 agent gets" : `${waiting} agents get`} your latest change at {waiting === 1 ? "its" : "their"} next task</span></div>
+      )}>Rules from teams that ran for weeks. New teams start with all of them; turn any off here. Changes reach each agent at its next task.</Head>
       {error && <p className="set-error">{error}</p>}
       {!practices && !error && <p className="set-empty">Loading the rules…</p>}
       {practices && (

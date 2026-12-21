@@ -33,6 +33,8 @@ beforeEach(() => {
     rules: { high_tokens: { scored: 9, ready: false }, keeps_acting: { scored: 22, ready: true } } });
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   b.serviceRunning.mockResolvedValue(true);
+  b.updateState.mockResolvedValue({ state: "latest", version: null, current: "0.4.0", checked_at: "2026-12-21T14:02:00" });
+  b.onUpdateState.mockResolvedValue(() => {});
   b.assistantsStatus.mockResolvedValue({ apps: [] });
   b.cliStatus.mockResolvedValue({ state: "missing", path: null });
   b.teamPresets.mockResolvedValue({ practices: {
@@ -239,7 +241,8 @@ test("Stop asks the window's own question; Keep them running changes nothing", a
   expect(screen.getByText("On gpu-box: 2 agents working")).toBeInTheDocument();
   expect(screen.getAllByRole("img").length).toBe(2); // one musician for each of shop's two roles
   expect(screen.queryByRole("button", { name: "Stop docs" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Stop ml" })).toBeNull(); // a team on another machine is stopped there
+  expect(screen.getAllByRole("button", { name: /^Stop (shop|ml)$/ })).toHaveLength(2); // a team on another machine too: team.stop reaches it
+  screen.getByText("Started outside Assieme: stop it in its terminal");
   fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   expect(b.stopTeam).not.toHaveBeenCalled();
@@ -255,7 +258,9 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   await open("Teams");
   screen.getByText("Defaults for new teams");
   screen.getByText("Claude Code, Opus, high effort; reviewers use Sonnet");
-  fireEvent.click(screen.getAllByRole("button", { name: "Change…" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
+  screen.getByRole("button", { name: "Change permissions…" });
+  screen.getByRole("button", { name: "Change tools…" });
   fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -411,8 +416,8 @@ test("How it works opens the phone guide, and Done closes it", async () => {
 
 test("Privacy says what assistants can read and how long reports and drafts stay", async () => {
   await open("Privacy");
-  screen.getByText("What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it starts or for 24 hours.");
-  screen.getByText("Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work.");
+  screen.getByText("What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team.");
+  screen.getByText("Once connected, those apps can read your agents’ terminals when asked. What they read goes wherever they normally send your work.");
 });
 
 test("A service older than the app is said in plain words, with the fix", async () => {
@@ -547,4 +552,85 @@ test("earlier rules switches set ladder nudges and ladder attention to today", a
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "Notifications" })).getByRole("radio", { name: "Earlier" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("ladder.attention", "today");
+});
+
+test("General: the Appearance row sets the musician mode, and Light is not offered yet", async () => {
+  const { savedMusicianMode, setMusicianMode } = await import("./musicianMode");
+  setMusicianMode("animated");
+  await open();
+  screen.getByText("Dark is the only look for now. Light comes in a later release.");
+  expect(screen.getByRole("radio", { name: "Light" })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+  const musicians = screen.getByRole("radiogroup", { name: "Musicians" });
+  expect(within(musicians).getByRole("radio", { name: "Animated" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(within(musicians).getByRole("radio", { name: "Still" }));
+  expect(savedMusicianMode()).toBe("still");
+  expect(within(musicians).getByRole("radio", { name: "Still" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(within(musicians).getByRole("radio", { name: "Off" }));
+  expect(savedMusicianMode()).toBe("off");
+  setMusicianMode("animated");
+});
+
+test("General: the version row says when it checked, asks for a check, and opens What's new", async () => {
+  const opened = vi.fn();
+  window.addEventListener("assieme-whats-new-open", opened);
+  b.updateCheck.mockResolvedValue({ state: "checking", version: null, current: "0.4.0", checked_at: null });
+  await open();
+  screen.getByText("Assieme 0.4.0");
+  screen.getByText(/^Updates download by themselves\. Checked at \d\d:\d\d\.$/);
+  expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+  expect(b.updateCheck).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "What’s new" }));
+  expect(opened).toHaveBeenCalledOnce();
+  window.removeEventListener("assieme-whats-new-open", opened);
+});
+
+test("General: the version row while checking, and when an update is ready", async () => {
+  b.updateState.mockResolvedValue({ state: "checking", version: null, current: "0.4.0", checked_at: null });
+  await open();
+  screen.getByText("Checking for updates…");
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
+  cleanup();
+  b.updateState.mockResolvedValue({ state: "ready", version: "0.5.0", current: "0.4.0", checked_at: "2026-12-21T14:02:00" });
+  b.updateRestart.mockResolvedValue(undefined);
+  await open();
+  screen.getByText("0.5.0 is downloaded. Your agents keep running while Assieme restarts.");
+  fireEvent.click(screen.getByRole("button", { name: "Restart to update" }));
+  expect(b.updateRestart).toHaveBeenCalledOnce();
+});
+
+test("Fixes: no progress waits 10 minutes unless the settings say otherwise", async () => {
+  await open("Fixes");
+  expect((screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement).value).toBe("10");
+  cleanup();
+  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 25, memory_full: 0.75 } });
+  await open("Notifications");
+  screen.getByText("A question, a permission prompt, a plan to approve, or no saved edit or passing test for 25 min (Settings › Fixes).");
+});
+
+test("Team rules: a Waiting line counts the agents that have not got the latest change", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, practices_pending: 4 });
+  await open("Team rules");
+  screen.getByText("Waiting: 4 agents get your latest change at their next task");
+  cleanup();
+  b.getSettings.mockResolvedValue({ ...VALUES, practices_pending: 0 });
+  await open("Team rules");
+  expect(screen.queryByText(/^Waiting:/)).toBeNull();
+});
+
+test("Privacy: Clear activity asks first; Keep it leaves it, Clear activity clears it", async () => {
+  b.activityClear.mockResolvedValue({ ok: true });
+  await open("Privacy");
+  screen.getByText("Activity: last 30 days");
+  fireEvent.click(screen.getByRole("button", { name: "Clear activity…" }));
+  const ask = screen.getByRole("dialog", { name: "Clear activity?" });
+  fireEvent.click(within(ask).getByRole("button", { name: "Keep it" }));
+  expect(b.activityClear).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Clear activity?" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear activity…" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Clear activity?" })).getByRole("button", { name: "Clear activity" }));
+  await flush();
+  expect(b.activityClear).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog", { name: "Clear activity?" })).toBeNull();
 });

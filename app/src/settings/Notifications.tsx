@@ -4,9 +4,9 @@ import { Head, Row } from "./parts";
 
 export function Notifications({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
   const rows = [
-    ["needs_you", "When an agent needs you", "A question, a permission prompt or a plan to approve."],
+    ["needs_you", "When an agent needs you", `A question, a permission prompt, a plan to approve, or no saved edit or passing test for ${values.thresholds?.quiet_minutes ?? 10} min (Settings › Fixes).`],
     ["stalls", "When a team stalls", "Agents are waiting on each other and no agent is moving."],
-    ["finished", "When work finishes, or a fix didn’t work", "Ready to review, an agent hit a stop rule, or Assieme paused an agent after a fix."],
+    ["finished", "When work finishes, or a fix didn’t work", "Ready to review, an agent stopped after two failed tries (Team rules › Know when to stop), or Assieme paused an agent after a fix."],
   ] as const;
   return (
     <>

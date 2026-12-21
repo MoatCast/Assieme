@@ -47,7 +47,12 @@ test("a running run offers Open and Stop run, and shows a skipped time", async (
   await click("Open");
   expect(onOpen).toHaveBeenCalledWith("nightly-tests", null);
   b.scheduleStop.mockResolvedValue([row({ result: "stopped" })]);
-  await click("Stop run");
+  await click("Stop run…");
+  await click("Keep it running");
+  expect(b.scheduleStop).not.toHaveBeenCalled();
+  await click("Stop run…");
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Stop the run of Nightly tests?" })).getByRole("button", { name: "Stop run" }));
+  await flush();
   expect(b.scheduleStop).toHaveBeenCalledWith("s1");
 });
 
@@ -81,7 +86,7 @@ test("a new weekly schedule is saved with its day and time", async () => {
   fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Deps" } });
   await click("Choose…");
   fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Update the dependencies." } });
-  fireEvent.click(screen.getByRole("button", { name: /^Team / }));
+  fireEvent.click(screen.getByRole("button", { name: /^Saved team / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^cheap \(saved\)/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
   fireEvent.click(screen.getByRole("button", { name: /^Day / }));
@@ -92,6 +97,38 @@ test("a new weekly schedule is saved with its day and time", async () => {
   expect(b.scheduleSave).toHaveBeenCalledWith({ name: "Deps", project: "/Users/x/shop", preset: "saved:cheap", task: "Update the dependencies.",
     every: { kind: "week", day: 2, at: "07:30" } });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a new schedule runs one agent set up in the sheet, as an inline team", async () => {
+  b.teamPresets.mockResolvedValue({ models: { claude: { models: [{ id: "opus", label: "Opus", efforts: [] }], efforts: [] }, codex: { models: [], efforts: [] } } });
+  await open([]);
+  await click("New schedule");
+  b.pickFolder.mockResolvedValue("/Users/x/shop");
+  b.checkProject.mockResolvedValue({ ok: true });
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Tests" } });
+  await click("Choose…");
+  fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Run the tests." } });
+  screen.getByText("builder");
+  expect(screen.getByRole("button", { name: "Uses Claude Code, default model" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Daily limit 2M tokens" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Uses / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude Code, Opus" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
+  b.scheduleSave.mockResolvedValue([row({ name: "Tests" })]);
+  await click("Save");
+  expect(b.scheduleSave).toHaveBeenCalledWith({ name: "Tests", project: "/Users/x/shop", preset: "", task: "Run the tests.", every: { kind: "day", at: "02:00" },
+    inline: { role: "builder", agent: "claude", model: "opus", level: "read-only", daily_limit: null } });
+});
+
+test("editing an inline schedule shows its own agent, permissions and limit", async () => {
+  await open([row({ preset: "", inline: { role: "builder", agent: "codex", model: null, level: "trusted", daily_limit: 5000000 } })]);
+  await click("Edit");
+  screen.getByRole("button", { name: "Uses Codex, default model" });
+  screen.getByRole("button", { name: "Permissions Trusted" });
+  screen.getByRole("button", { name: "Daily limit 5M tokens" });
 });
 
 test("a folder that needs setting up says so, and a refusal shows by its field", async () => {

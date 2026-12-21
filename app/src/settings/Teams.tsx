@@ -10,7 +10,7 @@ import { Head, Row } from "./parts";
 /** One line for a team: where it started and who is on it. */
 function teamLine(t: TeamListing) {
   const n = agentsCount(t.agents);
-  if (t.host) return `On ${t.host}: ${t.agents === 1 ? "1 agent" : n} working`;
+  if (t.host) return `On ${t.host}: ${n} working`;
   if (t.kind !== "assieme") return `Started outside Assieme: ${n}`;
   return `Started in Assieme: ${n}`;
 }
@@ -78,7 +78,8 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
                 {(t.roles ?? []).map((role, i) => <Musician key={`${role}${i}`} instrument={guessSeat(role).musician} state="idle" role={role} scale={1} noDot />)}
               </div>
               <span className="team-stop">
-                {t.kind === "assieme" && !t.host && <Key size="sm" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop…</Key>}
+                {t.kind === "assieme" ? <Key size="sm" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop team…</Key>
+                  : <span className="outside">Started outside Assieme: stop it in its terminal</span>}
               </span>
             </div>
           ))}
@@ -100,11 +101,11 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
         </div>
         <div className="set-list">
           <div className="default-row"><span className="what">Coding agent and model</span><span className="is">{DEFAULT_ROWS.agent(values?.defaults)}</span>
-            <Key size="sm" disabled={!values} onClick={() => setEditing("agent")}>Change…</Key></div>
+            <Key size="sm" disabled={!values} onClick={() => setEditing("agent")}>Change model…</Key></div>
           <div className="default-row"><span className="what">Permissions</span><span className="is">{DEFAULT_ROWS.level(values?.defaults)}</span>
-            <Key size="sm" disabled={!values} onClick={() => setEditing("level")}>Change…</Key></div>
+            <Key size="sm" disabled={!values} onClick={() => setEditing("level")}>Change permissions…</Key></div>
           <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span>
-            <Key size="sm" disabled title="Set these while you set up a team">Change…</Key></div>
+            <Key size="sm" disabled title="Set these while you set up a team">Change tools…</Key></div>
         </div>
       </div>
       {error && <p className="set-error">{error}</p>}

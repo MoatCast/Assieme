@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import PhoneGuide from "../PhoneGuide";
 import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
 import { readyCheck, type ReadyRow } from "../ReadyCheck";
-import { errorText } from "../format";
-import { CheckRow, Key, StatusMark, TextAction, Toggle } from "../ui";
+import { clock, errorText } from "../format";
+import { CheckRow, Key, Segmented, StatusMark, TextAction, Toggle } from "../ui";
+import { setMusicianMode, useMusicianMode, type MusicianMode } from "../musicianMode";
+import { openWhatsNew, updateCheck, updateRestart, useUpdateState } from "../updates";
 import { Head, Row } from "./parts";
 
 function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
@@ -156,6 +158,51 @@ function ReadyCheckRow() {
   );
 }
 
+/** Paper "Settings: General", Appearance: the look (Dark only for now) and the pixel musicians. */
+function Appearance() {
+  const musicians = useMusicianMode();
+  return (
+    <div className="appearance">
+      <Row title="Appearance" sub="How Assieme looks on this Mac. Changes show at once." />
+      <div className="set-choice">
+        <div className="set-text"><span>Look</span><span>Dark is the only look for now. Light comes in a later release.</span></div>
+        <Segmented size="sm" label="Look" value="dark" onChange={() => {}}
+          options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light", disabled: true }]} />
+      </div>
+      <div className="set-choice">
+        <div className="set-text"><span>Musicians</span><span>The pixel musicians beside each agent and in the menu bar panel.</span></div>
+        <Segmented<MusicianMode> size="sm" label="Musicians" value={musicians} onChange={setMusicianMode}
+          options={[{ value: "animated", label: "Animated" }, { value: "still", label: "Still" }, { value: "off", label: "Off" }]} />
+      </div>
+    </div>
+  );
+}
+
+/** Paper "Settings: General", the version row: checks by itself every hour, so the key only asks sooner. */
+function Version() {
+  const u = useUpdateState();
+  const [error, setError] = useState("");
+  if (!u) return null;
+  const checking = u.state === "checking";
+  const checkedAt = u.checked_at ? clock(new Date(u.checked_at)) : "";
+  const sub = checking ? "Checking for updates…"
+    : u.state === "ready" ? `${u.version} is downloaded. Your agents keep running while Assieme restarts.`
+      : u.state === "downloading" ? `Downloading ${u.version}…`
+        : u.state === "failed" ? (u.error || "Couldn’t check for updates. Assieme tries again within the hour.")
+          : `Updates download by themselves.${checkedAt ? ` Checked at ${checkedAt}.` : ""}`;
+  const run = (call: () => Promise<unknown>) => call().then(() => setError(""), (e) => setError(errorText(e)));
+  return (
+    <>
+      <Row title={`Assieme ${u.current}`} sub={sub}>
+        {u.state === "ready" && <Key size="sm" onClick={() => run(updateRestart)}>Restart to update</Key>}
+        <TextAction size="sm" onClick={openWhatsNew}>What’s new</TextAction>
+        <Key size="sm" disabled={checking} onClick={() => run(updateCheck)}>Check for updates</Key>
+      </Row>
+      {error && <p className="set-error">{error}</p>}
+    </>
+  );
+}
+
 export function General({ values, onValues }: { values: Values | null; onValues: (v: Values) => void }) {
   const [running, setRunning] = useState<boolean | null>(null);
   const [error, setError] = useState("");
@@ -191,7 +238,9 @@ export function General({ values, onValues }: { values: Values | null; onValues:
         <Row title="Keep this Mac awake while agents run" sub="So agents and your phone session keep going on power. The display can still sleep.">
           <Toggle label="Keep this Mac awake while agents run" checked={values?.keep_awake === true} disabled={!values} onChange={awake} />
         </Row>
+        <Appearance />
         <YourAssistants onValues={onValues} />
+        <Version />
       </div>
       {error && <p className="set-error">{error}</p>}
     </>

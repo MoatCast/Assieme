@@ -1,14 +1,38 @@
-import { type Settings as Values } from "../bridge";
-import { Toggle } from "../ui";
+import { useState } from "react";
+import { activityClear, type Settings as Values } from "../bridge";
+import { errorText } from "../format";
+import { Key, Sheet, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
+/** Paper "Settings: privacy": the Clear activity question. A plain sheet: the entries can't come back. */
+function ClearActivity({ onClose }: { onClose: () => void }) {
+  const [error, setError] = useState("");
+  const clear = async () => {
+    try {
+      await activityClear();
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  return (
+    <Sheet title="Clear activity?" size="sm" onClose={onClose}
+      actions={<><Key onClick={clear}>Clear activity</Key><Key kind="primary" onClick={onClose}>Keep it</Key></>}>
+      <p className="set-empty">This removes every entry in Activity: which agent did what, and why. It can’t be undone.</p>
+      {error && <p className="set-error">{error}</p>}
+    </Sheet>
+  );
+}
+
 export function Privacy({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
-  const keeps = [
-    ["Activity", "Which agent, what was done and why. Not what your agents said or asked."],
-    ["Messages that can wait", "Held as written until delivered, then removed."],
+  const [clearing, setClearing] = useState(false);
+  const keeps: [string, string, React.ReactNode?][] = [
+    ["Activity: last 30 days", "Which agent, what was done and why. Not what your agents said or asked. Older entries are removed.",
+      <Key key="clear" size="sm" onClick={() => setClearing(true)}>Clear activity…</Key>],
+    ["Messages with no new work", "Held as written until delivered, then removed."],
     ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],
-    ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team an assistant drafted, until it starts or for 24 hours."],
-    ["Your assistants", "Once connected, an assistant can read your agents’ terminals when asked. What it reads goes wherever it normally sends your work."],
+    ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team."],
+    ["Use Assieme from other apps", "Once connected, those apps can read your agents’ terminals when asked. What they read goes wherever they normally send your work."],
   ];
   return (
     <>
@@ -21,9 +45,10 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
       <div className="set-block">
         <div className="set-sub small"><h2>What Assieme keeps</h2></div>
         <div className="set-list">
-          {keeps.map(([title, sub]) => <Row key={title} title={title} sub={sub} />)}
+          {keeps.map(([title, sub, action]) => <Row key={title} title={title} sub={sub}>{action}</Row>)}
         </div>
       </div>
+      {clearing && <ClearActivity onClose={() => setClearing(false)} />}
     </>
   );
 }

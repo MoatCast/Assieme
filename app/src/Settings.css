@@ -154,3 +154,6 @@
 .group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
 
 .ui-text-action.danger { color: var(--color-needs-you-text); }
+
+.set-waiting { display: flex; align-items: center; gap: var(--spacing-2); margin-top: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
+.team-stop .outside { text-align: right; }
