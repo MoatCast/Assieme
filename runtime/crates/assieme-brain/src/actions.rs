@@ -93,6 +93,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("brief.get", "Shows a team’s shared brief: goal, decisions and rules.", &[("team", "team name")], false),
     ("brief.save", "Changes a team’s shared brief.", &[("team", "team name"), ("goal", "optional new goal"), ("rules", "optional list of rules")], true),
     ("brief.remove", "Removes one decision from a team’s shared brief.", &[("team", "team name"), ("id", "decision id")], true),
+    ("brief.answer", "Changes the answer of one decision in a team’s shared brief.", &[("team", "team name"), ("id", "decision id"), ("answer", "the new answer")], true),
     ("budget.set", "Sets a team’s daily spend limits.", &[("team", "team name"), ("limits", "limits per team and agent"), ("at_limit", "optional, pause or warn")], true),
     ("tip.apply", "Applies a suggested fix to a team.", &[("team", "team name"), ("tip", "tip id")], true),
     ("quiet.pairs", "Lists the pairs of agents whose routine notes wait until the receiver is free.", &[("team", "optional team name")], false),

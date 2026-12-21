@@ -34,6 +34,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "board.remove",
     "board.undo",
     "brain.snapshot",
+    "brief.answer",
     "brief.get",
     "brief.remove",
     "brief.save",

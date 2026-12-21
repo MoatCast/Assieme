@@ -783,7 +783,14 @@ pub fn act(
     });
     // an assistant's answer is never kept as the person's decision
     if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
-        let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), "you", now);
+        let options: Vec<String> = f["buttons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| x["kind"] == "answer")
+            .filter_map(|x| x["label"].as_str().map(String::from))
+            .collect();
+        let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), &options, "you", now);
     }
     let mut out = json!({"ok": ok, "detail": detail});
     if held.is_some() {

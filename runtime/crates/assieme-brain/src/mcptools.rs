@@ -283,7 +283,7 @@ impl Tools {
 
     fn record_decision(&self, address: &str, question: &str, answer: &str) -> R {
         let (name, me, _) = self.me(address)?;
-        brief::add(&name, &me, question, answer, "agent", None)?;
+        brief::add(&name, &me, question, answer, &[], "agent", None)?;
         Ok(json!({"ok": true, "detail": "Saved in the team brief."}))
     }
 
@@ -925,6 +925,10 @@ impl Tools {
         ];
         let mut out = on_all(&this, table);
         out.push(("brief.remove", Box::new(|p, _| brief::remove(text(&p, "team"), text(&p, "id")))));
+        out.push((
+            "brief.answer",
+            Box::new(|p, _| brief::answer(text(&p, "team"), text(&p, "id"), text(&p, "answer"))),
+        ));
         out.push((
             "bringover.import",
             Box::new(move |p, _| {

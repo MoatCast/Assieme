@@ -74,12 +74,13 @@ pub fn save(team: &str, goal: Option<&str>, rules: Option<&str>) -> Result<Value
 
 /// One decision. `by` is who wrote it down: "you" when the brain saw the person's answer, "agent" when the agent
 /// reported it. The same question again replaces its earlier answer. None when an agent's record repeats an answer
-/// the person gave a moment ago.
+/// the person gave a moment ago. `options`: the answers the question offered, for the brief's Dropdown.
 pub fn add(
     team: &str,
     role: &str,
     question: &str,
     answer: &str,
+    options: &[String],
     by: &str,
     now: Option<Timestamp>,
 ) -> Result<Option<Value>, BrainError> {
@@ -101,7 +102,11 @@ pub fn add(
         }
         decisions.retain(|d| util::text(d, "q").to_lowercase() != q.to_lowercase());
         let id = crate::util::hex(&Sha256::digest(format!("{q}{ms}"))[..5]);
-        decisions.push(json!({"id": id, "q": q, "a": a, "role": role, "by": by, "ms": ms}));
+        let mut d = json!({"id": id, "q": q, "a": a, "role": role, "by": by, "ms": ms});
+        if !options.is_empty() {
+            d["options"] = json!(options.iter().map(|o| clip(o, 500)).collect::<Vec<_>>());
+        }
+        decisions.push(d);
         let drop = decisions.len().saturating_sub(KEEP);
         b["decisions"] = Value::Array(decisions.split_off(drop));
         true
@@ -114,6 +119,31 @@ pub fn remove(team: &str, id: &str) -> Result<Value, BrainError> {
         true
     })
     .map(|b| b.unwrap_or_default())
+}
+
+/// The person changes a decision's answer from its Dropdown: one of the answers the question offered, when it offered
+/// any. The decision keeps its question, agent and time; agents read the new answer in the brief.
+pub fn answer(team: &str, id: &str, answer: &str) -> Result<Value, BrainError> {
+    let a = clip(answer, 500);
+    if a.is_empty() {
+        return Err(BrainError::new("Choose an answer."));
+    }
+    let mut why = None;
+    let got = change(team, |b| {
+        let Some(d) = b["decisions"].as_array_mut().into_iter().flatten().find(|d| d["id"] == id) else {
+            why = Some("This decision was removed.");
+            return false;
+        };
+        let offered = d["options"].as_array().filter(|o| !o.is_empty());
+        if offered.is_some_and(|o| !o.iter().any(|x| x.as_str() == Some(a.as_str()))) {
+            why = Some("Choose one of the answers the question offered.");
+            return false;
+        }
+        d["a"] = json!(a);
+        d["by"] = json!("you");
+        true
+    })?;
+    got.ok_or_else(|| BrainError::new(why.unwrap_or("This decision was removed.")))
 }
 
 /// What agents read, or "" while the brief is empty. `goal` false for a first message (see `team::send_brief`).
@@ -157,5 +187,28 @@ mod tests {
         assert_eq!(rule_count(&dir), Some(all - 1));
         assert_eq!(rule_count(&dir.join("missing")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A decision keeps the answers its question offered; the person picks another of them, and only one of them.
+    #[test]
+    fn a_decision_answer_changes_to_one_it_offered() {
+        let _env = util::lock(&crate::testkit::ENV);
+        let tmp = crate::testkit::Temp::new();
+        tmp.set_env();
+        let options = ["Behind a flag".to_string(), "To main".to_string()];
+        let got =
+            add("shop", "builder-1", "Where does it ship?", "Behind a flag", &options, "you", None).unwrap().unwrap();
+        let id = got["decisions"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(got["decisions"][0]["options"], json!(options));
+        let b = answer("shop", &id, "To main").unwrap();
+        assert_eq!(
+            (b["decisions"][0]["a"].as_str(), b["decisions"][0]["role"].as_str()),
+            (Some("To main"), Some("builder-1"))
+        );
+        assert!(answer("shop", &id, "Somewhere else").unwrap_err().message.contains("offered"));
+        assert!(answer("shop", "gone", "To main").unwrap_err().message.contains("removed"));
+        let free = add("shop", "reviewer", "Name?", "cart", &[], "agent", None).unwrap().unwrap();
+        let free_id = free["decisions"][1]["id"].as_str().unwrap().to_string();
+        assert_eq!(answer("shop", &free_id, "basket").unwrap()["decisions"][1]["a"], "basket");
     }
 }

@@ -95,6 +95,14 @@
   "keys": []
  },
  {
+  "method": "brief.answer",
+  "keys": [
+   "answer",
+   "id",
+   "team"
+  ]
+ },
+ {
   "method": "brief.get",
   "keys": [
    "team"
