@@ -4,7 +4,6 @@ import { errorText } from "./format";
 import { Key, TextAction } from "./ui";
 import { usePoll } from "./usePoll";
 import "./Sheets.css";
-import "./AgentKindPicker.css";
 
 /** Containers for agents that run sealed off: where to get Docker, whether it is here, and the line that says so. */
 export const GET_DOCKER = "https://docs.docker.com/desktop/setup/install/mac-install/";
@@ -54,7 +53,7 @@ export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent
   const tool = toolName(state.tool);
   const unavailable = (why: string) => <span className="status">{action ? `${why}: ${action} is unavailable` : why}</span>;
   return (
-    <div className="container-line sp-container">
+    <div className="sp-container">
       {!state.tool ? (
         <>
           <span>Containers need Docker, and it isn’t on this Mac.{" "}

@@ -15,14 +15,14 @@ export const Box = () => (
   </svg>
 );
 
-/** What the menu says beside each kind (Paper "Add agent: choosing which agent"); Claude Code has none. */
-const HINT: Partial<Record<AgentKind, string>> = {
-  claude: "", codex: "OpenAI: ChatGPT plan, limited on the free plan", antigravity: "Google: free plan available", gemini: "Google: paid key only",
+/** What the menu says under each kind (Paper "Add agent: choosing which agent"); the others say who makes them. */
+const DETAIL: Partial<Record<AgentKind, string>> = {
+  codex: "OpenAI: ChatGPT plan, limited on the free plan", antigravity: "Google: free plan available", gemini: "Google: paid key only",
 };
 
 /** Which agent runs it, Paper "Add agent: choosing which agent" and New team's agent pills: installed kinds
  *  first, the others under "Not on this Mac yet" with Install…. New team's pill also holds "Run sealed off".
- *  `label` replaces the button's text ("Claude Code, Opus, High"); `children` are more menu sections below the kinds. */
+ *  `label` replaces the button's text ("Claude Code, Opus, High"); `children` are more menu sections between the installed kinds and "Not on this Mac yet". */
 export default function AgentKindPicker({ value, installed, look, container, team, label, children, onChange, onInstall }: {
   value: AgentKind;
   installed: Partial<Record<AgentKind, boolean>>;
@@ -47,21 +47,26 @@ export default function AgentKindPicker({ value, installed, look, container, tea
   };
   const text = label ?? kindName(value);
 
+  const caret = (
+    <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg>
+  );
   return (
     <>
-      <MenuButton className={`sp-pick ${look === "field" ? "sp-field" : "pill"}`} width={look === "field" ? 352 : undefined}
+      <span className={look === "field" ? "ui-dropdown inline" : undefined}>
+      <MenuButton className={look === "field" ? "ui-dropdown-field" : "sp-pick pill"} width={look === "field" ? 360 : undefined}
         ariaLabel={`Agent: ${kindName(value)}${container ? ", in a container" : ""}`}
-        label={<><span className="name">{text}</span>{look === "pill" && container && <Box />}<span className="caret" aria-hidden="true">▾</span></>}>
+        label={<><span className={look === "field" ? "value" : "name"}>{text}</span>{look === "pill" && container && <Box />}{caret}</>}>
         <MenuHeading>Coding agent</MenuHeading>
         {here.map((k) => (
-          <MenuItem key={k.id} checked={k.id === value} hint={HINT[k.id] ?? k.maker} onSelect={() => void choose(k.id)}>{k.name}</MenuItem>
+          <MenuItem key={k.id} checked={k.id === value} detail={DETAIL[k.id] ?? k.maker} onSelect={() => void choose(k.id)}>{k.name}</MenuItem>
         ))}
+        {children}
         {missing.length > 0 && (
           <>
-            <MenuDivider />
             <MenuHeading>Not on this Mac yet</MenuHeading>
             {missing.map((k) => (
-              <MenuItem key={k.id} hint={<u>Install…</u>} onSelect={() => onInstall(k.id)}>{k.name}</MenuItem>
+              <MenuItem key={k.id} hint="Install…" onSelect={() => onInstall(k.id)}>{k.name}</MenuItem>
             ))}
           </>
         )}
@@ -75,8 +80,8 @@ export default function AgentKindPicker({ value, installed, look, container, tea
             </button>
           </>
         )}
-        {children}
       </MenuButton>
+      </span>
       {connecting && createPortal(
         <ConnectSheet command={connecting.command} onClose={() => setConnecting(null)}
           onConnected={() => { setConnecting(null); onChange({ agent: "antigravity" }); }} />, document.body)}

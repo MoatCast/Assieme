@@ -11,7 +11,7 @@ import ToolPicker from "./ToolPicker";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
-import { PLAIN_TEXT, Key, MenuButton, MenuItem, MenuHeading, MenuDivider, SidePanel, TextAction, Toggle } from "./ui";
+import { Dropdown, Key, MenuItem, MenuHeading, SidePanel, TextAction, TextField, Toggle } from "./ui";
 import "./Sheets.css";
 import { andList } from "./format";
 
@@ -47,7 +47,11 @@ function lastOf(team: string): Partial<Last> {
   try { return JSON.parse(localStorage.getItem(lastKey(team)) ?? "{}") as Partial<Last>; } catch { return {}; }
 }
 
-const Caret = () => <span className="caret" aria-hidden="true">▾</span>;
+const Caret = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 4.5 6 7.5l3-3" />
+  </svg>
+);
 const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
 
 /** One or more agents for a running team, Paper "Add agent": a side panel with one row per choice. */
@@ -182,77 +186,71 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             {many && <span className="sp-soft">Named <code>{names[0]}</code> to <code>{names[count - 1]}</code></span>}
           </div>
           {!many && (
-            <label className="sp-row">
+            <div className="sp-row">
               <span className="sp-label">Name</span>
-              <input {...PLAIN_TEXT} className="sp-input mono" style={{ flex: 1 }} value={name} onChange={(e) => { setName(e.target.value); setNamed(true); }} />
-            </label>
+              <TextField mono aria-label="Name" className="sp-grow" value={name} onChange={(v) => { setName(v); setNamed(true); }} />
+            </div>
           )}
-          <div className="sp-row">
+          <div className="sp-row top">
             <span className="sp-label">Role</span>
             <div className="sp-grow">
-              <MenuButton className="sp-pick" ariaLabel={`Role: ${kind}`} label={<><span className="name">{KINDS.find(([id]) => id === kind)![1]}</span><Caret /></>}>
-                {KINDS.map(([id, label]) => <MenuItem key={id} checked={id === kind} onSelect={() => pick(id)}>{label}</MenuItem>)}
-              </MenuButton>
+              <Dropdown size="inline" label="Role" value={kind} onChange={pick} options={KINDS.map(([id, label]) => ({ value: id, label }))} />
               {copy && <p className="sp-soft">{copy}</p>}
             </div>
           </div>
-          <div className="sp-row">
+          <div className="sp-row top">
             <span className="sp-label">Coding agent</span>
             <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
               {cli && (
                 <>
-                  <MenuDivider />
-                  <MenuHeading>Model</MenuHeading>
-                  <MenuItem checked={!model} onSelect={() => { setModel(""); setEffort(""); }}>Default</MenuItem>
-                  {cli.models.map((m) => <MenuItem key={m.id} checked={m.id === model} onSelect={() => { setModel(m.id); setEffort(""); }}>{m.label}</MenuItem>)}
+                  <MenuHeading>{kindName(agent)} settings</MenuHeading>
+                  <MenuItem keepOpen hint={modelLabel ?? "Default"} submenu={<>
+                    <MenuItem checked={!model} onSelect={() => { setModel(""); setEffort(""); }}>Default</MenuItem>
+                    {cli.models.map((m) => <MenuItem key={m.id} checked={m.id === model} onSelect={() => { setModel(m.id); setEffort(""); }}>{m.label}</MenuItem>)}
+                  </>}>Model</MenuItem>
                   {efforts.length > 0 && (
-                    <>
-                      <MenuHeading>Thinking</MenuHeading>
+                    <MenuItem keepOpen hint={effort ? effortLabel(effort) : "Default"} submenu={<>
                       <MenuItem checked={!effort} onSelect={() => setEffort("")}>Default</MenuItem>
                       {efforts.map((e) => <MenuItem key={e} checked={e === effort} onSelect={() => setEffort(e)}>{effortLabel(e)}</MenuItem>)}
-                    </>
+                    </>}>Effort</MenuItem>
                   )}
                 </>
               )}
             </AgentKindPicker>
           </div>
-          <div className="sp-row">
+          <div className="sp-row top">
             <span className="sp-label">Permissions</span>
-            <div className="sp-wrap">
-              <MenuButton className="sp-pick" ariaLabel="Permissions" label={<><span className="name">{levels.find((l) => l.id === levelNow)?.title}</span><Caret /></>}>
-                {levels.map((l) => <MenuItem key={l.id} checked={l.id === levelNow} onSelect={() => setLevel(l.id)}>{l.title}</MenuItem>)}
-              </MenuButton>
+            <div className="sp-grow">
+              <Dropdown size="inline" label="Permissions" value={levelNow} onChange={setLevel} options={levels.map((l) => ({ value: l.id, label: l.title }))} />
             </div>
           </div>
-          <div className="sp-row">
+          <div className="sp-row top">
             <span className="sp-label">Tools</span>
-            <div className="sp-wrap">
+            <div className="sp-grow">
               <button type="button" className="sp-pick" disabled={!items.length} aria-label="Tools" onClick={() => setPicking(true)}>
                 <span className="name">{items.length ? `${enabled(items, tools)} ${enabled(items, tools) === 1 ? "tool" : "tools"}` : "All tools"}</span><Caret />
               </button>
             </div>
           </div>
-          <div className="sp-row">
-            <span className="sp-label">Reports to</span>
-            <MenuButton className="sp-pick mono" ariaLabel="Reports to" label={<><span className="name">{parent || "Nobody"}</span><Caret /></>}>
-              <MenuItem checked={!parent} onSelect={() => setParent("")}>Nobody</MenuItem>
-              {roles.map((r) => <MenuItem key={r} mono checked={r === parent} onSelect={() => setParent(r)}>{r}</MenuItem>)}
-            </MenuButton>
-          </div>
           <div className="sp-row top">
+            <span className="sp-label">Reports to</span>
+            <Dropdown size="inline" mono label="Reports to" value={parent} onChange={setParent}
+              options={[{ value: "", label: <span className="sans">Nobody</span> }, ...roles.map((r) => ({ value: r, label: r }))]} />
+          </div>
+          <div className="sp-row field">
             <span className="sp-label">First task</span>
             <div className="sp-grow">
-              <input {...PLAIN_TEXT} className="sp-input" aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={(e) => setTask(e.target.value)} />
+              <TextField aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={setTask} />
               {many
-                ? <span className="sp-small">Each of the {count} starts on it.{parent && <> Or <code>{parent}</code> hands work out.</>}</span>
-                : parent && <span className="sp-small">Or <code>{parent}</code> hands one out.</span>}
+                ? <span className="sp-hint">Each of the {count} starts on it.{parent && <> Or <code>{parent}</code> hands work out.</>}</span>
+                : parent && <span className="sp-hint">Or <code>{parent}</code> hands one out.</span>}
             </div>
           </div>
           <div className="sp-row top">
             <span className="sp-label">Runs in</span>
-            <div className="sp-grow">
+            <div className="sp-grow" style={{ gap: "var(--spacing-3)" }}>
               <div className="sp-switch">
-                <div className="sp-grow" style={{ gap: 2 }}>
+                <div>
                   <span className="sp-text">Run in a container</span>
                   <p className="sp-soft">Off: it works on its own copy of the project, in a folder next to yours. On: it sees only that copy.</p>
                 </div>
@@ -261,7 +259,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} />}
               {inContainer && SHAREABLE.includes(agent) && (
                 <div className="sp-switch">
-                  <div className="sp-grow" style={{ gap: 2 }}>
+                  <div>
                     <span className="sp-text">Let it use my {cliName} sign-in</span>
                     <p className="sp-soft">{shareSignin ? `On: it can read your ${cliName} sign-in file, read-only, and no other file of yours.` : "Off: it asks you to sign in once, in its terminal."}</p>
                   </div>

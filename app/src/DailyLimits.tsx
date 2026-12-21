@@ -3,7 +3,7 @@ import { budgetSet, budgetWarnAt, fieldOf, teamMap, type AgentKind, type Budget,
 import { guessSeat, useBand } from "./band";
 import { kindName } from "./kinds";
 import Musician from "./Musician";
-import { Key, Segmented, SidePanel, TextAction } from "./ui";
+import { Key, Segmented, SidePanel, TextAction, TextField } from "./ui";
 import "./Sheets.css";
 import { tokens } from "./format";
 
@@ -85,16 +85,15 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
       subtitle={<>How many tokens <code>{team}</code> may use in a day. The count starts again at midnight.</>}
       footer={<>
         {error && <span className="sp-error" role="alert">{error}</span>}
-        <TextAction onClick={onClose}>Cancel</TextAction>
+        <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
         <Key kind="primary" disabled={pending} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
       </>}>
-      <div className="sp-body">
-        <div className="sp-grow">
+      <div className="sp-body" style={{ flex: 1 }}>
+        <div className="sp-field">
           <span className="sp-mute">The whole team</span>
-          <div className="sp-line">
-            <input className="sp-input" style={{ width: 96 }} inputMode="decimal" aria-label="The whole team, in millions of tokens a day" value={typed[ALL]}
-              placeholder="No limit" onChange={(e) => set(ALL, e.target.value)} />
-            <span>million tokens a day</span>
+          <div className="sp-whole sp-gridded">
+            <TextField aria-label="The whole team, in millions of tokens a day" inputMode="decimal" value={typed[ALL]} placeholder="No limit" onChange={(v) => set(ALL, v)} />
+            <span className="unit">M tokens a day</span>
           </div>
           {below(budget.used, typed[ALL], <code>{team}</code>)}
           <div className="sp-line">
@@ -106,38 +105,38 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
               <div className="sp-plan" key={kind}><span>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`}</span><span>{Math.round(l.used!)}% used</span></div>
             ))}</div>
           )}
-          <div className="sp-line">
+          <div className="sp-warnat sp-gridded">
             <label htmlFor="warn-at">Tell me at</label>
-            <input id="warn-at" className="sp-input num" style={{ width: 64 }} inputMode="decimal" value={warn} placeholder="Off" onChange={(e) => setWarn(e.target.value)} />
-            <span>% of any limit</span>
+            <TextField id="warn-at" inputMode="decimal" value={warn} placeholder="Off" onChange={setWarn} />
+            <span className="unit">% of any limit</span>
           </div>
         </div>
-        <div className="sp-grow" style={{ gap: 0 }}>
-          <div className="sp-decisions-head" style={{ paddingBottom: 6 }}>
-            <span className="sp-mute">One agent, in M tokens a day</span>
-            <span className="sp-mute">Leave empty for no limit of its own</span>
+        <div>
+          <div className="sp-head" style={{ borderBottom: 0, paddingBottom: "var(--spacing-1_5)" }}>
+            <span>One agent, in M tokens a day</span>
+            <span>Leave empty for no limit of its own</span>
           </div>
           {budget.agents.map((a) => {
             const seat = band[a.role] ?? guessSeat(a.role);
             return (
               <div key={a.role}>
-                <div className="sp-limit">
+                <div className="sp-limit sp-gridded">
                   <span className="face"><Musician instrument={seat.musician} state="idle" role={a.role} scale={1} noDot /></span>
                   <span className="who">{a.role}</span>
                   <span className="used">{tokens(a.used)} today</span>
-                  <input className="sp-input num" inputMode="decimal" aria-label={`${a.role}, in millions of tokens a day`} value={typed[a.role] ?? ""}
-                    placeholder="No limit" onChange={(e) => set(a.role, e.target.value)} />
+                  <TextField aria-label={`${a.role}, in millions of tokens a day`} inputMode="decimal" value={typed[a.role] ?? ""} placeholder="No limit"
+                    onChange={(v) => set(a.role, v)} />
                 </div>
                 {below(a.used, typed[a.role] ?? "", <code>{a.role}</code>)}
               </div>
             );
           })}
         </div>
-        <div className="sp-grow">
+        <div className="sp-bottom">
           <span className="sp-mute">When a limit is reached</span>
           <Segmented label="When a limit is reached" value={mode} onChange={setMode}
             options={[{ value: "pause", label: "Pause the agent and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
-          <p className="sp-mute" style={{ paddingTop: 6 }}>Tokens are counted from each agent’s own log, up to two minutes behind.</p>
+          <p className="sp-mute">Tokens are counted from each agent’s own log, up to two minutes behind.</p>
         </div>
       </div>
     </SidePanel>

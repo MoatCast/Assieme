@@ -1,31 +1,24 @@
-/* Improve this team, Paper "Improve this team: review open, one applied" and "choose, no changes, paste" (look A). */
-.improve { display: flex; flex-direction: column; max-width: calc(100% - 32px); max-height: calc(100vh - 64px); overflow: auto; box-sizing: border-box;
-  background: var(--color-raised); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); outline: none; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.improve .grow { flex: 1; min-width: 0; }
-.improve.small { width: 392px; gap: var(--spacing-4); padding: var(--spacing-6); }
-.improve.wide { width: 720px; padding: var(--spacing-6) var(--spacing-7); gap: var(--spacing-4); }
-.improve code { font-family: var(--font-code); color: var(--color-text); }
-.improve-head { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-1); }
-.improve-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
-.improve-head p { margin: 0; }
-.improve-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); }
-.improve-row { display: flex; align-items: flex-start; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-bottom: 1px solid var(--color-border); }
+/* Improve this team, Paper "Improve this team: review open, one applied", "choose a team" and "states". The sheet is ui/Sheet. */
+.improve-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.improve-head p, .improve-review p { margin: 0; }
+.improve-head .mute { color: var(--color-text-mute); }
+.ui-sheet-body code { font-family: var(--font-code); color: var(--color-text); }
+.improve-list { display: flex; flex-direction: column; margin-top: var(--spacing-3); border-block: 1px solid var(--color-border); }
+.improve-row { display: flex; align-items: flex-start; gap: var(--spacing-4); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
+.improve-row:last-child { border-bottom: 0; }
 .improve-row > .grow { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .improve-row b { color: var(--color-text); font-weight: 600; }
-.improve-review { display: flex; flex-direction: column; gap: var(--spacing-2_5); margin-top: var(--spacing-2); }
-.improve-review p { margin: 0; }
-.improve-review pre { margin: 0; padding: var(--spacing-3) var(--spacing-3_5); border-radius: var(--radius-row); background: var(--color-terminal); color: var(--color-terminal-text);
+.improve .grow, .improve-row .grow, .improve-team .grow { flex: 1; min-width: 0; }
+.improve-side { display: flex; flex-direction: column; flex-shrink: 0; align-items: flex-end; gap: var(--spacing-1); width: 168px; }
+.improve-applied { display: inline-flex; align-items: center; gap: var(--spacing-1); color: var(--color-working); }
+.improve-review { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.improve-review pre { margin: 0; padding: var(--spacing-3); border-radius: var(--radius-md); background: var(--color-terminal); color: var(--color-terminal-text);
   font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; }
-.improve-applied { display: flex; align-items: center; gap: var(--spacing-3); flex-shrink: 0; }
-.improve-done { color: var(--color-working); }
 .improve-error { margin: 0; color: var(--color-needs-you-text); }
-.improve-foot { display: flex; align-items: center; gap: var(--spacing-3_5); }
-.improve-foot .grow { color: var(--color-text-mute); }
-.improve-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--spacing-3_5); }
-.improve-teams { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
-.improve-team { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) 0; }
-.improve-team .grow { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.improve-team b { color: var(--color-text); font: 500 var(--text-sm)/var(--leading-sm) var(--font-code); }
+.improve-note { flex: 1; color: var(--color-text-mute); }
+.improve-teams { display: flex; flex-direction: column; margin-top: var(--spacing-3); border-block: 1px solid var(--color-border); }
+.improve-team { display: flex; align-items: center; gap: var(--spacing-3); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
+.improve-team:last-child { border-bottom: 0; }
+.improve-team .grow { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.improve-team b { color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
 .improve-team small { color: var(--color-text-soft); font-size: var(--text-sm); }
-.improve .improve-hide { background: none; box-shadow: none; color: var(--color-text); text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; font-weight: 400; }

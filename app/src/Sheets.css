@@ -55,72 +55,80 @@
 .instrument-tiles button.on { border: 2px solid var(--color-text); background: var(--color-raised); }
 .instrument-tiles button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
-/* Side panels built on ui/SidePanel: Paper "Add agent", "Team brief" and "Daily limits" (look A). */
-.sp-body { display: flex; flex-direction: column; gap: var(--spacing-3_5); font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
-.sp-rows { display: flex; flex-direction: column; margin: calc(-1 * var(--spacing-1)) 0; }
-.sp-row { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-bottom: 1px solid var(--color-border); }
+/* Side panels built on ui/SidePanel: Paper "Add agent", "Team brief" and "Daily limits". Fields are ui/TextField and ui/Dropdown. */
+.sp-body { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-rows { gap: 0; }
+.sp-row { display: flex; align-items: center; gap: var(--spacing-4); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
 .sp-row.top { align-items: flex-start; }
+.sp-row:first-child { padding-top: 0; }
 .sp-row:last-child { border-bottom: 0; }
-.sp-label { flex-shrink: 0; width: 104px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-grow { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
-.sp-wrap { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--spacing-1_5); }
+.sp-label { flex-shrink: 0; width: 104px; color: var(--color-text-mute); }
+.sp-row.top .sp-label { padding-top: var(--spacing-0_5); }
+.sp-row.field .sp-label { padding-top: var(--spacing-2); }
+.sp-grow { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
+.sp-grow > .ui-dropdown, .sp-grow > .ui-menu-anchor { align-self: flex-start; }
 .sp-text { color: var(--color-text); }
 .sp-soft { margin: 0; color: var(--color-text-soft); }
 .sp-mute { margin: 0; color: var(--color-text-mute); }
+.sp-hint { margin: 0; color: var(--color-text-mute); }
 .sp-small { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.sp-body code, .sp-text code, .sp-soft code, .sp-small code { font-family: var(--font-code); color: var(--color-text); }
+.sp-body code, .sp-text code, .sp-soft code, .sp-small code, .sp-hint code { font-family: var(--font-code); color: var(--color-text); }
 .sp-error { margin: 0; color: var(--color-needs-you-text); }
-.sp-input { box-sizing: border-box; min-width: 0; padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: var(--color-surface);
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-input::placeholder { color: var(--color-text-mute); }
-.sp-input:focus-visible, .sp-input:not(:placeholder-shown):not(:disabled) { outline: 0; box-shadow: var(--color-text) 0 0 0 1px inset; }
-.sp-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-input:disabled { color: var(--color-text-mute); }
-.sp-input.mono { font-family: var(--font-code); }
-textarea.sp-input { resize: vertical; }
-.sp-input.num { padding: var(--spacing-1_5) var(--spacing-2_5); line-height: var(--leading-sm); }
-/* A menu button that looks like Paper's chip with the small caret. */
-.sp-pick { display: inline-flex; align-items: center; gap: var(--spacing-1); max-width: 100%; padding: var(--spacing-0_5) var(--spacing-2); min-height: var(--size-hit);
-  border: 0; border-radius: var(--radius-key-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer;
-  color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.sp-pick.mono { font-family: var(--font-code); }
-.sp-pick.sp-field { border-radius: var(--radius-row); }
-.sp-pick[aria-expanded="true"] { box-shadow: var(--color-text) 0 0 0 1px inset; }
-.sp-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-pick:disabled { color: var(--color-text-mute); cursor: default; }
-.sp-pick .caret { color: var(--color-text-mute); }
-.sp-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-switch { display: flex; flex: 1; align-items: flex-start; justify-content: space-between; gap: var(--spacing-3); }
-/* Add agent's count (Paper "Add agent with a count"). */
-.sp-step { display: flex; flex-shrink: 0; align-items: center; border-radius: var(--radius-row); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.sp-step button { padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
-  color: var(--color-text-soft); font: var(--text-md)/var(--leading-body) var(--font-ui); }
+.sp-switch > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
+.sp-note-line { margin: auto 0 0; color: var(--color-text-mute); }
+/* A menu button that looks like a Dropdown whose menu is not a plain list (Coding agent, Tools). */
+.sp-pick { display: inline-flex; align-items: center; gap: var(--spacing-1); max-width: 100%; min-height: var(--size-hit); box-sizing: border-box;
+  padding: var(--spacing-0_5) var(--spacing-1_5) var(--spacing-0_5) var(--spacing-2); border: 0; border-radius: var(--radius-sm); background: none;
+  box-shadow: var(--color-border-strong) 0 -1px 0 0 inset; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-pick:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.sp-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.sp-pick:disabled { opacity: 0.5; cursor: default; }
+.sp-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Add agent's count. */
+.sp-step { display: flex; flex-shrink: 0; align-items: center; border-radius: var(--radius-row); background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.sp-step button { min-width: var(--size-hit); min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-step button:disabled { color: var(--color-text-mute); cursor: default; }
 .sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); font-family: var(--font-code); }
-.sp-note-line { margin: auto 0 0; padding-top: var(--spacing-3_5); color: var(--color-text-mute); font: var(--text-sm)/19px var(--font-ui); }
-/* Container states under the switch. */
-.sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-2_5) var(--spacing-3); border-radius: var(--radius-row);
-  background: var(--color-surface); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+/* Container states under the switch (Paper "Add agent: container states"). */
+.sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3); border-radius: var(--radius-row);
+  background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-container .status { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.sp-container .ui-text-action { min-height: 0; padding: 0; font-size: inherit; line-height: inherit; }
-.sp-container .actions { display: flex; align-items: center; gap: var(--spacing-3); }
+.sp-container .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
 /* Team brief */
-.sp-decisions-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); }
-.sp-decision { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-3_5) 0; border-top: 1px solid var(--color-border); }
+.sp-field { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.sp-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); padding-bottom: var(--spacing-2); border-bottom: 1px solid var(--color-border); color: var(--color-text-mute); }
+.sp-decision { display: flex; align-items: flex-start; gap: var(--spacing-3); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
+.sp-decision:last-child { border-bottom: 0; }
 .sp-decision > div { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
-.sp-decision p { margin: 0; color: var(--color-text); }
-.sp-decision b { color: var(--color-text); font-weight: 600; }
-/* Daily limits */
+.sp-decision p { margin: 0; color: var(--color-text-soft); }
+.sp-decision .answer { color: var(--color-text); }
+/* Daily limits: a field's message goes on a line of its own under its row, as the frames draw it. */
+.sp-gridded .ui-text-field { display: contents; }
+.sp-gridded .ui-text-field-input { grid-row: 1; }
+.sp-gridded .ui-field-message { grid-row: 2; grid-column: 1 / -1; }
+.sp-whole { display: grid; grid-template-columns: 96px 1fr; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); }
+.sp-whole .unit { grid-row: 1; grid-column: 2; color: var(--color-text-soft); }
 .sp-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--color-border); }
 .sp-bar > i { display: block; height: 4px; border-radius: 2px; background: var(--color-text-mute); }
-.sp-line { display: flex; align-items: center; gap: var(--spacing-2_5); }
-.sp-plan { display: flex; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-mute); line-height: var(--leading-sm); }
+.sp-line { display: flex; align-items: center; gap: var(--spacing-3); }
+.sp-plan { display: flex; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-mute); }
 .sp-plan span:last-child { color: var(--color-text-soft); }
-.sp-limit { display: flex; align-items: center; gap: var(--spacing-2_5); height: 52px; border-top: 1px solid var(--color-border); }
-.sp-limit .face { display: flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 40px; height: 52px; }
-.sp-limit .who { flex-shrink: 0; width: 92px; overflow: hidden; text-overflow: ellipsis; color: var(--color-text); font-family: var(--font-code); }
-.sp-limit .used { flex: 1; text-align: right; color: var(--color-text-mute); }
-.sp-limit .sp-input { width: 104px; }
-.sp-warn { margin: 0; padding: var(--spacing-1_5) 0 var(--spacing-2) 50px; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-sm); }
-.sp-warn code { font-family: var(--font-code); }
+.sp-warnat { display: grid; grid-template-columns: auto 64px 1fr; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); padding-top: var(--spacing-0_5); }
+.sp-warnat .ui-text-field-input { grid-column: 2; }
+.sp-warnat .unit { grid-row: 1; grid-column: 3; }
+.sp-limit { display: grid; grid-template-columns: 32px 92px 1fr 104px; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5);
+  padding-block: var(--spacing-0_5); border-top: 1px solid var(--color-border); }
+.sp-limit .face { display: flex; align-items: flex-end; justify-content: center; grid-row: 1; width: 32px; height: 36px; }
+.sp-limit .who { grid-row: 1; overflow: hidden; text-overflow: ellipsis; color: var(--color-text); font-family: var(--font-code); }
+.sp-limit .used { grid-row: 1; text-align: right; color: var(--color-text-mute); }
+.sp-limit .ui-text-field-input { grid-column: 4; }
+.sp-limit .ui-field-message { grid-column: 2 / -1; padding-bottom: var(--spacing-1_5); }
+.sp-line-note { margin: 0; color: var(--color-note-text); }
+.sp-warn { margin: 0; padding: var(--spacing-1) 0 var(--spacing-2) 40px; color: var(--color-note-text); }
+.sp-warn code { font-family: var(--font-code); color: var(--color-text); }
+.sp-bottom { display: flex; flex-direction: column; gap: var(--spacing-2); margin-top: auto; }
+.sp-row .sans { font-family: var(--font-ui); }
+.sp-field, .sp-head, .sp-decision { font: var(--text-sm)/var(--leading-body) var(--font-ui); }

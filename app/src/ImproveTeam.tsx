@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { activityUndo, herdrImport, listTeams, teamImprove, teamImproveApply, type Finding, type Improvement, type TeamDraft, type TeamListing } from "./bridge";
-import useModal from "./useModal";
-import { CheckRow, Key, TextAction } from "./ui";
+import { CheckRow, Key, Sheet, StatusMark, TextAction } from "./ui";
 import "./ImproveTeam.css";
 import { agentsCount } from "./format";
 
@@ -47,7 +46,6 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
   const [open, setOpen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { ref, onKeyDown } = useModal(onClose, [teams, got]);
 
   const check = (name: string) => {
     setTeam(name);
@@ -91,19 +89,13 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
   };
   const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
 
-  const shell = (cls: string, label: string, body: React.ReactNode) => (
-    <div className="ui-scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`improve ${cls}`} role="dialog" aria-modal="true" aria-label={label} ref={ref} tabIndex={-1} onKeyDown={onKeyDown}>{body}</div>
-    </div>
-  );
   const err = error && <p className="improve-error" role="alert">{error}</p>;
   const named = (t: string) => <code>{t}</code>;
 
   if (teams && !team)
-    return teams.length ? shell("small", "Choose a team", (
-      <>
+    return teams.length ? (
+      <Sheet title="Choose a team" onClose={onClose} size="sm" actions={<TextAction onClick={onClose}>Not now</TextAction>}>
         <div className="improve-head">
-          <h2>Choose a team</h2>
           <p>Teams started outside Assieme can be checked for ways to improve their setup.</p>
         </div>
         <div className="improve-teams">
@@ -115,39 +107,31 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
           ))}
         </div>
         {err}
-        <div className="improve-actions"><TextAction onClick={onClose}>Not now</TextAction></div>
-      </>
-    )) : shell("small", "No team to improve", (
-      <>
-        <div className="improve-head">
-          <h2>No team to improve</h2>
-          <p>No team started outside Assieme is running right now. Teams you start in Assieme already follow the team rules.</p>
-        </div>
-        <div className="improve-actions sheet-actions"><Key kind="primary" onClick={onClose}>Done</Key></div>
-      </>
-    ));
+      </Sheet>
+    ) : (
+      <Sheet title="No team to improve" onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
+        <p>No team started outside Assieme is running right now. Teams you start in Assieme already follow the team rules.</p>
+      </Sheet>
+    );
 
   if (!got)
-    return shell("small", "Improve this team", (
-      <>
-        <div className="improve-head"><h2>Improve this team</h2><p>{team ? `Comparing ${team} with the recommended setup…` : "Looking for teams started outside Assieme…"}</p></div>
+    return (
+      <Sheet title="Improve this team" onClose={onClose} size="sm" actions={error ? <TextAction onClick={onClose}>Close</TextAction> : undefined}>
+        <p>{team ? `Comparing ${team} with the recommended setup…` : "Looking for teams started outside Assieme…"}</p>
         {err}
-        {error && <div className="improve-actions"><TextAction onClick={onClose}>Close</TextAction></div>}
-      </>
-    ));
+      </Sheet>
+    );
 
   if (!got.findings.length)
-    return shell("small", "No improvements to suggest", (
-      <>
+    return (
+      <Sheet title={<>No improvements to suggest for {named(got.team)}</>} onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
         <div className="improve-head">
-          <h2>No improvements to suggest for {named(got.team)}</h2>
           {Object.keys(applied).length > 0 && <p>Checked after applying improvements.</p>}
           <p>This team already matches the recommended setup.</p>
         </div>
         <InPlace items={got.in_place} />
-        <div className="improve-actions sheet-actions"><Key kind="primary" onClick={onClose}>Done</Key></div>
-      </>
-    ));
+      </Sheet>
+    );
 
   const toApply = got.findings.filter((f) => f.kind === "apply" && !applied[f.id]).map((f) => f.id);
   const reviews = got.findings.filter((f) => f.kind === "review");
@@ -162,11 +146,15 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
     await apply(toApply);
     if (reviews.length && !open.includes(reviews[0].id)) setOpen((o) => [...o, reviews[0].id]);
   };
-  return shell("wide", "Improve this team", (
-    <>
+  return (
+    <Sheet title={<>Improve {named(got.team)}</>} onClose={onClose} size="lg"
+      actions={<>
+        <span className="improve-note">Each is logged in Activity and can be undone.</span>
+        <TextAction onClick={onClose}>Not now</TextAction>
+        <Key kind="primary" disabled={busy} onClick={() => void go()}>{primary}</Key>
+      </>}>
       <div className="improve-head">
-        <h2>Improve {named(got.team)}</h2>
-        <p>Started outside Assieme.</p>
+        <p className="mute">Started outside Assieme.</p>
         <p>Assieme compared your running team with the recommended setup. {improvements(got.findings.length)}. Each applies at the agent’s next task, never mid-work.</p>
       </div>
       <div className="improve-list">
@@ -177,28 +165,23 @@ export default function ImproveTeam({ onClose, onDraft }: { onClose: () => void;
               <span>{f.detail}</span>
               {open.includes(f.id) && <ReviewBox f={f} onOpen={(x) => void openDraft(x)} />}
             </div>
-            {applied[f.id] ? (
-              <span className="improve-applied">
-                <span className="improve-done">✓ Applied</span>
-                <TextAction onClick={() => void undo(f.id)}>Undo</TextAction>
-              </span>
-            ) : f.kind === "apply" ? (
-              <Key size="sm" disabled={busy} onClick={() => void apply([f.id])}>Apply</Key>
-            ) : (
-              <Key size="sm" className={open.includes(f.id) ? "improve-hide" : ""} aria-expanded={open.includes(f.id)} onClick={() => toggle(f.id)}>
-                {open.includes(f.id) ? "Hide" : "Review"}
-              </Key>
-            )}
+            <div className="improve-side">
+              {applied[f.id] ? (
+                <>
+                  <span className="improve-applied"><StatusMark state="done" /> Applied</span>
+                  <TextAction size="sm" onClick={() => void undo(f.id)}>Undo</TextAction>
+                </>
+              ) : f.kind === "apply" ? (
+                <Key kind="secondary" size="sm" disabled={busy} onClick={() => void apply([f.id])}>Apply</Key>
+              ) : (
+                <Key kind="secondary" size="sm" aria-expanded={open.includes(f.id)} onClick={() => toggle(f.id)}>{open.includes(f.id) ? "Hide" : "Review"}</Key>
+              )}
+            </div>
           </div>
         ))}
       </div>
       <InPlace items={got.in_place} />
       {err}
-      <div className="improve-foot sheet-actions">
-        <span className="grow">Each is logged in Activity and can be undone.</span>
-        <TextAction onClick={onClose}>Not now</TextAction>
-        <Key kind="primary" disabled={busy} onClick={() => void go()}>{primary}</Key>
-      </div>
-    </>
-  ));
+    </Sheet>
+  );
 }

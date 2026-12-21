@@ -41,7 +41,7 @@ test("Apply gives the rules, then Undo takes them back through Activity", async 
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await flush();
   expect(b.teamImproveApply).toHaveBeenCalledWith("shop", ["practices"]);
-  screen.getByText("✓ Applied");
+  screen.getByText("Applied");
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(b.activityUndo).toHaveBeenCalledWith("e-practices");
@@ -112,6 +112,6 @@ test("several teams: choose one first", async () => {
 test("nothing to improve", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: ["team practices"], findings: [] });
   await show();
-  screen.getByRole("dialog", { name: "No improvements to suggest" });
+  screen.getByRole("dialog", { name: "No improvements to suggest for shop" });
   screen.getByText("Already in place: team practices.");
 });

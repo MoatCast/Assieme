@@ -1,6 +1,4 @@
-/* The agent picker's New team pill and the container line (look A). The menu itself is ui/MenuButton. */
+/* The agent picker's New team pill (look "pill"); the field look is ui/Dropdown's. The menu itself is ui/MenuButton. */
 .sp-pick.pill { width: 151px; justify-content: space-between; }
-.container-line { display: flex; flex-direction: column; gap: var(--spacing-1); }
-.container-line .actions { flex-wrap: wrap; }
 .ui-menu-item.sealed { align-items: flex-start; }
 .ui-menu-item.sealed small { display: block; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
