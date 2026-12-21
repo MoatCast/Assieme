@@ -27,7 +27,7 @@
 :root {
   color-scheme: dark;
 
-  /* Paper tokens, look A */
+  /* Paper tokens, look A (get_tokens, token hash 771b9157, 21 Dec 2026) */
   --color-ground: #17130F;
   --color-surface: #211B16;
   --color-raised: #2D251E;
@@ -44,21 +44,75 @@
   --color-assieme-tint: #1F2630;
   --color-assieme-border: #3A4A60;
   --color-working: #8CC79A;
-  --color-working-tint: #1C2A20;
   --color-note-text: #E3CFA0;
   --color-note-tint: #2A2418;
   --color-note-border: #5A4A26;
   --color-key: #F1E7D6;
   --color-key-text: #17130F;
   --color-key-edge: #A8987F;
+  --color-key-hover: #FFF8EC;
   --color-key-secondary: #4A3A30;
   --color-key-secondary-edge: #1E1612;
-  --color-key-disabled: #2D251E;
+  --color-key-secondary-hover: #5A4739;
   --color-focus: var(--color-text);
   --color-terminal: #12100E;
   --color-terminal-text: #E6DDCD;
   --color-terminal-dim: #958A7C;
-  /* xterm's ANSI colours, read by Terminal.tsx; the terminal's own palette, every one 4.5:1 on --color-terminal. */
+  --color-diff-add: #1A2B21;
+  --color-diff-add-text: #8FD3A8;
+  --color-diff-del: #33201C;
+  --color-diff-del-text: #F2A593;
+  --color-scrim: #0B0907CC;
+  --color-control-edge: #806F5E;
+
+  --font-ui: "Instrument Sans", system-ui, sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+
+  --leading-xs: 16px;      /* 12 px labels, group labels, menu headings */
+  --leading-body: 20px;    /* 14 px text: rows, menus, keys, body */
+  --leading-lg: 24px;      /* 18 px titles */
+  --leading-heading: 28px; /* 22 px headings and questions */
+  --leading-code: 18px;    /* terminal lines only */
+
+  --spacing-0_5: 2px;
+  --spacing-1: 4px;
+  --spacing-1_5: 6px;
+  --spacing-2: 8px;
+  --spacing-2_5: 10px;
+  --spacing-3: 12px;
+  --spacing-3_5: 14px;
+  --spacing-4: 16px;
+  --spacing-4_5: 18px;
+  --spacing-5: 20px;
+  --spacing-6: 24px;
+  --spacing-7: 28px;
+  --spacing-8: 32px;
+  --spacing-10: 40px;
+
+  --size-hit: 24px;        /* smallest hit area */
+  --size-bar: 52px;        /* top bar */
+  --size-sheet: 440px;     /* sheet sm, notices */
+  --size-sheet-md: 560px;  /* sheet md: a form */
+  --size-sheet-lg: 720px;  /* sheet lg: a list or a preview */
+  --size-side-panel: 460px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-key-sm: 7px;
+  --radius-row: 8px;
+  --radius-key: 8px;
+  --radius-md: 10px;
+  --radius-window: 12px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
+
+  /* xterm's ANSI colours, read by Terminal.tsx; the terminal's own palette, every one 4.5:1 on --color-terminal. Not in
+     Paper: terminal colours are outside the look. */
   --color-ansi-selection-background: #3a4a66;
   --color-ansi-red: #f39a87;
   --color-ansi-green: #7fd0a0;
@@ -74,76 +128,32 @@
   --color-ansi-bright-magenta: #e0bff0;
   --color-ansi-bright-cyan: #9fdfe4;
   --color-ansi-bright-white: #ffffff;
-  --color-diff-add: #1A2B21;
-  --color-diff-add-text: #8FD3A8;
-  --color-diff-del: #33201C;
-  --color-diff-del-text: #F2A593;
-  --color-scrim: #0B0907CC;
-  --color-control-edge: #806F5E;
 
-  --font-ui: "Instrument Sans", system-ui, sans-serif;
-  --font-code: "IBM Plex Mono", ui-monospace, monospace;
-
-  --text-xs: 12px;
-  --text-sm: 14px;
-  --text-md: 15px;
-  --text-lg: 18px;
-  --text-xl: 22px;
-  --text-display: 34px;
-
-  --spacing-0_5: 2px;
-  --spacing-1: 4px;
-  --spacing-1_5: 6px;
-  --spacing-2: 8px;
-  --spacing-2_5: 10px;
-  --spacing-3: 12px;
-  --spacing-3_5: 14px;
-  --spacing-4: 16px;
-  --spacing-4_5: 18px;
-  --spacing-5: 20px;
-  --spacing-5_5: 22px;
-  --spacing-6: 24px;
-  --spacing-7: 28px;
-  --spacing-10: 40px;
-
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-key-sm: 7px;
-  --radius-row: 8px;
-  --radius-key: 8px;
-  --radius-md: 10px;
-  --radius-window: 12px;
-  --radius-card: 12px;
-  --radius-panel: 14px;
-
-  /* Values the frames use that Paper keeps as plain numbers: named here so screens never type them. */
-  --leading-xs: 16px;    /* 12 px labels, group labels, menu headings */
-  --leading-row: 17px;   /* the second line of a list row */
-  --leading-sm: 18px;    /* 14 and 15 px text, keys */
-  --leading-code: 19px;  /* terminal lines */
-  --leading-body: 20px;  /* sheet and panel body text */
-  --leading-prose: 21px; /* paragraphs in sheets and empty states */
-  --leading-lg: 24px;    /* 18 px titles */
-  --leading-heading: 28px; /* 22 px headings: panel, page and review titles */
-  --leading-xl: 29px;    /* 22 px questions */
-  --leading-verdict: 30px; /* the list's verdict line */
-  --size-bar: 52px;      /* top bar */
-  --size-row: 52px;      /* list row; the musician slot is 40 x 52 */
-  --size-history: 260px; /* history column beside the terminal */
-  --size-list: 320px;    /* the agent list */
-  --size-menu: 312px;    /* Appearance menu; the This Mac menu is 360 */
-  --size-row-menu: 232px; /* a team's or folder's row menu in the This Mac menu */
-  --size-submenu: 204px;  /* Move to folder's list */
-  --size-drop-line: 2px;  /* where a dragged row lands in the This Mac menu */
-  --size-check: 14px;     /* the ✓ column of a menu item or check row */
-  --size-hint: 160px;     /* widest a menu item's right-hand hint grows before it wraps */
-  --size-sheet: 440px;   /* centred sheet */
-  --size-side-panel: 460px;
-  --size-hit: 24px;      /* smallest hit area */
-  --key-edge: 3px;       /* the key's lower edge; 2 on small keys and segments, 1 when pressed */
-  --key-edge-sm: 2px;
-  --shadow-menu: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;
-  --shadow-sheet: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px;
+  /* remove in Cleanup: tokens Paper dropped on 19-21 Dec 2026. Screens still use them; app/src/ui does not.
+     Each line names what replaces it in Paper. */
+  --color-working-tint: #1C2A20;   /* none: a done StatusMark on --color-surface */
+  --color-key-disabled: #2D251E;   /* none: a disabled key keeps its fill at opacity 0.5 */
+  --text-md: 15px;                 /* --text-sm: keys and text actions are 14 px */
+  --text-display: 34px;            /* Paper writes 34 px literally in the Welcome title, its one use */
+  --spacing-5_5: 22px;             /* --spacing-5 or --spacing-6, as the frame shows */
+  --leading-row: 17px;             /* --leading-body (14 px) or --leading-xs (12 px) */
+  --leading-sm: 18px;              /* --leading-body: 14 px text is 14/20 */
+  --leading-prose: 21px;           /* --leading-body */
+  --leading-xl: 29px;              /* --leading-heading */
+  --leading-verdict: 30px;         /* --leading-heading */
+  --size-row: 52px;                /* AgentRow's 52 px, written in Paper's component */
+  --size-history: 260px;           /* the history column's 260 px, written in Paper's frames */
+  --size-list: 320px;              /* the list column's 320 px, written in Paper's frames */
+  --size-menu: 312px;              /* Menu width 312 (360 for menus that list teams or machines) */
+  --size-row-menu: 232px;          /* Menu width 312 */
+  --size-submenu: 204px;           /* folder submenus take their content's width */
+  --size-drop-line: 2px;           /* 2 px, written in Paper's This Mac frames */
+  --size-check: 14px;              /* StatusMark and MenuItem's 14 px check column */
+  --size-hint: 160px;              /* MenuItem's hint: 160 px, 220 with needs */
+  --key-edge: 3px;                 /* Key writes its edge: 3 px md, 2 px sm and xs, 1 px pressed */
+  --key-edge-sm: 2px;              /* Key writes its edge: 2 px */
+  --shadow-menu: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;  /* Menu and Notice write it */
+  --shadow-sheet: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; /* Sheet writes it */
 }
 
 html,
@@ -157,7 +167,7 @@ body {
   font-synthesis: none;
 }
 
-/* Old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Screens not yet on ui/Key still use them. */
+/* remove in Cleanup: old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Screens not yet on ui/Key still use them. */
 .btn-primary, .btn-secondary { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
   font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
 .btn-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }

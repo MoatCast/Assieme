@@ -13,10 +13,10 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | Token | Why it exists | Where it is allowed |
 |---|---|---|
 | `--color-ground` | The window itself, the darkest warm layer | Window background, top bar, list column; text on the A badge |
-| `--color-surface` | The panel beside the list, one step up | Main panel, cards inside a sheet, a selected menu row, segmented control background |
-| `--color-raised` | Something laid over the window | Menus, sheets, side panels, a selected list row |
+| `--color-surface` | The panel beside the list, one step up | Main panel, cards inside a sheet, segmented control and chip background |
+| `--color-raised` | Something laid over the window | Menus, sheets, side panels, a selected list row; the chosen segment or chip (with a 1 px `--color-text-mute` edge); hover behind text actions, icon buttons and outline keys |
 | `--color-border` | Quiet separation | Dividers, header and footer rules, card edges |
-| `--color-border-strong` | A visible edge | Menu, sheet and panel outlines; spinner track; window buttons in frames |
+| `--color-border-strong` | A visible edge | Menu, sheet and panel outlines; spinner track; the highlighted menu row's fill; an inline dropdown's underline |
 | `--color-text` | Ivory ink, the main text | Names, titles, body text that must be read |
 | `--color-text-soft` | Secondary text | Descriptions, what an agent is doing, bar actions |
 | `--color-text-mute` | Least important text, still 4.5:1 on ground | Times, counts, group labels, menu headings, "Coming soon" |
@@ -26,17 +26,16 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | `--color-assieme` | Stage blue: Assieme's own voice | The A badge, Assieme's lines, the checking spinner's arc. Nothing else is blue |
 | `--color-assieme-tint`, `-border` | A block Assieme speaks in | Assieme's cards and the tile it is fixing |
 | `--color-working` | Done and working | ✓ in results and check rows, "Connected" |
-| `--color-working-tint` | Background of a success block | "Merged", the Fixed tag |
 | `--color-note-text`, `-tint`, `-border` | A warning that is not the person's to answer | Notes such as "your phone reaches this Mac only while it is awake", limits close to the end |
-| `--color-key`, `--color-key-text`, `--color-key-edge` | Ivory key: the deliberate action | Only the primary action of a place (one per sheet or card), answer 1, the selected segment |
+| `--color-key`, `--color-key-text`, `--color-key-edge` | Ivory key: the deliberate action | Only the primary action of a place (one per sheet or card), an answer the agent recommended, a checked checkbox. Chosen options (segments, chips, menu grid choices) never use ivory |
+| `--color-key-hover`, `--color-key-secondary-hover` | A key under the pointer | The ivory and the brown key's hover fill only |
 | `--color-key-secondary`, `-edge` | Brown key | Other actions beside a primary; small bar keys such as "+ Add agent" |
-| `--color-key-disabled` | A key that cannot be pressed now | Disabled keys only, with muted text |
 | `--color-focus` | The keyboard ring | 2 px ring with a 2 px gap on every focusable element |
 | `--color-terminal`, `-text`, `-dim` | Terminals stay dark and neutral | Terminal frames and their header |
 | `--color-ansi-*` | The terminal's own 16-colour palette, as the tools print it; not part of the look | Read by `Terminal.tsx` for xterm only; never used on screen chrome |
 | `--color-diff-add`, `-text`, `--color-diff-del`, `-text` | Changed lines in a review | Diffs only |
 | `--color-scrim` | Dims the window behind a sheet, and menu and sheet shadows | Behind sheets and side panels |
-| `--color-control-edge` | The edge of a field or a two-way control | Inputs, segmented controls, toggles |
+| `--color-control-edge` | The edge of a field or a two-way control (3:1) | Text fields, dropdowns, segmented controls, an off switch, an empty checkbox, the highlighted menu row's edge |
 
 ## Type
 
@@ -45,27 +44,35 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | `--font-ui` (Instrument Sans) | Calm, slightly theatrical sans | All interface text |
 | `--font-code` (IBM Plex Mono) | Things the person typed or the machine names | Agent names, team and branch names, paths, terminal text, answer numbers |
 | `--text-xs` 12 | Labels and small print | Group labels, menu headings, terminal header |
-| `--text-sm` 14 | Default | Rows, menus, body text |
-| `--text-md` 15 | Keys and the top bar's team name | Key labels, text actions |
+| `--text-sm` 14 | Default | Rows, menus, body text, keys, text actions, menu notes, field messages |
 | `--text-lg` 18 | Titles | Sheet and panel titles |
 | `--text-xl` 22 | The question an agent asks | Question cards, verdict lines |
-| `--text-display` 34 | Setup pages only | One heading per setup page |
 
-Line heights are `--leading-*` (16, 17, 18, 19, 20, 21, 24, 28, 29, 30): use the one the frame shows, never a new number.
+Line heights are `--leading-*`: `xs` 16 for 12 px text, `body` 20 for 14 px text, `lg` 24 for 18 px titles, `heading` 28
+for 22 px, and `code` 18 for terminal lines only. Use the one the frame shows, never a new number.
 Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 700 only in the A badge.
 
 ## Space, size and shape
 
-- `--spacing-*` follow Paper's 2 px steps (`0_5` = 2 px … `10` = 40 px). Use them for every gap and padding.
-- Fixed sizes from the frames: `--size-bar` 52 (top bar), `--size-row` 52 (list row, musician slot 40 × 52),
-  `--size-list` 320, `--size-history` 260, `--size-menu` 312, `--size-row-menu` 232, `--size-submenu` 204, `--size-drop-line` 2 (the line where a dragged row lands), `--size-check` 14 (the ✓ column of menu items and check rows), `--size-hint` 160 (a menu hint's widest before it wraps), `--size-sheet` 440, `--size-side-panel` 460,
-  `--size-hit` 24 (smallest hit area).
-- Radii: `--radius-xs` 4 (A badge), `--radius-sm` 6 (segments), `--radius-key-sm` 7 (small keys, toggles),
-  `--radius-row` 8 (rows, menu items), `--radius-key` 8 (keys), `--radius-md` 10 (terminal), `--radius-card` 12
-  (cards, menus), `--radius-panel` 14 (the panel, sheets, side panels). `--radius-window` 12 is the window frame.
+- `--spacing-*` follow Paper's scale from 2 to 40 px (`0_5` = 2 px … `8` = 32 px, `10` = 40 px). Use them for every
+  gap and padding.
+- Fixed sizes: `--size-bar` 52 (top bar), `--size-hit` 24 (smallest hit area: icon buttons, the switch, the checkbox),
+  `--size-side-panel` 460, and the three sheet widths `--size-sheet` 440 (sm: a question with keys; also notices),
+  `--size-sheet-md` 560 (a form) and `--size-sheet-lg` 720 (a list or a preview).
+- Radii: `--radius-xs` 4 (A badge, checkbox, small segments), `--radius-sm` 6 (small keys, segments, chips, icon
+  buttons), `--radius-key-sm` 7 (kept by Paper, no current use), `--radius-row` 8 (rows, menu items, fields, text
+  actions), `--radius-key` 8 (keys), `--radius-md` 10 (terminal), `--radius-card` 12 (cards, menus, notices),
+  `--radius-panel` 14 (the panel, sheets, side panels). `--radius-window` 12 is the window frame.
+- Sizes Paper writes as plain numbers inside its components stay plain numbers in `app/src/ui/` (menu widths 312 and
+  360, row heights 36, the 14 px mark, the 36 × 20 switch). Screens never type them: they use the pieces.
+- The tokens Paper dropped sit in one block in `tokens.css` marked "remove in Cleanup", each naming its replacement.
+  New code never uses them.
 
 ## Keys
 
-A key is a raised block with a hard lower edge (`--key-edge` 3 px, `--key-edge-sm` 2 px on small keys), never a
-gradient or glow. Pressed: the edge drops to 1 px and the label moves down. One ivory key per place; the rest are
-brown. Text actions are underlined text, not keys. Shared pieces live in `app/src/ui/`; use them instead of new CSS.
+A key is a raised block with a hard lower edge (3 px on md, 2 px on sm and xs, 1 px when pressed, the label moving
+down by the edge it loses), never a gradient or glow. Sizes: md 36 (14/20, padding 8/16, `--radius-key`), sm 28 and xs
+24 (both `--radius-sm`; xs is 12 px). Hover lightens the fill (`--color-key-hover`, `--color-key-secondary-hover`; the
+outline key takes `--color-raised`). Disabled keeps its fill, drops its edge and goes to half opacity, the rule every
+control follows. One ivory key per place; the rest are brown. Text actions are underlined text, not keys. Shared
+pieces live in `app/src/ui/`; use them instead of new CSS.

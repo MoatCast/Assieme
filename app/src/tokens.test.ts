@@ -3,29 +3,35 @@ import css from "./tokens.css?raw";
 
 const files = import.meta.glob<string>("./**/*.{css,ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-// Paper file "Assieme", look A, from get_tokens on 28 Nov 2026. Update both sides when Paper changes.
+// Paper file "Assieme", look A: get_tokens on 21 Dec 2026, token hash 771b9157. Update both sides when Paper changes.
 const PAPER: Record<string, string> = {
   "--color-ground": "#17130F", "--color-surface": "#211B16", "--color-raised": "#2D251E", "--color-border": "#3A3027",
   "--color-border-strong": "#4E4136", "--color-text": "#F1E7D6", "--color-text-soft": "#BFB2A0", "--color-text-mute": "#A39582",
   "--color-needs-you": "#E8735A", "--color-needs-you-text": "#F29A85", "--color-needs-you-tint": "#3A211A",
   "--color-needs-you-border": "#6E3A2C", "--color-assieme": "#9DB8E0", "--color-assieme-tint": "#1F2630",
-  "--color-assieme-border": "#3A4A60", "--color-working": "#8CC79A", "--color-working-tint": "#1C2A20",
-  "--color-note-text": "#E3CFA0", "--color-note-tint": "#2A2418", "--color-note-border": "#5A4A26", "--color-key": "#F1E7D6",
-  "--color-key-text": "#17130F", "--color-key-edge": "#A8987F", "--color-key-secondary": "#4A3A30",
-  "--color-key-secondary-edge": "#1E1612", "--color-key-disabled": "#2D251E", "--color-focus": "var(--color-text)",
+  "--color-assieme-border": "#3A4A60", "--color-working": "#8CC79A", "--color-note-text": "#E3CFA0", "--color-note-tint": "#2A2418",
+  "--color-note-border": "#5A4A26", "--color-key": "#F1E7D6", "--color-key-text": "#17130F", "--color-key-edge": "#A8987F",
+  "--color-key-secondary": "#4A3A30", "--color-key-secondary-edge": "#1E1612", "--color-focus": "var(--color-text)",
   "--color-terminal": "#12100E", "--color-terminal-text": "#E6DDCD", "--color-terminal-dim": "#958A7C",
   "--color-diff-add": "#1A2B21", "--color-diff-add-text": "#8FD3A8", "--color-diff-del": "#33201C",
   "--color-diff-del-text": "#F2A593", "--color-scrim": "#0B0907CC", "--color-control-edge": "#806F5E",
+  "--color-key-hover": "#FFF8EC", "--color-key-secondary-hover": "#5A4739",
   "--font-ui": '"Instrument Sans"', "--font-code": '"IBM Plex Mono"',
-  "--text-xs": "12px", "--text-sm": "14px", "--text-md": "15px", "--text-lg": "18px", "--text-xl": "22px", "--text-display": "34px",
+  "--text-xs": "12px", "--text-sm": "14px", "--text-lg": "18px", "--text-xl": "22px",
+  "--leading-xs": "16px", "--leading-body": "20px", "--leading-lg": "24px", "--leading-heading": "28px", "--leading-code": "18px",
   "--spacing-0_5": "2px", "--spacing-1": "4px", "--spacing-1_5": "6px", "--spacing-2": "8px", "--spacing-2_5": "10px",
   "--spacing-3": "12px", "--spacing-3_5": "14px", "--spacing-4": "16px", "--spacing-4_5": "18px", "--spacing-5": "20px",
-  "--spacing-5_5": "22px", "--spacing-6": "24px", "--spacing-7": "28px", "--spacing-10": "40px",
+  "--spacing-6": "24px", "--spacing-7": "28px", "--spacing-8": "32px", "--spacing-10": "40px",
+  "--size-hit": "24px", "--size-bar": "52px", "--size-sheet": "440px", "--size-side-panel": "460px",
+  "--size-sheet-md": "560px", "--size-sheet-lg": "720px",
   "--radius-xs": "4px", "--radius-sm": "6px", "--radius-key-sm": "7px", "--radius-row": "8px", "--radius-key": "8px",
   "--radius-md": "10px", "--radius-window": "12px", "--radius-card": "12px", "--radius-panel": "14px",
 };
 
 const declared = (name: string) => css.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, "m"))?.[1].trim();
+const names = (text: string) => [...text.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]);
+/** The tokens Paper dropped, kept for the screens until Cleanup. */
+const DROPPED = names(css.slice(css.indexOf("/* remove in Cleanup: tokens"), css.indexOf("}", css.indexOf("/* remove in Cleanup: tokens"))));
 
 test("every Paper token exists with Paper's value", () => {
   for (const [name, value] of Object.entries(PAPER)) {
@@ -34,6 +40,13 @@ test("every Paper token exists with Paper's value", () => {
     // Fonts carry a local fallback after Paper's family.
     expect(name.startsWith("--font-") ? got!.split(",")[0] : got, name).toBe(value);
   }
+});
+
+test("every other token is a terminal colour or marked remove in Cleanup", () => {
+  expect(DROPPED).toContain("--text-md");
+  const other = names(css).filter((n) => !(n in PAPER) && !n.startsWith("--color-ansi-") && !DROPPED.includes(n));
+  expect(other).toEqual([]);
+  expect(DROPPED.filter((n) => n in PAPER)).toEqual([]);
 });
 
 test("dark only: no light/dark switch", () => {
