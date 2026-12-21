@@ -22,7 +22,6 @@
 .set-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .set-head h1 { margin: 0; font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); color: var(--color-text); }
 .set-head p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.set-head .set-wait { display: flex; align-items: center; gap: var(--spacing-2); padding-top: var(--spacing-1); color: var(--color-text-soft); }
 .set-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
 .set-list > * + * { border-top: 1px solid var(--color-border); }
 .set-row { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3) 0; }
@@ -44,7 +43,6 @@
 .set-foot { display: flex; align-items: center; gap: var(--spacing-6); padding-top: var(--spacing-1); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 
 /* A choice inside a row, one level in: its name and a line under it, the control at the end. */
-.set-choices { display: flex; flex-direction: column; gap: var(--spacing-3); }
 .set-choice { display: flex; align-items: center; gap: var(--spacing-4); padding-left: var(--spacing-5); }
 .set-choice .set-text { color: var(--color-text-mute); }
 .set-choice .set-text > div:first-child { color: var(--color-text); }

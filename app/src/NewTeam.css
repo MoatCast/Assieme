@@ -11,14 +11,9 @@
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }
 
-/* The actions in the top bar; the bar itself is .setup-bar in Setup.css. */
-.setup-bar-action { min-height: 28px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-bar-action.cancel { margin-left: auto; }
-.setup-bar-action:hover { color: var(--color-text); }
-.setup-bar-action:focus-visible, .starter:focus-visible, .inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
-.agent-more:focus-visible, .add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
-.bring-new:focus-visible, .bring-go:focus-visible, .plain-menu:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.starter:focus-visible, .inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
+.add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
+.bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
 .setup-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-6); flex: 1;
   padding: var(--spacing-10) 0 var(--spacing-10) var(--spacing-10); }
@@ -65,7 +60,7 @@
 .field-chip code { font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .field-chip-pre { color: var(--color-text-soft); }
 .field-chip-pre.mute { color: var(--color-text-mute); }
-.field-chip .caret, .plain-menu .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
+.field-chip .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
 .agent-chip .caret { color: var(--color-text-mute); } /* Paper: the caret is 14 px, 4 px after the words */
 .field-chip.remote { cursor: default; }
 .field-chip.remote input { width: 240px; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
@@ -132,7 +127,7 @@
 .agent-job { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-1_5); color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.chip-button, .plain-menu { padding: 0; border: 0; background: none; cursor: pointer; }
+.chip-button { padding: 0; border: 0; background: none; cursor: pointer; }
 .agent-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); padding: var(--spacing-0_5) var(--spacing-2); border-radius: var(--radius-key-sm); background: var(--color-raised);
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
 .agent-chip.changed { box-shadow: var(--color-key) 0 0 0 1px inset; }
@@ -161,10 +156,6 @@
 .row-note.warn { gap: var(--spacing-2); padding: var(--spacing-2_5) var(--spacing-3_5); border-radius: var(--radius-key-sm);
   background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; color: var(--color-needs-you-text);
   line-height: var(--leading-body); }
-.menu-two { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.menu-two b { font-weight: 600; }
-.menu-two > span { color: var(--color-text-soft); }
-.menu-two .pre { white-space: pre-line; }
 .own-words { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .own-words input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text);
@@ -213,7 +204,6 @@
 .more-rows .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); }
 .more-runs { gap: var(--spacing-2_5) !important; }
 .more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.plain-menu { display: inline-flex; gap: var(--spacing-1); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* 5a's tools menu. */
 .tools-menu { display: flex; flex-direction: column; }

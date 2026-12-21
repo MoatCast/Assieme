@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, TextAction, Toast, Toggle } from ".";
+import { AnswerKeys, CheckRow, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, TextAction, Toggle } from ".";
 
 
 test("Key: primary and secondary, md, sm and xs, disabled; a button that never submits by accident", () => {
@@ -80,15 +80,15 @@ test("Sheet: focus on the primary key, Tab stays inside, Escape closes, focus re
   opener.remove();
 });
 
-test("Sheet: size sets the width, width still overrides it, and close: true adds the ×", () => {
+test("Sheet: size sets the width, and close: true adds the ×", () => {
   const onClose = vi.fn();
   const { unmount } = render(<Sheet title="Add a coding agent" size="md" close onClose={onClose}>Form</Sheet>);
   expect(screen.getByRole("dialog").style.width).toBe("var(--size-sheet-md)");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(onClose).toHaveBeenCalledOnce();
   unmount();
-  render(<Sheet title="Continue?" width={540} onClose={() => {}} />);
-  expect(screen.getByRole("dialog").style.width).toBe("540px");
+  render(<Sheet title="Continue?" onClose={() => {}} />);
+  expect(screen.getByRole("dialog").style.width).toBe("var(--size-sheet)");
   expect(screen.queryByRole("button", { name: "Close" })).toBeNull(); // confirmations have no ×
 });
 
@@ -180,20 +180,6 @@ test("CheckRow twoLine: a title with the detail on its own line", () => {
   expect(container.querySelector(".ui-check.two-line .detail")!.textContent).toBe("Open Docker, then check again.");
 });
 
-test("Toast: Undo then closes; closes by itself after its time, even when re-rendered", () => {
-  vi.useFakeTimers();
-  const onUndo = vi.fn();
-  const onClose = vi.fn();
-  const { rerender } = render(<Toast onUndo={onUndo} onClose={onClose}>✓ Sent to planner</Toast>);
-  act(() => vi.advanceTimersByTime(3000));
-  rerender(<Toast onUndo={onUndo} onClose={() => onClose()}>✓ Sent to planner</Toast>);
-  act(() => vi.advanceTimersByTime(2000));
-  expect(onClose).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  expect(onUndo).toHaveBeenCalledOnce();
-  vi.useRealTimers();
-});
-
 test("AnswerKeys: ignores held keys, handled keys, and keys inside a sheet or menu open over it", () => {
   const onAnswer = vi.fn();
   render(<>
@@ -224,27 +210,6 @@ test("Segmented: with no enabled choice selected, the first enabled option is th
   render(<Segmented label="Review" value="end" onChange={() => {}}
     options={[{ value: "every", label: "Every change", disabled: true }, { value: "mine", label: "Decide for me" }, { value: "end", label: "At the end", disabled: true }]} />);
   expect(screen.getByRole("radio", { name: "Decide for me" }).tabIndex).toBe(0);
-});
-
-test("Toast: hover or focus holds it; leaving starts the full time again", () => {
-  vi.useFakeTimers();
-  const onClose = vi.fn();
-  render(<Toast onUndo={() => {}} onClose={onClose}>✓ Sent</Toast>);
-  const toast = screen.getByRole("status");
-  act(() => vi.advanceTimersByTime(4000));
-  fireEvent.mouseEnter(toast);
-  act(() => vi.advanceTimersByTime(10_000));
-  expect(onClose).not.toHaveBeenCalled();
-  fireEvent.mouseLeave(toast);
-  fireEvent.focus(screen.getByRole("button", { name: "Undo" }));
-  act(() => vi.advanceTimersByTime(10_000));
-  expect(onClose).not.toHaveBeenCalled();
-  fireEvent.blur(screen.getByRole("button", { name: "Undo" }));
-  act(() => vi.advanceTimersByTime(4999));
-  expect(onClose).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(1));
-  expect(onClose).toHaveBeenCalledOnce();
-  vi.useRealTimers();
 });
 
 test("Menu: Tab closes it with focus back on its button", () => {

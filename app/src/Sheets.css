@@ -75,7 +75,6 @@
 .sp-error { margin: 0; color: var(--color-needs-you-text); }
 .sp-switch { display: flex; flex: 1; align-items: flex-start; justify-content: space-between; gap: var(--spacing-3); }
 .sp-switch > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.sp-note-line { margin: auto 0 0; color: var(--color-text-mute); }
 /* A menu button that looks like a Dropdown whose menu is not a plain list (Coding agent, Tools). */
 .sp-pick { display: inline-flex; align-items: center; gap: var(--spacing-1); max-width: 100%; min-height: var(--size-hit); box-sizing: border-box;
   padding: var(--spacing-0_5) var(--spacing-1_5) var(--spacing-0_5) var(--spacing-2); border: 0; border-radius: var(--radius-sm); background: none;

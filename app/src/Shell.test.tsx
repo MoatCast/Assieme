@@ -7,12 +7,12 @@ const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null 
 vi.mock("./FirstRun", async () => {
   const { useEffect } = await import("react");
   return {
-    default: ({ onSnapshot, onOpenTeam, onOpenSettings }: { onSnapshot?: (s: Snapshot) => void; onOpenTeam?: () => void; onOpenSettings?: (s: string) => void }) => {
+    default: ({ onSnapshot, onOpenTeam }: { onSnapshot?: (s: Snapshot) => void; onOpenTeam?: () => void }) => {
       useEffect(() => {
         snap.report = onSnapshot ?? null;
         if (snap.current) onSnapshot?.(snap.current);
       }, [onSnapshot]);
-      return <div><span>first run screen</span><button type="button" onClick={onOpenTeam}>Open my team</button><button type="button" onClick={() => onOpenSettings?.("privacy")}>privacy link</button></div>;
+      return <div><span>first run screen</span><button type="button" onClick={onOpenTeam}>Open my team</button></div>;
     },
   };
 });
@@ -420,13 +420,10 @@ test("Settings opens from the gear and closes", async () => {
   expect(screen.queryByText("settings screen")).toBeNull();
 });
 
-test("Privacy on First run opens Settings at Privacy, and the gear opens it plain", async () => {
+test("The gear opens Settings plain", async () => {
   snap.current = SNAP([], { first_run_done: false });
   render(<Shell />);
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "privacy link" }));
-  expect(screen.getByText("settings screen at privacy")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "close settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(screen.getByText("settings screen")).toBeInTheDocument();

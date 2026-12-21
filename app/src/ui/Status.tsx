@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconButton } from "./Controls";
-import { TextAction } from "./Key";
 import "./ui.css";
 
 /** Paper Spinner. `checking`: Assieme at work, a stage-blue arc on the border track that turns (still under Reduce
@@ -100,17 +99,6 @@ export function Notice({ children, onDone, action, state = "done", close = true,
       {action}
       {close && <IconButton icon="close" onClick={() => done.current()} />}
     </div>
-  );
-}
-
-/** remove in Cleanup: the older name for a Notice with Undo. `duration` ms (5 s by default, 0 stays). */
-export function Toast({ children, onUndo, onClose, duration = 5000 }:
-  { children: ReactNode; onUndo?: () => void; onClose: () => void; duration?: number }) {
-  return (
-    <Notice ms={duration} onDone={onClose}
-      action={onUndo && <TextAction size="sm" onClick={() => { onUndo(); onClose(); }}>Undo</TextAction>}>
-      {children}
-    </Notice>
   );
 }
 

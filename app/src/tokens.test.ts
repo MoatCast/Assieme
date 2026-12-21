@@ -30,8 +30,6 @@ const PAPER: Record<string, string> = {
 
 const declared = (name: string) => css.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, "m"))?.[1].trim();
 const names = (text: string) => [...text.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]);
-/** The tokens Paper dropped, kept for the screens until Cleanup. */
-const DROPPED = names(css.slice(css.indexOf("/* remove in Cleanup: tokens"), css.indexOf("}", css.indexOf("/* remove in Cleanup: tokens"))));
 
 test("every Paper token exists with Paper's value", () => {
   for (const [name, value] of Object.entries(PAPER)) {
@@ -42,17 +40,31 @@ test("every Paper token exists with Paper's value", () => {
   }
 });
 
-test("every other token is a terminal colour or marked remove in Cleanup", () => {
-  expect(DROPPED).toContain("--text-md");
-  const other = names(css).filter((n) => !(n in PAPER) && !n.startsWith("--color-ansi-") && !DROPPED.includes(n));
-  expect(other).toEqual([]);
-  expect(DROPPED.filter((n) => n in PAPER)).toEqual([]);
+test("every other token is a terminal colour", () => {
+  expect(names(css).filter((n) => !(n in PAPER) && !n.startsWith("--color-ansi-"))).toEqual([]);
 });
 
-test("the shared pieces use no token marked remove in Cleanup", () => {
-  const used = Object.keys(files).filter((f) => f.startsWith("./ui/"))
-    .flatMap((f) => [...files[f].matchAll(/var\((--[\w-]+)\)/g)].map((m) => `${f}: ${m[1]}`));
-  expect(used.filter((u) => DROPPED.includes(u.split(": ")[1]))).toEqual([]);
+test("no file uses a token that tokens.css doesn't declare", () => {
+  const used = Object.keys(files).filter((f) => f !== "./tokens.test.ts")
+    .flatMap((f) => [...files[f].matchAll(/var\((--(?:color|text|leading|spacing|size|radius|font|shadow|key)-[\w-]+)/g)].map((m) => `${f}: ${m[1]}`));
+  expect(used.length).toBeGreaterThan(100);
+  expect(used.filter((u) => !declared(u.split(": ")[1]))).toEqual([]);
+});
+
+test("no .btn- class: keys and text actions come from ui/Key", () => {
+  expect(Object.keys(files).filter((f) => f !== "./tokens.test.ts" && /(?<![\w-])btn-(primary|secondary|quiet)\b/.test(files[f]))).toEqual([]);
+});
+
+// A mark typed as text: any tick or ring, or a × or ! standing alone. Comments, "40 × 52" and sentences are fine.
+const TYPED_MARK = /[✓✔✕✗✘◌○]|>\s*[×!]\s*<|(["'`])[×!]\1/;
+const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+
+test("no typed marks: StatusMark and IconButton draw them", () => {
+  for (const bad of ["<b>✓ Sent</b>", "<button>×</button>", 'ok ? "" : "!"']) expect(TYPED_MARK.test(bad), bad).toBe(true);
+  for (const fine of ["<p>40 × 52 px</p>", "if (!open) return;", "<p>Done!</p>"]) expect(TYPED_MARK.test(fine), fine).toBe(false);
+  // Musician.tsx draws its own bubble.
+  const screens = Object.keys(files).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|\/test\/|Musician\.tsx/.test(f));
+  expect(screens.filter((f) => TYPED_MARK.test(withoutComments(files[f])))).toEqual([]);
 });
 
 test("dark only: no light/dark switch", () => {

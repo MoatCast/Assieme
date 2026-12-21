@@ -65,8 +65,8 @@ Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 
   `--radius-panel` 14 (the panel, sheets, side panels). `--radius-window` 12 is the window frame.
 - Sizes Paper writes as plain numbers inside its components stay plain numbers in `app/src/ui/` (menu widths 312 and
   360, row heights 36, the 14 px mark, the 36 × 20 switch). Screens never type them: they use the pieces.
-- The tokens Paper dropped sit in one block in `tokens.css` marked "remove in Cleanup", each naming its replacement.
-  New code never uses them.
+- `tokens.css` holds Paper's tokens and the terminal's `--color-ansi-*` colours only; `tokens.test.ts` fails on any other
+  token, on a `.btn-` class and on a typed mark (✓, ◌, ×, ○, !) used in place of StatusMark or IconButton.
 
 ## Keys
 

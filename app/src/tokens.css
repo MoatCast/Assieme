@@ -128,32 +128,6 @@
   --color-ansi-bright-magenta: #e0bff0;
   --color-ansi-bright-cyan: #9fdfe4;
   --color-ansi-bright-white: #ffffff;
-
-  /* remove in Cleanup: tokens Paper dropped on 19-21 Dec 2026. Screens still use them; app/src/ui does not.
-     Each line names what replaces it in Paper. */
-  --color-working-tint: #1C2A20;   /* none: a done StatusMark on --color-surface */
-  --color-key-disabled: #2D251E;   /* none: a disabled key keeps its fill at opacity 0.5 */
-  --text-md: 15px;                 /* --text-sm: keys and text actions are 14 px */
-  --text-display: 34px;            /* Paper writes 34 px literally in the Welcome title, its one use */
-  --spacing-5_5: 22px;             /* --spacing-5 or --spacing-6, as the frame shows */
-  --leading-row: 17px;             /* --leading-body (14 px) or --leading-xs (12 px) */
-  --leading-sm: 18px;              /* --leading-body: 14 px text is 14/20 */
-  --leading-prose: 21px;           /* --leading-body */
-  --leading-xl: 29px;              /* --leading-heading */
-  --leading-verdict: 30px;         /* --leading-heading */
-  --size-row: 52px;                /* AgentRow's 52 px, written in Paper's component */
-  --size-history: 260px;           /* the history column's 260 px, written in Paper's frames */
-  --size-list: 320px;              /* the list column's 320 px, written in Paper's frames */
-  --size-menu: 312px;              /* Menu width 312 (360 for menus that list teams or machines) */
-  --size-row-menu: 232px;          /* Menu width 312 */
-  --size-submenu: 204px;           /* folder submenus take their content's width */
-  --size-drop-line: 2px;           /* 2 px, written in Paper's This Mac frames */
-  --size-check: 14px;              /* StatusMark and MenuItem's 14 px check column */
-  --size-hint: 160px;              /* MenuItem's hint: 160 px, 220 with needs */
-  --key-edge: 3px;                 /* Key writes its edge: 3 px md, 2 px sm and xs, 1 px pressed */
-  --key-edge-sm: 2px;              /* Key writes its edge: 2 px */
-  --shadow-menu: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;  /* Menu and Notice write it */
-  --shadow-sheet: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; /* Sheet writes it */
 }
 
 html,
@@ -167,13 +141,4 @@ body {
   font-synthesis: none;
 }
 
-/* remove in Cleanup: old button classes, drawn as the keys of Paper "key states (A)" until each screen moves to ui/Key. Screens not yet on ui/Key still use them. */
-.btn-primary, .btn-secondary { padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key);
-  font: 600 var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
-.btn-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
-.btn-secondary { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
-.btn-quiet { padding: var(--spacing-2) var(--spacing-1_5); background: none; border: 0; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-sm) var(--font-ui); cursor: pointer; }
-.btn-primary:disabled, .btn-secondary:disabled { background: var(--color-key-disabled); color: var(--color-text-mute);
-  box-shadow: none; opacity: 0.8; cursor: default; }
 :where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

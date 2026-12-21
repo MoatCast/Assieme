@@ -33,5 +33,3 @@
 .preview-problem .ui-text-action { color: inherit; padding: 0; }
 
 /* A preview on a Terminals pane and a Board card. */
-.terminals .fix-reason.bad { color: var(--color-needs-you-text); }
-.terminals .fix-reason .mono { font-family: var(--font-code); color: var(--color-text); }

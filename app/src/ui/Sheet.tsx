@@ -8,16 +8,15 @@ const SIZE = { sm: "var(--size-sheet)", md: "var(--size-sheet-md)", lg: "var(--s
 /** Paper Sheet: centred over a scrim, sm 440 (a question with keys), md 560 (a form), lg 720 (a list or a preview).
  *  Escape closes; Tab stays inside; focus starts on the primary key in `actions`, and goes back to the opener on close.
  *  `close`: form sheets only, the × at the end of the title row (pass `true` for one that calls `onClose`). */
-export function Sheet({ title, children, actions, onClose, size = "sm", close, width }:
+export function Sheet({ title, children, actions, onClose, size = "sm", close }:
   { title: ReactNode; children?: ReactNode; actions?: ReactNode; onClose: () => void; size?: "sm" | "md" | "lg";
-    close?: ReactNode | true;
-    /** remove in Cleanup: px, the older way to set the size. */ width?: number }) {
+    close?: ReactNode | true }) {
   const { ref, onKeyDown } = useModal(onClose, []);
   const id = useId();
   return (
     <div className="ui-scrim">
       <div ref={ref} className="ui-sheet" role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}
-        style={{ width: width ?? SIZE[size] }}>
+        style={{ width: SIZE[size] }}>
         <div className="ui-sheet-head">
           <h2 id={id} className="ui-sheet-title">{title}</h2>
           {close === true ? <IconButton icon="close" onClick={onClose} /> : close}

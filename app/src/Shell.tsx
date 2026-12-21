@@ -439,8 +439,7 @@ export default function Shell() {
       {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
-        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
-          onOpenSettings={(section) => { setSettingsAt(section); setSettings(true); }} />
+        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered} />
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>

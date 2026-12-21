@@ -6,7 +6,6 @@ import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type Agent
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
-import { effortLabel } from "./ModelMenu";
 import ToolPicker from "./ToolPicker";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
@@ -14,6 +13,12 @@ import Musician from "./Musician";
 import { Dropdown, Key, MenuItem, MenuHeading, SidePanel, TextAction, TextField, Toggle } from "./ui";
 import "./Sheets.css";
 import { andList } from "./format";
+
+const EFFORT: Record<string, string> = {
+  low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
+};
+/** A thinking effort as the menus name it; Model and Effort sit in the coding agent's menu (Paper "Add agent"). */
+const effortLabel = (e: string) => EFFORT[e] ?? e;
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];

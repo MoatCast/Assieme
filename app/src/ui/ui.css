@@ -69,10 +69,6 @@
 .ui-side-head > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .ui-side-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .ui-side-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-/* remove in Cleanup: the hand-drawn × some screens still use; new code uses IconButton. */
-.ui-close { display: flex; align-items: center; justify-content: center; min-width: var(--size-hit); min-height: var(--size-hit); padding: 0;
-  border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ui-close:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .ui-side-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto; padding: var(--spacing-5); }
 .ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-5);
   border-top: 1px solid var(--color-border); }
@@ -236,12 +232,6 @@
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .notice .notice-text { flex: 1 1 0; min-width: 0; }
 .notice .notice-text strong, .notice code { font-family: var(--font-code); font-weight: 400; }
-/* remove in Cleanup: a plain button passed as the action, drawn as a TextAction sm. */
-.notice > button:not([class]) { flex-shrink: 0; padding: var(--spacing-1) var(--spacing-2); border: 0; border-radius: var(--radius-row); background: none;
-  cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap;
-  text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
-.notice > button:not([class]):hover { background: var(--color-raised); }
-.notice > button:not([class]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 
 /* Paper Dropdown, TextField and Checkbox. Fields sit on the ground with the control edge; invalid turns the edge coral
    and puts the message under it. */

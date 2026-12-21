@@ -18,8 +18,6 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   onOpenTeam?: () => void;
   /** Cancel on any setup page: leaves setup for the window without saying setup is done. */
   onLeave?: () => void;
-  /** No longer used: the Welcome page has no Settings link now. The shell may still pass it. */
-  onOpenSettings?: (section: string) => void;
   /** True while the setup pages cover the window: the shell's Settings strip behind them is then inert. */
   onCovering?: (covering: boolean) => void;
 }) {
