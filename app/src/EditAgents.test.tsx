@@ -93,13 +93,13 @@ test("tools: a server switches off in the menu, and the count follows", () => {
   screen.getByText("1 tool");
 });
 
-test("a changed setting is ringed, a name error shows on its row, More and + Add an agent act", () => {
+test("a changed setting is ringed, a name error shows on its row, More and Add an agent act", () => {
   const c = show([r("reviewer", { agent: "codex" })], { changed: ["reviewer:agent"], roleErrors: { 0: "Names must differ." } });
   expect(document.querySelector(".agent-chip.changed")?.textContent).toContain("Codex");
   screen.getByText("Names must differ.");
   fireEvent.click(screen.getByRole("button", { name: "More for reviewer" }));
   expect(c.onMore).toHaveBeenCalledWith(0);
-  fireEvent.click(screen.getByRole("button", { name: "+ Add an agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add an agent" }));
   expect(c.onAdd).toHaveBeenCalled();
 });
 

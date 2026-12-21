@@ -25,11 +25,10 @@ import { remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
-import TeamRules, { rulesOn } from "./TeamRules";
+import TeamRules, { changeable, rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
 import { PLAIN_TEXT, Key, MenuButton, MenuItem, Segmented, Sheet, TextAction } from "./ui";
 import Details, { splitDetail } from "./Details";
-import useModal from "./useModal";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
 import { agentsCount, errorText, lowerFirst } from "./format";
@@ -243,9 +242,12 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const cancel = () => (project && dirty ? setLeaving(true) : onClose());
   const root = useRef<HTMLDivElement>(null);
   const escape = useRef(() => {});
+  const rulesWas = useRef(practiceOn); // the switches as Team rules opened, for Cancel
+  const openRules = () => { rulesWas.current = practiceOn; setPage("rules"); };
   escape.current = () => {
     if (asking || leaving) return;
-    if (page === "rules" || page === "other") setPage("team");
+    if (page === "rules") { setPracticeOn(rulesWas.current); setPage("team"); } // Escape is Cancel: the switches go back
+    else if (page === "other") setPage("team");
     else if (page !== "bring") cancel();
   };
   useEffect(() => {
@@ -435,9 +437,16 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         <TextAction onClick={() => setPage("task")}>Edit task</TextAction>{"     "}
         <TextAction onClick={() => setPage("task")}>Change project</TextAction></p>
     );
+    // 24 = the rules on plus the basics; 14 = the rules that can change.
     const side = practices && (
-      <div className="team-side">{`Each agent gets the ${rulesOn(practices, practiceOn)} team rules and works in its own copy. `}
-        <TextAction onClick={() => setPage("rules")}>See team rules</TextAction></div>
+      <aside className="team-side" aria-label="What Assieme does for this team">
+        <div className="team-side-title">What Assieme does for this team</div>
+        <div className="team-side-part"><b>Before they start</b>
+          <span>{`Each agent follows ${rulesOn(practices, practiceOn) + practices.basics.length} team rules, ${changeable(practices)} of which you can change. `}
+            <TextAction size="sm" onClick={openRules}>See team rules</TextAction></span></div>
+        <div className="team-side-part"><b>While they work</b><span>Assieme gets a stalled agent going again and lists each fix in Activity.</span></div>
+        <div className="team-side-part"><b>Always</b><span>Each agent works in its own copy. Only you merge, and pushing is blocked.</span></div>
+      </aside>
     );
     const blocked = !!imported?.running;
     const footer = <>
@@ -547,7 +556,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     <div ref={root} className="newteam-root">
       {body}
       {kept && asking && loaded && (
-        <Sheet width={540} title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
+        <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
           <p>{`You started a team here ${keptWhen(kept.savedAt)} and closed the window at ${kept.at === "task" ? "Task" : "Team and start"}.${kept.task ? ` Your answers are kept: “${kept.task}”.` : " Your answers are kept."}`}</p>
         </Sheet>
@@ -580,8 +589,6 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   );
 }
 
-/** 8b: leaving with Cancel or Escape keeps the answers as a draft unless the person discards them. A sheet hanging
- *  from the top bar. */
 /** Paper 5c "What changed": under the own-words field, a row per change with what it was and what it is now. */
 function ChangeList({ by, changes, onUndo }: { by: string; changes: TeamChange[]; onUndo: () => void }) {
   return (
@@ -605,19 +612,15 @@ function ChangeList({ by, changes, onUndo }: { by: string; changes: TeamChange[]
   );
 }
 
+/** 8b: leaving with Cancel or Escape keeps the answers as a draft unless the person discards them. A centred 440 sheet;
+ *  Escape keeps setting up. */
 function KeepDraft({ name, replaces, onDiscard, onStay, onKeep }: { name: string; replaces: string | null; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
-  const { ref, onKeyDown } = useModal(onStay, []);
   return (
-    <div className="ui-scrim top-sheet-scrim">
-      <div ref={ref} className="top-sheet" role="dialog" aria-modal="true" aria-labelledby="keep-draft-title" tabIndex={-1} onKeyDown={onKeyDown}>
-        <h2 id="keep-draft-title" className="ui-sheet-title">Keep this team as a draft?</h2>
-        <p className="ui-sheet-body">Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it. Your project’s files stay as they are.
-          {replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>}</p>
-        <div className="top-sheet-actions">
-          <Key onClick={onDiscard}>Discard</Key>
-          <span><TextAction className="soft" onClick={onStay}>Keep setting up</TextAction><Key kind="primary" onClick={onKeep}>Keep as draft</Key></span>
-        </div>
-      </div>
-    </div>
+    <Sheet title="Keep this team as a draft?" onClose={onStay}
+      actions={<><Key className="keep-draft-discard" onClick={onDiscard}>Discard</Key>
+        <TextAction onClick={onStay}>Keep setting up</TextAction><Key kind="primary" onClick={onKeep}>Keep as draft</Key></>}>
+      <p>Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it.
+        {replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>} Discard removes these answers. In both cases your project’s files stay as they are.</p>
+    </Sheet>
   );
 }

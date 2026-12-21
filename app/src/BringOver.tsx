@@ -8,7 +8,7 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
-import { Key } from "./ui";
+import { Checkbox, Key } from "./ui";
 import "./BringOver.css";
 import { agentsCount, errorText } from "./format";
 
@@ -137,8 +137,8 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
   );
 }
 
-function Box({ on, onChange, label, kind = "agent" }: { on: boolean; onChange: () => void; label: string; kind?: "agent" | "key" }) {
-  return <input type="checkbox" className={`bring-box ${kind}`} checked={on} onChange={onChange} aria-label={label} />;
+function Box({ on, mixed, onChange, label }: { on: boolean; mixed?: boolean; onChange: () => void; label: string }) {
+  return <Checkbox checked={on} mixed={mixed} onChange={onChange} aria-label={label} />;
 }
 
 /** What it becomes (Paper 6): each workspace kept becomes an agent; the tool's scripts, each its own choice. */
@@ -190,7 +190,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
               <span className="becomes-script note" key={s.which}>Preview: <code>{s.line}</code>, set as the preview command</span>
             ) : (
               <label className="becomes-script" key={s.which}>
-                <Box kind="key" on={p.allow.includes(s.which)} onChange={() => allow(s.which)} label={s.line} />
+                <Box on={p.allow.includes(s.which)} onChange={() => allow(s.which)} label={s.line} />
                 <span>Run <code>{s.line}</code>{s.which === "setup" ? " in each new agent’s copy" : " before a copy is archived"}</span>
               </label>
             ))}

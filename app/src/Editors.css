@@ -1,7 +1,7 @@
 /* The Brief and Permissions editors, from Paper "v2 — Brief editor" and "v2 — Permissions editor". Tokens only. */
 .editor { width: 820px; max-width: calc(100% - 32px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; box-sizing: border-box;
   background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-sheet); color: var(--color-text); font-family: var(--font-ui); }
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; color: var(--color-text); font-family: var(--font-ui); }
 .editor.tall { height: 720px; }
 .editor code { font-family: var(--font-code); }
 .editor button { font-family: inherit; }
@@ -15,7 +15,7 @@
 .editor-switch { display: flex; padding: 2px; background: var(--color-ground); border-radius: var(--radius-key-sm); }
 .editor-switch button { padding: 4px 10px; border: 0; background: none; border-radius: var(--radius-key-sm); font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
 .editor-switch button.on { background: var(--color-raised); color: var(--color-text); font-weight: 500;
-  box-shadow: var(--shadow-sheet); }
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 
 .editor-field { display: flex; flex-direction: column; gap: 6px; }
 .editor-field.grow { flex: 1; min-height: 0; }

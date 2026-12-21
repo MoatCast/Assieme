@@ -8,17 +8,24 @@ import { Key, Toggle } from "./ui";
 export const rulesOn = (practices: Practices, value: Choice) =>
   practices.groups.filter((g) => value[g.id] !== false).reduce((n, g) => n + g.rules.filter((r) => value[r.id] !== false).length, 0);
 
+/** The rules a person can turn off: every rule in a group. */
+export const changeable = (practices: Practices) => practices.groups.reduce((n, g) => n + g.rules.length, 0);
+
 /** Team rules (Paper 5f), opened from Team and start: the rules that can change, in groups, one group open at a
- *  time, and the rules that are always on. Changes apply to this team; Discard changes puts back what was there. */
+ *  time, and the rules that are always on. Changes apply to this team; Cancel (or Escape) puts back what was there, Done keeps
+ *  them. */
 export default function TeamRules({ practices, value, onChange, onDone }: {
-  practices: Practices; value: Choice; onChange: (v: Choice) => void; onDone: () => void;
+  practices: Practices; value: Choice; onChange: (v: Choice) => void;
+  /** `kept` false: Cancel, after the switches went back to what they were. */
+  onDone: (kept: boolean) => void;
 }) {
   const [open, setOpen] = useState<string | null>(practices.groups[0]?.id ?? null);
   const [was] = useState(value);
   const set = (key: string, on: boolean) => onChange({ ...value, [key]: on });
-  const total = practices.groups.reduce((n, g) => n + g.rules.length, 0);
+  const total = changeable(practices);
   return (
-    <SetupPage className="rules-page" onBack={onDone}>
+    <SetupPage className="rules-page" onCancel={() => { onChange(was); onDone(false); }}
+      footer={<><span /><Key kind="primary" onClick={() => onDone(true)}>Done</Key></>}>
       <div className="setup-body">
         <div className="setup-head wide">
           <h1>Team rules</h1>
@@ -57,10 +64,6 @@ export default function TeamRules({ practices, value, onChange, onDone }: {
             <small>Built into how Assieme runs every team. They can’t be turned off.</small>
             <ol>{practices.basics.map((b, i) => <li key={b.title}><span>{`${i + 1}.`}</span><span>{b.title}</span></li>)}</ol>
           </div>
-        </div>
-        <div className="rules-actions">
-          <Key onClick={() => { onChange(was); onDone(); }}>Discard changes</Key>
-          <Key kind="primary" onClick={onDone}>Done</Key>
         </div>
       </div>
     </SetupPage>

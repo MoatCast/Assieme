@@ -8,7 +8,7 @@ import { jobPhrase } from "./newTeamSteps";
 import { defaultLevel } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
-import { MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote } from "./ui";
+import { MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction } from "./ui";
 import { upperFirst } from "./format";
 
 /** An import from herdr or another tool: what didn't carry over, and the team still running there (if it is). */
@@ -19,10 +19,11 @@ const ROLES: [string, string][] = [
   ["planner", "Splits the work and hands it out. Read only."], ["builder", "Writes changes in its own copy."],
   ["reviewer", "Reviews a builder’s changes and reports what it finds."], ["tester", "Writes and runs tests in its own copy."],
 ];
-const LEVELS: { id: Level; title: string; lines: string }[] = [
-  { id: "read-only", title: "Read only", lines: "✓ Reads the project and runs read-only commands\n× Can’t edit files" },
-  { id: "safe", title: "Safe", lines: "✓ Edits files in its own copy and runs tests\n× Other actions are checked by the agent’s auto mode" },
-  { id: "trusted", title: "Trusted", lines: "✓ Also installs packages and uses the network\n× Pushing stays blocked" },
+// Paper 5a: what each level allows and refuses, each line with its mark (MenuItem's allowed and refused).
+const LEVELS: { id: Level; title: string; allowed: string; refused: string }[] = [
+  { id: "read-only", title: "Read only", allowed: "Reads the project, runs read-only commands", refused: "Can’t edit files" },
+  { id: "safe", title: "Safe", allowed: "Edits files in its own copy, runs tests", refused: "Other actions ask you first" },
+  { id: "trusted", title: "Trusted", allowed: "Also installs packages, uses the network", refused: "Pushing stays blocked" },
 ];
 const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
 const AGENT_HINT: Partial<Record<AgentKind, string>> = { codex: "OpenAI: ChatGPT plan, limited on the free plan" };
@@ -155,9 +156,8 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
             label={<Chip ring={ring("level")}>{LEVEL_NAME[level]}</Chip>}>
             <MenuHeading>{`What ${r.name} can do`}</MenuHeading>
             {LEVELS.map((l) => (
-              <MenuItem key={l.id} checked={level === l.id} onSelect={() => p.onEdit(i, { level: l.id })}>
-                <span className="menu-two"><b>{l.title}{l.id === defaultLevel(r) && <span className="mute">, recommended</span>}</b>
-                  <span className="pre">{l.lines}</span></span>
+              <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed} refused={l.refused} onSelect={() => p.onEdit(i, { level: l.id })}>
+                {l.title}{l.id === defaultLevel(r) && ", recommended"}
               </MenuItem>
             ))}
             <MenuDivider />
@@ -177,7 +177,7 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
         {p.notes[r.name]}
         {p.roleErrors[i] && <p className="row-error" role="alert">{p.roleErrors[i]}</p>}
       </div>
-      <button type="button" className="agent-more" onClick={() => p.onMore(i)} aria-label={`More for ${r.name}`}>More ›</button>
+      <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${r.name}`}>More ›</TextAction>
     </div>
   );
 }
@@ -190,7 +190,7 @@ export default function EditAgents({ foot, onAdd, ...p }: RowProps & { foot: Rea
       {p.roles.map((_, i) => <AgentRow key={i} i={i} p={p} />)}
       <div className="agent-card-foot">
         <span className="grow">{foot}</span>
-        <button type="button" className="add-agent" onClick={onAdd}>+ Add an agent</button>
+        <TextAction size="sm" onClick={onAdd}>Add an agent</TextAction>
       </div>
     </div>
   );

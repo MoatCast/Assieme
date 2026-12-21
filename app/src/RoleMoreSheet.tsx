@@ -5,7 +5,7 @@ import { kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
-import { Key, MenuButton, MenuItem, SidePanel, TextAction, Toggle } from "./ui";
+import { Dropdown, Key, SidePanel, TextAction, Toggle } from "./ui";
 import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its job, instructions, files, who it reports to and where it runs. Changes apply
@@ -47,10 +47,9 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
         </dd></div>
         <div><dt>Files it owns</dt><dd className="soft">{role.owns?.length ? role.owns.join(", ") : "None"}</dd></div>
         <div><dt>Reports to</dt><dd>
-          <MenuButton className="plain-menu" width={240} label={<>{role.parent ?? "You"}<span className="caret"> ▾</span></>} ariaLabel={`${role.name} reports to ${role.parent ?? "you"}`}>
-            <MenuItem checked={!role.parent} onSelect={() => onEdit({ parent: null })}>You</MenuItem>
-            {parents.map((n) => <MenuItem key={n} mono checked={role.parent === n} onSelect={() => onEdit({ parent: n })}>{n}</MenuItem>)}
-          </MenuButton>
+          <Dropdown size="inline" label={`${role.name} reports to`} value={role.parent ?? ""}
+            options={[{ value: "", label: "You" }, ...parents.map((n) => ({ value: n, label: <code>{n}</code> }))]}
+            onChange={(v) => onEdit({ parent: v || null })} />
         </dd></div>
         <div><dt>Runs in</dt><dd className="more-runs">
           <div className="more-line top">
@@ -65,11 +64,11 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
             </span>
           )}
           {role.container && (
-            <label className="more-check">
-              <input type="checkbox" checked={!!role.share_signin} onChange={(e) => onEdit({ share_signin: e.target.checked })} />
-              <span className="tools-two"><b>{`Let it use my ${kind} sign-in`}</b>
+            <div className="more-line top">
+              <span className="tools-two"><span>{`Let it use my ${kind} sign-in`}</span>
                 <small>{`The container gets your ${kind} sign-in, read only, so the agent doesn’t sign in again. Leave it off to keep your sign-in outside the container.`}</small></span>
-            </label>
+              <Toggle label={`Let it use my ${kind} sign-in`} checked={!!role.share_signin} onChange={(on) => onEdit({ share_signin: on })} />
+            </div>
           )}
         </dd></div>
       </dl>

@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import { PRACTICES } from "./test/fixtures/practices";
 import TeamRules, { rulesOn } from "./TeamRules";
 
-function Harness({ onDone, seen }: { onDone: () => void; seen: (v: Record<string, boolean>) => void }) {
+function Harness({ onDone, seen }: { onDone: (kept: boolean) => void; seen: (v: Record<string, boolean>) => void }) {
   const [v, setV] = useState<Record<string, boolean>>({});
   return <TeamRules practices={PRACTICES} value={v} onChange={(x) => { setV(x); seen(x); }} onDone={onDone} />;
 }
@@ -14,7 +14,7 @@ test("rulesOn counts a rule while it and its group are on", () => {
   expect(rulesOn(PRACTICES, { messages: false, "safety-a": false })).toBe(7);
 });
 
-test("one group open at a time, each switch changes this team, Discard changes puts back what was there", () => {
+test("one group open at a time, each switch changes this team, Cancel puts back what was there", () => {
   const onDone = vi.fn();
   const seen = vi.fn();
   render(<Harness onDone={onDone} seen={seen} />);
@@ -25,9 +25,20 @@ test("one group open at a time, each switch changes this team, Discard changes p
   expect(screen.queryByText("messages rule a")).toBeNull();
   fireEvent.click(screen.getByRole("switch", { name: "safety rule a" }));
   expect(seen).toHaveBeenLastCalledWith({ "safety-a": false });
-  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(seen).toHaveBeenLastCalledWith({});
-  expect(onDone).toHaveBeenCalled();
+  expect(onDone).toHaveBeenCalledWith(false);
+});
+
+test("Done keeps the changes; there is no Back", () => {
+  const onDone = vi.fn();
+  const seen = vi.fn();
+  render(<Harness onDone={onDone} seen={seen} />);
+  fireEvent.click(screen.getByRole("switch", { name: "messages rule a" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(seen).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole("button", { name: /Back/ })).toBeNull();
 });
 
 test("a rule's switch is off-limits while its group is off; the always-on list is numbered", () => {

@@ -5,7 +5,7 @@ import Musician from "./Musician";
 import { PLAN, presetNote, teamSummary } from "./newTeamSteps";
 import { suggestTeamOn } from "./remote";
 import { SetupPage } from "./TaskStep";
-import { TextAction } from "./ui";
+import { Spinner, TextAction } from "./ui";
 import { agentsCount } from "./format";
 
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
@@ -76,7 +76,7 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
                 {error && <span className="row-error" role="alert">{error}</span>}</button>
             ) : (<>
               <span className="option-text"><b>Help me choose</b>
-                <span className="option-status" role="status"><span aria-hidden="true">◌</span>
+                <span className="option-status" role="status"><Spinner label={null} />
                   {`Reading the task for ${Math.max(0, Math.round((now - since) / 1000))} s. Uses your ${PLAN[agent] ?? "coding agent’s"} plan`}</span></span>
               <TextAction onClick={stop}>Stop</TextAction>
             </>)}

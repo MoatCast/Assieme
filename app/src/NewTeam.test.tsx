@@ -284,11 +284,11 @@ test("Continue on a draft for another machine checks its folder there", async ()
 test("Other teams picks a ready-made team; Team rules count what is on", async () => {
   await open();
   await toTeam();
-  screen.getByText(/Each agent gets the 10 team rules/);
+  screen.getByText(/Each agent follows 15 team rules, 10 of which you can change/);
   fireEvent.click(button("See team rules"));
   fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
   fireEvent.click(button("Done"));
-  screen.getByText(/Each agent gets the 8 team rules/);
+  screen.getByText(/Each agent follows 13 team rules, 10 of which you can change/);
   fireEvent.click(button("Other teams"));
   fireEvent.click(button(/One agent/));
   screen.getByRole("heading", { name: "Builder" });
@@ -417,14 +417,14 @@ test("an assistant's draft or an import opened while a draft is stored doesn't o
   keep();
   await open({ draft: { id: "d", project: PROJECT, task: "From the assistant", roles: [r("builder")], practices: {}, why: "" } });
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(button("+ Add an agent"));
+  fireEvent.click(button("Add an agent"));
   await flush();
   expect(stored().task).toBe("Old task");
 });
 
 test("an added agent does a builder's job, and a new role renames an agent named after its old one", async () => {
   await open({ draft: { id: "d", project: PROJECT, task: "Fix login", roles: [r("builder")], practices: {}, why: "" } });
-  fireEvent.click(button("+ Add an agent"));
+  fireEvent.click(button("Add an agent"));
   await flush();
   expect(screen.getByText("builds.", { selector: "*" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Role of builder-2/ }));
@@ -441,7 +441,7 @@ test("an added agent does a builder's job, and a new role renames an agent named
 test("an added agent starts on the first agent's coding agent, model and effort", async () => {
   await open({ draft: { id: "d", project: PROJECT, task: "Fix login", practices: {}, why: "",
     roles: [{ ...r("builder"), agent: "claude", model: "haiku", effort: "low" }] } });
-  fireEvent.click(button("+ Add an agent"));
+  fireEvent.click(button("Add an agent"));
   await flush();
   fireEvent.click(button("Start 2 agents"));
   await flush();
