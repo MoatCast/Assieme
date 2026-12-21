@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  activityList, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
-  listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, stopTeam, teamsByMachine, windowOpen,
-  type ActivityRow, type MachineTeams, type MenuButton, type MenuItem as MenuItemData, type MenuState, type MenuTeam, type TeamListing,
+  activityList, answerUndo, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
+  listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
+  type ActivityRow, type HeldAnswer, type MachineTeams, type MenuButton, type MenuItem as MenuItemData, type MenuState, type MenuTeam, type TeamListing,
 } from "./bridge";
 import { guessSeat, useBand } from "./band";
 import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
+import { useUpdateState, updateCheck, updateRestart, whatsNewInMain } from "./updates";
 import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
@@ -115,6 +116,9 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [quitting, setQuitting] = useState<string[] | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [sent, setSent] = useState<HeldAnswer | null>(null); // the answer just sent from the panel, until Undo or the panel hides
+  const [asked, setAsked] = useState(false); // Check for updates… was pressed: its answer stays until the panel closes
+  const update = useUpdateState();
   const [ending, setEnding] = useState<{ team: string; agents: number; asking: string[]; others: string[] } | null>(null); // Stop team asks
   const [endingAll, setEndingAll] = useState<TeamListing[] | null>(null); // Stop all teams asks
   const asking = !!ending || !!endingAll;
@@ -130,7 +134,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { setNote(""); setHeld(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { setNote(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
@@ -148,11 +152,30 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       const r = await paneAct({ team, role: item.role, fix: item.fix, button: b.id });
       if (!r.ok) setNote(r.detail);
       if (r.waiting) setHeld(true);
+      if (r.held) setSent(r.held);
     } catch (e) {
       setNote(errorText(e));
     }
     refresh();
   };
+
+  const undoSent = async () => {
+    if (!sent) return;
+    try {
+      const r = await answerUndo(sent.id);
+      if (r.ok) setSent(null);
+      else setNote(r.detail);
+    } catch (e) {
+      setNote(errorText(e));
+    }
+    refresh();
+  };
+
+  const checkUpdates = () => {
+    setAsked(true);
+    void updateCheck().catch(() => {});
+  };
+  const whatsNew = () => void whatsNewInMain().then(() => menuHide()).catch(() => {});
 
   const pause = async (run: () => Promise<MenuState>) => {
     try { setM(await run()); } catch { setOff(true); }
@@ -262,7 +285,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     );
 
   if (ending)
-    return <div ref={panel}><StopTeamSheet {...ending} stop={async () => { await stopTeam(ending.team); closeStop(); }} onClose={closeStop} /></div>;
+    return <div ref={panel}><StopTeamSheet {...ending} onClose={closeStop} /></div>;
   if (endingAll) return <div ref={panel}><StopAllSheet teams={endingAll} onClose={closeStop} /></div>;
 
   const needy = (m?.teams ?? []).filter((t) => t.need);
@@ -272,6 +295,32 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const teamsGroup = quiet.length > 0 || elsewhere.length > 0 || (m && !busy);
   return (
     <div className="mb-panel" ref={panel} role="menu" aria-label="Assieme" onKeyDown={moveInPanel}>
+      {update?.state === "ready" && update.version && (
+        <>
+          <div className="mb-update">
+            <div className="mb-update-text">
+              <strong>Assieme {update.version} is ready</strong>
+              <span>Your agents keep running while it restarts.</span>
+              <TextAction size="sm" onClick={whatsNew}>What’s new</TextAction>
+            </div>
+            <Key size="sm" onClick={() => void updateRestart().catch((e) => setNote(errorText(e)))}>Restart to update</Key>
+          </div>
+          <MenuDivider />
+        </>
+      )}
+      {sent && (
+        <>
+          <div className="mb-sent">
+            <StatusMark state="done" />
+            <div className="mb-grow">
+              <div>Sent to {sent.role}: “{sent.text}”</div>
+              <div className="mb-mute">Undo until {sent.role} reads it</div>
+            </div>
+            <TextAction size="sm" onClick={() => void undoSent()}>Undo</TextAction>
+          </div>
+          <MenuDivider />
+        </>
+      )}
       {off && (
         <div className="mb-row">
           <StatusMark state="note" />
@@ -311,6 +360,15 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         <MenuItem submenu={<>{here.map((t) => <MenuItem key={t.name} mono onSelect={() => void askStop(t.name)}>{t.name}</MenuItem>)}</>}>Stop team</MenuItem>
       </>}
       {!off && here.length > 1 && <><MenuDivider /><MenuItem onSelect={() => void askStopAll()}>Stop all teams…</MenuItem></>}
+      {update?.state !== "ready" && (
+        <>
+          <MenuDivider />
+          {update?.state === "checking"
+            ? <MenuItem disabled>Checking for updates…</MenuItem>
+            : <MenuItem hint={asked && update?.state === "latest" ? `${update.current} is the latest` : asked && update?.state === "failed" ? "Couldn’t reach GitHub" : undefined}
+              onSelect={checkUpdates}>Check for updates…</MenuItem>}
+        </>
+      )}
       <MenuDivider />
       <MenuItem onSelect={() => void quit()}>Quit Assieme…</MenuItem>
     </div>

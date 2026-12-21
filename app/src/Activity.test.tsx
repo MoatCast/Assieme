@@ -16,17 +16,20 @@ const open = async (rows: ActivityRow[]) => {
   await act(async () => {});
 };
 
-beforeEach(() => { vi.resetAllMocks(); });
+beforeEach(() => { vi.resetAllMocks(); b.listTeams.mockResolvedValue({ teams: [], found_agents: [] }); });
 
 test("filters ask the brain", async () => {
   await open([]);
-  expect(b.activityList).toHaveBeenLastCalledWith("shop", "all");
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "all", null);
   fireEvent.click(screen.getByRole("radio", { name: "By you" }));
   await act(async () => {});
-  expect(b.activityList).toHaveBeenLastCalledWith("shop", "you");
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "you", null);
   fireEvent.click(screen.getByRole("radio", { name: "By Assieme" }));
   await act(async () => {});
-  expect(b.activityList).toHaveBeenLastCalledWith("shop", "auto");
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "auto", null);
+  fireEvent.click(screen.getByRole("radio", { name: "By agents" }));
+  await act(async () => {});
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "agent", null);
 });
 
 test("rows are grouped by day", async () => {
@@ -120,14 +123,55 @@ test("a refusal that arrives as plain text, as the app's bridge sends it, is sho
   expect(screen.getByText("no method held.send_now")).toBeInTheDocument();
 });
 
-test("a checking fix shows its end time, and the agent filter narrows the rows", async () => {
-  await open([
-    row("a", { by: "auto", action: "nudge", agent: "builder-3", outcome: "checking", check_until: "14:32" }),
-    row("b", { agent: "builder-1", title: "You answered builder-1" }),
-  ]);
+test("a checking fix shows its end time", async () => {
+  await open([row("a", { by: "auto", action: "nudge", agent: "builder-3", outcome: "checking", check_until: "14:32" })]);
   expect(screen.getByText("Checking until 14:32")).toBeInTheDocument();
+});
+
+test("Show activity for lists every role of the team, and the choice goes to the service", async () => {
+  b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 3, roles: ["planner", "builder-1", "builder-3"] }], found_agents: [] });
+  // builder-1 alone has a row, yet the menu still offers planner and builder-3
+  b.activityList.mockImplementation(async (_t: string, _f: string, agent: string | null) =>
+    ({ rows: agent === "builder-1" ? [row("b", { agent: "builder-1", title: "You answered builder-1" })] : [row("b", { agent: "builder-1", title: "You answered builder-1" }), row("p", { agent: "planner", title: "You answered planner" })] }));
+  render(<Activity team="shop" pollMs={100000} />);
+  await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "Agent filter" }));
+  expect(screen.getAllByRole("menuitemradio").map((x) => x.textContent)).toEqual(["All agents", "planner", "builder-1", "builder-3"]);
+  expect(screen.getByRole("menuitemradio", { name: "All agents" })).toHaveAttribute("aria-checked", "true");
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
-  expect(screen.queryByText("Checking until 14:32")).toBeNull();
+  await act(async () => {});
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "all", "builder-1");
+  expect(screen.queryByTestId("row-p")).toBeNull();
   expect(screen.getByTestId("row-b")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("radio", { name: "By you" })); // it narrows the chosen tab
+  await act(async () => {});
+  expect(b.activityList).toHaveBeenLastCalledWith("shop", "you", "builder-1");
+});
+
+/** 14:28 on the day `plus` days from today, as the ISO time the service sends. */
+const at = (plus: number, hour = 14, minute = 28) => { const d = new Date(); d.setDate(d.getDate() + plus); d.setHours(hour, minute, 0, 0); return d.toISOString(); };
+
+test("a merge or discard says until when Undo stays, as the Mac's clock reads", async () => {
+  await open([
+    row("m", { kind: "merge", reason: "4 files changed.", undo: { label: "Undo" }, undo_until: at(1) }),
+    row("d", { kind: "discard", reason: "Assieme keeps its copy’s branch, so Undo brings the changes back to review.", undo: { label: "Undo" }, undo_until: at(0, 23, 59) }),
+  ]);
+  expect(screen.getByText("4 files changed. Undo until 14:28 tomorrow.")).toBeInTheDocument();
+  expect(screen.getByText(/so Undo brings the changes back to review\. Undo until 23:59 today\.$/)).toBeInTheDocument();
+});
+
+test("an answer the agent has not read keeps its Undo until the agent reads it", async () => {
+  await open([row("a", { kind: "answer", agent: "reviewer", reason: "Waiting until reviewer finishes its current step.", undo: { label: "Undo" }, undo_until: null })]);
+  expect(screen.getByText("Waiting until reviewer finishes its current step. Undo until reviewer reads it.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+});
+
+test("a row whose Undo has ended says why and has no button", async () => {
+  await open([
+    row("r", { kind: "answer", agent: "builder-1", reason: "Saved to the team brief as a decision.", undo_ended: "builder-1 read it at 11:41." }),
+    row("m", { kind: "merge", reason: "4 files changed.", undo_ended: "2 later merges change the same files." }),
+  ]);
+  expect(screen.getByText("Saved to the team brief as a decision. Undo has ended: builder-1 read it at 11:41.")).toBeInTheDocument();
+  expect(screen.getByText("Revert it by hand from main. Undo has ended: 2 later merges change the same files.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });

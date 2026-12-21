@@ -1,7 +1,7 @@
-import { Fragment, useState } from "react";
-import { activityList, heldSendNow, type ActivityRow } from "./bridge";
+import { Fragment, useEffect, useState } from "react";
+import { activityList, heldSendNow, listTeams, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
-import { dayKey, errorText, tokens, upperFirst } from "./format";
+import { clock, dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, StatusMark, withCode } from "./ui";
 import "./Activity.css";
@@ -9,7 +9,7 @@ import { usePoll } from "./usePoll";
 
 const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg>;
-const FILTERS = [{ value: "all", label: "All" }, { value: "you", label: "By you" }, { value: "auto", label: "By Assieme" }] as const;
+const FILTERS = [{ value: "all", label: "All" }, { value: "agent", label: "By agents" }, { value: "you", label: "By you" }, { value: "auto", label: "By Assieme" }] as const;
 type Filter = (typeof FILTERS)[number]["value"];
 
 function dayLabel(day: string, now = new Date()) {
@@ -19,6 +19,24 @@ function dayLabel(day: string, now = new Date()) {
   if (day === dayKey(yesterday)) return "Yesterday";
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); // "8 Nov", as the sidebar says
+}
+
+/** "14:28 tomorrow": when an Undo ends, as the Mac's clock says it. */
+export function untilText(iso: string, now = new Date()) {
+  const at = new Date(iso);
+  const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+  const day = days === 0 ? "today" : days === 1 ? "tomorrow" : at.toLocaleDateString("en-GB", { weekday: "long" });
+  return `${clock(at)} ${day}`;
+}
+
+/** The row's second line: why, then how long Undo stays (an answer: until its agent reads it) or why it has ended. */
+function detailOf(r: ActivityRow) {
+  if (r.undo_ended) {
+    const revert = r.kind === "merge" ? "Revert it by hand from main." : r.reason;
+    return { text: `${revert} Undo has ended: ${r.undo_ended}`.trim(), note: r.kind === "merge" || r.kind === "discard" };
+  }
+  const left = r.undo_until ? `Undo until ${untilText(r.undo_until)}.` : r.undo && r.kind === "answer" && r.agent ? `Undo until ${r.agent} reads it.` : "";
+  return { text: [r.reason, left].filter(Boolean).join(" "), note: false };
 }
 
 /** Assieme's own fixes: the problem as measured → what it did, then the outcome. */
@@ -41,7 +59,15 @@ function Tag({ row }: { row: ActivityRow }) {
 }
 
 function Lines({ row }: { row: ActivityRow }) {
-  if (!isFix(row)) return <><span className="activity-title">{withAgent(row.title, row.agent)}</span>{row.reason && <span className="activity-sub">{row.reason}</span>}</>;
+  if (!isFix(row)) {
+    const { text, note } = detailOf(row);
+    return (
+      <>
+        <span className="activity-title">{withAgent(row.title, row.agent)}</span>
+        {text && (note ? <span className="activity-sub activity-note"><StatusMark state="note" /><span>{text}</span></span> : <span className="activity-sub">{text}</span>)}
+      </>
+    );
+  }
   const m = row.measured;
   const stuck = row.action === "nudge" && m?.minutes != null && row.agent ? `made no progress for ${m.minutes} min` : "";
   const sentence = m?.what ? `${upperFirst(m.what)}.` : row.reason;
@@ -55,25 +81,35 @@ function Lines({ row }: { row: ActivityRow }) {
   );
 }
 
-export default function Activity({ team, pollMs = 10000 }: { team: string | null; pollMs?: number }) {
+/** `roles`: the team's roles for "Show activity for"; left out, Activity asks the service for them. */
+export default function Activity({ team, pollMs = 10000, roles: given }: { team: string | null; pollMs?: number; roles?: string[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [agent, setAgent] = useState<string | null>(null);
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
+  const [listed, setListed] = useState<string[]>([]);
+
+  useEffect(() => {
+    setAgent(null);
+    if (given || !team) return;
+    let live = true;
+    listTeams().then((r) => live && setListed(r.teams.find((t) => t.name === team)?.roles ?? []), () => {});
+    return () => { live = false; };
+  }, [team, given]);
 
   usePoll(async (live) => {
     try {
-      const r = await activityList(team, filter);
+      const r = await activityList(team, filter, agent);
       if (live()) { setRows(r.rows); setFailed(false); }
     } catch {
       if (live()) setFailed(true); // an earlier list stays on screen
     }
-  }, pollMs, [team, filter, tick]);
+  }, pollMs, [team, filter, agent, tick]);
 
-  const agents = [...new Set([...(rows ?? []).map((r) => r.agent).filter((a): a is string => !!a), ...(agent ? [agent] : [])])].sort();
-  const shown = (rows ?? []).filter((r) => !agent || r.agent === agent);
+  const agents = [...new Set([...(given ?? listed), ...(agent ? [agent] : [])])]; // every role of the team, as the team lists them
+  const shown = rows ?? []; // the service narrows them to the chosen agent
   const days = new Map<string, ActivityRow[]>();
   for (const r of shown) days.set(r.day, [...(days.get(r.day) ?? []), r]);
   const note = (r: ActivityRow, text: string) => r.id && setNotes((n) => ({ ...n, [r.id!]: text }));

@@ -2,12 +2,16 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
-const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {} }));
+const pushed = vi.hoisted(() => ({ run: (_: unknown) => {}, quit: () => {}, update: (_: unknown) => {} }));
+const core = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => core.invoke(...a) })); // update_whats_new
 
 import MenuBar, { QuitText } from "./MenuBar";
 import type { MenuTeam } from "./bridge";
 import { flush } from "./test/helpers";
+
+const update = async (over: object) => { await act(async () => { pushed.update({ ...UPDATE, ...over }); }); };
 
 const ASKING = {
   role: "planner", state: "asking", since_s: 5, text: "Behind a flag, or to main?", says: "", fix: "f1",
@@ -19,6 +23,8 @@ const STATE = {
   teams: [{ name: "checkout-service", where: "This Mac", need: 2, items: [ASKING, STUCK] }, { name: "docs-site", where: "This Mac", need: 0, items: [] }],
 };
 
+const UPDATE = { state: "idle", current: "0.4.0", version: null, checked_at: null };
+
 beforeEach(() => {
   vi.clearAllMocks();
   for (const f of [b.menuHide, b.menuFit, b.notificationSettingsOpen, b.quitApp, b.serviceInstall, b.quitSheet]) f.mockResolvedValue(undefined);
@@ -27,6 +33,11 @@ beforeEach(() => {
   b.teamsByMachine.mockResolvedValue({ machines: [] });
   b.onMenuOpened.mockResolvedValue(() => {});
   b.onQuitAsk.mockImplementation(async (run: () => void) => { pushed.quit = run; return () => {}; });
+  b.updateState.mockResolvedValue(UPDATE);
+  b.onUpdateState.mockImplementation(async (run: (s: unknown) => void) => { pushed.update = run; return () => {}; });
+  b.updateCheck.mockResolvedValue(UPDATE);
+  b.updateRestart.mockResolvedValue(undefined);
+  core.invoke.mockResolvedValue(undefined);
   b.onMenuState.mockImplementation(async (run: (m: unknown) => void) => { pushed.run = run; return () => {}; });
   b.menuState.mockResolvedValue(STATE);
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
@@ -343,4 +354,114 @@ test("a fix behind unsent text says it is held, not as an error", async () => {
   fireEvent.click(screen.getByText("Behind a flag"));
   await flush();
   expect(screen.queryByText(HELD)).toBeNull();
+});
+
+test("Check for updates… answers in place: checking, the latest, and no connection", async () => {
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Check for updates…" }));
+  expect(b.updateCheck).toHaveBeenCalledTimes(1);
+  await update({ state: "checking" });
+  expect(screen.getByRole("menuitem", { name: "Checking for updates…" })).toBeDisabled();
+  await update({ state: "latest", checked_at: "2026-12-21T14:31:00Z" });
+  expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*0\.4\.0 is the latest$/ })).toBeInTheDocument();
+  await update({ state: "failed", error: "offline" });
+  expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*Couldn’t reach GitHub$/ })).toBeInTheDocument();
+  expect(screen.queryByText("Assieme 0.5.0 is ready")).toBeNull();
+});
+
+test("an earlier answer is not shown until the person asks again", async () => {
+  b.updateState.mockResolvedValue({ ...UPDATE, state: "latest" });
+  render(<MenuBar />);
+  await flush();
+  expect(screen.getByRole("menuitem", { name: "Check for updates…" })).toBeInTheDocument();
+  expect(screen.queryByText("0.4.0 is the latest")).toBeNull();
+});
+
+test("a downloaded update takes the top row with Restart to update and What’s new, and the check row goes", async () => {
+  b.updateState.mockResolvedValue({ ...UPDATE, state: "ready", version: "0.5.0" });
+  render(<MenuBar />);
+  await flush();
+  expect(screen.getByText("Assieme 0.5.0 is ready")).toBeInTheDocument();
+  expect(screen.getByText("Your agents keep running while it restarts.")).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Check for updates…" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "What’s new" }));
+  await flush();
+  expect(core.invoke).toHaveBeenCalledWith("update_whats_new");
+  expect(b.menuHide).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Restart to update" }));
+  expect(b.updateRestart).toHaveBeenCalledTimes(1);
+});
+
+test("an answer sent from the panel says so and can be undone until the agent reads it", async () => {
+  b.paneAct.mockResolvedValueOnce({ ok: true, detail: "", held: { id: "h1", role: "planner", text: "Behind a flag", at: "14:31", until: Date.now() + 5000 } });
+  b.answerUndo.mockResolvedValue({ ok: true, detail: "" });
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Behind a flag"));
+  await flush();
+  expect(screen.getByText("Sent to planner: “Behind a flag”")).toBeInTheDocument();
+  expect(screen.getByText("Undo until planner reads it")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(b.answerUndo).toHaveBeenCalledWith("h1");
+  expect(screen.queryByText("Sent to planner: “Behind a flag”")).toBeNull();
+});
+
+test("a team whose agent doesn’t exit within 10 seconds says so, and Force stop ends it", async () => {
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockResolvedValueOnce({ stopped: 1, running: ["builder-3"] }).mockResolvedValueOnce({ stopped: 1 });
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop team" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "checkout-service" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  const sheet = screen.getByRole("dialog", { name: "One team didn’t stop" });
+  expect(sheet.textContent).toContain("checkout-service is still running: builder-3 didn’t exit within 10 seconds. Force stop ends it without saving its last step.");
+  expect(b.stopTeam.mock.calls).toEqual([["checkout-service"]]);
+  fireEvent.click(screen.getByRole("button", { name: "Force stop" }));
+  await flush();
+  expect(b.stopTeam.mock.calls).toEqual([["checkout-service"], ["checkout-service", true]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Keep it running leaves a team that didn’t stop as it is", async () => {
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockResolvedValue({ stopped: 0, running: ["builder-3"] });
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop team" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "checkout-service" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
+  await flush();
+  expect(b.stopTeam).toHaveBeenCalledTimes(1);
+  expect(b.quitSheet).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Stop all teams with one team that didn’t stop names what stopped and what runs, and Force stop touches only that team", async () => {
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockImplementation(async (team: string, force?: boolean) => (team === "checkout-service" && !force ? { stopped: 1, running: ["builder-3"] } : { stopped: 1 }));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop all teams…" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
+  await flush();
+  const sheet = screen.getByRole("dialog", { name: "One team didn’t stop" });
+  expect(sheet.textContent).toContain("docs-site stopped. Its work stays in its copies.");
+  expect(sheet.textContent).toContain("checkout-service is still running: builder-3 didn’t exit within 10 seconds. Force stop ends it without saving its last step.");
+  fireEvent.click(screen.getByRole("button", { name: "Force stop" }));
+  await flush();
+  expect(b.stopTeam.mock.calls).toEqual([["checkout-service"], ["docs-site"], ["checkout-service", true]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(b.quitApp).not.toHaveBeenCalled();
 });
