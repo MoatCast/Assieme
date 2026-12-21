@@ -22,8 +22,9 @@ export function useContainer(on: boolean, agent: RoleDraft["agent"]) {
 }
 
 /** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
- *  unavailable meanwhile. onReady: whether an agent can start in one now. */
-export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; action?: string; pollMs?: number }) {
+ *  unavailable meanwhile. onReady: whether an agent can start in one now. onTurnOff: "Turn off the container" beside
+ *  "How to get Docker", the way out when Docker is missing. */
+export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; onTurnOff?: () => void; action?: string; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
   const [error, setError] = useState("");
@@ -51,14 +52,15 @@ export function ContainerLine({ agent, onReady, action, pollMs = 3000 }: { agent
 
   if (!state) return null;
   const tool = toolName(state.tool);
-  const unavailable = (why: string) => <span className="status">{action ? `${why}: ${action} is unavailable` : why}</span>;
+  const unavailable = (why: string, until = "") => <span className="status">{action ? `${why}: ${action} is unavailable${until}` : why}</span>;
   return (
     <div className="sp-container">
       {!state.tool ? (
         <>
           <span>Containers need Docker, and it isn’t on this Mac.{" "}
-            <TextAction onClick={() => void openLink(GET_DOCKER)}>How to get Docker</TextAction></span>
-          {unavailable("Docker missing")}
+            <TextAction onClick={() => void openLink(GET_DOCKER)}>How to get Docker</TextAction>
+            {onTurnOff && <> · <TextAction onClick={onTurnOff}>Turn off the container</TextAction></>}</span>
+          {unavailable("Docker missing", " until Docker is installed or the container is turned off.")}
         </>
       ) : !state.running ? (
         <>

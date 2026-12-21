@@ -53,6 +53,17 @@ const Caret = () => (
   </svg>
 );
 const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
+/** The first few tools that are on, then "…": "git, npm, pytest, rg, …". */
+const toolsLine = (items: ToolItem[], v: ToolChoice) => {
+  const on = items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).map((i) => i.name);
+  return on.length > 4 ? `${on.slice(0, 4).join(", ")}, …` : on.join(", ");
+};
+/** What each permission level lets the agent do, under the Permissions dropdown (Paper words the Safe line). */
+const LEVEL_LINE: Record<Level, string> = {
+  safe: "Edits its copy; asks before network and installs.",
+  "read-only": "Reads and runs tests; never edits.",
+  trusted: "Edits its copy; installs packages and goes online without asking. Never pushes.",
+};
 
 /** One or more agents for a running team, Paper "Add agent": a side panel with one row per choice. */
 export default function AddAgent({ team, roles, clis, onClose }: {
@@ -169,7 +180,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
 
   return (
     <>
-      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy.</>} onClose={onClose}
+      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={onClose}
         icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
         footer={<>
           <TextAction onClick={onClose}>Cancel</TextAction>
@@ -222,6 +233,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <span className="sp-label">Permissions</span>
             <div className="sp-grow">
               <Dropdown size="inline" label="Permissions" value={levelNow} onChange={setLevel} options={levels.map((l) => ({ value: l.id, label: l.title }))} />
+              <p className="sp-hint">{LEVEL_LINE[levelNow]}</p>
             </div>
           </div>
           <div className="sp-row top">
@@ -230,6 +242,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               <button type="button" className="sp-pick" disabled={!items.length} aria-label="Tools" onClick={() => setPicking(true)}>
                 <span className="name">{items.length ? `${enabled(items, tools)} ${enabled(items, tools) === 1 ? "tool" : "tools"}` : "All tools"}</span><Caret />
               </button>
+              {items.length > 0 && <p className="sp-hint">{toolsLine(items, tools)}</p>}
             </div>
           </div>
           <div className="sp-row top">
@@ -252,11 +265,11 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               <div className="sp-switch">
                 <div>
                   <span className="sp-text">Run in a container</span>
-                  <p className="sp-soft">Off: it works on its own copy of the project, in a folder next to yours. On: it sees only that copy.</p>
+                  <p className="sp-soft">Off: works in its own copy and can read other files on this Mac. On: can read only its copy, inside a Docker container.</p>
                 </div>
                 <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />
               </div>
-              {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} />}
+              {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} onTurnOff={() => setInContainer(false)} />}
               {inContainer && SHAREABLE.includes(agent) && (
                 <div className="sp-switch">
                   <div>
@@ -279,9 +292,6 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               {problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
             </div>
           )}
-          <p className="sp-note-line">{many
-            ? `They start with the standard ${kind} instructions and the team rules. The coding agent, model and Reports to stay for the next Add agent in this team.`
-            : `It starts with the standard ${kind} instructions and the team rules.`}</p>
         </div>
       </SidePanel>
       {picking && (

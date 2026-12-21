@@ -23,8 +23,8 @@ test("Daily limits saves millions as tokens, and empty as no limit", async () =>
   render(<DailyLimits team="shop" budget={BUDGET} onClose={onClose} />);
   fireEvent.change(screen.getByLabelText("The whole team, in millions of tokens a day"), { target: { value: "2.5" } });
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "nope" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(screen.getByText(/A limit is a number above zero/)).toBeInTheDocument();
+  expect(screen.getByText("Enter a number, for example 3.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   expect(b.budgetSet).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "" } });
   fireEvent.click(screen.getByRole("radio", { name: "Keep going and tell me" }));
@@ -47,14 +47,39 @@ test("shows plan use, saves \"Tell me at\", and warns when a limit is below toda
   fireEvent.change(screen.getByLabelText("a, in millions of tokens a day"), { target: { value: "1" } });
   screen.getByText(/has used 3M today, so it would pause as soon as you save\./);
   fireEvent.change(screen.getByLabelText("Tell me at"), { target: { value: "150" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  screen.getByText(/share from 1 to 100 percent/);
+  screen.getByText("Enter a number from 1 to 100, or leave it empty for no early warning.");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   expect(b.budgetSet).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Tell me at"), { target: { value: "90" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await act(async () => {});
   expect(b.budgetSet).toHaveBeenCalledWith("shop", { "*": 10e6, a: 1e6 }, "pause");
   expect(b.budgetWarnAt).toHaveBeenCalledWith("shop", 90);
+});
+
+test("each field shows its own error and holds Save back; Return in a field moves focus to the first error", async () => {
+  b.budgetSet.mockResolvedValue({});
+  render(<DailyLimits team="shop" budget={{ ...BUDGET, limit: 3e6 }} onClose={vi.fn()} />);
+  await act(async () => {});
+  const save = screen.getByRole("button", { name: "Save" });
+  const team = screen.getByLabelText("The whole team, in millions of tokens a day");
+  const a = screen.getByLabelText("a, in millions of tokens a day");
+  expect(save).toBeEnabled();
+  fireEvent.change(a, { target: { value: "0" } });
+  screen.getByText("Enter a number above 0, or leave it empty for no limit.");
+  expect(a).toHaveAttribute("aria-invalid", "true");
+  expect(save).toBeDisabled();
+  fireEvent.change(a, { target: { value: "5" } });
+  screen.getByText("Above the team’s 3M limit. Enter 3 or less.");
+  fireEvent.change(team, { target: { value: "x" } });
+  screen.getByText("Enter a number, for example 3.");
+  expect(save).toBeDisabled();
+  fireEvent.keyDown(a, { key: "Enter" });
+  expect(team).toHaveFocus(); // the first field with an error, in the order drawn
+  expect(b.budgetSet).not.toHaveBeenCalled();
+  fireEvent.change(team, { target: { value: "6" } });
+  fireEvent.change(a, { target: { value: "2" } });
+  expect(save).toBeEnabled();
 });
 
 test("a service without the new limits says so plainly instead of failing", async () => {

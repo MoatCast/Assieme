@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
-import { Key, SidePanel, TextAction, TextField } from "./ui";
+import { briefAnswer, briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
+import { EXPLAIN } from "./Explain";
+import { Dropdown, Key, SidePanel, TextAction, TextField } from "./ui";
 import "./Sheets.css";
 
 /** "today at 14:02", "yesterday", or the date for an older one. */
@@ -18,6 +19,8 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
   const [goal, setGoal] = useState("");
   const [constraints, setConstraints] = useState("");
   const [removed, setRemoved] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({}); // changed answers, sent on Save with the rest
+  const [rules, setRules] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
@@ -33,6 +36,7 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
     setError("");
     try {
       await briefSave(team, goal, constraints);
+      for (const d of brief?.decisions ?? []) if (!removed.includes(d.id) && answers[d.id] !== undefined && answers[d.id] !== d.a) await briefAnswer(team, d.id, answers[d.id]);
       for (const id of removed) await briefRemove(team, id);
       onClose();
     } catch (e) {
@@ -58,7 +62,9 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
       <div className="sp-field">
         <label htmlFor="brief-constraints" className="sp-mute">Constraints</label>
         <TextField id="brief-constraints" lines={2} value={constraints} disabled={!brief} onChange={setConstraints} />
-        <span className="sp-mute">Constraints for this team only. {brief?.rule_count == null ? "The team rules" : `The ${brief.rule_count} team rules`} apply as well.</span>
+        <span className="sp-mute">Constraints for this team only. The <TextAction size="sm" aria-expanded={rules} onClick={() => setRules(!rules)}>
+          {brief?.rule_count == null ? "team rules" : `${brief.rule_count} team rules`}</TextAction> apply as well.</span>
+        {rules && <span className="sp-hint" role="note">{EXPLAIN["team-rules"]}</span>}
       </div>
       <div>
         <div className="sp-head">
@@ -69,7 +75,10 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
           <div key={d.id} className="sp-decision">
             <div>
               <p>{d.q}</p>
-              <b className="answer">{d.a}</b>
+              {d.options?.length
+                ? <Dropdown size="inline" label={`Answer: ${d.q}`} value={answers[d.id] ?? d.a} onChange={(v) => setAnswers({ ...answers, [d.id]: v })}
+                  options={(d.options.includes(d.a) ? d.options : [d.a, ...d.options]).map((o) => ({ value: o, label: o }))} />
+                : <b className="answer">{answers[d.id] ?? d.a}</b>}
               <span className="sp-small">Asked by <code>{d.role}</code> {when(d.ms)}</span>
             </div>
             <TextAction size="sm" aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])}>Remove</TextAction>

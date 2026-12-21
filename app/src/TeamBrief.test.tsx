@@ -31,7 +31,7 @@ test("shows the goal, the rules and each decision with who asked", async () => {
   expect(screen.getByText("planner")).toBeInTheDocument();
   expect(when(Date.now())).toMatch(/^today at \d\d:\d\d$/);
   expect(when(Date.now() - 864e5)).toBe("yesterday");
-  screen.getByText("Constraints for this team only. The 14 team rules apply as well.");
+  expect(document.body.textContent).toContain("Constraints for this team only. The 14 team rules apply as well.");
   expect(when(0)).not.toMatch(/today/);
 });
 
@@ -61,4 +61,14 @@ test("an empty brief says so, and a failed save stays open with the reason", asy
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   expect(screen.getByText("The service isn't running.")).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
+});
+
+test("a decision with options changes its answer in place; Save sends it with briefAnswer", async () => {
+  b.briefGet.mockResolvedValue({ ...BRIEF, decisions: [{ ...BRIEF.decisions[0], options: ["Behind a flag", "On main"] }] });
+  b.briefAnswer.mockResolvedValue(BRIEF);
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /Answer: Flag or main\?/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "On main" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(b.briefAnswer).toHaveBeenCalledWith("shop", "d1", "On main");
 });

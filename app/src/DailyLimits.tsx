@@ -19,8 +19,34 @@ export function earlyWarning(team: string, used: number, limit: number | null, w
 }
 
 const PLAN: Partial<Record<string, string>> = { claude: "Claude plan", codex: "Codex plan" };
+const SAME_DAY = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
-/** Daily limits for one team and its agents, in millions of tokens. Paper "Team: daily limits sheet" and its states. */
+/** When a plan's limit starts again: "18:00" today, the weekday within the next week, else the date. */
+export function resetsAt(seconds: number, now = Date.now()) {
+  const at = new Date(seconds * 1000);
+  if (SAME_DAY(at, new Date(now))) return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (at.getTime() - now < 6 * 864e5) return at.toLocaleDateString([], { weekday: "long" });
+  return at.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+const planUse = (l: Limit) => `${Math.round(l.used!)}% used${l.resets_at ? ` · resets ${resetsAt(l.resets_at)}` : ""}`;
+
+/** Why a limit someone typed cannot be saved, in Paper's words; null when it can be. `most`: the team's limit in millions. */
+export function limitError(text: string, most: number | null): string | null {
+  if (!text.trim()) return null;
+  const m = millions(text);
+  if (!Number.isFinite(m)) return "Enter a number, for example 3.";
+  if (m <= 0) return "Enter a number above 0, or leave it empty for no limit.";
+  if (most !== null && m > most) return `Above the team’s ${most}M limit. Enter ${most} or less.`;
+  return null;
+}
+const warnError = (text: string) => {
+  if (!text.trim()) return null;
+  const m = millions(text);
+  return m >= 1 && m <= 100 ? null : "Enter a number from 1 to 100, or leave it empty for no early warning.";
+};
+
+/** Daily limits for one team and its agents, in millions of tokens. Paper "Team: daily limits sheet" and its states. Save is
+ *  unavailable until every field is valid; Return in a field then moves to the first one that is not. */
 export default function DailyLimits({ team, budget, onClose }: { team: string; budget: Budget; onClose: () => void }) {
   const [typed, setTyped] = useState<Record<string, string>>(() =>
     Object.fromEntries([[ALL, shown(budget.limit)], ...budget.agents.map((a) => [a.role, shown(a.limit)])]));
@@ -30,6 +56,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
+  const body = useRef<HTMLDivElement>(null);
   const band = useBand(team);
 
   useEffect(() => {
@@ -38,17 +65,19 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   }, [team]);
 
   const set = (key: string, value: string) => setTyped((t) => ({ ...t, [key]: value }));
+  const teamError = limitError(typed[ALL], null);
+  const most = typed[ALL].trim() && !teamError ? millions(typed[ALL]) : null;
+  const errors: Record<string, string | null> = { [ALL]: teamError, ...Object.fromEntries(budget.agents.map((a) => [a.role, limitError(typed[a.role] ?? "", most)])) };
+  const warnProblem = warnError(warn);
+  const invalid = !!warnProblem || Object.values(errors).some(Boolean);
+  const focusFirstError = () => body.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+
   const save = async () => {
     if (saving.current) return;
+    if (invalid) return focusFirstError();
     const limits: Record<string, number> = {};
-    for (const [key, text] of Object.entries(typed)) {
-      if (!text.trim()) continue;
-      const m = millions(text);
-      if (!Number.isFinite(m) || m <= 0) return setError("A limit is a number above zero, in millions of tokens. Leave it empty for no limit.");
-      limits[key] = Math.round(m * 1e6);
-    }
+    for (const [key, text] of Object.entries(typed)) if (text.trim()) limits[key] = Math.round(millions(text) * 1e6);
     const percent = warn.trim() ? millions(warn) : null;
-    if (percent !== null && !(percent >= 1 && percent <= 100)) return setError("“Tell me at” is a share from 1 to 100 percent. Leave it empty for no early warning.");
     saving.current = true;
     setPending(true);
     setError("");
@@ -71,7 +100,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
     }
   };
 
-  const teamLimit = typed[ALL].trim() && millions(typed[ALL]) > 0 ? millions(typed[ALL]) * 1e6 : null;
+  const teamLimit = most !== null ? most * 1e6 : null;
   const share = teamLimit ? Math.min(100, Math.round((budget.used / teamLimit) * 100)) : 0;
   /** The line under a row whose new limit is already below today's use; Save stays available. */
   const below = (used: number, text: string, label: ReactNode) => {
@@ -79,20 +108,24 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
     if (!text.trim() || !(m > 0) || m * 1e6 >= used) return null;
     return <p className="sp-warn">{label}{" "}has used {tokens(used)} today, so {mode === "pause" ? "it would pause" : "you would be told"} as soon as you save.</p>;
   };
+  const sum = budget.agents.reduce((n, a) => n + (typed[a.role]?.trim() && !errors[a.role] ? millions(typed[a.role]) * 1e6 : 0), 0);
+  const reached = plans.filter(([, l]) => l.reached || l.used! >= 100);
 
   return (
     <SidePanel title="Daily limits" onClose={onClose}
-      subtitle={<>How many tokens <code>{team}</code> may use in a day. The count starts again at midnight.</>}
+      subtitle={<>How many tokens <code>{team}</code> may use in a day, counted from each agent’s own log up to two minutes behind. The count starts again at midnight.</>}
       footer={<>
         {error && <span className="sp-error" role="alert">{error}</span>}
         <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
-        <Key kind="primary" disabled={pending} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
+        <Key kind="primary" disabled={pending || invalid} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
       </>}>
-      <div className="sp-body" style={{ flex: 1 }}>
+      <div ref={body} className="sp-body" style={{ flex: 1 }}
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); void save(); } }}>
         <div className="sp-field">
           <span className="sp-mute">The whole team</span>
           <div className="sp-whole sp-gridded">
-            <TextField aria-label="The whole team, in millions of tokens a day" inputMode="decimal" value={typed[ALL]} placeholder="No limit" onChange={(v) => set(ALL, v)} />
+            <TextField aria-label="The whole team, in millions of tokens a day" inputMode="decimal" value={typed[ALL]} placeholder="No limit" error={errors[ALL]}
+              onChange={(v) => set(ALL, v)} />
             <span className="unit">M tokens a day</span>
           </div>
           {below(budget.used, typed[ALL], <code>{team}</code>)}
@@ -102,13 +135,13 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
           </div>
           {plans.length > 0 && (
             <div>{plans.map(([kind, l]) => (
-              <div className="sp-plan" key={kind}><span>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`}</span><span>{Math.round(l.used!)}% used</span></div>
+              <div className="sp-plan" key={kind}><span>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`}</span><span>{planUse(l)}</span></div>
             ))}</div>
           )}
           <div className="sp-warnat sp-gridded">
             <label htmlFor="warn-at">Tell me at</label>
-            <TextField id="warn-at" inputMode="decimal" value={warn} placeholder="Off" onChange={setWarn} />
-            <span className="unit">% of any limit</span>
+            <TextField id="warn-at" inputMode="decimal" value={warn} placeholder="Off" error={warnProblem} onChange={setWarn} />
+            <span className="unit">% of any limit, including plans</span>
           </div>
         </div>
         <div>
@@ -125,18 +158,23 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
                   <span className="who">{a.role}</span>
                   <span className="used">{tokens(a.used)} today</span>
                   <TextField aria-label={`${a.role}, in millions of tokens a day`} inputMode="decimal" value={typed[a.role] ?? ""} placeholder="No limit"
-                    onChange={(v) => set(a.role, v)} />
+                    error={errors[a.role]} onChange={(v) => set(a.role, v)} />
                 </div>
                 {below(a.used, typed[a.role] ?? "", <code>{a.role}</code>)}
               </div>
             );
           })}
         </div>
+        {teamLimit !== null && sum > teamLimit && (
+          <p className="sp-line-note">Agent limits add up to {tokens(sum)} a day, above the team’s {tokens(teamLimit)}. The team limit is reached first and {mode === "pause" ? "pauses every agent" : "tells you"}.</p>
+        )}
+        {reached.map(([kind, l]) => (
+          <p className="sp-line-note" key={kind}>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`} {planUse(l)}. {kindName(kind as AgentKind)} agents stop until then, whatever the limits above say.</p>
+        ))}
         <div className="sp-bottom">
           <span className="sp-mute">When a limit is reached</span>
           <Segmented label="When a limit is reached" value={mode} onChange={setMode}
             options={[{ value: "pause", label: "Pause the agent and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
-          <p className="sp-mute">Tokens are counted from each agent’s own log, up to two minutes behind.</p>
         </div>
       </div>
     </SidePanel>

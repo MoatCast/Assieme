@@ -44,7 +44,7 @@ test("the container line names the unavailable action only when it is given one"
   screen.getByText("Docker missing");
   rerender(<ContainerLine agent="claude" action="Add agent" pollMs={1e9} />);
   await flush();
-  screen.getByText("Docker missing: Add agent is unavailable");
+  screen.getByText("Docker missing: Add agent is unavailable until Docker is installed or the container is turned off.");
 });
 
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
