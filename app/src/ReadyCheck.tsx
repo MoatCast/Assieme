@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { installTools, setupStatus, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
+import { useEffect, useState } from "react";
+import { installTools, projectsList, setupStatus, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
 import ChooseAgent from "./ChooseAgent";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import SetupPage from "./SetupPage";
-import { Key } from "./ui";
+import { CheckRow, Key } from "./ui";
 import { useSetupStatus } from "./useSetupStatus";
 import type { StageProps } from "./StageSlot";
 import { andList, errorText } from "./format";
-
-const folder = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 type Sheet = { kind: "choose"; initial: AgentKind } | { kind: "flow"; agent: AgentKind; start: "install" | "signin"; confirmed?: boolean } | null;
 
@@ -42,31 +40,24 @@ export function stageTools(status: SetupStatus | null, busy?: AgentKind | null):
   return out;
 }
 
-/** Paper 2 "Ready check": one checklist of Apple's developer tools, coding agents and projects. A gap never blocks:
- *  Continue is always there, and Assieme checks again before the team starts. */
+/** Paper 2 "Ready check": Apple's developer tools, coding agents and git projects, one two-line row each. A gap never
+ *  blocks, except that a team needs a coding agent: with none installed Continue stays off until one is. */
 export default function ReadyCheck({ onContinue, onBack, onCancel, active = true }: { onContinue: () => void; onBack: () => void; onCancel?: () => void; active?: boolean }) {
   const { status, error } = useSetupStatus(active);
   const [projects, setProjects] = useState<string[] | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [asked, setAsked] = useState(false); // Apple's installer was opened
   const [toolsError, setToolsError] = useState("");
-  const offered = useRef(false);
-  useEffect(() => { teamPresets().then((p) => setProjects(p.recent ?? []), () => setProjects([])); }, []);
+  useEffect(() => {
+    projectsList().then((r) => setProjects(r.projects.filter((p) => p.git).map((p) => p.name)), () => setProjects([]));
+  }, []);
 
   const agents = status?.agents ?? {};
   const installed = (k: AgentKind) => !!agents[k]?.installed;
   const ready = (k: AgentKind) => installed(k) && !!agents[k]?.signed_in;
   const readyNames = AGENT_KINDS.filter((a) => ready(a.id)).map((a) => a.name);
-  // Claude Code always has a row; the others appear once they are installed.
-  const rows = AGENT_KINDS.filter((a) => a.id === "claude" || installed(a.id));
-
-  // With no coding agent on this Mac the choice opens by itself, once (Paper 2a); Not now leaves it closed.
-  useEffect(() => {
-    if (status && !offered.current && !AGENT_KINDS.some((a) => status.agents[a.id]?.installed)) {
-      offered.current = true;
-      setSheet({ kind: "choose", initial: "claude" });
-    }
-  }, [status]);
+  const rows = AGENT_KINDS.filter((a) => installed(a.id));
+  const none = !!status && !rows.length; // no coding agent on this Mac: Continue waits for one
 
   const openTools = () => {
     setToolsError("");
@@ -74,23 +65,25 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
     installTools().catch((e) => setToolsError(errorText(e)));
   };
   const git = status?.git;
-  const row = (key: string, ok: boolean | null, name: React.ReactNode, what: React.ReactNode, act?: React.ReactNode) => (
-    <div role="listitem" className={`ready-row${ok ? " ok" : ""}`} key={key} data-testid={`ready-${key}`}>
-      <div className="mark" aria-hidden="true">{ok ? "✓" : "○"}</div>
-      <div className="text"><div className="name">{name}</div><div className="what">{what}</div></div>
+  const row = (key: string, state: "done" | "warn" | "pending", title: string, detail: string, act?: React.ReactNode) => (
+    <div role="listitem" className="ready-row" key={key} data-testid={`ready-${key}`}>
+      <CheckRow state={state} twoLine detail={detail}>{title}</CheckRow>
       <div className="act">{act}</div>
     </div>
   );
-  const required = (s: string) => <>{"  "}<small>{s}</small></>;
+  const choose = () => setSheet({ kind: "choose", initial: "claude" });
 
   return (
     <>
       <SetupPage stage={{ step: "ready", git: !!git, tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
-        position="2 of 3 · This Mac" bodyClass="setup-body" inert={!!sheet}
-        footer={<div className="keys" style={{ marginLeft: "auto" }}><Key kind="primary" onClick={onContinue}>Continue</Key></div>}>
-        <div className="setup-head">
+        position="2 of 3 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (none ? "choose" : "continue") : "loading"}
+        footer={<>
+          {none && <p className="reason">Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.</p>}
+          <div className="keys" style={{ marginLeft: "auto" }}><Key kind={none ? "secondary" : "primary"} disabled={none} onClick={onContinue}>Continue</Key></div>
+        </>}>
+        <div className="setup-head ready-head">
           <h1 className="setup-title">What Assieme found on this Mac</h1>
-          <p className="setup-lede">A team needs Apple’s developer tools, one coding agent and a project. You can continue now. Assieme checks any missing item again before the team starts. You can also run Ready check in Settings › General.</p>
+          <p className="setup-lede">A team needs Apple’s developer tools, one coding agent and a project.</p>
         </div>
         {error && !status ? (
           <p className="ready-error" role="alert">Couldn’t check this Mac: {error}</p>
@@ -98,23 +91,23 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
           <p className="setup-lede" role="status">Checking this Mac…</p>
         ) : (
           <div className="ready-list" role="list">
-            {row("tools", !!git, <>Apple’s developer tools{required("Required")}</>,
+            {row("tools", git ? "done" : "warn", "Apple’s developer tools",
               git ? "Installed" : asked ? "Waiting for Apple’s installer. Finish in its window; this updates by itself." : "Not installed",
               !git && <Key size="sm" onClick={openTools}>{asked ? "Open again" : "Install"}</Key>)}
+            {none && row("agent", "warn", "Coding agent", "None installed. A team needs one, such as Claude Code or Codex.",
+              <Key kind="primary" size="sm" onClick={choose}>Choose a coding agent…</Key>)}
             {rows.map((a) => {
-              const isClaude = a.id === "claude";
               const other = readyNames.filter((n) => n !== a.name)[0];
-              const what = !installed(a.id) ? "Not installed"
-                : ready(a.id) ? "Installed and signed in"
-                : isClaude ? "Installed, sign-in needed"
-                : `Installed, not signed in.${other ? ` Optional: ${other} is enough to start.` : ""}`;
-              return row(a.id, ready(a.id), <>{a.name}{isClaude && required("Required (one coding agent)")}</>, what,
-                !installed(a.id) ? <Key size="sm" onClick={() => setSheet({ kind: "choose", initial: a.id })}>Install</Key>
-                  : !ready(a.id) && <Key size="sm" onClick={() => setSheet({ kind: "flow", agent: a.id, start: "signin" })}>Sign in</Key>);
+              const detail = ready(a.id) ? "Installed and signed in"
+                : other ? `Installed, not signed in. Optional: ${other} is enough to start.`
+                : "Installed, sign-in needed";
+              return row(a.id, ready(a.id) ? "done" : other ? "pending" : "warn", a.name, detail,
+                !ready(a.id) && <Key size="sm" onClick={() => setSheet({ kind: "flow", agent: a.id, start: "signin" })}>Sign in</Key>);
             })}
-            {row("projects", !!projects?.length,
-              projects?.length ? `${projects.length} project${projects.length > 1 ? "s" : ""} with saved versions` : "A project",
-              projects?.length ? `${andList(projects.slice(0, 3).map(folder))}, from your recent work` : "Chosen with the task")}
+            {row("projects", projects?.length ? "done" : "pending",
+              projects?.length ? `${projects.length} git project${projects.length > 1 ? "s" : ""}` : "A project",
+              projects?.length ? (projects.length > 3 ? `${projects.slice(0, 3).join(", ")} and ${projects.length - 3} more` : andList(projects))
+                : "Chosen with the task")}
           </div>
         )}
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}

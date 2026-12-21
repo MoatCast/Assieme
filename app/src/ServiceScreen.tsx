@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { diagnostics, serviceDetails, serviceInstall, type ServiceDetails } from "./bridge";
+import { useEffect, useRef, useState } from "react";
+import { diagnostics, openLink, quitApp, serviceDetails, serviceInstall, type ServiceDetails } from "./bridge";
 import { Key, TextAction } from "./ui";
 import StageSlot from "./StageSlot";
 import "./Setup.css";
@@ -7,11 +7,16 @@ import { errorText } from "./format";
 
 export const LONG_MS = 20_000;
 
-/** The background service as a full screen (Paper 0a "getting Assieme ready" and "taking longer", 0b "stopped" and
- *  "start didn't work"). `phase` "starting" while the app brings the service up; "stopped" when it doesn't answer. */
+/** Where "Report this problem…" goes: the project's issue form, with nothing from this Mac filled in. */
+const REPORT = "https://github.com/MoatCast/assieme/issues/new";
+const LOGIN_ITEMS = "macOS turned off Assieme in System Settings › General › Login Items. Turn it on there, then try again.";
+
+/** The background service as a full screen (Paper 0a "getting Assieme ready" and "taking longer", 0b "start didn't
+ *  work"). `phase` "starting" while the app brings the service up; "stopped" when it doesn't answer: the screen then
+ *  starts the service itself, looks the same as "starting", and says so only if that start didn't work. */
 export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "starting" | "stopped"; longMs?: number }) {
   const [long, setLong] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(phase === "stopped");
   const [failed, setFailed] = useState(false);
   const [details, setDetails] = useState<ServiceDetails | null>(null);
   const [showing, setShowing] = useState(false);
@@ -19,13 +24,13 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
 
   useEffect(() => {
     setLong(false);
-    if (phase !== "starting") return;
+    if (failed) return;
     const t = setTimeout(() => setLong(true), longMs);
     return () => clearTimeout(t);
-  }, [phase, longMs]);
-  // The service's own steps and log, asked for only while Show details is open, and again each time it opens.
+  }, [phase, longMs, failed]);
+  // The service's own steps, log and likely cause: asked for when the start didn't work, and again for Show details.
   useEffect(() => {
-    if (showing) serviceDetails().then(setDetails, (e) => setDetails({ state: "failed", reason: errorText(e), steps: [], log: "" }));
+    if (showing || failed) serviceDetails().then(setDetails, (e) => setDetails({ state: "failed", reason: errorText(e), steps: [], log: "" }));
   }, [showing, failed]);
 
   const start = async () => {
@@ -39,6 +44,13 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
       setStarting(false);
     }
   };
+  const began = useRef(false); // React.StrictMode mounts effects twice in development
+  useEffect(() => {
+    if (phase === "stopped" && !began.current) {
+      began.current = true;
+      void start();
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(await diagnostics());
@@ -47,16 +59,17 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
       setCopied(`Couldn’t copy: ${errorText(e)}`);
     }
   };
-  const detailsLink = <TextAction onClick={() => setShowing((s) => !s)} aria-expanded={showing}>Show details ›</TextAction>;
+  const detailsLink = <TextAction size="sm" onClick={() => setShowing((s) => !s)} aria-expanded={showing}>Show details ›</TextAction>;
+  const copyLink = <TextAction size="sm" onClick={() => void copy()}>Copy diagnostics</TextAction>;
   const detailsBox = showing && (
     <pre className="service-details" aria-label="Details">
       {details ? [details.reason, ...details.steps, details.log].filter(Boolean).join("\n") || "No details yet." : "Reading the details…"}
     </pre>
   );
   const stage = { step: "service" as const, git: false, tools: {},
-    service: phase === "starting" ? (long ? "longer" as const : "working" as const) : failed ? "failed" as const : "stopped" as const };
+    service: failed ? "failed" as const : long ? "longer" as const : "working" as const };
 
-  if (phase === "starting") {
+  if (!failed) {
     return (
       <div className="setup service" role="status">
         <StageSlot {...stage} />
@@ -64,7 +77,13 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
           <h1 className="setup-title">Getting Assieme ready…</h1>
           <p className="setup-lede">Assieme is setting up its background service on this Mac.{!long && " This takes a few seconds."}</p>
           <div className="service-bar" aria-hidden="true"><i /></div>
-          {long && <div className="service-small">This is taking longer than expected. {detailsLink}</div>}
+          {long && (
+            <div className="service-small">
+              This is taking longer than expected.
+              <div className="links">{detailsLink}{copyLink}<TextAction size="sm" onClick={() => void quitApp(false)}>Quit Assieme</TextAction></div>
+              {copied && <span role="status">{copied}</span>}
+            </div>
+          )}
           {detailsBox}
         </div>
       </div>
@@ -74,16 +93,14 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
     <div className="setup service">
       <StageSlot {...stage} />
       <div className="service-col">
-        <h1 className="setup-title">{failed ? "Assieme couldn’t start its background service" : "Assieme’s background service isn’t running"}</h1>
-        <p className="setup-lede">{failed ? "Assieme needs this service before it can start a team."
-          : "It stopped when the Mac restarted. Start the background service to continue."}</p>
+        <h1 className="setup-title">Assieme couldn’t start its background service</h1>
+        <p className="setup-lede">Assieme needs this service before it can start a team.{details?.cause === "login_items_off" && ` Likely cause: ${LOGIN_ITEMS}`}</p>
         <div className="service-keys">
-          <Key kind="primary" disabled={starting} onClick={() => void start()}>
-            {starting ? "Starting…" : failed ? "Try again" : "Start the background service"}
-          </Key>
+          <Key kind="primary" disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Try again"}</Key>
+          <Key onClick={() => void quitApp(false)}>Quit Assieme</Key>
         </div>
-        <div className="service-small" role="alert" hidden={!failed && !showing}>
-          {failed && <>{detailsLink}<TextAction onClick={() => void copy()}>Copy diagnostics</TextAction></>}
+        <div className="service-small" role="alert">
+          <div className="links">{detailsLink}{copyLink}<TextAction size="sm" onClick={() => openLink(REPORT)}>Report this problem…</TextAction></div>
           {copied && <span role="status">{copied}</span>}
         </div>
         {detailsBox}

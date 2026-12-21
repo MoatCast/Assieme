@@ -32,27 +32,57 @@ test("Show details lists the service's own steps and log", async () => {
   expect(screen.getByLabelText("Details").textContent).toBe("Copied the runtime\nline one");
 });
 
-test("stopped offers one key; a failed start says so with Try again, Show details and Copy diagnostics", async () => {
+test("taking longer offers Show details, Copy diagnostics and Quit Assieme", async () => {
+  render(<ServiceScreen phase="starting" longMs={1000} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  button("Show details ›");
+  button("Copy diagnostics");
+  fireEvent.click(button("Quit Assieme"));
+  expect(b.quitApp).toHaveBeenCalledWith(false);
+});
+
+test("a stopped service is started by the screen itself, which looks like getting ready", async () => {
+  b.serviceInstall.mockReturnValue(new Promise(() => {}));
+  render(<ServiceScreen phase="stopped" />);
+  await flush();
+  expect(b.serviceInstall).toHaveBeenCalledTimes(1);
+  screen.getByRole("heading", { name: "Getting Assieme ready…" });
+  expect(screen.queryByText("Assieme’s background service isn’t running")).toBeNull();
+});
+
+test("a failed start says so with Try again, Quit Assieme, Show details, Copy diagnostics and Report this problem", async () => {
   b.serviceInstall.mockRejectedValue(new Error("launchctl said no"));
   render(<ServiceScreen phase="stopped" />);
-  screen.getByRole("heading", { name: "Assieme’s background service isn’t running" });
-  screen.getByText("It stopped when the Mac restarted. Start the background service to continue.");
-  fireEvent.click(button("Start the background service"));
   await flush();
   expect(b.serviceInstall).toHaveBeenCalledTimes(1);
   screen.getByRole("heading", { name: "Assieme couldn’t start its background service" });
   screen.getByText("Assieme needs this service before it can start a team.");
+  expect(screen.queryByText(/Likely cause/)).toBeNull();
   button("Show details ›");
   button("Copy diagnostics");
   expect(button("Try again")).toBeEnabled();
+  fireEvent.click(button("Quit Assieme"));
+  expect(b.quitApp).toHaveBeenCalledWith(false);
+  fireEvent.click(button("Report this problem…"));
+  expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new");
 });
 
-test("a start in progress disables the key", async () => {
-  b.serviceInstall.mockReturnValue(new Promise(() => {}));
+test("with Login Items turned off the failed screen names the likely cause", async () => {
+  b.serviceInstall.mockRejectedValue(new Error("x"));
+  b.serviceDetails.mockResolvedValue({ state: "failed", reason: null, steps: [], log: "", cause: "login_items_off" });
   render(<ServiceScreen phase="stopped" />);
-  fireEvent.click(button("Start the background service"));
   await flush();
-  expect(button("Starting…")).toBeDisabled();
+  screen.getByText("Assieme needs this service before it can start a team. Likely cause: macOS turned off Assieme in System Settings › General › Login Items. Turn it on there, then try again.");
+});
+
+test("Try again starts the service once more and returns to getting ready", async () => {
+  b.serviceInstall.mockRejectedValueOnce(new Error("x")).mockReturnValue(new Promise(() => {}));
+  render(<ServiceScreen phase="stopped" />);
+  await flush();
+  fireEvent.click(button("Try again"));
+  await flush();
+  expect(b.serviceInstall).toHaveBeenCalledTimes(2);
+  screen.getByRole("heading", { name: "Getting Assieme ready…" });
 });
 
 test("Copy diagnostics puts the service's report on the clipboard and says so", async () => {
@@ -61,7 +91,6 @@ test("Copy diagnostics puts the service's report on the clipboard and says so", 
   const write = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
   render(<ServiceScreen phase="stopped" />);
-  fireEvent.click(button("Start the background service"));
   await flush();
   fireEvent.click(button("Copy diagnostics"));
   await flush();

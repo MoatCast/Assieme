@@ -22,7 +22,13 @@ const row = (id: string) => screen.getByTestId(`ready-${id}`);
 
 beforeEach(() => {
   Object.values(b).forEach((f) => f.mockReset());
-  b.teamPresets.mockResolvedValue({ recent: ["/Users/me/checkout-service", "/Users/me/docs-site", "/Users/me/ml-pipeline"] });
+  b.projectsList.mockResolvedValue({ projects: [
+    { path: "/Users/me/checkout-service", name: "checkout-service", git: true, last_used: null },
+    { path: "/Users/me/docs-site", name: "docs-site", git: true, last_used: null },
+    { path: "/Users/me/ml-pipeline", name: "ml-pipeline", git: true, last_used: null },
+    { path: "/Users/me/notes", name: "notes", git: false, last_used: null },
+  ] });
+  b.teamPresets.mockResolvedValue({ recent: [] });
   b.installTools.mockResolvedValue({ ok: true });
   b.setupCommands.mockResolvedValue({ claude: { name: "Claude Code", install: "curl -fsSL https://claude.ai/install.sh | bash", signin: "", status: "" } });
 });
@@ -35,26 +41,46 @@ const show = async (status: SetupStatus, props: Partial<Parameters<typeof ReadyC
   return p;
 };
 
-test("everything ready: a checklist of tools, agents and projects, and Continue", async () => {
+test("everything ready: a checklist of tools, agents and git projects, and Continue", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: false } }));
   screen.getByRole("heading", { name: "What Assieme found on this Mac" });
+  screen.getByText("A team needs Apple’s developer tools, one coding agent and a project.");
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
   within(row("tools")).getByText("Installed");
   within(row("claude")).getByText("Installed and signed in");
-  within(row("claude")).getByText("Required (one coding agent)");
+  expect(screen.queryByText(/Required/)).toBeNull();
   within(row("codex")).getByText("Installed, not signed in. Optional: Claude Code is enough to start.");
-  within(row("projects")).getByText("3 projects with saved versions");
-  within(row("projects")).getByText("checkout-service, docs-site and ml-pipeline, from your recent work");
+  within(row("projects")).getByText("3 git projects");
+  within(row("projects")).getByText("checkout-service, docs-site and ml-pipeline");
   fireEvent.click(button("Continue"));
   expect(p.onContinue).toHaveBeenCalledTimes(1);
 });
 
-test("Back and Cancel are the page's own", async () => {
+test("more than three git projects name three and count the rest", async () => {
+  b.projectsList.mockResolvedValue({ projects: ["a", "b", "c", "d", "e"].map((n) => ({ path: `/x/${n}`, name: n, git: true, last_used: null })) });
+  await show(st(true, { claude: { installed: true, signed_in: true } }));
+  within(row("projects")).getByText("5 git projects");
+  within(row("projects")).getByText("a, b, c and 2 more");
+});
+
+test("the page says where it is: 2 of 3, and Back and Cancel are its own", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: true } }));
+  screen.getByText("2 of 3 · This Mac");
   fireEvent.click(button("‹ Back"));
   fireEvent.click(button("Cancel"));
   expect(p.onBack).toHaveBeenCalled();
   expect(p.onCancel).toHaveBeenCalled();
+});
+
+test("Escape is Cancel", async () => {
+  const p = await show(st(true, { claude: { installed: true, signed_in: true } }));
+  fireEvent.keyDown(button("Continue"), { key: "Escape" });
+  expect(p.onCancel).toHaveBeenCalledTimes(1);
+});
+
+test("focus starts on the ivory key", async () => {
+  await show(st(true, { claude: { installed: true, signed_in: true } }));
+  expect(button("Continue")).toHaveFocus();
 });
 
 test("Sign in on a row opens the setting-up sheet at sign-in", async () => {
@@ -65,18 +91,33 @@ test("Sign in on a row opens the setting-up sheet at sign-in", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("with no coding agent the choice opens by itself, once, and Not now leaves the checklist usable", async () => {
+test("with no coding agent: one Coding agent row, Continue off and why, and the choice waits for the person", async () => {
   const p = await show(st(true, { claude: NOT, codex: NOT }));
+  expect(screen.queryByRole("dialog")).toBeNull(); // 2a no longer opens by itself
+  within(row("agent")).getByText("Coding agent");
+  within(row("agent")).getByText("None installed. A team needs one, such as Claude Code or Codex.");
+  expect(button("Continue")).toBeDisabled();
+  screen.getByText("Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.");
+  fireEvent.click(button("Continue"));
+  expect(p.onContinue).not.toHaveBeenCalled();
+  expect(button("Choose a coding agent…")).toHaveFocus();
+  fireEvent.click(button("Choose a coding agent…"));
   screen.getByRole("heading", { name: "Which coding agent should your team use?" });
   fireEvent.click(button("Not now"));
   expect(screen.queryByRole("dialog")).toBeNull();
-  within(row("claude")).getByText("Not installed");
-  fireEvent.click(button("Continue")); // gaps never block
+});
+
+test("an installed agent that isn't signed in does not block Continue", async () => {
+  const p = await show(st(true, { claude: { installed: true, signed_in: false }, codex: NOT }));
+  within(row("claude")).getByText("Installed, sign-in needed");
+  fireEvent.click(button("Continue"));
   expect(p.onContinue).toHaveBeenCalled();
 });
 
 test("choosing Install in the sheet starts the install already confirmed", async () => {
   await show(st(true, { claude: NOT, codex: NOT }));
+  fireEvent.click(button("Choose a coding agent…"));
+  await flush();
   fireEvent.click(button("Install Claude Code"));
   screen.getByText("sheet claude at install confirmed");
   fireEvent.click(button("choose another"));
@@ -100,8 +141,8 @@ test("a failed tools install says why", async () => {
   screen.getByText("no installer");
 });
 
-test("no project yet reads as chosen with the task, not as a fault", async () => {
-  b.teamPresets.mockResolvedValue({ recent: [] });
+test("no git project yet reads as chosen with the task, not as a fault", async () => {
+  b.projectsList.mockResolvedValue({ projects: [] });
   await show(st(true, { claude: { installed: true, signed_in: true } }));
   within(row("projects")).getByText("A project");
   within(row("projects")).getByText("Chosen with the task");
