@@ -23,9 +23,9 @@ test("draws the heading and the three sections", () => {
   show();
   expect(screen.getByText("1 agent needs you")).toBeInTheDocument();
   expect(screen.getByText("2 working · 1 to review")).toBeInTheDocument();
-  for (const s of ["Needs you", "Working", "Done · 1 to review"]) expect(screen.getByText(s)).toBeTruthy();
+  for (const s of ["Needs you", "Working", "To review"]) expect(screen.getByText(s)).toBeTruthy();
   expect(screen.getByText("Asking: flag or main?")).toBeInTheDocument();
-  expect(screen.getByText("Assieme: try another way")).toBeInTheDocument();
+  expect(screen.getByText("Assieme is helping it")).toBeInTheDocument();
   expect(screen.getByText("1 checking, checked at 14:26")).toBeInTheDocument();
   expect(screen.getByText("3 changes to review ›")).toBeInTheDocument();
 });
@@ -113,7 +113,7 @@ test("Done with several changes: what each shares in the note colour, and Review
   const model = listModel(MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" }), pane("t", { state: "idle" })] }),
     [w("b4", 3, ["launch.rs"]), w("b2", 2, ["launch.rs", "x"]), w("t", 1, ["y"])], [], {});
   const onSelect = show({ kind: "agent", role: "t" }, model);
-  expect(screen.getByText("Done · 3 to review")).toBeInTheDocument();
+  expect(screen.getByText("To review · 3")).toBeInTheDocument();
   expect(screen.getAllByText("shares launch.rs")[0].className).toBe("row-share");
   fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });

@@ -48,7 +48,7 @@ test("the Tell field says Sending… at once, then where it was sent (bug 54)", 
   expect(field).toBeDisabled();
   await act(async () => { done({ ok: true, detail: "", at: "20:27" }); });
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(screen.getByText("✓ Sent your reply at 20:27.")).toBeInTheDocument();
+  expect(screen.getByText("Sent your reply at 20:27.")).toBeInTheDocument();
 });
 
 const HELD = "Held: goes in once the prompt is empty.";

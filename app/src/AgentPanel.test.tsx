@@ -21,6 +21,7 @@ vi.mock("./Preview", () => ({
 }));
 
 import AgentPanel from "./AgentPanel";
+import panelCss from "./AgentPanel.css?raw";
 import { flush } from "./test/helpers";
 
 const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -64,10 +65,21 @@ test("a question: who waits, the question, numbered answers and a reply link", a
   expect(within(card).getByText("planner is asking you · 12 min · holding up builder-1 and reviewer")).toBeInTheDocument();
   expect(within(card).getByText("“Ship the retry change behind a flag, or straight to main?”")).toBeInTheDocument();
   const [one, two] = [within(card).getByRole("button", { name: "Behind a flag" }), within(card).getByRole("button", { name: "To main" })];
-  expect(one.className).toContain("primary");
+  expect(one.className).toContain("secondary"); // Paper: no answer is ivory unless the agent recommended it
   expect(two.className).toContain("secondary");
+  expect(within(card).queryByText(/Recommended by the agent/)).toBeNull();
   expect(one.textContent).toBe("1Behind a flag");
   expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
+});
+
+test("the agent's recommended answer is the one ivory key, named above the answers", async () => {
+  const fix = Q("Ship the retry change behind a flag, or straight to main?")!;
+  fix.buttons[1] = { ...fix.buttons[1], recommended: true };
+  await show(pane("planner", { state: "asking", fix }));
+  const card = screen.getByTestId("card");
+  expect(card.querySelector(".card-rec")!.textContent).toBe("Recommended by the agent: To main");
+  expect(within(card).getByRole("button", { name: "To main" }).className).toContain("primary");
+  expect(within(card).getByRole("button", { name: "Behind a flag" }).className).toContain("secondary");
 });
 
 test.each([
@@ -96,7 +108,7 @@ test("Write a reply on a stuck card opens a focused field under it that sends th
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the flaky test");
   expect(props.onChanged).toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:36.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:36.");
 });
 
 test("Write a reply while Assieme fixes a stuck agent opens the same field", async () => {
@@ -108,7 +120,7 @@ test("Write a reply while Assieme fixes a stuck agent opens the same field", asy
   fireEvent.change(field, { target: { value: "Run it alone" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run it alone");
-  expect(screen.getByRole("status").textContent).toBe("✓ Sent your reply at 14:40.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:40.");
 });
 
 const STUCK = { id: "s1", text: "Seems stuck", buttons: [{ id: "r", label: "Reply", kind: "reply" as const }] };
@@ -149,7 +161,7 @@ test("after an answer the card says what was sent, until the agent moves on", as
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
   expect(b.paneAct).toHaveBeenCalledTimes(1);
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "q-Go?", button: "b1" });
-  expect(screen.getByRole("status").textContent).toMatch(/^✓ Sent to planner at \d\d:\d\d: “Behind a flag”$/);
+  expect(document.querySelector(".notice .notice-text")!.textContent).toMatch(/^Sent to planner at \d\d:\d\d: “Behind a flag”$/);
   expect(screen.queryByTestId("card")).toBeNull();
   rerender(<AgentPanel {...props} pane={pane("planner", { state: "working" })} />);
   expect(screen.queryByText(/Sent to planner/)).toBeNull();
@@ -180,7 +192,7 @@ test("Undo after an answer calls answerUndo while the answer is held, and is gon
   b.answerUndo.mockResolvedValue({ ok: true, detail: "" });
   const { props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
-  expect(screen.getByRole("status").textContent).toContain("✓ Sent to planner at 14:30: “Behind a flag”");
+  expect(screen.getByRole("status").textContent).toContain("Sent to planner at 14:30: “Behind a flag”");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
   expect(b.answerUndo).toHaveBeenCalledWith("h1");
   expect(props.onChanged).toHaveBeenCalled();
@@ -194,8 +206,8 @@ test("Undo after an answer calls answerUndo while the answer is held, and is gon
 
 const PAUSE = { id: "fixpause:shop/builder-3", text: "No progress for 10 min after Assieme asked it to try another way.",
   detail: "Before the fix: test_retry_backoff still fails. 38K tokens used on it.", buttons: [
-    { id: "hint", label: "Give it a hint", kind: "reply" as const }, { id: "resume", label: "Resume without a hint", kind: "action" as const }],
-  pause: { at: "14:32", of: "f1" } };
+    { id: "hint", label: "Give it a hint", kind: "reply" as const, recommended: true }, { id: "resume", label: "Resume without a hint", kind: "action" as const }],
+  pause: { at: "14:32", of: "f1" }, ask: "assieme" as const };
 
 test("paused after a fix: the measured failure, Give it a hint and Resume without a hint", async () => {
   await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));
@@ -242,14 +254,14 @@ test("Give it a hint opens a field, sends the hint with agentHint and says it re
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send and resume" })); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run the failing test alone first");
   expect(props.onChanged).toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("✓ Sent your hint at 14:36. builder-3 is working again");
+  expect(screen.getByRole("status").textContent).toBe("Sent your hint at 14:36. builder-3 is working again");
   // A new question on the same agent is never hidden behind the hint's line.
   rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "asking", fix: Q("Which file?") })} />);
   expect(screen.queryByText(/Sent your hint/)).toBeNull();
   expect(within(screen.getByTestId("card")).getByText("“Which file?”")).toBeInTheDocument();
 });
 
-test("a failed start: the reason, then Try again and Remove agent", async () => {
+test("a failed start: the reason, then Try again and Remove agent…", async () => {
   const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing." } });
   const card = screen.getByTestId("card");
   expect(within(card).getByText("Didn’t start")).toBeInTheDocument();
@@ -257,11 +269,11 @@ test("a failed start: the reason, then Try again and Remove agent", async () => 
   expect(within(card).getByText("The rest of the team keeps working.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Try again" })); });
   expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-4");
-  fireEvent.click(within(card).getByRole("button", { name: "Remove agent" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Remove agent…" }));
   expect(b.agentRemove).not.toHaveBeenCalled(); // it asks first
   expect(screen.getByRole("dialog", { name: "Remove builder-4 from the team?" }).textContent).toContain("Its copy and changes stay.");
   fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
-  fireEvent.click(within(card).getByRole("button", { name: "Remove agent" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Remove agent…" }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove" })); });
   expect(b.agentRemove).toHaveBeenCalledWith("shop", "builder-4");
   expect(props.onChanged).toHaveBeenCalled();
@@ -344,7 +356,7 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   expect(within(did).queryByText(/Assieme|try another way/)).toBeNull();
   const assieme = screen.getByTestId("assieme-did");
   expect(within(assieme).getByText("What Assieme did")).toBeInTheDocument();
-  expect(within(assieme).getByText("✓ Fixed")).toBeInTheDocument();
+  expect(within(assieme).getByText("Fixed")).toBeInTheDocument();
 });
 
 test("what the agent did fills in before agent.work answers, and says it is loading until then ", async () => {
@@ -425,7 +437,7 @@ test("agents stopped by one cause share one card: one answer and one reply go to
   fireEvent.change(field, { target: { value: "Build outside the sandbox" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint.mock.calls).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ["shop", r, "Build outside the sandbox"]));
-  expect(within(card).getByText("✓ Sent your reply to all three at 14:40.")).toBeInTheDocument();
+  expect(within(card).getByText("Sent your reply to all three at 14:40.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Not a problem" })); });
   expect(b.needsDismiss.mock.calls).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ["shop", r, `k-${r}`]));
 });
@@ -470,7 +482,7 @@ test("every agent's panel has a field to tell it something", async () => {
   fireEvent.change(field, { target: { value: "Run the slow tests last" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run the slow tests last");
-  expect(screen.getByText("✓ Sent your reply at 14:41.")).toBeInTheDocument();
+  expect(screen.getByText("Sent your reply at 14:41.")).toBeInTheDocument();
   cleanup();
   await show(pane("builder-3", { state: "exited" }));
   expect(screen.queryByRole("textbox", { name: "Tell builder-3" })).toBeNull();
@@ -593,4 +605,95 @@ test("in its own window the whole top bar moves the window, not only the gaps be
   // Tauri moves the window only when the pressed element itself carries the attribute; the team name fills the bar.
   for (const part of [within(bar).getByRole("heading", { name: "planner" }), within(bar).getByText("checkout-service"), bar.querySelector("img")!])
     expect(part).toHaveAttribute("data-tauri-drag-region");
+});
+
+test("a permission request: no numbers, no digit answers it, and Don't allow sits on the right in place of Not a problem", async () => {
+  const fix = { id: "perm", text: "Run `npm install`?", ask: "permission" as const, buttons: [
+    { id: "allow", label: "Allow once", kind: "answer" as const }, { id: "deny", label: "Don’t allow", kind: "deny" as const },
+    { id: "r", label: "Reply", kind: "reply" as const }] };
+  await show(pane("builder-1", { state: "asking", fix, key: "k1" }));
+  const card = screen.getByTestId("card");
+  expect(within(card).getByRole("button", { name: "Allow once" }).textContent).toBe("Allow once");
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  expect(within(card).queryByRole("button", { name: "Not a problem" })).toBeNull();
+  const buttons = [...card.querySelectorAll(".card-buttons button")].map((x) => x.textContent);
+  expect(buttons).toEqual(["Allow once", "Write a reply", "Don’t allow"]);
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Don’t allow" })); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-1", fix: "perm", button: "deny" });
+});
+
+test("Assieme's own card answers no digit either", async () => {
+  await show(pane("builder-3", { state: "stuck", fix: { ...PAUSE } }));
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.keyDown(window, { key: "2" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  expect(b.agentHint).not.toHaveBeenCalled();
+});
+
+test("a digit typed in a field stays text: it answers no question", async () => {
+  await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  const field = screen.getByRole("textbox", { name: "Tell planner" });
+  field.focus();
+  await act(async () => { fireEvent.keyDown(field, { key: "1" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+});
+
+test("the sent Notice: it waits while pointed at, and Escape closes it without bringing the question back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+    const notice = document.querySelector(".notice")!;
+    fireEvent.mouseEnter(notice);
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(document.querySelector(".notice")).not.toBeNull(); // held while pointed at
+    fireEvent.keyDown(notice, { key: "Escape" });
+    expect(document.querySelector(".notice")).toBeNull();
+    expect(screen.queryByTestId("card")).toBeNull(); // still answered
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("at 750 the history folds to one line under the terminal; its links open the details and Activity, and keys wrap", async () => {
+  const style = document.createElement("style");
+  style.textContent = panelCss;
+  document.head.append(style);
+  const win = document.body.appendChild(document.createElement("div"));
+  win.className = "window";
+  win.setAttribute("data-narrow", "");
+  try {
+    b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:19", text: "Asked you: flag or main" }] }));
+    const onActivity = vi.fn();
+    const props = { team: "shop", pane: pane("planner", { state: "asking", fix: Q("Go?") }), fixes: [fixRow("planner", "fixed", "14:02")], waiters: [],
+      failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), onActivity };
+    render(<AgentPanel {...props} />, { container: win });
+    await flush();
+    const fold = document.querySelector(".panel-fold")!;
+    expect(getComputedStyle(fold).display).toBe("flex");
+    expect(getComputedStyle(document.querySelector(".panel-side")!).display).toBe("none");
+    expect(fold.querySelector(".last")!.textContent).toBe("14:19 Asked you: flag or main");
+    fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "Assieme: 1 ›" }));
+    expect(onActivity).toHaveBeenCalled();
+    fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "What planner did ›" }));
+    expect(getComputedStyle(document.querySelector(".panel-card .card-buttons")!).flexWrap).toBe("wrap");
+  } finally {
+    style.remove();
+    win.remove();
+  }
+});
+
+test("the budget pause shows the runtime's keys in order: Keep … paused until midnight in ivory, then Allow N more; no digits", async () => {
+  const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", buttons: [
+    { id: "keep", label: "Keep the team paused until midnight", kind: "keep" as unknown as "action", recommended: true },
+    { id: "allow", label: "Allow 1M more", kind: "budget" as const }] };
+  await show(pane("builder-1", { state: "idle", fix }));
+  const card = screen.getByTestId("card");
+  const keys = [...card.querySelectorAll(".card-buttons button")];
+  expect(keys.slice(0, 2).map((k) => k.textContent)).toEqual(["Keep the team paused until midnight", "Allow 1M more"]);
+  expect(keys[0].className).toMatch(/primary/);
+  expect(keys[1].className).not.toMatch(/primary/);
+  expect(card.textContent).not.toContain("Recommended by the agent");
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
 });

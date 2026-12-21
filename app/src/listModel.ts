@@ -1,6 +1,6 @@
 // The list's rules (spec "The list", "Which state goes where"): which agent sits under Needs you, Working or Done, in
 // what words, and the three-line heading. Pure, so every rule is a unit test; AgentList only draws what this returns.
-import type { ActivityRow, Pane, ReviewWaiting, Starting, TeamMap } from "./bridge";
+import type { ActivityRow, Pane, ReviewWaiting, StartCause, Starting, TeamMap } from "./bridge";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
 import { clock, dayKey, lowerFirst, plural } from "./format";
 
@@ -27,7 +27,11 @@ export type ListModel = {
   stopped: boolean;          // no agent runs and none is starting
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
   stale: boolean;
-  toReview: number;          // "Done · 4 to review"
+  toReview: number;          // "To review · 4"
+  /** The whole team didn't start (Paper "whole team failed to start"): its agents are listed under Not started and the
+   *  panel says why. */
+  failed: { cause: StartCause; error: string | null; project: string } | null;
+  notStarted: Row[];
   order: Step[];             // the merge order of the changes to review
 };
 
@@ -42,12 +46,6 @@ const minutes = (s: number | null) => (s === null ? "" : s < 60 ? "now" : `${Mat
 export function ran(min: number) {
   const h = Math.floor(min / 60);
   return h ? `Ran ${h} h ${min % 60} min` : `Ran ${min} min`;
-}
-
-/** What Assieme asked the agent, in its words: "Asked builder-3 to try another way" → "try another way". */
-function askedTo(fix: ActivityRow, role: string) {
-  const m = new RegExp(`^asked ${role.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (.+)$`, "i").exec(fix.title.trim());
-  return m ? m[1].replace(/\.$/, "") : "checking its fix";
 }
 
 /** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
@@ -112,7 +110,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const here = starting.filter((s) => s.team === map.team);
   // no terminal reports until the first agent is up: a start under way is not a stopped team
   const open = here.filter((s) => !s.done && !s.error);
-  const stopped = map.stopped && !open.length;
+  // Every agent of a start with a cause failed and none runs: the team didn't start (Paper, 19 Dec), not "stopped"
+  const whole = open.length || map.panes.some((p) => p.state !== "exited") ? undefined
+    : here.find((s) => s.cause && (s.error || s.cause.kind === "project_missing"));
+  const stopped = map.stopped && !open.length && !whole;
   const startingRoles = new Set<string>();
   // a stopped team's agents have all stopped: no failed start to show; a start under way replaces an earlier one's failure
   for (const s of stopped ? [] : open.length ? open : here) {
@@ -140,7 +141,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
     const fix = checking.get(p.role);
     if (p.state === "stuck" && fix && !p.paused_by_fix) {
-      working.push(row(p.role, "assieme", `Assieme: ${askedTo(fix, p.role)}`, "assieme", "working", { spinner: true }));
+      working.push(row(p.role, "assieme", "Assieme is helping it", "assieme", "working", { spinner: true }));
       continue;
     }
     const need = needsLine(p, review.has(p.role));
@@ -153,7 +154,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       continue;
     }
     const fixedAt = fixedRecently[p.role];
-    const fixed = fixedAt ? { line: `✓ Fixed by Assieme at ${fixedAt}`, tone: "fixed" as Tone } : null;
+    const fixed = fixedAt ? { line: `Fixed by Assieme at ${fixedAt}`, tone: "fixed" as Tone } : null; // the row draws the done mark
     // only the person can let it in, so it leads; the agent keeps its section and its place
     const held = p.waiting ? { line: "Message held: your unsent text", tone: "held" as Tone } : null;
     const lead = held ?? fixed;
@@ -191,15 +192,19 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   done.splice(0, done.length, ...finished, ...done.filter((r) => !r.review));
 
   const toReview = done.filter((r) => r.review).length;
+  const teamFailed = whole ? { cause: whole.cause!, error: whole.error, project: whole.project } : null;
+  const notStarted = whole ? whole.roles.map((r) => row(r.role, "stale", whole.cause!.kind === "project_missing" ? "Waiting for the project folder"
+    : `Didn’t start: ${lowerFirst(whole.error || r.detail || "it didn’t come up")}`, "mute", "not started", { pose: "idle" })) : [];
+  if (whole) needs.splice(0, needs.length, ...needs.filter((r) => !whole.roles.some((x) => x.role === r.role)));
   const fixing = map.fixes_today?.checking ?? working.filter((r) => r.spinner).length;
   const fixedToday = map.fixes_today?.fixed ?? 0;
   const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === dayKey(now)).length;
   const limited = working.filter((r) => r.tone === "limit").length;
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;
-  const verdict = stopped ? "The team has stopped" : startingNow ? "Starting your team"
+  const verdict = teamFailed ? "The team didn’t start" : stopped ? "The team has stopped" : startingNow ? "Starting your team"
     : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
-  const counts = stopped
+  const counts = teamFailed ? `${plural(notStarted.length, "agent")} not started` : stopped
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
        map.run?.tasks_done && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")  // no "0 tasks done" beside finished work
     : startingNow ? ""
@@ -207,12 +212,13 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       .filter(Boolean).join(" · ");
   const at = clock(now);
   const watched = map.panes.filter((p) => p.state !== "exited").length;
-  const assieme = stopped ? null
+  const assieme = teamFailed ? (teamFailed.cause.kind === "project_missing" ? "Assieme looked for the project folder" : null) : stopped ? null
     : startingNow ? `Assieme is starting ${plural(working.length, "agent")}`
     : map.found && !map.run_by_assieme ? `Watching ${plural(watched, "agent")} ›`
     : fixedToday ? `Assieme fixed ${plural(fixedToday, "problem")} today ›`
     : `Assieme is watching, checked at ${at} ›`;
-  const note = stopped || startingNow || !fixedToday ? ""
+  const note = teamFailed ? (teamFailed.cause.kind === "project_missing" ? `Not found at ${clock(new Date(teamFailed.cause.at))}` : "")
+    : stopped || startingNow || !fixedToday ? ""
     : fixing ? `${fixing} checking, checked at ${at}`
     : failed ? `${failed} didn’t work, checked at ${at}`
     : `checked ${at}`;
@@ -220,7 +226,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const listed = new Set(finished.map((r) => r.role));
   const order = mergeOrder(changes.filter((c) => listed.has(c.role)));
   return { verdict, counts, assieme, note, starting: startingNow, stopped, needs, working: grouped(map, working, "working"),
-    done: grouped(map, done, "done"), stale, toReview, order };
+    done: grouped(map, done, "done"), stale, toReview, order, failed: teamFailed, notStarted };
 }
 
 /** With groups, rows nest by group; a group's summary leads with Assieme's work, and one it is fixing opens. */

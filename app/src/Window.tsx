@@ -1,6 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
@@ -16,7 +16,8 @@ import { listModel, type ListModel } from "./listModel";
 import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
 import { useWindowKeys } from "./useWindowKeys";
-import { useWindowSelection, type OpenLink } from "./useWindowSelection";
+import { rows, useWindowSelection, type OpenLink } from "./useWindowSelection";
+import GettingStarted from "./GettingStarted";
 import "./Window.css";
 import "./WindowPanels.css";
 import { dayKey, errorText } from "./format";
@@ -78,7 +79,7 @@ function useNarrow() {
 }
 
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Teams that were cut off, each offered back; `onCutOffStarted` when one starts. */
   cutOff?: CutOffTeam[];
@@ -95,7 +96,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onMerged: (m: MergeResult) => void;
   /** A merge was undone (bug 59): its agent's change is back to review. */
   undone?: { role: string; nonce: number } | null;
-  onDiscarded: (text: string) => void;
+  onDiscarded: (text: string, result?: DiscardResult) => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
@@ -104,6 +105,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onAddAgent?: () => void;
   /** The palette's "Stop team…": Shell's stop sheet. */
   onStopTeam?: () => void;
+  /** Team brief, from Getting started's "Read the team rules in Team brief". */
+  onTeamBrief?: () => void;
 }) {
   const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
   const narrow = useNarrow() || undefined;
@@ -214,14 +217,14 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     <Review key={`${reviewing.team}/${reviewing.role}`} team={reviewing.team} role={reviewing.role}
       from={sel?.kind === "agent" ? sel.role : reviewing.role} onBack={closeReview}
       onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
-      onDiscarded={(text) => { closeReview(); onDiscarded(text); refresh(); }} />
+      onDiscarded={(text, result) => { closeReview(); onDiscarded(text, result); refresh(); }} />
   );
 
   const offer = <CutOff teams={cutOff} full={!team} onStarted={triedAgain} />;
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team) {
-    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [] };
+    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
     return (
@@ -261,8 +264,8 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const startingNow = model.starting;
   const views: Record<View, string> = {
     // "No problems yet" only while nobody needs you, or it contradicts the list beside it
-    overview: startingNow ? "Starting" : watchOnly ? "Watching only" : fixed ? `${fixed} fixed today` : model.needs.length ? "" : "No problems yet",
-    terminals: startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
+    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : fixed ? `${fixed} fixed today` : model.needs.length ? "" : "No problems yet",
+    terminals: model.failed ? "None running" : startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
     board: map.open_tasks ? `${map.open_tasks} open task${map.open_tasks === 1 ? "" : "s"}` : "No tasks yet",
     activity: lastActivity(map.last_at, map.last_day),
   };
@@ -271,7 +274,12 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   return (
     <div className="window" data-narrow={narrow}>
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={!watchOnly && (
+          <GettingStarted folded={rows(model).length >= 5} open={{
+            review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
+            board: () => select({ kind: "view", view: "board" }),
+            rules: onTeamBrief,
+          }} />)}
           marks={{ ...marks, next: () => nextMarked(marks.on) }} answeredAt={offline ? undefined : answeredAt}>
           <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
       </div>
@@ -280,7 +288,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} merged={merged} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
-          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} />
+          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }} />
       </div>
       {spoken}
       {paletteShown}

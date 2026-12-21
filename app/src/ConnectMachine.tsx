@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import InstallSheet from "./InstallSheet";
 import {
-  remoteHosts, remoteJob, remoteSetup, remoteTerminal, remoteTest,
+  remoteHosts, remoteJob, remoteSetup, remoteTerminal,
   type Host, type Machine, type SetupJob, type TestResult,
 } from "./remote";
-import type { AgentKind } from "./bridge";
+import { remoteInstallProgress, remoteInstallStop, remoteTestKey, remoteTrustHost, type AgentKind, type HostKey } from "./bridge";
 import useModal from "./useModal";
-import { PLAIN_TEXT, CheckRow, Key, TextAction } from "./ui";
+import { PLAIN_TEXT, CheckRow, IconButton, Key, StatusMark, TextAction } from "./ui";
 import "./Remote.css";
 import "./ConnectMachine.css";
 import { errorText } from "./format";
@@ -16,6 +16,10 @@ export function shortName(target: string) {
   const host = target.replace(/^.*@/, "").replace(/:\d+$/, "");
   return /^[\d.]+$/.test(host) || host.includes(":") ? host : host.split(".")[0] || target;
 }
+
+/** Paper's words while the install runs. shortcut: Paper says ~/.assieme, but the install goes into ~/.local/bin; the
+ *  owner decides the sentence, so it stays here as Paper writes it. */
+export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.assieme</code> on {name} and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done.</>;
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
  *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". `setUp` starts setting that target up. */
@@ -30,7 +34,8 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const [picked, setPicked] = useState("");
   const [typed, setTyped] = useState("");
   const [port, setPort] = useState("22");
-  const [result, setResult] = useState<TestResult | null>(null);
+  const [result, setResult] = useState<(TestResult & { key?: HostKey | null }) | null>(null);
+  const [progress, setProgress] = useState<number | null>(null); // the install's percent, when the service counts it
   const [job, setJob] = useState<SetupJob | null>(null);
   const [installed, setInstalled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,7 +50,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     setBusy(true);
     setError("");
     try {
-      setResult(await remoteTest(t));
+      setResult(await remoteTestKey(t));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -75,11 +80,15 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   }, [r]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Set-up runs in the brain: ask how far it is until it is done, then test again for the agents there.
+  const [polls, setPolls] = useState(0);
   useEffect(() => {
     if (!job || job.done) return;
     const timer = setTimeout(async () => {
       const next = (await remoteJob(job.target).catch(() => ({ job }))).job ?? job;
+      const p = await remoteInstallProgress(job.target).catch(() => null);
+      setProgress(p?.done != null && p.total ? Math.round((p.done / p.total) * 100) : null);
       setJob(next);
+      setPolls((n) => n + 1); // the next poll, even when the answer equals the last one
       if (next.done && !next.error) {
         setJob(null);
         setInstalled(true);
@@ -87,18 +96,19 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       }
     }, pollMs);
     return () => clearTimeout(timer);
-  }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job, polls]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { ref, onKeyDown } = useModal(() => onClose(), [result?.result, job?.done]);
   // A host already added is connected, and is not offered again; one not set up or not reached still can be.
   const there = new Map(hosts?.machines.map((m) => [m.target, !m.set_up ? "Not set up yet" : m.state === "connected" ? "Already connected" : "Can’t reach"]));
 
-  const sheet = (body: React.ReactNode, note: string, actions: React.ReactNode) => (
+  const sheet = (body: React.ReactNode, note: React.ReactNode, actions: React.ReactNode,
+    title: React.ReactNode = "Connect a machine", spoken = "Connect a machine") => (
     <div className="ui-scrim">
-      <div className="ui-sheet cm-sheet" role="dialog" aria-modal="true" aria-label="Connect a machine" tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
+      <div className="ui-sheet cm-sheet" role="dialog" aria-modal="true" aria-label={spoken} tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
         <div className="cm-head">
-          <h2 className="ui-sheet-title">Connect a machine</h2>
-          <p>Agents run there and keep going while this Mac sleeps. Assieme connects over SSH and opens no port to the internet.</p>
+          <div className="cm-title"><h2 className="ui-sheet-title">{title}</h2><IconButton icon="close" onClick={onClose} /></div>
+          {title === "Connect a machine" && <p>Agents run there and keep going while this Mac sleeps. Assieme connects over SSH and opens no port to the internet.</p>}
         </div>
         {body}
         {error && <p className="cm-line bad" role="status">{error}</p>}
@@ -128,21 +138,29 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const installRunning = (!!job && !installFailed) || (!job && !error && (r === "not_set_up" || r === "connected"));
   if (installFailed || installRunning || (error && (r === "not_set_up" || r === "connected"))) {
     const why = (job?.error ?? "").replace(/^Couldn.t install Assieme on [^:]+: /, "");
+    if (installRunning) return sheet(
+      <div className="cm-checks cm-steps" aria-live="polite">
+        <p><StatusMark state="done" />Connected over SSH; the host key matches</p>
+        <p><StatusMark state="checking" />Installing Assieme’s background service{progress != null ? ` · ${progress}%` : ""}</p>
+        <p className="mute"><StatusMark state="pending" />Check for Claude Code and Codex</p>
+        <p className="cm-note">{installNote(name)}</p>
+      </div>,
+      "",
+      <>
+        <Key onClick={() => void remoteInstallStop(job?.target ?? target).then(onClose, (e) => setError(errorText(e)))}>Stop and remove the install</Key>
+        <Key kind="primary" onClick={onClose}>Close</Key>
+      </>,
+      <>Connecting {code}</>, `Connecting ${name}`,
+    );
     return sheet(
-      installRunning ? (
-        <div className="cm-checks" aria-live="polite">
-          {connected}
-          <CheckRow state="running">Installing Assieme’s service on {code}…</CheckRow>
-          <CheckRow state="pending">Checking for Claude Code and Codex</CheckRow>
-        </div>
-      ) : (
+      (
         <div className="cm-checks">
           <p className="cm-line bad">Couldn’t install Assieme on {name}</p>
           {why && <p className="cm-detail">{why}</p>}
           <div className="cm-row-actions"><Key size="sm" onClick={() => setup(job?.target ?? target)}>Try again</Key></div>
         </div>
       ),
-      installRunning ? "You can close this window. Setting up keeps going." : "",
+      "",
       close,
     );
   }
@@ -172,7 +190,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       return sheet(
         <div className="cm-checks">
           {usable ? (
-            <p className="cm-line ok">✓ {code} is connected and appears in the This Mac menu. <TextAction onClick={() => onUse(name)}>Start a team there</TextAction></p>
+            <p className="cm-line ok"><StatusMark state="done" />{code} is connected and appears in the This Mac menu. <TextAction onClick={() => onUse(name)}>Start a team there</TextAction></p>
           ) : (
             <p className="cm-line bad">No supported coding agent was found on {code}. <TextAction onClick={() => setInstalling({ agent: first, start: ag?.[first]?.installed ? "signin" : "install" })}>Set up a coding agent</TextAction></p>
           )}
@@ -182,19 +200,47 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
         close,
       );
     }
+    if (r === "new_host_key" && result.key) {
+      const k = result.key;
+      return sheet(
+        <div className="cm-checks">
+          <p className="cm-line">This is the first connection to {code}{k.address ? ` (${k.address})` : ""}. Check that its host key matches the one the machine shows:</p>
+          <div className="cm-box"><span className="cm-box-label">{k.type} key fingerprint</span><code>{k.fingerprint}</code></div>
+          <p className="cm-line mute">On {name}, <code>ssh-keygen -lf /etc/ssh/ssh_host_{k.type.toLowerCase()}_key.pub</code> shows it. Assieme saves it in <code>~/.ssh/known_hosts</code> and does not ask again.</p>
+        </div>,
+        "",
+        <>
+          <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
+          <Key kind="primary" disabled={busy} onClick={() => void remoteTrustHost(result.target, k.fingerprint).then(() => test(result.target), (e) => setError(errorText(e)))}>Trust and connect</Key>
+        </>,
+        `Trust ${name}?`, `Trust ${name}?`,
+      );
+    }
+    if (r === "host_key_changed") {
+      const command = `ssh-keygen -R ${name}`;
+      return sheet(
+        <div className="cm-checks">
+          <p className="cm-line">The key {code} sent is not the one saved in <code>~/.ssh/known_hosts</code>. The machine may have been reinstalled, or another machine may be answering in its place. Assieme did not connect and sent no data.</p>
+          <p className="cm-line">If you reinstalled it, remove the old key in Terminal, then connect again:</p>
+          <div className="cm-box cm-command"><code>{command}</code><TextAction size="sm" onClick={() => void navigator.clipboard?.writeText(command)}>Copy command</TextAction></div>
+        </div>,
+        "",
+        <Key kind="primary" onClick={onClose}>Close</Key>,
+        <><StatusMark state="failed" />{name}’s host key changed</>, `${name}’s host key changed`,
+      );
+    }
     const cases: Record<string, string> = {
       // The service says only that a person must log in (a password or a code); Paper's wording when ssh named the key.
       needs_login: /publickey/i.test(result.why ?? "") ? `${name} refused your SSH key (${result.why}).`
         : `${name} asks for a password. Assieme logs in with your SSH keys and agent, and never types a password. Log in once in Terminal to set up a key there, then test again.`,
       new_host_key: `This Mac hasn’t connected to ${name} before. SSH wants you to check ${name}’s fingerprint once. Accept it in Terminal, then try again. Assieme never accepts a host key for you.`,
-      host_key_changed: `${name} isn’t the machine it was. Its host key changed. That happens after a reinstall, or if another machine is pretending to be ${name}. Check with whoever runs ${name} before you trust it again.`,
     };
     return sheet(
       <div className="cm-checks">
         {cases[r!] ? (
           <>
             <p className="cm-line bad">{cases[r!]}</p>
-            {r === "host_key_changed" ? <div className="cm-row-actions"><TextAction onClick={terminal}>Show the SSH output</TextAction></div> : again}
+            {again}
           </>
         ) : (
           <>
@@ -251,10 +297,11 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
         <span className="cm-keys">Uses your SSH keys</span>
       </div>
     </div>,
-    "Next: Assieme installs its background service there and checks for Claude Code and Codex.",
+    chosen ? <>Installs Assieme’s background service on <code>{shortName(chosen)}</code>, then checks for Claude Code and Codex.</>
+      : "Next: Assieme installs its background service there and checks for Claude Code and Codex.",
     <>
       <TextAction onClick={onClose}>Cancel</TextAction>
-      <Key kind="primary" disabled={!chosen} onClick={() => test(chosen)}>Test connection</Key>
+      <Key kind="primary" disabled={!chosen} onClick={() => test(chosen)}>Install and connect</Key>
     </>,
   );
 }

@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, stopMenu, stopTeam, takeDraft, windowIsCurrent, windowNew, windowShows, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
-import { setMusicianMode, useMusicianMode, type MusicianMode } from "./musicianMode";
-import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark } from "./ui";
+import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
+import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
 import { NewTask } from "./Board";
@@ -17,9 +18,10 @@ import Settings from "./Settings";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import TeamBrief from "./TeamBrief";
 import Window from "./Window";
+import { tickStep } from "./GettingStarted";
 import type { OpenLink } from "./useWindowSelection";
 import "./Shell.css";
-import { agentsCount, errorText, plural } from "./format";
+import { agentsCount, clock, errorText, plural } from "./format";
 import { usePoll } from "./usePoll";
 import { startOf } from "./start";
 
@@ -46,6 +48,26 @@ const CHEVRON = (
     <path d="M3 4.5 6 7.5l3-3" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+/** "tomorrow, 14:32" from an ISO time: when Undo ends. */
+export function untilText(iso: string, now = new Date()) {
+  const t = new Date(iso);
+  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? "today" : days === 1 ? "tomorrow" : t.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${day}, ${clock(t)}`;
+}
+
+/** What the top bar's one notice slot shows, first that applies: another team needs you, a team stopped, an update is
+ *  ready, Assieme was updated (plan, Review focus 4). */
+export type Slot = { kind: "needs"; teams: { name: string; needs: number }[] } | { kind: "stopped"; cut: CutOffTeam }
+  | { kind: "ready" } | { kind: "updated" } | null;
+export function slotOf(needing: { name: string; needs: number }[], stopped: CutOffTeam[], ready: boolean, updated: boolean): Slot {
+  if (needing.length) return { kind: "needs", teams: needing };
+  if (stopped.length) return { kind: "stopped", cut: stopped[0] };
+  if (ready) return { kind: "ready" };
+  if (updated) return { kind: "updated" };
+  return null;
+}
+
 const keyOf = (r: Row) => (r.kind === "folder" ? `folder:${r.name}` : `team:${r.team.name}`);
 const inFolder = (r: Row) => (r.kind === "team" ? r.inFolder : null);
 const refOfKey = (key: string): Ref => (key.startsWith("folder:") ? { folder: key.slice(7) } : { team: key.slice(5) });
@@ -101,12 +123,13 @@ export default function Shell() {
   const [justStarted, setJustStarted] = useState<string | null>(null);
   const [merged, setMerged] = useState<MergeResult | null>(null);
   const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
+  const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const musicians = useMusicianMode();
+  const update = useUpdateState();
   const [refocus, setRefocus] = useState<string | null>(null); // a row moved by Alt+arrow keeps focus
   useLayoutEffect(() => {
     if (!refocus) return;
@@ -238,13 +261,25 @@ export default function Shell() {
     setMerged(null);
     try {
       await reviewUndo(m.undo);
-      setNotice(`Undone. ${m.role}'s work is back, ready to review.`);
+      setNotice(`Undone. ${m.role}’s work is back, ready to review.`);
       setUndone((u) => ({ role: m.role, nonce: (u?.nonce ?? 0) + 1 }));
     } catch (e) {
       setNotice(errorText(e));
     }
   };
 
+  const undoDiscard = async (d: { role: string; undo: string }) => {
+    setDiscarded(null);
+    try {
+      await activityUndo(d.undo);
+      setNotice(`Undone. ${d.role}’s work is back, ready to review.`);
+      setUndone((u) => ({ role: d.role, nonce: (u?.nonce ?? 0) + 1 }));
+    } catch (e) {
+      setNotice(errorText(e));
+    }
+  };
+
+  const brief = () => { setBriefing(true); void tickStep("rules"); };
   const settingsButton = (
     <button type="button" className="bar-action" onClick={() => { setSettingsAt(undefined); setSettings(true); }}>Settings</button>
   );
@@ -255,8 +290,12 @@ export default function Shell() {
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
   const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
-  // Another team needs you: a coral dot by the machine name (Paper "another team needs you").
-  const otherNeeds = teamsByMachine(snap, names, listed).some(([, g]) => g.teams.some((t) => t.name !== team && t.needs > 0));
+  // Paper "another team needs you" and "Team cut off": the notice slot after the switcher. A team cut off while another
+  // runs is offered there; with no team running the panel offers it in full.
+  const needing = teamsByMachine(snap, names, listed).flatMap(([, g]) => g.teams).filter((t) => t.name !== team && t.needs > 0);
+  const cutOff = snap?.cut_off ?? [];
+  const stoppedTeams = team ? cutOff.filter((t) => !t.live) : [];
+  const slot = slotOf(needing, stoppedTeams, update?.state === "ready" && !!update.version, !!update?.updated);
   const canStop = shown === "window" && started && !away && !covered;
   const canStopAll = !covered && (snap?.teams ?? []).some((t) => t.state === "live" && !t.machine);
   useEffect(() => { void stopMenu(canStop, canStopAll).catch(() => {}); }, [canStop, canStopAll]);
@@ -277,14 +316,6 @@ export default function Shell() {
     return () => offs.forEach((off) => void off.then((f) => f()));
   }, []);
   const openWindow = (t: string) => void windowNew(t).catch((e) => setNotice(errorText(e)));
-  const stop = async () => {
-    setStopping(false);
-    try {
-      await stopTeam(team!);
-    } catch (e) {
-      setNotice(errorText(e));
-    }
-  };
   const machines = teamsByMachine(snap, names, listed);
   const all = machines.flatMap(([, g]) => g.teams.map((t) => t.name));
   const fieldOk = (error: string | null) => (setFieldError(error), !error);
@@ -340,6 +371,7 @@ export default function Shell() {
                   if (!hidden && !fieldOk(nameError(saved, n))) return false;
                   save(hidden && "folder" in hidden ? moveTo(saved, all, t.name, hidden.folder) : newFolder(saved, all, t.name, trimName(n)));
                   setNaming(null);
+                  if (saving.current.read) void tickStep("folders"); // a team sorted into a folder
                   return true;
                 }} />
               : <MenuItem keepOpen onSelect={() => { setFieldError(null); setNaming(t.name); }}>New folder…</MenuItem>}
@@ -350,21 +382,13 @@ export default function Shell() {
       </MenuItem>
     );
   };
-  return (
-    <div className="shell">
-      {shown !== "first-run" && (
-        <div className="shell-bar" data-tauri-drag-region inert={covered}>
-          {/* Paper "agent selected (A)" top bar: the team switcher opens the This Mac menu. */}
-          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `Choose a team, ${HERE}`} label={<>
-            <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
-            <span className="team-name">{team ?? "Choose a team"}</span>
-            <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE}</span>{CHEVRON}
-          </>}>
+  // The This Mac menu: from the switcher, and from the notice slot when another team needs you.
+  const thisMac = <>
             <div {...reorder} onKeyDown={altArrow}>
               {machines.map(([machine, g], i) => (
                 <div key={machine} role="group" aria-label={`On ${machine}`} data-machine={machine}>
                   {i > 0 && <MenuDivider />}
-                  <MenuHeading aside={machine === HERE ? undefined : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
+                  <MenuHeading aside={machine === HERE ? "Ready now" : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
                   {arrange(g.teams, saved).map((r) => (
                     <div key={keyOf(r)} data-reorder={keyOf(r)} data-in={inFolder(r) ?? undefined} className={rowClass(r, machine)}
                       style={lifted(r) ? { transform: "translate(6px, -8px)" } : undefined}>
@@ -378,22 +402,36 @@ export default function Shell() {
             {names.length > 0 && <MenuDivider />}
             <MenuItem hint="⌘N" onSelect={() => setCreating(true)}>New team…</MenuItem>
             <MenuItem onSelect={() => setConnecting(true)}>Connect a machine…</MenuItem>
-            {started && !away && <><MenuDivider /><MenuItem hint="⌘." onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem></>}
+            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem></>}
+  </>;
+  return (
+    <div className="shell">
+      {shown !== "first-run" && (
+        <div className="shell-bar" data-tauri-drag-region inert={covered}>
+          {/* Paper "agent selected (A)" top bar: the team switcher opens the This Mac menu. */}
+          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `No team running, ${HERE}`} label={<>
+            <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
+            <span className="team-name">{team ?? "No team running"}</span>
+            <span className="where">{row?.machine ?? HERE}</span>{CHEVRON}
+          </>}>
+            {thisMac}
           </MenuButton>
+          {slot?.kind === "needs" && (
+            <MenuButton className="slot-pill needs" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} label={<>
+              <StatusMark state="needs" />
+              <span>{slot.teams.length === 1 ? <>{slot.teams[0].name} needs you · {slot.teams[0].needs}</>
+                : <>{slot.teams.length} teams need you · {slot.teams.reduce((n, t) => n + t.needs, 0)}</>}</span>{CHEVRON}
+            </>}>
+              {thisMac}
+            </MenuButton>
+          )}
+          {slot?.kind === "stopped" && <StoppedPill cut={slot.cut} onBack={startedTeam} onNote={setNotice} />}
+          {slot?.kind === "ready" && <UpdateNotice />}
+          {slot?.kind === "updated" && <UpdatedNotice />}
           <div className="shell-grow" data-tauri-drag-region />
           <div className="shell-actions">
-            {started && <button type="button" className="bar-action" disabled={away} onClick={() => setBriefing(true)}>Team brief</button>}
+            {started && <button type="button" className="bar-action" disabled={away} onClick={brief}>Team brief</button>}
             {started && <Key size="sm" disabled={away} onClick={() => setAdding(true)}>+ Add agent</Key>}
-            <MenuButton className="bar-action" align="end" label="Appearance">
-              <MenuHeading>Look</MenuHeading>
-              <MenuItem checked>Dark</MenuItem>
-              <MenuItem checked={false} disabled hint="Coming soon">Light</MenuItem>
-              <MenuDivider />
-              <MenuHeading>Musicians</MenuHeading>
-              {(["animated", "still", "off"] as MusicianMode[]).map((m) => (
-                <MenuItem key={m} checked={musicians === m} onSelect={() => setMusicianMode(m)}>{m[0].toUpperCase() + m.slice(1)}</MenuItem>
-              ))}
-            </MenuButton>
             {settingsButton}
           </div>
         </div>
@@ -406,21 +444,26 @@ export default function Shell() {
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
-          <Window team={team} cutOff={snap?.cut_off ?? []} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
+          <Window team={team} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
-            onMerged={(m) => { setNotice(""); setMerged(m); }} onDiscarded={setNotice} undone={undone}
+            onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
-            onStopTeam={canStop ? () => setStopping(true) : undefined} />
+            onStopTeam={canStop ? () => setStopping(true) : undefined}
+            onTeamBrief={started && !away ? brief : undefined} />
         </div>
       )}
       {merged && (
         <Notice key={merged.undo} ms={10_000} onDone={() => setMerged(null)}
           action={<button type="button" onClick={() => undo(merged)}>Undo</button>}>
-          Merged <strong>{merged.role}</strong> into {merged.base}. {merged.problem ?? `Its copy was cleaned up${merged.preview_stopped ? " and its preview stopped" : ""}.`}
-          {merged.stash && <> Your own changes were set aside as “{merged.stash}”.</>} You can undo it for 24 hours.
+          Merged <strong>{merged.role}</strong> into {merged.base}.{merged.problem && <> {merged.problem}</>}
+          {merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
         </Notice>
+      )}
+      {discarded && (
+        <Notice key={discarded.undo} ms={10_000} onDone={() => setDiscarded(null)}
+          action={<button type="button" onClick={() => undoDiscard(discarded)}>Undo</button>}>{discarded.text}</Notice>
       )}
       {notifyOff && (
         <Notice ms={30_000} onDone={() => setNotifyOff(false)}
@@ -443,12 +486,12 @@ export default function Shell() {
         <NewTask team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
           onClose={(added, note) => {
             setTasking(false);
-            if (added) setBoardKey((k) => k + 1);
+            if (added) { setBoardKey((k) => k + 1); void tickStep("board"); }
             if (note) setNotice(note);
           }} />
       )}
       {stopping && team && (
-        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} stop={stop} onClose={() => setStopping(false)} />
+        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} />
       )}
       {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(
@@ -465,5 +508,18 @@ export default function Shell() {
           }} />
       )}
     </div>
+  );
+}
+
+/** Paper "Team cut off" with another team running: "docs-site stopped ⌄" in the notice slot, its menu offering it back. */
+function StoppedPill({ cut, onBack, onNote }: { cut: CutOffTeam; onBack: (team: string) => void; onNote: (text: string) => void }) {
+  const n = cut.agents.length;
+  const run = (call: () => Promise<unknown>, done?: () => void) => void call().then(done, (e) => onNote(errorText(e)));
+  return (
+    <MenuButton className="slot-pill" label={<><span><code>{cut.team}</code> stopped</span>{CHEVRON}</>}>
+      <MenuItem strong detail={n === 1 ? "1 agent goes back to its conversation, with its changes." : `${n} agents go back to their conversations, with their changes.`}
+        onSelect={() => run(() => teamBringBack(cut.team), () => onBack(cut.team))}>Bring the team back</MenuItem>
+      <MenuItem onSelect={() => run(() => teamLeaveStopped(cut.team))}>Leave it stopped</MenuItem>
+    </MenuButton>
   );
 }

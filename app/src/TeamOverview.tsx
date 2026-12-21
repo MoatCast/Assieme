@@ -8,7 +8,7 @@ import { dayKey, sentence, tokens } from "./format";
 import { useMusicianMode } from "./musicianMode";
 import Stage, { useStageShown } from "./Stage";
 import TodayTimeline from "./TeamMap";
-import { AssiemeBadge, Key, TextAction } from "./ui";
+import { AssiemeBadge, Key, StatusMark, TextAction } from "./ui";
 import "./TeamOverview.css";
 import { clock, plural } from "./format";
 
@@ -140,12 +140,12 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
           {fixes.length > 0 && <button type="button" className="overview-link strong" onClick={onSeeAll}>See all in Activity ›</button>}
         </div>
         {todays.filter((r) => !FIXES.includes(r.action)).slice(0, 3).map((r, i) => (
-          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{r.title}</span><span className="done">✓ Done</span></div>
+          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{r.title}</span><span className="done"><StatusMark state="done" />Done</span></div>
         ))}
         {fixes.slice(0, 3).map((r, i) => <FixRow key={r.id ?? i} row={r} team={team} onChanged={onRefresh} />)}
         {starting && (
           <>
-            <div className="overview-step"><span className="fix-at" /><span className="grow">Watching your agents</span><span className="done">✓ Watching</span></div>
+            <div className="overview-step"><span className="fix-at" /><span className="grow">Watching your agents</span><span className="done"><StatusMark state="done" />Watching</span></div>
             <p className="overview-explain">When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own and
               lists what it did here. If a fix doesn’t work, Assieme pauses the agent and asks you.</p>
           </>
@@ -154,9 +154,9 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
           <div className="overview-watching">
             <span className="watching-head"><AssiemeBadge /> Watching {plural(live.length, "agent")}</span>
             <span className="watching-checks">
-              <span><b>✓</b> Every agent making progress</span>
-              <span><b>✓</b> No refused commands</span>
-              <span><b>✓</b> No agent’s memory is full</span>
+              <span><StatusMark state="done" />Every agent making progress</span>
+              <span><StatusMark state="done" />No refused commands</span>
+              <span><StatusMark state="done" />No agent’s memory is full</span>
             </span>
           </div>
         )}

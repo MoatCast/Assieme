@@ -41,3 +41,16 @@
 .cm-line.ok .ui-text-action { color: var(--color-text); }
 .cm-detail { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-body) var(--font-code); }
 .cm-row-actions { display: flex; align-items: center; gap: var(--spacing-3_5); padding-top: var(--spacing-1_5); }
+
+/* Paper "Connect a machine: the host key and the install" (19 Dec): the title with its ×, a fingerprint or command box,
+   and the install's steps. */
+.cm-title { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); }
+.cm-title h2 { display: flex; align-items: center; gap: var(--spacing-2); }
+.cm-box { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row);
+  background: var(--color-ground); box-shadow: inset 0 0 0 1px var(--color-border); overflow-wrap: anywhere; }
+.cm-box code { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
+.cm-box-label { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.cm-command { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--spacing-3); padding-right: var(--spacing-1); }
+.cm-line.mute, .cm-steps .mute { color: var(--color-text-mute); }
+.cm-steps p { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.cm-steps p.cm-note { display: block; padding-top: var(--spacing-1); color: var(--color-text-mute); }

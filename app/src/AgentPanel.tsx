@@ -3,7 +3,7 @@
 // card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
@@ -15,7 +15,7 @@ import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { AssiemeBadge, CheckRow, IconButton, Key, Sheet, Spinner, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
+import { AssiemeBadge, CheckRow, IconButton, Key, Notice, Sheet, Spinner, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -173,7 +173,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -205,11 +205,15 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   mark?: { on: boolean; toggle: () => void };
   /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
   onActivity?: () => void;
+  /** A merge from the finished card (its claim check answered). */
+  onMerged?: (m: MergeResult) => void;
 }) {
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
+  const [sentClosed, setSentClosed] = useState(false); // its Notice was closed; the card stays answered
+  useEffect(() => setSentClosed(false), [sent]);
   const [hinted, setHinted] = useState<Sent | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [replied, setReplied] = useState<Sent | null>(null);
@@ -293,7 +297,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
     return (
       <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
-        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} queue={queue}
+        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue}
         keys={<>
           {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
           {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
@@ -304,17 +308,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   };
   const card = (() => {
     if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;
-    if (sent) {
-      const canUndo = sent.held && sent.held.until > Math.max(now, Date.now());
-      return (
-        <p className="panel-said sent" role="status">
-          <span className="ok">✓ Sent to <code>{role}</code> at {sent.at}:</span> “{sent.label}”
-          {canUndo && <> <TextAction onClick={() => void undo(sent.held!)}>Undo</TextAction></>}
-        </p>
-      );
-    }
+    if (sent) return null; // answered: the Notice below says what went (Paper "after answering")
     if (hinted?.waiting) return <div className="panel-said sent"><HeldLine /></div>;
-    if (hinted) return <p className="panel-said sent" role="status"><span className="ok">✓ Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
+    if (hinted) return <p className="panel-said sent" role="status"><span className="ok"><StatusMark state="done" />Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
     if (failed)
       return (
         <div className="panel-card needs" data-testid="card" data-card>
@@ -326,7 +322,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <div className="card-buttons">
             {/sign/i.test(failed.reason) ? <SignIn team={team} pane={pane} onChanged={onChanged} />
               : <Key kind="primary" onClick={() => void act(() => agentRestart(team, role))}>Try again</Key>}
-            <Key onClick={() => setRemoving(true)}>Remove agent</Key>
+            <Key onClick={() => setRemoving(true)}>Remove agent…</Key>
           </div>
         </div>
       );
@@ -353,11 +349,13 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       const who = pane.fix.budget ? "Paused at the daily limit"
         : asking ? `${role} is asking you${time}` + (holding ? ` · ${holding}` : "")
         : `${role} ${pane.state === "stuck" ? "looks stuck" : "has work waiting"}${time}`;
+      const recommended = pane.fix.buttons.find((b) => b.recommended)?.label;
       const big = asking ? `“${pane.fix.text}”` : pane.fix.budget ? pane.fix.text : pane.detail ? sentence(pane.detail) : pane.fix.text;
       return (
         <div className="panel-card needs" data-testid="card" data-card>
           <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>
           <div className="card-big">{big}</div>
+          {asking && recommended && <p className="card-sub card-rec">Recommended by the agent: <b>{recommended}</b></p>}
           {pane.why && !pane.fix.budget && <p className="card-sub card-why">Why: {withCode(pane.why)}</p>}
           {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
           {pane.command && <pre className="card-code">{pane.command}</pre>}
@@ -406,6 +404,12 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       {note && <p className="panel-note" role="alert">{note}</p>}
       {!watchOnly && <UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} />}
       {card}
+      {sent && !sentClosed && (
+        <Notice key={`${sent.at}/${sent.label}`} onDone={() => setSentClosed(true)}
+          action={sent.held && sent.held.until > Math.max(now, Date.now()) ? <TextAction size="sm" onClick={() => void undo(sent.held!)}>Undo</TextAction> : undefined}>
+          Sent to <code>{role}</code> at {sent.at}: “{sent.label}”
+        </Notice>
+      )}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
           onFocus={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>("textarea")?.focus()}>

@@ -83,3 +83,32 @@ test("a run without counts reads tests pass or tests fail, and any other state i
   expect(text("failed")).toBe("Committed 7a43a7a9 · tests fail");
   expect(text("running")).toBe("Committed 7a43a7a9");
 });
+
+test("the claim check: Checking on main… while the tests run there, then Merge into main or Merge with the failing test", async () => {
+  const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null };
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } });
+  const onMerged = vi.fn();
+  await show({ onMerged });
+  expect(document.querySelector(".finished-claim")!.textContent).toBe("Not checked yet: “already failing on main”. Assieme is running test_retry_jitter on main.");
+  expect(screen.getByRole("button", { name: "Review changes" }).className).toContain("primary");
+  expect(screen.getByRole("button", { name: "Checking on main…" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
+  document.body.innerHTML = "";
+
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewMerge.mockResolvedValue({ role: "builder-2", base: "main", problem: null, undo: "u1" });
+  await show({ onMerged });
+  expect(document.querySelector(".finished-claim")!.textContent).toBe("Matches: the test fails on main too.");
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false);
+  expect(onMerged).toHaveBeenCalledWith({ role: "builder-2", base: "main", problem: null, undo: "u1" });
+  document.body.innerHTML = "";
+
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  await show({ onMerged });
+  expect(document.querySelector(".finished-claim")!.textContent).toBe("Does not match: the test passes on main.");
+  fireEvent.click(screen.getByRole("button", { name: "Merge with 1 failing test" }));
+  await flush();
+  expect(b.reviewMerge).toHaveBeenLastCalledWith("shop", "builder-2", "7a43a7a9ff", true);
+});

@@ -21,9 +21,11 @@ test("the outcome sits under the sentence, with a mark as well as a colour", () 
   const { rerender } = render(<FixRow row={fixRow("a", "checking", "14:22")} />);
   expect(screen.getByText("Checking").className).toContain("checking");
   rerender(<FixRow row={fixRow("a", "still_stuck", "14:22")} />);
-  expect(screen.getByText("! Still stuck").className).toContain("still_stuck");
+  expect(screen.getByText("Still stuck").className).toContain("still_stuck");
+  expect(screen.getByText("Still stuck").querySelector(".ui-mark")).not.toBeNull();
   rerender(<FixRow row={fixRow("a", "fixed", "14:22")} />);
-  expect(screen.getByText("✓ Fixed").className).toContain("fixed");
+  expect(screen.getByText("Fixed").className).toContain("fixed");
+  expect(screen.getByText("Fixed").querySelector(".ui-mark")).not.toBeNull();
 });
 
 test("a row with nothing measured shows its title", () => {

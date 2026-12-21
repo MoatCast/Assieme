@@ -24,7 +24,7 @@ test("spoken name", () => {
 test("a stuck agent with a fix being checked is under Working, in Assieme's words", () => {
   const m = model(MAP({ panes: [pane("builder-3", { state: "stuck" })], done: [fixRow("builder-3", "checking", "14:22")] }), [], [], {});
   expect(m.needs).toEqual([]);
-  expect(m.working[0]).toMatchObject({ role: "builder-3", dot: "assieme", line: "Assieme: try another way", tone: "assieme", spinner: true, right: "" });
+  expect(m.working[0]).toMatchObject({ role: "builder-3", dot: "assieme", line: "Assieme is helping it", tone: "assieme", spinner: true, right: "" });
 });
 
 test("a stuck agent with no automatic fix pending needs you, with the fix's words", () => {
@@ -83,7 +83,7 @@ test("Assieme's line says what it fixed today, or that it is watching", () => {
 
 test("a fix that worked in the last minutes shows on the row", () => {
   const m = model(MAP({ panes: [pane("builder-3")] }), [], [], { "builder-3": "14:02" });
-  expect(m.working[0]).toMatchObject({ line: "✓ Fixed by Assieme at 14:02", tone: "fixed" });
+  expect(m.working[0]).toMatchObject({ line: "Fixed by Assieme at 14:02", tone: "fixed" });
 });
 
 test("an agent being added shows as starting under Working", () => {
@@ -176,6 +176,19 @@ test("Start again after a failed start shows the new start, not the old failure"
   const m = model(MAP({ stopped: true, panes: [] }), [], [failed, again], {});
   expect(m.needs).toEqual([]);
   expect(m.working[0]).toMatchObject({ role: "builder", line: "Starting…" });
+});
+
+test("a whole team that didn't start: Not started, why, and no stopped team (Paper, 19 Dec)", () => {
+  const cause = { kind: "project_missing" as const, at: new Date(2026, 11, 21, 14, 30).toISOString(), steps: [] };
+  const s = starting([{ role: "builder", state: "failed" }, { role: "reviewer", state: "failed" }],
+    { done: true, error: "The project folder isn't there.", cause, project: "/Users/me/code/checkout-service" });
+  const m = model(MAP({ stopped: true, panes: [] }), [], [s], {});
+  expect(m).toMatchObject({ verdict: "The team didn’t start", counts: "2 agents not started", stopped: false,
+    assieme: "Assieme looked for the project folder", note: "Not found at 14:30", needs: [] });
+  expect(m.failed).toMatchObject({ project: "/Users/me/code/checkout-service", cause });
+  expect(m.notStarted.map((r) => [r.role, r.line])).toEqual([["builder", "Waiting for the project folder"], ["reviewer", "Waiting for the project folder"]]);
+  // an agent that runs means the team did start: its failed agents are under Needs you as before
+  expect(model(MAP({ panes: [pane("builder")] }), [], [s], {}).failed).toBeNull();
 });
 
 test("a stopped team summarises its run", () => {

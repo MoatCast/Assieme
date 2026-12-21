@@ -1,11 +1,11 @@
 // Needs you pieces of the agent panel (Paper "Main window": Needs you: reason line, Not a problem, one card for several
 // agents, usage, 11 Dec): Not a problem, one card for agents stopped by one cause, and the plan usage warning.
 import { useState } from "react";
-import { agentHint, needsDismiss, paneAct, teamMoveKind, type Done, type Limit, type Pane } from "./bridge";
+import { agentHint, needsDismiss, paneAct, teamMoveKind, type Done, type Limit, type Pane, type PaneButton } from "./bridge";
 import { ReplyField, type Sent } from "./FixButtons";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
-import { AnswerKeys, CheckRow, Key, TextAction, withCode } from "./ui";
+import { AnswerKeys, CheckRow, Key, StatusMark, TextAction, withCode } from "./ui";
 import { andList, clock, errorText, sentence } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -56,10 +56,11 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
   const kind = kinds.size === 1 ? `${kindName(first.agent)} ` : "";
   const oldest = Math.max(...group.map((p) => p.since_s ?? 0));
   const since = oldest ? ` · since ${clock(new Date(Date.now() - oldest * 1000))}` : "";
-  const shared = first.fix!.buttons.find((b) => b.kind !== "reply" && b.id !== "hint");
+  const shared = first.fix!.buttons.find((b) => b.kind !== "reply" && b.kind !== "deny" && b.id !== "hint");
+  const deny = first.fix!.buttons.find((b) => b.kind === "deny");
   const all = n === 2 ? "both" : `all ${word(n)}`;
 
-  const press = async () => {
+  const press = async (shared?: PaneButton) => {
     if (!shared) return;
     setBusy(true);
     try {
@@ -90,16 +91,18 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
       <p className="card-sub">{andList(group.map((p) => p.role))} each stopped the same way. One answer goes to {all}.</p>
       {note && <p className="card-note" role="alert">{note}</p>}
       {done && (done.waiting ? <HeldLine /> : <CheckRow state="done">Sent “{done.label}” to {all}</CheckRow>)}
-      {replied && (replied.waiting ? <HeldLine /> : <p className="reply-sent" role="status">✓ Sent your reply to {all} at {replied.at}.</p>)}
+      {replied && (replied.waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply to {all} at {replied.at}.</p>)}
       {replying ? (
         <ReplyField reply team={team} role={first.role} send={sendAll} label={<>Sends your reply to {all} as if typed in their terminals.</>}
           onCancel={() => setReplying(false)} onSent={(s) => { setReplying(false); setReplied(s); onChanged(); }} />
       ) : (
         <div className="card-buttons">
-          {shared && !done && <AnswerKeys answers={[shared.label]} disabled={busy} onAnswer={() => void press()} />}
+          {shared && !done && <AnswerKeys answers={[shared.label]} disabled={busy} ask={first.fix!.ask ?? "question"}
+            recommended={shared.recommended ? 0 : undefined} onAnswer={() => void press(shared)} />}
           <TextAction className="reply" onClick={() => setReplying(true)}>Write one reply to {all}</TextAction>
           <span className="grow" />
-          <NotAProblem team={team} panes={group} onChanged={onChanged} onNote={setNote} />
+          {deny ? <TextAction className="soft" disabled={busy || !!done} onClick={() => void press(deny)}>{deny.label}</TextAction>
+            : <NotAProblem team={team} panes={group} onChanged={onChanged} onNote={setNote} />}
         </div>
       )}
     </div>

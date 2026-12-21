@@ -232,7 +232,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
       {pv.sheet}
       {held && (
         <Toast onUndo={() => void undo()} onClose={() => setHeld(null)}>
-          ✓ Sent to <span className="mono">{held.role}</span> at {held.at}: “{held.text}”
+          Sent to <span className="mono">{held.role}</span> at {held.at}: “{held.text}”
         </Toast>
       )}
     </div>

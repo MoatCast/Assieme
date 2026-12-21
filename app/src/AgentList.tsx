@@ -5,7 +5,7 @@ import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
-import { AssiemeBadge, IconButton, Spinner } from "./ui";
+import { AssiemeBadge, IconButton, Spinner, StatusMark } from "./ui";
 import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
@@ -55,7 +55,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
         <Face team={team} row={row} />
         <span className="row-lines">
           <span className="row-name" title={row.role}>{row.role}</span>
-          <span className={`row-line ${row.tone}`}>{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>
+          <span className={`row-line ${row.tone}`}>{row.tone === "fixed" && <StatusMark state="done" />}{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>
         </span>
         {trailing}
         {(marked || !trailing) && <span className="row-mark" />}
@@ -150,17 +150,19 @@ function useHeld(model: ListModel, team: string | null | undefined) {
 function doneSummary(done: (Row | Group)[]) {
   const rows = done.flatMap((x) => (isGroup(x) ? x.rows : [x]));
   const names = done.map((x) => (isGroup(x) ? x.name : x.role));
-  const review = rows.reduce((n, r) => n + (r.review ?? 0), 0);
-  return { count: rows.length, names, review };
+  const toReview = rows.filter((r) => r.review).map((r) => r.role);
+  return { count: rows.length, names, toReview };
 }
 
 /** The row being dragged out of the list (Paper "More windows 5"). */
 const Dragging = createContext<string | null>(null);
 
-export default function AgentList({ team, model, selected, views, marks, onSelect, children, empty, answeredAt }: {
+export default function AgentList({ team, model, selected, views, marks, onSelect, children, empty, answeredAt, start }: {
   team?: string | null;
   model: ListModel;
   selected: Selection;
+  /** Above the views: the Getting started card. */
+  start?: ReactNode;
   /** The views' counts; none when no team runs (the list is its heading alone). */
   views?: Record<View, string>;
   marks?: Marks;
@@ -226,9 +228,10 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
         <Dragging.Provider value={dragging}>
         <div className="agent-sections" ref={sections} data-testid="agent-sections" {...drag}
           onPointerMove={(e) => { hold(); drag.onPointerMove(e); }} onPointerLeave={release}>
+          <Section team={team} label="Not started" cls="" items={shown.notStarted ?? []} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} marks={marks} selected={selected} onSelect={onSelect} />
-          <Section team={team} label={shown.toReview ? `Done · ${shown.toReview} to review` : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
+          <Section team={team} label={shown.toReview > 1 ? `To review · ${shown.toReview}` : shown.toReview ? "To review" : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
             onSelect={onSelect} at={doneAt} action={shown.order.length > 1 && (
               <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
             )} />
@@ -237,11 +240,12 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
       )}
       {!empty && doneHidden && d.count > 0 && (
         <button type="button" className="list-more" onClick={() => doneAt.current?.scrollIntoView({ block: "nearest" })}>
-          <span>{d.count} in Done: {d.names.map((n, i) => <span key={n}>{i ? (i === d.names.length - 1 ? " and " : ", ") : ""}<code>{n}</code></span>)}
-            {d.review ? `, ${d.review} to review` : ""}</span>
+          <span>{d.toReview.length ? `${d.toReview.length} to review: ` : `${d.count} in Done: `}
+            {(d.toReview.length ? d.toReview : d.names).map((n, i, all) => <span key={n}>{i ? (i === all.length - 1 ? " and " : ", ") : ""}<code>{n}</code></span>)}</span>
           <span aria-hidden="true">↓</span>
         </button>
       )}
+      {start}
       {views && <div className="list-views">
         {VIEWS.map((v) => {
           const on = selected.kind === "view" && selected.view === v.view;

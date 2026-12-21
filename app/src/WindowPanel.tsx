@@ -1,24 +1,26 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { teamStartAgain, type Pane, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
+import { pickFolder, teamSetProject, teamStartAgain, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
 import Board from "./Board";
 import { heldFor } from "./FixRow";
-import { dayKey } from "./format";
+import { clock, dayKey, errorText } from "./format";
+import { shortPath } from "./ProjectStep";
 import { failedStart, ran, type ListModel } from "./listModel";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import type { Delivery } from "./MessageWaiting";
 import Terminals from "./Terminals";
 import { Key, StatusMark, TextAction, withCode } from "./ui";
+import { useState } from "react";
 import Unreachable from "./Unreachable";
 
 /** A row with no pane yet (an agent still starting) still opens a panel. */
 export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, merged, full, setFull,
-  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes }: {
+  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
@@ -31,6 +33,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
+  onMerged?: (m: MergeResult) => void;
 }) {
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
@@ -43,7 +46,10 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       {review}
       {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
       {!review && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status"><StatusMark state="done" />{merged.text}</p>}
-      {!review && selectedPane && (
+      {!review && model.failed && (selectedPane || view === "overview") && (
+        <TeamFailed team={team} agents={model.notStarted.length} failed={model.failed} onChanged={refresh} />
+      )}
+      {!review && !model.failed && selectedPane && (
         <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull}
           watchOnly={map.found && !map.run_by_assieme}
           fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === dayKey())}
@@ -53,7 +59,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onChanged={refresh} onReview={onReview} answered={answered} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
-          onActivity={() => onSelect({ kind: "view", view: "activity" })} />
+          onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} />
       )}
       {view === "overview" && model.stopped && (
         <div className="panel-empty">
@@ -68,7 +74,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
         </div>
       )}
-      {view === "overview" && !model.stopped && (
+      {view === "overview" && !model.stopped && !model.failed && (
         <TeamOverview team={team} map={map} waiting={waiting} starting={model.starting} selected={null}
           onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />
@@ -81,7 +87,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
         <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map.nodes.map((n) => n.role)} onNewTeam={onNewTeam} onNewTask={onNewTask}
           onOpenTerminal={onSelectAgent} onReview={onReview} />
       )}
-      {view === "activity" && <Activity team={team} />}
+      {view === "activity" && <Activity team={team} roles={map.nodes.map((n) => n.role)} />}
     </>
   );
 }
@@ -99,5 +105,50 @@ export function ReadyToReview({ title, rows, onReview }: { title: string; rows: 
         </div>
       ))}
     </section>
+  );
+}
+
+/** Paper "Whole team failed to start" (19 Dec): why, what Assieme did, and Choose the folder… or Try again. */
+function TeamFailed({ team, agents, failed, onChanged }: { team: string; agents: number; failed: NonNullable<ListModel["failed"]>; onChanged: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const missing = failed.cause.kind === "project_missing";
+  const run = async (call: () => Promise<unknown>) => {
+    setBusy(true);
+    setNote("");
+    try {
+      await call();
+      onChanged();
+    } catch (e) {
+      setNote(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const choose = async () => {
+    const folder = await pickFolder().catch(() => null);
+    if (folder) await run(() => teamSetProject(team, folder));
+  };
+  return (
+    <div className="agent-panel">
+      <div className="panel-head"><div className="panel-who"><h2>{team}</h2><p>Team of {agents} · This Mac</p></div></div>
+      <div className="panel-lower team-failed">
+        <div className="panel-card needs" data-testid="card" data-card>
+          <div className="card-who needs"><i className="card-dot" /><span>Didn’t start at {clock(new Date(failed.cause.at))}</span></div>
+          <div className="card-big">{missing ? "The project folder isn’t there." : withCode(failed.error ?? "")}</div>
+          {missing && <p className="card-sub">{shortPath(failed.project)} was moved, renamed, or is on a disk that isn’t connected. No agent started, and the project’s files are unchanged.</p>}
+          {note && <p className="card-note" role="alert">{note}</p>}
+          <div className="card-buttons">
+            {missing && <Key kind="primary" disabled={busy} onClick={() => void choose()}>Choose the folder…</Key>}
+            <Key kind={missing ? "secondary" : "primary"} disabled={busy} onClick={() => void run(() => teamStartAgain(team))}>Try again</Key>
+          </div>
+        </div>
+        {failed.cause.steps.length > 0 && (
+          <ul className="team-failed-steps" aria-label="What Assieme did">
+            {failed.cause.steps.map((x) => <li key={x.text}><StatusMark state={x.state} />{withCode(x.text)}</li>)}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

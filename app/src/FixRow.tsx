@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, Spinner, withCode } from "./ui";
+import { AssiemeBadge, Key, Spinner, StatusMark, withCode } from "./ui";
 import "./FixRow.css";
 import { errorText, lowerFirst, tokens } from "./format";
 
@@ -36,9 +36,9 @@ export function heldFor(row: ActivityRow, panel?: string): string | null {
 export function OutcomeTag({ row }: { row: ActivityRow }) {
   if (!row.outcome) return null;
   if (row.outcome === "checking") return <span className="outcome-tag checking"><Spinner label={null} />Checking</span>;
-  if (row.outcome === "fixed") return <span className="outcome-tag fixed">✓ Fixed</span>;
+  if (row.outcome === "fixed") return <span className="outcome-tag fixed"><StatusMark state="done" />Fixed</span>;
   if (row.outcome === "stopped") return <span className="outcome-tag stopped">Stopped</span>;
-  return <span className="outcome-tag still_stuck">! Still stuck</span>;
+  return <span className="outcome-tag still_stuck"><StatusMark state="failed" />Still stuck</span>;
 }
 
 /** Send now: the messages held for a busy agent go to it at once. */

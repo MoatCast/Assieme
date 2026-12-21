@@ -3,8 +3,12 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const r = vi.hoisted(() => ({
   remoteHosts: vi.fn(), remoteTest: vi.fn(), remoteSetup: vi.fn(), remoteJob: vi.fn(), remoteTerminal: vi.fn(),
+  remoteTrustHost: vi.fn(), remoteInstallProgress: vi.fn(), remoteInstallStop: vi.fn(),
 }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...r }));
+// remote.test with the host key (B4) is in the bridge: the sheet tests through it
+vi.mock("./bridge", async (orig) => ({ ...(await orig<typeof import("./bridge")>()), remoteTestKey: r.remoteTest,
+  remoteTrustHost: r.remoteTrustHost, remoteInstallProgress: r.remoteInstallProgress, remoteInstallStop: r.remoteInstallStop }));
 vi.mock("./InstallSheet", () => ({ default: () => <div role="dialog" aria-label="Install" /> }));
 
 import ConnectMachine from "./ConnectMachine";
@@ -17,6 +21,7 @@ const has = (text: string) => (_: string, el: Element | null) => el?.textContent
 
 beforeEach(() => {
   vi.clearAllMocks();
+  r.remoteInstallProgress.mockResolvedValue({ done: 2, total: 5, eta_s: null });
   r.remoteHosts.mockResolvedValue({ ssh: [{ target: "gpu-box", address: "dev@10.0.4.12", from: "ssh" }, { target: "devbox", address: "dev:2222", from: "ssh" }], tailscale: [],
     machines: [{ name: "devbox", target: "devbox", state: "connected", set_up: true }] });
 });
@@ -29,20 +34,24 @@ test("pick a host, test, Assieme installs itself there with progress, then start
   screen.getByText("Already connected"); // devbox is set up already, and reached: no radio
   expect(screen.queryByRole("radio", { name: /devbox/ })).toBeNull();
   expect(screen.queryByText("Dev container or Codespace")).toBeNull(); // step 24, after the MVP
-  expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement)).toBeDisabled();
+  expect((screen.getByRole("button", { name: "Install and connect" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
   const steps = (state: string) => (["runtime", "assieme", "brain"] as const).map((id, i) => ({ id, state: i === 0 ? "done" : i === 1 ? state : "waiting" }));
   const job = (done: boolean) => ({ job: { target: "gpu-box", machine: "gpu-box", done, error: null, steps: steps(done ? "done" : "doing") } });
   r.remoteSetup.mockResolvedValue(job(false));
   r.remoteJob.mockResolvedValue(job(false)); // every poll (pollMs 1) answers "still installing" until the test says otherwise, however many fit before the asserts
   r.remoteTest.mockResolvedValueOnce({ result: "not_set_up", target: "gpu-box" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
   await flush();
   expect(r.remoteTest).toHaveBeenCalledWith("gpu-box");
   expect(r.remoteSetup).toHaveBeenCalledWith("gpu-box"); // the footer's "Next": it installs without another click
-  screen.getByText(has("Connected to gpu-box over SSH"));
-  screen.getByText(has("Installing Assieme’s service on gpu-box…"));
-  screen.getByText("Checking for Claude Code and Codex");
+  await flush();
+  screen.getByRole("dialog", { name: "Connecting gpu-box" });
+  screen.getByText(has("Connected over SSH; the host key matches"));
+  await screen.findByText(has("Installing Assieme’s background service · 40%")); // read on the first poll
+  screen.getByText(has("Check for Claude Code and Codex"));
+  screen.getByText(has("It goes into ~/.assieme on gpu-box and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done."));
+  screen.getByRole("button", { name: "Stop and remove the install" });
   r.remoteJob.mockResolvedValue(job(true));
   r.remoteTest.mockResolvedValue({ ...READY, result: "ready" });
   await screen.findByText(/is connected and appears in the This Mac menu\./);
@@ -56,7 +65,7 @@ test("a host typed by hand with its port is one ssh target; an unreachable one g
   fireEvent.change(screen.getByLabelText("Host"), { target: { value: "dev@10.0.4.12" } });
   fireEvent.change(screen.getByLabelText("Port"), { target: { value: "2222" } });
   r.remoteTest.mockResolvedValue({ result: "unreachable", target: "dev@10.0.4.12:2222", why: "ssh: connect to host 10.0.4.12 port 2222: Operation timed out" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
   await flush();
   expect(r.remoteTest).toHaveBeenCalledWith("dev@10.0.4.12:2222");
   screen.getByText(has("10.0.4.12 couldn’t be reached. Check the address and try again")); // an IP address stays whole, as the core names it
@@ -70,7 +79,7 @@ test("a refused key or a new host key is the person's, in Terminal; a changed ke
   await flush();
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
   r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box", why: "Permission denied, publickey" });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
   await flush();
   screen.getByText("gpu-box refused your SSH key (Permission denied, publickey).");
   r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box" }); // no key named: a password or a code
@@ -83,14 +92,26 @@ test("a refused key or a new host key is the person's, in Terminal; a changed ke
   r.remoteTest.mockResolvedValueOnce({ result: "new_host_key", target: "gpu-box" });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await flush();
-  screen.getByText(/This Mac hasn’t connected to gpu-box before/);
+  screen.getByText(/This Mac hasn’t connected to gpu-box before/); // an older service names no key: Terminal, as before
   screen.getByText(/never accepts a host key for you/);
-  r.remoteTest.mockResolvedValueOnce({ result: "host_key_changed", target: "gpu-box" });
+  const key = { type: "ED25519", fingerprint: "SHA256:q4Xv9Lr2", address: "10.0.4.12" };
+  r.remoteTest.mockResolvedValueOnce({ result: "new_host_key", target: "gpu-box", key });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await flush();
-  screen.getByText(/gpu-box isn’t the machine it was/);
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  screen.getByRole("button", { name: "Show the SSH output" });
+  screen.getByRole("dialog", { name: "Trust gpu-box?" });
+  screen.getByText(has("This is the first connection to gpu-box (10.0.4.12). Check that its host key matches the one the machine shows:"));
+  screen.getByText("ED25519 key fingerprint");
+  screen.getByText("SHA256:q4Xv9Lr2");
+  screen.getByText(has("On gpu-box, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub shows it. Assieme saves it in ~/.ssh/known_hosts and does not ask again."));
+  r.remoteTrustHost.mockResolvedValue({ ok: true });
+  r.remoteTest.mockResolvedValueOnce({ result: "host_key_changed", target: "gpu-box" });
+  fireEvent.click(screen.getByRole("button", { name: "Trust and connect" }));
+  await flush();
+  expect(r.remoteTrustHost).toHaveBeenCalledWith("gpu-box", "SHA256:q4Xv9Lr2");
+  screen.getByRole("dialog", { name: "gpu-box’s host key changed" });
+  screen.getByText(/Assieme did not connect and sent no data\.$/);
+  screen.getByText("ssh-keygen -R gpu-box");
+  expect(screen.getAllByRole("button").map((x) => x.textContent).filter(Boolean)).toEqual(["Copy command", "Close"]); // no way past it
 });
 
 test("no coding agent there: Set up a coding agent opens the install sheet", async () => {
@@ -99,7 +120,7 @@ test("no coding agent there: Set up a coding agent opens the install sheet", asy
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
   r.remoteTest.mockResolvedValueOnce({ ...READY, result: "ready",
     agents: { claude: { installed: false, signed_in: false }, codex: { installed: false, signed_in: false } } });
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
   await flush();
   screen.getByText(/No supported coding agent was found on/);
   fireEvent.click(screen.getByRole("button", { name: "Set up a coding agent" }));

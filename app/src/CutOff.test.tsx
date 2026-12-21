@@ -36,7 +36,7 @@ test.each([
   expect(screen.getByRole("heading", { name: line })).toBeInTheDocument();
   expect(screen.getByText("3 agents were running. Each can go back to its own conversation, with its changes.")).toBeInTheDocument();
   expect(row("lead").textContent).toBe("leadWas asking youWill ask again");
-  expect(row("builder").textContent).toBe("builderWas workingWill carry on. Has unsaved changes");
+  expect(row("builder").textContent).toBe("builderWas workingWill carry on. Has uncommitted changes");
   expect(row("reviewer").textContent).toBe("reviewerWas waiting for workWill wait");
 });
 

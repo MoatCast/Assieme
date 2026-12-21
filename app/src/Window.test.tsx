@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Pane, TeamMap } from "./bridge";
 import { dayKey } from "./format";
-import { MAP, Q, fixRow, pane } from "./test/fixtures/window";
+import { MAP, Q, fixRow, pane, starting } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
@@ -25,6 +25,7 @@ import { initialSelection } from "./useWindowSelection";
 import { listModel } from "./listModel";
 import { flush } from "./test/helpers";
 import windowCss from "./Window.css?raw";
+import listCss from "./AgentList.css?raw";
 
 const ASKING = MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") }),
   pane("builder-4", { state: "asking", since_s: 10, fix: Q("Go?") }), pane("builder-1")] });
@@ -68,7 +69,7 @@ test("clicking a row shows its agent, and a view its panel", async () => {
   await show(QUIET);
   fireEvent.click(screen.getByRole("button", { name: /tester, done/ }));
   expect(screen.getByTestId("panel-agent").textContent).toBe("tester");
-  fireEvent.click(screen.getByRole("button", { name: /Board/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Board/ }));
   expect(screen.getByTestId("panel-board")).toBeInTheDocument();
 });
 
@@ -320,7 +321,7 @@ test("announces a fix outcome politely", async () => {
   const live = screen.getByRole("status");
   expect(live.getAttribute("aria-live")).toBe("polite");
   expect(live.textContent).toContain("builder-3: Fixed by Assieme");
-  expect(screen.getByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeInTheDocument();
+  expect(screen.getByText(`Fixed by Assieme at ${hhmm}`)).toBeInTheDocument();
 });
 
 test("a new needs-you row is announced", async () => {
@@ -335,9 +336,9 @@ test("selecting a fixed row puts its line back to normal", async () => {
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })], done: [fixRow("builder-3", "fixed", "14:22", { outcome_at: hhmm })] }));
-  expect(screen.getByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeInTheDocument();
+  expect(screen.getByText(`Fixed by Assieme at ${hhmm}`)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^builder-3,/ }));
-  expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
+  expect(screen.queryByText(`Fixed by Assieme at ${hhmm}`)).toBeNull();
 });
 
 test("Review opens in the panel; Back returns to the agent; a merge says so until the selection changes", async () => {
@@ -589,7 +590,7 @@ test("only today's fixes count: yesterday's fix at this minute is not 'Fixed by 
   const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
   await show(MAP({ panes: [pane("builder-3", { detail: "Editing" })],
     done: [fixRow("builder-3", "fixed", hhmm, { outcome_at: hhmm, day: dayKey(yesterday) })] }));
-  expect(screen.queryByText(`✓ Fixed by Assieme at ${hhmm}`)).toBeNull();
+  expect(screen.queryByText(`Fixed by Assieme at ${hhmm}`)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^builder-3,/ }));
   expect(screen.getByTestId("panel-agent").getAttribute("data-fixes")).toBe("0");
 });
@@ -698,4 +699,59 @@ test("marks that can't be read are no marks", async () => {
   expect(marked("tester")).toBe(false);
   fireEvent.click(flag("tester"));
   expect(marked("tester")).toBe(true);
+});
+
+test("a whole team that didn't start: the card says why, Choose the folder… sets it and Try again starts again", async () => {
+  const cause = { kind: "project_missing" as const, at: new Date(2026, 11, 21, 14, 30).toISOString(), steps: [
+    { state: "done" as const, text: "Checked that Claude Code and Codex are signed in" },
+    { state: "failed" as const, text: "Looked for ~/code/checkout-service: not found" },
+    { state: "pending" as const, text: "Did not make the agents' copies; the team starts when the folder is found" }] };
+  const start = starting([{ role: "builder", state: "failed" }, { role: "reviewer", state: "failed" }],
+    { done: true, error: "The project folder isn't there.", cause, project: "/Users/me/code/checkout-service" });
+  b.teamMap.mockResolvedValue(MAP({ stopped: true, panes: [] }));
+  b.pickFolder.mockResolvedValue("/Users/me/code/checkout");
+  b.teamSetProject.mockResolvedValue({ team: "shop" });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  render(<Window team="shop" starting={[start]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} />);
+  await flush();
+  expect(screen.getByText("The team didn’t start")).toBeInTheDocument();
+  expect(screen.getAllByText("Not started")).toHaveLength(2); // the group, and the overview view's count
+  expect(screen.getByText("None running")).toBeInTheDocument();
+  const card = screen.getByTestId("card");
+  expect(within(card).getByText("Didn’t start at 14:30")).toBeInTheDocument();
+  expect(within(card).getByText("The project folder isn’t there.")).toBeInTheDocument();
+  expect(within(card).getByText(/^~\/code\/checkout-service was moved, renamed/)).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll(".ui-mark")).toHaveLength(3);
+  expect(within(card).getByRole("button", { name: "Choose the folder…" }).className).toContain("primary");
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Choose the folder…" })); });
+  expect(b.teamSetProject).toHaveBeenCalledWith("shop", "/Users/me/code/checkout");
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Try again" })); });
+  expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
+});
+
+test("at 750 × 800 (Paper's narrow window): a 264 px list, long names end in …, and the panel takes the rest without clipping", async () => {
+  const width = window.innerWidth, height = window.innerHeight;
+  Object.assign(window, { innerWidth: 750, innerHeight: 800 });
+  const style = document.createElement("style");
+  style.textContent = windowCss + listCss;
+  document.head.append(style);
+  try {
+    const long = "checkout-service-integration-builder-2";
+    await show(MAP({ panes: [pane(long, { state: "asking", since_s: 60, fix: Q("Flag or main?") }), pane("tester")] }));
+    const win = document.querySelector(".window")!;
+    expect(win.hasAttribute("data-narrow")).toBe(true);
+    expect(getComputedStyle(document.querySelector(".window-list")!).width).toBe("264px");
+    const name = screen.getAllByText(long).find((el) => el.classList.contains("row-name"))!;
+    const css = getComputedStyle(name);
+    expect([css.overflow, css.whiteSpace, css.textOverflow]).toEqual(["hidden", "nowrap", "ellipsis"]);
+    expect(name.getAttribute("title")).toBe(long); // the whole name on hover
+    expect(getComputedStyle(document.querySelector(".window-panel")!).minWidth).toBe("0px"); // shrinks instead of pushing past the window
+    Object.assign(window, { innerWidth: 1280 });
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(document.querySelector(".window")!.hasAttribute("data-narrow")).toBe(false);
+    expect(getComputedStyle(document.querySelector(".window-list")!).width).toBe("320px");
+  } finally {
+    style.remove();
+    Object.assign(window, { innerWidth: width, innerHeight: height });
+  }
 });

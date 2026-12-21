@@ -3,7 +3,7 @@
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
-import { PLAIN_TEXT, AnswerKeys, Key, TextAction } from "./ui";
+import { PLAIN_TEXT, AnswerKeys, Key, StatusMark, TextAction } from "./ui";
 import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 
@@ -41,7 +41,9 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const fix = pane.fix;
   const buttons = fix?.buttons ?? [];
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
-  const answers = buttons.filter((b) => b.kind !== "reply" || b.id === "hint");
+  const answers = buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny");
+  // a permission or sandbox request's "Don't allow" sits on the right, apart from the answers (Paper, 20 Dec)
+  const deny = buttons.find((b) => b.kind === "deny");
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
   const arrivedWith = useRef(answers.length);
@@ -78,8 +80,10 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
+  const rec = answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
     <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
+      ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
       disabled={pending || pressed === fix?.id || settling} onAnswer={(i) => void press(answers[i])} />
   );
   return (
@@ -93,13 +97,14 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}
-        {more}
+        {deny && <><span className="grow" /><TextAction className="soft" disabled={pending || pressed === fix?.id} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
+        {!deny && more}
       </div>
     </>
   );
 }
 
-export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status">✓ Sent your reply at {at}.</p>);
+export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply at {at}.</p>);
 
 export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
   <ReplyField reply team={team} role={role} draft={r.draft ?? ""} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />

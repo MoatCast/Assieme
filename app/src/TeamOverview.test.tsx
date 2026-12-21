@@ -103,7 +103,7 @@ test("what Assieme did: at most three rows, then See all in Activity", async () 
   const props = await show(MAP({ panes: [pane("a")], done, fixes_today: { fixed: 4, checking: 0 } }));
   const did = screen.getByTestId("assieme-today");
   expect(within(did).getByText("What Assieme did today: 4 fixed")).toBeInTheDocument();
-  expect(within(did).getAllByText("✓ Fixed")).toHaveLength(3);
+  expect(within(did).getAllByText("Fixed")).toHaveLength(3);
   fireEvent.click(within(did).getByRole("button", { name: "See all in Activity ›" }));
   expect(props.onSeeAll).toHaveBeenCalled();
   fireEvent.click(within(did).getByRole("button", { name: "Automatic fixes: on ›" }));
@@ -165,6 +165,6 @@ test("other teams' work to review sits at the bottom, only when there is some", 
 test("What Assieme did today leaves out earlier days", async () => {
   const y = new Date(); y.setDate(y.getDate() - 1);
   await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: dayKey(y) })] }));
-  expect(screen.queryByText("✓ Fixed")).toBeNull();
+  expect(screen.queryByText("Fixed")).toBeNull();
   expect(screen.getByText("Watching 1 agent")).toBeInTheDocument();
 });

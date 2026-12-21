@@ -11,7 +11,7 @@ const WAS = { asking: "Was asking you", working: "Was working", waiting: "Was wa
 function will({ was, then, unsaved }: CutOffAgent) {
   const next = then === "brief" ? "Will start with its brief" : then === "wait" ? (was === "paused" ? "Will stay paused" : "Will wait")
     : was === "asking" ? "Will ask again" : "Will carry on";
-  return unsaved ? `${next}. Has unsaved changes` : next;
+  return unsaved ? `${next}. Has uncommitted changes` : next;
 }
 
 /** Why this agent can't return, or that it can, always naming it. */
@@ -107,6 +107,7 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
         {able < agents.length ? can : `${able === 1 ? "It" : "Each"} can go back to its own conversation, with its changes.`}</p>
       {rows}
       <div className="cut-off-keys">{primary}{fresh}{leaveAll}</div>
+      <p className="cut-off-note">Start fresh gives each agent a new conversation on the same copy. Uncommitted changes stay.</p>
       {outcome}
     </section>
   );

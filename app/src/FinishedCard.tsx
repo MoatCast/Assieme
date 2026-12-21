@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { reviewerHeadline, type Headline } from "./bridge";
+import { reviewMerge, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
-import { Key, TextAction } from "./ui";
+import { Key, Spinner, StatusMark, TextAction } from "./ui";
 import "./FinishedCard.css";
-import { plural } from "./format";
+import { errorText, plural } from "./format";
 
 /** About two lines of the card's words at its narrowest. */
 const TWO_LINES = 150;
@@ -69,7 +69,18 @@ function Queue({ role, order, onSelect }: { role: string; order: Step[]; onSelec
 
 /** Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)": the evidence note's headline
  *  first, then the agent's words at a fixed two-line height, so the keys never move while the card updates. */
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, keys, onReview, queue }: {
+/** The agent's "already failing on main" claim, as Assieme checks it on main (Paper "claim check on the finished card").
+ *  shortcut: says "main" whatever the base branch is called; `Headline` has no base yet. */
+function ClaimLine({ check }: { check: ClaimCheck }) {
+  const tests = check.tests.map((t, i) => <span key={t}>{i ? (i === check.tests.length - 1 ? " and " : ", ") : ""}<code>{t}</code></span>);
+  if (check.state === "pending")
+    return <p className="finished-claim"><Spinner label={null} />Not checked yet: “already failing on main”. Assieme is running {tests} on main.</p>;
+  if (check.state === "matches") return <p className="finished-claim"><StatusMark state="done" />Matches: the test fails on main too.</p>;
+  if (check.state === "mismatch") return <p className="finished-claim"><StatusMark state="failed" />Does not match: the test passes on main.</p>;
+  return null; // cannot tell: Paper draws no line for it
+}
+
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, keys, onReview, onMerged, queue }: {
   team: string;
   role: string;
   at: string | null;
@@ -79,10 +90,27 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   preview: string; // "Preview running at localhost:5173", or ""
   keys: ReactNode; // the preview's keys
   onReview: () => void;
+  /** A merge from the card, once the claim check has answered. */
+  onMerged?: (m: MergeResult) => void;
   queue?: { order: Step[]; onSelect: (role: string) => void };
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
   const [more, setMore] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [note, setNote] = useState("");
+  const claim = headline?.claim_check ?? null;
+  const merge = async (force: boolean) => {
+    if (!headline) return;
+    setMerging(true);
+    setNote("");
+    try {
+      onMerged?.(await reviewMerge(team, role, headline.tip, force));
+    } catch (e) {
+      setNote(errorText(e));
+    } finally {
+      setMerging(false);
+    }
+  };
   useEffect(() => {
     if (!ahead) return;
     let stopped = false;
@@ -111,8 +139,15 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
             </p>
           </>
         ) : <div className="card-big">{words}</div>}
+        {claim && <ClaimLine check={claim} />}
+        {note && <p className="card-note" role="alert">{note}</p>}
         <div className="card-buttons">
           {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
+          {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
+          {ahead > 0 && onMerged && claim?.state === "matches" && <Key disabled={merging} onClick={() => void merge(false)}>Merge into main</Key>}
+          {ahead > 0 && onMerged && claim?.state === "mismatch" && (
+            <Key disabled={merging} onClick={() => void merge(true)}>Merge with {plural(Math.max(claim.failing, 1), "failing test")}</Key>
+          )}
           {keys}
         </div>
       </div>

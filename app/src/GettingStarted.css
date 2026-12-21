@@ -1,0 +1,20 @@
+/* Paper "Getting started" card (20 Dec): surface fill, border, card radius; rows 32 px; the folded row 40 px. */
+.getting-started { display: flex; flex-direction: column; box-sizing: border-box; margin: 0 0 var(--spacing-3); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.getting-started.folded { flex-direction: row; align-items: center; gap: var(--spacing-2); width: 100%; min-height: 40px; padding: 0 var(--spacing-3);
+  color: var(--color-text); text-align: left; cursor: pointer; }
+.getting-started.folded .gs-count { flex-grow: 1; }
+.getting-started .gs-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-2); }
+.getting-started .gs-head > div { display: flex; align-items: baseline; gap: var(--spacing-2); }
+.getting-started .gs-head .ui-text-action { margin-right: calc(-1 * var(--spacing-2)); }
+.getting-started .gs-title { color: var(--color-text); font-weight: 600; }
+.getting-started .gs-count { color: var(--color-text-mute); }
+.getting-started ul { margin: 0; padding: 0; list-style: none; }
+.getting-started li > button, .getting-started .gs-row { display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box; width: 100%; min-height: 32px;
+  padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; }
+.getting-started li > button { cursor: pointer; }
+.getting-started li svg { flex-shrink: 0; }
+.getting-started .gs-label { flex-grow: 1; min-width: 0; }
+.getting-started li.done .gs-label { color: var(--color-text-mute); }
+.getting-started .gs-go { flex-shrink: 0; color: var(--color-text-mute); }
+.getting-started button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }

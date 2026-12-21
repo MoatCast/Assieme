@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { agentRemove, agentRestart, agentStop, agentWindow } from "./bridge";
 import { errorText } from "./format";
+import { tickStep } from "./GettingStarted";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet } from "./ui";
 
 /** Paper IconButton "more", drawn here because the menu's own button carries it. */
@@ -44,7 +45,7 @@ export function AgentPanelMenu({ team, role, full, alone = false, question, onDe
       <MenuButton className="ui-icon-button panel-more" align="end" ariaLabel={`More for ${role}`} label={MORE}>
         <MenuItem onSelect={onDetails}>Agent details</MenuItem>
         {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
-        {!alone && <MenuItem onSelect={() => void agentWindow(team, role).catch(fail)}>Open in its own window</MenuItem>}
+        {!alone && <MenuItem onSelect={() => void agentWindow(team, role).then(() => tickStep("agent_window"), fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
         <MenuItem detail="Stops the current task, then resumes with its memory" onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
           Restart <code>{role}</code>

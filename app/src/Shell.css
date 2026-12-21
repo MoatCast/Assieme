@@ -38,4 +38,13 @@
   right: var(--spacing-2_5); height: var(--spacing-0_5); background: var(--color-border-strong); pointer-events: none; }
 .shell-bar .reorder-row.drop-before::before { top: calc(var(--spacing-0_5) / -2); }
 .shell-bar .reorder-row.drop-after::after { bottom: calc(var(--spacing-0_5) / -2); }
-.shell-bar .needs-dot { display: inline-block; width: 7px; height: 7px; margin-right: var(--spacing-1_5); border-radius: 50%; background: var(--color-needs-you); vertical-align: 1px; }
+/* The notice slot after the switcher (Paper TopBar): another team needs you, a stopped team; the update notices style
+   themselves (UpdateNotice.css). */
+.slot-pill { display: inline-flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box; min-height: var(--size-hit);
+  min-width: 0; padding: var(--spacing-1) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui);
+  cursor: pointer; white-space: nowrap; }
+.slot-pill > span { overflow: hidden; text-overflow: ellipsis; }
+.slot-pill code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
+.slot-pill.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); color: var(--color-needs-you-text); }
+.slot-pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

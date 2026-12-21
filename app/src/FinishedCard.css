@@ -28,3 +28,7 @@
 .queue .queue-role.now { color: var(--color-text); font-weight: 600; cursor: default; }
 .queue-role:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .queue-foot { margin: 0; color: var(--color-text-soft); font-size: var(--text-xs); line-height: var(--leading-xs); }
+
+/* The claim check (Paper "claim check on the finished card"): a mark or spinner, then the sentence. */
+.finished-claim { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; color: var(--color-text-soft);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
