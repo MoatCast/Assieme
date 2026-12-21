@@ -25,7 +25,7 @@ export function useMenuReorder(onDrop: (dragged: Ref, target: Target) => void) {
   const box = useRef<HTMLElement | null>(null);
   const swallow = useRef(false); // the click after a drag selects nothing and keeps the menu open
 
-  const scroller = () => box.current?.closest<HTMLElement>(".ui-menu") ?? null;
+  const scroller = () => box.current?.closest<HTMLElement>(".ui-menu-scroll") ?? null;
   const targetAt = (p: Press, x: number, y: number): Target | null => {
     const menu = scroller()?.getBoundingClientRect();
     if (!menu || x < menu.left || x >= menu.right || y < menu.top || y >= menu.bottom) return null;

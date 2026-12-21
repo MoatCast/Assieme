@@ -815,7 +815,7 @@ test("a failed save shows a notice and reads the folders again", async () => {
 const rects = () => {
   const zero = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
   return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this.classList.contains("ui-menu") && !this.hasAttribute("data-popover")) return { ...zero, right: 360, bottom: 600, width: 360, height: 600 };
+    if (this.matches(".ui-menu:not([data-popover]), .ui-menu-scroll")) return { ...zero, right: 360, bottom: 600, width: 360, height: 600 };
     const i = [...document.querySelectorAll("[data-reorder]")].indexOf(this);
     return i < 0 ? zero : { ...zero, top: i * 32, bottom: i * 32 + 32, right: 360, width: 360, height: 32, y: i * 32 };
   });
@@ -882,7 +882,7 @@ test("after a drag cancelled with Esc and released outside the list, the next cl
 test("a drag finds rows where they are after the menu scrolls, and scrolls it near its edge", async () => {
   const spy = rects();
   await withFolders([]);
-  const menu = document.querySelector<HTMLElement>(".ui-menu")!;
+  const menu = document.querySelector<HTMLElement>(".ui-menu-scroll")!;
   let top = 0;
   Object.defineProperty(menu, "scrollTop", { configurable: true, get: () => top, set: (v: number) => (top = v) });
   Object.defineProperty(menu, "scrollHeight", { configurable: true, value: 900 }); // a menu taller than its 600 points

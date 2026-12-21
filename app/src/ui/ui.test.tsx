@@ -244,7 +244,7 @@ test("a menu that would pass the window's bottom opens upward, or scrolls when n
   expect(open(100, 300).bottom).toBe(""); // fits below
   expect(open(600, 300).bottom).toBe("206px"); // room above: 6 px over the button
   const tall = open(300, 700);
-  expect([tall.maxHeight, tall.overflowY]).toEqual(["462px", "auto"]); // the room below, 8 px inside the edge
+  expect(tall.maxHeight).toBe("462px"); // the room below, 8 px inside the edge; the rows scroll in the box inside
   spy.mockRestore();
   vi.unstubAllGlobals();
 });

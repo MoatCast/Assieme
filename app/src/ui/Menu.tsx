@@ -69,10 +69,10 @@ export function MenuButton({ label, children, className = "", align = "start", w
       const left = Math.max(MARGIN, Math.min(align === "end" ? to.right - box.width : to.left, window.innerWidth - MARGIN - box.width));
       const below = window.innerHeight - to.bottom - MARGIN, above = to.top - MARGIN;
       const down = { left, top: to.bottom + GAP }, up = { left, bottom: window.innerHeight - to.top + GAP };
-      if (box.height + GAP <= below) setAt({ ...down, maxHeight: below - GAP, overflowY: "auto" }); // room to grow, then it scrolls
+      if (box.height + GAP <= below) setAt({ ...down, maxHeight: below - GAP }); // room to grow, then it scrolls
       else if (box.height + GAP <= above) setAt(up);
-      else if (above > below) setAt({ ...up, maxHeight: above - GAP, overflowY: "auto" });
-      else setAt({ ...down, maxHeight: Math.max(below - GAP, 160), overflowY: "auto" });
+      else if (above > below) setAt({ ...up, maxHeight: above - GAP });
+      else setAt({ ...down, maxHeight: Math.max(below - GAP, 160) });
     };
     place();
     const scrolled = (e: Event) => !menu.current?.contains(e.target as Node) && place();
@@ -131,7 +131,8 @@ export function MenuButton({ label, children, className = "", align = "start", w
       {open && (
         <div ref={menu} id={id} role="menu" className="ui-menu" style={{ ...(width ? { width } : {}), ...at }}
           onKeyDown={onKeyDown} onClick={onClick}>
-          {children}
+          {/* The rows scroll in a plain box inside: a menu that scrolled itself would cut off its submenus in WebKit. */}
+          <div className="ui-menu-scroll" role="presentation">{children}</div>
         </div>
       )}
     </span>

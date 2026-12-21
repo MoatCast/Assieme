@@ -14,7 +14,7 @@ import "./Review.css";
 function NoteCard({ note, role, away, busy, onAct }: {
   note: ReviewNote;
   role: string;
-  away: boolean;
+  away: false | "line" | "file"; // its line, or its whole file, is not in this change
   busy: boolean;
   onAct: (id: string, action: "fix" | "ignore") => void;
 }) {
@@ -22,7 +22,7 @@ function NoteCard({ note, role, away, busy, onAct }: {
   if (away)
     return (
       <div className="note away">
-        <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on line {note.line}, which this change no longer includes:</span></div>
+        <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on {away === "file" && <><code>{note.file}</code>, </>}line {note.line}, which this change {away === "file" ? "doesn’t touch" : "no longer includes"}:</span></div>
         <div className="note-text">{note.text}</div>
         <div className="note-actions">
           <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</TextAction>
@@ -168,6 +168,8 @@ export function FileDiff({ data, path, line, busy, onNote }: {
   }, [data.diff]);
   const file = parsed ? fileIn(parsed, path) : undefined;
   const notes = data.notes.filter((n) => n.file === path);
+  // A note on a file outside the change has no diff of its own: it shows over the first file, where "Show ›" lands.
+  const elsewhere = path === data.files[0]?.path ? data.notes.filter((n) => !data.files.some((f) => f.path === n.file)) : [];
   const hunks = file?.hunks ?? [];
   const changes = hunks.flatMap((h) => h.changes);
   const widgets: Record<string, ReactNode> = {};
@@ -194,7 +196,8 @@ export function FileDiff({ data, path, line, busy, onNote }: {
     : !hunks.length ? "No lines changed in this file." : null;
   return (
     <div className="diff-area" ref={area}>
-      {away.map((n) => <NoteCard key={n.id} note={n} role={data.role} away busy={busy} onAct={onNote} />)}
+      {elsewhere.map((n) => <NoteCard key={n.id} note={n} role={data.role} away="file" busy={busy} onAct={onNote} />)}
+      {away.map((n) => <NoteCard key={n.id} note={n} role={data.role} away="line" busy={busy} onAct={onNote} />)}
       {message ? <p className="diff-message">{message}</p> : file && (
         <DiffTable file={file} hunks={hunks} widgets={widgets} selected={selected} />
       )}

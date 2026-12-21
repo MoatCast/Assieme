@@ -348,6 +348,16 @@ test("an open reviewer comment is a fourth check, and makes Ask the filled key",
   expect(b.reviewNote.mock.calls.map((c) => [c[2], c[3]])).toEqual([["n1", "fix"], ["n2", "fix"]]);
 });
 
+test("a comment on a file outside the change still shows, over the first file", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [{ id: "n3", author: "reviewer", file: "sum.test.js", line: 3, text: "only one case is tested" }] }));
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /^config\.py/ }));
+  expect(screen.queryByText("only one case is tested")).toBeNull();
+  await click("Show ›");
+  expect(screen.getByText("only one case is tested")).toBeInTheDocument();
+  expect(screen.getByText(/which this change doesn’t touch/)).toBeInTheDocument();
+});
+
 test("with no comment open, Merge is the filled key, with what follows under it", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
   await open();
