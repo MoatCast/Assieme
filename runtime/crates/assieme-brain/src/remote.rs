@@ -103,20 +103,33 @@ fn host_key(target: &str) -> Option<Value> {
     Some(json!({"type": kind, "fingerprint": fingerprint, "address": host}))
 }
 
-/// "Trust and connect": saves the machine's keys in ~/.ssh/known_hosts, only while it still offers `fingerprint`.
+/// Whether `file` (a known_hosts) has any key for `host` already, as ssh names it: `[host]:port` off port 22.
+fn known_already(host: &str, port: &str, file: &Path) -> bool {
+    let name = if port == "22" { host.to_string() } else { format!("[{host}]:{port}") };
+    let file = file.to_string_lossy();
+    run("ssh-keygen", &["-F", &name, "-f", &file], 5).is_some_and(|o| o.status.success() && !o.stdout.is_empty())
+}
+
+/// "Trust and connect": saves the machine's keys in ~/.ssh/known_hosts, only while it still offers `fingerprint`, and
+/// never beside a key ssh has for it already: a second key would let ssh accept a machine whose key changed.
 fn trust_host(target: &str, fingerprint: &str) -> Result<Value, RemoteError> {
     if !target_ok(target) {
         return Err(err(HOST_HELP));
     }
     let Some((host, port)) = host_and_port(target) else { return Err(err("ssh couldn't read this machine's name.")) };
+    let dir = crate::adapters::home().join(".ssh");
+    let file = dir.join("known_hosts");
+    if known_already(&host, &port, &file) {
+        return Err(err(format!(
+            "Assieme already has a key for {host}, and it doesn't match. Remove the old key in Terminal first."
+        )));
+    }
     let Some((lines, keys)) = scan_keys(&host, &port) else {
         return Err(err(format!("{host} didn't answer. Check that it is on and try again.")));
     };
     if !keys.iter().any(|(_, f)| f == fingerprint) {
         return Err(err(format!("{host} now offers a different key, so Assieme saved none. Check it again.")));
     }
-    let dir = crate::adapters::home().join(".ssh");
-    let file = dir.join("known_hosts");
     let keep: String =
         lines.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| format!("{l}\n")).collect();
     let saved = std::fs::create_dir_all(&dir)
@@ -1276,5 +1289,19 @@ mod tests {
         let got = fingerprints(listed);
         let want = [("ED25519", "SHA256:edEDed"), ("ECDSA", "SHA256:ecEC"), ("RSA", "SHA256:rsaRSA")];
         assert_eq!(got, want.map(|(k, f)| (k.to_string(), f.to_string())));
+    }
+
+    /// Trust and connect never adds a key beside one ssh has for the host already, on port 22 or another.
+    #[test]
+    fn a_host_with_a_known_key_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        assert!(!known_already("build-server", "22", &file), "no file yet");
+        let key = "AAAAC3NzaC1lZDI1NTE5AAAAIHdx0RS8JN4G4TQwz3hSPXo6lBKq8dIVw6vfYxwq4dQb";
+        std::fs::write(&file, format!("build-server ssh-ed25519 {key}\n[box]:2222 ssh-ed25519 {key}\n")).unwrap();
+        assert!(known_already("build-server", "22", &file));
+        assert!(known_already("box", "2222", &file));
+        assert!(!known_already("box", "22", &file), "another port is another entry");
+        assert!(!known_already("other", "22", &file));
     }
 }
