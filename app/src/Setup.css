@@ -114,8 +114,8 @@
 .setup-card .download span { color: var(--color-text-soft); }
 .setup-bar-track { height: 4px; box-sizing: border-box; border-radius: 2px; background: var(--color-raised); box-shadow: var(--color-border) 0 0 0 1px inset; overflow: clip; }
 .setup-bar-track i { display: block; height: 4px; border-radius: 2px; background: var(--color-text-soft); }
-.setup-sheet .setup-terminal { display: flex; flex-direction: column; height: 340px; min-height: 0; }
-.setup-sheet .setup-terminal.off { position: absolute; left: -9999px; top: 0; width: 520px; height: 300px; visibility: hidden; }
+.setup-terminal { display: flex; flex-direction: column; height: 340px; min-height: 0; }
+.setup-terminal.off { position: absolute; left: -9999px; top: 0; width: 520px; height: 300px; visibility: hidden; }
 
 /* 2a: the list of coding agents; the chosen one is a card, the others one line each. */
 .choose-list { display: flex; flex-direction: column; border-bottom: 1px solid var(--color-border); }

@@ -15,6 +15,7 @@ vi.mock("./Terminal", () => ({
 
 import InstallSheet from "./InstallSheet";
 import { button, flush } from "./test/helpers";
+import setupCss from "./Setup.css?raw";
 
 const COMMANDS = {
   claude: { name: "Claude Code", install: "curl -fsSL https://example.test/from-the-brain.sh | bash", signin: "claude auth login", status: "claude auth status" },
@@ -70,6 +71,9 @@ test("Not now starts nothing", async () => {
 });
 
 test("Install starts the installer behind Show details, and Not now stops it", async () => {
+  const style = document.createElement("style");
+  style.textContent = setupCss; // the terminal is hidden by its stylesheet, not by its class name alone
+  document.head.append(style);
   const close = await open();
   fireEvent.click(button("Install Claude Code"));
   await flush();
@@ -77,13 +81,14 @@ test("Install starts the installer behind Show details, and Not now stops it", a
   screen.getByRole("heading", { name: "Setting up this Mac" });
   screen.getByText("Assieme is running Anthropic’s installer from claude.ai. It usually takes about a minute; this sheet updates by itself.");
   expect(screen.getByTestId("terminal").textContent).toBe("assieme:t7:typing");
-  expect(document.querySelector(".setup-terminal")!.className).toContain("off");
+  expect(document.querySelector(".setup-terminal")).not.toBeVisible();
   fireEvent.click(button("Show details"));
-  expect(document.querySelector(".setup-terminal")!.className).not.toContain("off");
+  expect(document.querySelector(".setup-terminal")).toBeVisible();
   fireEvent.click(button("Stop installing"));
   await flush();
   expect(b.installStop).toHaveBeenCalledWith("t7");
   expect(close).toHaveBeenCalled();
+  style.remove();
 });
 
 test("already agreed to in Choose a coding agent, the install begins at once", async () => {
