@@ -24,10 +24,7 @@ export class NotAvailableYet extends Error {
 export const isNotAvailableYet = (e: unknown): boolean =>
   e instanceof NotAvailableYet || /^(no method |Not ported yet: |Not available yet: |Command \S+ not found)/.test(errorText(e));
 
-/** `call` for a method added by the 21 Dec plan: a brain without it throws `NotAvailableYet`. */
-const soon = <T>(method: string, params: object = {}, timeoutS?: number) =>
-  call<T>(method, params, timeoutS).catch((e) => { throw isNotAvailableYet(e) ? new NotAvailableYet(method) : e; });
-/** The same for a Tauri command the Updates session adds. */
+/** `invoke` for a Tauri command the Updates session adds: an app without it throws `NotAvailableYet`. */
 const soonInvoke = <T>(command: string, args?: Record<string, unknown>) =>
   invoke<T>(command, args).catch((e) => { throw isNotAvailableYet(e) ? new NotAvailableYet(command) : e; });
 
@@ -149,17 +146,17 @@ export const agentBringIn = (name: string) => call<{ team: string; role: string 
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
  *  copy with the team rules; `stop_old` stops the old agents once the new ones start. */
 export const teamBringIn = (team: string, stop_old: boolean) =>
-  soon<{ team: string; agents: number }>("team.bring_in", { team, stop_old }, 180);
+  call<{ team: string; agents: number }>("team.bring_in", { team, stop_old }, 180);
 
 /** Recent folders and git repositories in the home folder (B3), newest first; `last_used` ISO, null when never used
  *  with Assieme. The Ready check, the project menu (4c) and Task (4e). */
 export type ProjectEntry = { path: string; name: string; git: boolean; last_used: string | null };
-export const projectsList = () => soon<{ projects: ProjectEntry[] }>("projects.list", {}, 30);
+export const projectsList = () => call<{ projects: ProjectEntry[] }>("projects.list", {}, 30);
 
 /** Tokens used today by every Assieme team on this Mac, against the default daily limit (B3): "Daily limit reached: 2M
  *  of 2M tokens used today." before a team exists. `limit` null: no default limit. */
 export type UsageToday = { used: number; limit: number | null; reached: boolean };
-export const usageToday = () => soon<UsageToday>("usage.today");
+export const usageToday = () => call<UsageToday>("usage.today");
 
 // ---- New team: its form and what it offers
 export type AgentKind = "claude" | "codex" | "gemini" | "opencode" | "cursor" | "antigravity";
@@ -496,7 +493,7 @@ export const stopTeam = (team: string, force = false) =>
   call<StopResult>("team.stop", force ? { team, force } : { team });
 /** "Choose the folder…" for a team that didn't start because its project folder is missing (B3). */
 export const teamSetProject = (team: string, project: string) =>
-  soon<{ team: string }>("team.set_project", { team, project }, 120);
+  call<{ team: string }>("team.set_project", { team, project }, 120);
 
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
@@ -591,7 +588,7 @@ export const briefGet = (team: string) => call<TeamBriefData>("brief.get", { tea
 export const briefSave = (team: string, goal: string, rules: string) => call<TeamBriefData>("brief.save", { team, goal, rules });
 export const briefRemove = (team: string, id: string) => call<TeamBriefData>("brief.remove", { team, id });
 /** Change a decision's answer from its Dropdown (B4). */
-export const briefAnswer = (team: string, id: string, answer: string) => soon<TeamBriefData>("brief.answer", { team, id, answer });
+export const briefAnswer = (team: string, id: string, answer: string) => call<TeamBriefData>("brief.answer", { team, id, answer });
 
 // ---- Activity
 /** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
@@ -634,7 +631,7 @@ export const activityList = (team: string | null, filter: ActivityFilter, agent:
 /** Undoes a fix, an answer the agent hasn't read, a merge or a discard (B1, B2). */
 export const activityUndo = (id: string) => call<Done>("activity.undo", { id });
 /** Privacy › "Clear activity…" (B2): removes every row. */
-export const activityClear = () => soon<{ ok: boolean }>("activity.clear");
+export const activityClear = () => call<{ ok: boolean }>("activity.clear");
 
 // ---- Limits
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
@@ -708,7 +705,7 @@ export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
 /** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
  *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
-export const reviewFolderEdits = (team: string, role: string) => soon<{ files: string[] }>("review.folder_edits", { team, role });
+export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. */
 export const reviewPullRequest = (team: string, role: string) =>
   call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
@@ -895,7 +892,7 @@ export const installStop = (address: string) => call<{ ok: boolean }>("setup.ins
 /** B4: "Downloading Claude Code 38 of 61 MB, about 30 s left". `done`/`total` in bytes, null until known; `eta_s` null
  *  when it can't tell. */
 export type InstallProgress = { done: number | null; total: number | null; eta_s: number | null };
-export const installProgress = (address: string) => soon<InstallProgress>("setup.install_progress", { address });
+export const installProgress = (address: string) => call<InstallProgress>("setup.install_progress", { address });
 /** Installs Assieme's plugin into Antigravity, in a setup terminal; only after the person clicks Connect. */
 export const connectAntigravity = () => call<{ address: string }>("setup.connect_antigravity");
 /** The container tool on this Mac, whether it runs, and whether this kind's container is built. */
@@ -1067,11 +1064,11 @@ export const remoteTestKey = (target: string) =>
   call<import("./remote").TestResult & { key?: HostKey | null }>("remote.test", { target }, 60);
 /** "Trust and connect": saves the key in ~/.ssh/known_hosts, only if it still matches `fingerprint`. */
 export const remoteTrustHost = (target: string, fingerprint: string) =>
-  soon<{ ok: boolean }>("remote.trust_host", { target, fingerprint }, 30);
+  call<{ ok: boolean }>("remote.trust_host", { target, fingerprint }, 30);
 /** "Installing Assieme's background service · 40%": the remote install's progress. */
-export const remoteInstallProgress = (target: string) => soon<InstallProgress>("remote.install_progress", { target });
+export const remoteInstallProgress = (target: string) => call<InstallProgress>("remote.install_progress", { target });
 /** "Stop and remove the install": stops a remote install and removes what it put in ~/.assieme there. */
-export const remoteInstallStop = (target: string) => soon<{ ok: boolean }>("remote.install_stop", { target }, 60);
+export const remoteInstallStop = (target: string) => call<{ ok: boolean }>("remote.install_stop", { target }, 60);
 
 // ---- Updates (Tauri commands and menu events; the Updates session implements them in lib.rs)
 /** One update state for the app: found, downloaded quietly, installed at restart or quit. `version` is the new one,

@@ -194,12 +194,10 @@ test("isNotAvailableYet also knows an older service's answer, and nothing else",
 });
 
 test("a call added by the 21 Dec plan throws NotAvailableYet while the service or the app lacks it", async () => {
-  invoke.mockRejectedValue("no method activity.clear");
-  const e = await bridge.activityClear().catch((x: unknown) => x);
-  expect(e).toBeInstanceOf(bridge.NotAvailableYet);
-  expect(e).toMatchObject({ method: "activity.clear" });
   invoke.mockRejectedValue("Command release_notes not found");
-  await expect(bridge.releaseNotes()).rejects.toBeInstanceOf(bridge.NotAvailableYet);
+  const e = await bridge.releaseNotes().catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(bridge.NotAvailableYet);
+  expect(e).toMatchObject({ method: "release_notes" });
   expect(bridge.isNotAvailableYet(new bridge.NotAvailableYet("x"))).toBe(true);
   invoke.mockRejectedValue("The project folder isn't there.");
   await expect(bridge.teamSetProject("t", "/p")).rejects.toBe("The project folder isn't there.");
