@@ -49,6 +49,12 @@ test("every other token is a terminal colour or marked remove in Cleanup", () =>
   expect(DROPPED.filter((n) => n in PAPER)).toEqual([]);
 });
 
+test("the shared pieces use no token marked remove in Cleanup", () => {
+  const used = Object.keys(files).filter((f) => f.startsWith("./ui/"))
+    .flatMap((f) => [...files[f].matchAll(/var\((--[\w-]+)\)/g)].map((m) => `${f}: ${m[1]}`));
+  expect(used.filter((u) => DROPPED.includes(u.split(": ")[1]))).toEqual([]);
+});
+
 test("dark only: no light/dark switch", () => {
   expect(css).not.toMatch(/prefers-color-scheme|var\(--light|var\(--dark|light-dark\(/);
 });

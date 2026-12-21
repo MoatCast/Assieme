@@ -3,16 +3,17 @@ import "./ui.css";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
 
-/** A key from Paper "key states (A)". One primary (ivory) key per place; pressed, focused and disabled come from CSS.
- *  `outline`: no fill, a control-edge ring (Paper Setup flow "Other teams"). */
+/** Paper Key. One primary (ivory) key per place; brown beside it; `outline` is the quiet ring (Setup flow "Other
+ *  teams"). md 36 px, sm 28, xs 24. Hover, pressed, focused and disabled come from CSS. */
 export function Key({ kind = "secondary", size = "md", className = "", type = "button", ...rest }:
-  ButtonProps & { kind?: "primary" | "secondary" | "outline"; size?: "md" | "sm" }) {
-  return <button type={type} className={`ui-key ui-key-${kind}${size === "sm" ? " ui-key-sm" : ""} ${className}`.trim()} {...rest} />;
+  ButtonProps & { kind?: "primary" | "secondary" | "outline"; size?: "md" | "sm" | "xs" }) {
+  return <button type={type} className={`ui-key ui-key-${kind} ui-key-${size} ${className}`.trim()} {...rest} />;
 }
 
-/** Underlined text that acts: Write a reply, Undo, Show details. */
-export function TextAction({ className = "", type = "button", ...rest }: ButtonProps) {
-  return <button type={type} className={`ui-text-action ${className}`.trim()} {...rest} />;
+/** Underlined text that acts: Write a reply, Undo, Show details. md beside keys (36 px hit area), sm inside rows and
+ *  notes (28). */
+export function TextAction({ size = "md", className = "", type = "button", ...rest }: ButtonProps & { size?: "md" | "sm" }) {
+  return <button type={type} className={`ui-text-action${size === "sm" ? " sm" : ""} ${className}`.trim()} {...rest} />;
 }
 
 /** Typing in these keeps its digits; the terminal's own input is a textarea too. */

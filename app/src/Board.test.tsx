@@ -112,7 +112,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["To do", "✓Doing", "Review", "Done" + "builder-1 is told the task is done"]);
+  expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do", "✓Doing", "Review", "Done" + "builder-1 is told the task is done"]);
   expect((menu.getByRole("menuitemradio", { name: "Doing" }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(menu.getByRole("menuitemradio", { name: "Review" }));
   await flush();

@@ -1,42 +1,59 @@
 /* Shared pieces, from Paper look A: "key states (A)", the question card, the Appearance and This Mac menus, the stop
    sheet, the Team brief side panel, the Keep awake toggle, the segmented control and the terminal frame. */
 
-/* Keys: a hard lower edge, never a gradient. Pressed drops the edge to 1 px and moves the label down. */
-.ui-key { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1_5); min-height: var(--size-hit);
-  padding: var(--spacing-2) var(--spacing-4_5); border: 0; border-radius: var(--radius-key); cursor: pointer; white-space: nowrap;
-  font: 600 var(--text-md)/var(--leading-sm) var(--font-ui); }
-.ui-key-primary { background: var(--color-key); color: var(--color-key-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-edge); }
-.ui-key-secondary { background: var(--color-key-secondary); color: var(--color-text); box-shadow: 0 var(--key-edge) 0 var(--color-key-secondary-edge); }
+/* Paper Key: a hard lower edge, never a gradient (3 px md, 2 px sm and xs). Pressed sinks onto a 1 px edge and the
+   label moves down by the edge it loses; disabled keeps its fill, drops its edge and goes to half opacity. */
+.ui-key { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1_5); flex-shrink: 0; box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-4); border: 0; border-radius: var(--radius-key); cursor: pointer; white-space: nowrap;
+  font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); --edge: 3px; --edge-color: var(--color-key-secondary-edge); }
+.ui-key-sm, .ui-key-xs { --edge: 2px; padding: var(--spacing-1) var(--spacing-3); border-radius: var(--radius-sm); }
+.ui-key-xs { padding-inline: var(--spacing-2); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.ui-key-primary { --edge-color: var(--color-key-edge); background: var(--color-key); color: var(--color-key-text); }
+.ui-key-secondary { background: var(--color-key-secondary); color: var(--color-text); }
+.ui-key-primary, .ui-key-secondary { box-shadow: 0 var(--edge) 0 var(--edge-color); }
 .ui-key-outline { background: none; color: var(--color-text); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.ui-key-sm { padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-key-sm); font-size: var(--text-sm); }
-.ui-key-sm.ui-key-primary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
-.ui-key-sm.ui-key-secondary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge); }
-.ui-key:active:not(:disabled) { transform: translateY(calc(var(--key-edge) - 1px)); opacity: 0.9; }
-.ui-key-primary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-edge); }
-.ui-key-secondary:active:not(:disabled) { box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
-.ui-key:disabled { background: var(--color-key-disabled); color: var(--color-text-mute); box-shadow: none; opacity: 0.8; cursor: default; }
+.ui-key-primary:hover:not(:disabled) { background: var(--color-key-hover); }
+.ui-key-secondary:hover:not(:disabled) { background: var(--color-key-secondary-hover); }
+.ui-key-outline:hover:not(:disabled) { background: var(--color-raised); }
+.ui-key:is(.ui-key-primary, .ui-key-secondary):active:not(:disabled) { box-shadow: 0 1px 0 var(--edge-color);
+  padding-top: calc(var(--spacing-1) + var(--edge) - 1px); padding-bottom: calc(var(--spacing-1) - var(--edge) + 1px); }
+.ui-key-md:is(.ui-key-primary, .ui-key-secondary):active:not(:disabled) { padding-top: var(--spacing-2_5); padding-bottom: var(--spacing-1_5); }
+.ui-key:disabled { opacity: 0.5; cursor: default; }
+.ui-key:is(.ui-key-primary, .ui-key-secondary):disabled { box-shadow: none; }
 .ui-key-number { font-family: var(--font-code); font-weight: 500; color: var(--color-text-soft); } /* 5.2:1 on the brown key */
 .ui-key-primary .ui-key-number { color: color-mix(in srgb, var(--color-key-text) 60%, transparent); }
-.ui-key-answer { font-size: var(--text-sm); }
 
-.ui-text-action { min-height: var(--size-hit); padding: var(--spacing-2); border: 0; background: none; cursor: pointer; color: var(--color-text);
-  font: var(--text-md)/var(--leading-sm) var(--font-ui); text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; }
-.ui-text-action:hover { text-decoration-color: currentColor; }
-.ui-text-action:disabled { color: var(--color-text-mute); cursor: default; }
+/* Paper TextAction: 14/20 underlined text; md has a 36 px hit area, sm 28. */
+.ui-text-action { display: inline-flex; flex-shrink: 0; box-sizing: border-box; padding: var(--spacing-2); border: 0; border-radius: var(--radius-row);
+  background: none; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap;
+  text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
+.ui-text-action.sm { padding-block: var(--spacing-1); }
+.ui-text-action:hover:not(:disabled) { background: var(--color-raised); }
+.ui-text-action:disabled { opacity: 0.5; cursor: default; }
 
 .ui-answers-keys { display: contents; }
 
-/* Focus, from "keyboard focus order": a 2 px ring in --color-focus with a 2 px gap. */
-.ui-key:focus-visible, .ui-text-action:focus-visible, .ui-menu-item:focus-visible, .ui-menu-second:focus-visible, .ui-seg button:focus-visible,
-.ui-toggle:focus-visible, .ui-chip:focus-visible, .ui-close:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* Paper IconButton: × close, ••• more, the follow-up flag; 24 px hit area. */
+.ui-icon-button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-hit); height: var(--size-hit);
+  padding: 0; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; color: var(--color-text-soft); }
+.ui-icon-button:hover:not(:disabled) { background: var(--color-raised); color: var(--color-text); }
+.ui-icon-button:focus-visible, .ui-icon-button.on { color: var(--color-text); }
+.ui-icon-button:disabled { opacity: 0.5; cursor: default; }
 
-/* Sheet: centred over a scrim. Side panel: from the right, 16 px from the window's edges. */
+/* Focus, from "keyboard focus order": a 2 px ring in --color-focus with a 2 px gap; text actions and icon buttons ring
+   their own hit area. */
+.ui-key:focus-visible, .ui-menu-second:focus-visible, .ui-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-text-action:focus-visible, .ui-icon-button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+
+/* Paper Sheet: centred over a scrim, 440, 560 or 720 wide. Side panel: from the right, 16 px from the window's edges. */
 .ui-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); display: flex; align-items: center; justify-content: center; }
-.ui-sheet { display: flex; flex-direction: column; gap: var(--spacing-3_5); width: var(--size-sheet); max-width: calc(100vw - 2 * var(--spacing-6));
-  max-height: calc(100vh - 2 * var(--spacing-6)); overflow: auto; box-sizing: border-box; padding: var(--spacing-6) var(--spacing-6) var(--spacing-5_5);
-  background: var(--color-raised); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); outline: none; }
-.ui-sheet-title { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
-.ui-sheet-body { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-prose) var(--font-ui); }
+.ui-sheet { display: flex; flex-direction: column; gap: var(--spacing-4); width: var(--size-sheet); max-width: calc(100vw - 2 * var(--spacing-6));
+  max-height: calc(100vh - 2 * var(--spacing-6)); overflow: auto; box-sizing: border-box; padding: var(--spacing-6);
+  background: var(--color-raised); border-radius: var(--radius-panel); outline: none;
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; }
+.ui-sheet-head { display: flex; align-items: flex-start; gap: var(--spacing-3); }
+.ui-sheet-title { flex: 1; min-width: 0; margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.ui-sheet-body { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-sheet-body p { margin: 0; }
 .stop-all { display: flex; flex-direction: column; gap: var(--spacing-3_5); }
 .ui-sheet-body .error { margin-top: var(--spacing-2); color: var(--color-needs-you-text); }
@@ -47,123 +64,150 @@
   border-radius: var(--radius-panel); box-shadow: var(--color-border-strong) 0 0 0 1px inset; outline: none; }
 .ui-side-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); }
 .ui-side-icon { flex-shrink: 0; display: flex; align-items: flex-end; width: 40px; height: 52px; }
-.ui-side-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-4_5) var(--spacing-5) var(--spacing-4);
+.ui-side-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-5) var(--spacing-5) var(--spacing-4);
   border-bottom: 1px solid var(--color-border); }
 .ui-side-head > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .ui-side-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .ui-side-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+/* remove in Cleanup: the hand-drawn × some screens still use; new code uses IconButton. */
 .ui-close { display: flex; align-items: center; justify-content: center; min-width: var(--size-hit); min-height: var(--size-hit); padding: 0;
-  border: 0; background: none; cursor: pointer; color: var(--color-text-mute); font: var(--text-md)/var(--leading-body) var(--font-ui); }
+  border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-close:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .ui-side-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto; padding: var(--spacing-5); }
-.ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3_5); padding: var(--spacing-3_5) var(--spacing-5) var(--spacing-4_5);
+.ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-5);
   border-top: 1px solid var(--color-border); }
 
-/* Menu: a popover under its trigger. */
+/* Paper Menu: a popover under its trigger, 312 wide (360 for menus that list teams or machines). */
 .ui-menu-anchor { position: relative; display: inline-flex; }
 .ui-menu { position: absolute; top: calc(100% + var(--spacing-1_5)); left: 0; z-index: 30; display: flex; flex-direction: column;
-  width: var(--size-menu); box-sizing: border-box; padding: var(--spacing-1_5); background: var(--color-raised); border-radius: var(--radius-card);
-  box-shadow: var(--shadow-menu); }
+  width: 312px; box-sizing: border-box; padding: var(--spacing-1); background: var(--color-raised); border-radius: var(--radius-card);
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; }
 /* Rows keep their height and a tall menu scrolls; shrinking two-line rows to fit made them overlap. */
 .ui-menu > * { flex-shrink: 0; }
 .ui-menu.end { left: auto; right: 0; }
-.ui-menu-heading { display: flex; justify-content: space-between; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-2_5);
+.ui-menu-heading { display: flex; justify-content: space-between; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3);
   color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.ui-menu-note { padding: var(--spacing-0_5) var(--spacing-2_5) var(--spacing-1_5); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.ui-menu-divider { height: 1px; flex-shrink: 0; margin: var(--spacing-1) var(--spacing-1_5); background: var(--color-border); }
-.ui-menu-item { display: flex; align-items: baseline; gap: var(--spacing-2); width: 100%; min-height: 32px; box-sizing: border-box;
-  padding: var(--spacing-2) var(--spacing-2_5); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left;
-  color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.ui-menu-item:hover:not(:disabled), .ui-menu-item:focus-visible, .ui-menu-item[aria-current="true"] { background: var(--color-surface); }
-.ui-menu-item:disabled { color: var(--color-text-mute); cursor: default; }
-.ui-menu-item .check { flex-shrink: 0; width: var(--size-check); }
+.ui-menu-note { padding: var(--spacing-0_5) var(--spacing-3) var(--spacing-1_5); color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-menu-divider { height: 1px; flex-shrink: 0; margin: var(--spacing-1) var(--spacing-2); background: var(--color-border); }
+/* Paper MenuItem: the row under the pointer or the arrow keys is highlighted (a lighter fill with a control-edge edge,
+   3:1); quiet text turns soft on it. Tab focus, rare in a menu, is a 2 px inset ring. */
+.ui-menu-item { display: flex; align-items: baseline; gap: var(--spacing-2); width: 100%; min-height: 36px; box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left;
+  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); --quiet: var(--color-text-mute); }
+.ui-menu-item:is(:hover, :focus):not(:disabled), .ui-menu-item[aria-current="true"],
+.ui-menu-row:is(:hover, :focus-within) > .ui-menu-item:not(:disabled) {
+  background: var(--color-border-strong); box-shadow: var(--color-control-edge) 0 0 0 1px inset; --quiet: var(--color-text-soft); outline: none; }
+.ui-menu-item:focus-visible:not([role="menu"] *) { box-shadow: var(--color-focus) 0 0 0 2px inset; }
+.ui-menu-item:disabled { opacity: 0.5; cursor: default; }
+.ui-menu-item .check { display: flex; align-self: flex-start; flex-shrink: 0; width: 14px; padding-top: 3px; }
 .ui-menu-item .label { flex: 1; min-width: 0; }
-.ui-menu-item .hint { flex-shrink: 0; max-width: var(--size-hint); color: var(--color-text-mute); text-align: right; } /* a long hint wraps */
-.ui-menu-item:disabled .hint { font-size: var(--text-xs); }
+.ui-menu-item .label.mono { font-family: var(--font-code); }
+.ui-menu-item .label.strong { font-weight: 600; }
+.ui-menu-item .text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
+.ui-menu-item .detail { color: var(--quiet); }
+.ui-menu-item .line { display: flex; align-items: flex-start; gap: var(--spacing-1_5); color: var(--color-text-soft); }
+.ui-menu-item .line .ui-mark { height: var(--leading-body); align-items: center; }
+.ui-menu-item .hint { flex-shrink: 0; max-width: 160px; color: var(--quiet); text-align: right; } /* a long hint wraps */
+.ui-menu-item > .chevron { flex-shrink: 0; align-self: center; color: var(--quiet); }
 .ui-menu-row { position: relative; }
 .ui-menu-row, .ui-menu-folder { -webkit-user-select: none; user-select: none; } /* a Control-click opens the row menu, never a text selection */
 .ui-menu-field input { -webkit-user-select: text; user-select: text; }
-.ui-menu-second { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 var(--spacing-2_5); border: 0; border-radius: var(--radius-row);
-  background: var(--color-surface); cursor: pointer; opacity: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui);
-  text-decoration: underline 1px var(--color-border-strong); text-underline-position: from-font; }
+.ui-menu-second { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 var(--spacing-3); border: 0; border-radius: var(--radius-row);
+  background: var(--color-border-strong); cursor: pointer; opacity: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
+  text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .ui-menu-row:hover > .ui-menu-second, .ui-menu-row:focus-within > .ui-menu-second { opacity: 1; }
-.ui-menu-row:hover > .ui-menu-item, .ui-menu-row:focus-within > .ui-menu-item { background: var(--color-surface); }
-.ui-menu-second:hover, .ui-menu-second:focus-visible { text-decoration-color: currentColor; }
 
-/* Folders (Paper "Projects in folders: the This Mac menu"): a team inside an open folder moves in by the chevron. */
-.ui-menu-item.indent { padding-left: calc(var(--spacing-2_5) + var(--spacing-5)); }
+/* Paper MenuFolder (This Mac menu): a team inside an open folder moves in by the chevron. */
+.ui-menu-item.indent { padding-left: calc(var(--spacing-3) + var(--spacing-5)); }
 .ui-menu-item .hint .needs { color: var(--color-needs-you-text); }
-.ui-menu-item .hint:has(.needs) { max-width: none; white-space: pre; } /* "6 agents · 1 needs you" stays on one line */
+.ui-menu-item .hint:has(.needs) { max-width: 220px; white-space: pre; } /* "6 agents · 1 needs you" stays on one line */
 .ui-menu-folder { align-items: center; }
+.ui-menu-folder:is(:hover, :focus):not(:disabled), .ui-menu-row:is(:hover, :focus-within) > .ui-menu-folder { box-shadow: none; }
 .ui-menu-folder .chevron { flex-shrink: 0; }
 .ui-menu-folder[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .ui-menu-folder .label { font-weight: 600; }
-/* A row menu or submenu beside its row; fixed, so a menu that scrolls doesn't clip it. */
-.ui-menu-pop { position: fixed; z-index: 31; width: var(--size-row-menu); }
-.ui-menu-pop.sub { width: var(--size-submenu); }
+.ui-menu-folder .hint { max-width: none; white-space: pre; }
+/* A row menu or submenu beside its row; fixed, so a menu that scrolls doesn't clip it. A submenu takes its content's width. */
+.ui-menu-pop { position: fixed; z-index: 31; }
+.ui-menu-pop.sub { width: max-content; }
 /* Beside a list of choices, a plain item lines up with their names, past the ✓ column (New folder…). */
-.ui-menu-pop:has(> [role="menuitemradio"]) > .ui-menu-item[role="menuitem"] { padding-left: calc(var(--spacing-2_5) + var(--size-check) + var(--spacing-2)); }
+.ui-menu-pop:has(> [role="menuitemradio"]) > .ui-menu-item[role="menuitem"] { padding-left: calc(var(--spacing-3) + 14px + var(--spacing-2)); }
 .ui-menu-field { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-1) var(--spacing-1); }
 .ui-menu-field input { box-sizing: border-box; min-width: 0; padding: var(--spacing-1_5) var(--spacing-2); border: 0; border-radius: var(--radius-row);
-  background: var(--color-surface); box-shadow: var(--color-text) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+  background: var(--color-surface); box-shadow: var(--color-text) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-menu-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.ui-menu-field .error { padding-inline: var(--spacing-1_5); color: var(--color-needs-you-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-menu-field .error { padding-inline: var(--spacing-1_5); color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* Choices three to a row (Paper "Team and start: the four menus", Thinking effort); the chosen one an ivory key. */
+/* Choices three to a row (Paper "Team and start: the four menus", Thinking effort); the chosen one raised with a
+   text-mute edge, as a chosen segment. */
 .ui-menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--spacing-0_5); padding: 0 var(--spacing-0_5); }
 .ui-menu-grid .ui-menu-item { justify-content: center; text-align: center; padding-inline: 0; }
 .ui-menu-grid .ui-menu-item .check { display: none; }
 .ui-menu-grid .ui-menu-item .label { flex: none; }
-.ui-menu-grid .ui-menu-item[aria-checked="true"] { background: var(--color-key); color: var(--color-key-text); font-weight: 600; }
+.ui-menu-grid .ui-menu-item[aria-checked="true"] { background: var(--color-surface); box-shadow: var(--color-text-mute) 0 0 0 1px inset; font-weight: 600; }
 
-/* Segmented control and the Off/On toggle: the chosen part is a small ivory key. */
-.ui-seg, .ui-toggle { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.ui-seg { background: var(--color-surface); border-radius: var(--radius-key); }
-.ui-seg button { padding: 5px var(--spacing-3); min-height: var(--size-hit); border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer;
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.ui-seg button[aria-checked="true"] { background: var(--color-key); color: var(--color-key-text); font-weight: 600; }
-.ui-seg button:disabled { color: var(--color-text-mute); cursor: default; }
-.ui-toggle { border: 0; background: var(--color-ground); border-radius: var(--radius-key-sm); cursor: pointer; }
-.ui-toggle span { width: 38px; padding: var(--spacing-1) 0; border-radius: 5px; text-align: center; color: var(--color-text-mute);
-  font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.ui-toggle[aria-checked="false"] .off, .ui-toggle[aria-checked="true"] .on { background: var(--color-key); color: var(--color-key-text);
-  box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
-.ui-toggle:disabled { opacity: 0.6; cursor: default; }
+/* Paper Segmented and Segment: the chosen segment raised with a text-mute edge; md 36, sm 28. Focus rings the control. */
+.ui-seg { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-sizing: border-box; background: var(--color-surface);
+  border-radius: var(--radius-key); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-seg.sm { border-radius: var(--radius-sm); }
+.ui-seg:has(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-seg button { padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.ui-seg.sm button { padding: var(--spacing-1) var(--spacing-2); border-radius: var(--radius-xs); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.ui-seg button:focus-visible { outline: none; }
+.ui-seg button[aria-checked="true"] { background: var(--color-raised); box-shadow: var(--color-text-mute) 0 0 0 1px inset; color: var(--color-text); font-weight: 600; }
+.ui-seg button:disabled, .ui-seg[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.ui-seg[aria-disabled="true"] button:disabled { opacity: 1; }
 
-/* Chip: a quiet choice inside a field or a row of starters. */
-.ui-chip { display: inline-flex; align-items: center; gap: var(--spacing-1_5); min-height: var(--size-hit); padding: 5px var(--spacing-2_5);
+/* Paper Toggle: the ivory switch. On: ivory track, dark knob right. Off: an empty track with the control edge, a dim knob
+   left. The 36 × 20 track sits in a 24 px hit area with -2 px margins, so the row keeps its height. */
+.ui-toggle { display: inline-flex; align-items: center; flex-shrink: 0; height: var(--size-hit); margin-block: -2px; padding: 0; border: 0;
+  background: none; cursor: pointer; }
+.ui-toggle .track { display: flex; align-items: center; justify-content: flex-start; box-sizing: border-box; width: 36px; height: 20px; padding: 3px;
+  border-radius: 10px; box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-toggle .knob { width: 14px; height: 14px; border-radius: 7px; background: var(--color-text-mute); }
+.ui-toggle[aria-checked="true"] .track { justify-content: flex-end; background: var(--color-text); box-shadow: none; }
+.ui-toggle[aria-checked="true"] .knob { background: var(--color-ground); }
+.ui-toggle:focus-visible { outline: none; }
+.ui-toggle:focus-visible .track { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-toggle:disabled { opacity: 0.5; cursor: default; }
+
+/* Paper Chip: a quiet choice inside a field or a row of starters; the chosen one as a chosen segment. */
+.ui-chip { display: inline-flex; align-items: center; gap: var(--spacing-1_5); flex-shrink: 0; box-sizing: border-box; padding: var(--spacing-1) var(--spacing-3);
   border: 0; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer;
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
-.ui-chip[aria-pressed="true"] { background: var(--color-key); color: var(--color-key-text); box-shadow: none; font-weight: 600; }
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.ui-chip[aria-pressed="true"] { background: var(--color-raised); box-shadow: var(--color-text-mute) 0 0 0 1px inset; color: var(--color-text); font-weight: 600; }
 .ui-chip.mono { font-family: var(--font-code); }
+.ui-chip:disabled { opacity: 0.5; cursor: default; }
 
-/* Check rows: ✓ done, × failed, ! needs the person, spinner while Assieme works, nothing yet when pending. */
+/* Paper StatusMark and CheckRow. */
+.ui-mark { display: inline-flex; flex-shrink: 0; width: 14px; height: 14px; }
 .ui-check { display: flex; align-items: baseline; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ui-check .mark { display: inline-flex; justify-content: center; flex-shrink: 0; width: var(--size-check); align-self: center; }
+.ui-check .mark { display: flex; justify-content: center; align-items: center; flex-shrink: 0; width: 14px; align-self: center; }
+.ui-check .text { flex: 1; min-width: 0; }
 .ui-check.done { color: var(--color-text-soft); }
-.ui-check.done .mark { color: var(--color-working); }
-.ui-check.failed .mark { color: var(--color-text); }
-.ui-check.warn .mark { color: var(--color-needs-you-text); font-weight: 700; }
 .ui-check.pending { color: var(--color-text-mute); }
 .ui-check .detail { color: var(--color-text-mute); }
+.ui-check.two-line .mark { align-self: flex-start; height: var(--leading-body); }
+.ui-check.two-line .text { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
+.ui-check.two-line .title { font-weight: 600; }
 
+/* Paper Spinner: checking turns (still under Reduce Motion); pending is a still dashed ring. */
 .ui-spinner { display: inline-block; flex-shrink: 0; animation: ui-spin 1s linear infinite; }
+.ui-spinner.pending { animation: none; }
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-spinner { animation: none; } }
 
-/* Toast: the result of an action, with Undo while it can still be taken back. */
-.ui-toast { position: fixed; left: 50%; bottom: var(--spacing-6); z-index: 40; transform: translateX(-50%); display: flex; align-items: baseline;
-  gap: var(--spacing-3); max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box; padding: var(--spacing-2_5) var(--spacing-2_5) var(--spacing-2_5) var(--spacing-4);
-  background: var(--color-raised); border-radius: var(--radius-card); box-shadow: var(--shadow-menu); color: var(--color-text);
-  font: var(--text-md)/var(--leading-prose) var(--font-ui); }
-.ui-toast .ui-text-action { padding: 0 var(--spacing-1_5); }
-
-/* Terminal frame: dark and neutral in every mode. */
+/* Paper TerminalFrame: dark and neutral in every mode. */
 .ui-terminal { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: clip; background: var(--color-terminal);
   border-radius: var(--radius-md); }
-.ui-terminal-head { display: flex; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-3_5); border-bottom: 1px solid var(--color-border);
+.ui-terminal.focused { outline: 2px solid var(--color-focus); outline-offset: 2px; overflow: visible; }
+.ui-terminal-head { display: flex; align-items: center; gap: var(--spacing-3); min-height: 36px; box-sizing: border-box;
+  padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-bottom: 1px solid var(--color-border);
   color: var(--color-terminal-dim); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .ui-terminal-head .title { flex: 1; font-weight: 600; }
-.ui-terminal-body { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; min-height: 0; padding: var(--spacing-3_5);
+.ui-terminal-head .aside { white-space: nowrap; }
+.ui-terminal-body { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; min-height: 0; padding: var(--spacing-3);
   color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); }
 
 /* Assieme's mark beside its own lines. */
@@ -174,7 +218,7 @@
    whichever screens are loaded. New dialogs use Sheet; the hand-drawn ones keep their look. */
 .modal-dim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--color-scrim); }
 .modal { width: 520px; max-width: calc(100% - 32px); max-height: calc(100vh - 120px); display: flex; flex-direction: column; gap: 18px; padding: 24px 28px; box-sizing: border-box;
-  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sheet); }
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-panel); box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; }
 .modal.small { width: 440px; }
 .modal-head { display: flex; flex-direction: column; gap: 4px; }
 .modal-head h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 24px; color: var(--color-text); }
@@ -184,14 +228,17 @@
 .modal-error { margin: 0; font-size: var(--text-sm); color: var(--color-needs-you-text); }
 .modal .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
-/* A toast from Review or the window: Paper's raised card, a tick, the words, then Undo. */
-.notice { position: fixed; left: 50%; bottom: var(--spacing-6); transform: translateX(-50%); z-index: 40; width: 440px; max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box;
-  display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3_5) var(--spacing-4); border-radius: var(--radius-card);
-  background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-menu); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.notice svg { flex-shrink: 0; }
+/* Paper Notice: a short message after an action, its mark, the words, an action and the ×. */
+.notice { position: fixed; left: 50%; bottom: var(--spacing-6); transform: translateX(-50%); z-index: 40; width: var(--size-sheet);
+  max-width: calc(100vw - 2 * var(--spacing-6)); box-sizing: border-box; display: flex; align-items: center; gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-4); border-radius: var(--radius-card); background: var(--color-raised);
+  color: var(--color-text); box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .notice .notice-text { flex: 1 1 0; min-width: 0; }
 .notice .notice-text strong, .notice code { font-family: var(--font-code); font-weight: 400; }
-.notice button { flex-shrink: 0; font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); border: 0; background: none; padding: 0; cursor: pointer; color: var(--color-text);
-  text-decoration: underline 1px; text-underline-position: from-font; }
-.notice button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.notice button:disabled { color: var(--color-text-mute); cursor: default; }
+/* remove in Cleanup: a plain button passed as the action, drawn as a TextAction sm. */
+.notice > button:not([class]) { flex-shrink: 0; padding: var(--spacing-1) var(--spacing-2); border: 0; border-radius: var(--radius-row); background: none;
+  cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap;
+  text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
+.notice > button:not([class]):hover { background: var(--color-raised); }
+.notice > button:not([class]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }

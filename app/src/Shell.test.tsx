@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -194,7 +194,7 @@ test("the This Mac menu lists found teams too, with what each is doing, then New
   await flush();
   fireEvent.click(switcher());
   const teams = screen.getAllByRole("menuitemradio");
-  expect(teams.map((t) => t.textContent)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
+  expect(teams.map(ticked)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open in new window", "Open in new window", "New team…⌘N", "Connect a machine…", "Stop alpha…⌘."]);
 });
 
@@ -580,8 +580,10 @@ const withFolders = async (folders: object[]) => {
   fireEvent.click(switcher());
   await flush();
 };
+/** A row's text with "✓" for the tick its SVG draws when chosen. */
+const ticked = (el: Element) => (el.getAttribute("aria-checked") === "true" ? "✓" : "") + el.textContent;
 const menuRows = () => [...screen.getAllByRole("menu")[0].querySelectorAll<HTMLElement>(":scope [role^=menuitem]:not(.ui-menu-second)")]
-  .filter((el) => !el.closest("[data-popover]")).map((el) => `${el.classList.contains("indent") ? "  " : ""}${el.textContent}`);
+  .filter((el) => !el.closest("[data-popover]")).map((el) => `${el.classList.contains("indent") ? "  " : ""}${ticked(el)}`);
 const rowMenuOf = (name: RegExp, role = "menuitemradio") => {
   fireEvent.contextMenu(screen.getByRole(role, { name }));
   return screen.getAllByRole("menu")[1];
@@ -593,7 +595,7 @@ const openSubmenu = () => {
 
 test("with no folders the menu is as before", async () => {
   await withFolders([]);
-  expect(screen.getAllByRole("menuitemradio").map((t) => t.textContent)).toEqual(["alpha1 agent", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
+  expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["alpha1 agent", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
   expect(screen.getByRole("menu").querySelectorAll("[aria-expanded]")).toHaveLength(0);
 });
 
@@ -633,11 +635,13 @@ test("toggling a folder saves whether it is open", async () => {
 test("a team's row menu matches the frame", async () => {
   await withFolders([NW()]);
   let menu = rowMenuOf(/^alpha/);
-  expect(menu.textContent).toBe("alphaOpen in new windowMove to folder›Remove from folder");
+  expect(menu.textContent).toBe("alphaOpen in new windowMove to folderRemove from folder");
+  expect(within(menu).getByRole("menuitem", { name: "Move to folder" }).querySelector(".chevron")).not.toBeNull();
   expect(menu.querySelector("[role=separator]")).not.toBeNull();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   menu = rowMenuOf(/^gamma/);
-  expect(menu.textContent).toBe("gammaOpen in new windowMove to folder›");
+  expect(menu.textContent).toBe("gammaOpen in new windowMove to folder");
+  expect(within(menu).getByRole("menuitem", { name: "Move to folder" }).querySelector(".chevron")).not.toBeNull();
   fireEvent.click(screen.getByRole("menuitem", { name: "Open in new window" }));
   expect(b.windowNew).toHaveBeenCalledWith("gamma");
 });

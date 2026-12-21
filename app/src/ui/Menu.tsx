@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
+import { StatusMark } from "./Status";
 import "./ui.css";
 
 const ITEMS = '[role^="menuitem"]:not(:disabled)';
@@ -221,17 +222,29 @@ function MenuRow({ rowMenu, submenu, extra, item }: {
   );
 }
 
-/** One choice. `checked` makes it a radio item with a ✓; `hint` is the right-hand text (a shortcut or a status), and
- *  `needs` follows it in the needs-you colour. `keepOpen`: choosing it changes the open menu (shows more items) instead
- *  of closing it. `second`: another action of the same row, an item of its own drawn over the hint while the row is
- *  pointed at or holds focus (Paper "More windows 1"). It is hidden with opacity, so the arrow keys still reach it.
- *  `indent`: a team inside an open folder. `rowMenu`: the items of its row menu; `submenu`: the items it opens beside it. */
-export function MenuItem({ children, onSelect, checked, hint, needs, disabled, mono, keepOpen, second, indent, rowMenu, submenu }: {
+const TICK = <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="var(--color-text)" strokeWidth="2" strokeLinecap="round"
+  strokeLinejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" /></svg>;
+const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"
+  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 3 7.5 6l-3 3" /></svg>;
+
+/** Paper MenuItem. `checked` makes it a radio item with a ✓ at the start; `hint` is the right-hand text (a shortcut or
+ *  a status), and `needs` follows it in the needs-you colour. Lines under the label: `detail` (what choosing it does),
+ *  `allowed` and `refused` (with a done or failed mark). `strong`: a 600 label. `keepOpen`: choosing it changes the open
+ *  menu (shows more items) instead of closing it. `second`: another action of the same row, an item of its own drawn
+ *  over the hint while the row is pointed at or holds focus (Paper "More windows 1"). It is hidden with opacity, so the
+ *  arrow keys still reach it. `indent`: a team inside an open folder. `rowMenu`: the items of its row menu; `submenu`:
+ *  the items it opens beside it, with a chevron at the end. */
+export function MenuItem({ children, onSelect, checked, hint, needs, detail, allowed, refused, strong, disabled, mono, keepOpen, second,
+  indent, rowMenu, submenu }: {
   children: ReactNode;
   onSelect?: () => void;
   checked?: boolean;
   hint?: ReactNode;
   needs?: string;
+  detail?: ReactNode;
+  allowed?: ReactNode;
+  refused?: ReactNode;
+  strong?: boolean;
   disabled?: boolean;
   mono?: boolean;
   keepOpen?: boolean;
@@ -241,6 +254,7 @@ export function MenuItem({ children, onSelect, checked, hint, needs, disabled, m
   submenu?: ReactNode;
 }) {
   const radio = checked !== undefined;
+  const label = <span className={`label${mono ? " mono" : ""}${strong ? " strong" : ""}`}>{children}</span>;
   return (
     <MenuRow rowMenu={rowMenu} submenu={submenu}
       extra={second && <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-second" aria-label={second.spoken} onClick={second.onSelect}>{second.label}</button>}
@@ -248,9 +262,18 @@ export function MenuItem({ children, onSelect, checked, hint, needs, disabled, m
         <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
           className={`ui-menu-item${indent ? " indent" : ""}`} disabled={disabled} onClick={() => { onClick?.(); onSelect?.(); }}
           data-keep-open={keepOpen || submenu ? true : undefined} {...p}>
-          {radio && <span className="check" aria-hidden="true">{checked ? "✓" : ""}</span>}
-          <span className="label" style={mono ? { fontFamily: "var(--font-code)" } : undefined}>{children}</span>
-          <Hint hint={hint ?? (submenu ? <span aria-hidden="true">›</span> : undefined)} needs={needs} />
+          {radio && <span className="check">{checked && TICK}</span>}
+          {detail || allowed || refused
+            ? <span className="text">
+              {/* The spaces between lines are not drawn in the column; they keep the words apart for a screen reader. */}
+              {label}
+              {detail && <>{" "}<span className="detail">{detail}</span></>}
+              {allowed && <>{" "}<span className="line"><StatusMark state="done" label="Allowed" /> {allowed}</span></>}
+              {refused && <>{" "}<span className="line"><StatusMark state="failed" label="Not allowed" /> {refused}</span></>}
+            </span>
+            : label}
+          <Hint hint={hint} needs={needs} />
+          {submenu && CHEVRON}
         </button>
       )} />
   );
@@ -277,7 +300,7 @@ export function MenuFolder({ name, open, hint, needs, onToggle, rowMenu }: {
       <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-item ui-menu-folder" aria-expanded={open} data-keep-open
         onClick={onToggle} {...p}>
         <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         <span className="label">{name}</span>
         <Hint hint={hint} needs={needs} />

@@ -1,15 +1,22 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, Toast, Toggle } from ".";
+import { AnswerKeys, CheckRow, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, TextAction, Toast, Toggle } from ".";
 
 
-test("Key: primary and secondary, sm, disabled; a button that never submits by accident", () => {
-  render(<><Key kind="primary">Go</Key><Key size="sm" disabled>Later</Key></>);
-  const [go, later] = screen.getAllByRole("button");
-  expect(go.className).toContain("ui-key-primary");
+test("Key: primary and secondary, md, sm and xs, disabled; a button that never submits by accident", () => {
+  render(<><Key kind="primary">Go</Key><Key size="sm" disabled>Later</Key><Key kind="outline" size="xs">Copy</Key></>);
+  const [go, later, copy] = screen.getAllByRole("button");
+  expect(go.className).toBe("ui-key ui-key-primary ui-key-md");
   expect(go.getAttribute("type")).toBe("button");
-  expect(later.className).toContain("ui-key-secondary ui-key-sm");
+  expect(later.className).toBe("ui-key ui-key-secondary ui-key-sm");
   expect((later as HTMLButtonElement)).toBeDisabled();
+  expect(copy.className).toBe("ui-key ui-key-outline ui-key-xs");
+});
+
+test("TextAction: md by default, sm inside rows and notes", () => {
+  render(<><TextAction>Write a reply</TextAction><TextAction size="sm">Undo</TextAction></>);
+  expect(screen.getByRole("button", { name: "Write a reply" }).className).toBe("ui-text-action");
+  expect(screen.getByRole("button", { name: "Undo" }).className).toBe("ui-text-action sm");
 });
 
 test("AnswerKeys: 1 is the only ivory key; digits answer unless the person is typing", () => {
@@ -48,6 +55,25 @@ test("Sheet: focus on the primary key, Tab stays inside, Escape closes, focus re
   unmount();
   expect(document.activeElement).toBe(opener);
   opener.remove();
+});
+
+test("Sheet: size sets the width, width still overrides it, and close: true adds the ×", () => {
+  const onClose = vi.fn();
+  const { unmount } = render(<Sheet title="Add a coding agent" size="md" close onClose={onClose}>Form</Sheet>);
+  expect(screen.getByRole("dialog").style.width).toBe("var(--size-sheet-md)");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  unmount();
+  render(<Sheet title="Continue?" width={540} onClose={() => {}} />);
+  expect(screen.getByRole("dialog").style.width).toBe("540px");
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull(); // confirmations have no ×
+});
+
+test("IconButton: named by what it does; the flag says whether it is on", () => {
+  render(<><IconButton icon="more" /><IconButton icon="flag" on /><IconButton icon="close" aria-label="Close the find bar" /></>);
+  expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Mark for follow-up" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Close the find bar" })).toBeTruthy();
 });
 
 test("SidePanel: × and the scrim close it", () => {
@@ -102,21 +128,33 @@ test("Segmented: one choice checked, arrows change it", () => {
   expect(onChange).toHaveBeenCalledTimes(2);
 });
 
-test("Toggle: a switch that flips", () => {
+test("Toggle: a wordless switch that flips", () => {
   const onChange = vi.fn();
   render(<Toggle label="Keep this Mac awake" checked={false} onChange={onChange} />);
   const sw = screen.getByRole("switch", { name: "Keep this Mac awake" });
   expect(sw.getAttribute("aria-checked")).toBe("false");
+  expect(sw.textContent).toBe("");
   fireEvent.click(sw);
   expect(onChange).toHaveBeenCalledWith(true);
 });
 
-test("CheckRow: each state says what it is", () => {
-  render(<><CheckRow state="done">Connected</CheckRow><CheckRow state="running">Installing</CheckRow><CheckRow state="warn">Sign in</CheckRow></>);
+test("CheckRow: each state says what it is, its mark drawn by StatusMark", () => {
+  const { container } = render(<><CheckRow state="done">Connected</CheckRow><CheckRow state="running">Installing</CheckRow><CheckRow state="warn">Sign in</CheckRow>
+    <CheckRow state="note">Docker is old</CheckRow><CheckRow state="pending">Start agents</CheckRow></>);
   expect(screen.getByText("Done:")).toBeInTheDocument();
   expect(screen.getByText("In progress:")).toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Working" })).toBeNull(); // one label, not two
   expect(screen.getByText("Needs you:")).toBeInTheDocument();
+  expect(screen.getByText("Note:")).toBeInTheDocument();
+  expect(screen.getByText("Not started:")).toBeInTheDocument();
+  expect(container.querySelectorAll(".ui-check .mark svg")).toHaveLength(5); // pending is a dashed ring, not blank
+  expect(container.querySelector(".ui-check.pending circle")!.getAttribute("stroke-dasharray")).toBe("2.6 1.72");
+});
+
+test("CheckRow twoLine: a title with the detail on its own line", () => {
+  const { container } = render(<CheckRow state="failed" twoLine detail="Open Docker, then check again.">Docker isn't running</CheckRow>);
+  expect(container.querySelector(".ui-check.two-line .title")!.textContent).toBe("Docker isn't running");
+  expect(container.querySelector(".ui-check.two-line .detail")!.textContent).toBe("Open Docker, then check again.");
 });
 
 test("Toast: Undo then closes; closes by itself after its time, even when re-rendered", () => {
@@ -380,12 +418,21 @@ test("the name field keeps Home and Escape to itself and saves on Enter", () => 
   expect(screen.getByRole("menu")).toBeTruthy();
 });
 
-test("MenuItem without folders props renders as before", () => {
+test("MenuItem draws Paper's markup: the hint at the end, an SVG tick at the start, mono names", () => {
   const { container } = render(<><MenuItem hint="⌘N">New team…</MenuItem><MenuItem mono checked>notes</MenuItem></>);
   expect(container.innerHTML).toBe(
     '<button type="button" role="menuitem" tabindex="-1" class="ui-menu-item"><span class="label">New team…</span><span class="hint">⌘N</span></button>'
-    + '<button type="button" role="menuitemradio" aria-checked="true" tabindex="-1" class="ui-menu-item"><span class="check" aria-hidden="true">✓</span><span class="label" style="font-family: var(--font-code);">notes</span></button>',
+    + '<button type="button" role="menuitemradio" aria-checked="true" tabindex="-1" class="ui-menu-item"><span class="check"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="var(--color-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7"></path></svg></span><span class="label mono">notes</span></button>',
   );
+});
+
+test("MenuItem: detail, allowed and refused lines sit under a strong label, each line read out with it", () => {
+  render(<MenuItem strong detail="Asks before each change." allowed="Edits files in its copy" refused="Pushes to main">Ask first</MenuItem>);
+  const row = screen.getByRole("menuitem");
+  expect(row.querySelector(".label")!.className).toBe("label strong");
+  expect(row.querySelector(".detail")!.textContent).toBe("Asks before each change.");
+  expect([...row.querySelectorAll(".line")].map((l) => l.textContent)).toEqual([" Edits files in its copy", " Pushes to main"]);
+  expect(row).toHaveAccessibleName("Ask first Asks before each change. Allowed Edits files in its copy Not allowed Pushes to main");
 });
 
 test("an indented team row and its needs", () => {
@@ -439,7 +486,8 @@ test("a submenu opens on pointing without taking focus, a click keeps it open, a
   fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
   fireEvent.contextMenu(screen.getByRole("menuitem", { name: "docs-site" }));
   const move = screen.getByRole("menuitem", { name: "Move to folder" });
-  expect(move.querySelector(".hint")!.textContent).toBe("›");
+  expect(move.querySelector(".hint")).toBeNull(); // the chevron is an SVG at the end, not a hint
+  expect(move.lastElementChild!.getAttribute("class")).toBe("chevron");
   const before = document.activeElement;
   fireEvent.mouseEnter(move);
   expect(screen.getByRole("menuitemradio", { name: "Northwind" })).toBeTruthy();

@@ -1,19 +1,27 @@
 import { useId, type ReactNode } from "react";
 import useModal from "../useModal";
+import { IconButton } from "./Controls";
 import "./ui.css";
 
-/** A centred sheet over a scrim (Paper "stop the team (sheet)"). Escape closes; Tab stays inside; focus starts on the
- *  primary key in `actions`, and goes back to the opener on close. */
-export function Sheet({ title, children, actions, onClose, width }:
-  { title: ReactNode; children?: ReactNode; actions?: ReactNode; onClose: () => void;
-    /** px; 440 by default (Paper's centred sheet). */ width?: number }) {
+const SIZE = { sm: "var(--size-sheet)", md: "var(--size-sheet-md)", lg: "var(--size-sheet-lg)" };
+
+/** Paper Sheet: centred over a scrim, sm 440 (a question with keys), md 560 (a form), lg 720 (a list or a preview).
+ *  Escape closes; Tab stays inside; focus starts on the primary key in `actions`, and goes back to the opener on close.
+ *  `close`: form sheets only, the × at the end of the title row (pass `true` for one that calls `onClose`). */
+export function Sheet({ title, children, actions, onClose, size = "sm", close, width }:
+  { title: ReactNode; children?: ReactNode; actions?: ReactNode; onClose: () => void; size?: "sm" | "md" | "lg";
+    close?: ReactNode | true;
+    /** remove in Cleanup: px, the older way to set the size. */ width?: number }) {
   const { ref, onKeyDown } = useModal(onClose, []);
   const id = useId();
   return (
     <div className="ui-scrim">
       <div ref={ref} className="ui-sheet" role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}
-        style={width ? { width } : undefined}>
-        <h2 id={id} className="ui-sheet-title">{title}</h2>
+        style={{ width: width ?? SIZE[size] }}>
+        <div className="ui-sheet-head">
+          <h2 id={id} className="ui-sheet-title">{title}</h2>
+          {close === true ? <IconButton icon="close" onClick={onClose} /> : close}
+        </div>
         {children && <div className="ui-sheet-body">{children}</div>}
         {actions && <div className="ui-actions sheet-actions">{actions}</div>}
       </div>
@@ -37,7 +45,7 @@ export function SidePanel({ title, subtitle, icon, children, footer, onClose }:
             <h2 id={id}>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button type="button" className="ui-close" aria-label="Close" onClick={onClose}>×</button>
+          <IconButton icon="close" onClick={onClose} />
         </div>
         <div className="ui-side-body">{children}</div>
         {footer && <div className="ui-side-foot sheet-actions">{footer}</div>}
