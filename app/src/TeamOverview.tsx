@@ -165,8 +165,8 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
         <TodayTimeline team={team} map={map} lines={lines} />
         {others.length > 0 && (
           <div className="overview-others">
-            <span className="grow">Ready to review in other teams: {otherTeams.map((t, i) => <span key={t}>{i ? ", " : ""}<code>{t}</code></span>)}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
-            <Key size="sm" onClick={() => onReview(others[0].team, others[0].role)}>Review ›</Key>
+            <span className="grow">Ready to review in other teams: <code>{otherTeams[0]}</code>{otherTeams.length > 1 && ` and ${plural(otherTeams.length - 1, "other")}`}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
+            <TextAction onClick={() => onReview(others[0].team, others[0].role)}>Review ›</TextAction>
           </div>
         )}
       </div>

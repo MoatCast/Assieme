@@ -28,7 +28,6 @@ text = "Treat each task as a fresh start: never rely on an earlier conversation;
 id = "report-line"
 title = "Every agent’s instructions end with a report line"
 detail = "“When done or when you make no progress, tell your lead your changes or the blocker.” The lead is the agent it reports to, or you. Finishing work does not notify any other agent, so this line does."
-note = "Becomes automatic once agents report through Assieme directly."
 text = "End every report with one line: done, blocked, or needs a decision."
 
 [[group]]

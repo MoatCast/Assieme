@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import InstallSheet from "./InstallSheet";
 import {
   remoteHosts, remoteJob, remoteSetup, remoteTerminal,
@@ -32,6 +33,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const [hosts, setHosts] = useState<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] } | null>(null);
   const [open, setOpen] = useState<"ssh" | "tailscale" | null>("ssh");
   const [picked, setPicked] = useState("");
+  const [byHand, setByHand] = useState(false);
   const [typed, setTyped] = useState("");
   const [port, setPort] = useState("22");
   const [result, setResult] = useState<(TestResult & { key?: HostKey | null }) | null>(null);
@@ -42,7 +44,8 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const [error, setError] = useState("");
   const [installing, setInstalling] = useState<{ agent: AgentKind; start: "install" | "signin" } | null>(null);
 
-  const chosen = typed.trim() ? (port.trim() && port.trim() !== "22" ? `${typed.trim()}:${port.trim()}` : typed.trim()) : picked;
+  const hand = typed.trim() && port.trim() && port.trim() !== "22" ? `${typed.trim()}:${port.trim()}` : typed.trim();
+  const chosen = byHand ? hand : picked;
   const target = job?.target ?? result?.target ?? chosen;
   const name = job?.machine ?? result?.name ?? shortName(target);
 
@@ -69,7 +72,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     ? { machine: result.name } : { target }).catch((e) => setError(errorText(e)));
 
   useEffect(() => {
-    remoteHosts().then(setHosts, (e) => setError(errorText(e)));
+    remoteHosts().then((h) => { setHosts(h); if (!h.ssh.length && !h.tailscale.length) setByHand(true); }, (e) => setError(errorText(e)));
     if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -257,7 +260,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const row = (h: Host) => {
     const state = there.get(h.target);
     const done = state === "Already connected";
-    const on = !typed && picked === h.target;
+    const on = !byHand && picked === h.target;
     return done ? (
       <div key={h.target} className="cm-host off">
         <i className="cm-radio hidden" />
@@ -266,7 +269,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       </div>
     ) : (
       <button key={h.target} type="button" role="radio" aria-checked={on} className={`cm-host${on ? " on" : ""}`}
-        onClick={() => { setTyped(""); setPicked(h.target); }}>
+        onClick={() => { setByHand(false); setPicked(h.target); }}>
         <i className="cm-radio" />
         <code>{h.name ?? h.target}</code>
         <span>{state ?? (h.from === "tailscale" && !h.online ? "Offline" : h.address)}</span>
@@ -289,12 +292,15 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       {group("ssh", "From your SSH config", null, hosts ? `${ssh.length} found` : "…", ssh)}
       {group("tailscale", "Tailscale", "Machines on your private network, by name", hosts ? `${tail.filter((h) => h.online).length} online` : "…", tail)}
       <div className="cm-hand">
-        <b>Enter a host by hand</b>
+        <button type="button" role="radio" aria-checked={byHand} className={`cm-choice${byHand ? " on" : ""}`}
+          onClick={() => { flushSync(() => setByHand(true)); document.getElementById("cm-typed")?.focus(); }}>
+          <i className="cm-radio" /><b>Enter a host by hand</b>
+        </button>
         <div className="cm-fields">
-          <input {...PLAIN_TEXT} className="cm-input" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name" onChange={(e) => setTyped(e.target.value)} />
-          <input className="cm-input port" aria-label="Port" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value)} />
+          <input {...PLAIN_TEXT} id="cm-typed" disabled={!byHand} className="cm-input" aria-label="Host" value={typed} placeholder="user@address, or a Tailscale name" onChange={(e) => setTyped(e.target.value)} />
+          <input disabled={!byHand} className="cm-input port" aria-label="Port" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value)} />
         </div>
-        <span className="cm-keys">Uses your SSH keys</span>
+        <span className="cm-keys">Uses your SSH keys. The fields open when this choice is on.</span>
       </div>
     </div>,
     chosen ? <>Installs Assieme’s background service on <code>{shortName(chosen)}</code>, then checks for Claude Code and Codex.</>

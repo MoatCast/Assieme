@@ -21,15 +21,17 @@
 .cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: var(--radius-key-sm); box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
 .cm-radio.hidden { visibility: hidden; }
 .on > .cm-radio { box-shadow: var(--color-text) 0 0 0 4px inset; }
-.cm-host:focus-visible, .cm-group:focus-visible, .cm-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.cm-host:focus-visible, .cm-choice:focus-visible, .cm-group:focus-visible, .cm-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .cm-hand { display: flex; flex-direction: column; gap: var(--spacing-2_5); padding: var(--spacing-3) 0 var(--spacing-3_5); }
+.cm-choice { display: flex; align-items: center; gap: var(--spacing-3); min-height: var(--size-hit); padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.cm-input:disabled { opacity: 0.6; }
 .cm-hand b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .cm-fields { display: flex; gap: var(--spacing-2_5); }
 .cm-input { flex: 1; min-width: 0; box-sizing: border-box; padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row);
   background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .cm-input::placeholder { color: var(--color-text-mute); }
 .cm-input.port { flex: none; width: 56px; font-family: var(--font-code); }
-.cm-keys { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.cm-keys { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .cm-foot { display: flex; align-items: center; gap: var(--spacing-4); }
 .cm-note { flex: 1; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .cm-checks { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-block: var(--spacing-3); border-block: 1px solid var(--color-border); }

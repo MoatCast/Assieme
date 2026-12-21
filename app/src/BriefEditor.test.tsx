@@ -55,8 +55,8 @@ test("owned files: added, checked and removed", () => {
 
 test("reports to never offers itself or anyone below it", () => {
   brief({ ...builder, name: "lead", parent: null });
-  const options = [...(screen.getByLabelText("Reports to") as HTMLSelectElement).options].map((o) => o.value);
-  expect(options).toEqual(["", "planner"]);
+  fireEvent.click(screen.getByRole("button", { name: /^Reports to/ }));
+  expect(screen.getAllByRole("menuitemradio").map((o) => o.textContent)).toEqual(["Nobody: it reports to you", "planner"]);
 });
 
 test("Improve this brief fills the box, with Undo; nothing saved until Save brief", async () => {

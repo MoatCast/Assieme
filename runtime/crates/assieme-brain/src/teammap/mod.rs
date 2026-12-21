@@ -531,7 +531,7 @@ impl Brain {
     /// What the agent works on (its card in Doing) and, once it reported done, its own summary.
     pub fn work(&self, team_name: &str, role: &str) -> Value {
         let board = tasks::board(team_name);
-        let card = objects(&board, "cards").into_iter().find(|c| c["status"] == "doing" && c["role"] == role);
+        let card = objects(&board, "cards").into_iter().find(|c| (c["status"] == "doing" || c["status"] == "review") && c["role"] == role);
         let finished = crate::reports::finished(team_name, role, self.live_row(team_name, role).as_ref());
         let at =
             finished.as_ref().and_then(|f| f["ms"].as_f64()).and_then(|ms| Timestamp::from_millisecond(ms as i64).ok());
@@ -857,6 +857,7 @@ impl Brain {
                 .filter(|r| real(r["cwd"].as_str()).as_deref() == p["to_cwd"].as_str())
                 .map(|r| text(&r["labels"], team::TEAM))
                 .collect();
+            p["team"] = json!(names.first()); // the pair's own team, whichever team the window shows
             for name in names {
                 let mine: Vec<Value> =
                     rows.iter().filter(|r| text(&r["labels"], team::TEAM) == name).cloned().collect();

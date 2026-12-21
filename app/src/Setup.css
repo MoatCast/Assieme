@@ -16,7 +16,7 @@
   box-sizing: border-box; padding: 0 var(--spacing-4) 0 92px; position: sticky; top: 0; z-index: 3; }
 .setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
 .setup-bar-start { justify-self: start; }
-.setup-bar-end { justify-self: end; }
+.setup-bar-end { grid-column: 3; justify-self: end; } /* also when there is no position between them */
 .setup-position { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: pre; }
 .setup-bar .ui-text-action { font-size: var(--text-sm); text-decoration: none; color: var(--color-text-soft); }
 .setup-bar .ui-text-action:hover { color: var(--color-text); }

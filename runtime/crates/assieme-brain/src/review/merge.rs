@@ -351,7 +351,7 @@ impl Review {
             kept,
         };
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
-                              "title": format!("Merged {role} into {base}"),
+                              "title": format!("You merged {role}'s work into {base}"),
                               "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
@@ -427,7 +427,7 @@ impl Review {
         let _ = Self::set_ignored(project, &rest);
         lock(&self.state).undos.remove(id);
         self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": rec.team, "agent": rec.role,
-                              "action": "undo-merge", "of": id, "undo": false, "title": format!("Undid the merge of {}", rec.role),
+                              "action": "undo-merge", "of": id, "undo": false, "title": format!("You undid the merge of {}'s work", rec.role),
                               "reason": "Its work is back, ready to review."}));
         Ok((json!({"role": rec.role, "base": base}), rec.team))
     }
@@ -471,7 +471,7 @@ impl Review {
         };
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let mut row = json!({"id": uid, "team": team, "agent": role, "action": "discard", "tip": expected, "undo": undoable,
-                             "title": format!("Discarded {role}'s work"), "reason": reason});
+                             "title": format!("You discarded {role}'s work"), "reason": reason});
         if undoable {
             row["restore"] = json!(restore);
         }

@@ -240,7 +240,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const failing = testCheck?.failed ?? 0;
   const ran = failing + (testCheck?.passed ?? 0);
   const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
-  const caption = <>Merging stops <code>{role}</code> and cleans up its copy. You can undo it until {until}.</>;
+  const caption = `Merging stops ${role} and cleans up its copy. You can undo it until ${until}.`;
   const line = claim ? <><StatusMark state="checking" label="Checking" /><span>Checking on main…</span></>
     : edits.length > 0 ? "Merge is unavailable until your project folder has no uncommitted edits."
     : open === 0 && tests === "bad"
@@ -256,7 +256,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       Merge into {data.base}
     </Key>
   );
-  const discardLabel = <>Discard <code>{role}</code>’s work…</>;
+  const discardLabel = `Discard ${role}’s work…`;
 
   const checks = data.checks.map((c) => c.id === "own-files" && c.state === "warn"
     ? c.text.split("; ").map((seg) => {
@@ -332,7 +332,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         ) : (
           <aside className="review-side">
             <div className="side-group title">
-              {title ? <h1 className="task">{title}</h1> : <h1>{role}</h1>}
+              {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
               <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
             </div>
             <div className="side-group">

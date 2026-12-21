@@ -24,14 +24,11 @@
 .editor-small { font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); }
 .editor-soft { font-size: var(--text-sm); line-height: 19px; color: var(--color-text-soft); }
 .editor-error { margin: 0; font-size: var(--text-sm); line-height: 16px; color: var(--color-needs-you-text); }
-.editor-input, .editor-select, .editor-text { box-sizing: border-box; width: 100%; border: 1px solid var(--color-control-edge); border-radius: var(--radius-row);
+.editor-input, .editor-text { box-sizing: border-box; width: 100%; border: 1px solid var(--color-control-edge); border-radius: var(--radius-row);
   background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); }
 .editor-input { padding: 9px 12px; font-size: var(--text-sm); line-height: 18px; }
-.editor-select { appearance: none; -webkit-appearance: none; padding: 8px 28px 8px 10px; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; }
-.editor-select-wrap { position: relative; display: block; }
-.editor-select-wrap svg { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .editor-text { flex: 1; min-height: 120px; padding: 12px 14px; border-radius: var(--radius-panel); resize: none; font-size: var(--text-sm); line-height: 20px; }
-.editor-input:focus, .editor-select:focus, .editor-text:focus { outline: 2px solid var(--color-focus); outline-offset: -1px; }
+.editor-input:focus, .editor-text:focus { outline: 2px solid var(--color-focus); outline-offset: -1px; }
 .editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .editor-chip { padding: 5px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-key-sm); background: none;
   font-size: var(--text-sm); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }

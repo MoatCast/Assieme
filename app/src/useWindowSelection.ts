@@ -23,7 +23,6 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
 }) {
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
   const [reviewing, setReviewing] = useState<{ team: string; role: string; ahead: number } | null>(null);
-  const [merged, setMerged] = useState<{ role: string; text: string; next?: string } | null>(null);
   const applied = useRef<number | null>(null); // the link from outside already acted on
   const sel = chosen && chosen.team === team ? chosen.sel : null;
 
@@ -31,7 +30,6 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
     if (!team) return;
     setChosen({ team, sel: s });
     setReviewing(null);
-    setMerged(null);
   };
   // Review opens in the panel; Back returns to the agent (spec "The panel").
   const review = (t: string, role: string) =>
@@ -40,23 +38,20 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   const showMerged = (m: MergeResult) => {
     const flat = (model?.order ?? []).flatMap((s) => s.roles);
     const next = flat.includes(m.role) ? flat.filter((r) => r !== m.role)[flat.indexOf(m.role)] : undefined;
-    setMerged({ role: m.role, next, text: `Merged into ${m.base} · ${reviewing!.ahead === 1 ? "1 commit" : `${reviewing!.ahead} commits`}` });
     if (next && team) setChosen({ team, sel: { kind: "agent", role: next } });
     setReviewing(null);
   };
 
-  // Another team: no review or merge line carries over (declared before the link, which may open a review).
+  // Another team: no review carries over (declared before the link, which may open a review).
   useEffect(() => {
     setReviewing(null);
-    setMerged(null);
   }, [team]);
 
-  // Undo of a merge: the merged line goes, the agent is shown again and its change is read again at once.
+  // Undo of a merge: the agent is shown again and its change is read again at once.
   const seenUndo = useRef(undone?.nonce);
   useEffect(() => {
     if (!undone || undone.nonce === seenUndo.current) return;
     seenUndo.current = undone.nonce;
-    setMerged(null);
     setReviewing(null);
     if (team) setChosen({ team, sel: { kind: "agent", role: undone.role } });
     refresh();
@@ -90,5 +85,5 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
       setChosen({ team, sel: { kind: "view", view: "overview" } });
   }, [model, team, sel]);
 
-  return { sel, select, reviewing, review, closeReview: () => setReviewing(null), merged, showMerged };
+  return { sel, select, reviewing, review, closeReview: () => setReviewing(null), showMerged };
 }

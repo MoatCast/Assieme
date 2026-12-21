@@ -341,7 +341,7 @@ test("selecting a fixed row puts its line back to normal", async () => {
   expect(screen.queryByText(`Fixed by Assieme at ${hhmm}`)).toBeNull();
 });
 
-test("Review opens in the panel; Back returns to the agent; a merge says so until the selection changes", async () => {
+test("Review opens in the panel; Back returns to the agent; a merge closes it", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 3 }]);
   const { props } = await show(QUIET);
   fireEvent.click(screen.getByRole("button", { name: /tester, done/ }));
@@ -352,10 +352,7 @@ test("Review opens in the panel; Back returns to the agent; a merge says so unti
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
   expect(props.onMerged).toHaveBeenCalled();
-  expect(screen.getByText("Merged into main · 3 commits")).toBeInTheDocument();
   expect(screen.queryByTestId("panel-review")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /builder-1, working/ }));
-  expect(screen.queryByText("Merged into main · 3 commits")).toBeNull();
 });
 
 test("no team running: the heading alone, Recent teams with Start again, and the panel offers to start one", async () => {
@@ -600,7 +597,7 @@ test("All terminals counts only the terminals it can show", async () => {
   expect(screen.getByRole("button", { name: /All terminals/ }).textContent).toContain("1 running");
 });
 
-test("after a merge stops the agent, Team overview still says what was merged", async () => {
+test("after a merge stops the agent, the panel moves to Team overview", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 1 }]);
   const { rerender, props } = await show(QUIET);
   fireEvent.click(screen.getByRole("button", { name: /tester, done/ }));
@@ -610,7 +607,6 @@ test("after a merge stops the agent, Team overview still says what was merged", 
   rerender(<Window {...props} pollMs={100001} />);
   await flush();
   expect(screen.getByTestId("panel-overview")).toBeInTheDocument();
-  expect(screen.getByText("Merged into main · 1 commit")).toBeInTheDocument();
 });
 
 test("after a merge the panel goes on to the next change in merge order, and Undo brings the merged agent back (bugs 59, 60)", async () => {
@@ -622,11 +618,9 @@ test("after a merge the panel goes on to the next change in merge order, and Und
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
   expect(screen.getByTestId("panel-agent").textContent).toBe(second);
-  expect(screen.getByText(/^Merged into main/)).toBeInTheDocument();
   rerender(<Window {...props} pollMs={100001} undone={{ role: first, nonce: 1 }} />);
   await flush();
   expect(screen.getByTestId("panel-agent").textContent).toBe(first);
-  expect(screen.queryByText(/^Merged into main/)).toBeNull();
 });
 
 test("Activity's last time says the day when it isn't today", () => {

@@ -402,7 +402,7 @@ export default function Shell() {
             {names.length > 0 && <MenuDivider />}
             <MenuItem hint="⌘N" onSelect={() => setCreating(true)}>New team…</MenuItem>
             <MenuItem onSelect={() => setConnecting(true)}>Connect a machine…</MenuItem>
-            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem></>}
+            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop {team}…</MenuItem></>}
   </>;
   return (
     <div className="shell">
@@ -450,7 +450,8 @@ export default function Shell() {
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
             onStopTeam={canStop ? () => setStopping(true) : undefined}
-            onTeamBrief={started && !away ? brief : undefined} />
+            onTeamBrief={started && !away ? brief : undefined}
+            onFolders={() => document.querySelector<HTMLElement>(".team-switch")?.click()} />
         </div>
       )}
       {merged && (

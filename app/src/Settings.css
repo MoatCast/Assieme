@@ -45,13 +45,14 @@
 /* A choice inside a row, one level in: its name and a line under it, the control at the end. */
 .set-choice { display: flex; align-items: center; gap: var(--spacing-4); padding-left: var(--spacing-5); }
 .set-choice .set-text { color: var(--color-text-mute); }
-.set-choice .set-text > div:first-child { color: var(--color-text); }
+.set-choice .set-text > :first-child { color: var(--color-text); }
+.set-choice .ui-seg.sm button { min-width: 80px; }
 
 /* Fixes: a mode menu per fix, numbers in fields inside the sentence, and the pairs whose notes can wait. */
 .threshold-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .threshold-field { flex-shrink: 0; width: 56px; }
 .threshold-field.wide { width: 64px; }
-.pairs { display: flex; flex-direction: column; margin-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
+.pairs { display: flex; flex-direction: column; }
 .pair { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .pairs > * + * { border-top: 1px solid var(--color-border); }
 .pair .where { width: 180px; flex-shrink: 0; }
@@ -131,6 +132,7 @@
 
 /* General: the appearance choices, the assistants' apps and the ready check's rows. */
 .appearance { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) 0; }
+.appearance > .set-row { padding: 0; }
 .assistants { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) 0 var(--spacing-4); }
 .assistants > .set-row { padding: 0; }
 .assistant-apps { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
@@ -149,7 +151,7 @@
 .group-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-shrink: 0; }
 .group-row + .group-row { border-top: 1px solid var(--color-border); }
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
-.group-row select, .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
+.group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
 
 .ui-text-action.danger { color: var(--color-needs-you-text); }
 

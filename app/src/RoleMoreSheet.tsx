@@ -32,7 +32,7 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
   };
   const parents = roles.filter((r) => r.name !== role.name).map((r) => r.name);
   return (
-    <SidePanel title={<span className="more-title"><Musician instrument={musician} state="idle" role={role.name} scale={1} noDot /><code>{role.name}</code></span>}
+    <SidePanel title={role.name} icon={<Musician instrument={musician} state="idle" role={role.name} scale={1} noDot />}
       subtitle={`${kind}: ${jobPhrase(role.job)}`} onClose={onClose}
       footer={<><span className="more-applies">{`Applies to ${role.name} on this team only.`}</span><Key kind="primary" onClick={onClose}>Done</Key></>}>
       <dl className="more-rows">

@@ -15,7 +15,7 @@
   border-bottom: 1px solid var(--color-border); }
 .review .crumbs { display: flex; align-items: center; gap: var(--spacing-2); flex: 1; min-width: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .review .crumbs strong { font-weight: 600; color: var(--color-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review .crumb { white-space: pre; min-height: var(--size-hit); } /* keeps the space after ‹, as in Paper */
+.review .crumb { display: inline-flex; align-items: center; gap: var(--spacing-2); min-height: var(--size-hit); }
 .review .crumb:hover { text-decoration: underline; }
 .review .crumb-sep { color: var(--color-text-mute); }
 
@@ -36,7 +36,7 @@
 .review h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); }
 .review h2 { margin: 0; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .by { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.review h1.task { font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.review h1.named { font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
 .review .checked { display: flex; align-items: flex-start; gap: var(--spacing-2); color: var(--color-assieme); font-size: var(--text-sm); line-height: var(--leading-body); }
 .review .checked .ui-badge { margin-top: var(--spacing-0_5); }
 

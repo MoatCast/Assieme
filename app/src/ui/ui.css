@@ -24,7 +24,7 @@
 .ui-key-primary .ui-key-number { color: color-mix(in srgb, var(--color-key-text) 60%, transparent); }
 
 /* Paper TextAction: 14/20 underlined text; md has a 36 px hit area, sm 28. */
-.ui-text-action { display: inline-flex; flex-shrink: 0; box-sizing: border-box; padding: var(--spacing-2); border: 0; border-radius: var(--radius-row);
+.ui-text-action { display: inline-block; flex-shrink: 0; box-sizing: border-box; padding: var(--spacing-2); border: 0; border-radius: var(--radius-row);
   background: none; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap;
   text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .ui-text-action.sm { padding-block: var(--spacing-1); }
@@ -107,7 +107,7 @@
 .ui-menu-row { position: relative; }
 .ui-menu-row, .ui-menu-folder { -webkit-user-select: none; user-select: none; } /* a Control-click opens the row menu, never a text selection */
 .ui-menu-field input { -webkit-user-select: text; user-select: text; }
-.ui-menu-second { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 var(--spacing-3); border: 0; border-radius: var(--radius-row);
+.ui-menu-second { position: absolute; inset: 1px 1px 1px auto; /* inside the row's edge */ padding: 0 var(--spacing-3); border: 0; border-radius: var(--radius-row);
   background: var(--color-border-strong); cursor: pointer; opacity: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
   text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .ui-menu-row:hover > .ui-menu-second, .ui-menu-row:focus-within > .ui-menu-second { opacity: 1; }

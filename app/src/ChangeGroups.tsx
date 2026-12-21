@@ -1,4 +1,4 @@
-import { Key, PLAIN_TEXT, TextAction } from "./ui";
+import { Dropdown, Key, PLAIN_TEXT, TextAction } from "./ui";
 import { useEffect, useState } from "react";
 import { getSettings, listTeams, setGroups, type FoundAgent } from "./bridge";
 import useModal from "./useModal";
@@ -61,10 +61,8 @@ export default function ChangeGroups({ onClose }: { onClose: () => void }) {
                     onChange={(e) => setNaming({ cwd: a.cwd, name: e.target.value })} onBlur={finishNaming}
                     onKeyDown={(e) => { if (e.key === "Enter") finishNaming(); e.stopPropagation(); }} />
                 ) : (
-                  <select aria-label={`Group for ${a.name}`} value={value(a)} onChange={(e) => choose(a.cwd, e.target.value)}>
-                    {options.map((o) => <option key={o} value={o}>{o}</option>)}
-                    <option value={NEW}>+ New group</option>
-                  </select>
+                  <Dropdown label={`Group for ${a.name}`} value={value(a)} onChange={(v) => choose(a.cwd, v)}
+                    options={[...options.map((o) => ({ value: o, label: o })), { value: NEW, label: "+ New group" }]} />
                 )}
               </div>
             ))}

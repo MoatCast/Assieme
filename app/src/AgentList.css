@@ -3,7 +3,7 @@
 .agent-list { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; font-family: var(--font-ui); font-size: var(--text-xs);
   line-height: var(--leading-xs); overflow-wrap: anywhere; }
 .agent-list.stale .row-face { opacity: 0.6; }
-.list-heading { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-2) var(--spacing-3) var(--spacing-4); flex-shrink: 0; }
+.list-heading { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-2) 0 var(--spacing-4) var(--spacing-3); flex-shrink: 0; }
 .list-verdict { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.02em; line-height: var(--leading-heading); }
 .list-counts { color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
 .list-counts button { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit; white-space: nowrap; }

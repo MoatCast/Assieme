@@ -12,6 +12,9 @@
 .getting-started ul { margin: 0; padding: 0; list-style: none; }
 .getting-started li > button, .getting-started .gs-row { display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box; width: 100%; min-height: 32px;
   padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; }
+.getting-started .gs-row.waiting { align-items: flex-start; padding: var(--spacing-1_5) 0; }
+.getting-started .gs-row.waiting svg { margin-top: var(--spacing-0_5); }
+.getting-started .gs-label small { display: block; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .getting-started li > button { cursor: pointer; }
 .getting-started li svg { flex-shrink: 0; }
 .getting-started .gs-label { flex-grow: 1; min-width: 0; }

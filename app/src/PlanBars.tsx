@@ -1,9 +1,12 @@
-// Plan limits (Paper "Main window: command palette, plan limits"): one bar per agent kind with data, soft ivory while
-// there is room, the note amber once the limit is reached; a Tokens bar when the team has a daily limit. No data gives no bar, never "0% used".
+// Plan limits (Paper "Main window: command palette, plan limits"): a bar only near the limit (owner, 19 Dec), one per agent
+// kind, the note amber once the limit is reached; the same for Tokens when the team has a daily limit.
 import type { Limit } from "./bridge";
 import Explain from "./Explain";
 import { tokens as short } from "./format";
 import "./PlanBars.css";
+
+/** Percent used from which a bar shows. */
+const NEAR = 80;
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
 
@@ -12,8 +15,8 @@ export const hhmm = (s: number) => new Date(s * 1000).toTimeString().slice(0, 5)
 
 /** `tokens`: the team's tokens today and its daily limit (spend.tokens, budget.limit); no limit, no bar. */
 export default function PlanBars({ limits, tokens }: { limits: Record<string, Limit>; tokens?: { used: number; limit: number | null } | null }) {
-  const shown = Object.entries(limits).filter(([, l]) => l.reached || l.used !== null);
-  const day = tokens && tokens.limit ? tokens : null;
+  const shown = Object.entries(limits).filter(([, l]) => l.reached || (l.used ?? 0) >= NEAR);
+  const day = tokens?.limit && tokens.used * 100 >= tokens.limit * NEAR ? tokens : null;
   if (!shown.length && !day) return null;
   return (
     <div className="plan-use">
@@ -21,10 +24,10 @@ export default function PlanBars({ limits, tokens }: { limits: Record<string, Li
         {shown.map(([kind, l]) => {
           const back = l.resets_at ? `Back at ${hhmm(l.resets_at)}` : "Limit reached";
           return (
-            <div key={kind} className={l.reached ? "plan-bar reached" : "plan-bar"} title={l.resets_at ? `Resets at ${hhmm(l.resets_at)}` : undefined}>
+            <div key={kind} className={l.reached ? "plan-bar reached" : "plan-bar"}>
               <span className="plan-name">{NAMES[kind] ?? kind}</span>
               <i className="plan-track" aria-hidden="true"><i style={{ width: l.reached ? "100%" : `${Math.min(100, l.used ?? 0)}%` }} /></i>
-              <span className="plan-text">{l.reached ? back : `${Math.round(l.used ?? 0)}% used`}</span>
+              <span className="plan-text">{l.reached ? back : `${Math.round(l.used ?? 0)}%${l.resets_at ? ` · resets ${hhmm(l.resets_at)}` : " used"}`}</span>
             </div>
           );
         })}

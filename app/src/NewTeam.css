@@ -187,8 +187,6 @@
 .team-carries b { font-weight: 600; color: var(--color-text); }
 
 /* 5b More: the side panel's rows. */
-.more-title { display: inline-flex; align-items: center; gap: var(--spacing-3); }
-.more-title code { font: var(--text-xl)/var(--leading-heading) var(--font-code); }
 .more-rows { display: flex; flex-direction: column; margin: 0; }
 .more-rows > div { display: flex; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-bottom: 1px solid var(--color-border); }
 .more-rows > div:last-child { border-bottom: 0; }
@@ -196,7 +194,7 @@
 .more-rows dd { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; margin: 0; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .more-rows dd.soft { color: var(--color-text-soft); }
-.more-line { flex-direction: row !important; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-soft); }
+.more-line { display: flex; flex-direction: row !important; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-soft); }
 .more-line.top { align-items: flex-start; }
 .more-brief { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
@@ -239,7 +237,7 @@
 .rules-group + .rules-group { border-top: 1px solid var(--color-border); }
 .rules-head, .rules-rule { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) var(--spacing-4_5); }
 .rules-group.open .rules-head { border-bottom: 1px solid var(--color-border); }
-.rules-rule { padding: var(--spacing-3) var(--spacing-4_5) var(--spacing-3) 30px; }
+.rules-rule { align-items: flex-start; padding: var(--spacing-3) var(--spacing-4_5) var(--spacing-3) 30px; }
 .rules-rule + .rules-rule { border-top: 1px solid var(--color-border); }
 .rules-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }

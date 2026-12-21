@@ -200,6 +200,9 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const fixedToday = map.fixes_today?.fixed ?? 0;
   const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === dayKey(now)).length;
   const limited = working.filter((r) => r.tone === "limit").length;
+  // at rest until another agent's work or its brief comes: not counted as working
+  const resting = working.filter((r) => r.pose === "idle" && r.dot === "working" && r.line !== "Starting…").length;
+  const busyNow = working.length - limited - resting;
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;
   const verdict = teamFailed ? "The team didn’t start" : stopped ? "The team has stopped" : startingNow ? "Starting your team"
@@ -208,7 +211,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
        map.run?.tasks_done && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")  // no "0 tasks done" beside finished work
     : startingNow ? ""
-    : [working.length - limited && `${working.length - limited} working`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
+    : [busyNow && `${busyNow} working`, resting && `${resting} waiting`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
       .filter(Boolean).join(" · ");
   const at = clock(now);
   const watched = map.panes.filter((p) => p.state !== "exited").length;

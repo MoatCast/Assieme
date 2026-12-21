@@ -950,7 +950,8 @@ export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 export type LadderStatus = { bound: number; after_blocked: number; target: number;
   rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean }> };
 export const ladderStatus = () => call<LadderStatus>("ladder.status");
-export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null };
+/** `team`: the pair's own team; null when no team Assieme knows works there. */
+export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null; team?: string | null };
 export const quietPairs = (team: string | null) =>
   call<{ pairs: QuietPair[]; agents: { role: string; cwd: string }[]; held: number }>("quiet.pairs", { team });
 export const quietSet = (a: { from_cwd: string; to_cwd: string; label: string; on: boolean }) =>

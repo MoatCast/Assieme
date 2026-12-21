@@ -6,9 +6,9 @@ import { getSettings, onGettingStarted, setSetting, type GettingStartedStep } fr
 import { TextAction } from "./ui";
 import "./GettingStarted.css";
 
-export const STEPS: { step: GettingStartedStep; label: string }[] = [
+export const STEPS: { step: GettingStartedStep; label: string; when?: string }[] = [
   { step: "first_team", label: "Start your first team" },
-  { step: "review", label: "Review, preview and merge its work" },
+  { step: "review", label: "Review, preview and merge its work", when: "When an agent finishes" },
   { step: "board", label: "Add a task to the Board" },
   { step: "rules", label: "Read the team rules in Team brief" },
   { step: "steer", label: "Steer the team from Claude Code" },
@@ -69,7 +69,7 @@ export default function GettingStarted({ open, folded: tight }: {
     <section className="getting-started" aria-label="Getting started">
       <div className="gs-head"><div>{head}</div><TextAction size="sm" onClick={hide}>Hide</TextAction></div>
       <ul>
-        {STEPS.map(({ step, label }) => {
+        {STEPS.map(({ step, label, when }) => {
           const ticked = done.includes(step);
           const go = !ticked && open[step];
           const mark = ticked
@@ -79,7 +79,7 @@ export default function GettingStarted({ open, folded: tight }: {
             <li key={step} className={ticked ? "done" : undefined}>
               {go ? (
                 <button type="button" onClick={go}>{mark}<span className="gs-label">{label}</span><span className="gs-go" aria-hidden="true">›</span></button>
-              ) : <span className="gs-row">{mark}<span className="gs-label">{label}{ticked && <span className="sr-only">, done</span>}</span></span>}
+              ) : <span className={when && !ticked ? "gs-row waiting" : "gs-row"}>{mark}<span className="gs-label">{label}{ticked ? <span className="sr-only">, done</span> : when && <small>{when}</small>}</span></span>}
             </li>
           );
         })}

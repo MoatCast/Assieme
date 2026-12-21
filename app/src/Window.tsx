@@ -1,6 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
@@ -17,7 +17,7 @@ import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
 import { useWindowKeys } from "./useWindowKeys";
 import { rows, useWindowSelection, type OpenLink } from "./useWindowSelection";
-import GettingStarted from "./GettingStarted";
+import GettingStarted, { tickStep } from "./GettingStarted";
 import "./Window.css";
 import "./WindowPanels.css";
 import { dayKey, errorText } from "./format";
@@ -68,18 +68,18 @@ export function lastActivity(at?: string | null, day?: string | null, today = da
 
 /** Below this width the window takes Paper's "Narrow window 750" layout: a 264 px list and no history column. */
 export const NARROW_BELOW = 1024;
-function useNarrow() {
-  const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW_BELOW);
+function useWindowSize() {
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
-    const on = () => setNarrow(window.innerWidth < NARROW_BELOW);
+    const on = () => setSize({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
-  return narrow;
+  return size;
 }
 
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Teams that were cut off, each offered back; `onCutOffStarted` when one starts. */
   cutOff?: CutOffTeam[];
@@ -107,9 +107,12 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onStopTeam?: () => void;
   /** Team brief, from Getting started's "Read the team rules in Team brief". */
   onTeamBrief?: () => void;
+  /** The team menu, where folders are made. */
+  onFolders?: () => void;
 }) {
   const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
-  const narrow = useNarrow() || undefined;
+  const { width, height } = useWindowSize();
+  const narrow = width < NARROW_BELOW || undefined;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [said, setSaid] = useState("");
   // An action that failed: shown in the panel, not only announced, until the next action or row
@@ -130,7 +133,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [map, waiting, starting, JSON.stringify(recent)]);
-  const { sel, select: show, reviewing, review: onReview, closeReview, merged, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
+  const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
 
   const select = (s: Selection) => {
     if (!team) return;
@@ -275,10 +278,13 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     <div className="window" data-narrow={narrow}>
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
         {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={!watchOnly && (
-          <GettingStarted folded={rows(model).length >= 5} open={{
+          <GettingStarted folded={crowded(model, height)} open={{
             review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
             board: () => select({ kind: "view", view: "board" }),
             rules: onTeamBrief,
+            steer: onSettings,
+            agent_window: rows(model).length ? () => void agentWindow(team, rows(model)[0].role).then(() => tickStep("agent_window"), (e) => setFailure(errorText(e))) : undefined,
+            folders: onFolders,
           }} />)}
           marks={{ ...marks, next: () => nextMarked(marks.on) }} answeredAt={offline ? undefined : answeredAt}>
           <PlanBars limits={map.limits ?? {}} tokens={tokensToday} /></AgentList>}
@@ -286,7 +292,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
       <div ref={panel} className="window-panel">
         {offer}
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
-          failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} merged={merged} full={full} setFull={setFull}
+          failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }} />
       </div>
@@ -295,6 +301,11 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     </div>
   );
 }
+
+/** Whether the rows, at 56 px each and 34 px a section label, still fit above the Getting started card: the rest of the
+ *  column (heading, card, views, top bar) takes 640 px. */
+const crowded = (m: ListModel, height: number) =>
+  rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 640;
 
 /** Recent teams when none runs (Paper "no team running"): each with Start again. */
 function RecentTeams() {

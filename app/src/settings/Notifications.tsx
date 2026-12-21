@@ -10,7 +10,7 @@ export function Notifications({ values, set }: { values: Values; set: (k: string
   ] as const;
   return (
     <>
-      <Head title="Notifications">A Mac notification when an agent needs you, when a team stalls, when work finishes, or when a fix didn’t work. Routine progress and fixes that worked never notify.</Head>
+      <Head title="Notifications">A Mac notification when an agent needs you or makes no progress, when a team stalls, when work finishes, or when a fix didn’t work. Routine progress and fixes that worked never notify.</Head>
       <div className="set-list">
         {rows.map(([key, title, sub]) => (
           <Row key={key} title={title} sub={sub}>

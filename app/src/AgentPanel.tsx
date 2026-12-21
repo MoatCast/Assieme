@@ -362,7 +362,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
             onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held, was })}
-            more={!pane.fix.budget && pane.key ? <><span className="grow" /><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={setNote} /></> : undefined} />
+            more={!pane.fix.budget && pane.key ? <span className="card-end"><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={setNote} /></span> : undefined} />
         </div>
       );
     }
@@ -388,7 +388,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       <div className="panel-head">
         <div className="panel-who">
           <h2>{role}</h2>
-          {subtitle && <p>{subtitle}</p>}
+          <p>{subtitle || "\u00a0"}</p>{/* its line is kept while it loads, so the card's keys never move */}
         </div>
         {mark && (
           <span className="panel-flag">

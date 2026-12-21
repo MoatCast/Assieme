@@ -22,8 +22,10 @@ const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString(
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
-export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, onSelect, checking = {} }: {
+export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam, onReview, onSelect, checking = {} }: {
   team: string | null;
+  /** What the window already knows of the team, shown until this view's own answer. */
+  first?: TeamView | null;
   pollMs?: number;
   onNewTeam: () => void;
   onReview: (team: string, role: string) => void;
@@ -33,7 +35,7 @@ export default function Terminals({ team, pollMs = 3000, onNewTeam, onReview, on
   checking?: Record<string, ActivityRow>;
 }) {
   const [waiting, setWaiting] = useState<ReviewWaiting[]>([]);
-  const [view, setView] = useState<TeamView | null>(null);
+  const [view, setView] = useState<TeamView | null>(first);
   const [pending, setPending] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pressed, setPressed] = useState<Set<string>>(new Set()); // fix ids already acted on: no second send

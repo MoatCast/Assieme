@@ -9,7 +9,7 @@ const FIXES = [
   ["compact", "Memory full", "Free up an agent’s memory when it is idle and its memory is over {memory_full} full."],
   ["tell", "Refused commands", "Explain why a command is blocked when an agent keeps retrying it."],
 ] as const;
-const QUIET = ["quiet", "Messages with no new work", "Hold routine messages until the other agent is free."] as const;
+const QUIET = ["quiet", "Messages with no new work", "Hold routine messages until the other agent is free. Questions always go straight through."] as const;
 const MODES: { mode: FixMode; label: string; says: string }[] = [
   { mode: "auto", label: "Automatic", says: "Assieme fixes it and lists it in Activity" },
   { mode: "ask", label: "Ask first", says: "Assieme asks you before it acts" },
@@ -81,7 +81,7 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
             : id === "high_tokens" ? `Learning this repository’s usual token use: ${r.scored} of ${status.target} runs seen`
               : `Learning from earlier runs: ${r.scored} of ${status.target} seen`);
           return (
-            <Row key={id} title={title} sub={<>{sub}{state && <span className={r.ready ? "rule-state ready" : "rule-state"}>{state}</span>}</>}>
+            <Row key={id} title={title} sub={<>{sub}{state && <div className={r.ready ? "rule-state ready" : "rule-state"}>{state}</div>}</>}>
               <Toggle label={title} checked={values.pause_rules?.[id] ?? false} onChange={(on) => set(`pause_rules.${id}`, on)} />
             </Row>
           );
@@ -152,43 +152,37 @@ export function Fixes({ values, set, team }: { values: Values; set: (k: string, 
         {FIXES.map(([id, title, sub]) => (
           <Row key={id} title={title} sub={withField(sub, values, set)}>{mode(id)}</Row>
         ))}
-        <div className="set-row start">
-          <div className="set-text">
-            <b>{QUIET[1]}</b>
-            <span>{QUIET[2]}</span>
-            <div className="pairs">
-              {pairs.map((p) => {
-                const [a, b] = p.label.split(/ (?:to|->) /);
-                return (
-                  <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
-                    {team && <span className="where">In <code>{team}</code></span>}
-                    <code>{a}</code><span className="arrow" aria-hidden="true">→</span><code>{b}</code>
-                    <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
-                    <TextAction size="sm" onClick={() => remove(p)}>Remove</TextAction>
-                  </div>
-                );
-              })}
-              {adding ? (
-                <div className="pair">
-                  <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
-                  <span className="arrow" aria-hidden="true">→</span>
-                  <Dropdown size="inline" label="To" value={to} onChange={setTo}
-                    options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
-                  <span className="grow" />
-                  <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
-                  <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
-                </div>
-              ) : (
-                <div className="pair">
-                  {choices.length ? <TextAction size="sm" onClick={() => setAdding(true)}>Add a pair…</TextAction>
-                    : <span>Start a team in Assieme to add a pair</span>}
-                </div>
-              )}
+        <Row title={QUIET[1]} sub={QUIET[2]}>{mode("quiet")}</Row>
+        <div className="pairs">
+          {pairs.map((p) => {
+            const [a, b] = p.label.split(/ (?:to|->) /);
+            return (
+              <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
+                {p.team && <span className="where">In <code>{p.team}</code></span>}
+                <code>{a}</code><span className="arrow" aria-hidden="true">→</span><code>{b}</code>
+                <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
+                <TextAction size="sm" onClick={() => remove(p)}>Remove</TextAction>
+              </div>
+            );
+          })}
+          {adding ? (
+            <div className="pair">
+              <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
+              <span className="arrow" aria-hidden="true">→</span>
+              <Dropdown size="inline" label="To" value={to} onChange={setTo}
+                options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
+              <span className="grow" />
+              <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
+              <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
             </div>
-            {pairError && <p className="set-error">{pairError}</p>}
-          </div>
-          {mode("quiet")}
+          ) : (
+            <div className="pair">
+              {choices.length ? <TextAction size="sm" onClick={() => setAdding(true)}>Add a pair…</TextAction>
+                : <span>Start a team in Assieme to add a pair</span>}
+            </div>
+          )}
         </div>
+        {pairError && <p className="set-error">{pairError}</p>}
       </div>
       <PauseRules values={values} set={set} />
     </>

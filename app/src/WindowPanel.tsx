@@ -19,13 +19,12 @@ import Unreachable from "./Unreachable";
 /** A row with no pane yet (an agent still starting) still opens a panel. */
 export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
-export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, merged, full, setFull,
+export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, full, setFull,
   answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
   review: React.ReactNode;
-  merged: { role: string; text: string; next?: string } | null;
   full: boolean; setFull: (full: boolean) => void;
   answered: Parameters<typeof AgentPanel>[0]["answered"];
   delivery: Delivery;
@@ -44,8 +43,6 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       {map.unreachable && <div className="panel-away"><Unreachable line={map.unreachable} onRetried={refresh} /></div>}
       {failure && <p className="panel-failed" role="alert">{withCode(failure)}</p>}
       {review}
-      {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
-      {!review && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status"><StatusMark state="done" />{merged.text}</p>}
       {!review && model.failed && (selectedPane || view === "overview") && (
         <TeamFailed team={team} agents={model.notStarted.length} failed={model.failed} onChanged={refresh} />
       )}
@@ -80,7 +77,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />
       )}
       {view === "terminals" && (
-        <Terminals team={team} pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelectAgent}
+        <Terminals team={team} first={map} pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelectAgent}
           checking={Object.fromEntries(map.done.filter((r) => r.agent && r.outcome === "checking").reverse().map((r) => [r.agent!, r]))} />
       )}
       {view === "board" && (

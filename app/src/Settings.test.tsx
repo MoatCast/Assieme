@@ -158,12 +158,12 @@ test("Fixes lists four modes, and the menu says what each one does", async () =>
 });
 
 test("pairs: Remove, and Add a pair from this team's agents", async () => {
-  b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: 0.04 }], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
+  b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: 0.04, team: "docs" }], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   await open("Fixes");
   expect(b.quietPairs).toHaveBeenCalledWith("shop");
   expect(screen.getByText("a")).toBeInTheDocument();
   expect(screen.getByText("b")).toBeInTheDocument();
-  expect(screen.getByText("shop")).toBeInTheDocument(); // "In shop"
+  expect(screen.getByText("docs")).toBeInTheDocument(); // "In docs": the pair's own team, not the window's
   expect(screen.getByText("saved about 4% today")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await flush();
@@ -300,7 +300,8 @@ test("Change the groups: lists found agents, and Save keeps other choices", asyn
   const close = vi.fn();
   render(<ChangeGroups onClose={close} />);
   await flush();
-  fireEvent.change(screen.getByLabelText("Group for writer"), { target: { value: "checkout" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Group for writer/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "checkout" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setGroups).toHaveBeenCalledWith({ "/w/old": "kept", "/w/two": "checkout" });
@@ -313,13 +314,14 @@ test("Change the groups: New group is a menu option that asks for a name", async
   b.setGroups.mockResolvedValue(VALUES);
   render(<ChangeGroups onClose={vi.fn()} />);
   await flush();
-  const menu = screen.getByLabelText("Group for writer") as HTMLSelectElement;
-  fireEvent.change(menu, { target: { value: [...menu.options].find((o) => o.text === "+ New group")!.value } });
+  fireEvent.click(screen.getByRole("button", { name: /^Group for writer/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "+ New group" }));
   const name = screen.getByLabelText("New group for writer");
   fireEvent.change(name, { target: { value: "mine" } });
   fireEvent.keyDown(name, { key: "Enter" });
-  expect((screen.getByLabelText("Group for writer") as HTMLSelectElement).value).toBe("mine");
-  expect([...(screen.getByLabelText("Group for planner") as HTMLSelectElement).options].map((o) => o.text)).toContain("mine");
+  expect(screen.getByRole("button", { name: /^Group for writer/ })).toHaveTextContent("mine");
+  fireEvent.click(screen.getByRole("button", { name: /^Group for planner/ }));
+  screen.getByRole("menuitemradio", { name: "mine" });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setGroups).toHaveBeenCalledWith({ "/w/two": "mine" });

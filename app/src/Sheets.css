@@ -47,6 +47,7 @@
 .spend .limit { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .spend .link { color: var(--color-assieme); font-weight: 500; }
 /* Step 31: Agent details › Instrument. Tiles hold the 40 x 52 musician at 1x with a 2 px rim; the chosen one has the accent ring. */
+.agent-details { display: flex; flex-direction: column; gap: var(--spacing-5); }
 .detail-instrument { display: flex; flex-direction: column; gap: 10px; }
 .instrument-tiles { display: flex; gap: 6px; flex-wrap: wrap; }
 .instrument-tiles button { width: 44px; height: 56px; display: flex; align-items: center; justify-content: center; padding: 0;
@@ -69,6 +70,7 @@
 .sp-text { color: var(--color-text); }
 .sp-soft { margin: 0; color: var(--color-text-soft); }
 .sp-mute { margin: 0; color: var(--color-text-mute); }
+.sp-mute .ui-text-action { padding-inline: 0; } /* a word in the sentence */
 .sp-hint { margin: 0; color: var(--color-text-mute); }
 .sp-small { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .sp-body code, .sp-text code, .sp-soft code, .sp-small code, .sp-hint code { font-family: var(--font-code); color: var(--color-text); }

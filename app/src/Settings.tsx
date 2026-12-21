@@ -55,7 +55,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
             <button key={id} type="button" className={section === id ? "on" : ""} aria-current={section === id} onClick={() => setSection(id)}>{label}</button>
           ))}
         </nav>
-        <div className="settings-sheet">
+        <div className="settings-sheet" key={section}>{/* each page opens at its top */}
           {error && <p className="set-error">{error}</p>}
           {section === "general" && <General values={values} onValues={setValues} />}
           {section === "fixes" && values && <Fixes values={values} set={set} team={team} />}

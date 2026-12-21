@@ -1,4 +1,4 @@
-import { IconButton, Key, PLAIN_TEXT, TextAction } from "./ui";
+import { Dropdown, IconButton, Key, PLAIN_TEXT, TextAction } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import { fieldOf, improveBrief, type AgentKind, type KindInfo, type PermissionTable, type RoleDraft } from "./bridge";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -164,18 +164,11 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
                 {draft.owns!.length ? "Its own copy. Nobody else edits these." : "Its own copy. Add files to keep it to just those."}
               </span>
             </div>
-            <label className="editor-field">
+            <div className="editor-field">
               <span className="editor-label">Reports to</span>
-              <span className="editor-select-wrap">
-                <select className="editor-select" value={draft.parent ?? ""} onChange={(e) => change({ parent: e.target.value || null })}>
-                  <option value="">Nobody: it reports to you</option>
-                  {parents.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
-                </select>
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M2 3.5l3 3 3-3" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.4" strokeLinecap="round" />
-                </svg>
-              </span>
-            </label>
+              <Dropdown label="Reports to" mono value={draft.parent ?? ""} onChange={(v) => change({ parent: v || null })}
+                options={[{ value: "", label: "Nobody: it reports to you" }, ...parents.map((r) => ({ value: r.name, label: r.name }))]} />
+            </div>
             <div className="editor-field">
               <span className="editor-label">Permissions</span>
               <span className="editor-soft">

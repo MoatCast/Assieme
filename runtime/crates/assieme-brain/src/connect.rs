@@ -18,7 +18,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const APPS: [(&str, &str, &str); 3] = [
     ("claude-code", "Claude Code", "plugin"),
     ("claude-app", "The Claude app", "connector"),
-    ("codex", "Codex in the ChatGPT app", "plugin"),
+    ("codex", "Codex in the ChatGPT app", "plugin, experimental"),
 ];
 const FINISH_IN_APP: &str = "Finish in the Claude app’s install window.";
 const QUIT_APP: &str = "Quit the Claude app, then open Settings here again to remove its old Assieme entry.";

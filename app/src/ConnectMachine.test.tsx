@@ -62,6 +62,8 @@ test("pick a host, test, Assieme installs itself there with progress, then start
 test("a host typed by hand with its port is one ssh target; an unreachable one goes back to the form", async () => {
   render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
   await flush();
+  expect(screen.getByLabelText("Host")).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "Enter a host by hand" }));
   fireEvent.change(screen.getByLabelText("Host"), { target: { value: "dev@10.0.4.12" } });
   fireEvent.change(screen.getByLabelText("Port"), { target: { value: "2222" } });
   r.remoteTest.mockResolvedValue({ result: "unreachable", target: "dev@10.0.4.12:2222", why: "ssh: connect to host 10.0.4.12 port 2222: Operation timed out" });
