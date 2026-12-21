@@ -21,6 +21,7 @@ test("notes: headings are bold lines, lines of a paragraph join, list items stan
   expect(notesBlocks("## Teams\nOpen a team\nin a window.\n\n- One\n- **Two**\n")).toEqual([
     { heading: "Teams" }, { text: "Open a team in a window." }, { text: "One" }, { text: "Two" },
   ]);
+  expect(notesBlocks("Download `Assieme-0.4.0.dmg`, open it.\n\n**The window**\n- Run `asm`, **now**.")).toEqual([{ sub: "The window" }, { text: "Run asm, now." }]);
 });
 
 test("a downloaded update leads, with its key; the installed version is open; older ones fold", async () => {

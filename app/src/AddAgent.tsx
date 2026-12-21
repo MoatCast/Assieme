@@ -7,6 +7,7 @@ import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type Agent
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import ToolPicker from "./ToolPicker";
+import { ROLES } from "./EditAgents";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
@@ -180,7 +181,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       setNamed(false);
     }
   };
-  const copy = kinds[kind]?.job ?? (kind === "builder" ? "Writes the change in its own copy." : "");
+  const copy = kind === "builder" ? "Writes the change in its own copy." : ROLES.find(([k]) => k === kind)?.[1];
   const cliName = kindName(agent).replace(" CLI", "");
 
   return (
@@ -286,6 +287,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               )}
             </div>
           </div>
+          <p className="sp-hint">Your choices stay for the next Add agent in this team.</p>
           {problem && (
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (

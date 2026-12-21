@@ -59,14 +59,14 @@
 .sp-body { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-rows { gap: 0; }
 .sp-row { display: flex; align-items: center; gap: var(--spacing-4); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
-.sp-row.top { align-items: flex-start; }
+.sp-row:is(.top, .field) { align-items: flex-start; }
 .sp-row:first-child { padding-top: 0; }
-.sp-row:last-child { border-bottom: 0; }
+.sp-row:last-child, .sp-row:has(+ .sp-hint) { border-bottom: 0; }
 .sp-label { flex-shrink: 0; width: 104px; color: var(--color-text-mute); }
 .sp-row.top .sp-label { padding-top: var(--spacing-0_5); }
 .sp-row.field .sp-label { padding-top: var(--spacing-2); }
 .sp-grow { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
-.sp-grow > .ui-dropdown, .sp-grow > .ui-menu-anchor { align-self: flex-start; }
+.sp-grow > .ui-dropdown, .sp-grow > .ui-menu-anchor, .sp-grow > .sp-pick { align-self: flex-start; }
 .sp-text { color: var(--color-text); }
 .sp-soft { margin: 0; color: var(--color-text-soft); }
 .sp-mute { margin: 0; color: var(--color-text-mute); }
@@ -87,7 +87,7 @@
 .sp-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Add agent's count. */
 .sp-step { display: flex; flex-shrink: 0; align-items: center; border-radius: var(--radius-row); background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.sp-step button { min-width: var(--size-hit); min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
+.sp-step button { min-width: var(--size-hit); min-height: var(--size-hit); padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-step button:disabled { color: var(--color-text-mute); cursor: default; }
 .sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

@@ -15,7 +15,7 @@ import { agentsCount, upperFirst } from "./format";
 export type Imported = Pick<TeamDraft, "notes" | "running" | "from" | "tool" | "label" | "scripts" | "allow_scripts" | "cards">;
 
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
-const ROLES: [string, string][] = [
+export const ROLES: [string, string][] = [
   ["planner", "Splits the work and hands it out. Read only."], ["builder", "Writes changes in its own copy."],
   ["reviewer", "Reviews a builder’s changes and reports what it finds."], ["tester", "Writes and runs tests in its own copy."],
 ];

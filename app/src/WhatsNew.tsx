@@ -3,22 +3,25 @@ import { Key, Sheet } from "./ui";
 import { onOpenWhatsNew, onWhatsNew, releaseNotes, updateRestart, useUpdateState, type Release, type UpdateState } from "./updates";
 import "./WhatsNew.css";
 
-type Block = { heading?: string; text?: string };
+type Block = { heading?: string; sub?: string; text?: string };
 
-/** A release's Markdown as the sheet draws it: a heading is a bold line, anything else a paragraph; list items are paragraphs. */
+/** A release's Markdown as the sheet draws it: a heading is a bold line, a line all in bold a
+ *  sub-heading, anything else a paragraph; list items are paragraphs. How to download the .dmg is left out: Assieme is here. */
 export function notesBlocks(body: string): Block[] {
   const blocks: Block[] = [];
   let para: string[] = [];
   const flush = () => {
-    if (para.length) blocks.push({ text: para.join(" ") });
+    const text = para.join(" ");
+    if (text && !/^Download \S+\.dmg\b/.test(text)) blocks.push({ text });
     para = [];
   };
   for (const raw of body.split("\n")) {
-    const line = raw.trim().replace(/\*\*/g, "");
+    const sub = /^\*\*([^*]+)\*\*$/.exec(raw.trim());
+    const line = raw.trim().replace(/\*\*|`/g, "");
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    if (heading) {
+    if (heading || sub) {
       flush();
-      blocks.push({ heading: heading[1] });
+      blocks.push(heading ? { heading: heading[1] } : { sub: sub![1] });
     } else if (/^[-*]\s+/.test(line)) {
       flush();
       blocks.push({ text: line.replace(/^[-*]\s+/, "") });
@@ -49,7 +52,7 @@ function downloaded(at: string | null | undefined, now = new Date()) {
 
 const Notes = ({ body }: { body: string }) => (
   <>
-    {notesBlocks(body).map((b, i) => (b.heading ? <h4 key={i}>{b.heading}</h4> : <p key={i}>{b.text}</p>))}
+    {notesBlocks(body).map((b, i) => (b.heading ? <h4 key={i}>{b.heading}</h4> : b.sub ? <h5 key={i}>{b.sub}</h5> : <p key={i}>{b.text}</p>))}
   </>
 );
 

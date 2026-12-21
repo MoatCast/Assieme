@@ -66,7 +66,7 @@
 .ui-side-icon { flex-shrink: 0; display: flex; align-items: flex-end; width: 40px; height: 52px; }
 .ui-side-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-5) var(--spacing-5) var(--spacing-4);
   border-bottom: 1px solid var(--color-border); }
-.ui-side-head > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
+.ui-side-head > div:not(.ui-side-icon) { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .ui-side-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .ui-side-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-side-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto; padding: var(--spacing-5); }
