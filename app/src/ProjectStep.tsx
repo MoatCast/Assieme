@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { folderCreate, pickFolder, pickNewFolder } from "./bridge";
+import { useEffect, useState } from "react";
+import { folderCreate, pickFolder, pickNewFolder, projectsList, type ProjectEntry } from "./bridge";
+import { keptWhen } from "./newTeamSteps";
 import { RemoteProject } from "./RemoteMachine";
 import { MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
 import { errorText } from "./format";
@@ -16,6 +17,15 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
   onError: (m: string) => void;
 }) {
   const [typed, setTyped] = useState(project);
+  // B3: folders opened recently, then git repositories in the home folder; the team presets' list until it answers.
+  const [listed, setListed] = useState<ProjectEntry[] | null>(null);
+  useEffect(() => {
+    if (machine) return;
+    let gone = false;
+    Promise.resolve().then(projectsList).then((l) => !gone && setListed(l?.projects ?? null), () => {});
+    return () => { gone = true; };
+  }, [machine]);
+  const entries = listed?.length ? listed.slice(0, 10) : recent.map((path) => ({ path, name: base(path), git: true, last_used: null }));
   const pick = async (f: () => Promise<string | null>, make = false) => {
     onError("");
     try {
@@ -46,12 +56,14 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
   return (
     <>
       {machineChip}
-      <MenuButton className="field-chip" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project"}
-        label={<><span className="field-chip-pre">in</span>{project ? <code>{base(project)}</code> : <span>a project</span>}<span className="caret">▾</span></>}>
-        {recent.length > 0 && <>
+      <MenuButton className="field-chip" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project folder…"}
+        label={project ? <><span className="field-chip-pre">in</span><code>{base(project)}</code><span className="caret">▾</span></>
+          : <><span>Choose a project folder…</span><span className="caret">▾</span></>}>
+        {entries.length > 0 && <>
           <MenuHeading>Recent projects</MenuHeading>
-          {recent.map((p) => (
-            <MenuItem key={p} mono checked={p === project} onSelect={() => onUse(p)}>{base(p)}</MenuItem>
+          {entries.map((e) => (
+            <MenuItem key={e.path} mono checked={e.path === project} hint={e.last_used ? keptWhen(Date.parse(e.last_used)).replace(/^on /, "") : undefined}
+              onSelect={() => onUse(e.path)}>{e.name || base(e.path)}</MenuItem>
           ))}
           <MenuDivider />
         </>}
@@ -59,7 +71,7 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
         <MenuItem onSelect={() => void pick(pickNewFolder, true)}>New folder…</MenuItem>
         <MenuItem onSelect={onScript}>Choose a launch script…</MenuItem>
         <MenuDivider />
-        <MenuItem onSelect={onBringOver}><span>Bring your team over</span><span className="soft"> from another tool</span></MenuItem>
+        <MenuItem onSelect={onBringOver}>Bring your team over from another tool</MenuItem>
       </MenuButton>
     </>
   );

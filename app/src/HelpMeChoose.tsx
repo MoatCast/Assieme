@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fieldOf, suggestTeam, type Preset, type RoleDraft, type Suggestion } from "./bridge";
+import { fieldOf, suggestTeam, type LastPreset, type Preset, type RoleDraft, type Suggestion } from "./bridge";
 import { assignMusicians } from "./band";
 import Musician from "./Musician";
-import { PLAN, presetNote, teamSummary } from "./newTeamSteps";
+import { keptWhen, PLAN, presetNote, teamSummary } from "./newTeamSteps";
 import { suggestTeamOn } from "./remote";
 import { SetupPage } from "./TaskStep";
 import { Spinner, TextAction } from "./ui";
@@ -19,7 +19,7 @@ function Band({ roles }: { roles: RoleDraft[] }) {
 /** Other teams (Paper 5e): ready-made teams, the last one first, and Help me choose, which reads the task with the
  *  person's own agent inline. The other options stay usable while it works; Stop drops its answer. */
 export default function HelpMeChoose({ presets, last, project, task, machine, agent, stage, onHelping, onPick, onSuggested, onBack, onCancel }: {
-  presets: Preset[]; last: Preset | null; project: string; task: string; machine: string | null;
+  presets: Preset[]; last: LastPreset | null; project: string; task: string; machine: string | null;
   agent: RoleDraft["agent"]; stage: ReactNode; onHelping: (on: boolean) => void;
   onPick: (p: Preset) => void; onSuggested: (s: Suggestion) => void; onBack: () => void; onCancel: () => void;
 }) {
@@ -67,7 +67,7 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
           <p>Pick a ready-made team. You can change any agent before you start.</p>
         </div>
         <div className="team-options">
-          {last && option("last", "Same as last time", `${teamSummary(last.roles)}: ${name}`, last.roles, agentsCount(last.roles.length), () => onPick(last))}
+          {last && option("last", "Same as last time", `${teamSummary(last.roles)}: ${name}${last.at ? `, ${keptWhen(Date.parse(last.at))}` : ""}`, last.roles, agentsCount(last.roles.length), () => onPick(last))}
           {presets.map((p) => option(p.id, DESC[p.id] ?? p.label, presetNote(p, false), p.roles,
             `${agentsCount(p.roles.length)}${p.id === "builder-reviewer" ? ", recommended" : ""}`, () => onPick(p)))}
           <div className={`team-option help${since !== null ? " working" : ""}`}>

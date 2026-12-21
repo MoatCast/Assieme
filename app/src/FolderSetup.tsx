@@ -103,8 +103,8 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
     case "uncommitted": return (
       <div className="folder-note warm large" role="alert">
         <div className="folder-note-text">
-          <strong className="folder-note-title"><code>{name}</code> has {files(check!.uncommitted!)} unsaved</strong>
-          <span>Agents start from the last saved version. To include these files, Assieme saves them in one commit on the project’s current branch: “Saved before starting a team.”</span>
+          <strong className="folder-note-title"><code>{name}</code> has {check!.uncommitted} unsaved {check!.uncommitted === 1 ? "file" : "files"}</strong>
+          <span>Agents start from the last saved version. To include these files, Assieme saves them on a separate branch, <code>assieme/start</code>, and the agents copy from there. Your main branch stays as it is.</span>
         </div>
         <div className="folder-note-side">
           <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveThen}>{`Save ${files(check!.uncommitted!)}`}</Key>
@@ -120,14 +120,14 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
           <div className="folder-note-row">
             <div className="folder-note-text">
               <strong className="folder-note-title"><code>{name}</code> has no saved version yet</strong>
-              <span>Agents start from a saved version of your project, so Assieme saves one first. Your files stay as they are.</span>
+              <span>Agents start from a saved version of your project, so Assieme saves one on a separate branch, <code>assieme/start</code>. Your files stay as they are.</span>
             </div>
             <Key kind="primary" disabled={setup.busy} onClick={saveThen}>Save and continue</Key>
           </div>
           <div className="folder-note-files">
             <span>{`${files(p.files)}.`}{out.length > 0 && <> Left out: {out.slice(0, NAMES).map((n, i) => <span key={n}>{i ? ", " : ""}<code>{n}</code></span>)}
               {out.length > NAMES ? ` and ${out.length - NAMES} more` : ""}.</>}{" "}
-              <button type="button" className="inline-action" onClick={() => setAll(!all)}>{all ? "Hide files" : "Show all files"}</button></span>
+              <TextAction size="sm" onClick={() => setAll(!all)}>{all ? "Hide files" : "Show all files"}</TextAction></span>
             <span className="mute">Uses git to save the version.</span>
           </div>
           {all && (

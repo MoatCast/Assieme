@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { editReport, folderMovesOn, keptWhen, planNote, teamTitle, withDefaults, presetNote, teamSummary } from "./newTeamSteps";
+import { editReport, folderMovesOn, keptWhen, laterLine, sizeLine, teamTitle, withDefaults, presetNote, teamSummary } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
 
@@ -29,13 +29,17 @@ test("teamTitle names the team as Paper does", () => {
   expect(teamTitle([role("builder-1"), role("builder-2"), role("reviewer"), role("tester")])).toBe("Two builders, a reviewer and a tester");
 });
 
-test("planNote counts only the agents that start", () => {
-  const two = [role("builder"), role("reviewer")];
-  expect(planNote(two, [])).toBe("These agents use tokens from your Claude plan. Two active agents can use the plan faster than one.");
-  expect(planNote(two, [{ name: "reviewer", why: "needs Docker Desktop" }]))
-    .toBe("builder uses tokens from your Claude plan. Only builder can start. reviewer needs Docker Desktop.");
-  expect(planNote([role("builder"), { ...role("reviewer"), agent: "codex" }, role("tester")], []))
-    .toBe("builder and tester use tokens from your Claude plan. reviewer uses tokens from your ChatGPT plan.");
+test("laterLine says who starts later, one sentence per condition (Paper 5b, 5d)", () => {
+  expect(laterLine([])).toBe("");
+  expect(laterLine([{ name: "reviewer", once: "Codex is signed in" }])).toBe("Once Codex is signed in, reviewer starts by itself.");
+  expect(laterLine([{ name: "reviewer", once: "Docker Desktop is installed" }, { name: "tester", once: "Docker Desktop is installed" },
+    { name: "builder-2", once: "Codex is signed in" }]))
+    .toBe("Once Docker Desktop is installed, reviewer and tester start by themselves. Once Codex is signed in, builder-2 starts by itself.");
+});
+
+test("sizeLine warns only from the grouped size up (Paper 5g)", () => {
+  expect(sizeLine(4, 5)).toBe("");
+  expect(sizeLine(9, 5)).toBe("Nine agents use the plan faster than one. Start fewer to keep within the limit.");
 });
 
 const describe = {

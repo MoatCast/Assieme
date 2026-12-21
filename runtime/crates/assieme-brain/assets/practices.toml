@@ -6,7 +6,7 @@ version = 2
 
 [[group]]
 id = "messages"
-title = "Fewer, smaller messages"
+title = "Fewer, cheaper messages"
 summary = "Short notes, long instructions saved as files, a fresh start between tasks."
 detail = "Every message an agent receives makes it re-read its whole memory. These keep that rare and small."
 
@@ -27,14 +27,14 @@ text = "Treat each task as a fresh start: never rely on an earlier conversation;
 [[group.rule]]
 id = "report-line"
 title = "Every agent’s instructions end with a report line"
-detail = "“When done or stuck, tell your lead your changes or the blocker.” The lead is the agent it reports to, or you. Finishing work does not notify any other agent, so this line does."
+detail = "“When done or when you make no progress, tell your lead your changes or the blocker.” The lead is the agent it reports to, or you. Finishing work does not notify any other agent, so this line does."
 note = "Becomes automatic once agents report through Assieme directly."
 text = "End every report with one line: done, blocked, or needs a decision."
 
 [[group]]
 id = "safety"
 title = "Safe by default"
-summary = "Runs one command at a time, never pushes or downloads, and blocks programs by name, not by wording."
+summary = "One command at a time, no pushes or downloads, blocks programs by name, not by wording."
 detail = "An agent does only what its rules allow, and a refusal is reported, never worked around."
 
 [[group.rule]]
@@ -107,8 +107,8 @@ text = "Begin every stop report with the word \"Stopped:\" and the reason, so yo
 
 [[group]]
 id = "machine"
-title = "Light on your Mac"
-summary = "Leaves 2 cores free, installs only what is already downloaded and runs only the relevant tests until the end."
+title = "Mac resources"
+summary = "Leave 2 cores free, installs only what is already downloaded, only the relevant tests until the end."
 detail = "Agents share your Mac with you. These keep it usable while they work."
 
 [[group.rule]]
@@ -132,7 +132,7 @@ title = "Each agent works in its own copy"
 detail = "Builders work on their own branch; the planner and reviewers only read, so no two agents edit the same files."
 
 [[basic]]
-title = "Agents tell their lead when they stop or get stuck"
+title = "Agents tell their lead when they stop or make no progress"
 detail = "When an agent stops, is blocked or hits an error, their lead hears about it."
 
 [[basic]]

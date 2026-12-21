@@ -80,3 +80,26 @@ test("the bar covers the page's text once it scrolls (row 86)", () => {
   fireEvent.scroll(page);
   expect(bar).toHaveClass("over");
 });
+
+test("Skip sits beside Continue: on with a project and no words, and starts without a task (Paper 4, 4d)", () => {
+  const c = show();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  expect(c.onSkip).toHaveBeenCalled();
+  screen.getByText("Skip starts the team without a task. Agents start and wait for one.");
+  cleanup();
+  show({ first: true, position: "3 of 3 · First team" });
+  screen.getByText("3 of 3 · First team");
+  screen.getByRole("button", { name: "Skip" });
+  expect(screen.queryByText(/Skip starts the team without a task/)).toBeNull();
+});
+
+test("with no project, Skip and Continue are off and the field says why (Paper 4e)", () => {
+  const c = show({ project: "", canContinue: false, task: "Fix login" });
+  expect(screen.getByRole("button", { name: "Skip" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  screen.getByText("Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder.");
+  expect(screen.getByLabelText("Task")).toHaveAttribute("placeholder", "Describe the task in one line, for example “Fix the failing tests”");
+  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
+  expect(c.onContinue).not.toHaveBeenCalled();
+});

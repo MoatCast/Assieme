@@ -48,34 +48,21 @@ export const jobPhrase = (job: string) => {
 /** Whose plan each coding agent's tokens come from. */
 export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Cursor" };
 
-/** One agent that can't start yet, and why: "needs Docker Desktop", "waits for Codex sign-in". */
-export type Waiting = { name: string; why: string };
+/** One agent that starts later, and the condition it waits for: "Codex is signed in", "Docker Desktop is installed". */
+export type Later = { name: string; once: string };
 
-/** Team and start's footer note: whose plan the starting agents use, and who can't start yet. */
-export function planNote(roles: Pick<RoleDraft, "name" | "agent">[], waiting: Waiting[]): string {
-  const out = new Set(waiting.map((w) => w.name));
-  const starting = roles.filter((r) => !out.has(r.name));
-  const plans = [...new Set(starting.map((r) => PLAN[r.agent]).filter(Boolean))] as string[];
-  const parts: string[] = [];
-  if (!waiting.length && plans.length === 1) {
-    parts.push(starting.length === 1 ? `This agent uses tokens from your ${plans[0]} plan.`
-      : `These agents use tokens from your ${plans[0]} plan.`);
-    if (starting.length > 1) parts.push(`${upperFirst(NUMBER[starting.length] ?? String(starting.length))} active agents can use the plan faster than one.`);
-  } else if (waiting.length && starting.length) {
-    for (const p of plans) {
-      const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
-    }
-    parts.push(`Only ${andList(starting.map((r) => r.name))} can start.`);
-  } else if (!waiting.length) {
-    for (const p of plans) {
-      const who = starting.filter((r) => PLAN[r.agent] === p).map((r) => r.name);
-      parts.push(`${andList(who)} use${who.length === 1 ? "s" : ""} tokens from your ${p} plan.`);
-    }
-  }
-  for (const w of waiting) parts.push(`${w.name} ${w.why}.`);
-  return parts.join(" ");
+/** Team and start's footer, the agents that start later (Paper 5b, 5d): "Once Codex is signed in, reviewer starts by
+ *  itself." One sentence per condition. */
+export function laterLine(later: Later[]): string {
+  const by = new Map<string, string[]>();
+  for (const l of later) by.set(l.once, [...(by.get(l.once) ?? []), l.name]);
+  return [...by].map(([once, names]) =>
+    `Once ${once}, ${andList(names)} ${names.length === 1 ? "starts by itself" : "start by themselves"}.`).join(" ");
 }
+
+/** Paper 5g: a big team's footer warns that it uses the plan faster ("Nine agents use the plan faster than one."). */
+export const sizeLine = (n: number, from: number) =>
+  n < from ? "" : `${upperFirst(NUMBER[n] ?? String(n))} agents use the plan faster than one. Start fewer to keep within the limit.`;
 
 const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
 
@@ -138,17 +125,6 @@ export function keptWhen(at: number | undefined, now = Date.now()): string {
   const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
   const days = Math.round((day(now) - day(at)) / 86_400_000);
   return days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`;
-}
-
-/** The agents a Start sends: all but those that can't start yet. An agent whose lead is left out reports to that lead's
- *  own lead, or to the person. */
-export function startingRoles(roles: RoleDraft[], out: Set<string>): RoleDraft[] {
-  const byName = new Map(roles.map((r) => [r.name, r]));
-  const lead = (p: string | null): string | null => {
-    for (let seen = 0; p && out.has(p) && seen < roles.length; seen++) p = byName.get(p)?.parent ?? null;
-    return p && !out.has(p) ? p : null;
-  };
-  return roles.filter((r) => !out.has(r.name)).map((r) => (r.parent && out.has(r.parent) ? { ...r, parent: lead(r.parent) } : r));
 }
 
 /** Which kinds of agent are installed and signed in on a machine. */

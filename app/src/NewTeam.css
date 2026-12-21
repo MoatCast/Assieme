@@ -42,6 +42,8 @@
 .warn-note { margin: 0; width: 640px; max-width: 100%; box-sizing: border-box; padding: var(--spacing-2_5) var(--spacing-3_5);
   border-radius: var(--radius-key-sm); background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset;
   color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.warn-note.box { display: flex; align-items: center; gap: var(--spacing-3); }
+.warn-note.box > span { flex: 1; }
 .warn-note .ui-text-action, .warn-inline .ui-text-action { min-height: 0; padding: 0; color: inherit; font-size: inherit; }
 
 /* 4 Task: the field with its chips and Continue, then starters. */
@@ -96,6 +98,7 @@
 .folder-note-detail { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .folder-note-side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; gap: var(--spacing-2); }
 .folder-note-side .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); text-decoration: none; }
+.folder-note-files .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; }
 .folder-note-files { display: flex; justify-content: space-between; gap: var(--spacing-3); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .folder-box { max-height: 160px; overflow: auto; white-space: pre; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
@@ -116,10 +119,10 @@
 .team-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .team-title { display: flex; align-items: center; gap: var(--spacing-2); }
 .team-title h1 { flex: 1; min-width: 0; }
+.team-title .team-rename { flex: 1; min-width: 0; max-width: var(--size-sheet); }
 .team-task { margin: 0; white-space: pre-wrap; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .team-task code { color: var(--color-text); }
 .team-why { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-hint { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card { display: flex; flex-direction: column; min-height: 0; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .agent-row { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-4); }
 .agent-row + .agent-row, .agent-card-foot { border-top: 1px solid var(--color-border); }
@@ -136,6 +139,17 @@
 .agent-chip.fixed .caret { display: none; }
 /* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
 .agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
+/* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. */
+.agent-groups { max-height: var(--size-list); overflow-y: auto; }
+.agent-group + .agent-group { border-top: 1px solid var(--color-border); }
+.agent-group-title { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1); color: var(--color-text-mute);
+  font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.agent-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-4); }
+.agent-line > .agent-name { flex-shrink: 0; width: calc(var(--spacing-10) * 2 + var(--spacing-4)); }
+.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1) calc(var(--spacing-1) * -1) auto; }
+/* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
+.agent-line-avatar { flex-shrink: 0; zoom: 0.5; }
+.agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card-foot .grow { flex: 1; }
@@ -173,10 +187,6 @@
 .change-detail { color: var(--color-text-soft); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .change-detail s { color: var(--color-text-mute); }
 .change-detail .now { color: var(--color-text); }
-.team-questions { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.team-questions > b { padding-bottom: var(--spacing-0_5); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-question { display: flex; align-items: center; gap: var(--spacing-3); }
-.team-question > span { flex-shrink: 0; width: 138px; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .team-roster { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-top: 1px solid var(--color-border);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .roster-band { display: flex; align-items: flex-end; gap: var(--spacing-1); flex-shrink: 0; }

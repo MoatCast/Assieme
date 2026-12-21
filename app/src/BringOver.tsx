@@ -1,16 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, bringOverImport, bringOverWorkspaces, herdrImport, pickFolder, pickScript,
+  bringOverFind, bringOverImport, bringOverWorkspaces, herdrFind, herdrImport, pickFolder, pickScript,
   type AgentKind, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
 } from "./bridge";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
-import { Checkbox, Key } from "./ui";
+import { Checkbox, Key, StatusMark, TextAction } from "./ui";
+import { kindName } from "./kinds";
+import { keptWhen } from "./newTeamSteps";
 import "./BringOver.css";
-import { agentsCount, errorText } from "./format";
+import { agentsCount, andList, errorText, upperFirst } from "./format";
 
 export const TOOL_NAMES: Record<string, string> = {
   conductor: "Conductor", "vibe-kanban": "Vibe Kanban", "claude-squad": "Claude Squad", herdr: "herdr",
@@ -26,16 +28,27 @@ const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
 type Picking = { id: string; w: BringOverWorkspaces; ticked: string[]; allow: ScriptKind[] };
-type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean };
+type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: boolean };
+
+/** Up and Down move between a list's rows (gap 3 A5): `pick` is what each row's tab stop matches. */
+const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(pick)].filter((x) => !(x as HTMLButtonElement).disabled);
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  e.preventDefault();
+  all[Math.max(0, Math.min(all.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
+};
 
 /** Bring your team over (Paper 3), then what each part becomes (6 for workspaces, 6b for a herdr team), then Team and
- *  start filled in. Nothing is started, and the other tool's files stay as they are. */
-export default function BringOver({ onClose, onImported }: { onClose: () => void; onImported: (draft: TeamDraft) => void }) {
+ *  start filled in. Nothing is started, and the other tool's files stay as they are. `position`: the first-run label. */
+export default function BringOver({ onClose, onImported, position }: { onClose: () => void; onImported: (draft: TeamDraft) => void; position?: string }) {
   const [found, setFound] = useState<BringOverFound | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
   const [herdr, setHerdr] = useState<FromHerdr | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const ivory = useRef<HTMLDivElement>(null);
 
   const look = (folder?: string) => {
     setError("");
@@ -62,7 +75,9 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
       return setHerdr({ draft: d, kept: d.roles.map((r) => r.name), list: false });
     }
     const w = await bringOverWorkspaces(p.id);
-    setPicking({ id: p.id, w, ticked: w.rows.filter((r) => r.ticked).map((r) => r.name), allow: w.scripts.filter((s) => s.which !== "run").map((s) => s.which) });
+    // a cleanup script stays off until the person has read it (Paper 6)
+    setPicking({ id: p.id, w, ticked: w.rows.filter((r) => r.ticked).map((r) => r.name),
+      allow: w.scripts.filter((s) => s.which !== "run" && s.ticked !== false).map((s) => s.which) });
   });
   const folder = () => run("folder", async () => {
     const path = await pickFolder().catch(() => null);
@@ -81,20 +96,32 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
     return () => window.removeEventListener("keydown", onKey);
   }, [picking, herdr, busy, onClose]);
 
-  if (picking) return <Workspaces p={picking} busy={busy} error={error} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
+  const projects = found?.projects ?? [];
+  // Paper 3: the project used most recently is recommended, with the page's ivory key
+  const used = (p: BringOverProject) => (p.last_used ? Date.parse(p.last_used) : 0);
+  const best = projects.reduce<BringOverProject | null>((a, p) => (used(p) > (a ? used(a) : 0) ? p : a), null);
+  useEffect(() => { if (!picking && !herdr) ivory.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus(); }, [best?.id, picking, herdr]);
+
+  if (picking) return <Workspaces p={picking} busy={busy} error={error} position={position} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
     onContinue={() => run("bring", async () => {
       const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
       onImported({ ...(await bringOverImport(picking.id, ticked)), allow_scripts: picking.allow });
     })} />;
-  if (herdr) return <Herdr h={herdr} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
+  if (herdr) return <Herdr h={herdr} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
+    onCheck={() => run("check", async () => {
+      const still = (await herdrFind()).teams.some((t) => t.running && (t.label === herdr.draft.running || t.label === herdr.draft.label));
+      if (!still) setHerdr({ ...herdr, draft: { ...herdr.draft, running: null }, cleared: true });
+    })}
     onContinue={() => onImported({ ...herdr.draft, roles: herdr.draft.roles.filter((r) => herdr.kept.includes(r.name)) })} />;
 
-  const projects = found?.projects ?? [];
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
   const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} onBack={onClose} onCancel={onClose}
-      footer={<span className="setup-foot-note">{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span>}>
+    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position={position} onBack={onClose} onCancel={onClose}
+      footer={<>
+        <span className="setup-foot-note">{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span>
+        <Key onClick={onClose}>Start a new team instead</Key>
+      </>}>
       <div className="setup-body bring">
         <div className="setup-head">
           <h1>Bring your team over</h1>
@@ -102,8 +129,7 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
             ? `No agent work from other tools on this Mac. Assieme looks for ${(found.looked_for.length ? found.looked_for : ["Conductor", "Vibe Kanban", "Claude Squad", "herdr"]).join(", ").replace(/, ([^,]*)$/, " and $1")}, and for any project with agent branches and history.`
             : "Assieme looked for teams in other tools on this Mac. The other tool’s files stay as they are."}</p>
         </div>
-        <div className="bring-list">
-          <button type="button" className="bring-new" onClick={onClose}><span>A new team</span><span className="mute">›</span></button>
+        <div className="bring-list" ref={ivory} onKeyDown={arrows(".bring-go")}>
           {notices.map((n) => <p className="bring-notice" role="status" key={n}>{n}</p>)}
           {found === null && <p className="bring-notice" role="status">Looking for agent work…</p>}
           {GROUPS.map(([tools]) => {
@@ -113,18 +139,20 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
               <div key={tools.join()} role="group" aria-label={groupName(tools, [...new Set(its.map((p) => p.tool))])}>
                 <div className="bring-section">{groupName(tools, [...new Set(its.map((p) => p.tool))])}</div>
                 {its.map((p) => (
-                  <div className="bring-source" key={p.id}>
+                  // the whole row brings over; its key is the row's one Tab stop
+                  <div className="bring-source" key={p.id} onClick={(e) => { if (!busy && !(e.target as HTMLElement).closest("button")) void open(p); }}>
                     <span className="bring-sprites">
                       {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} scale={1} noDot />)}
                       {p.count > 3 && <span className="bring-more">{`+${p.count - 2}`}</span>}
                     </span>
                     <span className="bring-text">
                       <span><code>{p.label}</code>{`: ${p.summary.replace(/ · /g, ", ")}`}</span>
-                      {p.running && <span className="bring-running">{p.running}</span>}
+                      {p === best && <span className="bring-recommended">{`Recommended: used most recently, ${keptWhen(used(p))}`}</span>}
+                      {p.running && <span className="bring-running">{`Still running in ${TOOL_NAMES[p.tool] ?? p.tool}. Stop it there before you start the team; Assieme checks again when you choose it.`}</span>}
                     </span>
-                    <button type="button" className="bring-go" disabled={!!busy} onClick={() => void open(p)}>
-                      {busy === p.id ? "Reading…" : "Bring over ›"}
-                    </button>
+                    {p === best
+                      ? <Key kind="primary" size="sm" className="bring-go" disabled={!!busy} onClick={() => void open(p)}>{busy === p.id ? "Reading…" : "Bring over"}</Key>
+                      : <TextAction className="bring-go" disabled={!!busy} onClick={() => void open(p)}>{busy === p.id ? "Reading…" : "Bring over ›"}</TextAction>}
                   </div>
                 ))}
               </div>
@@ -137,13 +165,32 @@ export default function BringOver({ onClose, onImported }: { onClose: () => void
   );
 }
 
-function Box({ on, mixed, onChange, label }: { on: boolean; mixed?: boolean; onChange: () => void; label: string }) {
-  return <Checkbox checked={on} mixed={mixed} onChange={onChange} aria-label={label} />;
+function Box({ on, mixed, onChange, label, disabled }: { on: boolean; mixed?: boolean; onChange: () => void; label: string; disabled?: boolean }) {
+  return <Checkbox checked={on} mixed={mixed} onChange={onChange} disabled={disabled} aria-label={label} />;
+}
+
+/** A list of ticks (gap 3 A5): Up and Down move between them, Cmd-A ticks every one. */
+const tickList = (all: () => void) => (e: React.KeyboardEvent<HTMLElement>) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") { e.preventDefault(); all(); return; }
+  arrows("[role='checkbox']")(e);
+};
+
+/** One script line with its own tick and Show script (Paper 6). */
+function Script({ s, on, onChange }: { s: BringOverWorkspaces["scripts"][number]; on: boolean; onChange: () => void }) {
+  const [shown, setShown] = useState(false);
+  return (<>
+    <div className="becomes-script">
+      <Box on={on} onChange={onChange} label={s.line} />
+      <span className="grow">Run <code>{s.line}</code>{s.which === "setup" ? " in each new agent’s copy" : ` before a copy is archived.${s.ticked === false ? " Off until you read it." : ""}`}</span>
+      {!!s.text && <TextAction size="sm" onClick={() => setShown(!shown)}>{shown ? "Hide script" : "Show script"}</TextAction>}
+    </div>
+    {shown && <pre className="becomes-script-text" tabIndex={0} aria-label={`Script ${s.line}`}>{s.text}</pre>}
+  </>);
 }
 
 /** What it becomes (Paper 6): each workspace kept becomes an agent; the tool's scripts, each its own choice. */
-function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: {
-  p: Picking; busy: string; error: string; onChange: (p: Picking) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
+function Workspaces({ p, busy, error, position, onChange, onBack, onCancel, onContinue }: {
+  p: Picking; busy: string; error: string; position?: string; onChange: (p: Picking) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
 }) {
   const { w } = p;
   const n = p.ticked.length;
@@ -152,17 +199,17 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
   const allow = (which: ScriptKind) => onChange({ ...p, allow: p.allow.includes(which) ? p.allow.filter((x) => x !== which) : [...p.allow, which] });
   const file = w.tool === "Conductor" ? "conductor.json" : w.tool;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} onBack={onBack} onCancel={onCancel}
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position={position} onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
-        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : `Continue with ${agentsCount(n)}`}</Key>
+        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : "Continue to Team and start"}</Key>
       </>}>
       <div className="setup-body becomes">
         <div className="setup-head">
           <h1>Bring over <code>{w.label}</code></h1>
           <p>{`Found ${w.rows.length} workspace${w.rows.length === 1 ? "" : "s"} in ${w.tool}. Each workspace you keep becomes an agent that keeps working where it already is. No files are copied, and agents keep their memory where the coding agent allows it.`}</p>
         </div>
-        <div className="becomes-list">
+        <div className="becomes-list" onKeyDown={tickList(() => onChange({ ...p, ticked: w.rows.map((r) => r.name) }))}>
           {w.rows.map((r) => {
             const on = p.ticked.includes(r.name);
             if (on) k += 1;
@@ -181,19 +228,14 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
         </div>
         <div className="becomes-block">
           <b>What doesn’t carry over</b>
-          <span>{`${agentsCount(n)} will start with safe permissions. Each edits its own copy and you merge changes. Environment variables don’t carry over.`}</span>
+          <span>{`${agentsCount(n)} will start at the Safe level: each edits files and runs tests in its own copy, and you merge changes. You can change the level for each agent on Team and start. Environment variables don’t carry over.`}</span>
         </div>
         {w.scripts.length > 0 && (
           <div className="becomes-scripts">
             <span className="becomes-caption">Scripts from <code>{file}</code></span>
-            {w.scripts.map((s) => s.which === "run" ? (
-              <span className="becomes-script note" key={s.which}>Preview: <code>{s.line}</code>, set as the preview command</span>
-            ) : (
-              <label className="becomes-script" key={s.which}>
-                <Box on={p.allow.includes(s.which)} onChange={() => allow(s.which)} label={s.line} />
-                <span>Run <code>{s.line}</code>{s.which === "setup" ? " in each new agent’s copy" : " before a copy is archived"}</span>
-              </label>
-            ))}
+            {w.scripts.map((s) => s.which === "run"
+              ? <span className="becomes-script note" key={s.which}>Preview: <code>{s.line}</code>, set as the preview command</span>
+              : <Script key={s.which} s={s} on={p.allow.includes(s.which)} onChange={() => allow(s.which)} />)}
           </div>
         )}
         {error && <p className="row-error" role="alert">{error}</p>}
@@ -202,56 +244,96 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
   );
 }
 
-/** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one. */
-function Herdr({ h, onChange, onBack, onCancel, onContinue }: {
-  h: FromHerdr; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
+/** "Claude Code, Opus, high effort": what a herdr agent runs as (Paper 6b). */
+const runsAs = (r: RoleDraft) => [kindName(r.agent), r.model && upperFirst(r.model), r.effort && `${r.effort} effort`].filter(Boolean).join(", ");
+
+/** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one, then those
+ *  that can't come. A team still running there can be checked again; Continue stays on. */
+function Herdr({ h, position, onChange, onBack, onCancel, onCheck, onContinue }: {
+  h: FromHerdr; position?: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
 }) {
   const { draft: d } = h;
   const [lead, ...rest] = d.roles;
   const seats = assignMusicians(d.roles.map((r) => ({ name: r.name, kind: r.kind ?? guessKind(r.name) })));
-  const n = h.kept.length;
+  const kept = d.roles.filter((r) => h.kept.includes(r.name));
+  const n = kept.length;
   const toggle = (name: string) => onChange({ ...h, kept: h.kept.includes(name) ? h.kept.filter((x) => x !== name) : [...h.kept, name] });
   const restKept = rest.filter((r) => h.kept.includes(r.name)).length;
+  const allRest = () => onChange({ ...h, kept: [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
+  const toggleRest = () => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
   const kinds = [...new Set(d.roles.map((r) => r.agent))] as AgentKind[];
+  const label = d.label ?? d.project.split("/").pop();
+  const was = (r: RoleDraft) => d.renamed?.find((x) => x.to === r.name)?.from;
+  const kindOf = (r: RoleDraft) => r.kind ?? guessKind(r.name) ?? "custom";
+  const readers = kept.filter((r) => r.checkout === "read-only");
+  const readKind = [...new Set(readers.map(kindOf))];
+  const shared = (d.shared ?? []).filter((x) => h.kept.includes(x));
   const row = (r: RoleDraft, i: number) => (
     <label className="becomes-row" key={r.name}>
       <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
       <Musician instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />
-      <span className="becomes-text"><b><code>{r.name}</code></b><span>{r.job}</span></span>
+      <span className="becomes-text"><b>{was(r) ? <><code>{was(r)}</code> becomes <code>{r.name}</code></> : <code>{r.name}</code>}</b><span>{runsAs(r)}</span></span>
+    </label>
+  );
+  const line = (r: RoleDraft, i: number) => (
+    <label className="becomes-line" key={r.name}>
+      <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
+      <span className="becomes-line-avatar"><Musician instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot /></span>
+      <code>{r.name}</code>
+      <span className="mute">{upperFirst(kindOf(r))}</span>
     </label>
   );
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} onBack={onBack} onCancel={onCancel}
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} position={position} onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
-        <Key kind="primary" disabled={!n} onClick={onContinue}>{`Continue with ${agentsCount(n)}`}</Key>
+        <Key kind="primary" disabled={!n} onClick={onContinue}>Continue to Team and start</Key>
       </>}>
       <div className="setup-body becomes">
         <div className="setup-head">
-          <h1>Bring over <code>{d.label ?? d.project.split("/").pop()}</code> from herdr</h1>
-          <p>{`herdr ran ${agentsCount(d.roles.length)} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
+          <h1>Bring over <code>{label}</code> from herdr</h1>
+          <p>{`herdr ran ${agentsCount(d.roles.length + (d.left_out?.length ?? 0))} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${was(lead) ?? lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
         </div>
-        {d.running && <p className="warn-note" role="alert">{`${d.running} is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.`}</p>}
+        {d.running && (
+          <div className="warn-note box" role="alert">
+            <span><code>{d.running}</code> is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.</span>
+            <Key size="sm" onClick={onCheck}>Check again</Key>
+          </div>
+        )}
+        {h.cleared && <p className="becomes-cleared" role="status"><StatusMark state="done" /><span><code>{label}</code> stopped in herdr. You can start this team.</span></p>}
         <div className="becomes-list">
           {lead && row(lead, 0)}
           {rest.length > 0 && !h.list && (
             <div className="becomes-row group">
-              <Box on={restKept === rest.length} label={`${rest.length} agents`}
-                onChange={() => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] })} />
+              <Box on={restKept === rest.length} mixed={restKept > 0 && restKept < rest.length} label={`${rest.length} agents`} onChange={toggleRest} />
               <span className="becomes-text"><b>{`${agentsCount(rest.length)} keep their names`}</b>
-                <button type="button" className="inline-action soft" onClick={() => onChange({ ...h, list: true })}>{`Show all ${rest.length} ›`}</button></span>
+                <TextAction size="sm" onClick={() => onChange({ ...h, list: true })}>{`Choose agents (${rest.length})`}</TextAction></span>
               <span className="becomes-strip">{rest.map((r, i) => <Musician key={r.name} instrument={seats[i + 1].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
             </div>
           )}
           {rest.length > 0 && h.list && (<>
-            <div className="becomes-row head"><span className="becomes-text"><b>Choose which agents to keep</b>
-              <button type="button" className="inline-action soft" onClick={() => onChange({ ...h, list: false })}>Hide list</button></span></div>
-            <div className="becomes-nested">{rest.map((r, i) => row(r, i + 1))}</div>
+            <div className="becomes-row head">
+              <Box on={restKept === rest.length} mixed={restKept > 0 && restKept < rest.length} label={`${rest.length} agents`} onChange={toggleRest} />
+              <span className="becomes-text"><b>{`${restKept} of ${rest.length} chosen`}</b></span>
+              <TextAction size="sm" onClick={() => onChange({ ...h, list: false })}>Hide list</TextAction>
+            </div>
+            <div className="becomes-nested" onKeyDown={tickList(allRest)}>{rest.map((r, i) => line(r, i + 1))}</div>
           </>)}
+          {(d.left_out ?? []).map((o) => (
+            <div className="becomes-row out" key={o.name}>
+              <Box on={false} disabled onChange={() => {}} label={o.name} />
+              <span className="becomes-text"><b><code>{o.name}</code> left out</b><span>{o.why}</span></span>
+            </div>
+          ))}
         </div>
         <div className="becomes-block">
           <b>What doesn’t carry over</b>
-          <span>{`${agentsCount(n)} will start with safe permissions. Environment variables and per-agent settings from herdr don’t carry over.`}</span>
+          <span>{[
+            `${agentsCount(n - readers.length)} will start at the Safe level: each edits files and runs tests in its own copy. You can change the level on Team and start.`,
+            readers.length ? `${readers.length} ${readKind.length === 1 ? readKind[0] : "agent"}${readers.length === 1 ? " stays" : "s stay"} available for work.` : "",
+            shared.length ? `${andList(shared)} worked in the shared ${label} folder in herdr, so Assieme gives each a fresh copy; the other agents keep their copies.` : "",
+            "Environment variables and per-agent settings from herdr don’t carry over.",
+          ].filter(Boolean).join(" ")}</span>
           {(d.notes ?? []).map((note) => <span key={note.text}>{note.agents.length ? `${note.text} (${note.agents.join(", ")})` : note.text}</span>)}
         </div>
       </div>

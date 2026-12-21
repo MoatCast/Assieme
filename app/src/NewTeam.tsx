@@ -1,22 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import ConnectSheet from "./ConnectSheet";
 import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
   bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, herdrImport, installTools, openLink, pickScript,
-  setTeamDefaults, startTeam, toolsFind, toolsSuggest,
+  setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
   type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
+  type UsageToday, type WaitFor,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
 import BringOver from "./BringOver";
-import EditAgents, { agentLabel, type Imported } from "./EditAgents";
+import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents";
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
-import { startingRoles, type Describe, type TeamChange, folderMovesOn, keptWhen, planNote, teamSummary, teamTitle, withDefaults, type Waiting } from "./newTeamSteps";
+import { type Describe, type Later, type TeamChange, folderMovesOn, keptWhen, laterLine, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -27,11 +29,11 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { changeable, rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Key, MenuButton, MenuItem, Segmented, Sheet, TextAction } from "./ui";
+import { PLAIN_TEXT, Key, MenuButton, MenuItem, Sheet, TextAction, TextField } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
-import { agentsCount, errorText, lowerFirst } from "./format";
+import { agentsCount, andList, errorText, lowerFirst, tokens } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
@@ -43,8 +45,6 @@ const WHY: Record<string, string> = {
 type Page = "task" | "team" | "other" | "rules" | "bring";
 /** A message below the visible part of the page scrolls into view when it appears. */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
-const REVIEW = [["every", "Every change"], ["end", "At the end"], ["decide", "Decide for me"]] as const;
-const PRIORITY = [["lean", "Fewer tokens"], ["fast", "Faster"], ["decide", "Decide for me"]] as const;
 
 /** The first agent name that breaks the brain's rule, by index (the brain checks again on Start). */
 export function badName(roles: RoleDraft[]): number {
@@ -65,9 +65,11 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
 
 const lastIn = <T extends Preset & { project?: string }>(l: T | null, folder: string) => (l && l.project === folder ? l : null);
 
-export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent }: {
+export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
+  /** Settings › daily limit, for Team and start's "Change" (Paper 5, 5h); without it the footer leaves the link off. */
+  onDailyLimit?: () => void;
   /** The project already has a running team: add an agent to it instead (New team closes). */
   onAddAgent?: (team: string) => void;
 }) {
@@ -116,6 +118,13 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const [briefOf, setBriefOf] = useState<number | null>(null);
   const [rulesOf, setRulesOf] = useState<number | null>(null);
   const [moreOf, setMoreOf] = useState<number | null>(null);
+  const [teamName, setTeamName] = useState(""); // Rename team; empty: the service names it after the project
+  const [renaming, setRenaming] = useState<string | null>(null); // the name being typed
+  const [renameError, setRenameError] = useState("");
+  const [usage, setUsage] = useState<UsageToday | null>(null);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [notNow, setNotNow] = useState<string[]>([]); // agents whose Connect Antigravity note was put away
+  const [connecting, setConnecting] = useState(false);
 
   // Step 32's tool lists, per kind and per where the agent works; each agent without a choice gets its role's suggestion.
   const [tools, setTools] = useState<Record<string, ToolItem[]>>({});
@@ -180,6 +189,19 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     return () => { gone = true; };
   }, [machine]);
   const docker = useContainers(roles, page === "team", recheckMs);
+  // The daily limit before the team exists (B3): read again each time Team and start shows.
+  useEffect(() => {
+    if (page !== "team" || machine !== null) return;
+    let gone = false;
+    Promise.resolve().then(usageToday).then((u) => !gone && setUsage(u ?? null), () => !gone && setUsage(null));
+    return () => { gone = true; };
+  }, [page, machine]);
+  useEffect(() => {
+    const on = () => setOnline(navigator.onLine);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", on);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", on); };
+  }, []);
 
   /** An assistant's draft or an import: the whole form, which opens at Team and start once its folder passes. */
   function apply(d: TeamDraft) {
@@ -250,11 +272,19 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     else if (page === "other") setPage("team");
     else if (page !== "bring") cancel();
   };
+  const startKey = useRef<HTMLSpanElement>(null); // Team and start's keys
+  useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus(); }, [page, asking]); // focus starts on the ivory key
+  const enter = useRef<(() => void) | null>(null); // Return presses the page's ivory key (gap 3 A5)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[aria-modal='true']")) return;
+      if (e.defaultPrevented || document.querySelector("[aria-modal='true']")) return;
       if (root.current?.closest("[hidden]")) return; // First run keeps New team mounted while another page shows
-      escape.current();
+      if (e.key === "Escape") escape.current();
+      const t = e.target as HTMLElement | null;
+      if (e.key === "Enter" && enter.current && !t?.closest?.("button, input, textarea, select, a, [role='menu'], [contenteditable='true']")) {
+        e.preventDefault();
+        enter.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -314,7 +344,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
   const edits = useDraftEdit({ team: { roles, why, chosen }, form, machine, installed, fit, defaults, describe, touched,
     replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); } });
-  const { words, setWords, changing, changeError, report, changeTeam, answers, answer, editors, editor } = edits;
+  const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
 
   // Who can't start yet, and why: a coding agent not signed in waits at its sign-in; one that runs in a container
   // can't start without Docker Desktop, so it is left out of this start.
@@ -322,11 +352,16 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const box = (r: RoleDraft) => (r.container ? docker[r.agent] : undefined);
   const noDocker = (r: RoleDraft) => { const b = box(r); return !!b && !(b.tool && b.running && b.image_ready); };
   const signedOut = (r: RoleDraft) => !!status?.agents[r.agent] && !status.agents[r.agent]!.signed_in;
-  const waiting: Waiting[] = roles.flatMap((r) => noDocker(r)
-    ? [{ name: r.name, why: !box(r)!.tool ? "needs Docker Desktop" : !box(r)!.running ? "needs Docker Desktop running" : "needs its container built" }]
-    : signedOut(r) ? [{ name: r.name, why: `waits for ${kindName(r.agent)} sign-in` }] : []);
-  const startable = startingRoles(roles, new Set(waiting.map((w) => w.name)));
-  const startCount = startable.length;
+  /** B3: an agent that can't start yet starts with the team and waits; the runtime starts it once this is met. */
+  const waitFor = (r: RoleDraft): WaitFor | null => (noDocker(r) ? { kind: "docker" } : signedOut(r) ? { kind: "signin", agent: r.agent } : null);
+  const later: Later[] = roles.filter((r) => waitFor(r)).map((r) => {
+    const b = box(r);
+    return { name: r.name, once: !noDocker(r) ? `${kindName(r.agent)} is signed in` : !b!.tool ? "Docker Desktop is installed"
+      : !b!.running ? "Docker Desktop is running" : `the ${kindName(r.agent)} container is built` };
+  });
+  const startCount = roles.length - later.length; // "Start 3 agents" counts those that start now
+  // Antigravity without Assieme's team tools still starts; it gets them once connected (Paper 5d).
+  const unlinked = roles.filter((r) => r.agent === "antigravity" && status?.agents.antigravity?.installed && status.agents.antigravity.connected === false);
 
   const start = async () => {
     if (starting.current) return;
@@ -342,7 +377,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [],
         origin: { tool: imported.tool ?? "", label: imported.label ?? "" },
       } : {};
-      const f = { ...form(), roles: startable.map(ownBrief), ...brought };
+      const f = { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
+        ...(teamName.trim() ? { name: teamName.trim() } : {}) };
       const started = await (machine ? startTeamOn(f, machine) : startTeam(f));
       if (!kept) clearDraft(); // a kept draft the person didn't continue stays for next time
       onStarted?.(started.team);
@@ -350,7 +386,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     } catch (e) {
       const { field, message: m } = fieldOf(e);
       if (field === "project") { setFolderNote(m); setPage("task"); }
-      else if (field.startsWith("role:")) setRoleErrors({ [roles.findIndex((x) => x.name === startable[Number(field.slice(5))]?.name)]: m });
+      else if (field === "name") { setRenameError(m); setRenaming(teamName); }
+      else if (field.startsWith("role:")) setRoleErrors({ [Number(field.slice(5))]: m });
       else {
         // The message by itself; git's words or a path go under Details.
         const { message: said, detail } = splitDetail(m);
@@ -392,7 +429,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   };
 
   const seats = assignMusicians(roles.map((r) => ({ kind: r.kind ?? guessKind(r.name), musician: r.musician })));
-  const onStage: SeatOnStage[] = roles.map((r, i) => ({ role: r.name, instrument: seats[i].musician, blocked: waiting.some((w) => w.name === r.name) }));
+  const onStage: SeatOnStage[] = roles.map((r, i) => ({ role: r.name, instrument: seats[i].musician, blocked: later.some((w) => w.name === r.name) }));
   const scene: SetupScene = kept && asking ? { at: "kept", seats: kept.at === "task" ? [] : onStage }
     : leaving && page !== "task" ? { at: "discard", seats: onStage }
     : pending ? { at: "start", seats: onStage }
@@ -404,12 +441,13 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const asker = installed[0]?.[0] === "codex" ? "Codex" : "Claude Code";
 
   let body: React.ReactNode;
+  enter.current = null;
   if (offline) body = <SetupPage onCancel={onClose}><div className="setup-body"><Offline afterMs={0} /></div></SetupPage>;
   else if (page === "bring") body = (
-    <BringOver onClose={() => setPage("task")} onImported={(d) => apply(d)} />
+    <BringOver position={onBack ? "3 of 3 · Bring your team over" : undefined} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
   );
   else if (page === "task") body = (
-    <TaskStep first={!last} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
+    <TaskStep first={!last} position={onBack ? "3 of 3 · First team" : undefined} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
       canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && !check.running_team && without))}
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {
@@ -432,10 +470,26 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       stage={stage} onHelping={setHelping} onPick={pick} onSuggested={suggested} onBack={() => setPage("team")} onCancel={cancel} />
   );
   else {
-    const taskLine = (
-      <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {machine ?? "This Mac"}.{"  "}
-        <TextAction onClick={() => setPage("task")}>Edit task</TextAction>{"     "}
-        <TextAction onClick={() => setPage("task")}>Change project</TextAction></p>
+    const where = machine ?? "This Mac";
+    const tool = imported?.tool ?? "herdr";
+    const taskLine = imported
+      ? <p className="team-task">{`${agentsCount(roles.length)} from the ${tool} workspace ${imported.label ?? name}, in `}<code>{name}</code>
+          {` on ${where}. Each agent keeps its job. Check the settings, then start.`}</p>
+      : <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {where}.{"  "}
+          <TextAction onClick={() => setPage("task")}>Edit task</TextAction>{"     "}
+          <TextAction onClick={() => setPage("task")}>Change project</TextAction></p>;
+    const keepName = () => { if (renaming === null) return; setTeamName(renaming.trim()); setRenaming(null); setRenameError(""); touched(); };
+    const title = (
+      <div className="team-title">
+        {renaming !== null
+          ? <TextField className="team-rename" aria-label="Team name" value={renaming} onChange={setRenaming} error={renameError} mono autoFocus
+              onBlur={keepName} onKeyDown={(e) => {
+                if (e.key === "Enter") { e.preventDefault(); keepName(); }
+                if (e.key === "Escape") { e.preventDefault(); setRenaming(null); setRenameError(""); }
+              }} />
+          : <h1>{teamName ? <code>{teamName}</code> : imported ? <><code>{imported.label ?? name}</code>{` from ${tool}`}</> : teamTitle(roles)}</h1>}
+        {renaming === null && <TextAction size="sm" onClick={() => setRenaming(teamName)}>Rename team</TextAction>}
+      </div>
     );
     // 24 = the rules on plus the basics; 14 = the rules that can change.
     const side = practices && (
@@ -449,13 +503,30 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       </aside>
     );
     const blocked = !!imported?.running;
+    // The footer (Paper 5, 5d, 5g, 5h): the daily limit, then who starts later; or the one reason Start is off.
+    const change = (label: string) => onDailyLimit && <TextAction onClick={onDailyLimit}>{label}</TextAction>;
+    const limit = usage?.limit != null && <span>{`Daily limit: ${tokens(usage.limit)} tokens. `}{change("Change")}</span>;
+    const needNet = [...new Set(roles.map((r) => kindName(r.agent)))];
+    const signins = [...new Set(roles.map((r) => waitFor(r)).flatMap((w) => (w?.kind === "signin" ? [w.agent] : [])))];
+    const offlineNow = machine === null && !online;
+    const reached = !!usage?.reached;
+    const signinOnly = !startCount && signins.length === 1 && later.every((l) => waitFor(roles.find((r) => r.name === l.name)!)?.kind === "signin");
+    const linked = unlinked.length ? `Until Antigravity is connected, ${andList(unlinked.map((r) => r.name))} ${unlinked.length === 1 ? "runs" : "run"} without team tools.` : "";
+    const lines: ReactNode[] = blocked ? [limit, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length)} here.`]
+      : offlineNow ? [<span className="warn">This Mac is offline.</span>,
+          `${andList(needNet)} need${needNet.length === 1 ? "s" : ""} the internet. Start turns on again when the connection is back.`]
+      : reached ? [<span className="warn">{`Daily limit reached: ${tokens(usage!.used)} of ${tokens(usage!.limit ?? usage!.used)} tokens used today.`}</span>,
+          <span>{"Agents can start after midnight, or once you raise the limit. "}{change("Change limit…")}</span>]
+      : signinOnly ? [<span className="warn">{`${kindName(signins[0])} isn’t signed in on this Mac.`}</span>,
+          <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in…</TextAction></span>]
+      : [limit, [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ")];
+    const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending;
+    enter.current = startOn && page === "team" ? () => void start() : null;
     const footer = <>
-      <span className="setup-foot-note">{blocked
-        ? `${planNote(roles, []).split(". ")[0]}. Once the team stops in ${imported!.tool ?? "herdr"}, you can start its ${agentsCount(roles.length)} here.`
-        : planNote(roles, waiting)}</span>
-      <span className="setup-foot-keys">
-        <Key kind="outline" onClick={() => setPage("other")}>Other teams</Key>
-        <Key kind="primary" disabled={blocked || !startCount || pending} onClick={() => void start()}>
+      <span className="setup-foot-note">{lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}</span>
+      <span className="setup-foot-keys" ref={startKey}>
+        <Key onClick={() => setPage("other")}>Other teams</Key>
+        <Key kind="primary" disabled={!startOn} onClick={() => void start()}>
           {pending ? "Starting…" : `Start ${agentsCount(blocked ? roles.length : startCount)}`}</Key>
       </span>
     </>;
@@ -467,46 +538,62 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
           <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(errorText(e)))}>Open Docker</TextAction></>
         : <>{`${docked.name}’s container isn’t built yet. The first time, it downloads about 1.5 GB. `}
           <TextAction onClick={() => void Promise.resolve(containerBuild(docked.agent)).catch((e) => setStartError(errorText(e)))}>Download and build</TextAction></>}</span>
-      : roles.length >= 4 && practiceOn.steward !== true ? <>Teams of 4 or more run better with a steward: an extra agent that answers the others’ routine questions and passes decisions on to you.{" "}
-          <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward ›</TextAction></>
+      : roles.length >= 4 && practiceOn.steward !== true ? <>A steward answers the agents’ routine questions for you.{" "}
+          <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward</TextAction></>
       : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}
           <TextAction onClick={() => edit(reviewer, { agent: "codex" })}>Use Codex for the reviewer</TextAction></>
       : null;
-    const notes = Object.fromEntries(roles.filter(signedOut).filter((r) => !noDocker(r)).map((r) => [r.name, (
-      <div className="row-note warn" role="alert">
-        <span>{`${kindName(r.agent)} isn’t signed in on this Mac, so ${r.name} can’t start yet.`}</span>
-        <Key size="sm" onClick={() => setInstalling({ agent: r.agent, start: "signin" })}>Sign in</Key>
-      </div>
-    )]));
+    const notes = {
+      ...Object.fromEntries(unlinked.filter((r) => !notNow.includes(r.name)).map((r) => [r.name, (
+        <div className="row-note">
+          <span>{`Connect Antigravity to give ${r.name} access to Assieme’s team tools.`}</span>
+          <Key size="sm" onClick={() => setConnecting(true)}>Connect</Key>
+          <TextAction size="sm" onClick={() => setNotNow([...notNow, r.name])}>Not now</TextAction>
+        </div>
+      )])),
+      ...Object.fromEntries(roles.filter(signedOut).filter((r) => !noDocker(r)).map((r) => [r.name, (
+        <div className="row-note warn" role="alert">
+          <span>{`${kindName(r.agent)} isn’t signed in on this Mac, so ${r.name} can’t start yet.`}</span>
+          <Key size="sm" onClick={() => setInstalling({ agent: r.agent, start: "signin" })}>Sign in</Key>
+        </div>
+      )])),
+    };
+    const lead = roles.find((r) => !r.parent)?.name ?? roles[0]?.name;
     body = (
-      <SetupPage stage={stage} onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
+      <SetupPage stage={stage} position={onBack ? (imported ? "3 of 3 · Bring your team over" : "3 of 3 · First team") : undefined}
+        onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
         <div className="team-body">
           {blocked ? (
             <div className="team-main">
               <div className="team-head">
-                <h1><code>{imported!.label ?? name}</code>{` from ${imported!.tool ?? "herdr"}`}</h1>
+                {title}
                 <p className="team-task">{task.trim() || "No task"}</p>
-                <p className="team-why">{`${agentsCount(roles.length)} ${roles.length === 1 ? "is" : "are"} ready to bring over after you stop the team in ${imported!.tool ?? "herdr"}.`}</p>
+                <p className="team-why">{`${agentsCount(roles.length)} ${roles.length === 1 ? "is" : "are"} ready to bring over after you stop the team in ${tool}.`}</p>
               </div>
               <div className="team-roster">
                 <span className="roster-band">{roles.map((r, i) => <Musician key={r.name} instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
                 <span>{teamSummary(roles)}</span>
               </div>
-              <p className="warn-note" role="alert">{imported!.from === "herdr"
-                ? `${imported!.running} is still running in herdr. Stop it there before you start the team. ` : `${imported!.running} `}
-                <TextAction onClick={() => void checkAgain()}>Check again</TextAction></p>
+              <div className="warn-note box" role="alert">
+                <span>{imported!.from === "herdr"
+                  ? <><code>{imported!.running}</code>{` is still running in ${tool}. Stop it there; Start stays off until it has stopped.`}</> : imported!.running}</span>
+                <Key size="sm" onClick={() => void checkAgain()}>Check again</Key>
+              </div>
               <div className="team-carries">
-                <p><b>Carries over:</b>{` each agent keeps its name and works in its own copy.${task.trim() ? ` The task is “${task.trim()}”.` : ""}`}</p>
-                {!!imported!.notes?.length && <p><b>Doesn’t carry over:</b>{` ${imported!.notes.map((n) => n.text).join(" ")}`}</p>}
+                <p><b>Carries over:</b>{` each agent keeps its name and works in its own copy.`}{task.trim() &&
+                  (imported!.from === "herdr" ? ` The task comes from ${lead}’s first message, “${task.trim()}”.` : ` The task is “${task.trim()}”.`)}</p>
+                {imported!.from === "herdr"
+                  ? <p><b>Doesn’t carry over:</b>{` environment variables and per-agent settings from ${tool}. `}
+                      {!!imported!.notes?.length && <Details text={imported!.notes.map((n) => n.text).join("\n")} />}</p>
+                  : !!imported!.notes?.length && <p><b>Doesn’t carry over:</b>{` ${imported!.notes.map((n) => n.text).join(" ")}`}</p>}
               </div>
             </div>
           ) : (
             <div className={`team-main${report ? " changed" : ""}`}>
               <div className="team-head">
-                <h1>{imported ? <><code>{imported.label ?? name}</code>{` from ${imported.tool ?? "herdr"}`}</> : teamTitle(roles)}</h1>
+                {title}
                 {taskLine}
-                {!report && (why || WHY[chosen]) && <p className="team-why">{`Why this team: ${lowerFirst(why || WHY[chosen])}`}</p>}
-                {!report && <p className="team-hint">These settings work for most tasks. Click any setting to change it.</p>}
+                {!report && <p className="team-why">{`${why || WHY[chosen] ? `Why this team: ${lowerFirst(why || WHY[chosen])} ` : ""}Click any setting to change it.`}</p>}
               </div>
               <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
                 changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot}
@@ -527,17 +614,6 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
               </div>
               {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
               {report && <ChangeList by={report.by} changes={report.changes} onUndo={edits.undoChange} />}
-              {!report && (
-                <div className="team-questions">
-                  <b>Or answer two questions, and Assieme adjusts the team</b>
-                  <div className="team-question"><span>1. When to review</span>
-                    <Segmented label="When to review" value={answers.review} disabled={changing}
-                      options={REVIEW.map(([value, label]) => ({ value, label }))} onChange={(v) => void answer({ ...answers, review: v })} /></div>
-                  <div className="team-question"><span>2. Priority</span>
-                    <Segmented label="Priority" value={answers.priority} disabled={changing}
-                      options={PRIORITY.map(([value, label]) => ({ value, label }))} onChange={(v) => void answer({ ...answers, priority: v })} /></div>
-                </div>
-              )}
               {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
               {dirtyCopy && (
                 <div className="row-error-keys">
@@ -558,7 +634,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
       {kept && asking && loaded && (
         <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
-          <p>{`You started a team here ${keptWhen(kept.savedAt)} and closed the window at ${kept.at === "task" ? "Task" : "Team and start"}.${kept.task ? ` Your answers are kept: “${kept.task}”.` : " Your answers are kept."}`}</p>
+          <p>{`You started this team ${keptWhen(kept.savedAt)}. Your task and team are kept${kept.task ? `: “${kept.task}”` : ""}.`}</p>
         </Sheet>
       )}
       {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); onClose(); }} onStay={() => setLeaving(false)}
@@ -583,6 +659,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
           suggested={suggestedTools[suggestKey(roles[toolsOf])] ?? []}
           onClose={() => setToolsOf(null)} onDone={(v) => { edit(toolsOf, v); setToolsOf(null); }} />
       )}
+      {connecting && <ConnectSheet command={setup.status?.agents.antigravity?.connect_command} onClose={() => setConnecting(false)}
+        onConnected={() => setConnecting(false)} />}
       {installing && <InstallSheet agent={installing.agent} start={installing.start} status={setup.status} machine={machine ?? undefined}
         onClose={() => setInstalling(null)} />}
     </div>

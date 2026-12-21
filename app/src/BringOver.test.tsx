@@ -11,7 +11,8 @@ import { flush } from "./test/helpers";
 const DRAFT: TeamDraft = { id: "d1", project: "/Users/me/shop", task: "", roles: [], practices: {}, why: "", from: "bringover" };
 const FOUND: BringOverFound = {
   projects: [
-    { id: "conductor:/p/shop", tool: "conductor", label: "checkout-service", summary: "3 workspaces · Claude Code, Codex · 2 with unmerged work", count: 3, running: null },
+    { id: "conductor:/p/shop", tool: "conductor", label: "checkout-service", summary: "3 workspaces · Claude Code, Codex · 2 with unmerged work", count: 3, running: null,
+      last_used: new Date().toISOString() },
     { id: "claude-squad:/p/ml", tool: "claude-squad", label: "ml-pipeline", summary: "2 sessions · Claude Code", count: 2, running: null },
     { id: "herdr:running:shop-api", tool: "herdr", label: "shop-api", summary: "Running in herdr · 9 agents", count: 9,
       running: "Still running in herdr: stop it there first." },
@@ -28,7 +29,8 @@ const WORKSPACES = {
       note: "Left out: nothing new on its branch. Tick it to bring it anyway." },
   ],
   scripts: [
-    { which: "setup" as const, line: "npm ci", becomes: "runs in each new agent’s copy" },
+    { which: "setup" as const, line: "npm ci", becomes: "runs in each new agent’s copy", text: "#!/bin/sh\nnpm ci", ticked: true },
+    { which: "archive" as const, line: "./scripts/cleanup.sh", becomes: "runs before a copy is archived", text: "rm -rf tmp", ticked: false },
     { which: "run" as const, line: "npm run dev", becomes: "becomes the live preview" },
   ],
 };
@@ -53,47 +55,57 @@ test("lists what other tools left, grouped by tool, and says when a team still r
   await open();
   for (const h of ["From Conductor", "From Claude Squad and herdr", "Other agent work found in its copies and agent history"]) screen.getByText(h);
   screen.getByText(": 3 workspaces, Claude Code, Codex, 2 with unmerged work");
-  screen.getByText("Still running in herdr: stop it there first.");
+  screen.getByText("Still running in herdr. Stop it there before you start the team; Assieme checks again when you choose it.");
   screen.getByText("+7");
 });
 
-test("A new team goes back to New team", async () => {
-  const { onClose } = await open();
-  fireEvent.click(screen.getByRole("button", { name: /A new team/ }));
+test("the project used most recently is recommended with the ivory key, focused; Start a new team instead goes back (Paper 3)", async () => {
+  const { onClose, onImported } = await open();
+  expect(screen.queryByRole("button", { name: /A new team/ })).toBeNull();
+  screen.getByText("Recommended: used most recently, today");
+  const ivory = screen.getByRole("button", { name: "Bring over" });
+  expect(ivory).toHaveClass("ui-key-primary");
+  expect(document.activeElement).toBe(ivory);
+  fireEvent.keyDown(ivory, { key: "ArrowDown" }); // Up and Down move between the rows
+  expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Start a new team instead" }));
   expect(onClose).toHaveBeenCalled();
+  expect(onImported).not.toHaveBeenCalled();
 });
 
 test("a herdr team shows what it becomes; untick its agents and only the kept ones go over", async () => {
   b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api", task: "Add a cart",
     roles: ["lead", "builder-1", "builder-2"].map((name) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" })) });
   const { onImported } = await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[2]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
   await flush();
   expect(b.herdrImport).toHaveBeenCalledWith("running:shop-api");
-  screen.getByText(/shop-api is still running in herdr/);
+  expect(screen.getByRole("alert").textContent).toContain("shop-api is still running in herdr. Stop it there before you start this team");
   screen.getByText("2 agents keep their names");
-  fireEvent.click(screen.getByRole("button", { name: "Show all 2 ›" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose agents (2)" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "builder-2" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue with 2 agents" }));
+  screen.getByText("1 of 2 chosen");
+  expect(screen.getAllByRole("checkbox", { name: "2 agents" })[0]).toHaveAttribute("aria-checked", "mixed");
+  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" })); // Continue stays on while herdr runs
   expect(onImported.mock.calls[0][0].roles.map((r: { name: string }) => r.name)).toEqual(["lead", "builder-1"]);
 });
 
 test("what it becomes: ticks follow the person, builders renumber, scripts are each a choice, and Back returns", async () => {
   const { onImported } = await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
   await flush();
   screen.getByText("Claude Code, Opus: 4 commits not merged");
   screen.getByText("Tick it to bring it anyway.", { exact: false });
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   screen.getByText("builder-1");  // lisbon is now the first builder
   fireEvent.click(screen.getByRole("checkbox", { name: "npm ci" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue with 1 agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
   await flush();
   expect(b.bringOverImport).toHaveBeenCalledWith("conductor:/p/shop", ["lisbon"]);
   expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ allow_scripts: [] }));
   cleanup();
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
   screen.getByRole("heading", { name: "Bring your team over" });
@@ -101,11 +113,11 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
 
 test("nothing ticked can't be brought over", async () => {
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
   await flush();
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
-  expect((screen.getByRole("button", { name: "Continue with 0 agents" }) as HTMLButtonElement)).toBeDisabled();
+  expect((screen.getByRole("button", { name: "Continue to Team and start" }) as HTMLButtonElement)).toBeDisabled();
 });
 
 test("nothing found names the tools; a project folder is looked in", async () => {
@@ -137,4 +149,38 @@ test("a tool that couldn't be read says so, and Escape closes", async () => {
   screen.getByText("Couldn’t read Vibe Kanban.");
   fireEvent.keyDown(window, { key: "Escape" });
   expect(onClose).toHaveBeenCalled();
+});
+
+test("scripts: setup on, cleanup off until read, and Show script shows what each runs (Paper 6)", async () => {
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  await flush();
+  expect(screen.getByRole("checkbox", { name: "npm ci" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("checkbox", { name: "./scripts/cleanup.sh" })).toHaveAttribute("aria-checked", "false");
+  screen.getByText(/before a copy is archived\. Off until you read it\./);
+  fireEvent.click(screen.getAllByRole("button", { name: "Show script" })[1]);
+  screen.getByText("rm -rf tmp");
+  screen.getByText(/2 agents will start at the Safe level/);
+});
+
+test("herdr: renamed lead, agents left out, a shared folder, and Check again clears the running note (Paper 6b)", async () => {
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api", task: "Add a cart",
+    roles: [{ name: "planner", agent: "claude", model: "opus", effort: "high", job: "", checkout: "read-only", parent: null, brief: "", kind: "planner" },
+      ...["builder-2", "builder-3"].map((name) => ({ name, agent: "claude" as const, job: "", checkout: "branch" as const, parent: "planner", brief: "" }))],
+    renamed: [{ from: "lead", to: "planner" }], shared: ["builder-2", "builder-3"],
+    left_out: [{ name: "helper", why: "Bringing over a Gemini CLI agent’s memory isn’t supported yet." }] });
+  b.herdrFind.mockResolvedValue({ teams: [{ id: "x", label: "shop-api", where: "", agents: 3, running: false }] });
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  await flush();
+  screen.getByText(/The task comes from lead’s first message: “Add a cart”\./);
+  expect([...document.querySelectorAll(".becomes-text b")].map((x) => x.textContent)).toContain("lead becomes planner");
+  screen.getByText("Claude Code, Opus, high effort");
+  screen.getByText("Bringing over a Gemini CLI agent’s memory isn’t supported yet.");
+  expect(screen.getByRole("checkbox", { name: "helper" })).toBeDisabled();
+  screen.getByText(/builder-2 and builder-3 worked in the shared shop-api folder in herdr, so Assieme gives each a fresh copy/);
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await flush();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("shop-api stopped in herdr. You can start this team.");
 });

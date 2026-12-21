@@ -114,3 +114,20 @@ test("with more than two coding agents installed, the menu lists the one in use 
   item(/^Codex/);
   expect(c.onEdit).toHaveBeenCalledWith(0, { agent: "codex" });
 });
+
+test("five or more agents become one-line rows grouped by role, with the card's own line (Paper 5g)", () => {
+  const nine = [r("lead", { kind: "planner" }), ...[1, 2, 3, 4].map((n) => r(`builder-${n}`)),
+    ...[1, 2, 3].map((n) => r(`reviewer-${n}`, { kind: "reviewer" })), r("tester", { kind: "tester" })];
+  const c = show(nine);
+  expect([...document.querySelectorAll(".agent-group-title")].map((g) => g.textContent)).toEqual(["Planner", "Builders (4)", "Reviewers (3)", "Tester"]);
+  expect(document.querySelectorAll(".agent-line")).toHaveLength(9);
+  expect(screen.queryByText("writes the change in its own copy.")).toBeNull(); // the job sits under More
+  screen.getByText("9 agents, grouped by role.");
+  screen.getByRole("button", { name: /^Coding agent for reviewer-2/ });
+  fireEvent.click(screen.getByRole("button", { name: "More for tester" }));
+  expect(c.onMore).toHaveBeenCalledWith(8);
+  cleanup();
+  show(nine.slice(0, 4));
+  expect(document.querySelector(".agent-line")).toBeNull(); // four agents keep the full rows
+  screen.getAllByText("writes the change in its own copy.");
+});
