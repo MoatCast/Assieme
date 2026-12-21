@@ -224,6 +224,8 @@ export type TeamForm = {
   project: string; task: string; roles: RoleDraft[]; practices: Record<string, boolean>;
   scripts?: Partial<Record<ScriptKind, string>>; allow_scripts?: ScriptKind[];
   cards?: { title: string; status: string; role: string | null }[]; origin?: { tool: string; label: string };
+  /** Rename team; without it the service names the team after the project. */
+  name?: string;
 };
 /** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts what Save them first would commit. */
 /** running_team: a team already running in this project; New team can't start another beside it. */
@@ -384,7 +386,7 @@ export const onFileDrop = (run: (paths: string[], x: number, y: number) => void)
 // ---- A team
 /** `deny` (B3): "Don't allow" on a permission or sandbox request. `recommended`: the agent marked this answer
  *  recommended, so its key is ivory with "Recommended by the agent: …" above. */
-export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | "action" | "reply" | "budget" | "deny";
+export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | "action" | "reply" | "budget" | "deny" | "keep";
   recommended?: boolean };
 /** What a card asks (B3): only an agent's ordinary `question` answers to digit keys. Absent from an older service:
  *  treat it as `question`. */
@@ -685,9 +687,7 @@ export type ReviewWaiting = { team: string; project: string; role: string; branc
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." A merge with uncommitted edits in the project
  *  folder is refused with an error naming the files; the folder is never touched. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
-  undo_until?: string | null;
-  /** @deprecated B1 removes setting edits aside, so this is never set; kept until S1 and S5 drop their reads. */
-  stash?: string };
+  undo_until?: string | null };
 /** B1: discard keeps the branch 24 h; `undo` is the Activity row that brings it back until `undo_until` (ISO). */
 export type DiscardResult = { role: string; problem: string | null; unsaved?: string | null; undo?: string | null; undo_until?: string | null };
 
@@ -696,10 +696,6 @@ export const reviewWaiting = () => call<ReviewWaiting[]>("review.waiting");
 export const reviewGet = (team: string, role: string, retest = false) => call<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
 export const reviewMerge = (team: string, role: string, tip: string, force: boolean) =>
   call<MergeResult>("review.merge", { team, role, tip, force }, 60);
-/** @deprecated B1 removes setting edits aside: a merge never touches the project folder. Kept only until S5 drops its
- *  call; Cleanup deletes it. */
-export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, force = false) =>
-  call<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
 export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
@@ -1038,8 +1034,6 @@ export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */
 export const quitApp = (stop: boolean) => invoke<void>("quit", { stop });
 /** A quit from the Dock or the app switcher: the panel asks first, as Quit Assieme… does. */
-/** True for one window a day: the update question is asked once, not once per window. */
-export const updateDue = () => invoke<boolean>("update_due");
 export const onQuitAsk = (run: () => void) => listen("quit-ask", () => run());
 
 // ---- The background service

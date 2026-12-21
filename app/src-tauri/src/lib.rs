@@ -277,7 +277,6 @@ async fn terminal_read(session: String, address: String) -> Result<Value, String
     .map_err(|e| e.to_string())?
 }
 
-/// Every window checks for updates; only one a day asks (`updates.ts`).
 /// True while the start-up install (after the app moved or updated) is running.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 

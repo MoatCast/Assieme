@@ -685,7 +685,7 @@ test("at 750 the history folds to one line under the terminal; its links open th
 
 test("the budget pause shows the runtime's keys in order: Keep … paused until midnight in ivory, then Allow N more; no digits", async () => {
   const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", buttons: [
-    { id: "keep", label: "Keep the team paused until midnight", kind: "keep" as unknown as "action", recommended: true },
+    { id: "keep", label: "Keep the team paused until midnight", kind: "keep" as const, recommended: true },
     { id: "allow", label: "Allow 1M more", kind: "budget" as const }] };
   await show(pane("builder-1", { state: "idle", fix }));
   const card = screen.getByTestId("card");

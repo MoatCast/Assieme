@@ -38,7 +38,7 @@ beforeEach(() => {
   b.assistantsStatus.mockResolvedValue({ apps: [] });
   b.cliStatus.mockResolvedValue({ state: "missing", path: null });
   b.teamPresets.mockResolvedValue({ practices: {
-    groups: [{ id: "messages", title: "Fewer, smaller messages", summary: "Short notes.", detail: "Every message wakes it.",
+    groups: [{ id: "messages", title: "Fewer, cheaper messages", summary: "Short notes.", detail: "Every message wakes it.",
       rules: ["1", "2", "3"].map((x) => ({ id: `r${x}`, title: `Rule ${x}`, detail: "d", note: x === "1" ? "Learned from a real team." : undefined, text: "t" })) }],
     basics: [{ title: "One coordinator", detail: "does outside work" }],
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
@@ -189,7 +189,7 @@ test("team rules: group and rule switches, the presets for bigger teams, the Alw
   await open("Team rules");
   screen.getByText("Every message wakes it."); // the first group is open: its rules show under it
   screen.getByText("Learned from a real team.");
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, smaller messages" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.messages", false);
   fireEvent.click(screen.getByRole("switch", { name: "Rule 2" }));
