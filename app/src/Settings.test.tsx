@@ -118,10 +118,8 @@ test("General: Keep this Mac awake saves through keepAwake, and a refusal shows"
 });
 
 test("General: Run ready check lists what it found", async () => {
-  b.readyCheck.mockResolvedValue({ rows: [
-    { id: "tools", state: "ok", text: "Apple’s developer tools installed", detail: "" },
-    { id: "agents", state: "warn", text: "Sign in to Codex", detail: "Required" },
-  ] });
+  b.setupStatus.mockResolvedValue({ git: true, agents: { codex: { installed: true, signed_in: false } } });
+  b.teamPresets.mockResolvedValue({ presets: [], recent: [] });
   await open();
   fireEvent.click(screen.getByRole("button", { name: "Run ready check" }));
   await flush();

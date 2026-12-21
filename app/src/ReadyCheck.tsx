@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { installTools, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
+import { installTools, setupStatus, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
 import ChooseAgent from "./ChooseAgent";
 import InstallSheet from "./InstallSheet";
-import { AGENT_KINDS } from "./kinds";
+import { AGENT_KINDS, kindName } from "./kinds";
 import SetupPage from "./SetupPage";
 import { Key } from "./ui";
 import { useSetupStatus } from "./useSetupStatus";
@@ -12,6 +12,27 @@ import { andList, errorText } from "./format";
 const folder = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 type Sheet = { kind: "choose"; initial: AgentKind } | { kind: "flow"; agent: AgentKind; start: "install" | "signin"; confirmed?: boolean } | null;
+
+/** Ready check: Apple's developer tools, coding agents, projects. Settings › General runs it too. */
+export type ReadyRow = { id: "tools" | "agents" | "projects"; state: "ok" | "bad" | "warn"; text: string; detail: string;
+  /** agents: the kind to Sign in to, when one is installed but not signed in. */
+  signin?: AgentKind | null };
+export async function readyCheck(): Promise<{ rows: ReadyRow[] }> {
+  const [st, presets] = await Promise.all([setupStatus(), teamPresets().catch(() => null)]);
+  const kinds = Object.entries(st.agents) as [AgentKind, { installed: boolean; signed_in: boolean }][];
+  const ready = kinds.filter(([, a]) => a.installed && a.signed_in).map(([k]) => kindName(k));
+  const signin = kinds.find(([, a]) => a.installed && !a.signed_in)?.[0] ?? null;
+  const projects = presets?.recent ?? [];
+  return { rows: [
+    st.git ? { id: "tools", state: "ok", text: "Apple’s developer tools installed", detail: "" }
+      : { id: "tools", state: "bad", text: "Apple’s developer tools", detail: "Required" },
+    ready.length ? { id: "agents", state: "ok", text: `${ready.join(", ")} ready`, detail: "", signin }
+      : { id: "agents", state: signin ? "warn" : "bad", text: signin ? `Sign in to ${kindName(signin)}` : "A coding agent",
+          detail: "Required", signin },
+    projects.length ? { id: "projects", state: "ok", text: `${projects.length} project${projects.length > 1 ? "s" : ""}`, detail: "" }
+      : { id: "projects", state: "warn", text: "A project", detail: "Chosen with the task" },
+  ] };
+}
 
 /** What the setup stage should draw for this status. */
 export function stageTools(status: SetupStatus | null, busy?: AgentKind | null): StageProps["tools"] {

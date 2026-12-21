@@ -13,7 +13,7 @@ vi.mock("./InstallSheet", () => ({
   ),
 }));
 
-import ReadyCheck from "./ReadyCheck";
+import ReadyCheck, { readyCheck } from "./ReadyCheck";
 import { button, flush } from "./test/helpers";
 
 const NOT = { installed: false, signed_in: false };
@@ -114,4 +114,12 @@ test("before the status answers it says it is checking; if it can't be had it sa
   await flush();
   screen.getByText("Couldn’t check this Mac: brain is away");
   button("Continue");
+});
+
+test("readyCheck reads tools, agents and projects from setup status and recent projects", async () => {
+  b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: false }, codex: NOT } });
+  b.teamPresets.mockResolvedValue({ presets: [], recent: [] });
+  const { rows } = await readyCheck();
+  expect(rows.map((r) => [r.id, r.state])).toEqual([["tools", "ok"], ["agents", "warn"], ["projects", "warn"]]);
+  expect(rows[1]).toMatchObject({ text: "Sign in to Claude Code", signin: "claude" });
 });

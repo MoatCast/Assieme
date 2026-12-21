@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import PhoneGuide from "../PhoneGuide";
-import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, readyCheck, serviceInstall, serviceRunning, type AssistantApp, type Assistants, type CliStatus, type ReadyRow, type Settings as Values } from "../bridge";
+import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
+import { readyCheck, type ReadyRow } from "../ReadyCheck";
 import { errorText } from "../format";
 import { CheckRow, Key, Toggle } from "../ui";
 import { Head, Row } from "./parts";

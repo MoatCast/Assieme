@@ -2,7 +2,7 @@ import type { AgentKind } from "./bridge";
 
 /** Every kind, in menu order, with the name people know it by and who makes it. */
 export const AGENT_KINDS: { id: AgentKind; name: string; maker: string }[] = [
-  { id: "claude", name: "Claude Code", maker: "Anthropic" },
+  { id: "claude", name: "Claude Code", maker: "Anthropic: Claude plan" },
   { id: "codex", name: "Codex", maker: "OpenAI" },
   { id: "antigravity", name: "Antigravity", maker: "Google" },
   { id: "gemini", name: "Gemini CLI", maker: "Google · paid key only" },  // personal accounts were cut off in June 2026

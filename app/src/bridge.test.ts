@@ -193,6 +193,35 @@ test("isNotAvailableYet also knows an older service's answer, and nothing else",
   expect(bridge.isNotAvailableYet(new Error("Couldn't reach the agent."))).toBe(false);
 });
 
+test("a call added by the 21 Dec plan throws NotAvailableYet while the service or the app lacks it", async () => {
+  invoke.mockRejectedValue("no method activity.clear");
+  const e = await bridge.activityClear().catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(bridge.NotAvailableYet);
+  expect(e).toMatchObject({ method: "activity.clear" });
+  invoke.mockRejectedValue("Command release_notes not found");
+  await expect(bridge.releaseNotes()).rejects.toBeInstanceOf(bridge.NotAvailableYet);
+  expect(bridge.isNotAvailableYet(new bridge.NotAvailableYet("x"))).toBe(true);
+  invoke.mockRejectedValue("The project folder isn't there.");
+  await expect(bridge.teamSetProject("t", "/p")).rejects.toBe("The project folder isn't there.");
+});
+
+test("the 21 Dec contract uses the brain's method names", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object, number?][] = [
+    [() => bridge.stopTeam("t", true), "team.stop", { team: "t", force: true }],
+    [() => bridge.activityList("t", "agent", "b"), "activity.list", { team: "t", filter: "agent", agent: "b" }],
+    [() => bridge.briefAnswer("t", "d1", "Main"), "brief.answer", { team: "t", id: "d1", answer: "Main" }],
+    [() => bridge.teamBringIn("notes", true), "team.bring_in", { team: "notes", stop_old: true }, 180],
+    [() => bridge.reviewFolderEdits("t", "r"), "review.folder_edits", { team: "t", role: "r" }],
+    [() => bridge.remoteTrustHost("box", "SHA256:x"), "remote.trust_host", { target: "box", fingerprint: "SHA256:x" }, 30],
+    [() => bridge.installProgress("a1"), "setup.install_progress", { address: "a1" }],
+  ];
+  for (const [call, method, params, timeoutS] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+  }
+});
+
 test("teamsByMachine groups running teams by machine and adds this Mac's stopped ones", async () => {
   invoke.mockImplementation((_cmd: string, a?: { method: string }) => Promise.resolve(({
     "teams.list": { teams: [
@@ -209,16 +238,6 @@ test("teamsByMachine groups running teams by machine and adds this Mac's stopped
       { name: "shop", running: true, agents: 3, need: 1 }, { name: "old", running: false, agents: 0, need: 0 }] },
     { machine: "build-server", label: "build-server", reachable: true, teams: [{ name: "docs", running: true, agents: 2, need: 0 }] },
   ]);
-});
-
-test("readyCheck reads tools, agents and projects from setup status and recent projects", async () => {
-  invoke.mockImplementation((_c: string, a?: { method: string }) => Promise.resolve(({
-    "setup.status": { git: true, agents: { claude: { installed: true, signed_in: false }, codex: { installed: false, signed_in: false } } },
-    "team.presets": { presets: [], recent: [] },
-  } as Record<string, unknown>)[a?.method ?? ""]));
-  const { rows } = await bridge.readyCheck();
-  expect(rows.map((r) => [r.id, r.state])).toEqual([["tools", "ok"], ["agents", "warn"], ["projects", "warn"]]);
-  expect(rows[1]).toMatchObject({ text: "Sign in to Claude Code", signin: "claude" });
 });
 
 test("the setup and settings calls use the brain's method names", async () => {

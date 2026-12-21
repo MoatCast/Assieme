@@ -6,7 +6,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { kindName } from "./kinds";
 import { errorText } from "./format";
 
 // ---- Calling the brain, and its errors
@@ -14,9 +13,23 @@ import { errorText } from "./format";
 export const call = <T>(method: string, params: object = {}, timeoutS?: number) =>
   invoke<T>("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
 
+/** A call whose runtime or Tauri part has not landed yet. A screen hides the element that needs it rather than showing
+ *  an error (plan 21 Dec, "Runtime that lands later"). */
+export class NotAvailableYet extends Error {
+  constructor(readonly method: string) { super(`Not available yet: ${method}`); }
+}
+
 /** The background service is installed separately and can be older than the app: it answers "no method" for an action
- *  it lacks. */
-export const isNotAvailableYet = (e: unknown): boolean => /^(no method |Not ported yet: )/.test(errorText(e));
+ *  it lacks; Tauri answers "Command … not found" for a command the app doesn't have yet. */
+export const isNotAvailableYet = (e: unknown): boolean =>
+  e instanceof NotAvailableYet || /^(no method |Not ported yet: |Not available yet: |Command \S+ not found)/.test(errorText(e));
+
+/** `call` for a method added by the 21 Dec plan: a brain without it throws `NotAvailableYet`. */
+const soon = <T>(method: string, params: object = {}, timeoutS?: number) =>
+  call<T>(method, params, timeoutS).catch((e) => { throw isNotAvailableYet(e) ? new NotAvailableYet(method) : e; });
+/** The same for a Tauri command the Updates session adds. */
+const soonInvoke = <T>(command: string, args?: Record<string, unknown>) =>
+  invoke<T>(command, args).catch((e) => { throw isNotAvailableYet(e) ? new NotAvailableYet(command) : e; });
 
 /** Ok/detail, as most changes answer. */
 /** `waiting`: the message waits for the person's unsent text in the agent's prompt; `detail` says so. */
@@ -86,8 +99,16 @@ export type Starting = {
   project: string;
   done: boolean;
   error: string | null;
+  /** Why the team didn't start, with the steps Assieme took (B3); absent while it starts or for an older service. */
+  cause?: StartCause | null;
   roles: { role: string; state: string; detail: string }[];
 };
+/** "Didn't start at 14:30": `at` is ISO. `project_missing`: the project folder isn't there ("Choose the folder…" calls
+ *  `teamSetProject`); `other`: `error` says why. */
+export type StartCause = { kind: "project_missing" | "other"; at: string; steps: StartStep[] };
+/** "Checked that Claude Code and Codex are signed in" (done), "Looked for ~/code/checkout-service: not found" (failed),
+ *  "Did not make the agents' copies; the team starts when the folder is found" (pending). */
+export type StartStep = { state: "done" | "failed" | "pending"; text: string };
 
 export const snapshot = () => call<Snapshot>("brain.snapshot");
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
@@ -125,6 +146,20 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
 export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
 /** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
 export const agentBringIn = (name: string) => call<{ team: string; role: string }>("agent.bring_in", { name }, 120);
+/** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
+ *  copy with the team rules; `stop_old` stops the old agents once the new ones start. */
+export const teamBringIn = (team: string, stop_old: boolean) =>
+  soon<{ team: string; agents: number }>("team.bring_in", { team, stop_old }, 180);
+
+/** Recent folders and git repositories in the home folder (B3), newest first; `last_used` ISO, null when never used
+ *  with Assieme. The Ready check, the project menu (4c) and Task (4e). */
+export type ProjectEntry = { path: string; name: string; git: boolean; last_used: string | null };
+export const projectsList = () => soon<{ projects: ProjectEntry[] }>("projects.list", {}, 30);
+
+/** Tokens used today by every Assieme team on this Mac, against the default daily limit (B3): "Daily limit reached: 2M
+ *  of 2M tokens used today." before a team exists. `limit` null: no default limit. */
+export type UsageToday = { used: number; limit: number | null; reached: boolean };
+export const usageToday = () => soon<UsageToday>("usage.today");
 
 // ---- New team: its form and what it offers
 export type AgentKind = "claude" | "codex" | "gemini" | "opencode" | "cursor" | "antigravity";
@@ -159,7 +194,12 @@ export type RoleDraft = {
   tools_off?: string[];
   tools_new?: boolean;
   tools_known?: string[];
+  /** B3: the agent waits for this, and the runtime starts it by itself once it is met, also with the app closed.
+   *  "Start 3 agents" counts only roles without it. */
+  wait_for?: WaitFor | null;
 };
+/** What a waiting agent waits for: its coding agent signed in, or Docker Desktop installed. */
+export type WaitFor = { kind: "signin"; agent: AgentKind } | { kind: "docker" };
 
 export type Level = "safe" | "read-only" | "trusted";
 /** A rule on the program run: its first words, matched as a prefix. `words` is how the person wrote it. */
@@ -193,8 +233,11 @@ export type TeamForm = {
 export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
   running_team?: string | null };
 export const checkProject = (path: string) => call<ProjectCheck>("project.check", { path });
+/** The last team started on this Mac (5e "planner, 2 builders, reviewer: checkout-service, yesterday"): its project and
+ *  when it started, ISO (B3; absent from an older service). */
+export type LastPreset = Preset & { project?: string; at?: string };
 export const teamPresets = () =>
-  call<{ presets: Preset[]; practices: Practices; last: Preset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;
+  call<{ presets: Preset[]; practices: Practices; last: LastPreset | null; models: ModelOptions; practice_defaults?: Record<string, boolean>;
     kinds?: Record<string, KindInfo>; permissions?: PermissionTable; recent?: string[] }>("team.presets");
 /** Start creates a git worktree per agent before it answers, which can take a while on a large repository. */
 export const startTeam = (form: TeamForm) =>
@@ -241,6 +284,12 @@ export type ImportNote = { text: string; agents: string[] };
 export type TeamDraft = TeamForm & {
   id: string; why: string; from?: "herdr" | "bringover"; notes?: ImportNote[]; running?: string | null;
   tool?: string; label?: string;
+  /** B3: agents that can't be brought over, and why ("Bringing over a Gemini CLI agent’s memory isn’t supported yet."). */
+  left_out?: { name: string; why: string }[];
+  /** B3: agents that worked in one shared folder in the other tool; each gets a fresh copy. */
+  shared?: string[];
+  /** B3: agents whose name changes on the way ("`lead` becomes `planner`"). */
+  renamed?: { from: string; to: string }[];
 };
 /** Hands over the draft and removes it from the brain: it opens once. */
 export const takeDraft = (id: string) => call<TeamDraft | null>("draft.take", { id });
@@ -251,12 +300,15 @@ export type HerdrTeam = { id: string; label: string; where: string; agents: numb
 export const herdrFind = () => call<{ teams: HerdrTeam[]; unreadable?: string | null }>("herdr.find");
 export const herdrImport = (source: string) => call<TeamDraft>("herdr.import", { source });
 /** Step 30: one row of "Bring your team over": a project from one tool. */
-export type BringOverProject = { id: string; tool: string; label: string; summary: string; count: number; running: string | null };
+/** `last_used`: when the person last worked in it in that tool, ISO (B3; "Recommended: used most recently, today"). */
+export type BringOverProject = { id: string; tool: string; label: string; summary: string; count: number; running: string | null;
+  last_used?: string | null };
 export type BringOverFound = { projects: BringOverProject[]; unreadable: string[]; problems: string[]; looked_for: string[] };
 export type BringOverWorkspaces = {
   label: string; tool: string;
   rows: { name: string; branch: string; ticked: boolean; becomes: string; note: string }[];
-  scripts: { which: ScriptKind; line: string; becomes: string }[];
+  /** `text`: the script's content for "Show script" (B3); `ticked` false for a cleanup script ("Off until you read it"). */
+  scripts: { which: ScriptKind; line: string; becomes: string; text?: string | null; ticked?: boolean }[];
 };
 /** Step 30: agent work from other tools on this Mac; `folder` is a project the person chose. */
 export const bringOverFind = (folder?: string) =>
@@ -333,7 +385,13 @@ export const onFileDrop = (run: (paths: string[], x: number, y: number) => void)
   });
 
 // ---- A team
-export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | "action" | "reply" | "budget" };
+/** `deny` (B3): "Don't allow" on a permission or sandbox request. `recommended`: the agent marked this answer
+ *  recommended, so its key is ivory with "Recommended by the agent: …" above. */
+export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | "action" | "reply" | "budget" | "deny";
+  recommended?: boolean };
+/** What a card asks (B3): only an agent's ordinary `question` answers to digit keys. Absent from an older service:
+ *  treat it as `question`. */
+export type FixAsk = "question" | "permission" | "sandbox" | "assieme";
 export type Pane = {
   role: string;
   agent: AgentKind;
@@ -360,7 +418,8 @@ export type Pane = {
   cause?: string | null;
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
-  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" } } | null;
+  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" };
+    ask?: FixAsk } | null;
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
 
@@ -415,6 +474,8 @@ export type TeamMap = {
   spend_ready?: boolean;
   /** Daily limits, in tokens. Null for agents found on this Mac: they get none. */
   budget?: Budget | null;
+  /** B3: agents that wait to start by themselves ("Once Codex is signed in, reviewer starts by itself."). */
+  waiting?: { role: string; for: WaitFor }[];
 };
 
 // 60 s, not the usual 20: under heavy builds an answer has taken 32 s, and the window must still get it
@@ -428,7 +489,14 @@ export type Band = Record<string, { musician: import("./instruments").Instrument
 export const teamBand = (team: string) => call<Band>("team.band", { team });
 /** The team's task text, for the overview's task line. */
 export const teamTask = async (team: string) => ({ task: (await briefGet(team)).goal });
-export const stopTeam = (team: string) => call<{ stopped: number }>("team.stop", { team });
+/** B2: waits up to 10 s for the agents to exit, then reports the ones still running ("builder-3 didn't exit within 10
+ *  seconds"); `force` ends them without saving their last step. Remote teams: see B2's report. */
+export type StopResult = { stopped: number; running?: string[] };
+export const stopTeam = (team: string, force = false) =>
+  call<StopResult>("team.stop", force ? { team, force } : { team });
+/** "Choose the folder…" for a team that didn't start because its project folder is missing (B3). */
+export const teamSetProject = (team: string, project: string) =>
+  soon<{ team: string }>("team.set_project", { team, project }, 120);
 
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
@@ -445,7 +513,9 @@ export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: st
   call<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
 /** Improve this team: Apply findings give rules with the agents' next turn; Review ones change nothing. `draft` is the
  *  herdr source that opens the same agents in New team; `copy` the rules to paste for an agent Assieme can't reach. */
-export type Finding = { id: string; kind: "apply" | "review"; title: string; detail: string; restart: boolean; copy: string | null; draft: string | null; to: string[] };
+/** `action` (B4): the row's key, labelled by its consequence ("Bring into Assieme…", "Review the rule", "Add stop rules"). */
+export type Finding = { id: string; kind: "apply" | "review"; title: string; detail: string; restart: boolean; copy: string | null; draft: string | null; to: string[];
+  action?: string };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
 export const teamImproveApply = (team: string, ids: string[]) =>
@@ -514,14 +584,19 @@ export const agentSetTools = (team: string, role: string, choice: ToolChoice) =>
   call<{ ok: boolean; id: string }>("agent.set_tools", { team, role, ...choice });
 
 // ---- Team brief
-export type TeamBriefData = { goal: string; rules: string; rule_count?: number | null; decisions: { id: string; q: string; a: string; role: string; by: "you" | "agent"; ms: number }[] };
+/** `options` (B4): the answers the decision offered, for its inline Dropdown; absent when it had none. */
+export type TeamBriefData = { goal: string; rules: string; rule_count?: number | null;
+  decisions: { id: string; q: string; a: string; role: string; by: "you" | "agent"; ms: number; options?: string[] }[] };
 export const briefGet = (team: string) => call<TeamBriefData>("brief.get", { team });
 export const briefSave = (team: string, goal: string, rules: string) => call<TeamBriefData>("brief.save", { team, goal, rules });
 export const briefRemove = (team: string, id: string) => call<TeamBriefData>("brief.remove", { team, id });
+/** Change a decision's answer from its Dropdown (B4). */
+export const briefAnswer = (team: string, id: string, answer: string) => soon<TeamBriefData>("brief.answer", { team, id, answer });
 
 // ---- Activity
 /** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
-export type ActivityKind = "fix" | "answer" | "finished";
+/** B1 adds "merge" and "discard": their rows carry Undo until `undo_until`. */
+export type ActivityKind = "fix" | "answer" | "finished" | "merge" | "discard";
 export type ActivityRow = {
   id: string | null;
   at: string;
@@ -545,10 +620,21 @@ export type ActivityRow = {
   held_for?: string | null;
   team?: string | null;
   kind?: ActivityKind;
+  /** B2: Undo stays until this time, ISO ("Undo until 14:28 tomorrow."). Null with `undo` set: until the agent reads it
+   *  (an answer). */
+  undo_until?: string | null;
+  /** B2: why Undo has ended, the words after "Undo has ended: " ("builder-1 read it at 11:41.", "2 later merges change
+   *  the same files."); null while Undo is open or the row never had one. */
+  undo_ended?: string | null;
 };
-export const activityList = (team: string | null, filter: "all" | "you" | "auto") =>
-  call<{ rows: ActivityRow[] }>("activity.list", { team, filter });
+/** "agent": rows by agents (By agents); `agent` narrows to one agent ("Show activity for"), null for all agents (B2). */
+export type ActivityFilter = "all" | "you" | "auto" | "agent";
+export const activityList = (team: string | null, filter: ActivityFilter, agent: string | null = null) =>
+  call<{ rows: ActivityRow[] }>("activity.list", agent ? { team, filter, agent } : { team, filter });
+/** Undoes a fix, an answer the agent hasn't read, a merge or a discard (B1, B2). */
 export const activityUndo = (id: string) => call<Done>("activity.undo", { id });
+/** Privacy › "Clear activity…" (B2): removes every row. */
+export const activityClear = () => soon<{ ok: boolean }>("activity.clear");
 
 // ---- Limits
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
@@ -587,26 +673,40 @@ export type ReviewData = {
   checks: ReviewCheck[];
   notes: ReviewNote[];
   agent: { live: boolean; working: boolean; address: string | null };
+  /** B1: the agent's "already failing on main" claim, checked by running the named tests on main; null when it made
+   *  none. Merge stays off while it is `pending`. */
+  claim_check?: ClaimCheck | null;
+  /** B1: files this merge changes that have uncommitted edits in the project folder; Merge is off while any remain. */
+  uncommitted?: string[];
 };
+/** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
+export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
+/** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `uncommitted` (B1): a refusal because these files
+ *  have uncommitted edits in the project folder, which the merge never touches; `problem` says so too. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
-  /** "Set them aside and merge": the git stash that holds the person's own changes. */
+  undo_until?: string | null; uncommitted?: string[];
+  /** @deprecated B1 removes setting edits aside, so this is never set; kept until S1 and S5 drop their reads. */
   stash?: string };
+/** B1: discard keeps the branch 24 h; `undo` is the Activity row that brings it back until `undo_until` (ISO). */
+export type DiscardResult = { role: string; problem: string | null; unsaved?: string | null; undo?: string | null; undo_until?: string | null };
 
 export const reviewWaiting = () => call<ReviewWaiting[]>("review.waiting");
 /** `retest` tries a failed or impossible test run again; the screen asks for it when it opens. */
 export const reviewGet = (team: string, role: string, retest = false) => call<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
 export const reviewMerge = (team: string, role: string, tip: string, force: boolean) =>
   call<MergeResult>("review.merge", { team, role, tip, force }, 60);
-/** Set the project folder's unsaved changes aside (git stash), then merge. `stash` names what was set aside, absent
- *  when there was none. */
+/** @deprecated B1 removes setting edits aside: a merge never touches the project folder. Kept only until S5 drops its
+ *  call; Cleanup deletes it. */
 export const reviewSetAsideAndMerge = (team: string, role: string, tip: string, force = false) =>
   call<MergeResult & { stash?: string }>("review.merge", { team, role, tip, force, stash: true }, 60);
 export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
-  call<{ role: string; problem: string | null; unsaved?: string | null }>("review.discard", { team, role, tip }, 60);
+  call<DiscardResult>("review.discard", { team, role, tip }, 60);
+/** The project folder's uncommitted edits among the files this merge changes (B1), for the review to watch. */
+export const reviewFolderEdits = (team: string, role: string) => soon<{ files: string[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. */
 export const reviewPullRequest = (team: string, role: string) =>
   call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
@@ -644,6 +744,7 @@ export type Cite = { row: number | null; file: string | null; line: number | nul
 /** `working_tree` and `shared_files` come only in a note from git alone; `with` names the other agent. */
 export type Fact = { kind: "tests" | "outside_edits" | "skip_markers" | "working_tree" | "shared_files"; mark: Mark; state: string;
   more: number; text: { files: string[] }; cites: Cite[]; passed?: number; total?: number; run?: TestCommand; with?: string };
+/** The agent's "already failing on main" claim is not one of these: `ClaimCheck` (B1) carries it. */
 export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed" | "lint_passes"
   | "working_tree_clean";
 export type CheckedClaim = { claim: { kind: ClaimKind; sentence: number; path?: string | null }; mark: Mark; row: number | null;
@@ -662,8 +763,10 @@ export type ReviewerNote = {
   missing?: { why: "no_log" | "no_edits" | "copy_gone"; since: string | null };
 };
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
+/** `claim_check` (B1): the same check as `ReviewData.claim_check`, for the finished card. */
 export type Headline = { tip: string; committed: string; uncommitted: boolean; lint: boolean;
-  tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null } | null };
+  tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null } | null;
+  claim_check?: ClaimCheck | null };
 export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** `{}` when the row is not a call. */
@@ -738,7 +841,8 @@ export const boardEdit = (team: string, id: string, change: { title?: string; no
 export const boardMoveTell = (team: string, id: string, status: BoardStatus) => call<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
 /** Undo the person's last change to a card, within 30 s (the toast's Undo); a card taken out of Done is told. */
 export const boardUndo = (team: string, id: string) => call<BoardCard & { told: boolean }>("board.undo", { team, id }, 40);
-export const boardRemove = (team: string, id: string) => call<{ ok: boolean }>("board.remove", { team, id });
+/** B1: its agent is told and stops the task ("builder-1 stops this task. Its edits stay in its copy."); `told` says so. */
+export const boardRemove = (team: string, id: string) => call<{ ok: boolean; told?: boolean }>("board.remove", { team, id }, 40);
 
 // ---- Scheduled runs
 /** Scheduled runs (Paper "v2 — Settings: scheduled runs"). `every` is a day or week time, or every n hours. */
@@ -748,9 +852,14 @@ export type Schedule = {
   task: string; every: Every; when: string; paused: boolean; state: "running" | "paused" | "waiting";
   result: "running" | "started" | "finished" | "ended" | "stopped" | "failed" | null; line: string; note: string | null;
   next: string; review_role: string | null;
+  /** B3: the inline one-agent team, when the run uses one instead of a saved team. */
+  inline?: InlineTeam | null;
 };
 export type ScheduleTeam = { id: string; label: string; who: string };
-export type ScheduleForm = { id?: string; name: string; project: string; preset: string; task: string; every: Every };
+/** B3: an inline one-agent team (`preset` ""): builder, its coding agent, model (null: default), level and daily limit
+ *  in tokens (null: none). */
+export type InlineTeam = { role: string; agent: AgentKind; model: string | null; level: Level; daily_limit: number | null };
+export type ScheduleForm = { id?: string; name: string; project: string; preset: string; task: string; every: Every; inline?: InlineTeam | null };
 /** `teams` also lists the team choices, which reads every preset: ask for it when a sheet opens, not on every poll. */
 export const scheduleList = (teams = false) => call<{ schedules: Schedule[]; teams?: ScheduleTeam[] }>("schedule.list", { teams });
 /** Saving checks the folder and the team, so it can take a moment on a large project. */
@@ -781,28 +890,12 @@ export type SigninOutcome = {
 export const signinOutcome = (agent: AgentKind, address: string) => call<SigninOutcome>("setup.signin_outcome", { agent, address });
 export const terminalState = (address: string) => call<"running" | "finished">("setup.terminal_state", { address });
 export const installStop = (address: string) => call<{ ok: boolean }>("setup.install_stop", { address });
+/** B4: "Downloading Claude Code 38 of 61 MB, about 30 s left". `done`/`total` in bytes, null until known; `eta_s` null
+ *  when it can't tell. */
+export type InstallProgress = { done: number | null; total: number | null; eta_s: number | null };
+export const installProgress = (address: string) => soon<InstallProgress>("setup.install_progress", { address });
 /** Installs Assieme's plugin into Antigravity, in a setup terminal; only after the person clicks Connect. */
 export const connectAntigravity = () => call<{ address: string }>("setup.connect_antigravity");
-/** Ready check: Apple's developer tools, coding agents, projects. */
-export type ReadyRow = { id: "tools" | "agents" | "projects"; state: "ok" | "bad" | "warn"; text: string; detail: string;
-  /** agents: the kind to Sign in to, when one is installed but not signed in. */
-  signin?: AgentKind | null };
-export async function readyCheck(): Promise<{ rows: ReadyRow[] }> {
-  const [st, presets] = await Promise.all([setupStatus(), teamPresets().catch(() => null)]);
-  const kinds = Object.entries(st.agents) as [AgentKind, { installed: boolean; signed_in: boolean }][];
-  const ready = kinds.filter(([, a]) => a.installed && a.signed_in).map(([k]) => kindName(k));
-  const signin = kinds.find(([, a]) => a.installed && !a.signed_in)?.[0] ?? null;
-  const projects = presets?.recent ?? [];
-  return { rows: [
-    st.git ? { id: "tools", state: "ok", text: "Apple’s developer tools installed", detail: "" }
-      : { id: "tools", state: "bad", text: "Apple’s developer tools", detail: "Required" },
-    ready.length ? { id: "agents", state: "ok", text: `${ready.join(", ")} ready`, detail: "", signin }
-      : { id: "agents", state: signin ? "warn" : "bad", text: signin ? `Sign in to ${kindName(signin)}` : "A coding agent",
-          detail: "Required", signin },
-    projects.length ? { id: "projects", state: "ok", text: `${projects.length} project${projects.length > 1 ? "s" : ""}`, detail: "" }
-      : { id: "projects", state: "warn", text: "A project", detail: "Chosen with the task" },
-  ] };
-}
 /** The container tool on this Mac, whether it runs, and whether this kind's container is built. */
 export type ContainerState = { tool: "docker" | "container" | null; running: boolean; image_ready: boolean };
 export const containerStatus = (agent: AgentKind) => call<ContainerState>("container.status", { agent });
@@ -811,7 +904,9 @@ export const containerOpen = () => call<{ ok: boolean }>("container.open");
 /** Listing and saving walk the whole folder, so they get the long timeout. */
 export type FolderPreview = { files: number; sample: string[]; left_out: string[]; empty: boolean; first: boolean };
 export const folderPreview = (path: string) => call<FolderPreview>("setup.folder_preview", { project: path }, 120);
-export const folderSave = (path: string) => call<{ ok: boolean }>("setup.folder_save", { project: path }, 120);
+/** B3: commits on the branch `assieme/start`, never the current one; `team.start` bases the copies on it. `branch` names
+ *  it, absent from an older service. */
+export const folderSave = (path: string) => call<{ ok: boolean; branch?: string }>("setup.folder_save", { project: path }, 120);
 export const folderCreate = (path: string) => call<{ path: string }>("setup.folder_create", { path }, 120);
 
 // ---- Settings
@@ -837,14 +932,24 @@ export type Settings = {
   pause_rules?: { high_tokens: boolean; keeps_acting: boolean };
   /** The This Mac menu's order: loose teams and folders of teams, each folder open or closed. Absent until set. */
   folders?: FolderEntry[];
+  /** B3: agents still to get the latest team rule change, at their next task ("Waiting: 4 agents get your latest change"). */
+  practices_pending?: number;
+  /** B4, Getting started: the ticked rows, in the order they were ticked. The runtime ticks "steer" itself when a team is
+   *  steered from Claude Code; the app ticks the rest with `setSetting("getting_started_done", …)`. */
+  getting_started_done?: GettingStartedStep[];
+  /** B4: Hide; Help › Getting started sets it back to false. */
+  getting_started_hidden?: boolean;
 };
+export type GettingStartedStep = "first_team" | "review" | "board" | "rules" | "steer" | "agent_window" | "folders";
 export type FolderEntry = { team: string } | { folder: string; open: boolean; teams: string[] };
 export const getSettings = () => call<Settings>("settings.get");
 export const setSetting = (key: string, value: unknown) => call<Settings>("settings.set", { key, value });
 /** Keep the Mac awake while a team runs. */
 export const keepAwake = (on: boolean) => setSetting("keep_awake", on);
 /** Settings › Teams: what a new team starts with. */
-export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean };
+/** `daily_limit` (B3): tokens a day for each new team, applied by `team.start`; null: none. */
+export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean;
+  daily_limit?: number | null };
 export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 /** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong. */
 export type LadderStatus = { bound: number; after_blocked: number; target: number;
@@ -874,7 +979,7 @@ export const cliInstall = () => invoke<CliStatus>("cli_install");
 export const cliRemove = () => invoke<CliStatus>("cli_remove");
 
 // ---- The app, its windows and the menu bar
-export type MenuButton = { id: string; label: string; kind: PaneButton["kind"] };
+export type MenuButton = { id: string; label: string; kind: PaneButton["kind"]; recommended?: boolean };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
 export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number }; // review: agents with a change to review
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
@@ -943,9 +1048,48 @@ export const serviceRunning = () => invoke<boolean>("service_running");
 export const serviceInstall = () => invoke<void>("service_install");
 export const serviceInstalling = () => invoke<boolean>("service_installing");
 /** The background service while it sets up or after it failed: steps, its last log lines. */
-export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string };
+/** `cause` (B4): "login_items_off" when macOS turned Assieme off in System Settings › General › Login Items. */
+export type ServiceDetails = { state: "setting_up" | "running" | "stopped" | "failed"; reason: string | null; steps: string[]; log: string;
+  cause?: "login_items_off" | null };
 export const serviceDetails = () => invoke<ServiceDetails>("service_details");
 /** Text for Copy diagnostics: versions, service state and recent log, no file contents. */
 export const diagnostics = () => invoke<string>("diagnostics");
 export const appMisplaced = () => invoke<boolean>("app_misplaced");
 export const appMove = () => invoke<void>("app_move");
+
+// ---- Remote machines (B4; the older machine calls are in remote.ts)
+/** `remote.test` with result `new_host_key` or `host_key_changed` also carries the host's key (B4): "ED25519 key
+ *  fingerprint" and its SHA256 line, and the address it answered on ("build-server (10.0.4.12)"). */
+export type HostKey = { type: string; fingerprint: string; address: string | null };
+export const remoteTestKey = (target: string) =>
+  call<import("./remote").TestResult & { key?: HostKey | null }>("remote.test", { target }, 60);
+/** "Trust and connect": saves the key in ~/.ssh/known_hosts, only if it still matches `fingerprint`. */
+export const remoteTrustHost = (target: string, fingerprint: string) =>
+  soon<{ ok: boolean }>("remote.trust_host", { target, fingerprint }, 30);
+/** "Installing Assieme's background service · 40%": the remote install's progress. */
+export const remoteInstallProgress = (target: string) => soon<InstallProgress>("remote.install_progress", { target });
+/** "Stop and remove the install": stops a remote install and removes what it put in ~/.assieme there. */
+export const remoteInstallStop = (target: string) => soon<{ ok: boolean }>("remote.install_stop", { target }, 60);
+
+// ---- Updates (Tauri commands and menu events; the Updates session implements them in lib.rs)
+/** One update state for the app: found, downloaded quietly, installed at restart or quit. `version` is the new one,
+ *  `current` this app's; `checked_at` ISO. */
+export type UpdateState = {
+  state: "idle" | "checking" | "downloading" | "ready" | "latest" | "failed";
+  version: string | null; current: string; checked_at: string | null; error?: string | null;
+};
+export const updateState = () => soonInvoke<UpdateState>("update_state");
+/** Check for updates…: answers with the state once the check (and a quiet download) has begun. */
+export const updateCheck = () => soonInvoke<UpdateState>("update_check");
+/** Restart to update: installs the downloaded update and restarts Assieme; agents keep running. */
+export const updateRestart = () => soonInvoke<void>("update_restart");
+/** Every change of the update state, in every window. */
+export const onUpdateState = (run: (s: UpdateState) => void) => listen<UpdateState>("update-state", (e) => run(e.payload));
+/** What's new: GitHub releases of MoatCast/assieme, newest first; `date` ISO; `notes` markdown; `installed` marks the
+ *  running version. */
+export type Release = { version: string; date: string; notes: string; installed: boolean };
+export const releaseNotes = () => soonInvoke<{ releases: Release[] }>("release_notes");
+/** Assieme › What's New in Assieme and Help › What's New. */
+export const onWhatsNew = (run: () => void) => mine("assieme-whats-new", () => run());
+/** Help › Getting started: shows the Getting started card again. */
+export const onGettingStarted = (run: () => void) => mine("assieme-getting-started", () => run());
