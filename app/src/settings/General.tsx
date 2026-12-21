@@ -3,7 +3,7 @@ import PhoneGuide from "../PhoneGuide";
 import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
 import { readyCheck, type ReadyRow } from "../ReadyCheck";
 import { errorText } from "../format";
-import { CheckRow, Key, Toggle } from "../ui";
+import { CheckRow, Key, StatusMark, TextAction, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
@@ -49,10 +49,10 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
   const [guide, setGuide] = useState(false);
   const apps = got?.apps ?? [];
   const sub = outdated ? "The background service is out of date, so it can’t add Assieme to your assistants yet. Your agents keep running while it updates."
-    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering is free. Spending, merging and permanent changes ask you first.";
+    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first.";
   return (
     <div className="assistants">
-      <Row title="Your assistants" sub={sub}>
+      <Row title="Use Assieme from other apps" sub={sub}>
         {outdated && <Key kind="primary" size="sm" disabled={busy} onClick={update}>Update it</Key>}
       </Row>
       {!outdated && apps.length > 0 && (
@@ -66,13 +66,13 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
               {!a.available ? <span className="absent">Not on this Mac</span>
                 : a.installed ? (
                   <>
-                    <span className="state good">✓ Installed</span>
+                    <span className="state"><StatusMark state="done" />Installed</span>
                     {a.outdated && (
                       <Key size="sm" disabled={busy} aria-label={`Install Assieme in ${a.label} again`}
                         onClick={() => run(() => assistantsInstall(a.app))}>Install</Key>
                     )}
-                    <button type="button" className="link-small" disabled={busy} aria-label={`Remove Assieme from ${a.label}`}
-                      onClick={() => run(() => assistantsRemove(a.app))}>Remove</button>
+                    <TextAction size="sm" disabled={busy} aria-label={`Remove Assieme from ${a.label}`}
+                      onClick={() => run(() => assistantsRemove(a.app))}>Remove</TextAction>
                   </>
                 ) : (
                   <Key size="sm" disabled={busy} aria-label={`Install Assieme in ${a.label}`} onClick={() => run(() => assistantsInstall(a.app))}>Install</Key>
@@ -84,7 +84,7 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
       {!outdated && (
         <div className="assistant-phone">
           <span>Use your session from your phone, while this Mac is awake and online.</span>
-          <button type="button" className="link-small strong" onClick={() => setGuide(true)}>How it works…</button>
+          <TextAction size="sm" onClick={() => setGuide(true)}>How it works…</TextAction>
         </div>
       )}
       {error && <p className="set-error">{error}</p>}
@@ -114,8 +114,8 @@ function CommandLineTools() {
       <Row title="Command line tools" sub={<>Run <span className="set-code">assieme</span> in Terminal, for scripts and one-off commands. Installing adds it to your PATH.</>}>
         {got?.state === "installed" ? (
           <>
-            <span className="state good">✓ Installed</span>
-            <button type="button" className="link-small" disabled={busy} aria-label="Remove the command line tools" onClick={() => run(cliRemove)}>Remove</button>
+            <span className="state"><StatusMark state="done" />Installed</span>
+            <TextAction size="sm" disabled={busy} aria-label="Remove the command line tools" onClick={() => run(cliRemove)}>Remove</TextAction>
           </>
         ) : got && (
           <Key size="sm" disabled={busy} onClick={() => run(cliInstall)}>{got.state === "moved" ? "Reinstall" : "Install"}</Key>
@@ -180,10 +180,10 @@ export function General({ values, onValues }: { values: Values | null; onValues:
   };
   return (
     <>
-      <Head title="General">How Assieme runs on this Mac. Agents keep working when you close this window.</Head>
+      <Head title="General">How Assieme runs on this Mac. Agents and scheduled runs keep working when you close this window, while Assieme stays in the menu bar. They stop only when you quit Assieme.</Head>
       <div className="set-list">
-        <Row title="Background service" sub={running === false ? "Your agents keep running, but no fixes or notifications reach you until it runs again." : "Watches your agents and carries out fixes, even with this window closed."}>
-          {running !== null && <span className={running ? "state good" : "state bad"}>{running ? "✓ Running" : "Stopped"}</span>}
+        <Row title="Background service" sub={running === false ? "Your agents keep running, but no fixes or notifications reach you until it runs again." : "Watches your agents and carries out fixes while Assieme is open, menu bar included."}>
+          {running !== null && <span className={running ? "state" : "state bad"}><StatusMark state={running ? "done" : "failed"} />{running ? "Running" : "Stopped"}</span>}
           {running === false && <Key kind="primary" size="sm" onClick={start}>Start it</Key>}
         </Row>
         <ReadyCheckRow />

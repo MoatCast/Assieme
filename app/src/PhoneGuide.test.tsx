@@ -21,7 +21,7 @@ test("the phone guide shows its steps and the Remote Control command", async () 
   await flush();
   const d = screen.getByRole("dialog", { name: "Use your session from your phone" });
   expect(d).toBeTruthy();
-  screen.getByText("Carry on in the Claude Code or Codex session you designed your team in. Assieme is already there, so from your phone you can do what you do here. Steering is free. Spending, merging and permanent changes ask you first.");
+  screen.getByText("Carry on in the Claude Code or Codex session you designed your team in. Assieme is already there, so from your phone you can do what you do here. Steering needs no approval. Spending, merging and permanent changes ask you first.");
   screen.getByText("/remote-control");
   screen.getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "In your session on this Mac, type /remote-control");
   screen.getByText("On your phone, open the Claude app, signed in to the same account, and go to Code");
@@ -31,7 +31,6 @@ test("the phone guide shows its steps and the Remote Control command", async () 
   screen.getByText("Open your task and ask, for example: “What needs me?”");
   screen.getByText("Your phone reaches this Mac only while it’s awake and online");
   screen.getByText("If it sleeps or loses the internet, your phone loses the session until the Mac is back. Your agents keep their progress.");
-  screen.getByText("Plugins and connectors are in Settings › General › Your assistants.");
   screen.getByText("plugin installed");
   screen.getByText("plugin installed, experimental");
 });

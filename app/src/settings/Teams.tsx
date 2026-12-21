@@ -3,7 +3,7 @@ import Musician from "../Musician";
 import { guessSeat } from "../band";
 import { listTeams, setSetting, setTeamDefaults, stopTeam, type AgentKind, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
 import { agentsCount, errorText } from "../format";
-import { PLAIN_TEXT, Key, Segmented, Sheet, Toggle } from "../ui";
+import { Key, Segmented, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
 import { Head, Row } from "./parts";
 
@@ -40,10 +40,8 @@ function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | 
         <div className="set-block">
           <Segmented<"claude" | "codex"> label="Coding agent" value={draft.agent === "codex" ? "codex" : "claude"}
             options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} onChange={(agent) => setDraft({ ...draft, agent })} />
-          <label className="set-text"><span>Model</span>
-            <input {...PLAIN_TEXT} className="threshold" style={{ textAlign: "left", width: "100%" }} aria-label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
-              onChange={(e) => setDraft({ ...draft, model: e.target.value || null })} />
-          </label>
+          <TextField mono label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
+            onChange={(model) => setDraft({ ...draft, model: model || null })} />
         </div>
       ) : (
         <Segmented<Level> label="Permissions" value={draft.level ?? "safe"}
@@ -96,7 +94,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
         <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
       </div>}
       <div className="set-block">
-        <div className="set-sub">
+        <div className="set-sub small">
           <h2>Defaults for new teams</h2>
           <p>Used by every new team. Set them here, or with “Set as default for new teams” while you set up a team.</p>
         </div>

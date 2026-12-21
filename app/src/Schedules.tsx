@@ -4,8 +4,9 @@ import {
   type Every, type ProjectCheck, type Schedule, type ScheduleTeam,
 } from "./bridge";
 import FolderSheet from "./FolderSheet";
+import { Head } from "./settings/parts";
 import "./Settings.css";
-import { Key, Segmented, Sheet, SidePanel } from "./ui";
+import { Dropdown, Key, Segmented, Sheet, SidePanel, TextAction, TextField } from "./ui";
 import { errorText } from "./format";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -27,18 +28,6 @@ export function dayWords(t: Date, now = new Date()): string {
   const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400e3);
   const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days < 7 ? DAYS[(t.getDay() + 6) % 7] : t.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day} at ${t.toTimeString().slice(0, 5)}`;
-}
-
-/** A select drawn like the sheet's other fields, with Paper's chevron. */
-function Select({ label, value, onChange, children }: { label: string; value: string | number; onChange: (v: string) => void; children: React.ReactNode }) {
-  return (
-    <div className="select">
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select>
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </div>
-  );
 }
 
 function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams: ScheduleTeam[]; onClose: () => void; onSaved: (rows: Schedule[]) => void }) {
@@ -77,13 +66,14 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
     void verify(p);
   };
 
+  const timeOk = /^([01]\d|2[0-3]):[0-5]\d$/.test(at);
   const every: Every | null = kind === "hours" ? (/^\d+$/.test(hours) ? { kind, n: Number(hours) } : null)
-    : kind === "week" ? { kind, day, at } : { kind, at };
+    : !timeOk ? null : kind === "week" ? { kind, day, at } : { kind, at };
   const unchanged = edit && JSON.stringify(edit.every) === JSON.stringify(every);
   const next = unchanged ? new Date(edit.next) : every && (kind !== "hours" || every.kind === "hours" && every.n >= 1) ? nextRun(every) : null;
 
   const save = async () => {
-    if (!every) return setErrors({ every: "Give a number of hours." });
+    if (!every) return setErrors({ every: kind === "hours" ? "Give a number of hours." : "Give a time such as 03:00." });
     setPending(true);
     setErrors({});
     try {
@@ -106,16 +96,15 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
 
   const folderButton = check?.tools ? { label: "Install developer tools", act: () => void installTools().then(() => verify(project)) }
     : check?.setup ? { label: "Set up this folder", act: () => setSetup(true) } : null;
-  const error = (k: string) => errors[k] && <p className="error">{errors[k]}</p>;
   const chosen = teams.find((t) => t.id === preset);
 
-  const field = (label: string, control: React.ReactNode) => (
-    <div className="sched-field"><div className="label">{label}</div><div className="control">{control}</div></div>
+  const field = (label: string, control: React.ReactNode, input = false) => (
+    <div className={`sched-field${input ? " field" : ""}`}><div className="label">{label}</div><div className="control">{control}</div></div>
   );
   const whenLine = kind === "hours" ? (
     <div className="inline">
       <span>every</span>
-      <input className="mono hours" aria-label="Hours" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} />
+      <TextField mono className="hours" aria-label="Hours" inputMode="numeric" value={hours} onChange={setHours} error={errors.every} />
       <span>hours{next ? ` · Next run: ${dayWords(next)}` : ""}</span>
     </div>
   ) : (
@@ -123,14 +112,13 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
       {kind === "week" && (
         <>
           <span>on</span>
-          <Select label="Day" value={day} onChange={(v) => setDay(Number(v))}>
-            {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
-          </Select>
+          <Dropdown size="inline" label="Day" value={String(day)} onChange={(v) => setDay(Number(v))}
+            options={DAYS.map((d, i) => ({ value: String(i), label: d }))} />
         </>
       )}
       <span>at</span>
-      <input className="mono time" type="time" aria-label="Time" value={at} onChange={(e) => setAt(e.target.value)} />
-      {next && <span>Next run: {dayWords(next)}</span>}
+      <TextField mono className="time" aria-label="Time" value={at} placeholder="03:00" onChange={setAt} error={errors.every} />
+      {next && <span className="mute">Next run: {dayWords(next)}</span>}
     </div>
   );
 
@@ -140,19 +128,19 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
         subtitle={edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does the task below and stops when it says it is done."}
         footer={(
           <>
-            <span className="sched-foot-note">Runs start while Assieme is open.</span>
-            {edit && <button type="button" className="text danger" onClick={() => setConfirming(true)}>Remove schedule</button>}
-            <button type="button" className="text" onClick={onClose}>Cancel</button>
+            <span className="sched-foot-note">Runs start while Assieme is open, menu bar included.</span>
+            {edit && <TextAction size="sm" className="danger" onClick={() => setConfirming(true)}>Remove schedule</TextAction>}
+            <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
             <Key kind="primary" disabled={pending || !name.trim() || !project || !task.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
           </>
         )}>
         <div className="sched-form">
-          {field("Name", <><input aria-label="Name" value={name} placeholder="Nightly tests" onChange={(e) => setName(e.target.value)} />{error("name")}</>)}
+          {field("Name", <TextField aria-label="Name" value={name} placeholder="Name this schedule" onChange={setName} error={errors.name} />, true)}
           {field("Project folder", (
             <>
               <div className="inline">
-                <span className="box mono">{project ? shortPath(project) : "No folder chosen"}</span>
-                <button type="button" className="text strong" onClick={choose}>Choose…</button>
+                <TextField mono readOnly aria-label="Project folder" value={project ? shortPath(project) : ""} placeholder="Choose a project folder" onChange={() => {}} error={errors.project} />
+                <TextAction size="sm" onClick={choose}>Choose…</TextAction>
               </div>
               {check && !check.ok && (
                 <div className="folder-note">
@@ -160,20 +148,15 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
                   {folderButton && <Key size="sm" onClick={folderButton.act}>{folderButton.label}</Key>}
                 </div>
               )}
-              {error("project")}
             </>
-          ))}
-          {field("What to do", <><textarea aria-label="What to do" rows={3} value={task} placeholder="Run the tests. Fix what breaks, one commit per fix." onChange={(e) => setTask(e.target.value)} />{error("task")}</>)}
+          ), true)}
+          {field("What to do", <TextField lines={3} aria-label="What to do" value={task} placeholder="Describe the task for each run" onChange={setTask} error={errors.task} />, true)}
           {field("Team", (
             <>
-              <div className="team-line">
-                <Select label="Team" value={preset} onChange={setPreset}>
-                  {teams.map((t) => <option key={t.id} value={t.id}>{t.label} · {t.who}</option>)}
-                  {!chosen && <option value={preset}>{preset.replace(/^saved:/, "")}</option>}
-                </Select>
-              </div>
+              <Dropdown size="inline" wide label="Team" value={preset} onChange={setPreset}
+                options={[...teams.map((t) => ({ value: t.id, label: `${t.label} · ${t.who}` })),
+                  ...(chosen ? [] : [{ value: preset, label: preset.replace(/^saved:/, "") }])]} error={errors.preset} />
               <p className="hint">Or a team you saved, with its agents and models. Its agents, models and daily limits apply to every run.</p>
-              {error("preset")}
             </>
           ))}
           {field("When", (
@@ -181,10 +164,9 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
               <Segmented<"day" | "week" | "hours"> label="When" value={kind} onChange={setKind}
                 options={[{ value: "day", label: "Daily" }, { value: "week", label: "Weekly" }, { value: "hours", label: "Every few hours" }]} />
               {whenLine}
-              {error("every")}
             </>
           ))}
-          {error("run")}
+          {errors.run && <p className="set-error">{errors.run}</p>}
         </div>
       </SidePanel>
       {confirming && edit && (
@@ -227,7 +209,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
 
   const buttons = (s: Schedule) => {
     const out: React.ReactNode[] = [];
-    const link = (key: string, label: string, onClick: () => void) => <button key={key} type="button" className="text" onClick={onClick}>{label}</button>;
+    const link = (key: string, label: string, onClick: () => void) => <TextAction key={key} size="sm" onClick={onClick}>{label}</TextAction>;
     if (s.state === "running") {
       out.push(<Key key="open" size="sm" onClick={() => onOpen(s.team, null)}>Open</Key>);
       out.push(link("stop", "Stop run", () => void act(() => scheduleStop(s.id))));
@@ -241,23 +223,25 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     out.push(link("edit", "Edit", () => openSheet(s)));
     return out;
   };
-  const tone = (s: Schedule) => (s.state === "running" ? "running" : s.paused ? "" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "");
+  const tone = (s: Schedule) => (s.state === "running" ? "running" : s.paused ? "paused" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "");
+  /** "team deps-bot (saved)" with the name in code, or the built-in team's own words ("one agent"). */
+  const teamWords = (s: Schedule) => {
+    const saved = /^(.*) \(saved\)$/.exec(s.preset_label);
+    return saved ? <>team <span className="set-code">{saved[1]}</span> (saved)</> : s.preset_label.replace(/^./, (c) => c.toLowerCase());
+  };
 
   return (
-    <>
-      <div className="set-head">
-        <h1>Scheduled runs</h1>
-        <p>Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review: no change is merged without you.</p>
-      </div>
+    <div className="set-page">
+      <Head title="Scheduled runs">Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review: no change is merged without you.</Head>
       {rows && (rows.length ? (
         <div className="set-list">
           {rows.map((s) => (
             <div className="set-row" key={s.id}>
               <div className="set-text">
                 <b>{s.name}</b>
-                <span><span className="set-code">{s.project_name}</span>, {s.when}, {s.preset_label}: {s.who}</span>
-                <span className={`sched-line ${tone(s)}`}>{s.state === "running" && <i />}{s.line}</span>
-                {s.note && <span>{s.note}</span>}
+                <div><span className="set-code">{s.project_name}</span>, {s.when.replace(/^Every /, "every ")}, {teamWords(s)}: {s.who}</div>
+                <div className={`sched-line ${tone(s)}`}>{s.line}</div>
+                {s.note && <div>{s.note}</div>}
               </div>
               <div className="sched-buttons">{buttons(s)}</div>
             </div>
@@ -271,7 +255,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
       ))}
       {!rows && !error && <p className="set-empty">Loading the schedules…</p>}
       <div className="set-foot">
-        <span className="grow">Runs start while Assieme is open; scheduled runs wait until you open Assieme again. A run missed while the Mac slept starts once when it wakes.</span>
+        <span className="grow">Runs start while Assieme is open, also when only its menu bar item shows, and stop only when you quit Assieme. A run missed while Assieme was closed or the Mac slept starts once when it is back.</span>
         <Key kind="primary" onClick={() => openSheet("new")}>New schedule</Key>
       </div>
       {error && <p className="set-error">{error}</p>}
@@ -279,6 +263,6 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
         <ScheduleSheet edit={editing === "new" ? null : editing} teams={teams} onClose={() => setEditing(null)}
           onSaved={(r) => { setRows(r); setEditing(null); }} />
       )}
-    </>
+    </div>
   );
 }

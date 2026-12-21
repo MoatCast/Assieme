@@ -33,12 +33,12 @@ test("an empty page shows examples and a New schedule button", async () => {
   await open([]);
   expect(screen.getByText("No schedules yet")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "New schedule" })).toBeInTheDocument();
-  screen.getByText(/Runs start while Assieme is open; scheduled runs wait until you open Assieme again/);
+  screen.getByText(/Runs start while Assieme is open, also when only its menu bar item shows/);
 });
 
 test("a row names the agents and models that will run", async () => {
   await open([row({})]);
-  screen.getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "shop, Every day at 02:00, One agent: Claude Code, its default model");
+  screen.getByText((_, el) => el?.tagName === "DIV" && el.textContent === "shop, every day at 02:00, one agent: Claude Code, its default model");
 });
 
 test("a running run offers Open and Stop run, and shows a skipped time", async () => {
@@ -78,13 +78,15 @@ test("a new weekly schedule is saved with its day and time", async () => {
   await click("New schedule");
   b.pickFolder.mockResolvedValue("/Users/x/shop");
   b.checkProject.mockResolvedValue({ ok: true });
-  fireEvent.change(screen.getByPlaceholderText("Nightly tests"), { target: { value: "Deps" } });
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Deps" } });
   await click("Choose…");
-  fireEvent.change(screen.getByPlaceholderText(/Run the tests/), { target: { value: "Update the dependencies." } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Team" }), { target: { value: "saved:cheap" } });
+  fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Update the dependencies." } });
+  fireEvent.click(screen.getByRole("button", { name: /^Team / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^cheap \(saved\)/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Day" }), { target: { value: "2" } });
-  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "07:30" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Day / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Wednesday" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Time" }), { target: { value: "07:30" } });
   b.scheduleSave.mockResolvedValue([row({ name: "Deps" })]);
   await click("Save");
   expect(b.scheduleSave).toHaveBeenCalledWith({ name: "Deps", project: "/Users/x/shop", preset: "saved:cheap", task: "Update the dependencies.",
@@ -100,8 +102,8 @@ test("a folder that needs setting up says so, and a refusal shows by its field",
   await click("Choose…");
   expect(screen.getByText("This folder has no saved version yet.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Set up this folder" })).toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText("Nightly tests"), { target: { value: "n" } });
-  fireEvent.change(screen.getByPlaceholderText(/Run the tests/), { target: { value: "t" } });
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "n" } });
+  fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "t" } });
   fireEvent.click(screen.getByRole("radio", { name: "Every few hours" }));
   b.scheduleSave.mockRejectedValue(new Error("project: This folder has no saved version yet. Set it up first."));
   await click("Save");

@@ -19,7 +19,7 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
         </Row>
       </div>
       <div className="set-block">
-        <div className="set-sub"><h2>What Assieme keeps</h2></div>
+        <div className="set-sub small"><h2>What Assieme keeps</h2></div>
         <div className="set-list">
           {keeps.map(([title, sub]) => <Row key={title} title={title} sub={sub} />)}
         </div>

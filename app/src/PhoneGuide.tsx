@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSettings, keepAwake, type AssistantApp, type Settings } from "./bridge";
-import { Key, Toggle } from "./ui";
-import useModal from "./useModal";
+import { Key, Sheet, StatusMark, Toggle } from "./ui";
 import "./PhoneGuide.css";
 import { errorText } from "./format";
 
@@ -27,7 +26,6 @@ const SESSIONS = [
 
 /** `onValues` hands a saved change to Settings, so its own Keep awake switch follows this one. */
 export default function PhoneGuide({ apps, onClose, onValues }: { apps: AssistantApp[]; onClose: () => void; onValues?: (v: Settings) => void }) {
-  const { ref, onKeyDown } = useModal(onClose, []);
   const [awake, setAwake] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { void getSettings().then((v) => setAwake(v.keep_awake === true)).catch((e) => setError(errorText(e))); }, []);
@@ -35,20 +33,16 @@ export default function PhoneGuide({ apps, onClose, onValues }: { apps: Assistan
     .catch((e) => setError(errorText(e)));
   const installed = (app: string) => apps.some((a) => a.app === app && a.installed);
   return (
-    <div className="modal-dim">
-      <div className="modal phone-guide" role="dialog" aria-modal="true" aria-label="Use your session from your phone"
-        tabIndex={-1} ref={ref} onKeyDown={onKeyDown}>
-        <div className="modal-head">
-          <h2>Use your session from your phone</h2>
-          <p className="big">
-            Carry on in the Claude Code or Codex session you designed your team in. Assieme is
-            already there, so from your phone you can do what you do here. Steering is free. Spending, merging and permanent changes ask you first.
-          </p>
-        </div>
+    <Sheet size="md" close title="Use your session from your phone" onClose={onClose} actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
+      <div className="phone-guide">
+        <p>
+          Carry on in the Claude Code or Codex session you designed your team in. Assieme is
+          already there, so from your phone you can do what you do here. Steering needs no approval. Spending, merging and permanent changes ask you first.
+        </p>
         {SESSIONS.map((s) => (
           <section key={s.app} className="phone-session">
             <div className="phone-session-head">
-              <span className="tick" aria-hidden="true">{installed(s.app) ? "✓" : ""}</span>
+              <span className="tick">{installed(s.app) && <StatusMark state="done" />}</span>
               <b>{s.title}</b>
               <span className="note">{`${installed(s.app) ? "plugin installed" : "not installed"}${s.experimental ? ", experimental" : ""}`}</span>
             </div>
@@ -66,11 +60,7 @@ export default function PhoneGuide({ apps, onClose, onValues }: { apps: Assistan
           </div>
           {error && <p className="set-error">{error}</p>}
         </section>
-        <div className="phone-foot">
-          <span>Plugins and connectors are in Settings › General › Your assistants.</span>
-          <Key kind="primary" onClick={onClose}>Done</Key>
-        </div>
       </div>
-    </div>
+    </Sheet>
   );
 }

@@ -3,7 +3,7 @@ import ImproveTeam from "../ImproveTeam";
 import { ruleCount } from "../Practices";
 import { teamPresets, type Practices, type Settings as Values, type TeamDraft } from "../bridge";
 import { errorText } from "../format";
-import { Key, Toggle } from "../ui";
+import { Key, TextAction, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 /** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
@@ -30,16 +30,16 @@ export function PracticesPane({ values, set, onDraft }: { values: Values; set: (
                 const groupOn = values.practices[g.id] !== false;
                 return (
                   <div key={g.id} className={`rule-group${isOpen ? "" : " closed"}`}>
-                    <Row title={<>{g.title}{!isOpen && <button type="button" className="rule-count" aria-label={`${g.title}: each rule`} aria-expanded={false} onClick={() => setOpen(g.id)}>{`${ruleCount(g.rules.length)} ›`}</button>}</>}
-                      sub={isOpen ? g.detail : g.summary}>
+                    <Row title={<span className="group-title">{g.title}{!isOpen && <TextAction size="sm" aria-label={`${g.title}: each rule`} aria-expanded={false} onClick={() => setOpen(g.id)}>{`Show ${ruleCount(g.rules.length)}`}</TextAction>}</span>}
+                      sub={isOpen ? <>{g.detail}<span className="set-note">Each rule below turns on or off on its own.</span></> : g.summary}>
                       <Toggle label={g.title} checked={groupOn} onChange={(on) => change(g.id, on)} />
                     </Row>
                     {isOpen && g.rules.map((r) => (
                       <div className="rule-nested" key={r.id}>
                         <div className="set-text">
                           <b>{r.title}</b>
-                          <span>{r.detail}</span>
-                          {r.note && <span className="set-note">{r.note}</span>}
+                          <div>{r.detail}</div>
+                          {r.note && <div className="set-note">{r.note}</div>}
                         </div>
                         <Toggle label={r.title} checked={groupOn && values.practices[r.id] !== false} disabled={!groupOn} onChange={(on) => change(r.id, on)} />
                       </div>
@@ -68,7 +68,7 @@ export function PracticesPane({ values, set, onDraft }: { values: Values; set: (
           )}
           <div className="set-foot">
             <span className="grow">To check a team you started outside Assieme, compare it with these rules and apply what’s missing.</span>
-            <Key onClick={() => setImproving(true)}>Improve this team</Key>
+            <Key size="sm" onClick={() => setImproving(true)}>Improve a team…</Key>
           </div>
         </>
       )}

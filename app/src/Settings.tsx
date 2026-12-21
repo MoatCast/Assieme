@@ -46,7 +46,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <div className="settings-bar" data-tauri-drag-region>
-        <button type="button" className="settings-back" onClick={onClose}>‹ Back</button>
+        <button type="button" className="settings-back" onClick={onClose}>Back <span className="hint">Esc</span></button>
       </div>
       <div className="settings-body">
         <nav className="settings-nav" aria-label="Settings sections">
