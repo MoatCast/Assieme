@@ -242,3 +242,50 @@
   text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .notice > button:not([class]):hover { background: var(--color-raised); }
 .notice > button:not([class]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+
+/* Paper Dropdown, TextField and Checkbox. Fields sit on the ground with the control edge; invalid turns the edge coral
+   and puts the message under it. */
+.ui-dropdown { display: inline-flex; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
+.ui-dropdown .ui-menu-anchor { display: flex; }
+.ui-dropdown-field { display: flex; align-items: center; gap: var(--spacing-2); flex: 1; min-width: 0; min-height: 36px; box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: var(--color-ground);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; cursor: pointer; text-align: left; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-dropdown.inline .ui-dropdown-field { gap: var(--spacing-1); min-height: var(--size-hit); padding: var(--spacing-0_5) var(--spacing-1_5) var(--spacing-0_5) var(--spacing-2);
+  border-radius: var(--radius-sm); background: none; box-shadow: var(--color-border-strong) 0 -1px 0 0 inset; }
+.ui-dropdown-field:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-dropdown-field[aria-invalid="true"] { box-shadow: var(--color-needs-you) 0 0 0 1px inset; }
+.ui-dropdown-field.mono { font-family: var(--font-code); }
+.ui-dropdown-field .value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-dropdown-field .chevron { flex-shrink: 0; }
+.ui-dropdown-field[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+.ui-dropdown-field:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-dropdown-field:disabled { opacity: 0.5; cursor: default; }
+
+.ui-text-field { display: flex; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
+.ui-text-field-label { color: var(--color-text-soft); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-text-field-input { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: var(--spacing-2) var(--spacing-3); border: 0;
+  border-radius: var(--radius-row); background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); resize: vertical; }
+.ui-text-field-input.mono { font-family: var(--font-code); }
+.ui-text-field-input::placeholder { color: var(--color-text-mute); opacity: 1; }
+.ui-text-field-input[aria-invalid="true"] { box-shadow: var(--color-needs-you) 0 0 0 1px inset; }
+.ui-text-field-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-text-field-input:disabled { opacity: 0.5; }
+
+.ui-field-message { display: flex; align-items: flex-start; gap: var(--spacing-1_5); color: var(--color-needs-you-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-field-message .ui-mark { height: var(--leading-body); align-items: center; }
+
+/* The 16 px box sits in a 24 px hit area with -4 px margins, so the row keeps its height. */
+.ui-checkbox { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
+  cursor: pointer; }
+.ui-checkbox .box { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-hit); height: var(--size-hit);
+  margin: calc(-1 * var(--spacing-1)); padding: 0; border: 0; background: none; cursor: pointer; }
+.ui-checkbox .square { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 16px; height: 16px;
+  border-radius: var(--radius-xs); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-checkbox .box:is([aria-checked="true"], [aria-checked="mixed"]) .square { background: var(--color-key); box-shadow: none; }
+.ui-checkbox .box:focus-visible { outline: none; }
+.ui-checkbox .box:focus-visible .square { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-checkbox.disabled { opacity: 0.5; cursor: default; }
+.ui-checkbox .box:disabled { cursor: default; }

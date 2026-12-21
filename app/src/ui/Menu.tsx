@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
 import { StatusMark } from "./Status";
 import "./ui.css";
@@ -24,7 +24,7 @@ function moveFocus(e: React.KeyboardEvent, items: HTMLElement[]) {
 
 /** A button that opens a popover menu (Paper "Appearance menu open", "This Mac menu"). Arrow keys, Home and End move
  *  between items; Escape or Tab closes and focus returns to the button; a click outside or on an item closes it. */
-export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen }: {
+export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen, buttonProps, focusChosen }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
@@ -33,6 +33,10 @@ export function MenuButton({ label, children, className = "", align = "start", w
   ariaLabel?: string;
   /** Runs each time the menu opens. */
   onOpen?: () => void;
+  /** More attributes for the button (Dropdown: its name, description, invalid and disabled). */
+  buttonProps?: ButtonHTMLAttributes<HTMLButtonElement>;
+  /** Focus the chosen item on opening, not the first (Dropdown). */
+  focusChosen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -45,11 +49,12 @@ export function MenuButton({ label, children, className = "", align = "start", w
   useEffect(() => {
     if (!open) return;
     opened.current?.();
-    own(menu.current)[0]?.focus();
+    const items = own(menu.current);
+    ((focusChosen && items.find((i) => i.getAttribute("aria-checked") === "true")) || items[0])?.focus();
     const outside = (e: MouseEvent) => !anchor.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);
-  }, [open]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A menu that would run past the window's bottom opens upward when that fits, else scrolls on the side with more room;
   // one that would run past its right edge moves left to stay inside (bug 7: Add agent's Coding agent menu).
@@ -108,7 +113,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
   return (
     <span className="ui-menu-anchor" ref={anchor}>
       <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
-        aria-label={ariaLabel} onClick={() => setOpen((o) => !o)}
+        aria-label={ariaLabel} {...buttonProps} onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === "ArrowDown" && !open && (e.preventDefault(), setOpen(true))}>
         {label}
       </button>
