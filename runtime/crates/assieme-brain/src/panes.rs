@@ -237,7 +237,12 @@ fn cpu_in(ps: &str, cmd: &str) -> Option<f64> {
             Some((pid, ppid, cpu, &l[at..]))
         })
         .collect();
-    let mut ours: BTreeSet<u32> = rows.iter().filter(|r| r.3.contains(needle)).map(|r| r.0).collect();
+    // a coding agent's own command line lists the commands it may run ("Bash(npm test:*)"): it isn't one of them
+    let agent = |cmd: &str| {
+        let bins = cmd.split_whitespace().take(2).filter_map(|w| w.rsplit('/').next());
+        bins.into_iter().any(|b| launch::CLIS.iter().any(|c| c.1 == b))
+    };
+    let mut ours: BTreeSet<u32> = rows.iter().filter(|r| r.3.contains(needle) && !agent(r.3)).map(|r| r.0).collect();
     if ours.is_empty() {
         return None;
     }
@@ -568,7 +573,8 @@ pub fn view(
                 "Waiting for you".into()
             });
             let ask_kind = a.map(|a| a.ask_kind.as_str()).unwrap_or("");
-            let text = [q.as_deref().unwrap_or(""), prompts::menu_question(&about), ask_kind, "Waiting for you"]
+            let asks = prompts::menu_question(&about);
+            let text = [q.as_deref().unwrap_or(""), &asks, ask_kind, "Waiting for you"]
                 .into_iter()
                 .find(|t| !t.is_empty())
                 .unwrap_or("");
@@ -1037,6 +1043,47 @@ mod trust_tests {
         assert_eq!(fix["ask"], "question");
     }
 
+    /// Claude Code 2.1.354 draws a question behind a side bar, wrapped, with more text after it (screen recorded 21 Dec).
+    #[test]
+    fn a_question_behind_a_side_bar_is_read_whole() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+        let ask = |screen: String| {
+            let v = view(
+                "shop",
+                std::slice::from_ref(&row),
+                &[],
+                status::now_utc(),
+                &|_: &str| screen.clone(),
+                &Answers::new(),
+                false,
+            );
+            v["panes"][0]["fix"].clone()
+        };
+        let menu = "  ❯ 1. No, fix sum only (Recommended)\n       Change only sum.js to a + b. Smallest diff, and it covers what\n       \
+            the test asks for.\n    2. Yes, add subtract too\n       Also export subtract = (a, b) => a - b with its own test,\n       \
+            committed separately.\n    3. Type something else\n ↑ 2 more lines\n  ↑/↓ to navigate · enter to select · esc to cancel";
+        let screen = format!(
+            "\n  │ Should I also add a subtract function to sum.js, alongside the sum\n  │ fix? Current state: sum.js has \
+             `sum = (a, b) => a - b`, so the test\n  │ fails with -1 == 5. The fix is to change the operator to `a + b`.\n  \
+             │ I have not edited anything yet.\n{menu}"
+        );
+        let fix = ask(screen.clone());
+        assert_eq!(fix["text"], "Should I also add a subtract function to sum.js, alongside the sum fix?", "{fix}");
+        let labels: Vec<&str> = fix["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
+        assert_eq!(labels, ["No, fix sum only", "Yes, add subtract too", "Reply"], "{fix}");
+
+        // more than eight lines after the question don't push it out
+        let long = screen.replace("  │ I have not", &format!("{}  │ I have not", "  │ More detail.\n".repeat(9)));
+        assert_eq!(ask(long)["text"], fix["text"]);
+        // the answer hides the card and the terminal grows: lines above the question show, and it is still the same one
+        let taller = format!("  Called assieme, ran 3 shell commands\n\n{}\n Ask · Subtract\n{screen}", "─".repeat(72));
+        assert_eq!(ask(taller)["id"], fix["id"]);
+        // without a question mark, its whole text
+        let told = ask(format!("  │ Pick how far to go\n  │ with this change.\n{menu}"));
+        assert_eq!(told["text"], "Pick how far to go with this change.");
+    }
+
     /// Bug 56: Codex's tool approval. Its question is the heading, not the line under it; each option is named
     /// without its description; the option below the fold is kept.
     #[test]
@@ -1346,6 +1393,11 @@ mod needs_tests {
         assert_eq!(cpu_in(&ps.replace("87.5", "0.0"), "cargo test --workspace"), Some(0.0));
         assert_eq!(cpu_in(ps, "pytest -x"), None, "not running at all");
         assert_eq!(cpu_in(ps, ""), None);
+        // an agent allowed to run it isn't running it; what the agent does run still counts
+        let allowed = "  20     1   4.3 /usr/local/bin/claude --allowedTools Bash(npm test:*)\n\
+                       21     1   3.0 node /usr/local/bin/codex -c npm test\n";
+        assert_eq!(cpu_in(allowed, "npm test"), None);
+        assert_eq!(cpu_in(&format!("{allowed}  22    20   7.0 /bin/zsh -c eval 'npm test'\n"), "npm test"), Some(7.0));
     }
 
     #[test]

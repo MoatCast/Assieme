@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::util::lines;
 use regex::Regex;
 
-const META: [&str; 2] = ["Type something.", "Chat about this"]; // Claude's own extras: Reply covers them
+const META: [&str; 3] = ["Type something.", "Type something else", "Chat about this"]; // Claude's own extras: Reply covers them
 const LABEL_MAX: usize = 40;
 const ALWAYS_LABEL: &str = "Always allow for this agent";
 
@@ -17,6 +17,13 @@ static AGENT_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[⏺•]\s?(
 /// A reply that leaves a decision to the person without asking it as a question ("Open issues: … a decision for you").
 static DECIDE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(a decision for you|for you to decide|your (decision|call|go-ahead|approval)|you('ll| will)? need to decide|needs? (your|a) (decision|input|go-ahead|approval)|a decision (is )?needed)\b").unwrap()
+});
+/// The same words saying that no decision is needed: "Needs a decision: none", "I don't need your approval".
+static NO_DECISION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(decision|input|go-ahead|approval)[*_]*\s*[:–—-][\s*_]*(none|no|nothing|n/a)\b|(not|n['’]t) need\b",
+    )
+    .unwrap()
 });
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
@@ -201,10 +208,23 @@ pub fn request(screen: &str) -> Option<String> {
     Some(text.join("\n").trim_matches('\n').to_string()).filter(|t| !t.is_empty())
 }
 
-/// What a menu asks, from the text above it: its last line that is a question, else its last line (Codex sets a
-/// detail such as "App: Assieme" under its question).
-pub fn menu_question(about: &str) -> &str {
-    about.lines().rev().find(|l| l.ends_with('?')).or_else(|| about.lines().last()).unwrap_or("")
+/// The lines at the end of `about` that Claude Code draws behind a side bar: an agent's question, wrapped. A permission
+/// menu's command has the bar too, but its own question comes after it.
+fn barred<'a>(about: &[&'a str]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = about.iter().rev().map_while(|l| l.strip_prefix('│')).collect();
+    out.reverse();
+    out
+}
+
+/// What a menu asks, from the text above it: the question behind a side bar (else all of that text), its last line
+/// that is a question, else its last line (Codex sets a detail such as "App: Assieme" under its question).
+pub fn menu_question(about: &str) -> String {
+    let lines: Vec<&str> = about.lines().collect();
+    let text = barred(&lines).join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() {
+        return question_in(&text).unwrap_or(text).chars().take(300).collect();
+    }
+    lines.iter().rev().find(|l| l.ends_with('?')).or(lines.last()).unwrap_or(&"").to_string()
 }
 
 /// An agent's permission menu in Assieme's words: Allow once, Always allow for this agent, Block; {} for other menus.
@@ -236,7 +256,10 @@ pub fn menu_context(screen: &str) -> String {
         .map(|l| strip(strip(l).trim_start_matches('⏺')))
         .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌-".contains(c)))
         .collect();
-    above[above.len().saturating_sub(8)..].join("\n")
+    // a question alone, without the lines above it: how many of those show changes with the terminal's height, and the
+    // context is part of every button's id
+    let asked = barred(&above).len();
+    above[above.len().saturating_sub(if asked > 0 { asked } else { 8 })..].join("\n")
 }
 
 /// The agent's last message, when its last paragraph is a question, as one line.
@@ -280,7 +303,10 @@ pub fn asked_in(text: &str) -> Option<String> {
         .map(|p| bare(&flat(p)))
         .find(|p| p.ends_with('?'))
         .or_else(|| {
-            let i = paragraphs.iter().rposition(|p| DECIDE.is_match(&flat(p)))?;
+            let i = paragraphs.iter().rposition(|p| {
+                let p = flat(p);
+                DECIDE.is_match(&p) && !NO_DECISION.is_match(&p)
+            })?;
             // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
             let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
             Some(asked.unwrap_or_else(|| bare(&flat(paragraphs[i]))))
@@ -438,6 +464,20 @@ mod tests {
     }
 
     /// Bug 47: the card quoted the reply's closing decision line, not the question asked just above it.
+    /// Seen live 21 Dec: a finished builder's report was listed under Needs you.
+    #[test]
+    fn a_report_that_no_decision_is_needed_is_not_asking() {
+        for none in [
+            "Needs a decision: none. Done, pending the reviewer's verdict.",
+            "**Needs a decision:** none.",
+            "Needs a decision — no.",
+            "I don't need your approval for this.",
+        ] {
+            assert_eq!(asked_in(&format!("The tests pass.\n\n{none}")), None, "{none}");
+        }
+        assert!(asked_in("The tests pass.\n\nNeeds a decision: Redis or Postgres.").is_some());
+    }
+
     #[test]
     fn a_decision_line_gives_the_question_asked_just_above_it() {
         let q = "Should I rerun the slow benchmark, or keep the numbers from this morning?";
