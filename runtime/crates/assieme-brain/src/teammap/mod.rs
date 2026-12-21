@@ -655,27 +655,28 @@ impl Brain {
         if stop_old {
             let olds: Vec<(String, String)> =
                 agents.iter().filter_map(|a| Some((a.source.clone(), real(a.cwd.as_deref())?))).collect();
-            let (brain, team_) = (self.clone(), team.clone());
-            std::thread::spawn(move || brain.stop_old_after_start(&team_, &olds));
+            let (brain, team_, group) = (self.clone(), team.clone(), group.to_string());
+            std::thread::spawn(move || brain.stop_old_after_start(&team_, &group, &olds));
         }
         Ok(json!({"team": team, "agents": roles.len()}))
     }
 
-    /// Once `team` has started with no failed agent, each old agent (kind, folder) alone of its kind in its folder gets
-    /// a stop signal; a failed start leaves the old agents running.
-    fn stop_old_after_start(&self, team: &str, olds: &[(String, String)]) {
-        for _ in 0..120 {
-            let recs = self.starter.records();
-            match recs.iter().find(|r| r["team"] == team) {
-                Some(r) if r["done"] == true => {
-                    if newteam::start_failed(r) {
-                        return;
-                    }
-                    break;
-                }
-                None => break,
-                _ => std::thread::sleep(std::time::Duration::from_secs(1)),
-            }
+    /// Once `team` has started with no failed agent, each old agent (kind, folder) of `group` alone of its kind in its
+    /// folder gets a stop signal. Any other outcome leaves the old agents running and says why in Activity.
+    fn stop_old_after_start(&self, team: &str, group: &str, olds: &[(String, String)]) {
+        let records = || self.starter.records();
+        if let Err(why) = start_settled(team, &records, 120, std::time::Duration::from_secs(1)) {
+            let title = format!("Kept the old agents of {group} running");
+            live::record(live::Record {
+                action: "bring_in_kept",
+                agent: group,
+                reason: why,
+                team: Some(team),
+                by: "assieme",
+                extra: json!({"title": title}).as_object().cloned().unwrap_or_default(),
+                ..Default::default()
+            });
+            return;
         }
         let procs = crate::bringover::running_agents();
         for (kind, cwd) in olds {
@@ -930,7 +931,6 @@ impl Brain {
         self.map(team_name)
     }
 
-    /// The loop's step: fixes, budgets, notifications. Returns what it logged.
     /// Tokens Assieme's running agents used today, against the default daily limit (Team and start, before a team
     /// exists). shortcut: a team stopped earlier today no longer counts; keep a day's total per team if that matters.
     pub fn usage_today(&self) -> Value {
@@ -949,6 +949,7 @@ impl Brain {
         json!({"used": used, "limit": limit, "reached": limit.is_some_and(|l| used >= l)})
     }
 
+    /// The loop's step: fixes, budgets, notifications. Returns what it logged.
     pub fn tick(&self, now: Option<Timestamp>, announce: Option<&Notify>) -> Vec<Value> {
         let now = now.unwrap_or_else(status::now_utc);
         self.today.refresh(now);
@@ -1366,10 +1367,57 @@ mod headline_tests {
     }
 }
 
+/// Whether a bring-in may stop the old agents: only once `team`'s start record is found and done without a failed
+/// agent. `records` is asked up to `tries` times, `pause` apart; Err says why the old agents keep running.
+fn start_settled(
+    team: &str,
+    records: &dyn Fn() -> Vec<Value>,
+    tries: u32,
+    pause: std::time::Duration,
+) -> Result<(), &'static str> {
+    for n in 0..tries {
+        match records().into_iter().find(|r| r["team"] == team) {
+            None => return Err("Assieme lost track of the new team's start, so the old agents keep running."),
+            Some(r) if r["done"] == true && newteam::start_failed(&r) => {
+                return Err("The new team didn't start, so the old agents keep running.");
+            }
+            Some(r) if r["done"] == true => return Ok(()),
+            Some(_) if n + 1 < tries => std::thread::sleep(pause),
+            Some(_) => {}
+        }
+    }
+    Err("The new team was still starting after 2 minutes, so the old agents keep running.")
+}
+
 /// The first of builder, builder-2, … not in `taken`.
 fn free_builder(taken: &BTreeSet<String>) -> String {
     (1..)
         .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
         .find(|n| !taken.contains(n))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod bring_in_tests {
+    use super::*;
+
+    fn rec(done: bool, failed: bool) -> Value {
+        let state = if failed { "failed" } else { "live" };
+        json!({"team": "notes-2", "done": done, "roles": [{"role": "builder", "state": state}]})
+    }
+
+    /// The old agents stop only once the new team's start is found, done and not failed.
+    #[test]
+    fn the_old_agents_stop_only_after_a_good_start() {
+        let pause = std::time::Duration::ZERO;
+        let settled = |recs: Vec<Value>| start_settled("notes-2", &move || recs.clone(), 3, pause);
+        assert_eq!(settled(vec![rec(true, false)]), Ok(()));
+        assert!(settled(vec![rec(true, true)]).unwrap_err().contains("didn't start"));
+        assert!(settled(vec![rec(false, false)]).unwrap_err().contains("still starting"));
+        assert!(settled(vec![json!({"team": "other", "done": true})]).unwrap_err().contains("lost track"));
+        // done on the third look: it waits for it
+        let looks = std::sync::atomic::AtomicU32::new(0);
+        let later = || vec![rec(looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2, false)];
+        assert_eq!(start_settled("notes-2", &later, 3, pause), Ok(()));
+    }
 }
