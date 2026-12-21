@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { MenuButton, MenuHeading, MenuItem, TextAction } from "./ui";
+import { IconButton, MenuButton, MenuHeading, MenuItem, TextAction } from "./ui";
 import { openWhatsNew, updateRestart, updateSeen, useUpdateState } from "./updates";
 import "./UpdateNotice.css";
 
@@ -14,9 +14,7 @@ export function UpdateNotice() {
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </>}>
       <MenuHeading>Assieme {update.version}</MenuHeading>
-      <MenuItem onSelect={() => void updateRestart()}>
-        <span className="update-item">Restart to update<span className="detail">Your agents keep running. Assieme is back in a few seconds.</span></span>
-      </MenuItem>
+      <MenuItem detail="Your agents keep running. Assieme is back in a few seconds." onSelect={() => void updateRestart()}>Restart to update</MenuItem>
       <MenuItem onSelect={openWhatsNew}>What’s new in {update.version}</MenuItem>
     </MenuButton>
   );
@@ -40,8 +38,7 @@ export function UpdatedNotice() {
     <div className="update-pill" role="status">
       <strong>Updated to {version}</strong>
       <TextAction onClick={() => { openWhatsNew(); void updateSeen(); }}>What’s new</TextAction>
-      {/* shortcut: the shared close class until Foundation's IconButton lands */}
-      <button type="button" className="ui-close" aria-label="Close" onClick={() => void updateSeen()}>×</button>
+      <IconButton icon="close" onClick={() => void updateSeen()} />
     </div>
   );
 }

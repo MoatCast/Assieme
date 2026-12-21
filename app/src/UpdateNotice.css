@@ -4,6 +4,3 @@
   box-shadow: inset 0 0 0 1px var(--color-border-strong); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 button.update-pill { cursor: pointer; }
 .update-pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.update-pill .ui-close { min-width: var(--size-hit); }
-.update-item { display: flex; flex-direction: column; }
-.update-item .detail { color: var(--color-text-mute); font-weight: 400; }

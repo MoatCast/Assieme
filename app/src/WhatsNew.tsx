@@ -83,8 +83,7 @@ export function WhatsNew({ state, onClose }: { state: UpdateState | null; onClos
   const installed = list.find((r) => r.installed);
   const older = state ? list.filter((r) => compare(r.version, state.current) < 0) : [];
   return (
-    // shortcut: a Close key in the footer until the shared Sheet has its × (Foundation); then `size="lg"` and `close`
-    <Sheet title="What’s new in Assieme" width={720} onClose={onClose} actions={<Key onClick={onClose}>Close</Key>}>
+    <Sheet title="What’s new in Assieme" size="lg" close onClose={onClose}>
       <div className="whats-new">
         {state?.state === "ready" && state.version && (
           <section>
