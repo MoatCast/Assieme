@@ -5,7 +5,7 @@ import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
-import { AssiemeBadge, Spinner } from "./ui";
+import { AssiemeBadge, IconButton, Spinner } from "./ui";
 import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
@@ -37,10 +37,6 @@ function NoOrphan({ text }: { text: string }) {
   return at < 0 ? <>{text}</> : <>{text.slice(0, at + 1)}<span className="nowrap">{text.slice(at + 1)}</span></>;
 }
 
-function Pending() {
-  return <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--color-border-strong)" strokeWidth="2" /></svg>;
-}
-
 /** The person's follow-up marks, and how to open the next marked agent. */
 type Marks = { on: string[]; toggle: (role: string) => void; next: () => void };
 
@@ -51,7 +47,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
   const cls = ["list-row", "agent", needs ? "needs" : "", selected ? "selected" : "", dragging ? "dragging" : ""];
   const trailing = needs ? <span className="row-right needs">{row.right}</span>
     : row.spinner ? <span className="row-mark"><Spinner label={null} /></span>
-    : row.line === "Starting…" ? <span className="row-mark"><Pending /></span> : null;
+    : row.line === "Starting…" ? <span className="row-mark"><Spinner kind="pending" label={null} /></span> : null;
   return (
     <div className={marked ? "list-item marked" : "list-item"}>
       <button type="button" className={cls.filter(Boolean).join(" ")} aria-label={marked ? `${row.spoken}, marked for follow-up` : row.spoken} aria-current={selected ? "true" : undefined}
@@ -66,8 +62,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
       </button>
       {/* beside the row's button, over the column kept for it; the keyboard has ⌘⇧L, so Tab doesn't stop here */}
       {marks && (
-        <button type="button" className="row-flag" tabIndex={-1} aria-label={`Mark ${row.role} for follow-up`} aria-pressed={marked}
-          onClick={() => marks.toggle(row.role)}><Flag on={marked} /></button>
+        <IconButton icon="flag" className="row-flag" on={marked} tabIndex={-1} aria-label={`Mark ${row.role} for follow-up`} onClick={() => marks.toggle(row.role)} />
       )}
     </div>
   );

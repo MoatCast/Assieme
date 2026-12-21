@@ -13,10 +13,9 @@
 
 .stage-tag-slot { position: absolute; display: flex; flex-direction: column; align-items: center; gap: var(--spacing-1); transform: translate(-50%, -100%);
   transition: opacity 0.2s; white-space: nowrap; }
-.stage-tag-slot.dim { opacity: 0.4; }
 .stage-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); height: 24px; box-sizing: border-box; padding: 0 var(--spacing-2); border: 0;
   border-radius: var(--radius-key-sm); background: var(--color-key-secondary); box-shadow: 0 2px 0 var(--color-key-secondary-edge);
-  color: var(--color-text); font: var(--text-xs)/16px var(--font-code); cursor: pointer; }
+  color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-code); cursor: pointer; }
 /* A long name ends in "…" so the tag stays over its player; the full name is the button's text (no title tooltip: it drew a second tag). */
 .stage-tag { max-width: 128px; }
 .stage-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -24,7 +23,7 @@
 .stage-tag.assieme { background: var(--color-raised); box-shadow: 0 2px 0 var(--color-border-strong); color: var(--color-assieme); cursor: default; }
 .stage-chips { display: flex; gap: var(--spacing-1); }
 .stage-chip { padding: 0 var(--spacing-1_5); border-radius: var(--radius-xs); background: var(--color-raised); color: var(--color-text-soft);
-  font: var(--text-xs)/16px var(--font-ui); }
+  font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .stage-chip.warm { color: var(--color-note-text); }
 .stage-sign { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-2); border: 0; border-radius: var(--radius-xs);
   background: var(--color-raised); color: var(--color-text); font: var(--text-xs)/20px var(--font-ui); cursor: pointer; white-space: nowrap; }
@@ -32,4 +31,4 @@
 
 /* "Hide the stage" leaves a slim bar. */
 .stage-shown-bar { display: flex; align-items: center; justify-content: space-between; margin: 0 var(--spacing-7); padding: var(--spacing-1_5) 0;
-  border-top: 1px solid var(--color-border); color: var(--color-text-mute); font: var(--text-xs)/16px var(--font-ui); }
+  border-top: 1px solid var(--color-border); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }

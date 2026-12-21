@@ -33,7 +33,7 @@ test("••• menu: Stop agent asks first in a sheet, and only Stop calls agen
 
 test("••• menu: each action is one line, its note under it (the item is a column)", () => {
   menu();
-  const lines = [...document.querySelectorAll(".more-item")].map((item) => [...item.children].map((c) => c.textContent));
+  const lines = [...document.querySelectorAll(".ui-menu-item .text")].map((item) => [...item.children].map((c) => c.textContent));
   expect(lines).toEqual([
     ["Restart builder-3", "Stops the current task, then resumes with its memory"],
     ["Stop builder-3…", "Its copy and changes stay, ready to review"],

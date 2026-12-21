@@ -1,18 +1,21 @@
-/* Paper "agent selected (A)", node "Body": the 320 px list on the ground, then the panel, one step up, with rounded corners. */
-.window { display: flex; flex: 1; min-height: 0; padding: 0 var(--spacing-3_5) var(--spacing-3_5) 0; box-sizing: border-box; background: var(--color-ground); }
-.window-list { display: flex; flex-shrink: 0; width: var(--size-list); min-height: 0; box-sizing: border-box; padding: var(--spacing-3_5) var(--spacing-3) 0 var(--spacing-3_5); }
+/* Paper "agent selected (A)", node "Body": the 320 px list on the ground, then the panel, one step up, with rounded corners.
+   "Narrow window 750": a 264 px list; Window sets data-narrow below 1024 px. */
+.window { display: flex; flex: 1; min-height: 0; min-width: 0; padding: 0 var(--spacing-3) var(--spacing-3) 0; box-sizing: border-box; background: var(--color-ground); }
+.window-list { display: flex; flex-shrink: 0; width: 320px; min-height: 0; box-sizing: border-box; padding: var(--spacing-4) var(--spacing-3) 0; }
+.window[data-narrow] .window-list { width: 264px; }
 .window-list .agent-list { width: auto; flex: 1; min-width: 0; padding: 0; background: none; border: 0; border-radius: 0; }
 .window-list[hidden] { display: none; }
 .window-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--color-surface);
   border-radius: var(--radius-panel); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.panel-merged { margin: 18px 24px 0; padding: 12px 18px; border-radius: var(--radius-panel); background: var(--color-working-tint); color: var(--color-working);
-  font-size: var(--text-sm); font-weight: 600; line-height: 20px; }
-.panel-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 440px; max-width: calc(100% - 48px); margin: auto; padding: var(--spacing-6) 0; text-align: center; }
-.panel-empty h2 { margin: 0; color: var(--color-text); font-size: var(--text-xl); font-weight: 700; letter-spacing: -0.01em; line-height: var(--leading-heading); }
-.panel-empty p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 21px; }
-.panel-empty-buttons { display: flex; gap: 10px; margin-top: 6px; }
-.panel-offline, .panel-away { margin: 14px 24px 0; }
+.panel-merged { display: flex; align-items: center; gap: var(--spacing-2); margin: var(--spacing-4) var(--spacing-7) 0; padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-raised); color: var(--color-text); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); }
+.panel-empty { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-3); width: var(--size-sheet); max-width: calc(100% - var(--spacing-6) * 2);
+  margin: auto; padding: var(--spacing-6) 0; text-align: center; }
+.panel-empty h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.panel-empty p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.panel-empty-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-3); margin-top: var(--spacing-1_5); }
+.panel-offline, .panel-away { margin: var(--spacing-4) var(--spacing-6) 0; }
 /* Board and Activity already sit on the panel's sheet: no second frame inside it. */
 .window-panel .board, .window-panel .activity { padding: 0; }
-.window-panel .board-body{ border: 0; border-radius: 0; box-shadow: none; background: none; }
+.window-panel .board-body { border: 0; border-radius: 0; box-shadow: none; background: none; }

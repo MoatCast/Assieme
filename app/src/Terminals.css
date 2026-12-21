@@ -1,7 +1,7 @@
 /* All terminals, from Paper "Main window: all terminals": tiles edge to edge, thin borders between them. */
 .terminals { display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; min-width: 0; flex: 1; }
 .terminals.empty { align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-3_5); color: var(--color-text-soft);
-  font-size: var(--text-md); }
+  font-size: var(--text-sm); }
 .terminals .mono { font-family: var(--font-code); }
 /* shortcut: more than six agents keep the grid scrolling (no design for it); rows hold a 240 px minimum. */
 .terminals .grid { display: grid; grid-template-columns: repeat(var(--tile-columns, 3), minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
@@ -9,9 +9,9 @@
 .terminals .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
 .terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5); cursor: pointer;
-  font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs, 16px); }
+  font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .terminals button { font: inherit; }
-.terminals .pane-name { padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/16px var(--font-code); color: var(--color-text); }
+.terminals .pane-name { padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
 .terminals .pane-head .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-needs-you); }
 .terminals .pane-state { flex: 1; min-width: 0; margin-left: var(--spacing-1_5); color: var(--color-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminals .pane-time { color: var(--color-text-mute); white-space: nowrap; }
@@ -25,11 +25,9 @@
 .terminals .pane-screen .terminal-bar button { display: none; }
 .terminals .pane-screen .terminal-bar:not(:has(.terminal-note)) { display: none; }
 .terminals .foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-3);
-  font-family: var(--font-ui); font-size: var(--text-xs); line-height: 18px; color: var(--color-text-soft); }
+  font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-soft); }
 /* Paper: answers and "Write a reply" share one row and wrap only when they do not fit; a long answer wraps inside its key. */
-.terminals .foot .ui-key-answer { max-width: 100%; height: auto; padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-key-sm); text-align: left; }
-.terminals .foot .ui-key-answer.ui-key-primary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-edge); }
-.terminals .foot .ui-key-answer.ui-key-secondary { box-shadow: 0 var(--key-edge-sm) 0 var(--color-key-secondary-edge); }
+.terminals .foot .ui-key-answer { max-width: 100%; height: auto; padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-sm); text-align: left; }
 .terminals .foot-text { flex: 1; min-width: 0; }
 .terminals .foot-text.bad { color: var(--color-needs-you-text); }
 .terminals .assieme-foot { color: var(--color-assieme); gap: var(--spacing-1_5); }

@@ -11,12 +11,11 @@ import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } f
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
-import { Flag } from "./marks";
 import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { AssiemeBadge, CheckRow, Key, Sheet, Spinner, TerminalFrame, TextAction, withCode } from "./ui";
+import { AssiemeBadge, CheckRow, IconButton, Key, Sheet, Spinner, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -72,8 +71,8 @@ function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
       <div className="card-who assieme"><AssiemeBadge /><span>Assieme is on it. Started on its own at {row.at}</span></div>
       <div className="card-big">{problem(row)}</div>
       <div className="card-steps">
-        {noticed && <><span className="step"><b className="tick">✓</b> No progress since {noticed}</span><i className="step-line" /></>}
-        <span className="step"><b className="tick">✓</b> {upperFirst(didText(row))} {row.at}</span>
+        {noticed && <><span className="step"><StatusMark state="done" /> No progress since {noticed}</span><i className="step-line" /></>}
+        <span className="step"><StatusMark state="done" /> {upperFirst(didText(row))} {row.at}</span>
         <i className="step-line" />
         <span className="step-now"><Spinner label={null} /> Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
         <i className="step-line" />
@@ -174,7 +173,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -204,6 +203,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   queue?: { order: Step[]; onSelect: (role: string) => void };
   /** The person's follow-up mark on this agent. */
   mark?: { on: boolean; toggle: () => void };
+  /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
+  onActivity?: () => void;
 }) {
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
@@ -392,10 +393,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {subtitle && <p>{subtitle}</p>}
         </div>
         {mark && (
-          <button type="button" className="panel-flag" aria-label={`Mark ${role} for follow-up`} aria-pressed={mark.on} onClick={mark.toggle}>
-            <Flag on={mark.on} />
+          <span className="panel-flag">
+            <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
             <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}<kbd>⌘⇧L</kbd></span>
-          </button>
+          </span>
         )}
         <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
@@ -411,14 +412,21 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {watchOnly ? (
             <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame aside={alone || (elsewhere && !full) ? undefined : <span className="term-aside">⌘L to leave
-              <button type="button" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size ↗"}</button></span>}
+            <TerminalFrame aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
+              action={alone || (elsewhere && !full) ? undefined : <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
             </TerminalFrame>
           )}
           {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} />}
         </div>
+        {!full && !watchOnly && !alone && (
+          <div className="panel-fold">
+            <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
+            <TextAction size="sm" onClick={() => setDetails(true)}>What {role} did ›</TextAction>
+            {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
+          </div>
+        )}
         {!full && !watchOnly && !alone && (
           <div className="panel-side">
             <section data-testid="agent-did">

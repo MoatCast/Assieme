@@ -65,6 +65,18 @@ export function lastActivity(at?: string | null, day?: string | null, today = da
   return `Last on ${new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
 
+/** Below this width the window takes Paper's "Narrow window 750" layout: a 264 px list and no history column. */
+export const NARROW_BELOW = 1024;
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW_BELOW);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth < NARROW_BELOW);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return narrow;
+}
+
 export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
   onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
@@ -94,6 +106,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   onStopTeam?: () => void;
 }) {
   const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
+  const narrow = useNarrow() || undefined;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [said, setSaid] = useState("");
   // An action that failed: shown in the panel, not only announced, until the next action or row
@@ -212,7 +225,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
     return (
-      <div className="window">
+      <div className="window" data-narrow={narrow}>
         <div className="window-list">
           <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={recent} />
         </div>
@@ -239,7 +252,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   }
   // until the first map answers (after a restart the service takes a few seconds): say so, not a blank window
   if (!map || !model) return (
-    <div className="window"><div className="window-panel">{offer}{offline ? <Offline team />
+    <div className="window" data-narrow={narrow}><div className="window-panel">{offer}{offline ? <Offline team />
       : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>}</div>{spoken}</div>
   );
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
@@ -256,7 +269,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
 
   return (
-    <div className="window">
+    <div className="window" data-narrow={narrow}>
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
         {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select}
           marks={{ ...marks, next: () => nextMarked(marks.on) }} answeredAt={offline ? undefined : answeredAt}>

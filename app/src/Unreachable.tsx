@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { remoteConnect, remoteTerminal, since, type Machine } from "./remote";
+import { Key } from "./ui";
 import "./Remote.css";
 import { errorText } from "./format";
 
@@ -44,9 +45,9 @@ export default function Unreachable({ line, onRetried }: { line: Machine; onRetr
       <b>{login ? `${line.name} wants you to log in again` : `Reconnecting to ${line.name}…`}</b>
       <p>{login ? "Its agents keep working. Open Terminal to log in, and Assieme reconnects right after." : awayTitle(line).subtitle}</p>
       {note && <p className="rm-error">{note}</p>}
-      <button type="button" className={login ? "btn-primary" : "btn-secondary"} disabled={busy} onClick={act}>
+      <Key size="sm" kind={login ? "primary" : "secondary"} disabled={busy} onClick={act}>
         {login ? "Open Terminal" : busy ? "Trying…" : "Try now"}
-      </button>
+      </Key>
     </div>
   );
 }

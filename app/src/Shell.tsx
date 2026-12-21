@@ -40,6 +40,12 @@ export function liveTeams(snap: Snapshot | null): { names: string[]; neediest: s
 }
 
 const HERE = "This Mac";
+/** Paper TopBar's 12 px chevron after the machine's name. */
+const CHEVRON = (
+  <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <path d="M3 4.5 6 7.5l3-3" stroke="var(--color-text-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
 const keyOf = (r: Row) => (r.kind === "folder" ? `folder:${r.name}` : `team:${r.team.name}`);
 const inFolder = (r: Row) => (r.kind === "team" ? r.inFolder : null);
 const refOfKey = (key: string): Ref => (key.startsWith("folder:") ? { folder: key.slice(7) } : { team: key.slice(5) });
@@ -352,7 +358,7 @@ export default function Shell() {
           <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `Choose a team, ${HERE}`} label={<>
             <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
             <span className="team-name">{team ?? "Choose a team"}</span>
-            <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE} ⌄</span>
+            <span className="where">{otherNeeds && <i className="needs-dot" aria-label="Another team needs you" />}{row?.machine ?? HERE}</span>{CHEVRON}
           </>}>
             <div {...reorder} onKeyDown={altArrow}>
               {machines.map(([machine, g], i) => (

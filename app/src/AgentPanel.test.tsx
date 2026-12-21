@@ -297,8 +297,9 @@ test("while Assieme fixes it: a blue card with the steps, Stop the fix and no pr
   expect(card.className).toContain("assieme");
   expect(within(card).getByText("Assieme is on it. Started on its own at 14:22")).toBeInTheDocument();
   expect(within(card).getByText("No progress for 9 min: the same test failed 4 times.")).toBeInTheDocument();
-  for (const t of ["✓ No progress since 14:13", "✓ Asked it to try another way 14:22", "Checking until 14:32", "Fixed or Still stuck"])
+  for (const t of ["No progress since 14:13", "Asked it to try another way 14:22", "Checking until 14:32", "Fixed or Still stuck"])
     expect(card.textContent).toContain(t);
+  expect(card.querySelectorAll(".card-steps .ui-mark")).toHaveLength(2); // the two done steps carry the done mark, never a typed ✓
   expect(card.querySelector(".ui-key-primary")).toBeNull();
   fireEvent.click(within(card).getByRole("button", { name: "Show the message Assieme sent ›" }));
   expect(within(card).getByText("Try another way: run one test at a time.")).toBeInTheDocument();
@@ -380,7 +381,7 @@ test("Stop agent in the ••• menu says it stopped and offers Start again", 
 
 test("Open full size hides the list", async () => {
   const { props } = await show(pane("builder-3"));
-  fireEvent.click(screen.getByRole("button", { name: "Open full size ↗" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
   expect(props.onFullSize).toHaveBeenCalledWith(true);
 });
 
@@ -555,12 +556,12 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   const { rerender, props } = await show(pane("builder-3"), { mark: { on: false, toggle } });
   const flag = screen.getByRole("button", { name: "Mark builder-3 for follow-up" });
   expect(flag.getAttribute("aria-pressed")).toBe("false");
-  expect(within(flag).getByText("⌘⇧L")).toBeInTheDocument();
+  expect(within(flag.parentElement!).getByText("⌘⇧L")).toBeInTheDocument();
   fireEvent.click(flag);
   expect(toggle).toHaveBeenCalledTimes(1);
   rerender(<AgentPanel {...props} mark={{ on: true, toggle }} />);
   expect(flag.getAttribute("aria-pressed")).toBe("true");
-  expect(within(flag).getByText("Remove the mark")).toBeInTheDocument();
+  expect(within(flag.parentElement!).getByText("Remove the mark")).toBeInTheDocument();
 });
 
 test("no full size for a terminal in another window", async () => {
@@ -568,9 +569,9 @@ test("no full size for a terminal in another window", async () => {
   expect(screen.getByText(/⌘L to leave/)).toBeInTheDocument();
   act(() => term.onElsewhere!(true));
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
   act(() => term.onElsewhere!(false));
-  expect(screen.getByRole("button", { name: "Open full size ↗" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open full size" })).toBeInTheDocument();
 });
 
 test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
@@ -582,7 +583,7 @@ test("in its own window the panel's head is the top bar, and the terminal is the
   expect(screen.queryByText("Claude Code: writes the backoff test")).toBeNull();
   expect(screen.queryByTestId("agent-did")).toBeNull();
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Open full size ↗" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
   expect(term.own).toBe(true);
 });
 

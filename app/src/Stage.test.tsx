@@ -42,9 +42,10 @@ test("hovering a tag dims the agents it has no exchange with and shows its partn
   expect(screen.getByText("sent 41")).toBeInTheDocument(); // the reviewer sent the planner 41
   expect(screen.getByText("received 5")).toBeInTheDocument(); // builder-1 received 5 from the planner
   expect(screen.getByText("3 messages with no new work")).toBeInTheDocument();
-  const dimmed = [...container.querySelectorAll(".stage-tag-slot.dim .stage-tag")].map((t) => t.textContent);
+  const dimmed = [...container.querySelectorAll(".stage-player.dim [aria-label]")].map((m) => m.getAttribute("aria-label")!.split(",")[0]);
   expect(dimmed).toEqual(expect.arrayContaining(["builder-2", "tester", "builder-3"]));
   expect(dimmed).not.toContain("reviewer");
+  expect(container.querySelector(".stage-tag-slot.dim")).toBeNull(); // Paper: tags stay readable, only the players dim
 });
 
 test("partners counts both directions", () => {

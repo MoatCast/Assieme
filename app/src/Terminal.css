@@ -16,9 +16,9 @@
 .terminal-find { position: absolute; top: var(--spacing-2); right: var(--spacing-3_5); box-sizing: border-box; width: 332px;
   max-width: calc(100% - 2 * var(--spacing-3_5)); display: flex; align-items: center; gap: var(--spacing-1);
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-radius: var(--radius-row);
-  background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+  background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-control-edge); }
 .terminal-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--color-text);
-  font: var(--text-sm)/var(--leading-sm) var(--font-ui); }
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .terminal-find span { color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: nowrap; }
 .terminal-find button { flex: none; display: flex; align-items: center; justify-content: center; width: var(--size-hit); height: var(--size-hit);
   padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text-soft); cursor: pointer; }
@@ -28,6 +28,6 @@
 /* Paper "More windows 4": over the screen, which stays the terminal's size so it comes back as it was. */
 .terminal-elsewhere { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: var(--spacing-4); border-radius: var(--radius-md); background: var(--color-terminal); color: var(--color-text);
-  font: var(--text-md)/var(--leading-sm) var(--font-ui); }
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .terminal-elsewhere p { margin: 0; }
 .terminal-elsewhere div { display: flex; align-items: center; gap: var(--spacing-3); }

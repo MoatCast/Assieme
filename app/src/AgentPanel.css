@@ -1,62 +1,57 @@
 /* Paper "Main window: agent selected (A)", node "Panel": header, card, then the terminal beside a 260 px history. */
 .agent-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; font-family: var(--font-ui); }
-.panel-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-5_5) var(--spacing-7) var(--spacing-4_5); }
+.panel-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6) var(--spacing-7) var(--spacing-4); }
 .panel-who { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1; min-width: 0; }
-.panel-who h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); }
-.panel-who p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 19px; }
-.panel-more { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs);
-  background: none; color: var(--color-text-soft); font: var(--text-md)/16px var(--font-ui); cursor: pointer; }
-.panel-more:hover, .panel-more[aria-expanded="true"] { background: var(--color-raised); }
+.panel-who h2 { margin: 0; overflow: hidden; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
+.panel-who p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.panel-more { border: 0; cursor: pointer; }
+.panel-more[aria-expanded="true"] { background: var(--color-raised); color: var(--color-text); }
 /* The follow-up mark (Paper "Follow-up mark"), with its name and key on pointing at it or tabbing to it. */
-.panel-flag { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border: 0;
-  border-radius: var(--radius-xs); background: none; color: var(--color-text-soft); cursor: pointer; }
-.panel-flag:hover { background: var(--color-raised); }
+.panel-flag { position: relative; display: flex; flex-shrink: 0; }
 .panel-flag-tip { position: absolute; top: 50%; right: calc(100% + var(--spacing-3)); display: flex; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-2_5);
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-text);
-  font: var(--text-sm)/18px var(--font-ui); white-space: nowrap; pointer-events: none; visibility: hidden; transform: translateY(-50%); }
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; pointer-events: none; visibility: hidden; transform: translateY(-50%); }
 .panel-flag-tip kbd { color: var(--color-text-mute); font: inherit; }
-.panel-flag:is(:hover, :focus-visible) .panel-flag-tip { visibility: visible; }
-.more-item { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.more-item code { font-family: var(--font-code); }
-.more-item small { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 16px; }
+.panel-flag:is(:hover, :focus-within) .panel-flag-tip { visibility: visible; }
 
-.panel-card { display: flex; flex-direction: column; gap: var(--spacing-3_5); margin: 0 var(--spacing-7); padding: var(--spacing-5) var(--spacing-5_5) var(--spacing-5_5);
+/* Paper QuestionCard (md): one card per panel. */
+.panel-card { display: flex; flex-direction: column; gap: var(--spacing-3); margin: 0 var(--spacing-7); padding: var(--spacing-5) var(--spacing-6) var(--spacing-6);
   border-radius: var(--radius-card); }
 .panel-card.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
-.panel-card.assieme { background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-assieme-border); padding-block: var(--spacing-5); }
-.panel-card.finished, .panel-card.watch { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); }
+.panel-card.assieme { background: var(--color-assieme-tint); box-shadow: inset 0 0 0 1px var(--color-assieme-border); }
+.panel-card.finished, .panel-card.watch { background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-border); }
 .panel-card.watch { gap: var(--spacing-3); }
-.card-who { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--text-sm); font-weight: 600; line-height: 16px; }
+.card-who { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); }
 .card-who.needs { color: var(--color-needs-you-text); }
 .card-who.assieme { color: var(--color-assieme); }
 .card-who.finished { color: var(--color-working); }
 .card-dot { flex-shrink: 0; width: 8px; height: 8px; background: var(--color-needs-you); }
-.card-big { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: 29px; }
+.card-big { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); }
 .panel-card .card-sub { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 20px; }
 .panel-card code, .panel-said code, .card-result code { font-family: var(--font-code); }
 .panel-card .card-buttons { display: flex; align-items: center; gap: var(--spacing-3); flex-wrap: wrap; padding-top: var(--spacing-0_5); }
 .panel-card .card-buttons .grow, .panel-card .card-row .grow { flex: 1; min-width: 0; }
 .panel-card .ui-text-action.soft { color: var(--color-text-soft); }
-.panel-card .card-note { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
+.panel-card .card-note { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 /* one height whatever the screen shows above the menu: a card that resized moved the terminal, which changed the screen */
 .panel-card .card-code { margin: 0; padding: var(--spacing-2) var(--spacing-2_5); border-radius: var(--radius-row); background: var(--color-terminal);
-  color: var(--color-terminal-text); font: var(--text-xs)/19px var(--font-code); white-space: pre-wrap; height: calc(19px * 5 + var(--spacing-2) * 2); overflow-y: auto; flex-shrink: 0; }
-.card-row { display: flex; align-items: center; gap: var(--spacing-4_5); padding-top: var(--spacing-1); color: var(--color-text); font-size: var(--text-sm); line-height: 20px; }
-.card-steps { display: flex; align-items: center; gap: var(--spacing-2); flex-wrap: wrap; font-size: var(--text-sm); line-height: 18px; }
-.card-steps .step { color: var(--color-text-soft); }
-.card-steps .tick { color: var(--color-working); font-weight: 700; }
+  color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; height: calc(var(--leading-code) * 5 + var(--spacing-2) * 2);
+  overflow-y: auto; flex-shrink: 0; }
+.card-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-4); padding-top: var(--spacing-1); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+.card-steps { display: flex; align-items: center; gap: var(--spacing-2); flex-wrap: wrap; font-size: var(--text-sm); line-height: var(--leading-body); }
+.card-steps .step { display: inline-flex; align-items: center; gap: var(--spacing-1_5); color: var(--color-text-soft); }
 .card-steps .step-line { width: 18px; height: 1px; flex-shrink: 0; background: var(--color-border); }
 .card-steps .step-now { display: inline-flex; align-items: center; gap: var(--spacing-1); color: var(--color-assieme); font-weight: 600; }
 .card-steps .step-next { color: var(--color-text-mute); }
 .card-aside { display: flex; flex-direction: column; align-items: flex-end; gap: var(--spacing-0_5); }
-.card-aside small { color: var(--color-text-mute); font-size: var(--text-xs); line-height: 17px; }
-.card-link { padding: 0; border: 0; background: none; color: var(--color-text); font: 500 var(--text-sm)/18px var(--font-ui); cursor: pointer; }
+.card-aside small { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.card-link { padding: 0; border: 0; background: none; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); cursor: pointer; }
 .card-sent { margin: 0; padding: var(--spacing-2_5) var(--spacing-3); border-radius: var(--radius-row); background: var(--color-terminal);
-  color: var(--color-terminal-text); font: var(--text-xs)/19px var(--font-code); white-space: pre-wrap; }
-.card-result { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-text); }
+  color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; }
+.card-result { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .card-result .bad, .card-result.bad { color: var(--color-needs-you-text); }
-.panel-said { margin: 0 var(--spacing-7); padding: var(--spacing-4) var(--spacing-5_5); border-radius: var(--radius-card); background: var(--color-raised);
-  color: var(--color-text); font-size: var(--text-md); line-height: 20px; }
+.panel-said { margin: 0 var(--spacing-7); padding: var(--spacing-4) var(--spacing-6); border-radius: var(--radius-card); background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .panel-said .ok { color: var(--color-working); }
 
 .panel-lower { display: flex; gap: var(--spacing-6); flex: 1; min-height: 0; padding: var(--spacing-5) var(--spacing-7) var(--spacing-6); }
@@ -65,29 +60,29 @@
 .panel-term { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 320px; }
 .panel-term > .ui-terminal { flex: 1; min-height: 0; }
 .panel-term:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-md); }
-.term-aside { display: inline-flex; gap: var(--spacing-5); color: var(--color-terminal-dim); font-size: var(--text-xs); line-height: 16px; }
-.term-aside button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .panel-term .terminal { flex: 1; min-height: 0; }
-.panel-side { display: flex; flex-direction: column; gap: var(--spacing-2_5); width: var(--size-history); flex-shrink: 0; overflow-y: auto; }
-.panel-side section { display: flex; flex-direction: column; gap: var(--spacing-2_5); }
-.panel-side h3 { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: 18px; }
-.panel-side .assieme-did { padding-top: var(--spacing-3_5); border-top: 1px solid var(--color-border); }
+/* Paper "History": 260 px beside the terminal; HistoryStep rows. */
+.panel-side { display: flex; flex-direction: column; gap: var(--spacing-3); width: 260px; flex-shrink: 0; overflow-y: auto; }
+.panel-side section { display: flex; flex-direction: column; gap: var(--spacing-3); }
+.panel-side h3 { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
+.panel-side .assieme-did { padding-top: var(--spacing-3); border-top: 1px solid var(--color-border); }
 .panel-side .assieme-did h3 { color: var(--color-assieme); }
-.did-row { display: flex; gap: var(--spacing-2_5); color: var(--color-text); font-size: var(--text-sm); line-height: 18px; }
+.did-row { display: flex; gap: var(--spacing-3); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .did-at { width: 40px; flex-shrink: 0; color: var(--color-text-mute); }
 .did-row code { font-family: var(--font-code); }
-.panel-side .fine { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: 16px; }
+.panel-side .fine { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 
 /* Card answers, the hint field (Paper "action results": Give it a hint). */
-.card-buttons .ui-text-action.reply { padding: var(--spacing-2); }
-.reply-sent { margin: 0; color: var(--color-working); font-size: var(--text-sm); line-height: 18px; }
+.reply-sent { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .fix-hint { display: flex; flex-direction: column; gap: var(--spacing-2_5); }
-.fix-hint-field { box-sizing: border-box; width: 100%; padding: var(--spacing-2_5) var(--spacing-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-row);
-  background: var(--color-ground); color: var(--color-text); font: var(--text-md)/20px var(--font-ui); }
-.fix-hint-foot { display: flex; align-items: center; gap: var(--spacing-4); }
-.fix-hint-note { flex: 1; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 18px; }
+/* Paper TextField: ground, 1 px control edge, 8/12. */
+.fix-hint-field { box-sizing: border-box; width: 100%; padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-row);
+  box-shadow: inset 0 0 0 1px var(--color-control-edge); background: var(--color-ground); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.fix-hint-field:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.fix-hint-foot { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-3); }
+.fix-hint-note { flex: 1 1 200px; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .fix-hint-note code { font-family: var(--font-code); }
-.panel-note { margin: 0 var(--spacing-7) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: 18px; }
+.panel-note { margin: 0 var(--spacing-7) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .panel-said + .panel-card, .panel-said + .panel-said, .panel-note + .panel-card { margin-top: var(--spacing-3); }
 
 /* Paper "Needs you: reason line, Not a problem, one card for several agents, usage (11 Dec)". */
@@ -97,8 +92,19 @@
 .panel-term .tell { display: flex; flex-direction: column; gap: var(--spacing-2); padding-top: var(--spacing-3); }
 /* Paper "More windows 3": in the agent's own window the head is the top bar, past the Mac's window buttons. */
 .panel-head.panel-bar { align-items: center; gap: var(--spacing-2); height: var(--size-bar); box-sizing: border-box; flex-shrink: 0;
-  padding: 0 var(--spacing-4_5) 0 84px; }
+  padding: 0 var(--spacing-4) 0 84px; }
 .panel-bar .brand { flex-shrink: 0; image-rendering: pixelated; }
-.panel-bar h2 { margin: 0; color: var(--color-text); font: 600 var(--text-md)/var(--leading-sm) var(--font-code); }
+.panel-bar h2 { margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-code); }
 .panel-bar .panel-team { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-mute);
-  font: var(--text-md)/var(--leading-sm) var(--font-ui); }
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+
+/* Paper "Narrow window 750": no history column; history folds to one 20 px line under the terminal. */
+.panel-fold { display: none; align-items: center; flex-shrink: 0; gap: var(--spacing-4); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.panel-fold .last { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-soft); white-space: nowrap; text-overflow: ellipsis; }
+.panel-fold .last time { color: var(--color-text-mute); }
+.panel-fold .ui-text-action { flex-shrink: 0; }
+.panel-fold .assieme { flex-shrink: 0; padding: 0; border: 0; border-radius: var(--radius-row); background: none; color: var(--color-assieme); font: inherit; cursor: pointer; }
+.panel-fold .assieme:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.window[data-narrow] .panel-lower { flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-7) var(--spacing-5); }
+.window[data-narrow] .panel-side { display: none; }
+.window[data-narrow] .panel-fold { display: flex; }

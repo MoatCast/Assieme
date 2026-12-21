@@ -11,7 +11,7 @@ import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import type { Delivery } from "./MessageWaiting";
 import Terminals from "./Terminals";
-import { Key, TextAction, withCode } from "./ui";
+import { Key, StatusMark, TextAction, withCode } from "./ui";
 import Unreachable from "./Unreachable";
 
 /** A row with no pane yet (an agent still starting) still opens a panel. */
@@ -42,7 +42,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       {failure && <p className="panel-failed" role="alert">{withCode(failure)}</p>}
       {review}
       {/* until the person picks another row: the merge usually stops the agent, and the panel then moves to Team overview */}
-      {!review && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status">{merged.text}</p>}
+      {!review && merged && (selectedPane?.role === merged.role || selectedPane?.role === merged.next || sel?.kind === "view") && <p className="panel-merged" role="status"><StatusMark state="done" />{merged.text}</p>}
       {!review && selectedPane && (
         <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull}
           watchOnly={map.found && !map.run_by_assieme}
@@ -52,7 +52,8 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
           onChanged={refresh} onReview={onReview} answered={answered} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
-          mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }} />
+          mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
+          onActivity={() => onSelect({ kind: "view", view: "activity" })} />
       )}
       {view === "overview" && model.stopped && (
         <div className="panel-empty">

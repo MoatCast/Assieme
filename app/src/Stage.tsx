@@ -335,7 +335,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
       {seats.map((s, i) => [s, room[i]] as const).filter(([s]) => tagShown(s)).map(([s, max]) => {
         const mate = mates?.get(s.role);
         return (
-          <span key={s.role} className={`stage-tag-slot${dim(s.role) ? " dim" : ""}`} style={{ left: x0 + px(s.x + 20), top: tagBottom(s, k, raised.has(s.role)) }}>
+          <span key={s.role} className="stage-tag-slot" style={{ left: x0 + px(s.x + 20), top: tagBottom(s, k, raised.has(s.role)) }}>
             {mate && s.role !== focus && (
               <span className="stage-chips">
                 {mate.sent > 0 && <span className="stage-chip">sent {mate.sent}</span>}
@@ -351,7 +351,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
           </span>
         );
       })}
-      {nodes.length > 0 && <span className={`stage-tag-slot${focus || hoverGroup ? " dim" : ""}`} style={{ left: x0 + px(COND.x), top: px(COND.y - 45 + 2) }}>
+      {nodes.length > 0 && <span className="stage-tag-slot" style={{ left: x0 + px(COND.x), top: px(COND.y - 45 + 2) }}>
         <span className="stage-tag assieme"><AssiemeBadge />Assieme</span>
       </span>}
     </div>

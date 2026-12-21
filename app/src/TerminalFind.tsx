@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Terminal as Xterm } from "@xterm/xterm";
 import { SearchAddon } from "@xterm/addon-search";
 import type { readTerminal } from "./bridge";
+import { IconButton } from "./ui";
 
 const Icon = ({ d }: { d: string }) => <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d={d} /></svg>;
 
@@ -81,7 +82,7 @@ export default function TerminalFind({ term, history, onClose }:
           : at < 0 ? `${count.toLocaleString("en-US")}+ matches` : `${at + 1} of ${count}${where}`}</span>
         <button type="button" aria-label="Previous match" disabled={!words || !count} onClick={() => find(words)}><Icon d="M2.5 7.5 L6 4 L9.5 7.5" /></button>
         <button type="button" aria-label="Next match" disabled={!words || !count} onClick={() => find(words, true)}><Icon d="M2.5 4.5 L6 8 L9.5 4.5" /></button>
-        <button type="button" aria-label="Close find" onClick={onClose}><Icon d="M3 3 L9 9 M9 3 L3 9" /></button>
+        <IconButton icon="close" aria-label="Close find" onClick={onClose} />
       </div>
     </>
   );

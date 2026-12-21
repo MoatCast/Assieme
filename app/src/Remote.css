@@ -1,6 +1,6 @@
 /* Remote machines (step 15), from Paper "v2 — New team: remote machine", "Connect a machine: …" and
    "Team: remote machine unreachable". Colours only from tokens.css. */
-.rm-error { margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-needs-you-text); }
+.rm-error { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-needs-you-text); }
 
 /* New team: where the agents run, and the machine row */
 
@@ -14,9 +14,8 @@
 .modal.connect .sheet-actions { margin: 4px -28px 0; padding: 14px 28px; border-top: 1px solid var(--color-border); }
 
 /* The team view while its machine is away */
-.rm-away { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px 20px;
+.rm-away { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2_5); padding: var(--spacing-5);
   background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); }
-.rm-away b { font-size: var(--text-md); font-weight: 600; line-height: 18px; color: var(--color-text); }
-.rm-away p { margin: 0; font-size: var(--text-sm); line-height: 19px; color: var(--color-text-soft); }
-.rm-away .btn-secondary, .rm-away .btn-primary { padding: 6px 14px; font-size: var(--text-sm); line-height: 16px; }
+.rm-away b { font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); color: var(--color-text); }
+.rm-away p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .shell-bar .add-agent:disabled { opacity: 0.45; cursor: default; } /* a team whose machine is away */

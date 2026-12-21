@@ -3,6 +3,11 @@ import { agentRemove, agentRestart, agentStop, agentWindow } from "./bridge";
 import { errorText } from "./format";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet } from "./ui";
 
+/** Paper IconButton "more", drawn here because the menu's own button carries it. */
+const MORE = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="13" cy="8" r="1.5" /></svg>
+);
+
 /** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
  *  agent's own window, which has no full size and is its own window already. */
 export function AgentPanelMenu({ team, role, full, alone = false, question, onDetails, onFullSize, onChanged, onNote }: {
@@ -36,20 +41,16 @@ export function AgentPanelMenu({ team, role, full, alone = false, question, onDe
   };
   return (
     <>
-      <MenuButton className="panel-more" align="end" width={330} ariaLabel={`More for ${role}`} label="•••">
+      <MenuButton className="ui-icon-button panel-more" align="end" ariaLabel={`More for ${role}`} label={MORE}>
         <MenuItem onSelect={onDetails}>Agent details</MenuItem>
         {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
         {!alone && <MenuItem onSelect={() => void agentWindow(team, role).catch(fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
-        <MenuItem onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
-          <span className="more-item"><span>Restart <code>{role}</code></span><small>Stops the current task, then resumes with its memory</small></span>
+        <MenuItem detail="Stops the current task, then resumes with its memory" onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
+          Restart <code>{role}</code>
         </MenuItem>
-        <MenuItem onSelect={() => setAsking("stop")}>
-          <span className="more-item"><span>Stop <code>{role}</code>…</span><small>Its copy and changes stay, ready to review</small></span>
-        </MenuItem>
-        <MenuItem onSelect={() => setAsking("remove")}>
-          <span className="more-item"><span>Remove <code>{role}</code> from the team…</span><small>Its copy and changes stay</small></span>
-        </MenuItem>
+        <MenuItem detail="Its copy and changes stay, ready to review" onSelect={() => setAsking("stop")}>Stop <code>{role}</code>…</MenuItem>
+        <MenuItem detail="Its copy and changes stay" onSelect={() => setAsking("remove")}>Remove <code>{role}</code> from the team…</MenuItem>
       </MenuButton>
       {asking === "stop" && (
         <Sheet title={<>Stop <code>{role}</code>?</>} onClose={() => setAsking(null)}
