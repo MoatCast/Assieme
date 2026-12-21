@@ -1,0 +1,25 @@
+/* Paper "What's new: change log sheet, update ready" */
+.whats-new { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
+.whats-new section > header { display: flex; align-items: baseline; gap: var(--spacing-2); padding-bottom: var(--spacing-3); }
+.whats-new section > header .when { flex: 1; }
+.whats-new section > header .ui-key { align-self: center; }
+.whats-new h3 { margin: 0; color: var(--color-text); font: 600 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.whats-new h3.big { font-size: var(--text-xl); line-height: var(--leading-heading); }
+.whats-new h4 { margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new .when { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new section { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-6); }
+.whats-new section > header { margin-bottom: var(--spacing-1_5); }
+.whats-new h4:not(:first-of-type) { margin-top: var(--spacing-2_5); }
+.whats-new section.installed { padding-top: var(--spacing-6); border-top: 1px solid var(--color-border); }
+.whats-new section.installed:first-child { padding-top: 0; border-top: 0; }
+.whats-new .olders { border-top: 1px solid var(--color-border); }
+.whats-new .older { border-bottom: 1px solid var(--color-border); }
+.whats-new .older > button { display: flex; align-items: center; gap: var(--spacing-2); width: 100%; min-height: var(--size-hit); padding: var(--spacing-3) 0;
+  border: 0; background: none; cursor: pointer; text-align: left; }
+.whats-new .older > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.whats-new .older .version { flex-shrink: 0; width: 48px; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new .older .when { flex: 1; }
+.whats-new .older .chevron { flex-shrink: 0; }
+.whats-new .older > button[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.whats-new .older .notes { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-4); }

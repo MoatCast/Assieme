@@ -1,0 +1,59 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
+import { answers, handlers, invoke, listen, state } from "./test/updateMock";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen }) }));
+
+import { WhatsNew, WhatsNewHost, notesBlocks } from "./WhatsNew";
+
+const RELEASES = [
+  { version: "0.5.0", date: "2026-12-20", body: "### Already installed? no" },
+  { version: "0.4.0", date: "2026-12-13", body: "## Smarter about your agents\nAssieme reads each agent’s window.\n\nAbout 100 bugs fixed." },
+  { version: "0.3.1", date: "2026-11-30", body: "- A fix" },
+  { version: "0.1.0", date: "2026-11-14", body: "First" },
+];
+
+beforeEach(() => { invoke.mockReset(); handlers.clear(); });
+
+test("notes: headings are bold lines, lines of a paragraph join, list items stand alone", () => {
+  expect(notesBlocks("## Teams\nOpen a team\nin a window.\n\n- One\n- **Two**\n")).toEqual([
+    { heading: "Teams" }, { text: "Open a team in a window." }, { text: "One" }, { text: "Two" },
+  ]);
+});
+
+test("a downloaded update leads, with its key; the installed version is open; older ones fold", async () => {
+  answers({ releases: RELEASES });
+  const restart = vi.fn();
+  invoke.mockImplementation(async (c: string) => (c === "release_notes" ? RELEASES : c === "update_restart" ? restart() : undefined));
+  render(<WhatsNew onClose={() => {}} state={state({ phase: "ready", version: "0.5.0", notes: "## Windows\nOpen a team.", downloadedAt: Date.now() })} />);
+  expect(screen.getByText("Downloaded today, ready to install")).toBeInTheDocument();
+  expect(screen.getByText("Windows")).toBeInTheDocument();
+  expect(await screen.findByText("13 December · Installed")).toBeInTheDocument();
+  expect(screen.getByText("Smarter about your agents")).toBeInTheDocument();
+  expect(screen.queryByText("A fix")).toBeNull(); // 0.3.1 is folded
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /0\.3\.1/ })); });
+  expect(screen.getByText("A fix")).toBeInTheDocument();
+  expect(screen.getByText("14 November · First release")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restart to update" })); });
+  expect(restart).toHaveBeenCalled();
+});
+
+test("with nothing downloaded there is no key, and a failed list says so", async () => {
+  answers({ releases: new Error("offline") });
+  render(<WhatsNew onClose={() => {}} state={state()} />);
+  expect(await screen.findByText("Couldn’t reach GitHub")).toBeInTheDocument();
+  expect(screen.getByText("Installed")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
+});
+
+test("the menu's event opens the sheet in this window, and Close shuts it", async () => {
+  answers({ releases: RELEASES });
+  render(<WhatsNewHost />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(handlers.has("assieme-whats-new")).toBe(true));
+  act(() => handlers.get("assieme-whats-new")!({ payload: null }));
+  expect(await screen.findByRole("dialog", { name: "What’s new in Assieme" })).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close" })); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

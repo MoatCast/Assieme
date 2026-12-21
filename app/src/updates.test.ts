@@ -1,49 +1,52 @@
+import { renderHook, waitFor, act } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import { answers, handlers, invoke, listen, state } from "./test/updateMock";
 
-const check = vi.hoisted(() => vi.fn());
-const ask = vi.hoisted(() => vi.fn());
-const relaunch = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-updater", () => ({ check }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask }));
-vi.mock("@tauri-apps/plugin-process", () => ({ relaunch }));
-const updateDue = vi.hoisted(() => vi.fn());
-vi.mock("./bridge", () => ({ updateDue }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+vi.mock("@tauri-apps/api/webviewWindow", () => ({ getCurrentWebviewWindow: () => ({ listen }) }));
 
-import { offerUpdate } from "./updates";
+import { onOpenWhatsNew, openWhatsNew, updateCheck, updateRestart, useUpdateState } from "./updates";
 
-beforeEach(() => { check.mockReset(); ask.mockReset(); relaunch.mockReset(); updateDue.mockReset(); updateDue.mockResolvedValue(true); });
+beforeEach(() => { invoke.mockReset(); handlers.clear(); });
 
-test("a newer version is installed and the app restarts after a yes", async () => {
-  const install = vi.fn();
-  check.mockResolvedValue({ version: "0.2.0", downloadAndInstall: install });
-  ask.mockResolvedValue(true);
-  await offerUpdate();
-  expect(ask.mock.calls[0][0]).toContain("Assieme 0.2.0");
-  expect(install).toHaveBeenCalled();
-  expect(relaunch).toHaveBeenCalled();
+test("the state is read at once and follows Tauri's announcements", async () => {
+  answers({ state: state() });
+  const { result } = renderHook(() => useUpdateState());
+  expect(result.current).toBeNull();
+  await waitFor(() => expect(result.current?.phase).toBe("idle"));
+  act(() => handlers.get("assieme-update")!({ payload: state({ phase: "ready", version: "0.5.0" }) }));
+  expect(result.current).toMatchObject({ phase: "ready", version: "0.5.0" });
 });
 
-test("on a no, nothing is downloaded", async () => {
-  const install = vi.fn();
-  check.mockResolvedValue({ version: "0.2.0", downloadAndInstall: install });
-  ask.mockResolvedValue(false);
-  await offerUpdate();
-  expect(install).not.toHaveBeenCalled();
-  expect(relaunch).not.toHaveBeenCalled();
+test("a late first read does not overwrite a newer announcement", async () => {
+  let late!: (s: unknown) => void;
+  invoke.mockImplementation(() => new Promise((r) => { late = r; }));
+  const { result } = renderHook(() => useUpdateState());
+  await waitFor(() => expect(handlers.has("assieme-update")).toBe(true));
+  act(() => handlers.get("assieme-update")!({ payload: state({ phase: "ready", version: "0.5.0" }) }));
+  await act(async () => late(state()));
+  expect(result.current?.phase).toBe("ready");
 });
 
-test("no update, or no network, asks nothing", async () => {
-  check.mockResolvedValue(null);
-  await offerUpdate();
-  check.mockRejectedValue(new Error("offline"));
-  await offerUpdate();
-  expect(ask).not.toHaveBeenCalled();
+test("leaving the page stops listening", async () => {
+  answers({});
+  const { unmount } = renderHook(() => useUpdateState());
+  await waitFor(() => expect(handlers.size).toBe(1));
+  unmount();
+  await waitFor(() => expect(handlers.size).toBe(0));
 });
 
-test("a window whose turn it is not asks nothing", async () => {
-  updateDue.mockResolvedValue(false);
-  await offerUpdate();
-  updateDue.mockRejectedValue(new Error("no app"));
-  await offerUpdate();
-  expect(check).not.toHaveBeenCalled();
+test("check and restart are Tauri's commands", async () => {
+  await updateCheck();
+  await updateRestart();
+  expect(invoke.mock.calls.map((c) => c[0])).toEqual(["update_check", "update_restart"]);
+});
+
+test("opening the change log reaches this window's host", () => {
+  const run = vi.fn();
+  const off = onOpenWhatsNew(run);
+  openWhatsNew();
+  off();
+  openWhatsNew();
+  expect(run).toHaveBeenCalledTimes(1);
 });
