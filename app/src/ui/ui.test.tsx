@@ -19,12 +19,12 @@ test("TextAction: md by default, sm inside rows and notes", () => {
   expect(screen.getByRole("button", { name: "Undo" }).className).toBe("ui-text-action sm");
 });
 
-test("AnswerKeys: 1 is the only ivory key; digits answer unless the person is typing", () => {
+test("AnswerKeys: every answer is brown with equal weight; digits answer unless the person is typing", () => {
   const onAnswer = vi.fn();
   render(<><AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /><textarea aria-label="reply" /></>);
   const keys = screen.getAllByRole("button");
-  expect(keys[0].className).toContain("primary");
-  expect(keys[1].className).toContain("secondary");
+  expect(keys.map((k) => k.className.includes("ui-key-secondary"))).toEqual([true, true]);
+  expect(keys.map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual(["1", "2"]);
   fireEvent.keyDown(window, { key: "2" });
   expect(onAnswer).toHaveBeenLastCalledWith(1);
   fireEvent.keyDown(window, { key: "3" }); // no third answer
@@ -33,6 +33,29 @@ test("AnswerKeys: 1 is the only ivory key; digits answer unless the person is ty
   expect(onAnswer).toHaveBeenCalledTimes(1);
   fireEvent.click(keys[0]);
   expect(onAnswer).toHaveBeenLastCalledWith(0);
+});
+
+test("AnswerKeys: the recommended answer is the one ivory key", () => {
+  render(<AnswerKeys answers={["Behind a flag", "To main"]} recommended={1} onAnswer={() => {}} />);
+  const [flag, main] = screen.getAllByRole("button");
+  expect(flag.className).toContain("ui-key-secondary");
+  expect(main.className).toContain("ui-key-primary");
+});
+
+test("AnswerKeys: only an agent's ordinary question answers to digits or shows numbers", () => {
+  for (const ask of ["permission", "sandbox", "assieme"] as const) {
+    const onAnswer = vi.fn();
+    const { unmount } = render(<AnswerKeys ask={ask} answers={["Allow once", "Don't allow"]} recommended={ask === "assieme" ? 0 : undefined} onAnswer={onAnswer} />);
+    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(window, { key: "2" });
+    expect(onAnswer, ask).not.toHaveBeenCalled();
+    const keys = screen.getAllByRole("button");
+    expect(keys.map((k) => k.textContent), ask).toEqual(["Allow once", "Don't allow"]);
+    expect(keys.some((k) => k.hasAttribute("aria-keyshortcuts")), ask).toBe(false);
+    fireEvent.click(keys[1]);
+    expect(onAnswer, ask).toHaveBeenCalledWith(1);
+    unmount();
+  }
 });
 
 test("Sheet: focus on the primary key, Tab stays inside, Escape closes, focus returns to the opener", () => {

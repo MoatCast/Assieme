@@ -1,4 +1,4 @@
-export { AnswerKeys, Key, TextAction } from "./Key";
+export { AnswerKeys, Key, TextAction, type Ask } from "./Key";
 export { Sheet, SidePanel } from "./Sheet";
 export { MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote } from "./Menu";
 export { Chip, IconButton, PLAIN_TEXT, Segmented, Toggle } from "./Controls";

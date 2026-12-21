@@ -19,13 +19,28 @@ export function TextAction({ size = "md", className = "", type = "button", ...re
 /** Typing in these keeps its digits; the terminal's own input is a textarea too. */
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/** Numbered answers to an agent's question: 1 is the ivory key, the rest brown. Pressing 1, 2… answers at once, unless
- *  the person is typing somewhere. `keys={false}` when another question on screen owns the digits. */
-export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true }:
-  { answers: string[]; onAnswer: (index: number) => void; disabled?: boolean; keys?: boolean }) {
+/** What a set of answers replies to. Only an agent's ordinary `question` takes number keys: a permission or sandbox
+ *  request and Assieme's own cards never answer to a digit. */
+export type Ask = "question" | "permission" | "sandbox" | "assieme";
+
+/** Answers to an agent's question, Assieme's own card, or a permission or sandbox request ("Allow once", "Don't allow",
+ *  as the screen passes them). Every answer is a brown key with equal weight unless `recommended` names one, which turns
+ *  ivory (the agent's own recommendation, or the next step Assieme recommends). For a `question` each key shows its
+ *  number and pressing 1, 2… answers at once, unless the person is typing somewhere; `keys={false}` when another
+ *  question on screen owns the digits. */
+export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, ask = "question", recommended }: {
+  answers: string[];
+  onAnswer: (index: number) => void;
+  disabled?: boolean;
+  keys?: boolean;
+  ask?: Ask;
+  /** The index of the recommended answer. */
+  recommended?: number;
+}) {
   const own = useRef<HTMLSpanElement>(null);
+  const numbered = ask === "question";
   useEffect(() => {
-    if (!keys || disabled) return;
+    if (!numbered || !keys || disabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       // A sheet, panel or menu open over the question owns the keyboard.
@@ -42,13 +57,13 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true }:
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answers.length, onAnswer, disabled, keys]);
+  }, [answers.length, onAnswer, disabled, keys, numbered]);
   return (
     <span ref={own} className="ui-answers-keys">
       {answers.map((a, i) => (
-        <Key key={i} kind={i === 0 ? "primary" : "secondary"} className="ui-key-answer" disabled={disabled} onClick={() => onAnswer(i)}
-          aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}>
-          <span className="ui-key-number" aria-hidden="true">{i + 1}</span>{a}
+        <Key key={i} kind={i === recommended ? "primary" : "secondary"} className="ui-key-answer" disabled={disabled} onClick={() => onAnswer(i)}
+          aria-keyshortcuts={numbered && i < 9 ? String(i + 1) : undefined}>
+          {numbered && <span className="ui-key-number" aria-hidden="true">{i + 1}</span>}{a}
         </Key>
       ))}
     </span>
