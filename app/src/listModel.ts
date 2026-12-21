@@ -48,9 +48,12 @@ export function ran(min: number) {
   return h ? `Ran ${h} h ${min % 60} min` : `Ran ${min} min`;
 }
 
+/** A row is one plain line: an agent's own backticks are left out. */
+const plain = (s: string) => s.replace(/`/g, "");
+
 /** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
 function short(q: string) {
-  const all = q.split(/(?<=[?.!])\s/);
+  const all = plain(q).split(/(?<=[?.!])\s/);
   const first = (all.find((s) => s.trim().endsWith("?")) ?? all[0]).trim();
   return first.length > 40 ? `${first.slice(0, 39).trimEnd()}…` : first;
 }
@@ -60,7 +63,7 @@ function needsLine(p: Pane, review: boolean): string | null {
   if (p.fix?.budget) return "Paused at the daily limit";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
-  if (p.state === "stuck") return p.fix?.text || p.detail || "Seems stuck";
+  if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");
   if (p.state === "waiting" && !review) return "Has work waiting"; // the brain counts it as needs you
   return null;
 }

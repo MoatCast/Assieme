@@ -14,5 +14,5 @@
 .phone-awake b { font-size: var(--text-sm); line-height: var(--leading-body); font-weight: 600; }
 .phone-awake p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); }
 .phone-awake-row { display: flex; align-items: center; gap: var(--spacing-3); margin-top: var(--spacing-1); padding-top: var(--spacing-2_5); border-top: 1px solid var(--color-note-border); font-size: var(--text-sm); }
-.phone-awake-row span { flex: 1; }
+.phone-awake-row > span { flex: 1; }
 .phone-awake .set-error { color: var(--color-needs-you-text); }

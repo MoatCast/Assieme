@@ -37,6 +37,7 @@
 .panel-card .card-code { margin: 0; padding: var(--spacing-2) var(--spacing-2_5); border-radius: var(--radius-row); background: var(--color-terminal);
   color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; height: calc(var(--leading-code) * 5 + var(--spacing-2) * 2);
   overflow-y: auto; flex-shrink: 0; }
+.panel-card .card-code.short { height: auto; } /* a stuck agent's last command is not read from the screen */
 .card-end { margin-left: auto; }
 .card-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-4); padding-top: var(--spacing-1); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .card-steps { display: flex; align-items: center; gap: var(--spacing-2); flex-wrap: wrap; font-size: var(--text-sm); line-height: var(--leading-body); }

@@ -354,11 +354,11 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       return (
         <div className="panel-card needs" data-testid="card" data-card>
           <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>
-          <div className="card-big">{big}</div>
+          <div className="card-big">{withCode(big)}</div>
           {asking && recommended && <p className="card-sub card-rec">Recommended by the agent: <b>{recommended}</b></p>}
           {pane.why && !pane.fix.budget && <p className="card-sub card-why">Why: {withCode(pane.why)}</p>}
           {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
-          {pane.command && <pre className="card-code">{pane.command}</pre>}
+          {pane.command && <pre className={`card-code${pane.state === "stuck" ? " short" : ""}`}>{pane.command}</pre>}
           {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
           <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
             onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held, was })}

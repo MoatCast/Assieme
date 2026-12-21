@@ -1,9 +1,9 @@
 /* Setup flow pages 3 to 8b (Paper "Setup flow"): full-window pages over the stage. Values from the frames; tokens only. */
 .setup-page { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; overflow: auto; isolation: isolate;
   background: var(--color-ground); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup-page > :not(.setup-stage) { position: relative; z-index: 1; }
+.setup-page > :not(.setup-stage-slot):not(.setup-stage) { position: relative; z-index: 1; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
-.setup-page > :not(.setup-stage):has(.ui-menu) { z-index: 2; }
+.setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }
 /* The page scrolls under its bar: Back, Cancel and the window's own buttons stay clear of the text. */
 .setup-page > .setup-bar { position: sticky; top: 0; z-index: 3; }
 .setup-page > .setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
@@ -193,6 +193,7 @@
 .more-rows dt { flex-shrink: 0; width: 104px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .more-rows dd { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; margin: 0; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.more-rows dd > .ui-dropdown { align-self: flex-start; }
 .more-rows dd.soft { color: var(--color-text-soft); }
 .more-line { display: flex; flex-direction: row !important; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-soft); }
 .more-line.top { align-items: flex-start; }
@@ -246,15 +247,13 @@
 .rules-rule .rules-text b { font-size: var(--text-sm); }
 .rules-text small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .rules-open { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; white-space: pre; }
-.rules-count { color: var(--color-text-mute); font: 500 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.rules-count { color: var(--color-text-mute); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always { display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-2); width: 376px; padding-top: var(--spacing-3_5); }
 .rules-always b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always small { color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.rules-always small { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always ol { margin: 0; padding: 0; list-style: none; }
 .rules-always li { display: flex; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always li > span:first-child { flex-shrink: 0; width: 28px; }
 
-/* 8b: Discard sits on its own at the left of the sheet's keys. */
-.keep-draft-discard { margin-right: auto; }
 .menu-side-hint { display: block; max-width: 148px; white-space: normal; text-align: right; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .newteam-root { display: contents; }

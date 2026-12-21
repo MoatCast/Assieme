@@ -38,6 +38,15 @@ test("cards with the same title are offered once, and go when another project is
   expect(screen.queryByRole("button", { name: "Same task" })).toBeNull();
 });
 
+test("choosing a project leads back to the task field, not to the menu button", () => {
+  const props = { first: false, task: "", chips: <button>in shop</button>, folder: null, canContinue: true, stage: null,
+    onTask: vi.fn(), onContinue: vi.fn(), onSkip: vi.fn(), onCancel: vi.fn() };
+  const { rerender } = render(<TaskStep {...props} project="/p/shop" />);
+  screen.getByRole("button", { name: "in shop" }).focus();
+  rerender(<TaskStep {...props} project="/p/other" />);
+  expect(screen.getByLabelText("Task")).toHaveFocus();
+});
+
 test("a Board with no cards falls back to the starters", async () => {
   b.projectBoard.mockResolvedValue({ cards: [] });
   show();

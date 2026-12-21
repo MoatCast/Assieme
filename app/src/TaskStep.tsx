@@ -23,7 +23,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
 }) {
   const [cards, setCards] = useState<string[] | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { field.current?.focus(); }, []);
+  useEffect(() => { field.current?.focus(); }, [project]); // choosing a project leads back to the task, not to the menu button
   useEffect(() => {
     setCards(null);
     if (first || !project) return;

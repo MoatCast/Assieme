@@ -695,7 +695,7 @@ function ChangeList({ by, changes, onUndo }: { by: string; changes: TeamChange[]
 function KeepDraft({ name, replaces, onDiscard, onStay, onKeep }: { name: string; replaces: string | null; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
   return (
     <Sheet title="Keep this team as a draft?" onClose={onStay}
-      actions={<><Key className="keep-draft-discard" onClick={onDiscard}>Discard</Key>
+      actions={<><Key onClick={onDiscard}>Discard</Key>
         <TextAction onClick={onStay}>Keep setting up</TextAction><Key kind="primary" onClick={onKeep}>Keep as draft</Key></>}>
       <p>Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it.
         {replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>} Discard removes these answers. In both cases your project’s files stay as they are.</p>

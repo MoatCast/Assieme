@@ -119,7 +119,7 @@ export default function BringOver({ onClose, onImported, position }: { onClose: 
   return (
     <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position={position} onBack={onClose} onCancel={onClose}
       footer={<>
-        <span className="setup-foot-note">{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span>
+        <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span></span>
         <Key onClick={onClose}>Start a new team instead</Key>
       </>}>
       <div className="setup-body bring">

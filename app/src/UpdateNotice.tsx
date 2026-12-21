@@ -37,7 +37,7 @@ export function UpdatedNotice() {
   return (
     <div className="update-pill" role="status">
       <strong>Updated to {version}</strong>
-      <TextAction onClick={() => { openWhatsNew(); void updateSeen(); }}>What’s new</TextAction>
+      <TextAction size="sm" onClick={() => { openWhatsNew(); void updateSeen(); }}>What’s new</TextAction>
       <IconButton icon="close" onClick={() => void updateSeen()} />
     </div>
   );

@@ -15,7 +15,7 @@
   border-bottom: 1px solid var(--color-border); }
 .review .crumbs { display: flex; align-items: center; gap: var(--spacing-2); flex: 1; min-width: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .review .crumbs strong { font-weight: 600; color: var(--color-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review .crumb { display: inline-flex; align-items: center; gap: var(--spacing-2); min-height: var(--size-hit); }
+.review .crumb { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--spacing-2); min-height: var(--size-hit); white-space: nowrap; }
 .review .crumb:hover { text-decoration: underline; }
 .review .crumb-sep { color: var(--color-text-mute); }
 
@@ -166,6 +166,10 @@
 .review .evidence-link, .review .evidence-wrong { padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit;
   text-decoration: underline 1px; text-underline-position: from-font; }
 .review .evidence-link:focus-visible, .review .evidence-wrong:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* a fact with no step to cite: "Mark as wrong" sits beside the text instead of keeping an empty line under it */
+.review .evidence-body:has(.evidence-cite:empty) { flex-flow: row wrap; align-items: baseline; column-gap: var(--spacing-2); }
+.review .evidence-body:has(.evidence-cite:empty) .evidence-text { flex: 1 1 0; min-width: 0; }
+.review .evidence-body:has(.evidence-cite:empty) .evidence-after { flex-basis: 100%; }
 /* opacity, not visibility: the link stays reachable with Tab, and focus shows it */
 .review .evidence-wrong { flex-shrink: 0; color: var(--color-text-soft); opacity: 0; }
 .review .evidence-line:hover .evidence-wrong, .review .evidence-line:focus-within .evidence-wrong, .review .evidence-wrong.marked { opacity: 1; }
