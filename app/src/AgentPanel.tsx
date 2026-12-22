@@ -472,6 +472,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <p>Its copy and changes stay.</p>
         </Sheet>
       )}
+      {pv.sheet}
     </div>
   );
 }

@@ -14,9 +14,9 @@ vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean)
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
 const preview = vi.hoisted(() => ({ current: null as null | { state: string; url: string } }));
-const pv = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+const pv = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), sheet: null as null | string }));
 vi.mock("./Preview", () => ({
-  usePreviews: () => ({ of: () => preview.current, start: pv.start, stop: pv.stop, busy: false, sheet: null }),
+  usePreviews: () => ({ of: () => preview.current, start: pv.start, stop: pv.stop, busy: false, sheet: pv.sheet }),
   host: (p: { url: string }) => p.url.replace(/^https?:\/\//, ""),
 }));
 
@@ -46,6 +46,7 @@ beforeEach(() => {
   b.agentRemove.mockResolvedValue({ ok: true, detail: "" });
   b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline")); // the headline's own tests are in FinishedCard.test.tsx
   preview.current = null;
+  pv.sheet = null;
 });
 
 test.each([
@@ -346,6 +347,12 @@ test("finished with no preview yet offers one", async () => {
   expect(screen.getByText("tester finished at 14:20")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   expect(pv.start).toHaveBeenCalledWith("shop", "tester");
+});
+
+test("a preview's question or error shows on the panel it was started from", async () => {
+  pv.sheet = "Couldn’t start the preview";
+  await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 1) });
+  expect(screen.getByText("Couldn’t start the preview")).toBeInTheDocument();
 });
 
 test("what the agent did never lists Assieme's actions; Assieme's are under their own title", async () => {
