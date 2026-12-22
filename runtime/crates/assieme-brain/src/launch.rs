@@ -1010,6 +1010,8 @@ mod tests {
             // its tests still run: their build output goes to a folder outside the project
             let scratch = sandbox["filesystem"]["allowWrite"][0].as_str().unwrap();
             assert!(!scratch.starts_with(&p) && Path::new(scratch).is_dir(), "the sandbox can't create it: {scratch}");
+            // Vite writes its settings there before Vitest runs a test, and a copy uses the project's node_modules
+            assert_eq!(sandbox["filesystem"]["allowWrite"][1], json!(format!("{p}/node_modules/.vite-temp")));
             for name in ["CARGO_TARGET_DIR", "GOCACHE", "UV_CACHE_DIR", "UV_PROJECT_ENVIRONMENT"] {
                 assert!(exports(&s).contains(&format!("export {name}={scratch}/")), "{name}: {}", exports(&s));
             }

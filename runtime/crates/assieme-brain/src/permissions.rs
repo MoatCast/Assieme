@@ -336,17 +336,20 @@ pub fn claude_read_only(role: &Role, cwd: &str) -> (Option<Value>, String) {
         return (None, set);
     }
     let _ = std::fs::create_dir_all(&scratch); // the sandbox can't, and on Linux allows only a folder that exists
-    let mut closed = vec![crate::worktree::real(cwd)];
+    let (mut closed, mut open) = (vec![crate::worktree::real(cwd)], vec![scratch]);
     let git = crate::worktree::run(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     if git.ok {
-        closed.push(crate::worktree::real(&git.out));
+        let git = crate::worktree::real(&git.out);
+        // Vite writes its settings here before Vitest runs a test; a copy uses the project's node_modules
+        open.extend(git.parent().map(|project| project.join("node_modules/.vite-temp")));
+        closed.push(git);
     }
     let sandbox = json!({
         "enabled": true,
         "failIfUnavailable": true,
         "allowUnsandboxedCommands": false, // no retry outside it, and a project's own settings can't widen it
         "network": {"allowLocalBinding": true}, // tests start local servers
-        "filesystem": {"denyWrite": closed, "allowWrite": [scratch]}, // a deny wins over an allow
+        "filesystem": {"denyWrite": closed, "allowWrite": open}, // a deny wins over an allow
     });
     (Some(sandbox), set)
 }
