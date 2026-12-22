@@ -147,3 +147,34 @@ fn gatekeeper_assessment_waits_for_a_fresh_ticket() {
         assert_eq!(calls.lines().filter(|l| l.starts_with("spctl")).count(), if success { 3 } else { 40 }, "{calls}");
     }
 }
+
+#[test]
+fn a_bundle_installs_into_a_home_without_a_bin_folder() {
+    let s = Scratch::new();
+    let app = s.root.join("Assieme Core.app");
+    for (name, args) in [("mac-bundle", vec![common::BIN.into(), app.clone()]), ("mac-sign", vec![app.clone()])] {
+        let out = script(&s, name, args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let core = app.join("Contents/MacOS/assieme-core");
+    let home = s.root.join("home");
+    std::fs::create_dir(&home).unwrap();
+    let dest = home.join(".local/bin/assieme-core");
+    let out = Command::new(&core)
+        .arg("--asm-install-bundle")
+        .args([&core, &dest])
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let active = home.join(".local/share/assieme-core/active/Assieme Core.app");
+    // The install registers its copy with LaunchServices; this one is about to be deleted.
+    let _ = Command::new(
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+    )
+    .arg("-u")
+    .arg(&active)
+    .output();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(dest.canonicalize().unwrap(), active.join("Contents/MacOS/assieme-core").canonicalize().unwrap());
+}
