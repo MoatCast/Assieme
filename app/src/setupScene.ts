@@ -86,15 +86,16 @@ const FLOOR_Y = 318;                     // backstage floor
 const prop = (name: string, x: number, y: number, scale: 1 | 2 = 2, extra: Partial<Layer> = {}): Layer =>
   ({ key: `${name}@${x},${y}`, frames: [`props/${name}`], kind: "pose", x, y, scale, ...extra });
 /** A once motion holds the frame the manifest names (art/setup-stage/manifest.json), so it plays up to that frame. */
-const HOLD: Record<string, number> = { "pick-score": 4, downbeat: 7, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
+const HOLD: Record<string, number> = { downbeat: 7, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
   "close-case": 8, "turn-away": 1 };
 const who = (key: string, motion: string, kind: Kind, x: number, y: number, extra: Partial<Layer> = {}): Layer => {
   const hold = kind === "once" ? HOLD[motion.split("/")[1]] : undefined;
   return { key, frames: framesOf(motion).slice(0, hold === undefined ? undefined : hold + 1), kind, x, y, scale: 2, ...extra };
 };
 const podium = (covered = false) => prop(covered ? "podium-covered" : "podium", ...PODIUM_AT, 1);
+// the art faces right; the band sits to his left
 const conductor = (motion: string, kind: Kind, extra: Partial<Layer> = {}) =>
-  who("conductor", `conductor/${motion}`, kind, ...PODIUM, { over: PODIUM_AT[1], ...extra });
+  who("conductor", `conductor/${motion}`, kind, ...PODIUM, { over: PODIUM_AT[1], flip: true, ...extra });
 
 /** Front-row instruments sit nearest the podium; then the middle, then the back (Stage.tsx's SEATS). */
 const ROW: Record<string, number> = { piano: 0, pianist: 0, violin: 0, cello: 0, bass: 0, harp: 0,
@@ -229,13 +230,12 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
         who(k, `${PLAYER[k]}/wait`, "loop", 520 + 32 * i, FRONT, { dim: 0.75, flip: true, play: i === 0 })),
     ]);
     case "task": return stage("spot-wide", scene.later
-      ? [prop("score-stack", 474, FRONT - 8, 1), conductor("pick-score", "once", { flip: true, play: true })]
+      ? [prop("score-stack", 474, FRONT - 8, 1), conductor("pick-score", "once", { play: true })]
       : [conductor("open-score", "once", { play: true })]);
     case "team":
-      // the art faces right; the band sits to his left
-      if (scene.imported) return stage("half", [conductor("score-shut", "pose", { flip: true }), ...chairs(scene.seats.length)], "team");
-      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { flip: true, play: true })], "team");  // while it works
-      return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose", { flip: true })], "team");
+      if (scene.imported) return stage("half", [conductor("score-shut", "pose"), ...chairs(scene.seats.length)], "team");
+      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true })], "team");  // while it works
+      return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose")], "team");
     case "kept": {
       if (!scene.seats.length) {
         const uncover = who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true });

@@ -12,7 +12,7 @@ composited at 1x before the fade, so they fade with the scene.
 import os
 import sys
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -137,10 +137,10 @@ STAGE = {
     # 6: the two imported agents' chairs, each player standing beside theirs, facing the podium
     "6": ("work", [(P, "chair", 436, FRONT + 2), (P, "chair", 516, FRONT + 2),
                    ("claude-code", "wait-0", 396, FRONT), ("codex", "wait-0", 476, FRONT)]),
-    "4": ("spot-wide", [("conductor", "open-score-8", *PODIUM)]),
+    "4": ("spot-wide", [("conductor", "open-score-8|flip", *PODIUM)]),
     # 4d: he crouches towards the stack, which sits by the podium under his hand
-    "4d": ("spot-wide", [(P, "score-stack", 474, FRONT - 8), ("conductor", "pick-score-4|flip", *PODIUM)]),
-    "5e": ("spot-wide", [("conductor", "turn-page-15", *PODIUM)]),
+    "4d": ("spot-wide", [(P, "score-stack", 474, FRONT - 8), ("conductor", "pick-score-8|flip", *PODIUM)]),
+    "5e": ("spot-wide", [("conductor", "turn-page-15|flip", *PODIUM)]),
     # 8a: the draft was closed at Task, before any seats: the stagehand uncovers the podium
     "8a": ("half", [("stagehand", "uncover-3", 470, FRONT)], {"podium": "podium-covered"}),
 }
@@ -162,7 +162,7 @@ STAGE["6b-choose"] = ("work", chairs(8) + BLOCKED)
 # podium; a blocked agent's seat is an empty chair with its case (spec decision 6).
 B = "band"
 TEAM_EDGE = {"text_edge": 362, "top": (96, 136)}  # the rules line at the top right stays on plain ground
-CONDUCTOR = ("conductor", "score-open", *PODIUM)
+CONDUCTOR = ("conductor", "score-open|flip", *PODIUM)  # the art faces right, the band sits to his left
 DUO = [(B, "violin/resting", 420, BACK), (B, "reviewer/resting", 462, FRONT)]   # builder and reviewer
 STAGE.update({
     "5": ("full", DUO + [CONDUCTOR], TEAM_EDGE),
@@ -173,7 +173,7 @@ STAGE.update({
     "5d": ("full", [(B, "violin/resting", 392, BACK - 4), (B, "cello/resting", 440, BACK - 4),
                     (P, "chair", 416, FRONT + 2), (P, "case-small@1", 428, FRONT + 1),
                     (B, "timpani/resting", 490, FRONT), CONDUCTOR], TEAM_EDGE),
-    "5-imported": ("half", [("conductor", "score-shut", *PODIUM)] + [None], TEAM_EDGE),
+    "5-imported": ("half", [("conductor", "score-shut|flip", *PODIUM)] + [None], TEAM_EDGE),
     # 8b: keeping the draft: the stagehand covers the two seats with dust sheets
     "8b": ("half", [(P, "dust-sheet", 420, BACK + 2), (P, "chair", 462, FRONT + 2),
                     ("stagehand", "uncover-1|flip", 498, FRONT)], TEAM_EDGE),
@@ -181,7 +181,7 @@ STAGE.update({
     "1b": ("full", [(B, "violin/playing-2", 380, BACK), (B, "cello/resting", 424, BACK), (B, "flute/resting", 452, BACK + 4),
                     (B, "reviewer/needs-you", 440, FRONT), CONDUCTOR], {"text_edge": 318}),
 })
-STAGE["5-imported"] = ("half", [("conductor", "score-shut", *PODIUM)] + chairs(9), TEAM_EDGE)  # nine empty seats
+STAGE["5-imported"] = ("half", [("conductor", "score-shut|flip", *PODIUM)] + chairs(9), TEAM_EDGE)  # nine empty seats
 SHIFT = 56       # art px the stage sits right of right-aligned: the curtain is a sliver and the lit floor clears the text
 TEXT_EDGE = 328  # art px under the right edge of the frames' text columns (window x ~720)
 STAGE_LIT = (440, 290)   # where the fade keeps the stage clearest
@@ -191,7 +191,6 @@ TOP_BAR = (26, 60)       # art rows: plain ground under the window's top bar, th
 
 def compose_stage(scene, height=WIN[1]):
     import still
-    from PIL import ImageOps
     lights, layers, *opts = STAGE[scene]
     text_edge = (opts[0] if opts else {}).get("text_edge", TEXT_EDGE)
     podium = (opts[0] if opts else {}).get("podium", "podium")
@@ -241,7 +240,8 @@ def compose_split():
     layers = SPLIT_LEFT + SPLIT_RIGHT + [(P, "podium", *PODIUM_AT)]
     for layer in sorted(layers, key=lambda l: (l[0] == "conductor", l[3])):
         who, name, x, y = layer[:4]
-        place(art, still.sprite(who, name), x, y, scale=1 if name == "podium" else SPRITE)
+        s = still.sprite(who, name.removesuffix("|flip"))
+        place(art, ImageOps.mirror(s) if name.endswith("|flip") else s, x, y, scale=1 if name == "podium" else SPRITE)
     mask = Image.new("L", art.size)  # the left half with the light down
     for x in range(art.width):
         mask.paste(int(255 * 0.45 * (1 - smooth(*SPLIT_SEAM, x))), (x, 0, x + 1, art.height))
