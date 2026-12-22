@@ -405,7 +405,7 @@ pub fn resume(
     carry_on(team, &mut b, scope, add, rt, now.unwrap_or_else(crate::status::now_utc), by, "You let it carry on.", log)
 }
 
-/// A new team's daily limit from Settings › Teams (`defaults.daily_limit`); a team with limits of its own keeps them.
+/// A new team's daily limit from Settings › General (`defaults.daily_limit`); a team with limits of its own keeps them.
 pub fn apply_default(team: &str, rt: &Runtime) {
     let Some(n) = crate::settings::load(None)["defaults"]["daily_limit"].as_f64().filter(|n| *n > 0.0) else { return };
     if get(team).limits.is_empty() {

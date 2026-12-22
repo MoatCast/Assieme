@@ -101,7 +101,7 @@ pub fn current(team: &str, role: &str, row: &Value) -> Option<Value> {
 }
 
 /// A note kept to 300 characters: a longer one ends at a word, with "…".
-fn short(note: &str) -> String {
+pub(crate) fn short(note: &str) -> String {
     if note.chars().count() <= 300 {
         return note.into();
     }

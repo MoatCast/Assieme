@@ -10,7 +10,7 @@ import "./Setup.css";
 
 /** First run: the service screens while the background service isn't up, then the setup pages (Welcome, Ready check), then New team from the Task page on. It also keeps the one snapshot poll the shell reuses.
  *  onSnapshot: the shell reuses this poll for its team list (one snapshot poll for the whole app). */
-export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeave, onCovering, shown = true }: {
+export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeave, onCovering, onDailyLimit, settingsOpen, shown = true }: {
   pollMs?: number;
   /** false while the shell keeps this screen mounted behind another one: the poll goes on, the pages are not drawn. */
   shown?: boolean;
@@ -20,6 +20,8 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   onLeave?: () => void;
   /** True while the setup pages cover the window: the shell's Settings strip behind them is then inert. */
   onCovering?: (covering: boolean) => void;
+  onDailyLimit?: () => void;
+  settingsOpen?: boolean;
 }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [offline, setOffline] = useState(false);
@@ -82,7 +84,7 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
       {ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
           onBack={() => { setReady(false); setBack(true); setImported(null); }}
-          onClose={close} onStarted={() => { started.current = true; onOpenTeam?.(); }} />
+          onClose={close} onDailyLimit={onDailyLimit} settingsOpen={settingsOpen} onStarted={() => { started.current = true; onOpenTeam?.(); }} />
       ) : (
         <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}
           onCancel={onLeave} onBringOver={() => setImporting(true)} />

@@ -13,7 +13,7 @@ pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
-const TITLES: [(&str, &str); 15] = [
+const TITLES: [(&str, &str); 17] = [
     ("interrupt", "Interrupted {}"),
     ("keys", "Pressed keys for {}"),
     ("quiet", "Started holding notes from {}"),
@@ -29,6 +29,8 @@ const TITLES: [(&str, &str); 15] = [
     ("run_found", "Let Assieme run {}"),
     ("send", "Sent a message to {}"),
     ("stop_agent", "Stopped {}"),
+    ("setup", "Ran the team setup for {}"),
+    ("archive-script", "Ran the team archive script for {}"),
 ];
 const FIX_NAMES: [(&str, &str); 4] = [
     ("nudge", "Ask stuck agents to try another way"),
@@ -135,6 +137,12 @@ fn told(title: String, by: &str) -> String {
     }
 }
 
+/// The title of an answer to an agent's question: the person's own words, never the question.
+pub fn answered(role: &str, words: &str) -> Map<String, Value> {
+    let said = crate::reports::short(crate::ladder::window::scrub_secrets(words).trim());
+    crate::fixes::obj(json!({"title": format!("You answered {role}: “{said}”")}))
+}
+
 /// Why this entry can't be undone now, or None if it can.
 fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&'static str> {
     let action = text(e, "action");
@@ -210,7 +218,10 @@ pub fn list_rows_of(
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| Some((e["of"].as_str()?, e))).collect();
     let mut rows = vec![];
     for e in entries.iter().rev().filter(|e| e["action"] != "outcome") {
-        let by = e["by"].as_str().unwrap_or("you");
+        let by = match e["by"].as_str().unwrap_or("you") {
+            "assieme" => "auto", // some rows name Assieme itself: they are "By Assieme" too
+            by => by,
+        };
         let action = text(e, "action");
         let theirs = e["team"].as_str() == team || (e["team"].is_null() && EVERY_TEAM.contains(&action));
         if (filter != "all" && by != filter) || (team.is_some_and(|t| !t.is_empty()) && !theirs) {
@@ -545,6 +556,11 @@ mod tests {
         let late = row("2026-12-22T11:00:01Z");
         assert_eq!((&late["undo"], &late["undo_until"]), (&Value::Null, &Value::Null));
         assert_eq!(late["undo_ended"], "24 hours have passed.");
+        write(
+            &log,
+            &[json!({"id": "c1", "at": "2026-12-21T11:00:00Z", "action": "setup", "agent": "x", "by": "assieme"})],
+        );
+        assert_eq!(list_rows(None, "auto", Some(&log), Some(ts("2026-12-21T12:00:00Z")))["rows"][0]["by"], "auto");
         let never = json!({"id": "s1", "at": "2026-12-21T11:00:00Z", "action": "send", "agent": "x", "by": "you"});
         write(&log, &[never]);
         assert_eq!(row("2026-12-21T12:00:00Z")["undo_ended"], Value::Null, "a row with no Undo has nothing ended");

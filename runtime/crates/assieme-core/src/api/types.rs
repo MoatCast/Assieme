@@ -70,7 +70,7 @@ pub fn word<T: clap::ValueEnum>(v: &T) -> String {
 pub enum Deliver {
     Now,
     NextTurn,
-    /// For Deliver now, which a person clicks: sets their unsent text aside with the agent's own key, then types.
+    /// For Send now, which a person clicks: sets their unsent text aside with the agent's own key, then types.
     #[value(skip)]
     SetAside,
 }

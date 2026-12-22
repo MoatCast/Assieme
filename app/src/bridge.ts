@@ -519,7 +519,7 @@ export type Improvement = { team: string; found: boolean; findings: Finding[]; i
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
 export const teamImproveApply = (team: string, ids: string[]) =>
   call<{ ok: boolean; applied: { id: string; entry: string }[] }>("team.improve_apply", { team, ids });
-/** What Deliver now did: how many messages went in and when, where the person's unsent text is now (null: it was not
+/** What Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
  *  moved), and what keeps the messages that still wait. */
 export type SentNow = { sent: number; at: string; text: "back" | "history" | "away" | null; detail: string };
 /** Deliver what is held for an agent now, with the person's unsent text set aside. */
@@ -1062,7 +1062,7 @@ export const remoteTrustHost = (target: string, fingerprint: string) =>
   call<{ ok: boolean }>("remote.trust_host", { target, fingerprint }, 30);
 /** "Installing Assieme's background service · 40%": the remote install's progress. */
 export const remoteInstallProgress = (target: string) => call<InstallProgress>("remote.install_progress", { target });
-/** "Stop and remove the install": stops a remote install and removes what it put in ~/.assieme there. */
+/** "Stop and remove the install": stops a remote install and removes what it put in ~/.local/bin there. */
 export const remoteInstallStop = (target: string) => call<{ ok: boolean }>("remote.install_stop", { target }, 60);
 
 // ---- Updates (Tauri commands and menu events; the Updates session implements them in lib.rs)

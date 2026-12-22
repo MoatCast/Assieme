@@ -50,7 +50,7 @@ test("pick a host, test, Assieme installs itself there with progress, then start
   screen.getByText(has("Connected over SSH; the host key matches"));
   await screen.findByText(has("Installing Assieme’s background service · 40%")); // read on the first poll
   screen.getByText(has("Check for Claude Code and Codex"));
-  screen.getByText(has("It goes into ~/.assieme on gpu-box and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done."));
+  screen.getByText(has("It goes into ~/.local/bin on gpu-box and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done."));
   screen.getByRole("button", { name: "Stop and remove the install" });
   r.remoteJob.mockResolvedValue(job(true));
   r.remoteTest.mockResolvedValue({ ...READY, result: "ready" });

@@ -33,7 +33,7 @@ test.each([
   expect(titleOf().textContent).toBe(title);
   expect(titleOf().querySelector("code")?.textContent).toBe(code);
   expect(within(screen.getByRole("status")).getByText("It goes in when you send or clear your text.")).toBeInTheDocument();
-  expect(screen.getAllByRole("button").map((x) => x.textContent)).toEqual(["Show message", "Deliver now"]);
+  expect(screen.getAllByRole("button").map((x) => x.textContent)).toEqual(["Show message", "Send now"]);
 });
 
 test("three messages: their number, and who sent what, oldest first", () => {
@@ -65,7 +65,7 @@ test("the first instructions, alone or with messages", () => {
   expect(titleOf().textContent).toBe("planner's first instructions are waiting");
   expect(titleOf().querySelector("code")!.textContent).toBe("planner");
   expect(screen.getByText("They go in when you send or clear your text.")).toBeInTheDocument();
-  expect(screen.getAllByRole("button").map((x) => x.textContent)).toEqual(["Deliver now"]);
+  expect(screen.getAllByRole("button").map((x) => x.textContent)).toEqual(["Send now"]);
   rerender(bar({ notes: [note("builder-1")], brief: true }));
   expect(titleOf().textContent).toBe("planner's first instructions are waiting");
   expect(screen.getByText("They go in when you send or clear your text.")).toBeInTheDocument();
@@ -87,37 +87,37 @@ test("its appearance leaves the focus where the person types", () => {
   expect(screen.getByLabelText("Prompt")).toHaveFocus();
 });
 
-// Deliver now
+// Send now
 const ONE: Waiting = { notes: [note("builder-1")], brief: false };
 const of = (over: Partial<Pane> = {}) => <Bar of={pane("planner", { waiting: ONE, ...over })} />;
-const deliver = async () => { fireEvent.click(button("Deliver now")); await flush(); };
+const deliver = async () => { fireEvent.click(button("Send now")); await flush(); };
 const words = () => document.querySelector(".message-waiting-words")!;
 
 beforeEach(() => { vi.resetAllMocks(); });
 afterEach(() => { vi.useRealTimers(); });
 
-test.each([["claude", true], ["codex", true], ["gemini", false], ["opencode", false]] as const)("Deliver now for %s: %s", (agent, shown) => {
+test.each([["claude", true], ["codex", true], ["gemini", false], ["opencode", false]] as const)("Send now for %s: %s", (agent, shown) => {
   render(of({ agent }));
-  expect(screen.queryByRole("button", { name: "Deliver now" }) !== null).toBe(shown);
+  expect(screen.queryByRole("button", { name: "Send now" }) !== null).toBe(shown);
 });
 
 test.each([
   ["one message", ONE, "It goes in after you answer planner's question."],
   ["several", { notes: [note("builder-1"), note("you")], brief: false }, "They go in after you answer planner's question."],
-])("while the agent asks its own question, %s: the answer comes first, and no Deliver now", (_, waiting, line) => {
+])("while the agent asks its own question, %s: the answer comes first, and no Send now", (_, waiting, line) => {
   render(of({ state: "asking", waiting }));
   expect(words().lastElementChild!.textContent).toBe(line);
   expect(words().lastElementChild!.querySelector("code")!.textContent).toBe("planner");
-  expect(screen.queryByRole("button", { name: "Deliver now" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
 });
 
-test("Deliver now is disabled while it runs, then its line shows for 10 s, also once no message waits", async () => {
+test("Send now is disabled while it runs, then its line shows for 10 s, also once no message waits", async () => {
   vi.useFakeTimers();
   let answer!: (r: object) => void;
   b.heldSendNow.mockReturnValue(new Promise((done) => { answer = done; }));
   const { container, rerender } = render(of());
-  fireEvent.click(button("Deliver now"));
-  expect(button("Deliver now")).toBeDisabled();
+  fireEvent.click(button("Send now"));
+  expect(button("Send now")).toBeDisabled();
   expect(b.heldSendNow).toHaveBeenCalledExactlyOnceWith("shop", "planner");
   await act(async () => answer({ sent: 1, at: "14:32", text: "back", detail: "" }));
   expect(onChanged).toHaveBeenCalledOnce();
@@ -152,7 +152,7 @@ test("what keeps the message takes the second line's place, and it can be tried 
   expect(screen.getByRole("alert").textContent).toBe("planner's prompt could not be cleared. Send or clear your text.");
   expect(screen.getByRole("alert").querySelector("code")!.textContent).toBe("planner");
   expect(screen.queryByText(/It goes in when/)).toBeNull();
-  expect(button("Deliver now")).toBeEnabled();
+  expect(button("Send now")).toBeEnabled();
 });
 
 test("some went in and some could not: both are said", async () => {
@@ -168,5 +168,5 @@ test("a call that fails says why", async () => {
   render(of());
   await deliver();
   expect(screen.getByRole("alert").textContent).toBe("no method held.send_now");
-  expect(button("Deliver now")).toBeEnabled();
+  expect(button("Send now")).toBeEnabled();
 });

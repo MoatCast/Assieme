@@ -596,7 +596,7 @@ fn a_message_waits_as_long_as_the_text_does() {
     assert_eq!(round_at(SignedDuration::from_hours(24 * 30)).len(), 1);
 }
 
-/// Deliver now on `planner`, for at most `limit`.
+/// Send now on `planner`, for at most `limit`.
 fn deliver_now_for(rt: &Runtime, limit: Duration) -> (usize, Option<String>, String) {
     let got = quiet::send_now(rt, "t7", &quiet::real("/w/shop"), "planner", limit);
     (got.sent, got.text, got.detail)

@@ -536,6 +536,12 @@ test("the daily limit shows before the team starts; Change opens it, and a reach
   screen.getByText(/^Daily limit: 2M tokens\./);
   fireEvent.click(button("Change"));
   expect(onDailyLimit).toHaveBeenCalled();
+  const over = document.body.appendChild(Object.assign(document.createElement("div"), { className: "settings" }));
+  fireEvent.keyDown(window, { key: "Enter" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(b.startTeam).not.toHaveBeenCalled(); // the keys are Settings' while it lies over New team
+  screen.getByText(/^Daily limit: 2M tokens\./);
+  over.remove();
   cleanup();
   localStorage.clear(); // the first window kept its answers as a draft
   b.usageToday.mockResolvedValue({ used: 2_000_000, limit: 2_000_000, reached: true });

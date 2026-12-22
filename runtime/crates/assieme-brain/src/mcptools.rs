@@ -252,12 +252,16 @@ impl Tools {
         if state == "done" {
             reports::finish(&name, &me, note, None, reports::running_turn(&info));
             // a finished row in Activity; the summary itself is shown from `finished`, as the log keeps no agent words
+            let title = match crate::tasks::finishing(&name, &me, None) {
+                Some(task) => format!("{me} finished “{task}”"),
+                None => format!("{me} finished"),
+            };
             live::record(live::Record {
                 action: "finished",
                 agent: &me,
                 team: Some(&name),
                 by: "agent",
-                extra: crate::fixes::obj(json!({"title": format!("{me} finished")})),
+                extra: crate::fixes::obj(json!({"title": title})),
                 ..Default::default()
             });
         }
@@ -630,6 +634,7 @@ impl Tools {
             team: Some(team),
             by: "assistant",
             address: Some(address),
+            extra: crate::activity::answered(role, answer),
             ..Default::default()
         });
         Ok(json!({"ok": true, "detail": "sent"}))
@@ -1259,6 +1264,40 @@ pub(crate) mod tests {
         let got = tools.answer("crew", "b", "Postgres", q["question"].as_str(), false).unwrap_err();
         assert_eq!(got.message, "b is paused at its daily limit. Raise the limit first (budget.allow_more).");
         assert!(untouched(&core));
+    }
+
+    /// 22 Dec: Activity quotes the person's answer and the task's title, never a permission choice or a question.
+    #[test]
+    fn activity_quotes_an_answer_and_a_finished_task() {
+        let _env = lock(&ENV);
+        let last = || crate::activity::list_rows(Some("crew"), "all", None, None)["rows"][0].clone();
+        let screen = " Which database?\n\n ❯ 1. Postgres\n   2. SQLite\n\n Enter to select · Esc to cancel";
+        let (tools, _core, _tmp) = crew(row("blocked"), screen, &question_tool());
+        let q = tools.question("crew", "b").unwrap();
+        assert_eq!(tools.answer("crew", "b", "Postgres", q["question"].as_str(), false).unwrap()["ok"], true);
+        let row = last();
+        assert_eq!(row["title"], "You answered b: “Postgres”", "{row}");
+        assert!(!row.to_string().contains("Which database"), "{row}");
+
+        let (tools, _core, _tmp) = asking();
+        tools.answer("crew", "b", "Yes", Some(&asked(&tools)), true).unwrap();
+        assert_eq!(last()["title"], "You answered b");
+
+        let card = crate::tasks::add("crew", "Tests for retry", Some("a"), "you", None).unwrap();
+        tools.report("t1", "done", "All green.").unwrap();
+        assert_eq!(last()["title"], "a finished “Tests for retry”");
+        crate::tasks::r#move("crew", card["id"].as_str().unwrap(), "done", None, false, None).unwrap();
+        assert_eq!(
+            crate::tasks::finishing("crew", "a", None).as_deref(),
+            Some("Tests for retry"),
+            "just moved to Done"
+        );
+        let later = Timestamp::now() + jiff::SignedDuration::from_mins(6);
+        assert_eq!(crate::tasks::finishing("crew", "a", Some(later)), None, "an old task is not the one finished now");
+        for title in ["One", "Two"] {
+            crate::tasks::add("crew", title, Some("a"), "you", None).unwrap();
+        }
+        assert_eq!(crate::tasks::finishing("crew", "a", Some(later)), None, "two cards: neither is named");
     }
 
     #[test]

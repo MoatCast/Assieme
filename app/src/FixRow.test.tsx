@@ -28,6 +28,12 @@ test("the outcome sits under the sentence, with a mark as well as a colour", () 
   expect(screen.getByText("Fixed").querySelector(".ui-mark")).not.toBeNull();
 });
 
+test("the agent is named once when the measurement names it too", () => {
+  const measured = { ...fixRow("a", "fixed", "13:02").measured!, what: "a is going in circles: `Bash: date` failed 3 times", minutes: null, tokens: null };
+  render(<FixRow row={fixRow("a", "fixed", "13:02", { action: "tell", title: "Told a why a command is blocked", measured })} />);
+  expect(screen.getByTestId("fix-text").textContent).toMatch(/^a is going in circles: Bash: date failed 3 times → /);
+});
+
 test("a row with nothing measured shows its title", () => {
   render(<FixRow row={fixRow("tester", "fixed", "13:02", { title: "Freed up memory for tester", measured: null })} />);
   expect(screen.getByTestId("fix-text").textContent).toBe("Freed up memory for tester");

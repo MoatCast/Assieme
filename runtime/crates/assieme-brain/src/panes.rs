@@ -22,6 +22,7 @@ pub const NEEDS_YOU: [&str; 3] = [ASKING, STUCK, WAITING];
 const ACTIONS: [&str; 3] = ["nudge", "compact", "tell"]; // `quiet` stays in the command line
 pub const CHANGED: &str = "This question changed. Take a look.";
 pub const ANSWERED: &str = "You answered its question."; // never the question: the action log keeps no words of the agents'
+const SAVED: &str = "Saved to the team brief as a decision.";
 pub const ANSWERED_BY_ASSISTANT: &str = "Answered from your assistant.";
 const RUN_GAP_MS: i64 = 120_000; // agents of one start are created within seconds of each other
 
@@ -788,6 +789,24 @@ pub fn act(
     if let Some(t) = b["title"].as_str() {
         extra.insert("title".into(), json!(t));
     }
+    // a permission choice can hold the command, so only an answer to a question is quoted
+    let quoted = b["action"].is_null() && f["ask"] == "question";
+    if quoted {
+        extra.extend(crate::activity::answered(role, b["label"].as_str().unwrap_or("")));
+    }
+    // an assistant's answer is never kept as the person's decision
+    let saved = if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
+        let options: Vec<String> = f["buttons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| x["kind"] == "answer")
+            .filter_map(|x| x["label"].as_str().map(String::from))
+            .collect();
+        brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), &options, "you", now).is_ok()
+    } else {
+        false
+    };
     if let Some(id) = &held {
         extra.insert("held".into(), json!(id)); // Undo takes it back until the agent reads it
     }
@@ -796,6 +815,8 @@ pub fn act(
         agent: role,
         reason: match (b["action"].is_null(), by) {
             (true, "assistant") => ANSWERED_BY_ASSISTANT,
+            (true, _) if saved => SAVED,
+            (true, _) if quoted => "",
             (true, _) => ANSWERED,
             (false, _) => f["text"].as_str().unwrap_or(""),
         },
@@ -808,17 +829,6 @@ pub fn act(
         now,
         extra,
     });
-    // an assistant's answer is never kept as the person's decision
-    if let (true, "answer", Some(q), false) = (ok, kind, f["question"].as_str(), by == "assistant") {
-        let options: Vec<String> = f["buttons"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|x| x["kind"] == "answer")
-            .filter_map(|x| x["label"].as_str().map(String::from))
-            .collect();
-        let _ = brief::add(team_name, role, q, b["label"].as_str().unwrap_or(""), &options, "you", now);
-    }
     let mut out = json!({"ok": ok, "detail": detail});
     if held.is_some() {
         out["waiting"] = json!(true);

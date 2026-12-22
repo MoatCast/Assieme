@@ -238,7 +238,7 @@ impl Runtime {
         self.call("terminal.send", json!({"terminal": t, "text": text, "timeout": number(timeout_s)}))
     }
 
-    /// Deliver now: the core sets a person's unsent text aside with the agent's own key, then types. `text` in the
+    /// Send now: the core sets a person's unsent text aside with the agent's own key, then types. `text` in the
     /// reply says where theirs is then.
     pub fn send_aside(&self, t: &str, text: &str) -> Result<Value, RuntimeError> {
         self.call("terminal.send", json!({"terminal": t, "text": text, "deliver": "set_aside"}))

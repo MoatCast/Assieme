@@ -30,7 +30,8 @@ pub use view::{Today, groups, team_report};
 const GROUPS_ABOVE: usize = 8; // agents; above this the map draws groups
 const REFRESH_S: f64 = 120.0;
 const RECENT_TEAMS: usize = 10; // the no-team screen and the This Mac menu show a few
-const DONE_FOR_YOU: [&str; 4] = ["nudge", "compact", "tell", "quiet"]; // fixes; what the person did is in Activity
+// fixes, and what a start did; what the person did is in Activity
+const DONE_FOR_YOU: [&str; 6] = ["nudge", "compact", "tell", "quiet", "start_copies", "start_rules"];
 const WORDS: [&str; 11] = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 pub const KIND_NAMES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")]; // the kinds whose logs carry plan limits
 const DONE_ROWS: usize = 50; // fix rows sent with the map: Team overview shows 3, an agent's panel shows its own
@@ -435,7 +436,7 @@ impl Brain {
         Ok(json!({"roles": out, "ready": ready}))
     }
 
-    /// Deliver now: sends what is held for an agent, with the person's unsent text set aside.
+    /// Send now: sends what is held for an agent, with the person's unsent text set aside.
     pub fn send_held(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));

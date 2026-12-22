@@ -831,7 +831,7 @@ fn force_at_a_dialog_still_waits_for_quiet() {
     a.gets("5a 5a 0d");
 }
 
-// Deliver now (`deliver: "set_aside"`). The recordings ask for a keyboard mode where these are Ctrl+S and Ctrl+C.
+// Send now (`deliver: "set_aside"`). The recordings ask for a keyboard mode where these are Ctrl+S and Ctrl+C.
 const CTRL_S: &str = "1b 5b 31 31 35 3b 35 75";
 const CTRL_C: &str = "1b 5b 39 39 3b 35 75";
 /// Each agent's key, its screen once the text is set aside, its screen after the message, and where the text went.

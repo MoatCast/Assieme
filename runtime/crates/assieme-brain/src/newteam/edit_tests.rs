@@ -326,6 +326,12 @@ fn a_container_role_gets_no_setup_script() {
         ..Team::default()
     };
     assert_eq!(fresh_copies(&tm).into_keys().collect::<Vec<_>>(), vec!["dev".to_string()]);
+    assert_eq!(copies_title(&tm.project, 2), "Gave 2 agents their own copy of proj");
+    // Start again uses the copies that are there: only a new one is counted
+    let dir = tempfile::tempdir().unwrap();
+    let tm = Team { project: dir.path().to_string_lossy().into_owned(), ..tm };
+    std::fs::create_dir_all(crate::worktree::folder(&tm, &tm.roles[0])).unwrap();
+    assert_eq!(tm.roles.iter().map(|r| no_copy_yet(&tm, r)).collect::<Vec<_>>(), [false, true]);
 }
 
 /// 21 Dec: a team whose project folder went says so with the steps taken; "Choose the folder…" saves the new place and

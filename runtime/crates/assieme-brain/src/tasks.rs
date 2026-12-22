@@ -288,6 +288,28 @@ fn fact(team: &str, change: impl Fn(&mut Value)) {
     });
 }
 
+/// The title of this agent's one card that `pick` keeps; None for several, as no one card is meant then.
+fn only(team: &str, role: &str, pick: impl Fn(&Value) -> bool) -> Option<String> {
+    let b = board(team);
+    let mut mine = b["cards"].as_array().into_iter().flatten().filter(|c| c["role"] == role && pick(c));
+    let title = mine.next()?["title"].as_str()?.to_string();
+    mine.next().is_none().then_some(title)
+}
+
+/// The task whose work is being merged or finished: the card `merged` moves.
+pub fn in_hand(team: &str, role: &str) -> Option<String> {
+    only(team, role, |c| c["status"] == "doing" || c["status"] == "review")
+}
+
+/// The task an agent's "done" report is about: the card it moved to Done in the last 5 minutes, else the one in hand,
+/// else its only one in To do.
+pub fn finishing(team: &str, role: &str, now: Option<Timestamp>) -> Option<String> {
+    let just = ms(now) - 5 * 60_000;
+    only(team, role, |c| c["status"] == "done" && c["moved_ms"].as_i64().unwrap_or(0) >= just)
+        .or_else(|| in_hand(team, role))
+        .or_else(|| only(team, role, |c| c["status"] == "todo"))
+}
+
 /// Review merged this agent's branch: its cards in Doing and Review are done. `undo` names the merge.
 pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {

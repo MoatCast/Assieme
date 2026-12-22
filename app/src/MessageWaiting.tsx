@@ -18,7 +18,7 @@ const sender = (from: string): ReactNode =>
   TERMINAL.test(from) ? "another terminal" : PLAIN.includes(from) ? from : <code>{from}</code>;
 const first = (name: ReactNode) => (typeof name === "string" ? upperFirst(name) : name);
 
-/** What Deliver now says once messages went in. */
+/** What Send now says once messages went in. */
 export const deliveredLine = ({ sent, at, text }: SentNow) => {
   const yours = text === "back" ? " Your text is back in the prompt."
     // Codex keeps the delivered messages in its history too, above the person's text.
@@ -26,7 +26,7 @@ export const deliveredLine = ({ sent, at, text }: SentNow) => {
   return `Delivered at ${at}.${yours}`;
 };
 
-/** Deliver now, for its button and for ⌘⇧M: one at a time, its result shown in the bar for 10 s. `say` is for VoiceOver. */
+/** Send now, for its button and for ⌘⇧M: one at a time, its result shown in the bar for 10 s. `say` is for VoiceOver. */
 export function useDelivery(team: string | null, say: (line: string) => void, onChanged: () => void) {
   const [now, setNow] = useState<{ team: string; role: string; busy: boolean; line: string; detail: string } | null>(null);
   useEffect(() => {
@@ -84,7 +84,7 @@ export function MessageWaiting({ pane, delivery }: { pane: Pane; delivery: Deliv
             <TextAction aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} {many ? "messages" : "message"}</TextAction>
           )}
           {!asking && (pane.agent === "claude" || pane.agent === "codex") && (
-            <Key kind="primary" size="sm" disabled={delivery.busy} onClick={() => void delivery.deliver(pane.role)}>Deliver now</Key>
+            <Key kind="primary" size="sm" disabled={delivery.busy} onClick={() => void delivery.deliver(pane.role)}>Send now</Key>
           )}
         </div>
       </div>

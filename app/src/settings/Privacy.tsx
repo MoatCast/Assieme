@@ -18,7 +18,7 @@ function ClearActivity({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Clear activity?" size="sm" onClose={onClose}
       actions={<><Key onClick={clear}>Clear activity</Key><Key kind="primary" onClick={onClose}>Keep it</Key></>}>
-      <p className="set-empty">This removes every entry in Activity: which agent did what, and why. It can’t be undone.</p>
+      <p className="set-empty">This removes every entry in Activity: which agent did what, why, and the answers you gave. It can’t be undone.</p>
       {error && <p className="set-error">{error}</p>}
     </Sheet>
   );
@@ -27,7 +27,7 @@ function ClearActivity({ onClose }: { onClose: () => void }) {
 export function Privacy({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
   const [clearing, setClearing] = useState(false);
   const keeps: [string, string, React.ReactNode?][] = [
-    ["Activity: last 30 days", "Which agent, what was done and why. Not what your agents said or asked. Older entries are removed.",
+    ["Activity: last 30 days", "Which agent, what was done and why, your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked. Older entries are removed.",
       <Key key="clear" size="sm" onClick={() => setClearing(true)}>Clear activity…</Key>],
     ["Messages with no new work", "Held as written until delivered, then removed."],
     ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],

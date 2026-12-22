@@ -75,6 +75,17 @@ test("no fixes yet: Assieme says what it is watching for", async () => {
   expect(within(did).queryByRole("button", { name: "See all in Activity ›" })).toBeNull();
 });
 
+test("a team's start shows in order until Assieme has fixed a problem", async () => {
+  const step = (action: string, title: string) => ({ ...fixRow("", "fixed", "11:20"), action, title, agent: null, outcome: null });
+  const start = [step("start_rules", "Added the 14 team rules to each agent’s instructions"), step("start_copies", "Gave 2 agents their own copy of shop")]; // newest first
+  await show(MAP({ panes: [pane("a")], done: start }));
+  const steps = () => [...document.querySelectorAll(".overview-step .grow")].map((x) => x.textContent);
+  expect(steps()).toEqual(["Gave 2 agents their own copy of shop", "Added the 14 team rules to each agent’s instructions"]);
+  cleanup();
+  await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00"), ...start] }));
+  expect(steps()).toEqual([]);
+});
+
 test("the all-quiet checks don't show while an agent waits on you", async () => {
   await show(MAP({ panes: [pane("a"), pane("b", { state: "asking" })] }));
   expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();

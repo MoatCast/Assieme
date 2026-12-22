@@ -350,8 +350,9 @@ impl Review {
             clone,
             kept,
         };
+        let work = tasks::in_hand(team, role).map_or("work".into(), |t| format!("“{t}”"));
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
-                              "title": format!("You merged {role}'s work into {base}"),
+                              "title": format!("You merged {role}'s {work} into {base}"),
                               "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(

@@ -799,10 +799,10 @@ pub fn urgent(text: &str) -> bool {
     t.ends_with('?') || t.to_uppercase().starts_with("URGENT") || t.starts_with('!')
 }
 
-/// How long after the click Deliver now may still start a message: the app waits 70 s for its answer.
+/// How long after the click Send now may still start a message: the app waits 70 s for its answer.
 pub const SEND_NOW_FOR: Duration = Duration::from_secs(40);
 
-/// What Deliver now did: how many messages went in, where the person's text is then ("back", "history" or "away";
+/// What Send now did: how many messages went in, where the person's text is then ("back", "history" or "away";
 /// None: it was not moved), and what keeps the messages that still wait.
 #[derive(Debug, Default)]
 pub struct SentNow {
@@ -811,7 +811,7 @@ pub struct SentNow {
     pub detail: String,
 }
 
-/// Deliver now: sends all that is held for `role`, the agent at `address`, whether or not it is busy, and sets a
+/// Send now: sends all that is held for `role`, the agent at `address`, whether or not it is busy, and sets a
 /// person's unsent text aside for each message. Its brief first, then what waits for the text, then its quiet notes.
 /// Stops at the first that can't go, and while the person's text is away: it could join the next message.
 pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Duration) -> SentNow {
@@ -859,7 +859,7 @@ pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Du
     done
 }
 
-/// Why a message did not go in with Deliver now, in the person's words.
+/// Why a message did not go in with Send now, in the person's words.
 fn why_not(role: &str, e: &RuntimeError) -> String {
     match e.kind.as_str() {
         "draft" if e.message == assieme_core::prompt::ASIDE => {

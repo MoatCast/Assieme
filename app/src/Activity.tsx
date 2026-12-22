@@ -42,9 +42,9 @@ function detailOf(r: ActivityRow) {
 /** Assieme's own fixes: the problem as measured → what it did, then the outcome. */
 const isFix = (r: ActivityRow) => r.by === "auto" && ["nudge", "compact", "tell", "quiet"].includes(r.action);
 
-/** The agent's name, and the branch a merge went into, read as code in a sentence. */
-function withAgent(text: string, agent: string | null) {
-  const into = /^(.* into )(\S+)$/.exec(text);
+/** The agent's name, the branch a merge went into and the project agents got copies of, read as code in a sentence. */
+export function withAgent(text: string, agent: string | null) {
+  const into = /^(.* (?:into|own copy of) )([^\s”]+)$/.exec(text); // a quoted answer or task keeps its last word
   const said = into ? into[1] : text;
   const end = into && <code>{into[2]}</code>;
   const at = agent ? said.indexOf(agent) : -1;

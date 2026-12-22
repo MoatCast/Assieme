@@ -462,7 +462,7 @@ pub fn brief_waits(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.draft)
 }
 
-/// Deliver now: types with `send` the brief that waits for a person's unsent text, if one does.
+/// Send now: types with `send` the brief that waits for a person's unsent text, if one does.
 pub fn deliver_brief(rt: &Runtime, t: &str, send: &mut crate::quiet::SendTo) {
     let (dir, k) = (briefs_dir(), key(rt, t));
     let _claim = claim(&dir, &k, true).inspect_err(|e| eprintln!("brain: no brief lock for {t} ({e})"));

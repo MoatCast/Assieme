@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import PhoneGuide from "../PhoneGuide";
-import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
+import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, setTeamDefaults, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
 import { readyCheck, type ReadyRow } from "../ReadyCheck";
+import { limitOptions } from "../Schedules";
 import { clock, errorText } from "../format";
-import { CheckRow, Key, Segmented, StatusMark, TextAction, Toggle } from "../ui";
+import { CheckRow, Dropdown, Key, Segmented, StatusMark, TextAction, Toggle } from "../ui";
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "../musicianMode";
 import { openWhatsNew, updateCheck, updateRestart, useUpdateState } from "../updates";
 import { Head, Row } from "./parts";
@@ -225,6 +226,15 @@ export function General({ values, onValues }: { values: Values | null; onValues:
       setError(errorText(e));
     }
   };
+  const dailyLimit = async (limit: string) => {
+    try {
+      onValues(await setTeamDefaults({ agent: null, model: null, level: null, container: false, ...values?.defaults, daily_limit: limit ? Number(limit) : null }));
+      setError("");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  const limit = String(values?.defaults?.daily_limit || "");
   return (
     <>
       <Head title="General">How Assieme runs on this Mac. Agents and scheduled runs keep working when you close this window, while Assieme stays in the menu bar. They stop only when you quit Assieme.</Head>
@@ -237,6 +247,9 @@ export function General({ values, onValues }: { values: Values | null; onValues:
         <CommandLineTools />
         <Row title="Keep this Mac awake while agents run" sub="So agents and your phone session keep going on power. The display can still sleep.">
           <Toggle label="Keep this Mac awake while agents run" checked={values?.keep_awake === true} disabled={!values} onChange={awake} />
+        </Row>
+        <Row title="Daily limit" sub="How many tokens each new team can use in a day. At the limit, its agents pause until midnight.">
+          <Dropdown size="inline" label="Daily limit" value={limit} onChange={dailyLimit} options={limitOptions(limit)} disabled={!values} />
         </Row>
         <Appearance />
         <YourAssistants onValues={onValues} />

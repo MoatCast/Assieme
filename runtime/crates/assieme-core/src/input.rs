@@ -32,7 +32,7 @@ pub(crate) const AFTER_SEND: Duration = Duration::from_secs(2);
 pub const DRAFT: &str = "Not typed: a person's unsent text is in the prompt.";
 pub const DRAFT_EXIT: i32 = 12;
 
-/// Deliver now (`Core::send_aside`): how long ago the person's last key must be, how long it waits for that, how long
+/// Send now (`Core::send_aside`): how long ago the person's last key must be, how long it waits for that, how long
 /// the prompt has to become empty after the agent's key, and how often it is read.
 const LAST_KEY: Duration = Duration::from_secs(1);
 const STILL_MAX: Duration = Duration::from_secs(5);
@@ -724,7 +724,7 @@ impl Core {
         }
     }
 
-    /// Deliver now: sets the person's unsent text aside with the agent's own key, then types. It types only into an
+    /// Send now: sets the person's unsent text aside with the agent's own key, then types. It types only into an
     /// empty prompt, and holds the keys they press until it is done.
     pub async fn send_aside(&self, id: u32, text: &str) -> Result<(Sent, Option<TextAfter>), RpcError> {
         if let Some(t) = self.lock().reg.terminals.get(&id) {

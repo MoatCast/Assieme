@@ -12,7 +12,8 @@ import { errorText, lowerFirst, tokens } from "./format";
 function measuredText(row: ActivityRow) {
   const m = row.measured;
   if (!m) return "";
-  const what = m.what ? lowerFirst(m.what) : "";
+  const own = row.agent && m.what?.startsWith(`${row.agent} `) ? m.what.slice(row.agent.length + 1) : m.what; // the row names it already
+  const what = own ? lowerFirst(own) : "";
   const stuck = row.action === "nudge" && m.minutes != null ? `made no progress for ${m.minutes} min` : "";
   return [stuck, what].filter(Boolean).join(", ") + (m.tokens ? ` (${tokens(m.tokens)} tokens)` : "");
 }
@@ -71,7 +72,7 @@ function Sentence({ row }: { row: ActivityRow }) {
   const measured = measuredText(row);
   const did = row.action === "quiet" ? `Assieme ${lowerFirst(row.title)}` : `Assieme ${didText(row)}`;
   if (!row.agent) return <>{row.title}</>;
-  return measured ? <><code>{row.agent}</code> {measured} → {did}</> : <>{row.title}</>;
+  return measured ? <><code>{row.agent}</code> {withCode(measured)} → {did}</> : <>{row.title}</>;
 }
 
 export default function FixRow({ row, compact = false, team, panel, onChanged }: {

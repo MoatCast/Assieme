@@ -65,11 +65,13 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
 
 const lastIn = <T extends Preset & { project?: string }>(l: T | null, folder: string) => (l && l.project === folder ? l : null);
 
-export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit }: {
+export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit, settingsOpen }: {
   clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
   /** Settings › daily limit, for Team and start's "Change" (Paper 5, 5h); without it the footer leaves the link off. */
   onDailyLimit?: () => void;
+  /** Settings lies over New team: the daily limit is read again once it closes. */
+  settingsOpen?: boolean;
   /** The project already has a running team: add an agent to it instead (New team closes). */
   onAddAgent?: (team: string) => void;
 }) {
@@ -191,11 +193,11 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const docker = useContainers(roles, page === "team", recheckMs);
   // The daily limit before the team exists (B3): read again each time Team and start shows.
   useEffect(() => {
-    if (page !== "team" || machine !== null) return;
+    if (page !== "team" || machine !== null || settingsOpen) return;
     let gone = false;
     Promise.resolve().then(usageToday).then((u) => !gone && setUsage(u ?? null), () => !gone && setUsage(null));
     return () => { gone = true; };
-  }, [page, machine]);
+  }, [page, machine, settingsOpen]);
   useEffect(() => {
     const on = () => setOnline(navigator.onLine);
     window.addEventListener("online", on);
@@ -277,7 +279,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
   const enter = useRef<(() => void) | null>(null); // Return presses the page's ivory key (gap 3 A5)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("[aria-modal='true']")) return;
+      if (e.defaultPrevented || document.querySelector("[aria-modal='true'], .settings")) return; // a sheet, or Settings over New team
       if (root.current?.closest("[hidden]")) return; // First run keeps New team mounted while another page shows
       if (e.key === "Escape") escape.current();
       const t = e.target as HTMLElement | null;

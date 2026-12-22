@@ -168,7 +168,7 @@ impl Starter {
             .filter(|r| r["wait_for"].is_object())
             .map(|r| json!({"role": r["name"], "for": r["wait_for"]}))
             .collect();
-        let built = (|| -> Result<(Team, BTreeMap<String, String>), NewTeamError> {
+        let built = (|| -> Result<(Team, BTreeMap<String, String>, usize), NewTeamError> {
             let folder =
                 save(&project, roles, practices.as_object().unwrap_or(&Map::new()), &name, &self.teams, scripts_)?;
             waiting::save_waiting(&folder, &waits)?;
@@ -189,13 +189,14 @@ impl Starter {
             container_ready(&tm.roles)?;
             // Copies made by this start get the team's setup script; brought-over folders are already set up.
             let fresh = fresh_copies(&tm);
+            let made = tm.roles.iter().filter(|r| no_copy_yet(&tm, r)).count();
             for r in &tm.roles {
                 worktree::ensure(&tm, r)?; // every worktree now, so a dirty one is reported to the form, not the log
             }
-            Ok((tm, fresh))
+            Ok((tm, fresh, made))
         })();
         lock(&self.recs).1.remove(&project);
-        let (tm, fresh) = built?;
+        let (tm, fresh, made) = built?;
         crate::comeback::withdraw(&name, None); // it starts fresh: an earlier team of this name no longer returns
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
@@ -228,6 +229,9 @@ impl Starter {
         std::thread::spawn(move || {
             // anything here would otherwise vanish with the thread
             let run = || -> Result<(), BrainError> {
+                if made > 0 {
+                    started(&tm.name, "start_copies", copies_title(&tm.project, made)); // Start again uses the old ones
+                }
                 setup_scripts(&rec, &tm, &fresh);
                 // Clicking Start in the app is the person's agreement to trust the folder.
                 let results = team::start(&tm, Some(&task), &rt, &|_| true, None)?;
@@ -238,6 +242,11 @@ impl Starter {
                     }
                 }
                 fill(&rec, &results);
+                let rules = preset::rules_on(&tm.practices).len();
+                if rules > 0 && results.iter().any(|s| s.address.is_some()) {
+                    let rules = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };
+                    started(&tm.name, "start_rules", format!("Added {rules} to each agent’s instructions"));
+                }
                 Ok(())
             };
             finish(&rec, std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)));
@@ -501,16 +510,36 @@ pub(super) fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), Brain
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
 }
 
+/// What a new team's start did, for "What Assieme did today" and Activity.
+fn started(team: &str, action: &str, title: String) {
+    crate::live::record(crate::live::Record {
+        action,
+        team: Some(team),
+        by: "auto",
+        extra: crate::fixes::obj(json!({"title": title})),
+        ..Default::default()
+    });
+}
+
+pub(super) fn copies_title(project: &str, made: usize) -> String {
+    let who = match made {
+        1 => "1 agent its".into(),
+        n => format!("{n} agents their"),
+    };
+    format!("Gave {who} own copy of {}", crate::util::file_name(project))
+}
+
+pub(super) fn no_copy_yet(tm: &Team, r: &Role) -> bool {
+    !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir()) && !Path::new(&worktree::folder(tm, r)).is_dir()
+}
+
 /// Role name and folder of each copy this start will make. A container role's copy is left out: its commits come from
 /// the container, so the team's setup script never runs in it.
 pub(super) fn fresh_copies(tm: &Team) -> BTreeMap<String, String> {
     tm.roles
         .iter()
-        .filter(|r| {
-            !r.container && r.checkout != "read-only" && !r.worktree.as_deref().is_some_and(|d| Path::new(d).is_dir())
-        })
+        .filter(|r| !r.container && r.checkout != "read-only" && no_copy_yet(tm, r))
         .map(|r| (r.name.clone(), worktree::folder(tm, r)))
-        .filter(|(_, f)| !Path::new(f).is_dir())
         .collect()
 }
 

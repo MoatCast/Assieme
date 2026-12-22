@@ -216,7 +216,7 @@ test("⌘⌥1–4 open the views", async () => {
   expect(screen.getByTestId("panel-activity")).toBeInTheDocument();
 });
 
-// ⌘⇧M, and the bar it shares with Deliver now
+// ⌘⇧M, and the bar it shares with Send now
 const sendHeld = () => act(async () => { fireEvent.keyDown(window, { key: "m", code: "KeyM", metaKey: true, shiftKey: true }); });
 const inBar = () => document.querySelector(".message-waiting-bar")?.textContent;
 /** What VoiceOver hears: each live region with words. */
@@ -256,12 +256,12 @@ test.each([["a message waits", WAITING], ["none waits", ASKING]])("⌘⇧M shows
   expect(heard()).toEqual(["Answer planner's question first."]);
 });
 
-test("⌘⇧M and Deliver now don't run at the same time", async () => {
+test("⌘⇧M and Send now don't run at the same time", async () => {
   b.heldSendNow.mockReturnValue(new Promise(() => {}));
   await show(MAP({ panes: [{ ...WAITING.panes[0], state: "idle", fix: null }] }));
   fireEvent.click(screen.getByRole("button", { name: /^builder-1,/ }));
   await sendHeld();
-  expect(screen.getByRole("button", { name: "Deliver now" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
   await sendHeld();
   expect(b.heldSendNow).toHaveBeenCalledOnce();
 });

@@ -119,6 +119,21 @@ test("General: Keep this Mac awake saves through keepAwake, and a refusal shows"
   expect(screen.getByText("Keeping the Mac awake isn’t available yet.")).toBeInTheDocument();
 });
 
+test("General: Daily limit saves with the other defaults for new teams kept", async () => {
+  const defaults = { agent: "codex" as const, model: "gpt-5", level: null, container: false, daily_limit: 3_000_000 };
+  b.getSettings.mockResolvedValue({ ...(await b.getSettings()), defaults });
+  b.setTeamDefaults.mockImplementation(async (d) => ({ ...(await b.getSettings()), defaults: d }));
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "2M tokens" }));
+  await flush();
+  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: 2_000_000 });
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
+  await flush();
+  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: null });
+});
+
 test("General: Run ready check lists what it found", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { codex: { installed: true, signed_in: false } } });
   b.teamPresets.mockResolvedValue({ presets: [], recent: [] });
@@ -276,7 +291,7 @@ test("privacy: the switch, and plain words about what's kept", async () => {
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("show_commands", true);
   expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
-  expect(screen.getByText(/Not what your agents said or asked/)).toBeInTheDocument();
+  expect(screen.getByText(/your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked/)).toBeInTheDocument();
   expect(screen.queryByText(/Everything stays/)).toBeNull();
 });
 

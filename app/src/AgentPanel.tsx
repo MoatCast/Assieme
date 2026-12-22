@@ -197,7 +197,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   onFullSize: (full: boolean) => void;
   /** An answer sent from the command palette, with its hold. */
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
-  /** Deliver now, shared with ⌘⇧M. */
+  /** Send now, shared with ⌘⇧M. */
   delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
   queue?: { order: Step[]; onSelect: (role: string) => void };

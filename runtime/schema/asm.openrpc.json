@@ -4461,7 +4461,7 @@
           {
             "type": "string",
             "const": "set_aside",
-            "description": "For Deliver now, which a person clicks: sets their unsent text aside with the agent's own key, then types."
+            "description": "For Send now, which a person clicks: sets their unsent text aside with the agent's own key, then types."
           }
         ]
       },

@@ -118,6 +118,7 @@ export default function Shell() {
   const [paletteKey, setPaletteKey] = useState(0);
   const [settings, setSettings] = useState(false);
   const [settingsAt, setSettingsAt] = useState<string | undefined>();
+  const openDailyLimit = () => { setSettingsAt("general"); setSettings(true); };
   const [open, setOpen] = useState<OpenLink | null>(null);
   // A team just started in New team: shown as soon as it is live (until then the picked team would snap back).
   const [justStarted, setJustStarted] = useState<string | null>(null);
@@ -439,7 +440,8 @@ export default function Shell() {
       {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
-        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered} />
+        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
+          onDailyLimit={openDailyLimit} settingsOpen={settings} />
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
@@ -473,9 +475,11 @@ export default function Shell() {
       )}
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
-        <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft}
-          onClose={() => { setCreating(false); setDraft(null); }} onStarted={startedTeam}
-          onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
+        <div inert={settings}>
+          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} onDailyLimit={openDailyLimit} settingsOpen={settings}
+            onClose={() => { setCreating(false); setDraft(null); }} onStarted={startedTeam}
+            onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
+        </div>
       )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}

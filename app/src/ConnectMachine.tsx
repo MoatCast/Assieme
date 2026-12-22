@@ -18,9 +18,8 @@ export function shortName(target: string) {
   return /^[\d.]+$/.test(host) || host.includes(":") ? host : host.split(".")[0] || target;
 }
 
-/** Paper's words while the install runs. shortcut: Paper says ~/.assieme, but the install goes into ~/.local/bin; the
- *  owner decides the sentence, so it stays here as Paper writes it. */
-export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.assieme</code> on {name} and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done.</>;
+/** Paper's words while the install runs. */
+export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.local/bin</code> on {name} and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done.</>;
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
  *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". `setUp` starts setting that target up. */

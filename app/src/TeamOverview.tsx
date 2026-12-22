@@ -8,6 +8,7 @@ import { dayKey, sentence, tokens } from "./format";
 import { useMusicianMode } from "./musicianMode";
 import Stage, { useStageShown } from "./Stage";
 import TodayTimeline from "./TeamMap";
+import { withAgent } from "./Activity";
 import { AssiemeBadge, Key, StatusMark, TextAction } from "./ui";
 import "./TeamOverview.css";
 import { clock, plural } from "./format";
@@ -139,8 +140,8 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
           {!watchOnly && <button type="button" className="overview-link" onClick={onOpenFixes}>Automatic fixes: {fixesOn ? "on" : "off"} ›</button>}
           {fixes.length > 0 && <button type="button" className="overview-link strong" onClick={onSeeAll}>See all in Activity ›</button>}
         </div>
-        {todays.filter((r) => !FIXES.includes(r.action)).slice(0, 3).map((r, i) => (
-          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{r.title}</span><span className="done"><StatusMark state="done" />Done</span></div>
+        {!fixes.length && todays.filter((r) => !FIXES.includes(r.action)).slice(0, 3).reverse().map((r, i) => (
+          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{withAgent(r.title, r.agent)}</span><span className="done"><StatusMark state="done" />Done</span></div>
         ))}
         {fixes.slice(0, 3).map((r, i) => <FixRow key={r.id ?? i} row={r} team={team} onChanged={onRefresh} />)}
         {starting && (
