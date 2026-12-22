@@ -1349,6 +1349,17 @@ pub(crate) mod tests {
         assert_eq!(got["held"], true, "{got}");
     }
 
+    /// The card with the question makes the terminal below it shorter, so the screen alone lost the question again.
+    #[test]
+    fn a_question_in_a_reply_stays_whole_on_a_short_terminal() {
+        let _env = lock(&ENV);
+        let short = format!("  docs?\n\n✻ Brewed for 3s\n{}", box_below());
+        for screen in [reply_screen(), short, box_below()] {
+            let (tools, _core, _tmp) = crew(row("idle"), &screen, &asked_in_reply());
+            assert_eq!(asked(&tools), "Should I also update the docs?", "{screen}");
+        }
+    }
+
     #[test]
     fn an_assistants_answer_is_not_the_persons_decision() {
         let _env = lock(&ENV);

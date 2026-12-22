@@ -340,7 +340,12 @@ pub(super) fn read_claude(
         // a shell that ends mid-turn: Claude Code queues its note as an attachment, not as a user row
         let queued = o.get("attachment").filter(|a| a["type"] == "queued_command");
         if let Some(prompt) = queued.map(|a| &a["prompt"]) {
-            shells_ended(agent, &prompt.as_str().map_or_else(|| prompt.to_string(), String::from));
+            let text = prompt.as_str().map_or_else(|| prompt.to_string(), String::from);
+            shells_ended(agent, &text);
+            // the person wrote mid-turn: a question at its end is for them, whoever started the turn
+            if o["attachment"]["origin"]["kind"] == "human" && wake_sender(&text).0 == HUMAN {
+                agent.turn_by = Some(HUMAN.into());
+            }
             continue;
         }
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
@@ -378,12 +383,12 @@ pub(super) fn read_claude(
                 }
             }
             if let Some(last) = texts.last() {
-                // only whether it ends with a question is kept, never the text
-                agent.asked = crate::prompts::asked_in(last).is_some();
+                // only the question it ends with is kept, never the rest of the text
+                agent.asked = crate::prompts::asked_in(last);
                 agent.ask_since = Some(ts);
             }
             if blocks.iter().any(|b| is(b, "tool_use")) {
-                (agent.asked, agent.ask_since) = (false, None);
+                (agent.asked, agent.ask_since) = (None, None);
             }
             for b in blocks.iter().filter(|b| is(b, "tool_use")) {
                 let name = b.get("name").and_then(Value::as_str);
@@ -429,7 +434,7 @@ pub(super) fn read_claude(
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
                 agent.pending.clear();
-                (agent.asked, agent.ask_since) = (false, None);
+                (agent.asked, agent.ask_since) = (None, None);
                 note_wake(agent, ts, &text);
             }
             for b in blocks.iter().filter(|b| is(b, "tool_result")) {
@@ -500,14 +505,14 @@ pub(super) fn read_codex(
                 let text = crate::adapters::joined(get(p, "content"), " ")?;
                 if !crate::adapters::injected(&text) {
                     note_wake(agent, ts, &text);
-                    (agent.asked, agent.ask_since) = (false, None);
+                    (agent.asked, agent.ask_since) = (None, None);
                 }
             }
             Some("message") if role == Some("assistant") => {
                 let text = crate::adapters::joined(get(p, "content"), " ")?;
                 let text = text.trim_end_matches(char::is_whitespace);
                 if !text.is_empty() {
-                    agent.asked = crate::prompts::asked_in(text).is_some();
+                    agent.asked = crate::prompts::asked_in(text);
                     agent.ask_since = Some(ts);
                 }
             }

@@ -409,7 +409,7 @@ pub fn asks_permission(ask_kind: &str, reported: bool, blocked: bool, special: b
     if ask_kind == "a question" {
         return menu.is_empty() || permission_menu;
     }
-    !((reported || ask_kind == "a question in its reply") && !blocked && menu.is_empty())
+    !((reported || ask_kind == status::IN_REPLY) && !blocked && menu.is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -569,7 +569,10 @@ pub fn view(
             } else if review {
                 // no buttons: its answers stay in its terminal
             } else if menu.is_empty() {
-                q = q.or_else(|| prompts::question(&screen));
+                // the log has all of it; the screen may not: the card with the question makes the terminal shorter
+                let logged = a.filter(|a| a.ask_kind == status::IN_REPLY).and_then(|a| a.asked.as_deref());
+                let logged = logged.map(|q| q.chars().take(300).collect());
+                q = q.or(logged).or_else(|| prompts::question(&screen));
                 let got = q.as_deref().and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
                 buttons = got
                     .iter()

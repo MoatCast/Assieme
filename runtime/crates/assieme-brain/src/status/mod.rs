@@ -34,6 +34,9 @@ use recent::*;
 pub use waits::stalls;
 use waits::*;
 
+/// The `ask_kind` of a turn that ended with a question in the agent's own reply.
+pub const IN_REPLY: &str = "a question in its reply";
+
 /// One agent read from its log, with its health state.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Agent {
@@ -63,7 +66,8 @@ pub struct Agent {
     pub cwd: Option<String>,
     /// The folder a Claude Code log was started in, its first `cwd`. None for Codex, whose `cwd` never moves.
     pub started_in: Option<String>,
-    pub asked: bool,
+    /// The question its last reply ends with. In memory only: the person's card shows it.
+    pub asked: Option<String>,
     pub turn_by: Option<String>,
     pub ask_kind: String,
     pub ask_since: Option<Timestamp>,
@@ -407,9 +411,9 @@ pub fn collect(
     for a in agents.iter_mut() {
         // it ended its turn with a question, in a turn a person started: the person owes an answer. No known sender
         // (the turn began before the part of the log that was read, as a long brief does) is the person too.
-        if a.state == IDLE && a.asked && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
+        if a.state == IDLE && a.asked.is_some() && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
             a.state = WAITING_ON_YOU.into();
-            a.ask_kind = "a question in its reply".into();
+            a.ask_kind = IN_REPLY.into();
             let since = a.ask_since.or(a.last).unwrap_or(now);
             a.detail = format!("asked you a question {} ago", ago(secs(now, since)));
         }
@@ -1003,6 +1007,24 @@ mod reader_tests {
         let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
             "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
         assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
+    }
+
+    #[test]
+    fn a_message_the_person_sends_mid_turn_makes_the_turn_theirs() {
+        let queued = |kind: &str, prompt: &str| {
+            json!({"type": "attachment", "timestamp": "2026-12-22T12:35:12Z",
+                "attachment": {"type": "queued_command", "origin": {"kind": kind}, "prompt": prompt}})
+        };
+        let from_builder = "<asm from=\"builder\">Please review my change.</asm>";
+        for (row, by) in [
+            (queued("human", "Should add.js stay as it is?"), HUMAN),
+            (queued("human", from_builder), "builder"), // a teammate's, typed into the terminal
+            (queued("task-notification", "<task-id>b1</task-id>"), "builder"),
+        ] {
+            let started =
+                json!({"type": "user", "timestamp": "2026-12-22T12:35:00Z", "message": {"content": from_builder}});
+            assert_eq!(claude(&[started, row.clone()]).turn_by.as_deref(), Some(by), "{row}");
+        }
     }
 
     #[test]
