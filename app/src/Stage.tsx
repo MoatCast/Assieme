@@ -52,6 +52,8 @@ const BUBBLE = 12; // the "!" bubble rises up to 11 px above the 40 × 52 sprite
 
 /** Strings and the reviewer in front; the piano and the bass at the back, as in the storyboard. */
 const BACK_ROW: Instrument[] = ["piano", "bass", "trumpet"];
+/** Their art starts in the top 3 rows of the sprite's box: the bass's and the cello's scrolls, a tall player's hair. */
+const TALL: Instrument[] = ["bass", "cello", "flute", "trumpet", "horn", "tuba"];
 
 /** Hide the stage leaves a slim "Show the stage" bar; shown by default. Follows the other windows. */
 export const STAGE_KEY = "assieme.stage";
@@ -127,10 +129,10 @@ export function seat(nodes: { role: string; group: string | null }[], instrument
   });
 }
 
-/** Where a tag's bottom edge sits, CSS px from the stage's top: on the musician's head, or above the "!" bubble of a
- *  raised hand. Never above the stage's top edge, where it would be cut off. */
+/** Where a tag's bottom edge sits, CSS px from the stage's top: on the musician's head (over the top of an instrument
+ *  that rises above it), or above the "!" bubble of a raised hand. Never above the stage's top edge, where it would be cut off. */
 export function tagBottom(s: Seat, k: number, raised: boolean): number {
-  return raised ? Math.max(TAG_H, Math.round((s.floor - 52 - BUBBLE) * k)) : Math.round((s.floor - 52 + 4) * k);
+  return Math.max(TAG_H, Math.round((s.floor - 52 + (raised ? -BUBBLE : TALL.includes(s.instrument) ? 1 : 4)) * k));
 }
 
 /** How wide each name tag may be, in CSS px at scale k, so no two tags overlap: half the gap to the nearest tag on a
@@ -143,7 +145,7 @@ export function tagRoom(seats: Seat[], k: number, raised: ReadonlySet<string> = 
       if (t === s || Math.abs(tagY(t) - tagY(s)) >= TAG_H) continue;
       room = Math.min(room, Math.abs(t.x - s.x) * k - 4); // two tags each this wide meet halfway, 4 px apart
     }
-    if (Math.abs((COND.y - 45 + 2) * k - tagY(s)) < TAG_H) room = Math.min(room, 2 * ((COND.x - s.x - 20) * k - ASSIEME_TAG / 2 - 4));
+    if (Math.abs((COND.y - 45) * k - tagY(s)) < TAG_H) room = Math.min(room, 2 * ((COND.x - s.x - 20) * k - ASSIEME_TAG / 2 - 4));
     return Math.max(24, Math.floor(room));
   });
 }
@@ -293,6 +295,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   }, [moving, focus, JSON.stringify(edges), seats]);
 
   const dim = (role: string) => {
+    if (raised.has(role)) return false; // who needs you stays lit, whoever is in focus
     if (hoverGroup) return groupOf.get(role) !== hoverGroup;
     return !!focus && role !== focus && !mates?.has(role);
   };
@@ -322,12 +325,9 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
         })}
         <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={45}
           style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
-        {notes.map((p, i) => (  // whole art pixels: the stage never smooths its art
-          <img key={i} className="stage-note" src={note} alt="" width={10} height={14} style={{ left: Math.round(p.x - 5), top: Math.round(p.y - 7) }} />
-        ))}
       </div>
       {signs.map((g) => (g.name === hoverGroup ? null : (
-        <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: px(BACK - 52) - 26 }}
+        <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: Math.max(0, px(BACK - 52) - 26) }}
           onMouseEnter={() => setHoverGroup(g.name)} onFocus={() => setHoverGroup(g.name)} onClick={() => onOpenGroup?.(g.name)}>
           {g.name} <span>· {g.count}</span>
         </button>
@@ -335,7 +335,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
       {seats.map((s, i) => [s, room[i]] as const).filter(([s]) => tagShown(s)).map(([s, max]) => {
         const mate = mates?.get(s.role);
         return (
-          <span key={s.role} className="stage-tag-slot" style={{ left: x0 + px(s.x + 20), top: tagBottom(s, k, raised.has(s.role)) }}>
+          <span key={s.role} className={`stage-tag-slot${s.role === focus ? " focus" : ""}`} style={{ left: x0 + px(s.x + 20), top: tagBottom(s, k, raised.has(s.role)) }}>
             {mate && s.role !== focus && (
               <span className="stage-chips">
                 {mate.sent > 0 && <span className="stage-chip">sent {mate.sent}</span>}
@@ -345,15 +345,21 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
             )}
             <button type="button" className={`stage-tag${s.role === selected ? " selected" : ""}`} aria-pressed={s.role === selected}
               onMouseEnter={() => setHover(s.role)} onFocus={() => setHover(s.role)} onBlur={() => setHover(null)}
-              onClick={() => onSelect?.(s.role)} style={max < TAG_MAX ? { maxWidth: max } : undefined}>
+              onClick={() => onSelect?.(s.role)} style={max < TAG_MAX && s.role !== focus ? { maxWidth: max } : undefined}>{/* in focus: its whole name, over its neighbours */}
               <span className="stage-tag-name">{s.role}</span>
             </button>
           </span>
         );
       })}
-      {nodes.length > 0 && <span className="stage-tag-slot" style={{ left: x0 + px(COND.x), top: px(COND.y - 45 + 2) }}>
+      {nodes.length > 0 && <span className="stage-tag-slot" style={{ left: x0 + px(COND.x), top: px(COND.y - 45) }}>
         <span className="stage-tag assieme"><AssiemeBadge />Assieme</span>
       </span>}
+      {/* Notes fly over the tags. Whole art pixels: the stage never smooths its art. */}
+      <div className="stage-art stage-notes" style={{ transform: `scale(${k})`, left: x0 }} aria-hidden="true">
+        {notes.map((p, i) => (
+          <img key={i} className="stage-note" src={note} alt="" width={10} height={14} style={{ left: Math.round(p.x - 5), top: Math.round(p.y - 7) }} />
+        ))}
+      </div>
     </div>
   );
 }

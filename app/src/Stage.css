@@ -1,14 +1,15 @@
 /* Paper "Main window: team overview", node "Stage (band and Assieme conducting, 2x)": the 445 × 100 art scaled to the
    panel's width, name tags drawn over it at their real size. */
-.stage { position: relative; width: 100%; overflow: clip; flex-shrink: 0; }
+.stage { position: relative; isolation: isolate; width: 100%; overflow: clip; flex-shrink: 0; }
 .stage-art { position: absolute; left: 0; top: 0; width: 445px; height: 100px; transform-origin: 0 0; image-rendering: pixelated; }
 .stage-art img { position: absolute; image-rendering: pixelated; user-select: none; }
 .stage-backdrop { left: 0; top: 0; }
-.stage-player { position: absolute; display: block; width: 40px; height: 52px; transition: opacity 0.2s; }
-.stage-player.done { opacity: 0.8; }
-.stage-player.dim, .stage-conductor.dim { opacity: 0.35; }
-.stage-conductor { transition: opacity 0.2s; }
-.stage-note { pointer-events: none; }
+/* Brightness, not opacity: the floor and the players behind must not show through a player. */
+.stage-player { position: absolute; display: block; width: 40px; height: 52px; transition: filter 0.2s; }
+.stage-player.done { filter: brightness(0.8); }
+.stage-player.dim, .stage-conductor.dim { filter: brightness(0.4); }
+.stage-conductor { transition: filter 0.2s; }
+.stage-notes { z-index: 2; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .stage-player, .stage-conductor, .stage-tag-slot { transition: none; } }
 
 .stage-tag-slot { position: absolute; display: flex; flex-direction: column; align-items: center; gap: var(--spacing-1); transform: translate(-50%, -100%);
@@ -16,6 +17,8 @@
 .stage-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); height: 24px; box-sizing: border-box; padding: 0 var(--spacing-2); border: 0;
   border-radius: var(--radius-key-sm); background: var(--color-key-secondary); box-shadow: 0 2px 0 var(--color-key-secondary-edge);
   color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-code); cursor: pointer; }
+/* The tag in focus shows its whole name, over its neighbours. */
+.stage-tag-slot.focus { z-index: 1; }
 /* A long name ends in "…" so the tag stays over its player; the full name is the button's text (no title tooltip: it drew a second tag). */
 .stage-tag { max-width: 128px; }
 .stage-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
