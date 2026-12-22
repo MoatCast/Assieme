@@ -1077,6 +1077,24 @@ mod reader_tests {
         assert_eq!(actions("codex", &codex), ["Ran the tests: 41 passed, 1 failed"]);
     }
 
+    /// The person said no three times: the agent did not fail three times, so it is not going in circles.
+    #[test]
+    fn a_command_the_person_refused_is_no_failure() {
+        let failures = |denied: bool| {
+            let mut a = Agent::new("c", "claude-code", Path::new("/x.jsonl"));
+            let lines = [
+                json!({"type": "assistant", "timestamp": "2026-12-22T00:03:20Z", "message": {"content": [
+                    {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "date"}}]}}),
+                json!({"type": "user", "timestamp": "2026-12-22T00:03:27Z", "toolDenialBeforeRun": denied, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "a", "is_error": true,
+                     "content": "The user doesn't want to proceed with this tool use. The tool use was rejected."}]}}),
+            ];
+            read_claude(&mut a, &rows(&lines), false, &|_: &str| vec![], &RefCell::new(vec![])).unwrap();
+            a.failures.len()
+        };
+        assert_eq!((failures(true), failures(false)), (0, 1));
+    }
+
     /// A command that waits for the person's permission has not run, so the history leaves it out.
     #[test]
     fn a_step_that_waits_for_permission_is_left_out() {

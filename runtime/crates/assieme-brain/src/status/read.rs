@@ -457,7 +457,8 @@ pub(super) fn read_claude(
                     let rules = rules_for(agent.cwd.as_deref().unwrap_or(""));
                     let (why, advice) = crate::rules::explain(&out, &name, &cmd, &rules, None);
                     agent.refused.push(Refusal { at: ts, label, why, advice });
-                } else if name == "Bash" {
+                } else if name == "Bash" && !get_true(Some(o), "toolDenialBeforeRun") {
+                    // a command the person said no to never ran, so it is no failure to go in circles on
                     note_failure(agent, &out, ts, &label);
                 }
             }

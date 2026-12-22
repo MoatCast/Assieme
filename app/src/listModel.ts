@@ -181,7 +181,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
-      const r = n ? reviewRow(p.role, n) : { line: p.detail || "Finished" };
+      const r = n ? reviewRow(p.role, n) : { line: plain(p.detail || "Finished") };
       // a fix's line leads while it is fresh; the review's facts come back after it
       done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n ? "ink" : "mute"), "done",
         { ...(lead ? {} : r), at: r.at, review: n || null }));

@@ -146,6 +146,11 @@ fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
     }
 }
 
+/// `cap`, but a sentence that starts with the agent's name keeps the name as it is.
+fn cap_but(role: &str, text: &str) -> String {
+    if text.starts_with(role) { text.into() } else { cap(text) }
+}
+
 fn cap(text: &str) -> String {
     let mut c = text.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
@@ -682,7 +687,7 @@ pub fn view(
                     p["fix"] = fix(role, vec![button(role, "reply", "Reply", None, "")], note, None);
                 }
             } else if state == STUCK || state == WAITING {
-                p["detail"] = json!(cap(if detail.is_empty() { &said } else { detail }));
+                p["detail"] = json!(cap_but(role, if detail.is_empty() { &said } else { detail }));
                 let verb = if state == STUCK { "seems stuck" } else { "has work waiting" };
                 let more = if detail.is_empty() { String::new() } else { format!(": {detail}") };
                 strip.push(json!({"role": role, "state": state, "text": format!("{role} {verb}{more}")}));
@@ -696,7 +701,7 @@ pub fn view(
                     _ => "Tell it to stop retrying",
                 });
                 if p["detail"] == "" {
-                    p["detail"] = json!(cap(&said));
+                    p["detail"] = json!(cap_but(role, &said));
                 }
                 let mut b = button(role, "action", label, s["message"].as_str(), "");
                 b["action"] = json!(action);
@@ -1576,5 +1581,11 @@ mod permission_tests {
                 "{kind:?} reported={reported} blocked={blocked} special={special} {menu:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_sentence_that_starts_with_the_agents_name_keeps_it() {
+        assert_eq!(cap_but("builder-1", "builder-1 is going in circles"), "builder-1 is going in circles");
+        assert_eq!(cap_but("builder-1", "it stopped"), "It stopped");
     }
 }
