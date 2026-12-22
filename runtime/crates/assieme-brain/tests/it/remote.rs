@@ -1,0 +1,168 @@
+//! Another machine, through a fake core: how it is named, checked, updated, removed, and what its team shows here.
+use crate::testkit::{FakeCore, Temp, wait_until};
+use assieme_brain::remote::Remotes;
+use assieme_brain::runtime::Runtime;
+use assieme_brain::server::{By, Call, Handlers};
+use assieme_core::put;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+use std::time::Duration;
+
+struct Mac {
+    core: FakeCore,
+    remotes: Arc<Remotes>,
+    tmp: Temp,
+}
+
+/// A Mac whose core knows `box` (reached at `target`), where the team `shop` runs. `there` answers a brain call there.
+fn mac(target: &str, there: fn(&str) -> Value) -> Mac {
+    let tmp = Temp::new();
+    tmp.set_env();
+    let sock = tmp.0.join("core.sock");
+    let machine = json!({"name": "box", "target": target, "session": "assieme", "state": "connected"});
+    let labels = json!({"assieme.team": "shop", "assieme.role": "builder"});
+    let core = FakeCore::start(
+        &sock,
+        [
+            ("machine.list", json!({"machines": [machine]})),
+            ("machine.add", machine.clone()),
+            ("machine.connect", machine),
+            ("terminal.kill", json!({})),
+            ("terminal.run", json!({"address": "box/t9"})),
+            ("terminal.list", json!({"terminals": [{"address": "box/t1", "state": "live", "labels": labels}]})),
+        ]
+        .into(),
+    );
+    core.answer_each("machine.exec", move |_, p| {
+        let line = p["line"].as_str().unwrap_or_default();
+        let method = line.split(" call ").nth(1).unwrap_or_default();
+        let out = json!({"result": there(method)}).to_string();
+        json!({"code": 0, "stdout": put::encode(out.as_bytes()), "stderr": "", "timed_out": false})
+    });
+    let remotes = Arc::new(Remotes::new(Runtime::new("assieme", Some(sock))));
+    Mac { core, remotes, tmp }
+}
+
+impl Mac {
+    fn ask(&self, handlers: &Handlers, method: &str, params: Value) -> Result<Value, String> {
+        let h = handlers.iter().find(|h| h.0 == method).unwrap_or_else(|| panic!("{method}"));
+        (h.1)(params, &Call { by: By::You }).map_err(|e| e.message)
+    }
+
+    fn machine(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.ask(&Remotes::handlers(self.remotes.clone()), method, params)
+    }
+
+    /// A program on this process's PATH, first.
+    fn program(&self, name: &str, script: &str) {
+        let bin = self.tmp.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: nextest runs each integration test in its own process
+        unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())) };
+    }
+}
+
+/// The sheet's port field gives `user@host:2222`, which ssh reads as a host name: every step uses the form ssh takes,
+/// so a machine added once is found again.
+#[test]
+fn a_port_typed_by_hand_reaches_ssh() {
+    let m = mac("ssh://dev@127.0.0.1:2222", |_| json!("x"));
+    let got = m.machine("remote.test", json!({"target": "dev@127.0.0.1:2222"})).unwrap();
+    assert_eq!(got["name"], "box");
+    assert!(m.core.calls("machine.add").is_empty(), "it is known already");
+}
+
+/// The command that removes an old key names the host as known_hosts does, with a port that is not 22.
+#[test]
+fn a_changed_key_is_named_as_known_hosts_names_it() {
+    let m = mac("elsewhere", |_| Value::Null);
+    m.core.refuse("machine.add", "unreachable", "cannot reach it: REMOTE HOST IDENTIFICATION HAS CHANGED!");
+    let known = |target: &str| m.machine("remote.test", json!({"target": target})).unwrap()["known_as"].clone();
+    assert_eq!(known("dev@127.0.0.1:1"), "[127.0.0.1]:1");
+}
+
+/// Update it: a connected machine with another version of Assieme gets this one; a current one is left alone.
+#[test]
+fn setting_up_a_connected_machine_updates_an_older_assieme() {
+    for (there, updates) in
+        [((|_: &str| json!("0.0.1")) as fn(&str) -> Value, 1), (|_: &str| json!(assieme_brain::remote::VERSION), 0)]
+    {
+        let m = mac("box", there);
+        let log = m.tmp.0.join("asm.log");
+        m.program("asm", &format!("echo \"$@\" >> {}\necho '{{}}'", log.display()));
+        m.machine("remote.setup", json!({"target": "box"})).unwrap();
+        let job = || m.machine("remote.job", json!({"target": "box"})).unwrap()["job"].clone();
+        wait_until("the setup", Duration::from_secs(10), || job()["done"] == true);
+        assert_eq!(job()["error"], Value::Null);
+        let ran = std::fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(ran.matches("machine update box").count(), updates, "{ran}");
+    }
+}
+
+/// Remove says so when the core kept the machine, instead of answering ok.
+#[test]
+fn a_machine_that_was_not_removed_is_an_error() {
+    let m = mac("box", |_| Value::Null);
+    m.core.refuse("machine.rm", "machine_unknown", "unknown machine \"bax\"");
+    assert!(m.machine("remote.forget", json!({"machine": "bax"})).unwrap_err().contains("bax"));
+    m.core.answer("machine.rm", json!({"removed": "box"}));
+    assert_eq!(m.machine("remote.forget", json!({"machine": "box"})).unwrap()["ok"], true);
+}
+
+fn wrapped(m: &Mac, name: &'static str) -> Handlers {
+    Remotes::wrap(m.remotes.clone(), vec![(name, Box::new(|_, _| Ok(json!([]))))])
+}
+
+/// A preview on another machine is listed here, at an address on this Mac that reaches it, once that address answers.
+#[test]
+fn a_preview_there_opens_at_an_address_here() {
+    let m = mac(
+        "box",
+        |_| json!([{"team": "shop", "role": "builder", "state": "running", "url": "http://localhost:5173", "port": 5173}]),
+    );
+    let log = m.tmp.0.join("ssh.log");
+    // stands in for ssh: listens on the -L port until it is stopped
+    let script = format!(
+        "echo \"$@\" >> {}\nfor a in \"$@\"; do case $a in 127.0.0.1:*) p=${{a#*:}}; p=${{p%%:*}};; esac; done\nexec nc -lk 127.0.0.1 $p",
+        log.display()
+    );
+    m.program("fake-ssh", &script);
+    // SAFETY: as in `program`
+    unsafe { std::env::set_var("ASM_SSH", m.tmp.0.join("bin/fake-ssh")) };
+    let list = wrapped(&m, "preview.list");
+    let row = || m.ask(&list, "preview.list", json!({})).unwrap()[0].clone();
+    let first = row();
+    assert_eq!((&first["machine"], &first["role"]), (&json!("box"), &json!("builder")));
+    wait_until("the forwarded port", Duration::from_secs(10), || row()["state"] == "running");
+    let r = row();
+    let port = r["port"].as_u64().unwrap();
+    assert_eq!(r["url"], format!("http://localhost:{port}"));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port as u16)).is_ok());
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(ran.lines().count(), 1, "one connection, kept: {ran}");
+    assert!(ran.contains(&format!("127.0.0.1:{port}:localhost:5173 box")), "{ran}");
+}
+
+/// A connection that can't be made says why, once, instead of starting for ever.
+#[test]
+fn a_preview_there_that_cannot_be_reached_says_why() {
+    let m = mac("box", |_| json!([{"team": "shop", "role": "builder", "state": "running", "port": 5173}]));
+    m.program("fake-ssh", "echo 'Permission denied (publickey).' >&2; exit 255");
+    // SAFETY: as in `program`
+    unsafe { std::env::set_var("ASM_SSH", m.tmp.0.join("bin/fake-ssh")) };
+    let list = wrapped(&m, "preview.list");
+    let row = || m.ask(&list, "preview.list", json!({})).unwrap()[0].clone();
+    wait_until("the refusal", Duration::from_secs(10), || row()["state"] == "failed");
+    assert!(row()["output"].as_str().unwrap().contains("Permission denied"));
+}
+
+/// The claim check of a team there is chosen and answered there, and says which machine it is about.
+#[test]
+fn a_claim_check_there_names_its_machine() {
+    let m = mac("box", |_| json!({"sources": []}));
+    let sources = wrapped(&m, "reviewer.sources");
+    assert_eq!(m.ask(&sources, "reviewer.sources", json!({"team": "shop"})).unwrap()["machine"], "box");
+}

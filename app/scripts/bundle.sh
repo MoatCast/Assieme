@@ -17,6 +17,9 @@ check() {
 build_core() {
   # Cargo is incremental, so this is quick once built. release.sh signs the bundle again with the Developer ID.
   rt="$repo/runtime"
+  # what a connected machine's Assieme is compared with: the runtime's own version stays the same between releases
+  ASSIEME_VERSION=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repo/app/src-tauri/tauri.conf.json" | head -1)
+  export ASSIEME_VERSION
   zig="${ZIG:-$HOME/.local/share/assieme-dev/zig-0.16.0/zig}"
   (cd "$rt" && ZIG="$zig" cargo build --locked --release -p asm && ZIG="$zig" just linux)
   rm -rf "$res/asm" "$res/asm-bin" && mkdir -p "$res/asm" "$res/asm-bin"

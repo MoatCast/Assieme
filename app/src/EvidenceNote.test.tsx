@@ -132,9 +132,29 @@ test("offers the choice once with the default source selected", async () => {
   expect(screen.getByRole("button", { name: "Check claims" })).toHaveClass("ui-key-secondary", "ui-key-sm");
   fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
   await flush();
-  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" });
+  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" });
   expect(screen.queryByText("Check what agents say against what they did?")).toBeNull();
   expect(screen.getByText(is("Checking what tester said…"))).toBeInTheDocument();
+});
+
+test("for a team on another machine the choice is asked, made and named there", async () => {
+  b.reviewerNote.mockResolvedValue({ ...NOTE, claims_state: "choose", source: null, machine: "gpu-box" });
+  b.reviewerSources.mockResolvedValue({ sources: [{ kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" }], machine: "gpu-box" });
+  await show();
+  expect(b.reviewerSources).toHaveBeenCalledWith("shop");
+  expect(screen.getByRole("radio", { name: /LM Studio on gpu-box/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "server", base: "http://127.0.0.1:1234", model: "qwen3-32b" });
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  await flush();
+  expect(b.reviewerLater).toHaveBeenCalledWith("shop");
+});
+
+test("the source of a note from another machine names that machine", async () => {
+  b.reviewerNote.mockResolvedValue({ ...READY, source: "LM Studio on this Mac", machine: "gpu-box" });
+  await show();
+  expect(screen.getByRole("button", { name: "LM Studio on gpu-box" })).toBeInTheDocument();
 });
 
 test("Not now calls reviewerLater", async () => {
@@ -156,7 +176,7 @@ test("the reopened choice selects the source in use", async () => {
   expect(screen.getByRole("radio", { name: /LM Studio on this Mac/ })).toHaveAttribute("aria-checked", "false");
   fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
   await flush();
-  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "claude" });
+  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "claude" });
 });
 
 test("the source link reopens the choice", async () => {
@@ -167,7 +187,7 @@ test("the source link reopens the choice", async () => {
   fireEvent.click(screen.getByRole("radio", { name: /Your Claude plan/ }));
   fireEvent.click(screen.getByRole("button", { name: "Check claims" }));
   await flush();
-  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "claude" });
+  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "claude" });
   expect(b.reviewerLater).not.toHaveBeenCalled();
 });
 
@@ -178,7 +198,7 @@ test("Not now on the reopened choice turns claim checks off", async () => {
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   await flush();
-  expect(b.reviewerChoose).toHaveBeenCalledWith({ kind: "none" });
+  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "none" });
   expect(b.reviewerLater).toHaveBeenCalled();
   expect(screen.queryByText(is("What tester said"))).toBeNull();
 });

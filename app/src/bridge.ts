@@ -754,6 +754,8 @@ export type ReviewerNote = {
   facts: Fact[];
   claims: CheckedClaim[] | null;
   claims_state: "pending" | "ready" | "off" | "choose" | "skipped";
+  /** The team's machine when it isn't this Mac: "this Mac" in `source` is that machine. */
+  machine?: string;
   reason: "cap" | "plan_limit" | "failed" | "unreachable" | "invalid" | null;
   source: string | null;
   /** The Claude plan's daily limit of checks. */
@@ -777,11 +779,13 @@ export const reviewerStep = (team: string, role: string, tip: string, row: numbe
   call<ReviewerStep>("reviewer.step", { team, role, tip, row });
 export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null) =>
   call<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
-/** Probes model servers on this Mac and the paired computer, so it can take a few seconds. */
-export const reviewerSources = () => call<{ sources: ReviewerSource[] }>("reviewer.sources", {}, 30);
+// The team says whose service answers: a team on another machine is checked there, with that machine's own choice.
+/** Probes model servers on that machine and the paired computer, so it can take a few seconds. */
+export const reviewerSources = (team: string) => call<{ sources: ReviewerSource[] }>("reviewer.sources", { team }, 30);
 /** `{kind: "none"}` turns claim checks off. */
-export const reviewerChoose = (source: ReviewerSource | { kind: "none" }) => call<{ source: ReviewerSource }>("reviewer.choose", { source });
-export const reviewerLater = () => call<Record<string, never>>("reviewer.later", {});
+export const reviewerChoose = (team: string, source: ReviewerSource | { kind: "none" }) =>
+  call<{ source: ReviewerSource }>("reviewer.choose", { team, source });
+export const reviewerLater = (team: string) => call<Record<string, never>>("reviewer.later", { team });
 
 // ---- Previews
 /** One agent's live preview: its dev server in its worktree. `needs_command` asks the person how the project starts. */

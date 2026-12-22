@@ -1,8 +1,8 @@
 //! Import from herdr: a saved herdr workspace or a launch script, as a New team draft.
 //!
 //! Read-only: herdr's files are only read, and nothing is started. What doesn't map is said in the draft's `notes`,
-//! one plain sentence per kind with the agents it is about, instead of being dropped. A team running in herdr is no
-//! longer read (it needed `hc`, which is trimmed from the port).
+//! one plain sentence per kind with the agents it is about, instead of being dropped. A running team is read from
+//! what herdr saved too; whether it still runs is read from the processes.
 use crate::prelude::*;
 use crate::rules::home;
 use crate::util::{base_name, dir_name};
@@ -1073,10 +1073,56 @@ fn script_member(tool: &str, ws: &[Word]) -> Member {
 
 /// Every herdr team on this Mac that can be imported: the workspaces herdr saved.
 pub fn find() -> Value {
-    find_in(&config_dir())
+    find_in(&config_dir(), &running())
 }
 
-fn find_in(cfg: &Path) -> Value {
+/// The folders where an agent runs in a terminal herdr holds.
+fn running() -> BTreeSet<String> {
+    let agents = crate::bringover::running_agents();
+    if agents.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut ps = std::process::Command::new("ps");
+    ps.args(["-axo", "pid=,ppid=,comm="]);
+    let listed = crate::setup::run(ps, None, crate::bringover::LIMIT).ok().flatten();
+    under_herdr(&agents, &listed.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned()))
+}
+
+/// The folders of the agents with herdr among their parents, from `ps` lines of a process, its parent and its program.
+fn under_herdr(agents: &[crate::bringover::Proc], ps: &str) -> BTreeSet<String> {
+    let parents: BTreeMap<i32, (i32, bool)> = ps
+        .lines()
+        .filter_map(|l| {
+            let (pid, rest) = l.trim_start().split_once(' ')?;
+            let (parent, program) = rest.trim_start().split_once(' ')?;
+            Some((pid.parse().ok()?, (parent.parse().ok()?, base_name(program.trim()).starts_with("herdr"))))
+        })
+        .collect();
+    let held = |mut pid: i32| {
+        for _ in 0..64 {
+            match parents.get(&pid) {
+                Some((_, true)) => return true,
+                Some((parent, _)) => pid = *parent,
+                None => return false,
+            }
+        }
+        false
+    };
+    agents.iter().filter(|a| held(a.pid)).map(|a| crate::quiet::real(&a.cwd)).collect()
+}
+
+/// A workspace's name, else its folder's.
+fn label_of(ws: &Value) -> String {
+    let folder = base_name(ws["identity_cwd"].as_str().unwrap_or("").trim_end_matches('/')).to_string();
+    let named = ws["custom_name"].as_str().filter(|n| !n.is_empty()).map(String::from);
+    named.or(Some(folder).filter(|f| !f.is_empty())).unwrap_or("workspace".into())
+}
+
+fn is_running(ws: &Value, running: &BTreeSet<String>) -> bool {
+    agent_panes(ws).iter().filter_map(|p| p["cwd"].as_str()).any(|c| running.contains(&crate::quiet::real(c)))
+}
+
+fn find_in(cfg: &Path, running: &BTreeSet<String>) -> Value {
     let mut teams = vec![];
     for (session, workspaces) in sessions(cfg) {
         for ws in &workspaces {
@@ -1084,15 +1130,11 @@ fn find_in(cfg: &Path) -> Value {
             if panes.is_empty() {
                 continue;
             }
-            let folder = ws["identity_cwd"].as_str().unwrap_or("");
-            let label = ws["custom_name"].as_str().filter(|n| !n.is_empty()).map(String::from);
-            let label =
-                label.or_else(|| Some(base_name(folder.trim_end_matches('/')).to_string()).filter(|b| !b.is_empty()));
             teams.push(json!({
                 "id": format!("saved:{session}:{}", as_text(&ws["id"])),
-                "label": label.unwrap_or("workspace".into()),
+                "label": label_of(ws),
                 "where": format!("Saved in herdr{}", if session == "default" { String::new() } else { format!(", session {session}") }),
-                "agents": panes.len(), "running": false,
+                "agents": panes.len(), "running": is_running(ws, running),
             }));
         }
     }
@@ -1101,10 +1143,10 @@ fn find_in(cfg: &Path) -> Value {
 
 /// The New team draft for one source from `find`, or `script:<path>`.
 pub fn draft(source: &str) -> Result<Value, BrainError> {
-    draft_with(&Env::real(), source, &config_dir())
+    draft_with(&Env::real(), source, &config_dir(), &running())
 }
 
-fn draft_with(env: &Env, source: &str, cfg: &Path) -> Result<Value, BrainError> {
+fn draft_with(env: &Env, source: &str, cfg: &Path, running: &BTreeSet<String>) -> Result<Value, BrainError> {
     let (kind, rest) = source.split_once(':').unwrap_or((source, ""));
     match kind {
         "saved" => {
@@ -1112,7 +1154,10 @@ fn draft_with(env: &Env, source: &str, cfg: &Path) -> Result<Value, BrainError> 
             for (name, workspaces) in sessions(cfg) {
                 for ws in workspaces.iter().filter(|_| name == session) {
                     if as_text(&ws["id"]) == ws_id {
-                        return Ok(from_workspace(env, ws));
+                        let mut draft = from_workspace(env, ws);
+                        draft["label"] = json!(label_of(ws));
+                        draft["running"] = json!(is_running(ws, running).then(|| label_of(ws)));
+                        return Ok(draft);
                     }
                 }
             }

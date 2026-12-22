@@ -65,8 +65,9 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
 
 const lastIn = <T extends Preset & { project?: string }>(l: T | null, folder: string) => (l && l.project === folder ? l : null);
 
-export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit, settingsOpen }: {
-  clis: Clis | null; draft?: TeamDraft | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
+export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit, settingsOpen }: {
+  /** on: the machine it opens on, from Connect a machine; null: this Mac. */
+  clis: Clis | null; draft?: TeamDraft | null; on?: string | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
   /** Settings › daily limit, for Team and start's "Change" (Paper 5, 5h); without it the footer leaves the link off. */
   onDailyLimit?: () => void;
@@ -91,7 +92,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
     const all = lastIn(p.last, p.recent?.[0] ?? "") ?? first;
     if (all) { setChosen(all.id); setRoles(fit(all.roles, s?.defaults ?? null)); }
-    if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
+    if (on) changeMachine(on);
+    else if (!loadDraft() && p.recent?.[0]) void use(p.recent[0]);
   });
   // the chosen machine didn't answer: kept apart from the folder check, which a chosen folder clears
   const [machineError, setMachineError] = useState("");
@@ -376,9 +378,10 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     setStartDetail("");
     setDirtyCopy(null);
     try {
-      const brought = imported?.from === "bringover" ? {
-        scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [],
-        origin: { tool: imported.tool ?? "", label: imported.label ?? "" },
+      // origin: Activity records the import, with its Undo
+      const brought = imported ? {
+        ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [] }),
+        origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
       } : {};
       const f = { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
         ...(teamName.trim() ? { name: teamName.trim() } : {}) };

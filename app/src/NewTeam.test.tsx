@@ -333,6 +333,23 @@ test("a remote machine's project is typed for it, checked there and started ther
   expect(b.startTeam).not.toHaveBeenCalled();
 });
 
+test("opened for a machine, it starts there and leaves this Mac's last project out", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box" }]);
+  rm.remoteCheck.mockResolvedValue({ agents: { claude: { installed: true, signed_in: true } } });
+  await open({ on: "gpu-box" });
+  screen.getByRole("button", { name: "Machine: gpu-box" });
+  expect(b.checkProject).not.toHaveBeenCalled();
+  expect((screen.getByLabelText("Project folder") as HTMLInputElement).value).toBe("");
+});
+
+test("a herdr import is recorded when it starts, so Activity can undo it", async () => {
+  await open({ draft: { id: "d", why: "", project: "/Users/me/shop", task: "Fix login", roles: [r("builder", { kind: "builder" })],
+    practices: {}, from: "herdr", label: "shop-api", tool: "herdr", notes: [] } });
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].origin).toEqual({ tool: "herdr", label: "shop-api" });
+});
+
 test("a machine that can't be reached says so, and still says so once a folder is typed", async () => {
   rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
   rm.remoteCheck.mockRejectedValue(new Error("ssh: connect to host gpu-box: Connection refused"));

@@ -117,3 +117,10 @@ fn a_script_line_shows_the_file_it_runs() {
     assert_eq!(script_text(project, "npm run dev"), None);
     assert_eq!(script_text(project, "sh ../outside.sh"), None, "never a file outside the project");
 }
+
+/// The Activity row says where the agents work: herdr's get new copies, the others keep their folders.
+#[test]
+fn the_import_row_says_where_its_agents_work() {
+    assert_eq!(where_they_work(&["/w/a"], "Conductor"), "Its agents work in the folders they had in Conductor.");
+    assert_eq!(where_they_work(&[], "herdr"), "Its agents work in new copies. The files herdr had stay as they are.");
+}

@@ -69,7 +69,7 @@ impl Reach<'_> {
             cmd.arg("-c").arg(format!("{} \"$1\"", self.target)).arg("sh").arg(line);
             return cmd;
         }
-        let mut cmd = ssh(paths, self.target, extra);
+        let mut cmd = ssh(&paths.socket, self.target, extra);
         if std::env::var_os("ASM_SSH").is_none() {
             cmd.arg("-T");
         }
@@ -154,11 +154,11 @@ pub fn check_target(to: Reach) -> Result<(), RpcError> {
 
 /// One login per target, shared: a person logs in once in a terminal (codes,
 /// passwords), and the core's connections ride that login. Short, private path.
-fn control_path(paths: &crate::paths::Paths, target: &str) -> std::path::PathBuf {
+fn control_path(socket: &Path, target: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     target.hash(&mut h);
-    paths.socket.parent().expect("socket has a dir").join(format!("ssh-{:012x}", h.finish() & 0xffff_ffff_ffff))
+    socket.parent().expect("socket has a dir").join(format!("ssh-{:012x}", h.finish() & 0xffff_ffff_ffff))
 }
 
 /// `ssh` riding the shared login when there is one, with `extra` options; or
@@ -166,13 +166,13 @@ fn control_path(paths: &crate::paths::Paths, target: &str) -> std::path::PathBuf
 /// command. Only `login` creates the shared login: one made by the line (or
 /// an install) would end with it, and take every connection riding it along
 /// (an update restarting asm there ended its own upload that way).
-fn ssh(paths: &crate::paths::Paths, target: &str, extra: &[&str]) -> std::process::Command {
+fn ssh(socket: &Path, target: &str, extra: &[&str]) -> std::process::Command {
     if let Some(fake) = std::env::var_os("ASM_SSH") {
         return std::process::Command::new(fake);
     }
     let mut ssh = std::process::Command::new("ssh");
     let master = if extra.iter().any(|o| o.starts_with("ControlPersist")) { "auto" } else { "no" };
-    ssh.arg("-S").arg(control_path(paths, target)).args(["-o", &format!("ControlMaster={master}")]);
+    ssh.arg("-S").arg(control_path(socket, target)).args(["-o", &format!("ControlMaster={master}")]);
     for option in extra {
         ssh.args(["-o", option]);
     }
@@ -189,7 +189,7 @@ pub fn login(paths: &crate::paths::Paths, to: Reach) -> Result<(), RpcError> {
         return Ok(());
     }
     paths.create_dirs().map_err(|e| RpcError::internal(e.to_string()))?;
-    let mut cmd = ssh(paths, target, &["BatchMode=no", "ControlPersist=600"]);
+    let mut cmd = ssh(&paths.socket, target, &["BatchMode=no", "ControlPersist=600"]);
     cmd.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never").arg(target).arg("exit");
     match cmd.status() {
         Ok(s) if s.success() => Ok(()),
@@ -202,8 +202,35 @@ pub fn login(paths: &crate::paths::Paths, to: Reach) -> Result<(), RpcError> {
 pub fn logout(paths: &crate::paths::Paths, to: Reach) {
     let target = to.target;
     if std::env::var_os("ASM_SSH").is_none() && !to.via {
-        let mut cmd = ssh(paths, target, &[]);
+        let mut cmd = ssh(&paths.socket, target, &[]);
         cmd.args(["-O", "exit", target])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = cmd.status();
+    }
+}
+
+/// This Mac's port `here`, carried to port `there` on the target until the command's stdin closes. `socket` is the
+/// core's: a shared login beside it is used.
+pub fn forward(socket: &Path, target: &str, here: u16, there: u16) -> std::process::Command {
+    let options = [
+        "BatchMode=yes",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=15",
+        "ExitOnForwardFailure=yes",
+        "LogLevel=ERROR", // a line for each refused connection would fill the pipe nobody reads
+    ];
+    let mut cmd = ssh(socket, target, &options);
+    cmd.args(["-L", &format!("127.0.0.1:{here}:localhost:{there}"), target, "cat"]);
+    cmd
+}
+
+/// Ends a [`forward`] that rode the shared login: the login keeps the port open after the command has ended.
+pub fn end_forward(socket: &Path, target: &str, here: u16, there: u16) {
+    if std::env::var_os("ASM_SSH").is_none() && control_path(socket, target).exists() {
+        let mut cmd = ssh(socket, target, &[]);
+        cmd.args(["-O", "cancel", "-L", &format!("127.0.0.1:{here}:localhost:{there}"), target])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

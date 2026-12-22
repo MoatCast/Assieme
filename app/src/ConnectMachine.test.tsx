@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const r = vi.hoisted(() => ({
   remoteHosts: vi.fn(), remoteTest: vi.fn(), remoteSetup: vi.fn(), remoteJob: vi.fn(), remoteTerminal: vi.fn(),
-  remoteTrustHost: vi.fn(), remoteInstallProgress: vi.fn(), remoteInstallStop: vi.fn(),
+  remoteTrustHost: vi.fn(), remoteForget: vi.fn(), remoteInstallProgress: vi.fn(), remoteInstallStop: vi.fn(),
 }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...r }));
 // remote.test with the host key (B4) is in the bridge: the sheet tests through it
@@ -140,4 +140,49 @@ test("a set-up that fails says why in words, with Try again", async () => {
   screen.getByText("this machine needs curl to install uv");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(r.remoteSetup).toHaveBeenCalledTimes(2);
+});
+
+test("a changed key's command names the host as known_hosts does, quoted when it has a port", async () => {
+  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
+  r.remoteTest.mockResolvedValueOnce({ result: "host_key_changed", target: "gpu-box", known_as: "[10.0.4.12]:2222" });
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
+  await flush();
+  screen.getByText("ssh-keygen -R '[10.0.4.12]:2222'");
+});
+
+test("a connected machine can be removed, after a question that says what stays", async () => {
+  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /Connected machines/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove devbox" }));
+  screen.getByRole("dialog", { name: "Remove devbox?" });
+  screen.getByText(/agents running there continue/);
+  expect(r.remoteForget).not.toHaveBeenCalled();
+  r.remoteForget.mockRejectedValueOnce(new Error("The core failed."));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await flush();
+  screen.getByText("The core failed."); // it is still there, and says so
+  r.remoteForget.mockResolvedValue({ ok: true });
+  r.remoteHosts.mockResolvedValue({ ssh: [], tailscale: [], machines: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await flush();
+  expect(r.remoteForget).toHaveBeenLastCalledWith("devbox");
+  screen.getByRole("dialog", { name: "Connect a machine" });
+  expect(screen.queryByRole("button", { name: /Connected machines/ })).toBeNull();
+});
+
+test("a connected machine can be checked, which offers the update when Assieme there is older", async () => {
+  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /Connected machines/ }));
+  r.remoteTest.mockResolvedValueOnce({ ...READY, name: "devbox", target: "devbox", result: "ready", outdated: true });
+  fireEvent.click(screen.getByRole("button", { name: "Check devbox" }));
+  await flush();
+  expect(r.remoteTest).toHaveBeenCalledWith("devbox");
+  r.remoteSetup.mockResolvedValue({ job: { target: "devbox", machine: "devbox", done: false, error: null, steps: [] } });
+  fireEvent.click(screen.getByRole("button", { name: "Update it" }));
+  await flush();
+  expect(r.remoteSetup).toHaveBeenCalledWith("devbox");
 });

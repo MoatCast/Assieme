@@ -20,6 +20,9 @@ const SHORT: Record<Exclude<ReviewerNote["state"], "ready">, string> = {
   moved: "This agent's branch changed after the review opened. Open the review again to see its steps.",
 };
 
+/** The service there says "this Mac" of its own machine. */
+const onMachine = (text: string, machine: string | undefined) => (machine ? text.replace("this Mac", machine) : text);
+
 /** Paper "Evidence note: states (row D, 8 Dec)": a skip says nothing about the agent, so it has no mark. `source` is
  *  `Source::name`: "your paired computer" or "LM Studio on this Mac". */
 const skipped = (reason: ReviewerNote["reason"], cap: number, source: string | null) => ({
@@ -166,7 +169,9 @@ function sourceText(s: ReviewerSource, cap: number): [string, string] {
 }
 
 /** Paper "evidence note, claim check not chosen yet": the one-time choice of who lists the claims. */
-function Choice({ cap, current, onChoose, onNotNow }: {
+function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
+  team: string;
+  machine?: string; // the team's, when it isn't this Mac
   cap: number;
   current: string | null; // the source in use, as `Source::name` gives it
   onChoose: (s: ReviewerSource) => Promise<void>;
@@ -178,7 +183,7 @@ function Choice({ cap, current, onChoose, onNotNow }: {
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let stopped = false;
-    reviewerSources().then((r) => {
+    reviewerSources(team).then((r) => {
       if (stopped) return;
       setSources(r.sources);
       const inUse = r.sources.findIndex((s) => sourceText(s, cap)[0].toLowerCase() === current?.toLowerCase());
@@ -197,7 +202,7 @@ function Choice({ cap, current, onChoose, onNotNow }: {
         <strong>Check what agents say against what they did?</strong>
         <p>A model lists each claim in the agent's last message. Assieme checks every claim against its steps. It never judges the work.</p>
       </div>
-      {sources && sources.length === 0 && <p className="evidence-quiet">Assieme found no model server on this Mac, paired computer or Claude plan.</p>}
+      {sources && sources.length === 0 && <p className="evidence-quiet">{onMachine("Assieme found no model server on this Mac, paired computer or Claude plan.", machine)}</p>}
       {sources && sources.length > 0 && (
         <div className="evidence-sources" role="radiogroup" aria-label="Who lists the claims">
           {sources.map((s, i) => {
@@ -206,7 +211,7 @@ function Choice({ cap, current, onChoose, onNotNow }: {
               <button key={`${s.kind}${"base" in s ? s.base : ""}${"model" in s ? s.model : ""}`} type="button" role="radio"
                 aria-checked={i === picked} className={`evidence-source${i === picked ? " on" : ""}`} onClick={() => setPicked(i)}>
                 <i className="evidence-radio" aria-hidden="true" />
-                <span><span className="evidence-source-name">{name}</span><span className="evidence-source-cost">{cost}</span></span>
+                <span><span className="evidence-source-name">{onMachine(name, machine)}</span><span className="evidence-source-cost">{cost}</span></span>
               </button>
             );
           })}
@@ -322,7 +327,7 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
     if (note.claims_state === "skipped")
       return (
         <p className="evidence-said-line">
-          {skipped(note.reason, note.cap, note.source)}
+          {onMachine(skipped(note.reason, note.cap, note.source), note.machine)}
           {(note.reason === "failed" || note.reason === "unreachable") && (
             <> <TextAction onClick={() => setAsked((n) => n + 1)}>Try again</TextAction></>
           )}
@@ -340,17 +345,17 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
       {heading("did", note.session?.started ? `Read: the ${note.session.started} session` : "from its steps")}
       {factLines}
       {choosing ? (
-        <Choice cap={note.cap} current={note.source}
-          onChoose={async (s) => { await reviewerChoose(s); setReopened(false); setAsked((n) => n + 1); }}
+        <Choice team={team} machine={note.machine} cap={note.cap} current={note.source}
+          onChoose={async (s) => { await reviewerChoose(team, s); setReopened(false); setAsked((n) => n + 1); }}
           onNotNow={async () => {
-            if (reopened) await reviewerChoose({ kind: "none" }); // reopened from "listed by": Not now turns the checks off
-            await reviewerLater();
+            if (reopened) await reviewerChoose(team, { kind: "none" }); // reopened from "listed by": Not now turns the checks off
+            await reviewerLater(team);
             setReopened(false);
             setAsked((n) => n + 1);
           }} />
       ) : note.claims_state !== "off" && (
         <>
-          {heading("said", note.source && <>listed by <button type="button" className="evidence-link" onClick={() => setReopened(true)}>{note.source}</button></>)}
+          {heading("said", note.source && <>listed by <button type="button" className="evidence-link" onClick={() => setReopened(true)}>{onMachine(note.source, note.machine)}</button></>)}
           {said()}
         </>
       )}

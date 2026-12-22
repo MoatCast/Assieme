@@ -13,8 +13,10 @@ use crate::util::{is_set, lock, text};
 use assieme_core::put;
 use regex::Regex;
 use serde_json::json;
+use std::collections::btree_map::Entry;
 use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const SESSION: &str = "assieme"; // the core Assieme uses there, as here
@@ -30,6 +32,11 @@ const REVIVE: Duration = Duration::from_secs(120); // after a brain there wouldn
 const POLL: Duration = Duration::from_secs(300); // with the app closed, a remote's news is asked for at least this often
 const WOKE: Duration = Duration::from_secs(60); // a longer gap between ticks: the Mac slept
 const TAILSCALE_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+/// The app's version, which `bundle.sh` passes in: the runtime's own number does not change with a release.
+pub const VERSION: &str = match option_env!("ASSIEME_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 const HOST_HELP: &str = "Type a host from your SSH config, or user@address.";
 
 /// Under the app's own 20 s, except what is slow by nature.
@@ -48,7 +55,12 @@ fn call_seconds(method: &str) -> f64 {
 fn target_ok(t: &str) -> bool {
     static TARGET: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.@:\[\]%-]+$").expect("a fixed pattern"));
-    TARGET.is_match(t) && !t.starts_with('-')
+    TARGET.is_match(t.strip_prefix("ssh://").unwrap_or(t)) && !t.starts_with('-')
+}
+
+/// The machine a call names, as ssh takes it: `dev@box:2222` is `ssh://dev@box:2222`.
+fn target_of(p: &Value) -> String {
+    assieme_core::machines::ssh_target(text(p, "target").trim().into())
 }
 
 /// A program run to its end, or None when it can't start or takes longer than `seconds`.
@@ -103,9 +115,14 @@ fn host_key(target: &str) -> Option<Value> {
     Some(json!({"type": kind, "fingerprint": fingerprint, "address": host}))
 }
 
-/// Whether `file` (a known_hosts) has any key for `host` already, as ssh names it: `[host]:port` off port 22.
+/// The host's name in known_hosts: `[host]:port` off port 22.
+fn known_as(host: &str, port: &str) -> String {
+    if port == "22" { host.into() } else { format!("[{host}]:{port}") }
+}
+
+/// Whether `file` (a known_hosts) has any key for `host` already.
 fn known_already(host: &str, port: &str, file: &Path) -> bool {
-    let name = if port == "22" { host.to_string() } else { format!("[{host}]:{port}") };
+    let name = known_as(host, port);
     let file = file.to_string_lossy();
     run("ssh-keygen", &["-F", &name, "-f", &file], 5).is_some_and(|o| o.status.success() && !o.stdout.is_empty())
 }
@@ -321,6 +338,60 @@ pub struct Remotes {
     rt: Runtime,
     store: PathBuf,
     inner: Arc<Mutex<Inner>>,
+    tunnels: Arc<Mutex<BTreeMap<PreviewKey, Tunnel>>>,
+}
+
+/// Machine, team and agent.
+type PreviewKey = (String, String, String);
+
+/// A preview's port on another machine, reached at a port here: ssh carries it until this is dropped. ssh there ends
+/// with its stdin too, so a brain that stops leaves none.
+struct Tunnel {
+    child: std::process::Child,
+    sock: PathBuf,
+    target: String,
+    here: u16,
+    there: u16,
+    up: bool,
+    failed: Option<String>,
+}
+
+impl Tunnel {
+    fn open(sock: &Path, target: &str, there: u16) -> std::io::Result<Tunnel> {
+        let here = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let child = assieme_core::machines::forward(sock, target, here, there)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(Tunnel { child, sock: sock.into(), target: target.into(), here, there, up: false, failed: None })
+    }
+
+    fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// The port here once it answers, or what ssh said when it gave up.
+    fn port(&mut self) -> Result<Option<u16>, String> {
+        if self.failed.is_none() && self.ended() {
+            let mut said = String::new();
+            let _ = self.child.stderr.take().map(|mut e| e.read_to_string(&mut said));
+            self.failed = Some(said.trim().into());
+        }
+        if let Some(why) = &self.failed {
+            return Err(why.clone());
+        }
+        self.up = self.up || std::net::TcpStream::connect(("127.0.0.1", self.here)).is_ok();
+        Ok(self.up.then_some(self.here))
+    }
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        assieme_core::machines::end_forward(&self.sock, &self.target, self.here, self.there);
+    }
 }
 
 type Rows = Vec<(String, Vec<Value>, bool)>;
@@ -333,7 +404,12 @@ impl Remotes {
         let rows = rows.map(|(m, r)| (m.clone(), r.as_array().cloned().unwrap_or_default())).collect();
         let set_up =
             saved["set_up"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
-        Remotes { rt, store, inner: Arc::new(Mutex::new(Inner { rows, set_up, ..Inner::default() })) }
+        Remotes {
+            rt,
+            store,
+            inner: Arc::new(Mutex::new(Inner { rows, set_up, ..Inner::default() })),
+            tunnels: Arc::default(),
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -589,8 +665,15 @@ impl Remotes {
             }
             let params = Value::Object(p);
             let key = format!("{m}|{name}|{params}");
+            if name == "preview.start" {
+                // Try again dials again
+                lock(&me.tunnels).remove(&(m.clone(), text(&params, "team").into(), text(&params, "role").into()));
+            }
             match me.call(&m, name, Some(&params), None) {
-                Ok(got) => {
+                Ok(mut got) => {
+                    if name.starts_with("reviewer.") && got.is_object() {
+                        got["machine"] = json!(m); // its "this Mac" is that machine
+                    }
                     if KEPT.contains(&name) && got.is_object() {
                         me.state().last.insert(key, got.clone());
                     }
@@ -717,9 +800,56 @@ impl Remotes {
                 }),
             ),
             "mcp.needs_you" => self.listed("mcp.needs_you", Some("needs_you"), p, &mut r, None),
+            "preview.list" => {
+                self.listed("preview.list", None, p, &mut r, None);
+                self.carry_previews(&mut r);
+            }
             _ => {}
         }
         r
+    }
+
+    /// A preview on another machine answers at that machine's own address: its port is carried here, and the row names
+    /// the address here once it answers. Previews that stopped there lose theirs.
+    fn carry_previews(&self, rows: &mut Value) {
+        let lines: BTreeMap<String, Value> =
+            self.machines().into_iter().map(|m| (text(&m, "name").to_string(), m)).collect();
+        let mut tunnels = lock(&self.tunnels);
+        let mut kept = BTreeSet::new();
+        for row in rows.as_array_mut().into_iter().flatten() {
+            let Some(line) = row["machine"].as_str().and_then(|m| lines.get(m)) else { continue };
+            let Some(there) = row["port"].as_u64().filter(|_| row["state"] == "running") else { continue };
+            let there = there as u16;
+            (row["url"], row["port"], row["state"]) = (Value::Null, Value::Null, json!("starting"));
+            if line["state"] != "connected" {
+                continue; // dialled again once the machine is back
+            }
+            let key = (text(line, "name").to_string(), text(row, "team").to_string(), text(row, "role").to_string());
+            if tunnels.get_mut(&key).is_some_and(|t| t.there != there || (t.up && t.ended())) {
+                tunnels.remove(&key);
+            }
+            let port = match tunnels.entry(key.clone()) {
+                Entry::Occupied(t) => t.into_mut().port(),
+                Entry::Vacant(at) => match Tunnel::open(&self.rt.sock, text(line, "target"), there) {
+                    Ok(t) => at.insert(t).port(),
+                    Err(e) => Err(e.to_string()),
+                },
+            };
+            match port {
+                Ok(None) => {}
+                Ok(Some(p)) => {
+                    (row["url"], row["port"], row["state"]) =
+                        (json!(format!("http://localhost:{p}")), json!(p), json!("running"));
+                }
+                Err(said) => {
+                    let reason = format!("The preview runs on {}, but this Mac couldn't connect to it.", key.0);
+                    (row["state"], row["reason"], row["output"], row["fix"]) =
+                        (json!("failed"), json!(reason), json!(said), json!("retry"));
+                }
+            }
+            kept.insert(key);
+        }
+        tunnels.retain(|k, _| kept.contains(k));
     }
 
     /// The brain's handlers, each going where its team lives, plus the machine handlers. Lists add remote rows.
@@ -736,6 +866,7 @@ impl Remotes {
                 "review.waiting",
                 "activity.list",
                 "mcp.needs_you",
+                "preview.list",
             ];
             out.push((
                 name,
@@ -787,7 +918,7 @@ impl Remotes {
             Err(e) => merged(&out, json!({"ready": false, "problem": e.message})),
             Ok((version, st)) => merged(
                 &out,
-                json!({"ready": true, "outdated": version != env!("CARGO_PKG_VERSION"), "git": st["git"], "agents": st["agents"]}),
+                json!({"ready": true, "outdated": version != VERSION, "git": st["git"], "agents": st["agents"]}),
             ),
         })
     }
@@ -838,6 +969,7 @@ impl Remotes {
         let mut got = self.test(target)?;
         if matches!(got["result"].as_str(), Some("new_host_key" | "host_key_changed")) {
             got["key"] = host_key(target.trim()).unwrap_or(Value::Null);
+            got["known_as"] = json!(host_and_port(target.trim()).map(|(host, port)| known_as(&host, &port)));
         }
         Ok(got)
     }
@@ -881,7 +1013,7 @@ impl Remotes {
             );
             let _ = run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", &target, remove], 30);
             if let Some(machine) = job["machine"].as_str().filter(|m| !m.is_empty()) {
-                me.forget(machine);
+                let _ = me.forget(machine); // it may be gone already
             }
         });
         Ok(json!({"ok": true}))
@@ -980,12 +1112,22 @@ impl Remotes {
         Ok(reply)
     }
 
+    /// A connected machine whose Assieme is another version than this Mac's. One that doesn't answer isn't judged.
+    fn is_older(&self, m: &Value) -> bool {
+        m["state"] == "connected"
+            && self
+                .call(m["name"].as_str().unwrap_or_default(), "remote.version", None, Some(15.0))
+                .is_ok_and(|v| v != VERSION)
+    }
+
     /// The machine, added with asm on it: the core copies itself there, or the Linux build the app carries.
     fn add_installing(&self, target: &str) -> Result<(), RemoteError> {
         let mut known = self.machines().into_iter().find(|m| m["target"] == target);
         match &known {
-            Some(m) if m["state"] == "needs_update" => {
-                self.asm_cli(&["machine", "update", m["name"].as_str().unwrap_or_default()])?;
+            Some(m) if m["state"] == "needs_update" || self.is_older(m) => {
+                let name = m["name"].as_str().unwrap_or_default();
+                self.asm_cli(&["machine", "update", name])?;
+                self.connect(name)?; // the update restarted asm there: the next steps need its line back
             }
             None => {
                 known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?);
@@ -1043,14 +1185,15 @@ impl Remotes {
     }
 
     /// This Mac stops showing it. Its agents keep running there.
-    pub fn forget(&self, machine: &str) -> Value {
-        let _ = self.rt.call("machine.rm", json!({"machine": machine}));
+    pub fn forget(&self, machine: &str) -> Result<Value, RemoteError> {
+        self.rt.call("machine.rm", json!({"machine": machine})).map_err(|e| err(e.message))?;
+        lock(&self.tunnels).retain(|k, _| k.0 != machine);
         self.forget_cached();
         let mut st = self.state();
         st.rows.remove(machine);
         st.set_up.remove(machine);
         self.save(&st);
-        json!({"ok": true})
+        Ok(json!({"ok": true}))
     }
 
     /// Terminal, on `ssh <target>` (a password, a new host key) or on the core's login for a machine already added.
@@ -1105,15 +1248,15 @@ impl Remotes {
             }),
             ("remote.machines", |me, _| Ok(json!(me.machines_view()))),
             ("remote.check", |me, p| Ok(me.check(text(p, "machine"))?)),
-            ("remote.test", |me, p| Ok(me.test_with_key(text(p, "target"))?)),
-            ("remote.trust_host", |_, p| Ok(trust_host(text(p, "target").trim(), text(p, "fingerprint"))?)),
-            ("remote.install_progress", |me, p| Ok(me.install_progress(text(p, "target")))),
-            ("remote.install_stop", |me, p| Ok(me.install_stop(text(p, "target"))?)),
-            ("remote.setup", |me, p| Ok(me.setup(text(p, "target"))?)),
-            ("remote.job", |me, p| Ok(json!({"job": me.job(text(p, "target"))}))),
+            ("remote.test", |me, p| Ok(me.test_with_key(&target_of(p))?)),
+            ("remote.trust_host", |_, p| Ok(trust_host(&target_of(p), text(p, "fingerprint"))?)),
+            ("remote.install_progress", |me, p| Ok(me.install_progress(&target_of(p)))),
+            ("remote.install_stop", |me, p| Ok(me.install_stop(&target_of(p))?)),
+            ("remote.setup", |me, p| Ok(me.setup(&target_of(p))?)),
+            ("remote.job", |me, p| Ok(json!({"job": me.job(&target_of(p))}))),
             ("remote.connect", |me, p| Ok(me.connect(text(p, "machine"))?)),
-            ("remote.forget", |me, p| Ok(me.forget(text(p, "machine")))),
-            ("remote.terminal", |me, p| Ok(me.open_terminal(p["target"].as_str(), p["machine"].as_str())?)),
+            ("remote.forget", |me, p| Ok(me.forget(text(p, "machine"))?)),
+            ("remote.terminal", |me, p| Ok(me.open_terminal(Some(&target_of(p)), p["machine"].as_str())?)),
         ];
         on_all(&this, table)
     }
@@ -1234,10 +1377,7 @@ fn repos() -> Vec<String> {
 
 /// `remote.version` and `remote.repos`.
 pub fn remote_handlers() -> Handlers {
-    vec![
-        ("remote.version", Box::new(|_, _| Ok(json!(env!("CARGO_PKG_VERSION"))))),
-        ("remote.repos", Box::new(|_, _| Ok(json!(repos())))),
-    ]
+    vec![("remote.version", Box::new(|_, _| Ok(json!(VERSION)))), ("remote.repos", Box::new(|_, _| Ok(json!(repos()))))]
 }
 
 /// `assieme call <method>`: one request to this machine's brain, the parameters as JSON on stdin, the reply on

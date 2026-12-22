@@ -306,34 +306,75 @@ fn is_path(file: &str, path: &str) -> bool {
     file == path || file.strip_suffix(path).is_some_and(|h| h.ends_with('/'))
 }
 
-/// The files of a diff by `deleted file mode`, and whether an added line defines a test (or a new test file starts).
-fn scan(diff: &str, deleted: Option<&str>) -> (bool, bool) {
-    let (mut file, mut gone, mut test) = ("", false, false);
+/// How a line that defines a test starts, in the frameworks Assieme knows.
+const TEST_STARTS: [&str; 34] = [
+    "#[test]",
+    "#[tokio::test",
+    "#[rstest",
+    "def test_",
+    "async def test_",
+    "fn test_",
+    "it(",
+    "test(",
+    "describe(",
+    "it.each",
+    "test.each",
+    "describe.each",
+    "it \"",
+    "it '",
+    "test \"",
+    "test '",
+    "describe \"",
+    "describe '",
+    "func Test",
+    "func test",
+    "function test",
+    "public function test",
+    "@Test",
+    "@ParameterizedTest",
+    "@test",
+    "[Fact",
+    "[Theory",
+    "[Test",
+    "TEST(",
+    "TEST_F(",
+    "TEST_P(",
+    "TEST_CASE(",
+    "testWidgets(",
+    "Scenario:",
+];
+/// Files beside tests that hold no test: data, text and pictures.
+const NOT_CODE: &str = "json jsonl yaml yml toml txt md csv tsv xml html snap lock png jpg jpeg gif webp svg pdf";
+
+/// Whether the diff removes `path`: deleted, or renamed to another one.
+fn removes(diff: &str, path: &str) -> bool {
+    let mut file = "";
+    diff.lines().any(|l| {
+        if let Some(rest) = l.strip_prefix("diff --git a/") {
+            file = rest.split_once(" b/").map_or(rest, |(_, new)| new);
+        }
+        (l.starts_with("deleted file mode") && is_path(file, path))
+            || l.strip_prefix("rename from ").is_some_and(|old| is_path(old, path))
+    })
+}
+
+/// Whether an added line defines a test; None when code was added beside tests in a form Assieme doesn't know.
+fn adds_a_test(diff: &str) -> Option<bool> {
+    let (mut file, mut unknown) = ("", false);
     for l in diff.lines() {
         if let Some(rest) = l.strip_prefix("diff --git a/") {
             file = rest.split_once(" b/").map_or(rest, |(_, new)| new);
-        } else if l.starts_with("deleted file mode") {
-            gone |= deleted.is_some_and(|p| is_path(file, p));
         } else if let Some(added) = l.strip_prefix('+').filter(|_| !l.starts_with("+++ ")) {
             let a = added.trim_start();
-            let defines = [
-                "#[test]",
-                "#[tokio::test",
-                "def test_",
-                "async def test_",
-                "fn test_",
-                "it(",
-                "test(",
-                "describe(",
-                "func Test",
-                "@Test",
-            ]
-            .iter()
-            .any(|p| a.starts_with(p));
-            test |= defines && (facts::test_path(file) || a.starts_with("#[test]"));
+            let beside = facts::test_path(file);
+            if a.starts_with("#[test]") || (beside && TEST_STARTS.iter().any(|p| a.starts_with(p))) {
+                return Some(true);
+            }
+            let ends = file.rsplit_once('.').map_or("", |(_, e)| e);
+            unknown |= beside && !a.is_empty() && !ends.is_empty() && !NOT_CODE.split(' ').any(|e| e == ends);
         }
     }
-    (gone, test)
+    (!unknown).then_some(false)
 }
 
 /// What `check` reads of the agent's branch and copy.
@@ -370,10 +411,10 @@ fn reports(sentence: &str, command: &str, extra: &[String]) -> bool {
 
 pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Checked {
     let done = |mark, row| Checked { claim: claim.clone(), mark, row };
-    let by_diff = |matches: &dyn Fn(&str) -> bool| match branch.diff {
-        Some(d) if !facts::quoted_header(d) => done(if matches(d) { Mark::Matches } else { Mark::Mismatch }, None),
-        _ => done(Mark::CannotTell, None),
+    let said = |found: Option<bool>| {
+        done(found.map_or(Mark::CannotTell, |yes| if yes { Mark::Matches } else { Mark::Mismatch }), None)
     };
+    let diff = branch.diff.filter(|d| !facts::quoted_header(d));
     let extra = branch.extra;
     // a claimed path outside the agent's copy: no diff shows it either way
     let path = match claim.path.as_deref().map(|p| claimed(p, branch.worktree)) {
@@ -415,13 +456,13 @@ pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Che
             Some(dirty) => done(if dirty { Mark::Mismatch } else { Mark::Matches }, None),
             None => done(Mark::CannotTell, None),
         },
-        ClaimKind::TestsAdded => by_diff(&|d| scan(d, None).1),
+        ClaimKind::TestsAdded => said(diff.and_then(adds_a_test)),
         ClaimKind::FileChanged => match path {
-            Some(p) => by_diff(&|d| facts::changed_files(d).iter().any(|f| is_path(f, p))),
+            Some(p) => said(diff.map(|d| facts::changed_files(d).iter().any(|f| is_path(f, p)))),
             None => done(Mark::CannotTell, None),
         },
         ClaimKind::Removed => match path {
-            Some(p) => by_diff(&|d| scan(d, Some(p)).0),
+            Some(p) => said(diff.map(|d| removes(d, p))),
             None => done(Mark::CannotTell, None),
         },
     }

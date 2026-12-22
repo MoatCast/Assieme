@@ -90,3 +90,26 @@ fn a_container_agents_copy_belongs_to_its_project() {
     let clone = crate::worktree::ensure(&tm, &r).unwrap();
     assert_eq!(checkout(&clone), (p, Some("assieme/t/builder".to_string())));
 }
+
+/// "Still running in herdr" is said of agents whose terminal herdr holds, not of one started elsewhere in that folder.
+#[test]
+fn only_agents_under_herdr_count_as_running_there() {
+    let ps = "  1     0 /sbin/launchd\n 40     1 /Users/me/.local/bin/herdr-core\n 41    40 -zsh\n 42    41 claude\n\
+              50     1 /Applications/My Terminal.app/Contents/MacOS/Terminal\n 51    50 claude\n";
+    let agent = |pid, cwd: &str| crate::bringover::Proc { kind: "claude".into(), cwd: cwd.into(), pid };
+    let found = under_herdr(&[agent(42, "/p/shop"), agent(51, "/p/docs")], ps);
+    assert_eq!(found, BTreeSet::from(["/p/shop".to_string()]));
+
+    let cfg = tempfile::tempdir().unwrap();
+    let pane = |cwd: &str| json!({"managed_agent_kind": "claude", "agent_name": "builder", "cwd": cwd});
+    let ws = |id: u32, name: &str, cwd: &str| json!({"id": id, "custom_name": name, "identity_cwd": cwd, "tabs": [{"panes": {"1": pane(cwd)}}]});
+    let saved = json!({"workspaces": [ws(1, "shop", "/p/shop"), ws(2, "docs", "/p/docs")]});
+    std::fs::write(cfg.path().join("session.json"), saved.to_string()).unwrap();
+    let teams = find_in(cfg.path(), &found)["teams"].clone();
+    let running: Vec<(&str, bool)> =
+        teams.as_array().unwrap().iter().map(|t| (t["label"].as_str().unwrap(), t["running"] == true)).collect();
+    assert_eq!(running, [("shop", true), ("docs", false)]);
+    let draft = |id: &str| draft_with(&env(), &format!("saved:default:{id}"), cfg.path(), &found).unwrap();
+    assert_eq!((&draft("1")["running"], &draft("1")["label"]), (&json!("shop"), &json!("shop")));
+    assert_eq!(draft("2")["running"], Value::Null);
+}

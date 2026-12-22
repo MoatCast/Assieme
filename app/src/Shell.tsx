@@ -132,6 +132,8 @@ export default function Shell() {
   const [stopping, setStopping] = useState(false);
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [startOn, setStartOn] = useState<string | null>(null); // "Start a team there": the machine New team opens on
+  const leaveNewTeam = () => { setCreating(false); setDraft(null); setStartOn(null); };
   const update = useUpdateState();
   const [refocus, setRefocus] = useState<string | null>(null); // a row moved by Alt+arrow keeps focus
   useLayoutEffect(() => {
@@ -479,9 +481,9 @@ export default function Shell() {
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
         <div inert={settings}>
-          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} onDailyLimit={openDailyLimit} settingsOpen={settings}
-            onClose={() => { setCreating(false); setDraft(null); }} onStarted={startedTeam}
-            onAddAgent={(t) => { setCreating(false); setDraft(null); setPicked(t); setTab("window"); setAdding(true); }} />
+          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} onDailyLimit={openDailyLimit} settingsOpen={settings}
+            onClose={leaveNewTeam} onStarted={startedTeam}
+            onAddAgent={(t) => { leaveNewTeam(); setPicked(t); setTab("window"); setAdding(true); }} />
         </div>
       )}
       {adding && team && (
@@ -502,7 +504,7 @@ export default function Shell() {
       )}
       {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(
-        <ConnectMachine onClose={() => setConnecting(false)} onUse={() => setConnecting(false)} />, document.body,
+        <ConnectMachine onClose={() => setConnecting(false)} onUse={(m) => { setConnecting(false); setStartOn(m); setCreating(true); }} />, document.body,
       )}
       {settings && (
         <Settings team={team} section={settingsAt} onClose={() => setSettings(false)}

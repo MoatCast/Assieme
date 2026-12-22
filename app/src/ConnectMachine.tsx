@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import InstallSheet from "./InstallSheet";
 import {
-  remoteHosts, remoteJob, remoteSetup, remoteTerminal,
+  remoteForget, remoteHosts, remoteJob, remoteSetup, remoteTerminal,
   type Host, type Machine, type SetupJob, type TestResult,
 } from "./remote";
 import { remoteInstallProgress, remoteInstallStop, remoteTestKey, remoteTrustHost, type AgentKind, type HostKey } from "./bridge";
@@ -14,7 +14,7 @@ import { errorText } from "./format";
 
 /** `gpu-box` for `dev@gpu-box.tail1.ts.net:2222`: what the core names a machine. IP addresses stay whole, as in the core. */
 export function shortName(target: string) {
-  const host = target.replace(/^.*@/, "").replace(/:\d+$/, "");
+  const host = target.replace(/^ssh:\/\//, "").replace(/^.*@/, "").replace(/:\d+$/, "");
   return /^[\d.]+$/.test(host) || host.includes(":") ? host : host.split(".")[0] || target;
 }
 
@@ -30,7 +30,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   pollMs?: number;
 }) {
   const [hosts, setHosts] = useState<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] } | null>(null);
-  const [open, setOpen] = useState<"ssh" | "tailscale" | null>("ssh");
+  const [open, setOpen] = useState<"ssh" | "tailscale" | "machines" | null>("ssh");
   const [picked, setPicked] = useState("");
   const [byHand, setByHand] = useState(false);
   const [typed, setTyped] = useState("");
@@ -41,6 +41,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const [installed, setInstalled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null); // the connected machine Remove asks about
   const [installing, setInstalling] = useState<{ agent: AgentKind; start: "install" | "signin" } | null>(null);
 
   const hand = typed.trim() && port.trim() && port.trim() !== "22" ? `${typed.trim()}:${port.trim()}` : typed.trim();
@@ -70,8 +71,22 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   const terminal = () => remoteTerminal(result?.name && result.result === "needs_login" && hosts?.machines.some((m) => m.name === result.name)
     ? { machine: result.name } : { target }).catch((e) => setError(errorText(e)));
 
+  const look = () => remoteHosts().then((h) => { setHosts(h); if (!h.ssh.length && !h.tailscale.length) setByHand(true); }, (e) => setError(errorText(e)));
+  const remove = async (m: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await remoteForget(m);
+      setRemoving(null);
+      await look();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   useEffect(() => {
-    remoteHosts().then((h) => { setHosts(h); if (!h.ssh.length && !h.tailscale.length) setByHand(true); }, (e) => setError(errorText(e)));
+    void look();
     if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -100,7 +115,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     return () => clearTimeout(timer);
   }, [job, polls]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { ref, onKeyDown } = useModal(() => onClose(), [result?.result, job?.done]);
+  const { ref, onKeyDown } = useModal(() => onClose(), [result?.result, job?.done, removing]);
   // A host already added is connected, and is not offered again; one not set up or not reached still can be.
   const there = new Map(hosts?.machines.map((m) => [m.target, !m.set_up ? "Not set up yet" : m.state === "connected" ? "Already connected" : "Can’t reach"]));
 
@@ -167,6 +182,16 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
     );
   }
 
+  if (removing) return sheet(
+    <p className="cm-line">This Mac stops showing <code>{removing}</code> and its teams. Its files stay, and agents running there continue. To see them again, connect it again.</p>,
+    "",
+    <>
+      <Key disabled={busy} onClick={() => void remove(removing)}>Remove</Key>
+      <Key kind="primary" disabled={busy} onClick={() => { setRemoving(null); setError(""); }}>Keep it</Key>
+    </>,
+    `Remove ${removing}?`, `Remove ${removing}?`,
+  );
+
   // Dialling, or the agents there being checked after an install.
   if (busy) {
     return sheet(
@@ -219,7 +244,8 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       );
     }
     if (r === "host_key_changed") {
-      const command = `ssh-keygen -R ${name}`;
+      const known = result.known_as ?? name;
+      const command = `ssh-keygen -R ${known.includes("[") ? `'${known}'` : known}`; // zsh reads bare brackets as a pattern
       return sheet(
         <div className="cm-checks">
           <p className="cm-line">The key {code} sent is not the one saved in <code>~/.ssh/known_hosts</code>. The machine may have been reinstalled, or another machine may be answering in its place. Assieme did not connect and sent no data.</p>
@@ -284,6 +310,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       {open === id && list.length > 0 && <div className="cm-hosts" role="radiogroup" aria-label={title}>{list.map(row)}</div>}
     </>
   );
+  const mine = hosts?.machines ?? []; // also those typed by hand, which no list above shows
   const ssh = hosts?.ssh ?? [];
   const tail = hosts?.tailscale ?? [];
   return sheet(
@@ -301,6 +328,24 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
         </div>
         <span className="cm-keys">Uses your SSH keys. The fields open when this choice is on.</span>
       </div>
+      {mine.length > 0 && (
+        <button type="button" className="cm-group" aria-expanded={open === "machines"} onClick={() => setOpen(open === "machines" ? null : "machines")}>
+          <span><b>Connected machines</b></span>
+          <span className="cm-count">{mine.length}</span>
+        </button>
+      )}
+      {open === "machines" && mine.length > 0 && (
+        <div className="cm-hosts" role="list" aria-label="Connected machines">
+          {mine.map((m) => (
+            <div key={m.name} role="listitem" className="cm-host off">
+              <code>{m.name}</code>
+              <span>{there.get(m.target) === "Already connected" ? "Connected" : there.get(m.target)}</span>
+              <TextAction size="sm" aria-label={`Check ${m.name}`} onClick={() => { setPicked(m.target); setByHand(false); void test(m.target); }}>Check</TextAction>
+              <TextAction size="sm" aria-label={`Remove ${m.name}`} onClick={() => { setError(""); setRemoving(m.name); }}>Remove</TextAction>
+            </div>
+          ))}
+        </div>
+      )}
     </div>,
     chosen ? <>Installs Assieme’s background service on <code>{shortName(chosen)}</code>, then checks for Claude Code and Codex.</>
       : "Next: Assieme installs its background service there and checks for Claude Code and Codex.",

@@ -181,6 +181,33 @@ fn tests_added_needs_a_test_in_the_diff() {
 }
 
 #[test]
+fn tests_added_in_another_framework_are_not_called_missing() {
+    let c = claim(ClaimKind::TestsAdded, None);
+    let added = |file: &str, line: &str| {
+        format!("diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1,2 @@\n x\n+{line}\n")
+    };
+    for (file, line) in [
+        ("AppTests/LoginTests.swift", "    func testRetry() {"),
+        ("Shop.Tests/CartTests.cs", "    [Fact]"),
+        ("spec/cart_spec.rb", "  it \"keeps the total\" do"),
+        ("tests/CartTest.php", "    public function testTotal(): void"),
+        ("src/cart.test.ts", "  it.each([[1, 2]])(\"adds\", () => {"),
+    ] {
+        assert_eq!(on(&c, &added(file, line)).mark, Mark::Matches, "{file}");
+    }
+    // a test file, but no test Assieme knows how to read
+    assert_eq!(on(&c, &added("test/cart_test.exs", "  property \"totals add up\" do")).mark, Mark::CannotTell);
+    assert_eq!(on(&c, &added("src/Cart.swift", "    func total() {")).mark, Mark::Mismatch);
+}
+
+#[test]
+fn a_renamed_file_is_gone_from_its_old_path() {
+    let c = claim(ClaimKind::Removed, Some("old.py"));
+    let renamed = "diff --git a/old.py b/new.py\nsimilarity index 100%\nrename from old.py\nrename to new.py\n";
+    assert_eq!(on(&c, renamed).mark, Mark::Matches);
+}
+
+#[test]
 fn committed_needs_ahead_and_clean() {
     let c = claim(ClaimKind::Committed, None);
     let t = turn(&[edit(0)]);

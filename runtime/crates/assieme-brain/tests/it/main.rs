@@ -20,6 +20,7 @@ mod nudges;
 mod pause;
 mod quiet;
 mod quiet_send;
+mod remote;
 mod rules;
 mod runtime;
 mod runtime_start;

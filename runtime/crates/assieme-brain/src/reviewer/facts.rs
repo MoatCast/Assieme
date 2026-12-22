@@ -368,7 +368,9 @@ pub fn test_path(path: &str) -> bool {
     let (dirs, name) = path.rsplit_once('/').unwrap_or(("", path));
     dirs.split('/').any(|d| matches!(d, "test" | "tests" | "spec" | "__tests__"))
         || name.starts_with("test_")
-        || ["_test.", ".test.", ".spec."].iter().any(|p| name.contains(p))
+        || ["_test.", "_spec.", ".test.", ".spec."].iter().any(|p| name.contains(p))
+        // CartTest.php, CartTests.cs, LoginSpec.swift; not Latest.ts
+        || name.split('.').next().is_some_and(|stem| ["Test", "Tests", "Spec"].iter().any(|e| stem.ends_with(e)))
 }
 
 /// Whether an added line holds a skip marker; a marker that starts a word does not count inside another (`exit(`).

@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Variables that mark "running inside another agent session". An inherited one turns off agents' transcripts
@@ -109,11 +109,7 @@ impl Runtime {
             return Ok(());
         }
         if crate::util::which("asm").is_none() {
-            return Err(RuntimeError::new(
-                "asm_missing",
-                "Assieme's runtime is not installed",
-                "reinstall Assieme, which carries it",
-            ));
+            return Err(no_runtime(std::env::current_exe().ok().as_deref()));
         }
         let failed =
             |e: std::io::Error| RuntimeError::new("start_failed", format!("Assieme's runtime did not start: {e}"), "");
@@ -287,9 +283,28 @@ impl Runtime {
     }
 }
 
+/// No `asm` on PATH, asked by the program `exe`. Only the app and an agent's terminal have it there: a command run from
+/// the runtime itself (`assieme …` in Terminal) means the app is closed, not that the runtime is missing.
+fn no_runtime(exe: Option<&Path>) -> RuntimeError {
+    if exe.and_then(Path::file_name).is_some_and(|n| n == "assieme-core") {
+        return RuntimeError::new("not_running", "Assieme isn't running", "open Assieme, then run the command again");
+    }
+    RuntimeError::new("asm_missing", "Assieme's runtime is not installed", "reinstall Assieme, which carries it")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the app closed, `assieme team status` finds no runtime on PATH, though it runs from the one the app carries.
+    #[test]
+    fn a_runtime_that_only_is_not_on_path_is_not_called_missing() {
+        let e =
+            no_runtime(Some(Path::new("/A/Assieme.app/Contents/Resources/asm/Core.app/Contents/MacOS/assieme-core")));
+        assert_eq!((e.kind.as_str(), e.message.as_str()), ("not_running", "Assieme isn't running"));
+        assert_eq!(no_runtime(Some(Path::new("/x/deps/it-12ab"))).kind, "asm_missing");
+        assert_eq!(no_runtime(None).kind, "asm_missing");
+    }
 
     #[test]
     fn limit_follows_the_methods_timeout() {

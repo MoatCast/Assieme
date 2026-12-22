@@ -14,7 +14,7 @@ use serde_json::json;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Per repository: a slow or broken one is listed as unreadable and skipped.
-const LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const LIMIT: Duration = Duration::from_secs(5);
 const DAYS: i64 = 30;
 const AGENT_PROGRAMS: [(&str, &str); 6] = [
     ("claude", "claude"),
@@ -1118,6 +1118,13 @@ pub fn not_running(roles: &[Value], tool: &str) -> (Vec<Value>, Vec<Value>) {
     (kept, skipped)
 }
 
+fn where_they_work(adopted: &[&str], tool: &str) -> String {
+    if adopted.is_empty() {
+        return format!("Its agents work in new copies. The files {tool} had stay as they are.");
+    }
+    format!("Its agents work in the folders they had in {tool}.")
+}
+
 /// After a brought-over team is saved and starting: its tasks on the board, its run script as the preview command, and
 /// one Activity row that Undo turns back.
 pub fn started(
@@ -1146,7 +1153,7 @@ pub fn started(
     let extra = json!({"title": format!("Brought over {label} from {tool}"), "adopted": adopted});
     crate::live::record(crate::live::Record {
         action: "bringover",
-        reason: &format!("Its agents work in the folders they had in {tool}."),
+        reason: &where_they_work(&adopted, tool),
         team: Some(team),
         extra: extra.as_object().cloned().unwrap_or_default(),
         ..crate::live::Record::default()

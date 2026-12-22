@@ -21,6 +21,8 @@ export type MachineCheck = Machine & {
 export type TestResult = Partial<MachineCheck> & {
   result: "ready" | "not_set_up" | "needs_login" | "new_host_key" | "host_key_changed" | "unreachable" | Machine["state"];
   target: string; why?: string;
+  /** The host as ~/.ssh/known_hosts names it, when its key is new or changed. */
+  known_as?: string | null;
 };
 
 export const remoteHosts = () => call<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] }>("remote.hosts");
@@ -31,6 +33,8 @@ export const remoteTest = (target: string) => call<TestResult>("remote.test", { 
 export const remoteSetup = (target: string) => call<{ job: SetupJob }>("remote.setup", { target });
 export const remoteJob = (target: string) => call<{ job: SetupJob | null }>("remote.job", { target });
 export const remoteConnect = (machine: string) => call<Machine>("remote.connect", { machine }, 30);
+/** This Mac stops showing the machine; its files and agents stay there. */
+export const remoteForget = (machine: string) => call<{ ok: boolean }>("remote.forget", { machine }, 30);
 /** Terminal on `ssh <target>`, or on the core's login for a machine already added: the person answers ssh there. */
 export const remoteTerminal = (a: { target?: string; machine?: string }) => call<{ ok: boolean }>("remote.terminal", a);
 /** Git repositories in that machine's home folder, as New team's suggestions. */

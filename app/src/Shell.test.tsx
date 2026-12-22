@@ -57,8 +57,9 @@ vi.mock("./ui", async (orig) => ({
     </div>
   ),
 }));
-vi.mock("./NewTeam", () => ({ default: ({ draft, onClose, onStarted }: { draft?: { why: string } | null; onClose: () => void; onStarted?: (t: string) => void }) => (
-  <div><span>new team screen{draft ? `, drafted: ${draft.why}` : ""}</span><button type="button" onClick={onClose}>close new team</button>
+vi.mock("./ConnectMachine", () => ({ default: ({ onUse }: { onUse: (m: string) => void }) => <button type="button" onClick={() => onUse("gpu-box")}>start on gpu-box</button> }));
+vi.mock("./NewTeam", () => ({ default: ({ draft, on, onClose, onStarted }: { draft?: { why: string } | null; on?: string | null; onClose: () => void; onStarted?: (t: string) => void }) => (
+  <div><span>new team screen{draft ? `, drafted: ${draft.why}` : ""}{on ? ` on ${on}` : ""}</span><button type="button" onClick={onClose}>close new team</button>
     <button type="button" onClick={() => { onStarted?.("delta"); onClose(); }}>start delta</button></div>
 ) }));
 vi.mock("./Settings", () => ({ default: ({ onClose, section, onOpenTeam }: { onClose: () => void; section?: string; onOpenTeam: (t: string, r: string | null) => void }) => (
@@ -363,6 +364,20 @@ test("New team… in the team picker opens New team and keeps the team shown", a
   expect(screen.getByText("new team screen")).toBeInTheDocument();
   expect(switcher().textContent).toContain("alpha");
   expect(switcher().closest("[inert]")).toBeTruthy(); // the window behind can't be reached
+});
+
+test("Start a team there opens New team on that machine, and the next New team is on this Mac again", async () => {
+  snap.current = SNAP([row("alpha", "a")]);
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Connect a machine…" }));
+  fireEvent.click(screen.getByRole("button", { name: "start on gpu-box" }));
+  expect(screen.getByText("new team screen on gpu-box")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "start on gpu-box" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "close new team" }));
+  act(() => newTeamAsked());
+  expect(screen.getByText("new team screen")).toBeInTheDocument();
 });
 
 test("New Team (⌘N) in the File menu opens New team", async () => {
