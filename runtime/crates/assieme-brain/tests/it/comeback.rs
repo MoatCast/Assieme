@@ -885,7 +885,7 @@ fn one_click_brings_the_team_back() {
     assert!(fixes::is_paused("shop", "codexer"));
     let rows = brought_back();
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["title"], "Brought shop back after your Mac restarted");
+    assert_eq!(rows[0]["title"], "You brought shop back after your Mac restarted");
     assert!(rows[0].to_string().contains("Back: lead, builder, codexer."), "{rows:?}");
 }
 
