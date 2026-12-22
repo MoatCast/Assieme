@@ -86,7 +86,7 @@ const FLOOR_Y = 318;                     // backstage floor
 const prop = (name: string, x: number, y: number, scale: 1 | 2 = 2, extra: Partial<Layer> = {}): Layer =>
   ({ key: `${name}@${x},${y}`, frames: [`props/${name}`], kind: "pose", x, y, scale, ...extra });
 /** A once motion holds the frame the manifest names (art/setup-stage/manifest.json), so it plays up to that frame. */
-const HOLD: Record<string, number> = { downbeat: 7, uncover: 3, shrug: 2, "step-forward": 4, "open-case": 8,
+const HOLD: Record<string, number> = { downbeat: 7, uncover: 6, shrug: 2, "step-forward": 4, "open-case": 8,
   "close-case": 8, "turn-away": 1 };
 const who = (key: string, motion: string, kind: Kind, x: number, y: number, extra: Partial<Layer> = {}): Layer => {
   const hold = kind === "once" ? HOLD[motion.split("/")[1]] : undefined;
@@ -193,15 +193,15 @@ const carry = (x: number, y: number): Layer => {
 };
 
 const SERVICE = {
-  working: { lit: true, board: "board-lit", motion: "throw-switches", kind: "loop", x: 352 },
-  longer: { lit: true, board: "board-lit", motion: "check-watch", kind: "loop", x: 352 },
+  working: { lit: true, board: "board-lit", motion: "throw-switches", kind: "loop", x: 358 },
+  longer: { lit: true, board: "board-lit", motion: "check-watch", kind: "loop", x: 358 },
   stopped: { lit: false, board: "board-dark", motion: "idle", kind: "loop", x: 348 },
   failed: { lit: false, board: "board-dark", motion: "shrug", kind: "once", x: 348 },
-  move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 384 },
+  move: { lit: true, board: "", motion: "lift-crate", kind: "loop", x: 372 },
 } as const;
 
 /** 8a: the stagehand stands by the covered podium this many frames, then takes the sheet off (it is in his hands from
- *  uncover's first frame), so the podium shows plain from then on. */
+ *  pull-sheet's first frame), so the podium shows plain from then on. */
 export const UNCOVER_BEAT = 4;
 
 /** The stage for a moment. blink: roles whose seat just changed. arriving: the tools walking in. turning: the tools that
@@ -239,7 +239,7 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
     case "kept": {
       if (!scene.seats.length) {
         const uncover = who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true });
-        return stage("half", [{ ...uncover, frames: [...Array(UNCOVER_BEAT).fill("stagehand/stand"), ...uncover.frames] }], "task", !opts.uncovered);
+        return stage("half", [{ ...uncover, frames: [...Array(UNCOVER_BEAT).fill("stagehand/stand"), ...framesOf("stagehand/pull-sheet"), ...uncover.frames] }], "task", !opts.uncovered);
       }
       const spots = seatSpots(scene.seats.length);
       return stage("half", [...spots.map(({ x, y }) => prop("dust-sheet", x, chairY(y))),

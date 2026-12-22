@@ -76,7 +76,7 @@ SCENES = {
     "4d": ("stage", "spot", [(P, "score-stack", 150, 143), ("conductor", "pick-score-8", *PODIUM)]),
     "5e": ("stage", "spot", [("conductor", "turn-page-15", *PODIUM)]),
     "8a": ("stage", "half", [(P, "dust-sheet", 84, FLOOR + 2), (P, "dust-sheet", 116, FLOOR + 2),
-                             ("stagehand", "uncover-3", 50, FLOOR)]),
+                             ("stagehand", "uncover-6", 50, FLOOR)]),
     # Team and start has no stage in Paper today: these stills go on the storyboard sheet and into the manifest.
     # The band sits left of the podium in staggered rows, facing the conductor (east).
     "5": ("stage", "full", [("band", "violin/resting", 104, BACK_ROW), ("band", "reviewer/resting", 132, FLOOR),

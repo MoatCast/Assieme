@@ -78,13 +78,13 @@ FLOOR_Y = 318  # feet on the lit floor pool (1x art px)
 LIT_X = 430    # centre of the work-light pool
 WALL_Y = 272   # where the backstage floor meets the back wall
 SCENES = {
-    "0a": (1.0, [("props/board-lit.png", 422, FLOOR_Y), ("final/stagehand/throw-switches-0.png", 352, FLOOR_Y)]),
-    "0a-longer": (1.0, [("props/board-lit.png", 422, FLOOR_Y), ("final/stagehand/check-watch-4.png", 352, FLOOR_Y)]),
+    "0a": (1.0, [("props/board-lit.png", 422, FLOOR_Y), ("final/stagehand/throw-switches-0.png", 358, FLOOR_Y)]),
+    "0a-longer": (1.0, [("props/board-lit.png", 422, FLOOR_Y), ("final/stagehand/check-watch-4.png", 358, FLOOR_Y)]),
     "0b": (0.7, [("props/board-dark.png", 422, FLOOR_Y), ("final/stagehand/idle-0.png", 348, FLOOR_Y)]),
     "0b-failed": (0.7, [("props/board-dark.png", 422, FLOOR_Y), ("final/stagehand/shrug-2.png", 348, FLOOR_Y)]),
     # the stage door is set into the back wall, a head taller than the stagehand; the crates match the one he lifts
     "0c": (1.0, [("props/stage-door.png", 316, WALL_Y, 3), ("props/crate.png", 424, FLOOR_Y + 2, 1),
-                 ("props/crate.png", 424, FLOOR_Y - 27, 1), ("final/stagehand/lift-crate-0.png", 384, FLOOR_Y)]),
+                 ("props/crate.png", 424, FLOOR_Y - 27, 1), ("final/stagehand/lift-crate-0.png", 372, FLOOR_Y)]),
 }
 
 
@@ -141,8 +141,8 @@ STAGE = {
     # 4d: he crouches towards the stack, which sits by the podium under his hand
     "4d": ("spot-wide", [(P, "score-stack", 474, FRONT - 8), ("conductor", "pick-score-8|flip", *PODIUM)]),
     "5e": ("spot-wide", [("conductor", "turn-page-15|flip", *PODIUM)]),
-    # 8a: the draft was closed at Task, before any seats: the stagehand uncovers the podium
-    "8a": ("half", [("stagehand", "uncover-3", 470, FRONT)], {"podium": "podium-covered"}),
+    # 8a: the draft was closed at Task, before any seats: the stagehand has taken the sheet off the podium
+    "8a": ("half", [("stagehand", "uncover-6", 470, FRONT)]),
 }
 
 
