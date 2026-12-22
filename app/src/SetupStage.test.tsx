@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, UNCOVER_BEAT, walkIn, walkMs, type SetupScene } from "./setupScene";
+import { frameMs, framesOf, sceneFromSlot, stageFor, UNCOVER_BEAT, walkIn, walkMs, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -93,7 +93,7 @@ describe("setup stage", () => {
       return `${/walk/.test(img.getAttribute("src")!) ? "walks" : "stands"} ${img.style.transform ? "left" : "right"}`;
     };
     expect(player()).toBe("walks left");
-    act(() => { vi.advanceTimersByTime(walkMs(walkIn(0)) - 10); });
+    act(() => { vi.advanceTimersByTime(walkMs(walkIn(0, 1)) - 10); });
     expect(player()).toBe("walks left");
     act(() => { vi.advanceTimersByTime(20); });
     expect(player()).toBe("stands left");
@@ -125,8 +125,17 @@ describe("setup stage", () => {
     expect(hand.frames[hand.frames.length - 1]).toBe("stagehand/uncover-6");  // and he rests with it gathered, not in mid-swing
   });
 
-  it("keeps twelve seats right of the text column", () => {
-    expect(Math.min(...seatSpots(12).map((p) => p.x))).toBeGreaterThanOrEqual(336);
+  it("a fourth agent makes everyone smaller, so the lights dip; a third only blinks its own seat", () => {
+    const scene = (n: number): SetupScene => ({ at: "team", seats: ["a", "b", "c", "d"].slice(0, n).map((role) => ({ role, instrument: "violin" })) });
+    const { container, rerender } = render(<SetupStage scene={scene(2)} />);
+    const art = () => container.querySelector(".setup-stage-art");
+    const first = art();
+    rerender(<SetupStage scene={scene(3)} />);
+    expect(art()).toBe(first);  // the same stage: no new dip
+    expect(container.querySelectorAll(".blink")).toHaveLength(1);
+    rerender(<SetupStage scene={scene(4)} />);
+    expect(art()).not.toBe(first);
+    expect(art()?.classList.contains("dip")).toBe(true);
   });
 
   it("draws floor marks under the players' shoes", () => {

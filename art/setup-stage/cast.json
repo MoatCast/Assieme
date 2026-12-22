@@ -157,7 +157,7 @@
    "folder": "efa0e2ef-b0b2-4735-8925-671c91ac25be",
    "sheet-folded": "14b9e746-0002-4182-9a25-6773f88efab4"
   },
-  "note": "Each prop is its own PixelLab object (ids above), downloaded by id."
+  "note": "Each prop is its own PixelLab object (ids above), downloaded by id. case-tiny (24x24) is drawn by hand: case-small for a 1x chair."
  },
  "backdrop": {
   "backstage": "7a2d66e1-7ff8-494b-a33c-de535d7bd7a5 (208x168, cropped to 206x167)",
