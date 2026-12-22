@@ -166,10 +166,12 @@
 .review .evidence-link, .review .evidence-wrong { padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit;
   text-decoration: underline 1px; text-underline-position: from-font; }
 .review .evidence-link:focus-visible, .review .evidence-wrong:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-/* a fact with no step to cite: "Mark as wrong" sits beside the text instead of keeping an empty line under it */
-.review .evidence-body:has(.evidence-cite:empty) { flex-flow: row wrap; align-items: baseline; column-gap: var(--spacing-2); }
-.review .evidence-body:has(.evidence-cite:empty) .evidence-text { flex: 1 1 0; min-width: 0; }
-.review .evidence-body:has(.evidence-cite:empty) .evidence-after { flex-basis: 100%; }
+/* a fact with no step to cite: the text keeps the whole width, and "Mark as wrong" shows over the end of its last line */
+.review .evidence-body:has(.evidence-cite:empty) { position: relative; }
+.review .evidence-foot:has(.evidence-cite:empty) { display: contents; }
+.review .evidence-cite:empty { display: none; }
+.review .evidence-cite:empty + .evidence-wrong { align-self: flex-end; color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .evidence-cite:empty + .evidence-wrong:not(.marked) { position: absolute; right: 0; bottom: 0; padding-left: var(--spacing-2); background: var(--color-raised); }
 /* opacity, not visibility: the link stays reachable with Tab, and focus shows it */
 .review .evidence-wrong { flex-shrink: 0; color: var(--color-text-soft); opacity: 0; }
 .review .evidence-line:hover .evidence-wrong, .review .evidence-line:focus-within .evidence-wrong, .review .evidence-wrong.marked { opacity: 1; }
@@ -207,6 +209,9 @@
 .review .note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-2) var(--spacing-6) var(--spacing-2) 52px; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }
 .review .note.away { margin-left: var(--spacing-5); }
+/* on the text lane after the mark; an action's own side padding puts its words there */
+.review .note.away .note-text { margin-left: calc(16px + var(--spacing-2)); }
+.review .note.away .note-actions { margin-left: 16px; }
 .review .note-head { display: flex; gap: var(--spacing-2); color: var(--color-note-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .note-head .ui-mark { margin-top: 3px; }
 .review .note-head code { font-weight: 600; }

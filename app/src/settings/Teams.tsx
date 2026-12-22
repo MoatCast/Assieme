@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
 import Musician from "../Musician";
-import { guessSeat } from "../band";
+import { guessSeat, useBand } from "../band";
 import { listTeams, setSetting, setTeamDefaults, stopTeam, type AgentKind, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
 import { agentsCount, errorText } from "../format";
 import { Key, Segmented, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
 import { Head, Row } from "./parts";
+
+/** A team's musicians: each agent's own seat, as in the main window's list. */
+function TeamBand({ team, roles }: { team: string; roles: string[] }) {
+  const band = useBand(team);
+  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} scale={1} noDot />);
+}
 
 /** One line for a team: where it started and who is on it. */
 function teamLine(t: TeamListing) {
@@ -75,7 +81,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
                 <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : t.kind === "assieme" && !t.host && t.need === 0 ? ", all quiet" : null}</span>
               </div>
               <div className="team-band">
-                {(t.roles ?? []).map((role, i) => <Musician key={`${role}${i}`} instrument={guessSeat(role).musician} state="idle" role={role} scale={1} noDot />)}
+                <TeamBand team={t.name} roles={t.roles ?? []} />
               </div>
               <span className="team-stop">
                 {t.kind === "assieme" ? <Key size="sm" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop team…</Key>

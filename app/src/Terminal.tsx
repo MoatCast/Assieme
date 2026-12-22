@@ -91,7 +91,8 @@ export default function Terminal({ session, address, typing: startTyping = false
   useEffect(() => {
     const calls = { hint: setLink, say: setNote };
     const term = new Xterm({
-      fontFamily: '"IBM Plex Mono", ui-monospace, monospace', fontSize: 12.5, convertEol: false, theme: theme(),
+      // --text-xs on --leading-code: WebKit makes Plex Mono 15 px tall at 12, and 15 × 1.2 = 18
+      fontFamily: '"IBM Plex Mono", ui-monospace, monospace', fontSize: 12, lineHeight: 1.2, convertEol: false, theme: theme(),
       scrollback: HISTORY, linkHandler: linkHandler(calls),
       allowProposedApi: true, // find marks its matches through it
       screenReaderMode: true, // VoiceOver reads what the agent prints

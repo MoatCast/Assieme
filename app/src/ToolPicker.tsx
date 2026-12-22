@@ -141,6 +141,9 @@ export function ToolsMenu({ items, role, onChange, onChoose }: {
   const servers = free.filter((i) => i.type === "server" && (!q || i.name.toLowerCase().includes(q)));
   const plugins = free.filter((i) => i.type === "plugin" || i.type === "extension");
   const skills = free.filter((i) => i.type === "skill");
+  // Claude Code has one switch for every skill ("skill:*"), so the line counts the skills it covers.
+  const together = skills.some((i) => i.id === "skill:*");
+  const covered = together ? items.filter((i) => i.type === "skill" && i.id !== "skill:*").length : skills.length;
   const onCount = (xs: ToolItem[]) => xs.filter((i) => !off.includes(i.id)).length;
   return (
     <div className="tools-menu">
@@ -161,8 +164,8 @@ export function ToolsMenu({ items, role, onChange, onChoose }: {
       )}
       {skills.length > 0 && (
         <div className="tools-row">
-          <span className="tools-two"><span>{onCount(skills) === skills.length ? `Skills: all ${skills.length}` : `Skills: ${onCount(skills)} of ${skills.length}`}</span>
-            <small>Only tools that are on are used, so fewer tools cost less.</small></span>
+          <span className="tools-two"><span>{onCount(skills) === skills.length ? `Skills: all ${covered || ""}`.trim() : together ? "Skills: off" : `Skills: ${onCount(skills)} of ${covered}`}</span>
+            <small>{together && "Claude Code turns skills on or off together. "}Only tools that are on are used, so fewer tools cost less.</small></span>
           <Toggle label="Skills" checked={onCount(skills) > 0} onChange={(on) => set(skills.map((i) => i.id), on)} />
         </div>
       )}

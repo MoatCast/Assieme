@@ -93,11 +93,13 @@ pub(super) fn fold(steps: Vec<(Timestamp, String)>) -> Vec<(Timestamp, String)> 
 }
 
 /// An agent's last few commands and edits, newest first, as (time, plain words). Program and file names only unless
-/// show_text: arguments can hold secrets. Messages are never included.
-pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> Vec<(Timestamp, String)> {
+/// show_text: arguments can hold secrets. Messages are never included. `asking`: the agent waits for permission, so a
+/// call with no result yet has not run and is left out.
+pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize, asking: bool) -> Vec<(Timestamp, String)> {
     let Ok(rows) = tail_rows(path, TAIL_BYTES) else { return vec![] };
     let mut out: Vec<(Timestamp, String)> = vec![];
     let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    let mut answered: BTreeSet<usize> = BTreeSet::new();
     let mut monitors: BTreeSet<String> = BTreeSet::new();
     for o in &rows {
         let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts) else { continue };
@@ -127,10 +129,13 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 }
             } else if let (Some("function_call_output"), Some(p)) = (kind, p)
                 && let Some(&i) = by_id.get(&id_of(p.get("call_id")))
-                && out[i].1 == TESTS
-                && let Some(counts) = test_counts(&as_text(p.get("output").unwrap_or(&Value::Null)))
             {
-                out[i].1 = format!("{TESTS}: {counts}");
+                answered.insert(i);
+                if out[i].1 == TESTS
+                    && let Some(counts) = test_counts(&as_text(p.get("output").unwrap_or(&Value::Null)))
+                {
+                    out[i].1 = format!("{TESTS}: {counts}");
+                }
             }
             continue;
         }
@@ -178,6 +183,7 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 if b.get("type").and_then(Value::as_str) != Some("tool_result") {
                     continue;
                 }
+                answered.insert(i);
                 let text = match b.get("content") {
                     Some(Value::Array(parts)) => {
                         parts.iter().map(|x| as_text(&x["text"])).collect::<Vec<_>>().join("\n")
@@ -195,6 +201,11 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 }
             }
         }
+    }
+    if asking {
+        let waiting: BTreeSet<usize> = by_id.into_values().filter(|i| !answered.contains(i)).collect();
+        let mut i = 0..;
+        out.retain(|_| !waiting.contains(&i.next().unwrap()));
     }
     fold(out).into_iter().rev().take(n).collect()
 }

@@ -152,35 +152,41 @@ export function Fixes({ values, set, team }: { values: Values; set: (k: string, 
         {FIXES.map(([id, title, sub]) => (
           <Row key={id} title={title} sub={withField(sub, values, set)}>{mode(id)}</Row>
         ))}
-        <Row title={QUIET[1]} sub={QUIET[2]}>{mode("quiet")}</Row>
-        <div className="pairs">
-          {pairs.map((p) => {
-            const [a, b] = p.label.split(/ (?:to|->) /);
-            return (
-              <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
-                {p.team && <span className="where">In <code>{p.team}</code></span>}
-                <code>{a}</code><span className="arrow" aria-hidden="true">→</span><code>{b}</code>
-                <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
-                <TextAction size="sm" onClick={() => remove(p)}>Remove</TextAction>
-              </div>
-            );
-          })}
-          {adding ? (
-            <div className="pair">
-              <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
-              <span className="arrow" aria-hidden="true">→</span>
-              <Dropdown size="inline" label="To" value={to} onChange={setTo}
-                options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
-              <span className="grow" />
-              <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
-              <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
+        <div className="set-row start">
+          <div className="set-text">
+            <b>{QUIET[1]}</b>
+            <div>{QUIET[2]}</div>
+            <div className="pairs">
+              {pairs.map((p) => {
+                const [a, b] = p.label.split(/ (?:to|->) /);
+                return (
+                  <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
+                    {p.team && <span className="where">In <code>{p.team}</code></span>}
+                    <code>{a}</code><span className="arrow" aria-hidden="true">→</span><code>{b}</code>
+                    <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
+                    <TextAction size="sm" onClick={() => remove(p)}>Remove</TextAction>
+                  </div>
+                );
+              })}
+              {adding ? (
+                <div className="pair">
+                  <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
+                  <span className="arrow" aria-hidden="true">→</span>
+                  <Dropdown size="inline" label="To" value={to} onChange={setTo}
+                    options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
+                  <span className="grow" />
+                  <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
+                  <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
+                </div>
+              ) : (
+                <div className="pair">
+                  {choices.length ? <TextAction size="sm" onClick={() => setAdding(true)}>Add a pair…</TextAction>
+                    : <span>Start a team in Assieme to add a pair</span>}
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="pair">
-              {choices.length ? <TextAction size="sm" onClick={() => setAdding(true)}>Add a pair…</TextAction>
-                : <span>Start a team in Assieme to add a pair</span>}
-            </div>
-          )}
+          </div>
+          {mode("quiet")}
         </div>
         {pairError && <p className="set-error">{pairError}</p>}
       </div>

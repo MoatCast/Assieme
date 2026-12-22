@@ -1022,10 +1022,14 @@ mod reader_tests {
     }
 
     fn actions(source: &str, lines: &[Value]) -> Vec<String> {
+        actions_of(source, lines, false)
+    }
+
+    fn actions_of(source: &str, lines: &[Value], asking: bool) -> Vec<String> {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("log.jsonl");
         std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
-        recent_actions(&path, source, false, 10).into_iter().map(|(_, t)| t).collect()
+        recent_actions(&path, source, false, 10, asking).into_iter().map(|(_, t)| t).collect()
     }
 
     /// §25: repeats fold, and commits and test runs are named, with the test run's count from its output.
@@ -1071,6 +1075,21 @@ mod reader_tests {
                 "output": "Tests: 1 failed, 41 passed, 42 total"}}),
         ];
         assert_eq!(actions("codex", &codex), ["Ran the tests: 41 passed, 1 failed"]);
+    }
+
+    /// A command that waits for the person's permission has not run, so the history leaves it out.
+    #[test]
+    fn a_step_that_waits_for_permission_is_left_out() {
+        let ts = "2026-12-22T00:13:27Z";
+        let call = |id: &str| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "date"}}]}})
+        };
+        let result = json!({"type": "user", "timestamp": ts, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "a", "content": "Tue"}]}});
+        let lines = [call("a"), result, call("b")];
+        assert_eq!(actions_of("claude", &lines, true), ["Ran date"]);
+        assert_eq!(actions_of("claude", &lines, false), ["Ran date 2 times"], "a running command still shows");
     }
 
     /// A step the person or a rule stopped never ran, so it doesn't say "Ran date, failed".

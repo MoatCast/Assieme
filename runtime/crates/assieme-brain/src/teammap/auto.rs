@@ -117,7 +117,8 @@ pub(super) fn detail_of(
         let pct = (100.0 * a.context as f64 / status::memory_limit(a)? as f64).round().min(100.0) as i64;
         Some(json!({"pct": pct, "amber": pct > 75}))
     });
-    let recent = a.map_or(vec![], |a| status::recent_actions(&a.path, &a.source, show_commands, 4));
+    let asking = p["fix"]["ask"] == "permission";
+    let recent = a.map_or(vec![], |a| status::recent_actions(&a.path, &a.source, show_commands, 4, asking));
     let empty_wakes: i64 =
         objects(built, "edges").iter().filter(|e| e["to"] == role).filter_map(|e| e["empty"].as_i64()).sum();
     json!({"role": role, "cli": p["agent"], "job": roster.get(role).map_or("", |r| text(r, "job")), "state": p["state"],

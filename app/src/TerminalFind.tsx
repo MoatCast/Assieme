@@ -29,9 +29,9 @@ export default function TerminalFind({ term, history, onClose }:
 
   useEffect(() => {
     if (!past) return;
-    const { theme, fontFamily, fontSize, scrollback } = term.options;
+    const { theme, fontFamily, fontSize, lineHeight, scrollback } = term.options;
     // shortcut: keeps the width it opens with, upgrade if people resize the window while they search.
-    const view = new Xterm({ theme, fontFamily, fontSize, scrollback, cols: term.cols, rows: term.rows,
+    const view = new Xterm({ theme, fontFamily, fontSize, lineHeight, scrollback, cols: term.cols, rows: term.rows,
       disableStdin: true, allowProposedApi: true, screenReaderMode: true });
     view.open(pastBox.current!);
     view.attachCustomKeyEventHandler((e) => {

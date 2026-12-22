@@ -80,7 +80,7 @@
 .composer-slot > .folder-checking { position: absolute; top: calc(100% + var(--spacing-1)); left: 0; }
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-code) var(--font-ui); }
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .folder-note.warm { background: var(--color-note-tint); box-shadow: var(--color-note-border) 0 0 0 1px inset; }
 .folder-note strong { font-weight: 600; color: var(--color-text); }
 .folder-note.warm strong { color: var(--color-note-text); }

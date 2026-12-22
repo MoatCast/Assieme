@@ -97,7 +97,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}
-        {deny && <><span className="grow" /><TextAction className="soft" disabled={pending || pressed === fix?.id} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
+        {deny && <><span className="grow" /><TextAction disabled={pending || pressed === fix?.id} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
         {!deny && more}
       </div>
     </>

@@ -42,7 +42,7 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
           <Toggle label="Show commands in full" checked={values.show_commands} onChange={(on) => set("show_commands", on)} />
         </Row>
       </div>
-      <div className="set-block">
+      <div className="set-block flush">
         <div className="set-sub small"><h2>What Assieme keeps</h2></div>
         <div className="set-list">
           {keeps.map(([title, sub, action]) => <Row key={title} title={title} sub={sub}>{action}</Row>)}

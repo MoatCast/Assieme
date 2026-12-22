@@ -24,7 +24,7 @@ function moveFocus(e: React.KeyboardEvent, items: HTMLElement[]) {
 
 /** A button that opens a popover menu (Paper "Appearance menu open", "This Mac menu"). Arrow keys, Home and End move
  *  between items; Escape or Tab closes and focus returns to the button; a click outside or on an item closes it. */
-export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen, buttonProps, focusChosen }: {
+export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen, buttonProps }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
@@ -35,8 +35,6 @@ export function MenuButton({ label, children, className = "", align = "start", w
   onOpen?: () => void;
   /** More attributes for the button (Dropdown: its name, description, invalid and disabled). */
   buttonProps?: ButtonHTMLAttributes<HTMLButtonElement>;
-  /** Focus the chosen item on opening, not the first (Dropdown). */
-  focusChosen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -50,7 +48,7 @@ export function MenuButton({ label, children, className = "", align = "start", w
     if (!open) return;
     opened.current?.();
     const items = own(menu.current);
-    ((focusChosen && items.find((i) => i.getAttribute("aria-checked") === "true")) || items[0])?.focus();
+    (items.find((i) => i.getAttribute("aria-checked") === "true") ?? items[0])?.focus();
     const outside = (e: MouseEvent) => !anchor.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);

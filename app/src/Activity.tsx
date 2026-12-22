@@ -35,18 +35,21 @@ function detailOf(r: ActivityRow) {
     const revert = r.kind === "merge" ? "Revert it by hand from main." : r.reason;
     return { text: `${revert} Undo has ended: ${r.undo_ended}`.trim(), note: r.kind === "merge" || r.kind === "discard" };
   }
-  const left = r.undo_until ? `Undo until ${untilText(r.undo_until)}.` : r.undo && r.kind === "answer" && r.agent ? `Undo until ${r.agent} reads it.` : "";
+  const left = r.undo_until ? (r.undo && r.undo.label !== "Undo" ? `You can stop it here until ${untilText(r.undo_until)}.` : `Undo until ${untilText(r.undo_until)}.`) : r.undo && r.kind === "answer" && r.agent ? `Undo until ${r.agent} reads it.` : "";
   return { text: [r.reason, left].filter(Boolean).join(" "), note: false };
 }
 
 /** Assieme's own fixes: the problem as measured → what it did, then the outcome. */
 const isFix = (r: ActivityRow) => r.by === "auto" && ["nudge", "compact", "tell", "quiet"].includes(r.action);
 
-/** The agent's name reads as code wherever it appears in a sentence. */
+/** The agent's name, and the branch a merge went into, read as code in a sentence. */
 function withAgent(text: string, agent: string | null) {
-  const at = agent ? text.indexOf(agent) : -1;
-  if (!agent || at < 0) return text;
-  return <>{text.slice(0, at)}<code>{agent}</code>{text.slice(at + agent.length)}</>;
+  const into = /^(.* into )(\S+)$/.exec(text);
+  const said = into ? into[1] : text;
+  const end = into && <code>{into[2]}</code>;
+  const at = agent ? said.indexOf(agent) : -1;
+  if (!agent || at < 0) return <>{said}{end}</>;
+  return <>{said.slice(0, at)}<code>{agent}</code>{said.slice(at + agent.length)}{end}</>;
 }
 
 function Tag({ row }: { row: ActivityRow }) {

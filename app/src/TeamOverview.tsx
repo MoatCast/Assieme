@@ -80,7 +80,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   // (asking, stuck, waiting, or paused after a fix), and an agent held at a limit isn't making progress either.
   const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix);
   const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
-    : quietSoFar ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
+    : quietSoFar && live.some((p) => p.detail) ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
   const heading = fixed || checking
     ? `What Assieme did today: ${[fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ")}`
     : "What Assieme did today";

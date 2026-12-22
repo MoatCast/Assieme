@@ -181,7 +181,8 @@ fn call(root: &Path, f: &str, a: &Value) -> Value {
         }
         "status.recent_actions" => {
             let n = a["n"].as_u64().unwrap_or(4) as usize;
-            let got = status::recent_actions(&p(a["path"].as_str().unwrap()), a["source"].as_str().unwrap(), show, n);
+            let got =
+                status::recent_actions(&p(a["path"].as_str().unwrap()), a["source"].as_str().unwrap(), show, n, false);
             Value::Array(got.into_iter().map(|(x, y)| json!([t(x), y])).collect())
         }
         "live.recent_actions" => {

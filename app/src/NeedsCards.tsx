@@ -101,7 +101,7 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
             recommended={shared.recommended ? 0 : undefined} onAnswer={() => void press(shared)} />}
           <TextAction className="reply" onClick={() => setReplying(true)}>Write one reply to {all}</TextAction>
           <span className="grow" />
-          {deny ? <TextAction className="soft" disabled={busy || !!done} onClick={() => void press(deny)}>{deny.label}</TextAction>
+          {deny ? <TextAction disabled={busy || !!done} onClick={() => void press(deny)}>{deny.label}</TextAction>
             : <NotAProblem team={team} panes={group} onChanged={onChanged} onNote={setNote} />}
         </div>
       )}

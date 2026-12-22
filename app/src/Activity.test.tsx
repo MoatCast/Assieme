@@ -175,3 +175,11 @@ test("a row whose Undo has ended says why and has no button", async () => {
   expect(screen.getByText("Revert it by hand from main. Undo has ended: 2 later merges change the same files.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
+
+test("an added agent says how long Stop stays, and the branch of a merge reads as code", async () => {
+  const until = new Date(); until.setHours(23, 59, 0, 0);
+  await open([row("1", { action: "add_agent", title: "You added builder-1", undo: { label: "Stop" }, undo_until: until.toISOString() }),
+    row("2", { action: "merge", agent: "builder", title: "You merged builder's work into main" })]);
+  expect(screen.getByText("Because 1 You can stop it here until 23:59 today.")).toBeInTheDocument();
+  expect([...screen.getByTestId("row-2").querySelectorAll("code")].map((c) => c.textContent)).toEqual(["builder", "main"]);
+});

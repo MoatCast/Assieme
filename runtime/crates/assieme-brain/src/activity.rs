@@ -124,6 +124,17 @@ fn confirm(e: &Value) -> Option<String> {
     }
 }
 
+/// The person's own rows start with "You": "Gave builder a hint" reads "You gave builder a hint".
+fn told(title: String, by: &str) -> String {
+    let as_is = ["You ", "Couldn't ", "Did not "].iter().any(|w| title.starts_with(w));
+    match title.chars().next() {
+        Some(c) if by == "you" && !as_is && c.is_ascii_uppercase() => {
+            format!("You {}{}", c.to_ascii_lowercase(), &title[1..])
+        }
+        _ => title,
+    }
+}
+
 /// Why this entry can't be undone now, or None if it can.
 fn unavailable(e: &Value, undone: &BTreeSet<String>, now: Timestamp) -> Option<&'static str> {
     let action = text(e, "action");
@@ -244,7 +255,7 @@ pub fn list_rows_of(
         rows.push(json!({
             "id": e["id"], "at": at.as_ref().map_or(String::new(), |t| t.strftime("%H:%M").to_string()),
             "day": at.as_ref().map_or(String::new(), |t| t.strftime("%Y-%m-%d").to_string()),
-            "title": title(e), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
+            "title": told(title(e), by), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
             "outcome": outcome, "outcome_at": out.map_or(Value::Null, |o| hhmm(status::parse_ts(&o["at"]))),
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
             "undo_until": undo_until, "undo_ended": ended(e, &entries, &undone, now),

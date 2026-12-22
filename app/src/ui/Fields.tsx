@@ -30,7 +30,7 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
   return (
     <div className={`ui-dropdown ${size}`}>
       <span id={`${id}-name`} hidden>{label}</span>
-      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined} focusChosen
+      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined}
         label={<><span id={`${id}-value`} className="value">{chosen?.label}</span>
           <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg></>}

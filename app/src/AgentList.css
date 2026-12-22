@@ -39,7 +39,7 @@
   padding: 0 var(--spacing-3) 0 var(--spacing-1_5); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left;
   font-family: var(--font-ui); color: var(--color-text); overflow: hidden; }
 .list-item:hover .list-row.agent { background: var(--color-surface); }
-.list-row.agent.selected { background: var(--color-raised); }
+.list-item .list-row.agent.selected { background: var(--color-raised); }
 .list-item .list-row.agent.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .list-item .list-row.agent.needs.selected { box-shadow: inset 0 0 0 1px var(--color-needs-you); }
 .list-row.agent:focus-visible, .list-item .list-row.agent.needs:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--color-focus); }

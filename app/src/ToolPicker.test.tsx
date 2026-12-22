@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { ToolChoice, ToolItem } from "./bridge";
-import ToolPicker, { toolSummary } from "./ToolPicker";
+import ToolPicker, { ToolsMenu, toolSummary } from "./ToolPicker";
 
 const item = (id: string, locked = false, why = ""): ToolItem => {
   const [type, name] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -104,4 +104,14 @@ test("toolSummary", () => {
   expect(toolSummary(ITEMS, VALUE)).toBe("6 of 8");
   expect(toolSummary(ITEMS, { tools_off: [], tools_new: true })).toBe("8 of 8");
   expect(toolSummary([], { tools_off: [], tools_new: true })).toBe("");
+});
+
+test("the tools menu counts the skills behind Claude Code's one switch", () => {
+  const items = [item("skill:*"), item("skill:pdf", true), item("skill:docx", true)];
+  const menu = (off: string[]) => <ToolsMenu items={items} role={{ tools_off: off, tools_new: true }} onChange={() => {}} onChoose={() => {}} />;
+  const { rerender } = render(menu([]));
+  expect(screen.getByText("Skills: all 2")).toBeInTheDocument();
+  expect(screen.getByText(/^Claude Code turns skills on or off together\./)).toBeInTheDocument();
+  rerender(menu(["skill:*"]));
+  expect(screen.getByText("Skills: off")).toBeInTheDocument();
 });
