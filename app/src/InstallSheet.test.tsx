@@ -198,6 +198,20 @@ test("Sign in opens the sheet at sign-in, with the link repeated as plain text",
   expect(button("Copy link")).toBeTruthy();
 });
 
+test("a sign-in on another machine opens no window here: it gives the link and says where a code goes", async () => {
+  b.call.mockImplementation(async (m: string) => (m === "setup.signin_agent" ? { address: "gpu-box:t8" } : status(true, false)));
+  render(<InstallSheet agent="claude" start="signin" status={null} machine="gpu-box" onClose={vi.fn()} pollMs={1000} />);
+  await flush();
+  screen.getByRole("heading", { name: "Setting up gpu-box" });
+  screen.getByText("Sign in once and every agent on gpu-box can use Claude Code.");
+  screen.getByText("The sign-in runs on gpu-box. Its link shows here in a moment.");
+  act(() => printed.say("Open https://claude.ai/oauth/authorize?code=true&client_id=1 to sign in\n"));
+  screen.getByText(/^Open the link in your browser\. If the page gives you a code, click Show details and paste it in the terminal\. The link:/);
+  expect(screen.queryByText(/Apple’s developer tools/)).toBeNull(); // the machine may not be a Mac
+  expect(button("Copy link")).toBeTruthy();
+  expect(screen.queryByText(/browser window opens/)).toBeNull();
+});
+
 test("a failed sign-in start shows why and can be tried again", async () => {
   b.signinAgent.mockRejectedValueOnce(new Error("not installed yet"));
   await open("signin", status(true, false));

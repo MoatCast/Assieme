@@ -293,16 +293,17 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   }
 
   const failedInstall = step === "failed";
+  const here = machine ?? "this Mac";
   const gitNowKnown = (status ?? there)?.git;
   const intro = step === "tools" ? `A team needs Apple’s developer tools for git. Then Assieme installs ${name} and you sign in.`
     : failedInstall ? `${name} didn’t install. Assieme stopped before signing in.`
-    : step === "installing" ? `${name} goes in your home folder. Every agent on this Mac can use it once you sign in.`
-    : `Sign in once and every agent on this Mac can use ${name}.`;
+    : step === "installing" ? `${name} goes in your home folder. Every agent on ${here} can use it once you sign in.`
+    : `Sign in once and every agent on ${here} can use ${name}.`;
   const signinWord = o?.state === "cancelled" ? "Cancelled" : o?.state === "timed_out" ? "Timed out" : o?.state === "no_plan" ? `Plan doesn’t include ${name}`
     : o?.state === "failed" ? "Failed" : "";
   const list = (
     <div className="setup-sheet-list">
-      {gitNowKnown !== undefined && (
+      {!machine && gitNowKnown !== undefined && (
         <CheckRow state={gitNowKnown ? "done" : step === "tools" ? "running" : "pending"}>
           {gitNowKnown ? "Apple’s developer tools installed" : step === "tools" ? "Installing Apple’s developer tools" : "Apple’s developer tools"}
         </CheckRow>
@@ -366,13 +367,16 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     state = <span className="say bad">Sign-in didn’t work</span>;
     key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Try again</Key>;
   } else {
-    body = <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: <code>{shortLink}</code> <TextAction size="sm" onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction></>}</>;
+    const link = <><code>{shortLink}</code> <TextAction size="sm" onClick={copyLink}>{copied ? "Copied" : "Copy link"}</TextAction></>;
+    // On another machine the sign-in can't open a window here (bug 85).
+    body = machine ? (url ? <>Open the link in your browser. If the page gives you a code, click Show details and paste it in the terminal. The link: {link}</> : `The sign-in runs on ${machine}. Its link shows here in a moment.`)
+      : <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: {link}</>}</>;
     state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Waiting for you in the browser</span>;
     key = <Key size="sm" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
     foot = <TextAction data-escape onClick={stopped}>Cancel sign-in</TextAction>;
   }
   return (
-    <Sheet size="md" title="Setting up this Mac" close={running ? null : true} onClose={running ? () => {} : stopped} actions={foot}>
+    <Sheet size="md" title={`Setting up ${here}`} close={running ? null : true} onClose={running ? () => {} : stopped} actions={foot}>
       <div ref={dialog} className="setup-sheet-content">
         <p>{intro}</p>
         {list}

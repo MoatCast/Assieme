@@ -19,7 +19,7 @@ export function shortName(target: string) {
 }
 
 /** Paper's words while the install runs. */
-export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.local/bin</code> on {name} and needs no administrator password. You can close this; the install keeps going and the This Mac menu shows when it is done.</>;
+export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.local/bin</code> on {name} and needs no administrator password. You can close this; the install keeps going. To see the result, open Connect a machine… again and look under Connected machines.</>;
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
  *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". `setUp` starts setting that target up. */
@@ -217,7 +217,7 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
       return sheet(
         <div className="cm-checks">
           {usable ? (
-            <p className="cm-line ok"><StatusMark state="done" />{code} is connected and appears in the This Mac menu. <TextAction onClick={() => onUse(name)}>Start a team there</TextAction></p>
+            <p className="cm-line ok"><StatusMark state="done" />{code} is connected. <TextAction onClick={() => onUse(name)}>Start a team there</TextAction></p>
           ) : (
             <p className="cm-line bad">No supported coding agent was found on {code}. <TextAction onClick={() => setInstalling({ agent: first, start: ag?.[first]?.installed ? "signin" : "install" })}>Set up a coding agent</TextAction></p>
           )}

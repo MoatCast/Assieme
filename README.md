@@ -148,7 +148,7 @@ For Claude Code and Codex agents outside containers, Assieme reads the agent's o
 tests ran after the last edit, which files changed outside the agent's edits, and any tests skipped or deleted.
 
 To check the closing message too, choose a model on your Mac (LM Studio, Ollama, llama.cpp or Jan) or your Claude plan.
-Each claim is marked Matches, Does not match or Cannot tell. This check is off until you choose.
+Each claim is marked Matches, Does not match or No step shows this. This check is off until you choose.
 
 </details>
 

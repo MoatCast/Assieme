@@ -17,7 +17,7 @@ const GROUPS: { label: string; features: [string, string][] }[] = [
     ["Scheduled and remote runs", "Start a team at a set time, here or on a server."],
   ] },
   { label: "You make the decisions", features: [
-    ["Only decisions reach you", "Routine messages wait until the agent is free."],
+    ["Only decisions reach you", "Routine messages wait for the agent’s next turn."],
     ["Your typing comes first", "Messages wait while you type to an agent."],
     ["Review, then merge", "See what changed and whether the tests ran."],
     ["A board of tasks", "Hand out work and follow each task."],
