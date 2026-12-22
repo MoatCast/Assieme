@@ -288,7 +288,9 @@ pub fn question(screen: &str) -> Option<String> {
     };
     for l in &lines[start..] {
         // The message's own lines are indented; the CLI's status lines ("✻ Brewed for 3s") and the input box aren't.
-        if BOX.is_match(l) || (!strip(l).is_empty() && !l.starts_with(char::is_whitespace)) {
+        // Nor is a tool's result ("⎿ Interrupted · What should Claude do instead?"): Claude Code says that, not the agent.
+        if BOX.is_match(l) || strip(l).starts_with('⎿') || (!strip(l).is_empty() && !l.starts_with(char::is_whitespace))
+        {
             break;
         }
         body.push(strip(l).to_string());
@@ -600,5 +602,13 @@ mod tests {
     fn the_screen_question_is_the_one_set_apart() {
         let screen = "⏺ Before I change anything, I need your answer:\n\n  Should add() accept floats?\n\n  - Yes: ints and floats.\n\n  Once you answer, I'll make the change.\n\n✻ Crunched for 5s\n";
         assert_eq!(question(screen).as_deref(), Some("Should add() accept floats?"));
+    }
+
+    #[test]
+    fn claude_codes_notice_after_a_refused_command_is_no_question() {
+        let folded =
+            "❯ Run date\n\n  Did not run 1 call\n  ⎿ $ date -u\n  ⎿ Interrupted · What should Claude do instead?\n";
+        let open = "⏺ Bash(date -u)\n  ⎿  Interrupted · What should Claude do instead?\n";
+        assert_eq!((question(folded), question(open)), (None, None));
     }
 }
