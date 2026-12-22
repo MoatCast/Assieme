@@ -169,8 +169,18 @@ h1 { font: 500 66px/70px var(--font-ui); }
 .offer .keys .link { padding-left: 6px; }
 
 /* Five agents */
-.agents { padding-top: 144px; }
-.agents .lead { margin-top: 14px; }
+/* Three windows, scaled as one piece: --u is one pixel of the 1248 px drawing */
+.teams, .agents { padding-top: 144px; }
+:is(.teams, .agents) .lead { margin-top: 14px; }
+.windows { position: relative; container-type: inline-size; aspect-ratio: 1248 / 870; margin-top: 56px; }
+.windows img { --u: calc(100cqw / 1248); position: absolute; left: calc(var(--x) * var(--u)); top: calc(var(--y) * var(--u)); width: calc(var(--w) * var(--u)); height: auto; border-radius: calc(12 * var(--u)); box-shadow: 0 0 0 1px var(--color-border-strong); }
+.windows img:nth-child(2) { box-shadow: 0 0 0 1px var(--color-border-strong), 0 calc(24 * var(--u)) calc(60 * var(--u)) #0000008c; }
+.windows img:nth-child(3) { box-shadow: 0 0 0 1px var(--color-border-strong), 0 calc(24 * var(--u)) calc(60 * var(--u)) #000000a6; }
+.captions { display: grid; grid-template-columns: 1fr 1fr; gap: 96px; margin-top: 36px; }
+.captions img { display: none; width: 350px; max-width: 100%; height: auto; margin-bottom: 22px; }
+.captions .ring { border-radius: var(--radius-window); box-shadow: 0 0 0 1px var(--color-border-strong); }
+.captions .body { max-width: 460px; margin-top: 6px; line-height: 27px; }
+.captions div + div .body { max-width: 500px; }
 .agents ul { display: flex; justify-content: space-between; margin-top: 56px; }
 .agents li { width: 224px; font: 500 22px/28px var(--font-ui); }
 .agents img { position: relative; margin-bottom: 16px; }
@@ -277,8 +287,9 @@ footer a + a { margin-left: 28px; }
   .back .scene { position: relative; inset: auto; }
   .back > .wrap:last-child { position: static; padding-top: 4px; }
   .offer { width: 100%; }
-  .agents { padding-top: 112px; }
-  .agents .lead { margin-top: 12px; }
+  .teams, .agents { padding-top: 112px; }
+  :is(.teams, .agents) .lead { margin-top: 12px; }
+  .windows { margin-top: 36px; } .captions { gap: 32px; }
   .agents ul { flex-wrap: wrap; row-gap: 28px; margin-top: 28px; justify-content: flex-start; }
   .agents li { width: 33%; }
   .session .words { padding-bottom: 24px; }
@@ -322,6 +333,7 @@ footer a + a { margin-left: 28px; }
   .offer li, .offer li:first-child { grid-template-columns: 108px 1fr; } .offer li span { grid-column: 2; }
   .offer .keys { gap: 10px; padding-top: 18px; } .offer .key { min-height: 44px; padding: 0 16px; }
   .offer .keys .link { width: 100%; padding: 6px 0; }
+  .windows { display: none; } .captions { grid-template-columns: 1fr; gap: 56px; } .captions img { display: block; }
   .agents li:nth-child(3) { width: 104px; } .agents li { width: 122px; font: 500 18px/24px var(--font-ui); } .agents img { margin-bottom: 10px; }
   .terminal > .small { padding: 11px 18px; }
   .terminal > div { gap: 16px; padding: 18px; font-size: 14px; line-height: 22px; } .terminal > div > p { padding-left: 20px; }

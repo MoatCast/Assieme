@@ -10,6 +10,8 @@ import * as s from '../data/site';
 const sprites = import.meta.glob<ImageMetadata>('../assets/sprites/*.webp', { eager: true, import: 'default' });
 const sprite = (n: string) => sprites[`../assets/sprites/${n}.webp`]!;
 const stills = import.meta.glob<ImageMetadata>('../assets/clips/*.webp', { eager: true, import: 'default' });
+const windows = import.meta.glob<ImageMetadata>('../assets/windows/*.webp', { eager: true, import: 'default' });
+const win = (n: string) => windows[`../assets/windows/${n}.webp`]!.src;
 const narrow = s.clips.filter((c) => c.short);
 const [held, blocked, stalled] = s.incidents;
 ---
@@ -193,6 +195,28 @@ const [held, blocked, stalled] = s.incidents;
           <p class="small">5 agents were running. Each can go back to its own conversation, with its changes.</p>
           <ul>{s.offer.map((o) => <li><code>{o.agent}</code><span>{o.was}</span><span>{o.will}</span></li>)}</ul>
           <p class="keys"><span class="key">Bring the team back</span><span class="key second">Start fresh</span><span class="link">Leave it stopped</span></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="teams wrap" aria-labelledby="teams-h">
+      <h2 id="teams-h">Run several teams<br class="phone-br" /> side by side</h2>
+      <p class="lead">Keep the ones you need on screen and the rest in folders.</p>
+      <div class="windows">
+        <img src={win('team-2-840')} width="840" height="640" loading="lazy" style="--x: 408; --y: 0; --w: 840" alt="The window of a second team, payments-api, with four agents. It says that two other teams need you." />
+        <img src={win('team-menu-820')} width="820" height="720" loading="lazy" style="--x: 0; --y: 100; --w: 820" alt="The window of the bookshop team with its team menu open. The folder Work holds bookshop and payments-api. The closed folder Open source shows 3 teams, and 1 needs you." />
+        <img src={win('agent')} width="576" height="620" loading="lazy" style="--x: 672; --y: 250; --w: 576" alt="The agent builder-2 in its own window, with its question about discount codes, two answers to choose from and its terminal." />
+      </div>
+      <div class="captions">
+        <div>
+          <img src={win('menu')} width="350" height="329" loading="lazy" alt="The team menu. The folder Work holds bookshop and payments-api. The closed folder Open source shows 3 teams, and 1 needs you." />
+          <h3>{s.teams[0]!.title}</h3>
+          <p class="body">{s.teams[0]!.text}</p>
+        </div>
+        <div>
+          <img class="ring" src={win('agent-narrow')} width="350" height="680" loading="lazy" alt="The agent builder-2 in its own window, with its question about discount codes, two answers to choose from and its terminal." />
+          <h3>{s.teams[1]!.title}</h3>
+          <p class="body">{s.teams[1]!.text}</p>
         </div>
       </div>
     </section>

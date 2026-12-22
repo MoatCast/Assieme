@@ -55,6 +55,11 @@ export const offer = [
   { agent: 'tester', was: 'Was working', will: 'Will carry on' },
 ];
 
+export const teams = [
+  { title: 'Teams in folders', text: 'Make a folder for each client or project. A closed folder still shows how many agents need you.' },
+  { title: 'A window for a team or an agent', text: 'Open a team in a new window, or drag an agent out of the list. An agent’s window has its questions and its terminal.' },
+];
+
 export const agents = [
   { name: 'Claude Code', art: 'claude', left: -12 },
   { name: 'Codex', art: 'codex', left: 0 },
