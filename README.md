@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/overview.gif" width="880" alt="The Assieme window. On the left, six agents grouped as needs you, working and done. On the right, the team overview: the agents play as a band on stage while Assieme conducts, above the problems Assieme fixed today and each agent's day on a timeline.">
+  <img src="assets/readme/overview.gif" width="880" alt="The Assieme window. On the left, five agents grouped as needs you, working and done. On the right, the team overview: the agents play as a band on stage while Assieme conducts, above the problems Assieme fixed today and each agent's day on a timeline.">
 </p>
 
 Assieme ("together", in Italian) shows your whole team of coding agents in one window. Each agent has a live terminal,
@@ -35,13 +35,13 @@ and each one that edits works on its own branch, in its own git worktree. Free, 
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="assets/readme/needs-you.webp"><img src="assets/readme/needs-you.webp" alt="The planner asks whether to ship the retry change behind a flag or straight to main, with answer buttons above its live terminal."></a>
+<a href="assets/readme/needs-you.webp"><img src="assets/readme/needs-you.webp" alt="builder-2 asks whether a discount code should work in capitals and small letters alike, with answer buttons above its live terminal."></a>
 <br><strong>Shows who needs you</strong><br>
 Agents with a question go to the top, with how long they have waited. Answer with one click. When one cause stops
 several agents, you answer once.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/fixing.webp"><img src="assets/readme/fixing.webp" alt="builder-3 made no progress for 9 minutes: the same test failed 4 times. Assieme asked it to try another way and is checking the result."></a>
+<a href="assets/readme/fixing.webp"><img src="assets/readme/fixing.webp" alt="builder-1 made no progress for 2 minutes: the same command failed 4 times. Assieme asked it to try another way and is checking the result."></a>
 <br><strong>Fixes stuck agents</strong><br>
 A repeated failure, a command that hangs in the background, memory filling up: Assieme acts, then checks that the fix
 worked. If it did not, Assieme pauses the agent and asks you.
@@ -49,13 +49,13 @@ worked. If it did not, Assieme pauses the agent and asks you.
 </tr>
 <tr>
 <td width="50%" valign="top">
-<a href="assets/readme/review.webp"><img src="assets/readme/review.webp" alt="A review of the tester's change: test results and conflicts, what the tester did, and each claim it made, next to the diff with a reviewer's comment."></a>
+<a href="assets/readme/review.webp"><img src="assets/readme/review.webp" alt="A review of builder-2's change: what builder-2 did, and whether a step proves each claim it made, next to the diff with a reviewer's comment."></a>
 <br><strong>Checks what agents say</strong><br>
 An agent says the tests pass. Review shows whether they ran after its last edit, and links to the step. Then ask for
 changes or merge, with Undo for 24 hours.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team of a builder and a reviewer, each with its coding agent, model, permissions and tools, ready to start."></a>
+<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team of a builder and a reviewer, each with its coding agent, permissions and tools."></a>
 <br><strong>Sets up the team</strong><br>
 Describe the task and Assieme suggests a team: one agent for a small fix, a builder and a reviewer for most changes.
 Change it in your own words.
