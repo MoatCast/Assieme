@@ -391,6 +391,13 @@ impl Menubar {
                         format!("need|{name}|{role}|{state}|{text}"),
                         mk(&format!("{role} is asking you"), text),
                     ));
+                } else if p["moving"] == true {
+                    let min = p["since_s"].as_i64().unwrap_or(0) / 60;
+                    let body = format!("{role} in {name} has had no saved edit or passing test for {min} minutes.");
+                    out.push((
+                        format!("need|{name}|{role}|{state}|"),
+                        mk(&format!("{role} is not making progress"), &body),
+                    ));
                 } else {
                     out.push((format!("need|{name}|{role}|{state}|"), mk(&format!("{role} {}", says(state)), text)));
                 }
@@ -577,11 +584,11 @@ impl Menubar {
     }
 
     /// "Not making progress": each working agent's tail row, once per alarm. An agent shown as stuck gets its stuck
-    /// notification alone, and one that has recovered gets none.
+    /// notification alone, and one that has recovered, or never edits (a reviewer, a planner), gets none.
     fn progress(teams: &Teams, tails: &[Tail]) -> Events {
         let mut out = vec![];
         for (name, built, matched) in teams {
-            for p in panes_of(built).filter(|p| p["state"] == panes::WORKING) {
+            for p in panes_of(built).filter(|p| p["state"] == panes::WORKING && p["edits"] != false) {
                 let Some(a) = matched.get(text(p, "address")) else { continue };
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };

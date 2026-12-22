@@ -126,7 +126,8 @@ impl Review {
         let mut out = vec![];
         for (other, other_branch) in self.team_branches(project, team).iter().filter(|(o, _)| o != role) {
             let Ok(base) = self.base(project, other_branch) else { continue };
-            let theirs = git(project, &["diff", "--name-only", "-z", &format!("{base}...{other_branch}")]).out;
+            let from = own_from(project, &base, other_branch);
+            let theirs = git(project, &["diff", "--name-only", "-z", &format!("{from}...{other_branch}")]).out;
             let shared: BTreeSet<String> =
                 theirs.split('\0').filter(|p| mine.iter().any(|m| m == p)).map(String::from).collect();
             if !shared.is_empty() {
@@ -149,6 +150,8 @@ impl Review {
     /// Show conflicts: what merging would leave in each conflicting file, markers included, against the base.
     pub fn conflict_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let (project, base, branch, _) = self.worktree(team, role)?;
+        let title = format!("Conflicts with {}", own_branch(&project, &base));
+        let base = self.plan(&project, &base, &branch)?.onto.unwrap_or(base);
         let files = conflicts(&project, &base, &branch).unwrap_or_default();
         let tree = git(&project, &["merge-tree", "--write-tree", "--no-messages", &base, &branch]);
         let tree_id = tree.out.split_whitespace().next().unwrap_or("").to_string();
@@ -156,7 +159,7 @@ impl Review {
         args.extend(files.iter().map(String::as_str));
         let diff =
             if files.is_empty() || tree_id.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
-        Ok(json!({"title": format!("Conflicts with {}", own_branch(&project, &base)), "files": files, "diff": diff}))
+        Ok(json!({"title": title, "files": files, "diff": diff}))
     }
 
     /// Compare with another agent: the files both changed, from its branch to this one.
@@ -165,7 +168,9 @@ impl Review {
         let Some((_, theirs)) = self.team_branches(&project, team).into_iter().find(|(o, _)| o == other) else {
             return Err(err(format!("{other} has no branch in this team.")));
         };
-        let names = |base: &str, b: &str| git(&project, &["diff", "--name-only", "-z", &format!("{base}...{b}")]).out;
+        let names = |base: &str, b: &str| {
+            git(&project, &["diff", "--name-only", "-z", &format!("{}...{b}", own_from(&project, base, b))]).out
+        };
         let (mine, them) = (names(&base, &branch), names(&self.base(&project, &theirs)?, &theirs));
         let shared: Vec<&str> =
             mine.split('\0').filter(|p| !p.is_empty() && them.split('\0').any(|t| t == *p)).collect();
@@ -200,10 +205,12 @@ impl Review {
     /// The branch, its tip, diff and counts as `get` reads them. Starts no test run.
     pub(crate) fn note_branch(&self, team: &str, role: &str) -> Result<NoteBranch, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
-        let diff = branch_diff(&project, &base, &branch);
-        let (tip, ahead, uncommitted) = (tip(&project, &branch), self.ahead(&project, &base, &branch), status(&path));
+        let from = own_from(&project, &base, &branch);
+        let diff = branch_diff(&project, &from, &branch);
+        let (tip, ahead, uncommitted) =
+            (tip(&project, &branch), self.ahead(&project, &base, &from, &branch), status(&path));
         let live = self.agent(team, role).map_or(true, |a| a["live"] == true);
-        let files = self.files(&project, &base, &branch);
+        let files = self.files(&project, &from, &branch);
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         Ok(NoteBranch {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),

@@ -676,7 +676,7 @@ export type ReviewData = {
    *  none. Merge stays off while it is `pending`. */
   claim_check?: ClaimCheck | null;
   /** B1: the project folder's uncommitted edits (and untracked files the merge would write); Merge is off while any
-   *  remain. */
+   *  remain. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
   uncommitted?: string[];
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
@@ -702,9 +702,10 @@ export const reviewDiscard = (team: string, role: string, tip: string) =>
 /** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
  *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
 export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[] }>("review.folder_edits", { team, role });
-/** Pushes the branch first, so it may take minutes on a slow connection. */
+/** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
+ *  from, when origin lacked it and it was pushed too. */
 export const reviewPullRequest = (team: string, role: string) =>
-  call<{ url: string | null; detail?: string }>("review.pull_request", { team, role }, 260);
+  call<{ url: string | null; detail?: string; base?: string; base_pushed?: string | null }>("review.pull_request", { team, role }, 260);
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
   call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, text }, 90);

@@ -516,7 +516,7 @@ fn write(
     }
 }
 
-fn configured(project: &str, key: &str) -> bool {
+pub(crate) fn configured(project: &str, key: &str) -> bool {
     read(project, &["config", key]).is_ok_and(|(out, _)| !out.iter().all(u8::is_ascii_whitespace))
 }
 

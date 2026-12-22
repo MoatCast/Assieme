@@ -209,3 +209,27 @@ fn ladder_nudges_are_never_judged_by_check_outcomes() {
     let later = now() + jiff::SignedDuration::from_mins(30);
     assert!(fixes::check_outcomes(&views, &rt, None, Some(later)).is_empty());
 }
+
+/// An agent still without progress after the fix is paused only when it is silent or repeats itself: one that goes on
+/// working is shown to the person instead.
+#[test]
+fn a_failed_fix_pauses_only_an_agent_that_no_longer_moves() {
+    for (moving, paused) in [(false, true), (true, false)] {
+        let s = scratch(&format!("moving-{moving}"));
+        let (_b, _gate, _outbox) = brain(&s);
+        let at = now();
+        let fix = json!({"id": "f1", "at": fixes::check_until(at), "action": "nudge", "agent": "dev", "team": "shop", "by": "auto",
+            "ok": true, "problem": "shop/dev/nudge/x", "measured": {}, "check_until": fixes::check_until(at)});
+        let log = s.dir.join("state/assieme/actions.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, format!("{fix}\n")).unwrap();
+        let pane = json!({"role": "dev", "address": "w1", "state": "stuck", "moving": moving, "pending_call": false});
+        let views = vec![json!({"team": "shop", "panes": [pane]})];
+        let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+        assert!(fixes::check_outcomes(&views, &rt, None, Some(at)).is_empty(), "not judged before its time");
+        let later = at + jiff::SignedDuration::from_mins(11);
+        let out = fixes::check_outcomes(&views, &rt, None, Some(later));
+        assert_eq!((out.len(), &out[0]["result"]), (1, &json!("still_stuck")), "{out:?}");
+        assert_eq!(fixes::paused_teams().contains("shop"), paused, "moving: {moving}");
+    }
+}

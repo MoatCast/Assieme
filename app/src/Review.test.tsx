@@ -167,6 +167,14 @@ test("Not yet closes the question without merging", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("a starting branch that is gone turns Merge off", async () => {
+  const text = "This work started from feature, which is no longer a branch in this project. Make feature again, then merge.";
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "base", state: "bad", text, detail: "" }, OK[2]] as ReviewData["checks"] }));
+  await open();
+  expect(screen.getByText(text)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Merge into/ })).toBeDisabled();
+});
+
 test("conflicts and uncommitted changes turn Merge off", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "conflicts", state: "bad", text: "Conflicts with main in a.py", detail: "" }, OK[2]] as ReviewData["checks"] }));
   await open();
@@ -241,6 +249,13 @@ test("Open pull request opens its address", async () => {
   await open();
   await menu("Open pull request");
   expect(b.openLink).toHaveBeenCalledWith("https://example.test/pull/7");
+});
+
+test("a pull request says when the branch it goes into was pushed too", async () => {
+  b.reviewPullRequest.mockResolvedValue({ url: "https://example.test/pull/7", base: "feature", base_pushed: "feature" });
+  await open();
+  await menu("Open pull request");
+  expect(screen.getByText(/feature was not on origin, so it was pushed too\./)).toBeInTheDocument();
 });
 
 test("a pushed branch with nowhere to open it says so", async () => {

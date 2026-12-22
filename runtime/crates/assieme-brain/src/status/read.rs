@@ -242,7 +242,12 @@ pub(super) fn kept(
     #[cfg(test)]
     READS.with(|c| c.set(c.get() + 1));
     let stamp = RefCell::default();
-    let (agent, meta) = parse(&stamp)?;
+    let (mut agent, meta) = parse(&stamp)?;
+    if let Some(p) = agent.progress.as_mut().filter(|p| p.cut)
+        && let Some(was) = lock(&READ).get(&key).filter(|k| k.ino == ino).and_then(|k| k.agent.progress)
+    {
+        p.since = p.since.min(was.since); // the last progress has left the tail: still where an earlier reading saw it
+    }
     if let Some(mtime) = mtime {
         let k = Kept {
             mtime,
@@ -276,7 +281,9 @@ pub(super) fn claude_log(
     kept(path, show_text, keep, |stamp| {
         let mut a = Agent::new("", "claude-code", path);
         let rules = recording(rules_for, stamp);
-        read_claude(&mut a, &tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?, show_text, &rules, stamp)?;
+        let rows = tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?;
+        read_claude(&mut a, &rows, show_text, &rules, stamp)?;
+        a.progress = crate::ladder::events::progress(&crate::ladder::events::claude(&rows).events);
         a.started_in = first_cwd(path);
         Ok((a, None))
     })
@@ -291,6 +298,7 @@ pub(super) fn codex_log(path: &Path, show_text: bool, keep: bool) -> Read<(Agent
         let mut rows = vec![first_map.clone()];
         rows.extend(tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?);
         read_codex(&mut a, &rows, show_text, stamp)?;
+        a.progress = crate::ladder::events::progress(&crate::ladder::events::codex(&rows).events);
         Ok((a, Some(meta)))
     })
 }

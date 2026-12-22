@@ -535,6 +535,9 @@ pub(super) fn build(
     roster: &BTreeMap<String, Value>,
     plan_limits: &Value,
 ) -> Value {
+    let edits = |role: &str| roster.get(role).map(|r| r["checkout"] == "branch");
+    let judged = panes::judged(rows, agents, &|role| edits(role) == Some(true));
+    let agents = judged.as_deref().unwrap_or(agents);
     let v = panes::view(team_name, rows, agents, now, read, answers, st["show_commands"] == true);
     let alias = aliases(rows);
     let log_of = panes::matching(rows, agents);
@@ -542,6 +545,9 @@ pub(super) fn build(
         log_of.iter().filter_map(|(t, a)| Some((a.name.as_str(), alias.get(t)?))).collect();
     let mut pane_list = objects(&v, "panes");
     forget_removed(&mut pane_list, roster);
+    for p in &mut pane_list {
+        p["edits"] = json!(edits(text(p, "role"))); // null for an agent Assieme didn't start
+    }
     let mut strip = objects(&v, "strip");
     let mut nodes = nodes_of(&mut pane_list, rows, &alias, found, roster);
     let roles: BTreeSet<String> = nodes.iter().map(|n| text(n, "role").to_string()).collect();

@@ -52,6 +52,8 @@ pub struct Event {
     pub tree: Option<String>,
     /// What stopped a call that needs the person; no text is kept.
     pub blocker: Option<Blocker>,
+    /// A prompt that is Assieme's own "No progress" message (`live::asks_for_progress`).
+    pub nudge: bool,
 }
 
 /// A blocked call with its text, for a ticket. Kept apart from `Event`, which holds none.
@@ -91,7 +93,17 @@ impl Event {
             test: None,
             tree: None,
             blocker: None,
+            nudge: false,
         }
+    }
+
+    /// Whether "No progress" counts from this event: the person or a teammate wrote, an edit was saved, a test run
+    /// passed, or the person answered the agent's own question.
+    pub(crate) fn progressed(&self) -> bool {
+        (matches!(self.kind, Kind::Prompt { .. }) && !self.nudge)
+            || !self.edits.is_empty()
+            || self.test.as_ref().is_some_and(|t| t.passed)
+            || crate::status::ASK_TOOLS.contains(&self.tool.as_str())
     }
 
     /// The call as one token: the tool, its input and how it ended.
@@ -116,6 +128,26 @@ pub(crate) fn hash64(text: &str) -> u64 {
 
 fn collapse(text: &str) -> String {
     util::words(text).join(" ")
+}
+
+/// Where "No progress" counts from, in the events read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    /// The last event that `progressed`, else the first one read.
+    pub since: Timestamp,
+    /// The latest finished call.
+    pub called: Timestamp,
+    /// `since` is where the reading starts: the real one came before.
+    pub cut: bool,
+}
+
+pub(crate) fn progress(events: &[Event]) -> Option<Progress> {
+    let last = events.iter().rfind(|e| e.progressed());
+    Some(Progress {
+        since: last.or(events.first())?.at,
+        called: events.iter().rfind(|e| e.kind == Kind::Call)?.at,
+        cut: last.is_none(),
+    })
 }
 
 /// A call waiting for its result.
@@ -150,6 +182,13 @@ impl Builder {
     fn push(&mut self, at: Timestamp, kind: Kind) {
         self.rows.push(self.row);
         self.out.events.push(Event::new(at, kind));
+    }
+
+    fn prompt(&mut self, at: Timestamp, text: &str) {
+        self.push(at, Kind::Prompt { person: adapters::wake_sender(text).0 == crate::model::HUMAN });
+        if let Some(e) = self.out.events.last_mut() {
+            e.nudge = crate::live::asks_for_progress(text);
+        }
     }
 
     fn usage(&mut self, at: Timestamp, tokens: i64) {
@@ -295,7 +334,7 @@ fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
             }
         } else if kind == Some("user") && !get_true(Some(o), "isMeta") {
             if let Some(text) = adapters::try_text_of(content.unwrap_or(&Value::Null))?.filter(|t| !t.is_empty()) {
-                b.push(at, Kind::Prompt { person: adapters::wake_sender(&text).0 == crate::model::HUMAN });
+                b.prompt(at, &text);
             }
             for block in blocks.iter().filter(|x| is(x, "tool_result")) {
                 let id = id_of(block.get("tool_use_id"));
@@ -352,7 +391,7 @@ fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
             Some("message") if role == Some("user") => {
                 let text = adapters::joined(get(p, "content"), " ")?;
                 if !adapters::injected(&text) {
-                    b.push(at, Kind::Prompt { person: adapters::wake_sender(&text).0 == crate::model::HUMAN });
+                    b.prompt(at, &text);
                 }
             }
             Some("message") if role == Some("assistant") => {
@@ -482,6 +521,26 @@ mod tests {
     }
     fn kinds(s: &Stream) -> Vec<Kind> {
         s.events.iter().map(|e| e.kind.clone()).collect()
+    }
+
+    #[test]
+    fn progress_counts_from_an_edit_a_passing_test_or_an_answer() {
+        let seen = |rows_: &[Value]| {
+            let mut s = claude(&rows(rows_));
+            // the helpers give every row one time
+            s.events.iter_mut().enumerate().for_each(|(i, e)| e.at = Timestamp::from_second(i as i64).unwrap());
+            progress(&s.events).map(|p| p.since.as_second())
+        };
+        let said =
+            |text: &str| json!({"type": "user", "timestamp": "2026-11-25T10:00:09Z", "message": {"content": text}});
+        assert_eq!(seen(&[]), None);
+        assert_eq!(seen(&[bash("a", "ls", false, ""), bash("b", "cargo test", true, OUTPUT)].concat()), Some(0));
+        assert_eq!(seen(&[bash("a", "ls", false, ""), bash("b", "cargo test", false, "ok")].concat()), Some(1));
+        let asked = [tool_use("q", "AskUserQuestion", json!({})), tool_result("q", false, "yes")];
+        assert_eq!(seen(&[bash("a", "ls", false, ""), asked].concat()), Some(1));
+        let then = |text: &str| [bash("a", "ls", false, "").to_vec(), vec![said(text)]].concat();
+        assert_eq!(seen(&then("carry on")), Some(1));
+        assert_eq!(seen(&then(crate::live::NO_PROGRESS_NUDGE)), Some(0), "Assieme's own message is not progress");
     }
 
     #[test]

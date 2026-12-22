@@ -86,6 +86,9 @@ pub struct Agent {
     /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
+    pub progress: Option<crate::ladder::events::Progress>,
+    /// Set by `no_progress`: how long it has gone without progress counts from here.
+    pub stalled: Option<Timestamp>,
 }
 
 /// A tool call still open: the tool's name, its label and its command.
@@ -160,7 +163,7 @@ pub const EXITED: &str = "exited";
 pub const ORDER: [&str; 7] = [STUCK, WAITING_ON_YOU, WORK_WAITING, WAITING_ON_SUBAGENTS, WORKING, IDLE, EXITED];
 
 pub const EXIT_GRACE: f64 = 120.0; // an agent seen this recently is never called exited
-const ASK_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
+pub(crate) const ASK_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
 const EDITS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
 const VALUE_FLAGS: [&str; 5] = ["--if", "--output", "--timeout", "--children", "--lines"];
 
@@ -235,6 +238,30 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
         }
         Some(Call { label, .. }) => agent.detail = format!("running {label}"),
         None => agent.detail = "thinking".into(),
+    }
+}
+
+/// What `no_progress` says of an agent that goes on working without progress.
+pub const NO_PROGRESS: &str = "no saved edit or passing test";
+
+/// "No progress" (19 Dec) for an agent that can edit: its calls go on for `quiet` seconds after its last saved edit or
+/// passing test, counted from `start` at the earliest. A repeated command alone is no longer enough; silence still is.
+/// `finish` alone judges any other agent, as a reviewer or planner never edits.
+// shortcut: an agent that polls a long build counts too, and gets one message; use the ladder's polling check if that
+// proves common
+pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
+    let Some(p) = a.progress else { return };
+    let since = p.since.max(start);
+    let long = secs(p.called, since) >= quiet;
+    let repeats = a.state == STUCK && a.detail.starts_with("same command");
+    if repeats && !long {
+        a.state = WORKING.into();
+        a.detail = a.tool().map_or("thinking".into(), |t| format!("running {}", t.label));
+    } else if long && (repeats || (a.state == WORKING && a.detail != "waiting")) {
+        if !repeats {
+            a.detail = NO_PROGRESS.into();
+        }
+        (a.state, a.stalled) = (STUCK.into(), Some(since));
     }
 }
 
@@ -778,6 +805,30 @@ mod collect_cache_tests {
         assert_eq!(run(d.path(), None)[0].state, "idle");
         append(&p, json!({"type": "user", "timestamp": at(1), "message": {"role": "user", "content": "more"}}));
         assert_eq!(run(d.path(), None)[0].state, "working");
+    }
+
+    /// The log's last 512 KB are read: once the last progress is further back, its time is remembered.
+    #[test]
+    fn the_last_progress_keeps_its_time_after_it_leaves_the_tail() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let read = |id: &str, ago: i64, out: String| {
+            let row =
+                |kind: &str, block: Value| json!({"type": kind, "timestamp": at(ago), "message": {"content": [block]}});
+            let call = json!({"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": "a.rs"}});
+            let result = json!({"type": "tool_result", "tool_use_id": id, "content": out});
+            [row("assistant", call), row("user", result)]
+        };
+        let prompt = at(1200);
+        let said = json!({"type": "user", "timestamp": prompt, "cwd": d.path(), "message": {"content": "do it"}});
+        write(&p, &[vec![said], read("a", 900, "x".into()).to_vec()].concat());
+        let first = run(d.path(), None)[0].progress.unwrap();
+        assert!(!first.cut);
+        read("b", 600, "x".repeat(TAIL_BYTES as usize)).into_iter().for_each(|r| append(&p, r));
+        read("c", 60, "x".into()).into_iter().for_each(|r| append(&p, r));
+        let later = run(d.path(), None)[0].progress.unwrap();
+        assert!(later.cut && later.called > first.called, "{later:?}");
+        assert_eq!(later.since, first.since);
     }
 
     #[test]

@@ -226,6 +226,15 @@ fn find<'a>(agents: &'a [Agent], name: &str) -> Option<&'a Agent> {
 pub const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command several times in a row. Stop retrying \
                                       it. Say what you are trying to do, then try a different approach.";
 
+/// The nudge for an agent that works on without progress (`status::no_progress`).
+pub const NO_PROGRESS_NUDGE: &str = "assieme: you have had no saved edit or passing test for a while. Try a different \
+                                     approach, or say what is blocking you.";
+
+/// Whether a message is a nudge that asks for progress, so it can't count as progress itself.
+pub fn asks_for_progress(text: &str) -> bool {
+    [SAME_COMMAND_NUDGE, NO_PROGRESS_NUDGE].contains(&text.trim())
+}
+
 /// §20: a background command with no output and no CPU for 20 minutes.
 pub const RERUN: &str = "assieme: your background command has had no output and no CPU for 20 minutes, so it looks \
                          hung. Stop it, then run it again. If it hangs again, say what blocks it.";
@@ -233,6 +242,8 @@ pub const RERUN: &str = "assieme: your background command has had no output and 
 fn nudge_text(a: &Agent) -> &'static str {
     if a.detail.starts_with("same command") {
         SAME_COMMAND_NUDGE
+    } else if a.detail == status::NO_PROGRESS {
+        NO_PROGRESS_NUDGE
     } else if a.detail.starts_with("subagent") {
         "assieme: one of your subagents has gone silent. Check it or stop it, then carry on."
     } else if a.detail.starts_with("no reply") {

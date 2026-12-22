@@ -549,7 +549,8 @@ fn carried_on(pane: &Value, x: &Value) -> bool {
 
 /// Judge each automatic fix not yet judged, once, and log an `outcome` entry. Everything is read from the log, so a
 /// restart forgets nothing. A fix whose agent has exited gets none, and so does one whose send failed.
-/// A nudge that ends still stuck pauses its agent; a pause ends when the agent exits or the person makes it work.
+/// A nudge that ends still stuck pauses its agent, unless it goes on working (`moving`): 40 of 73 such agents in past
+/// logs made progress by themselves (22 Dec). A pause ends when the agent exits or the person makes it work.
 pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
     let now = now.unwrap_or_else(crate::status::now_utc);
     let (mut out, mut carried, mut failed) = (vec![], vec![], vec![]);
@@ -600,7 +601,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 extra: obj(json!({"of": id, "result": if fixed { "fixed" } else { "still_stuck" }})),
                 ..Default::default()
             }));
-            if action == "nudge" && !fixed {
+            if action == "nudge" && !fixed && pane["moving"] != true {
                 // pressed at its tool boundary by press_pending; a real question on screen is never pressed
                 let address = pane["address"].as_str().unwrap_or("");
                 failed.push((

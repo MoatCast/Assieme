@@ -248,8 +248,7 @@ impl Watched {
             let a = &alarms[i];
             (self.stretch, self.polling) = (Some((a.at, a.since)), super::moments::is_polling(a.detector, &e));
         }
-        let progress = !e.edits.is_empty() || e.test.as_ref().is_some_and(|t| t.passed);
-        if matches!(e.kind, Kind::Prompt { .. }) || (e.kind == Kind::Call && progress) || self.progress_at.is_none() {
+        if e.progressed() || self.progress_at.is_none() {
             (self.progress_at, self.tail_fired) = (Some(e.at), false);
         }
         if matches!(e.kind, Kind::Prompt { .. }) {

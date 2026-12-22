@@ -62,12 +62,18 @@ fn saving_a_folder_as_a_project() {
     assert_eq!(uncommitted(&p).unwrap(), 3);
     folder_save(&p).unwrap();
     assert_eq!(uncommitted(&p).unwrap(), 0);
-    // every edit undone: the older save still holds them, so a save puts the current version in its place
+    // every edit thrown away: new copies start from the current version, not from the older save
     git(&root, &["stash", "-q", "-u"]); // a.txt, later.txt and sub/b.txt
-    assert_eq!(uncommitted(&p).unwrap(), 3);
-    folder_save(&p).unwrap();
-    assert_eq!((uncommitted(&p).unwrap(), git(&root, &["diff", "HEAD", "assieme/start"])), (0, String::new()));
+    assert_eq!((crate::worktree::base(&p), uncommitted(&p).unwrap()), ("HEAD", 0));
+    put(&root, &["unrelated.txt"]);
+    assert_eq!(
+        (crate::worktree::base(&p), uncommitted(&p).unwrap()),
+        ("HEAD", 1),
+        "a new edit doesn't bring them back"
+    );
+    std::fs::remove_file(root.join("unrelated.txt")).unwrap();
     git(&root, &["stash", "pop", "-q", "--index"]);
+    assert_eq!(crate::worktree::base(&p), "assieme/start", "the edits are back in the folder");
     // the person commits on: the older save no longer holds the current version
     git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "more"]);
     assert_eq!(crate::worktree::base(&p), "HEAD");

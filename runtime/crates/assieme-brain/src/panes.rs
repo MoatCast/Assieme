@@ -116,6 +116,23 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>, now: Times
     }
 }
 
+/// The agents with "No progress" judged for this team's roles that can edit; None when it changes none of them.
+pub fn judged(rows: &[Value], agents: &[Agent], edits: &dyn Fn(&str) -> bool) -> Option<Vec<Agent>> {
+    let quiet = settings::threshold("quiet_minutes") * 60.0;
+    let matched = matching(rows, agents);
+    let mut out: Option<Vec<Agent>> = None;
+    for r in rows.iter().filter(|r| edits(role_of(r))) {
+        let Some(was) = r["address"].as_str().and_then(|t| matched.get(t)) else { continue };
+        let mut now = was.clone();
+        status::no_progress(&mut now, Timestamp::from_millisecond(ms(r)).unwrap_or_default(), quiet);
+        if now != *was {
+            let all = out.get_or_insert_with(|| agents.to_vec());
+            all.iter_mut().filter(|a| a.path == now.path).for_each(|a| *a = now.clone());
+        }
+    }
+    out
+}
+
 /// Commands that run until stopped: a preview server or a watcher left running is no work in progress.
 static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
@@ -135,7 +152,8 @@ fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
 }
 
 fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
-    let when = a.and_then(|a| a.ask_since.filter(|_| state == ASKING).or(a.last));
+    let stalled = a.and_then(|a| a.stalled).filter(|_| state == STUCK); // the same time at every look: one problem
+    let when = stalled.or(a.and_then(|a| a.ask_since.filter(|_| state == ASKING).or(a.last)));
     if let Some(when) = when {
         return json!((now - when).as_secs_f64().max(0.0) as i64);
     }
@@ -505,6 +523,8 @@ pub fn view(
             // brain-only: a teammate's message started the turn, not the person
             "turn_from_agent": a.and_then(|a| a.turn_by.as_deref()).is_some_and(|b| b != crate::model::HUMAN),
             "session_id": a.map(status::session_id), // brain-only: which transcript the folder guess picked
+            // it goes on working without progress: a fix that didn't help asks the person, and never pauses it
+            "moving": state == STUCK && report.is_none() && a.is_some_and(|a| a.detail == status::NO_PROGRESS),
             "pending_call": a.is_some_and(|a| !a.pending.is_empty()), // brain-only: a pause waits for the tool boundary
             "busy": r["status"]["state"] == "working", // mid-turn by its own hook, whatever the logs suggest
         });
@@ -1157,6 +1177,52 @@ mod trust_tests {
             "status": {"state": "idle"}, "cwd": cwd, "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
         let a = Agent { cwd: Some(cwd), ..a };
         view("shop", &[row], &[a], now, &|_: &str| String::new(), &Answers::new(), false)["panes"][0].clone()
+    }
+
+    /// "No progress" (19 Dec): 10 minutes of work with no saved edit or passing test, for a role that can edit.
+    #[test]
+    fn an_agent_that_works_on_without_progress_is_stuck_when_it_can_edit() {
+        let now = status::now_utc();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let row = |started: i64| {
+            json!({"address": "t1", "state": "live", "created_ms": ago(now, started).as_millisecond(), "argv": ["claude"],
+                "status": {"state": "working"}, "cwd": cwd, "labels": {team::TEAM: "shop", team::ROLE: "builder"}})
+        };
+        let agent = |since: i64, state: &str, detail: &str| Agent {
+            cwd: Some(cwd.clone()),
+            state: state.into(),
+            detail: detail.into(),
+            last: Some(ago(now, 5)),
+            turn_start: Some(ago(now, 3000)),
+            progress: Some(crate::ladder::events::Progress {
+                since: ago(now, since),
+                called: ago(now, 20),
+                cut: false,
+            }),
+            ..Agent::new("b", "claude-code", Path::new("/x.jsonl"))
+        };
+        let pane = |a: Agent, edits: bool, started: i64| {
+            let (rows, agents) = ([row(started)], [a]);
+            let judged = judged(&rows, &agents, &|_| edits);
+            let agents = judged.as_deref().unwrap_or(&agents);
+            view("shop", &rows, agents, now, &|_: &str| String::new(), &Answers::new(), false)["panes"][0].clone()
+        };
+        let p = pane(agent(720, "working", "thinking"), true, 7200);
+        assert_eq!((&p["state"], &p["detail"]), (&json!("stuck"), &json!("No saved edit or passing test")), "{p}");
+        assert_eq!((&p["since_s"], &p["moving"]), (&json!(720), &json!(true)), "counted from the last progress: {p}");
+        let button = &p["fix"]["buttons"][0];
+        assert_eq!(button["label"], "Ask it to try another way", "{p}");
+        assert!(live::asks_for_progress(button["send"].as_str().unwrap()), "it can't count as progress: {p}");
+        assert_eq!(pane(agent(400, "working", "thinking"), true, 7200)["state"], "working", "not yet");
+        assert_eq!(pane(agent(720, "working", "thinking"), false, 7200)["state"], "working", "a reviewer never edits");
+        assert_eq!(pane(agent(720, "working", "thinking"), true, 300)["state"], "working", "it started again since");
+        // the same command 4 times: a problem only without progress, for an agent that can edit
+        let same = "same command x4: Bash";
+        assert_eq!(pane(agent(400, "stuck", same), true, 7200)["state"], "working");
+        assert_eq!(pane(agent(400, "stuck", same), false, 7200)["state"], "stuck");
+        let p = pane(agent(720, "stuck", same), true, 7200);
+        assert_eq!((&p["state"], &p["moving"]), (&json!("stuck"), &json!(false)), "{p}");
+        assert_eq!(pane(agent(400, "stuck", "silent 12 min, last Bash"), true, 7200)["state"], "stuck", "silence");
     }
 
     #[test]

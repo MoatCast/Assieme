@@ -273,15 +273,33 @@ pub fn run(cwd: &str, args: &[&str]) -> Git {
 pub const START: &str = "assieme/start";
 
 /// What a new copy starts from: `assieme/start` when it holds the current version plus the files saved for this
-/// start (its parent is HEAD), or the first version while the branch has none; otherwise the current version.
+/// start (its parent is HEAD, and the folder still has some of those edits), or the first version while the branch has
+/// none; otherwise the current version.
 pub fn base(project: &str) -> &'static str {
     let rev = |r: &str| Some(run(project, &["rev-parse", "--verify", "--quiet", r])).filter(|o| o.ok).map(|o| o.out);
     match (rev(&format!("refs/heads/{START}^{{commit}}")), rev("HEAD^{commit}")) {
         (None, _) => "HEAD",
         (Some(_), None) => START,
-        (Some(_), Some(head)) if rev(&format!("refs/heads/{START}^")).as_ref() == Some(&head) => START,
+        (Some(_), Some(head)) if rev(&format!("refs/heads/{START}^")).as_ref() == Some(&head) => {
+            if thrown_away(project) { "HEAD" } else { START }
+        }
         _ => "HEAD",
     }
+}
+
+/// Whether the folder no longer has a change in any file saved on assieme/start: the person threw those edits away,
+/// and a new copy must not bring them back. False when git can't tell.
+fn thrown_away(project: &str) -> bool {
+    let names = |args: &[&str], skip: usize| -> Option<BTreeSet<String>> {
+        let o = git(project, args).ok().filter(|o| o.status.success())?;
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        Some(out.split('\0').filter_map(|e| e.get(skip..)).filter(|f| !f.is_empty()).map(String::from).collect())
+    };
+    let start = format!("refs/heads/{START}");
+    let saved = names(&["diff", "--name-only", "--no-renames", "-z", "HEAD", &start], 0);
+    // "XY path": the two letters and the space go
+    let changed = names(&["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z"], 3);
+    saved.zip(changed).is_some_and(|(saved, changed)| saved.is_disjoint(&changed))
 }
 
 pub fn check_repo(project: &str) -> Result<(), WorktreeError> {

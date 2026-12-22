@@ -558,30 +558,191 @@ fn folder_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// The edits a team started from (saved on assieme/start) are still uncommitted in the folder: the refusal says so.
-/// Any other edit among the refused files keeps the usual words.
-#[test]
-fn a_refusal_names_the_edits_the_team_started_from() {
-    let w = world("mine", false);
+/// The person's folder with edits saved for a team (a changed file, a new one and a deleted one) and `dev`'s work on
+/// top of them, on the same line of README.
+fn saved_world(team: &str) -> World {
+    let w = world(team, false);
     std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    commit(&w.project, "gone", "old\n");
     commit(&w.project, "README", "base\n");
     std::fs::write(w.project.join("README"), "mine\n").unwrap();
-    let saved = crate::setup::folder_save(w.project.to_str().unwrap()).unwrap();
-    assert_eq!(saved["branch"], "assieme/start");
+    std::fs::write(w.project.join("new"), "new\n").unwrap();
+    std::fs::remove_file(w.project.join("gone")).unwrap();
+    crate::setup::folder_save(w.project.to_str().unwrap()).unwrap();
     sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]); // as worktree::ensure starts the agent's copy
-    commit(&w.dev, "a.py", "dev\n");
-    let e = w.merge().unwrap_err();
-    assert_eq!(
-        e.message,
-        "README still has the uncommitted edits this team started from. Commit them in your folder, then merge again."
-    );
+    commit(&w.dev, "README", "mine, then dev\n");
+    w
+}
+
+fn check_of(w: &World, id: &str) -> Option<Value> {
+    let got = w.review.get(&w.team, "dev", false, false).unwrap();
+    got["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).cloned()
+}
+
+/// Edits saved for a team and unchanged since are committed by the merge (owner, 22 Dec); an edit made since is the
+/// person's to commit, and the refusal names that one alone.
+#[test]
+fn a_merge_waits_only_for_edits_made_since_the_team_started() {
+    let w = saved_world("since");
     std::fs::write(w.project.join("a.py"), "mine as well\n").unwrap();
+    sh(&w.project, &["add", "a.py"]);
     let e = w.merge().unwrap_err();
-    assert!(e.message.starts_with("This merge changes README and a.py, which have uncommitted edits"), "{}", e.message);
-    std::fs::remove_file(w.project.join("a.py")).unwrap();
+    assert!(e.message.starts_with("Your project folder has uncommitted edits in a.py."), "{}", e.message);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!(["a.py"]));
+    sh(&w.project, &["rm", "-q", "-f", "a.py"]);
     std::fs::write(w.project.join("README"), "mine, changed since\n").unwrap();
     let e = w.merge().unwrap_err();
     assert!(e.message.starts_with("This merge changes README, which has uncommitted edits"), "{}", e.message);
+    // another version is staged: committing the saved one would lose it
+    sh(&w.project, &["add", "README"]);
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    let (before, e) = (sh(&w.project, &["status", "--porcelain"]), w.merge().unwrap_err());
+    assert!(e.message.contains("the uncommitted edits this team started from. Commit them"), "{}", e.message);
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), before, "a refusal changes nothing");
+}
+
+#[test]
+fn a_merge_commits_the_saved_edits_first_and_undo_takes_that_back() {
+    let w = saved_world("first");
+    let read = |f: &str| std::fs::read_to_string(w.project.join(f)).unwrap_or_default();
+    let edits = || sh(&w.project, &["status", "--porcelain"]);
+    let (main, before) = (w.main(), edits());
+    assert_eq!(check_of(&w, "conflicts").unwrap()["state"], "ok");
+    let said = check_of(&w, "saved-edits").unwrap();
+    assert_eq!(said["text"], "Merging first commits the edits you saved for this team in README, gone and new");
+    assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["uncommitted"], json!([]));
+    assert_eq!((w.main(), edits()), (main.clone(), before.clone()), "looking changes nothing");
+
+    // a merge that a hook stops leaves the edits uncommitted
+    let hook = w.project.join(".git/hooks/pre-merge-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(w.merge().unwrap_err().message.starts_with("Couldn't merge"));
+    assert_eq!((w.main(), edits(), read("README")), (main.clone(), before.clone(), "mine\n".into()));
+    std::fs::remove_file(&hook).unwrap();
+
+    let done = w.merge().unwrap();
+    assert_eq!((edits(), read("README"), read("new")), ("".into(), "mine, then dev\n".into(), "new\n".into()));
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    assert!(logged.contains("Your saved edits in README, gone and new were committed first."), "{logged}");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!((w.main(), edits(), read("README")), (main, before, "mine\n".into()));
+    assert_eq!((read("new"), w.project.join("gone").exists()), ("new\n".into(), false));
+    w.merge().unwrap(); // and it merges again
+}
+
+/// The person committed the saved files, or another file, on their own: the same lines changed by the agent since are
+/// not a conflict.
+#[test]
+fn a_persons_own_commit_of_the_saved_files_does_not_conflict() {
+    let w = saved_world("own-commit");
+    commit(&w.project, "other", "theirs\n"); // the saved edits stay uncommitted, on a later version
+    let done = w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "mine, then dev");
+    assert_eq!(
+        (sh(&w.project, &["show", "main:other"]), sh(&w.project, &["status", "--porcelain"])),
+        ("theirs".into(), "".into())
+    );
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+
+    sh(&w.project, &["add", "-A"]);
+    sh(&w.project, &["commit", "-q", "-m", "my own"]);
+    let main = w.main();
+    assert_eq!((check_of(&w, "conflicts").unwrap()["state"].clone(), check_of(&w, "saved-edits")), (json!("ok"), None));
+    let done = w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "mine, then dev");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!((w.main(), sh(&w.project, &["status", "--porcelain"])), (main, "".into()));
+    // a later version of their own on the same line is a real conflict
+    commit(&w.project, "README", "mine, another way\n");
+    assert_eq!(check_of(&w, "conflicts").unwrap()["state"], "bad");
+    assert!(w.merge().unwrap_err().message.starts_with("This conflicts with main in README"));
+}
+
+/// A saved file the person changed again and committed is a later version, not a conflict, when the agent left it alone.
+#[test]
+fn a_later_version_of_a_saved_file_is_not_a_conflict() {
+    let w = saved_world("later");
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]);
+    commit(&w.dev, "a.py", "dev\n");
+    std::fs::write(w.project.join("README"), "mine, finished\n").unwrap();
+    sh(&w.project, &["add", "-A"]);
+    sh(&w.project, &["commit", "-q", "-m", "my own"]);
+    assert_eq!(check_of(&w, "conflicts").unwrap()["state"], "ok");
+    w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "mine, finished");
+    assert_eq!(sh(&w.project, &["show", "main:a.py"]), "dev");
+}
+
+/// The commit of the saved files is worked out before the last checks: one the person made meanwhile is not dropped.
+#[test]
+fn a_commit_made_during_the_checks_is_not_left_behind() {
+    let w = saved_world("moved");
+    let project = w.project.to_str().unwrap();
+    let onto = joined(project, "main", &format!("assieme/{}/dev", w.team)).unwrap().commit;
+    commit(&w.project, "other", "theirs\n");
+    let main = w.main();
+    assert!(take_in(project, "main", &onto).unwrap_err().contains("has a new commit"));
+    assert_eq!((w.main(), sh(&w.project, &["show", "main:other"])), (main, "theirs".into()));
+}
+
+/// A folder with no commits whose person then makes the first one: it follows the version saved for the team.
+#[test]
+fn work_merges_into_a_first_commit_the_person_made() {
+    let w = world("firstown", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    sh(&w.project, &["update-ref", "-d", "HEAD"]);
+    sh(&w.project, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "."]);
+    std::fs::write(w.project.join("README"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    std::fs::write(w.project.join("draft"), "draft\n").unwrap();
+    crate::setup::folder_save(w.project.to_str().unwrap()).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]);
+    commit(&w.dev, "README", "one, dev\ntwo\nthree\nfour\nfive\n");
+    // the person changes another line and leaves the draft out of their commit
+    commit(&w.project, "README", "one\ntwo\nthree\nfour\nfive, mine\n");
+    let main = w.main();
+    assert_eq!(check_of(&w, "conflicts").unwrap()["text"], "No conflicts with main");
+    let done = w.merge().unwrap();
+    assert_eq!((&done["base"], &done["problem"]), (&json!("main"), &Value::Null), "{done}");
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "one, dev\ntwo\nthree\nfour\nfive, mine");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "?? draft", "what they left out stays out");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(w.main(), main);
+    commit(&w.project, "README", "one, mine\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(check_of(&w, "conflicts").unwrap()["text"], "Conflicts with main in README");
+    assert_eq!(w.review.conflict_view(&w.team, "dev").unwrap()["files"], json!(["README"]));
+}
+
+/// A pull request goes into the branch the work started from. When origin lacks it, it is pushed up to the commit the
+/// agent's branch already holds, never a later one.
+#[test]
+fn a_pull_request_pushes_the_starting_branch_when_origin_lacks_it() {
+    let w = world("pr", false);
+    let origin = w._tmp.0.join("origin.git");
+    sh(&w.project, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    sh(&w.project, &["push", "-q", "origin", "main"]);
+    sh(&w.project, &["checkout", "-q", "-b", "feature"]);
+    commit(&w.project, "mine", "mine\n");
+    let at = sh(&w.project, &["rev-parse", "HEAD"]);
+    let project = w.project.to_string_lossy().into_owned();
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let role = Role { name: "two".into(), checkout: "branch".into(), ..Role::default() };
+    let two = worktree::ensure(&tm, &role).unwrap();
+    commit(Path::new(&two), "b", "b\n");
+    commit(&w.project, "later", "not for others yet\n");
+    // gh answers by how it is signed in on this Mac; what reached origin does not depend on it
+    let sent = || {
+        let _ = w.review.pull_request(&w.team, "two");
+        let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+        serde_json::from_str::<Value>(logged.lines().last().unwrap()).unwrap()["reason"].clone()
+    };
+    assert_eq!(sent(), format!("Pushed feature and assieme/{}/two to origin.", w.team));
+    assert_eq!(sh(&origin, &["rev-parse", "feature"]), at);
+    assert_eq!(sh(&origin, &["show", &format!("assieme/{}/two:b", w.team)]), "b");
+    assert_eq!(sent(), format!("Pushed assieme/{}/two to origin.", w.team), "feature is there now");
+    assert_eq!(sh(&origin, &["rev-parse", "feature"]), at);
 }
 
 /// A folder with no commit of its own: the work shows against the first version Assieme saved, also after a second
@@ -969,7 +1130,85 @@ fn work_goes_back_to_the_branch_it_started_from() {
     assert_eq!(w.review.worktree(&w.team, "two").unwrap().1, "feature", "undo keeps where it started");
     sh(&w.project, &["checkout", "-q", "main"]);
     sh(&w.project, &["branch", "-D", "feature"]);
-    assert_eq!(w.review.worktree(&w.team, "two").unwrap().1, "main", "its branch is gone");
+    // its branch is gone and main lacks the person's commit: merging into main would put that commit there
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    let e = w.review.merged(&w.team, "two", &tip, true).unwrap_err();
+    assert!(e.message.starts_with("This work started from feature, which is no longer a branch"), "{}", e.message);
+    let got = w.review.get(&w.team, "two", false, false).unwrap();
+    let check = got["checks"].as_array().unwrap().iter().find(|c| c["id"] == "base").cloned().unwrap();
+    assert_eq!((&check["state"], &check["text"]), (&json!("bad"), &json!(e.message)));
+    assert_eq!(
+        (&got["ahead"], &got["base"]),
+        (&json!(1), &json!("feature")),
+        "the work still shows, and only the work"
+    );
+    assert_eq!(w.main(), main);
+}
+
+/// A team started before Assieme noted the branch, or whose branch was renamed: the work goes to the one branch that
+/// holds the commit it was made from, never to main when main lacks it.
+#[test]
+fn work_with_no_noted_branch_goes_where_its_first_commit_is() {
+    let w = world("older", false);
+    let project = w.project.to_string_lossy().into_owned();
+    sh(&w.project, &["checkout", "-q", "-b", "feature"]);
+    commit(&w.project, "mine", "not finished\n");
+    std::fs::write(w.project.join("mine"), "unsaved\n").unwrap();
+    crate::setup::folder_save(&project).unwrap();
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let role = Role { name: "two".into(), checkout: "branch".into(), ..Role::default() };
+    let two = worktree::ensure(&tm, &role).unwrap();
+    commit(Path::new(&two), "b", "b\n");
+    let branch = format!("assieme/{}/two", w.team);
+    sh(&w.project, &["config", "--unset", &format!("branch.{branch}.assieme-base")]);
+    let base = || w.review.worktree(&w.team, "two").unwrap().1;
+    assert_eq!(base(), "feature");
+    assert_eq!(w.review.worktree(&w.team, "dev").unwrap().1, "main", "made from main's own commit");
+    sh(&w.project, &["branch", "-m", "feature", "renamed"]);
+    assert_eq!(base(), "renamed");
+    sh(&w.project, &["branch", "second"]); // two branches hold it now
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    let e = w.review.merged(&w.team, "two", &tip, true).unwrap_err();
+    assert!(e.message.starts_with("Assieme can't tell which of your branches"), "{}", e.message);
+    assert_eq!(w.review.card(&w.team, "two").unwrap()["ahead"], 1);
+}
+
+/// The files a person saved for a team are theirs: an agent with no commit has no work to review, and one with work
+/// shows only its own. Once those edits are gone from the folder, Review says the merge would bring them.
+#[test]
+fn saved_files_are_not_the_agents_work() {
+    let w = world("own", false);
+    let project = w.project.to_string_lossy().into_owned();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    commit(&w.project, "mine", "one\n");
+    std::fs::write(w.project.join("mine"), "two\n").unwrap();
+    crate::setup::folder_save(&project).unwrap();
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let role = |name: &str| Role { name: name.into(), checkout: "branch".into(), ..Role::default() };
+    worktree::ensure(&tm, &role("idle")).unwrap();
+    let busy = worktree::ensure(&tm, &role("busy")).unwrap();
+    commit(Path::new(&busy), "b", "b\n");
+    let waiting = w.review.waiting();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(
+        (&waiting[0]["role"], &waiting[0]["ahead"], &waiting[0]["files"]),
+        (&json!("busy"), &json!(1), &json!(["b"]))
+    );
+    let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/idle", w.team)]);
+    assert_eq!(w.review.merged(&w.team, "idle", &tip, true).unwrap_err().message, "idle has nothing new to merge.");
+
+    let get = || w.review.get(&w.team, "busy", false, false).unwrap();
+    let saved = || get()["checks"].as_array().unwrap().iter().find(|c| c["id"] == "saved-edits").cloned();
+    let paths: Vec<Value> = get()["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect();
+    assert_eq!((paths, get()["ahead"].clone()), (vec![json!("b")], json!(1)));
+    assert_eq!(saved().unwrap()["text"], "Merging first commits the edits you saved for this team in mine");
+    sh(&w.project, &["checkout", "-q", "--", "mine"]);
+    assert_eq!(saved().unwrap()["text"], "Merging also brings the edits you saved for this team in mine");
+    commit(&w.project, "mine", "two\n");
+    assert_eq!(saved(), None, "main has them now");
+    // the agent took main in: its work is still only its own
+    sh(Path::new(&busy), &["merge", "-q", "--no-edit", "main"]);
+    assert_eq!(get()["files"].as_array().unwrap().len(), 1);
 }
 
 /// A team started from uncommitted files saved on assieme/start goes back to the branch the person had open too.

@@ -5,7 +5,7 @@ import { Dropdown, Key, Segmented, TextAction, TextField, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 const FIXES = [
-  ["nudge", "No progress", "Ask the agent to try another way when it repeats the same command or is silent for {quiet_minutes} min."],
+  ["nudge", "No progress", "Ask the agent to try another way when it has no saved edit or passing test for {quiet_minutes} min."],
   ["compact", "Memory full", "Free up an agent’s memory when it is idle and its memory is over {memory_full} full."],
   ["tell", "Refused commands", "Explain why a command is blocked when an agent keeps retrying it."],
 ] as const;
@@ -63,8 +63,9 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
     ["high_tokens", "High token use", `Pause an agent whose last 20 steps used ${bound} times this repository’s usual tokens.`],
     ["keeps_acting", "Keeps acting when blocked", `Pause an agent that runs ${status?.after_blocked ?? 5} more commands after a command failed in a way it cannot fix.`],
   ] as const;
+  const minutes = values.thresholds?.quiet_minutes ?? THRESHOLD_DEFAULTS.quiet_minutes;
   const earlier = [
-    ["nudges", "Suggestions", "Earlier: suggest a change when an agent runs the same command 4 times in a row"],
+    ["nudges", "Suggestions", `Earlier: suggest a change after ${minutes} min with no saved edit or passing test`],
     ["attention", "Notifications", "Earlier: notify for every finished task"],
   ] as const;
   return (

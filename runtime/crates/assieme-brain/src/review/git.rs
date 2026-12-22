@@ -146,13 +146,141 @@ pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String
     names.out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
 }
 
-/// The commit `branch`'s team started from when it was saved on assieme/start: the branch's oldest commit not on
-/// `base`, when Assieme wrote it (`setup::folder_save`). None for a team that started from the folder's own commits.
+/// The commit `branch`'s team started from when it was saved on assieme/start: the branch's newest commit not on
+/// `base` that Assieme wrote (`setup::folder_save`). None for a team that started from the folder's own commits.
 pub(super) fn start_commit(project: &str, base: &str, branch: &str) -> Option<String> {
-    let listed = git(project, &["rev-list", "--reverse", branch, "--not", base, "--"]);
-    let first = listed.out.lines().next().filter(|_| listed.ok())?.trim().to_string();
-    let said = git(project, &["log", "-1", "--format=%s", &first]).out;
-    [crate::setup::FIRST_MESSAGE, crate::setup::BEFORE_TEAM_MESSAGE].contains(&said.trim()).then_some(first)
+    let listed = git(project, &["log", "--topo-order", "--format=%H %s", branch, "--not", base, "--"]);
+    let mut commits = listed.out.lines().filter_map(|l| l.split_once(' '));
+    let saved = [crate::setup::FIRST_MESSAGE, crate::setup::BEFORE_TEAM_MESSAGE];
+    commits.find(|(_, said)| saved.contains(said)).map(|(id, _)| id.to_string())
+}
+
+/// What the agent's own work is counted and compared from: the files saved for its team, which are the person's, until
+/// the branch takes a later version of `base` in; else `base`.
+pub(super) fn own_from(project: &str, base: &str, branch: &str) -> String {
+    let Some(start) = start_commit(project, base, branch) else { return base.to_string() };
+    let met = git(project, &["merge-base", base, branch]);
+    let later = met.ok() && !git(project, &["merge-base", "--is-ancestor", met.out.trim(), &start]).ok();
+    if later { base.to_string() } else { start }
+}
+
+/// `base` with the files saved for `branch`'s team (`start_commit`) in its history, so git compares the agent's later
+/// edits with the version it started from. Merged without it, a saved file the person committed on their own, or a
+/// first commit of their own, conflicts with the same lines changed by the agent.
+pub(super) struct Joined {
+    pub(super) commit: String,
+    /// The saved files `base` lacks; empty when it has them all.
+    pub(super) brings: Vec<String>,
+}
+
+pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> {
+    let start = start_commit(project, base, branch)?;
+    let line = |args: &[&str]| Some(git(project, args)).filter(|r| r.ok()).map(|r| r.out.trim().to_string());
+    let now = line(&["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")])?;
+    let met = git(project, &["merge-base", &now, &start]);
+    let commit = if met.out.trim() == now {
+        start
+    } else {
+        let tree = match met.code {
+            0 => {
+                // the person's committed version of a saved line is the later one; git before 2.44 has no -X here
+                let tree = |x: &[&str]| line(&[&["merge-tree", "--write-tree"], x, &[&now, &start]].concat());
+                tree(&["-X", "ours"]).or_else(|| tree(&[]))?
+            }
+            1 => line(&["rev-parse", &format!("{now}^{{tree}}")])?, // the person's own first commit: a later version
+            _ => return None,
+        };
+        // the saved commit's date: asked again, it is the same commit, not one more
+        let date = format!("{} +0000", line(&["log", "-1", "--format=%ct", &start])?);
+        let env = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|k| (k, std::ffi::OsStr::new(&date)));
+        let who = ["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"];
+        let known = ["user.name", "user.email"].iter().all(|k| crate::setup::configured(project, k));
+        let said = "Take in the files saved before starting a team";
+        let args = [if known { &[] } else { &who[..] }, &["commit-tree", &tree, "-p", &now, "-p", &start, "-m", said]];
+        let made = worktree::within(project, &args.concat(), &env, git_limit(REVIEW_GIT_TIMEOUT)).ok()?;
+        made.status.success().then(|| String::from_utf8_lossy(&made.stdout).trim().to_string())?
+    };
+    let names = git(project, &["diff", "--name-only", "--no-renames", "-z", &now, &commit]);
+    let brings = names.out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+    names.ok().then_some(Joined { commit, brings })
+}
+
+/// A copy of the index of the checkout at `path`, to try a change on.
+fn index_copy(path: &str) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let index = dir.path().join("index");
+    let at = git(path, &["rev-parse", "--git-path", "index"]).out;
+    std::fs::copy(Path::new(path).join(at.trim()), &index)?;
+    Ok((dir, index))
+}
+
+/// Whether the files in `checkout`, which is at `from`, are exactly those of `to`, with no other version staged:
+/// `move_base` then commits the person's edits and changes no file.
+pub(super) fn holds(checkout: &str, from: &str, to: &str) -> bool {
+    let Ok((_dir, index)) = index_copy(checkout) else { return false };
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    let run = |args: &[&str]| worktree::within(checkout, args, &env, git_limit(REVIEW_GIT_TIMEOUT)).ok();
+    if !run(&["read-tree", "-i", "-m", from, to]).is_some_and(|o| o.status.success()) {
+        return false;
+    }
+    run(&["update-index", "-q", "--refresh"]); // it fails when a file differs, which the next line tells
+    run(&["diff-files", "--quiet"]).is_some_and(|o| o.status.success())
+}
+
+/// Move `base` on to `onto` (`Plan::onto`) before a merge; the commit it was at. Refused when it has a commit made since
+/// `onto` was worked out, which would be left behind.
+pub(super) fn take_in(project: &str, base: &str, onto: &str) -> Result<String, String> {
+    let old = tip(project, base);
+    if !git(project, &["merge-base", "--is-ancestor", &old, onto]).ok() {
+        return Err(format!("{base} has a new commit. Try again."));
+    }
+    move_base(project, base, &old, onto).map(|()| old)
+}
+
+/// Move `base` from one commit to another, and the index of its checkout along with it. No file changes; what else is
+/// staged stays staged.
+pub(super) fn move_base(project: &str, base: &str, from: &str, to: &str) -> Result<(), String> {
+    let checkout = checkout_of(project, base);
+    let index = |a: &str, b: &str| {
+        checkout.as_ref().map(|c| git_for(c, &["read-tree", "-i", "-m", a, b], TESTS_TIMEOUT)).filter(|r| !r.ok())
+    };
+    if let Some(r) = index(from, to) {
+        return Err(r.err.trim().to_string());
+    }
+    let moved = git(project, &["update-ref", "-m", "assieme: saved files", &format!("refs/heads/{base}"), to, from]);
+    if !moved.ok() {
+        index(to, from);
+        return Err(moved.err.trim().to_string());
+    }
+    Ok(())
+}
+
+/// The person's commit `branch` was made from, by git's own log of the branch; under the files saved for a team, the
+/// version they were saved on. None when git kept no log, or the folder had no commit yet.
+pub(super) fn made_from(project: &str, branch: &str) -> Option<String> {
+    let log = git(project, &["reflog", "show", "--format=%H %s", &format!("refs/heads/{branch}"), "--"]);
+    // the oldest entry still in the branch: an agent may have reset it to another commit
+    let held = |id: &str| git(project, &["merge-base", "--is-ancestor", id, &format!("refs/heads/{branch}")]).ok();
+    let (first, said) = log.out.lines().rev().filter_map(|l| l.split_once(' ')).find(|(id, _)| held(id))?;
+    if said == crate::setup::FIRST_MESSAGE {
+        return None;
+    }
+    if said != crate::setup::BEFORE_TEAM_MESSAGE {
+        return Some(first.to_string());
+    }
+    let under = git(project, &["rev-parse", "--verify", "--quiet", &format!("{first}^")]);
+    under.ok().then(|| under.out.trim().to_string())
+}
+
+/// Bring a branch back at `tip`, its log starting where it left `from` (a branch or a commit; may be empty), so
+/// `made_from` still answers.
+pub(super) fn restore_branch(project: &str, branch: &str, from: &str, tip: &str) -> GitResult {
+    let met = if from.is_empty() { None } else { Some(git(project, &["merge-base", from, tip])).filter(|m| m.ok()) };
+    let made = git(project, &["branch", branch, met.as_ref().map_or(tip, |m| m.out.trim())]);
+    if !made.ok() {
+        return made;
+    }
+    git(project, &["update-ref", &format!("refs/heads/{branch}"), tip])
 }
 
 /// Whether each file in `checkout` holds what it held in `commit`: content alike, or absent from both.
@@ -198,11 +326,8 @@ pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
 /// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index
 /// of its own, so the copy stays as it is.
 pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str) -> Result<(), String> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let index = dir.path().join("index");
     // a copy of its index, not a fresh one: it knows which files Assieme changed for its own use and hides from git
-    let at = git(path, &["rev-parse", "--git-path", "index"]).out;
-    std::fs::copy(Path::new(path).join(at.trim()), &index).map_err(|e| e.to_string())?;
+    let (_dir, index) = index_copy(path).map_err(|e| e.to_string())?;
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     let step = |args: &[&str]| {
         let o = worktree::within(path, args, &env, git_limit(REVIEW_GIT_TIMEOUT)).map_err(|e| e.to_string())?;

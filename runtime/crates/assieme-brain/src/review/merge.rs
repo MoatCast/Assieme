@@ -17,6 +17,22 @@ pub(super) struct Undo {
     archived: bool,
     clone: bool,
     kept: bool,
+    /// The commit that took in the person's saved edits before the merge: Undo makes them uncommitted again.
+    #[serde(default)]
+    saved: Option<String>,
+}
+
+/// What a merge does with the person's folder and the files they saved for the team.
+#[derive(Default)]
+pub(super) struct Plan {
+    /// The commit `base` moves to before the merge (`Joined`), when that is needed.
+    pub(super) onto: Option<String>,
+    /// The saved files the merge brings into `base`: committed first with `onto`, else by the merge itself.
+    pub(super) saved: Vec<String>,
+    /// The person's edits the merge waits for.
+    pub(super) edits: Vec<String>,
+    /// The files the merge changes.
+    merging: Vec<String>,
 }
 
 /// What Undo needs to bring discarded work back: its branch at `tip`, its copy, and the unsaved edits kept under
@@ -30,6 +46,9 @@ pub(super) struct Discarded {
     branch: String,
     path: String,
     tip: String,
+    /// The commit its branch was made from (`made_from`); a record from before it was kept has none.
+    #[serde(default)]
+    made: Option<String>,
     unsaved: Option<String>,
     clone: bool,
 }
@@ -40,18 +59,45 @@ fn undo_until() -> String {
 }
 
 impl Review {
-    /// The person's uncommitted edits in the checkout of `base`, which a merge of `commit` must not touch; empty when
-    /// `base` is checked out nowhere.
-    pub(super) fn base_edits(&self, project: &str, base: &str, commit: &str) -> Result<Vec<String>, ReviewError> {
-        let Some(checkout) = checkout_of(project, base) else { return Ok(vec![]) };
-        folder_edits(&checkout, &merge_files(project, base, commit))
-            .ok_or_else(|| err(format!("Couldn't read your {base} checkout with git, so nothing was merged.")))
+    /// How `commit` merges into `base`. The person's uncommitted edits in the checkout of `base` keep it back, except
+    /// the ones saved for the team and unchanged since: those are committed first (owner, 22 Dec).
+    pub(super) fn plan(&self, project: &str, base: &str, commit: &str) -> Result<Plan, ReviewError> {
+        let joined = joined(project, base, commit);
+        let has_them = joined.as_ref().filter(|j| j.brings.is_empty());
+        let merging = merge_files(project, has_them.map_or(base, |j| &j.commit), commit);
+        let checkout = checkout_of(project, base);
+        let edits = match &checkout {
+            None => vec![],
+            Some(c) => folder_edits(c, &merging)
+                .ok_or_else(|| err(format!("Couldn't read your {base} checkout with git, so nothing was merged.")))?,
+        };
+        let mut plan = Plan { edits, merging, ..Plan::default() };
+        let Some(Joined { commit: onto, brings }) = joined else { return Ok(plan) };
+        if brings.is_empty() {
+            let needed = conflicts(project, base, commit).is_none_or(|f| !f.is_empty());
+            plan.onto = needed.then_some(onto);
+            return Ok(plan);
+        }
+        if let Some(c) = checkout.filter(|_| !plan.edits.is_empty()) {
+            if plan.edits.iter().all(|e| brings.contains(e)) && holds(&c, base, &onto) {
+                (plan.onto, plan.edits) = (Some(onto), vec![]);
+            } else {
+                // name what keeps it back, not the saved files that would be committed
+                let same = |e: &String| brings.contains(e) && same_as_commit(&c, &onto, std::slice::from_ref(e));
+                let own: Vec<String> = plan.edits.iter().filter(|e| !same(e)).cloned().collect();
+                if !own.is_empty() {
+                    plan.edits = own;
+                }
+            }
+        }
+        plan.saved = brings;
+        Ok(plan)
     }
 
     /// `review.folder_edits`: what the review watches while a merge is refused for the person's own edits.
     pub fn folder_edits(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let (project, base, branch, _) = self.worktree(team, role)?;
-        Ok(json!({"files": self.base_edits(&project, &base, &branch)?}))
+        Ok(json!({"files": self.plan(&project, &base, &branch)?.edits}))
     }
 
     pub(super) fn write_log(&self, mut entry: Value) {
@@ -280,25 +326,28 @@ impl Review {
 
     pub(super) fn merged(&self, team: &str, role: &str, expected: &str, force: bool) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let (project, base, branch, path) = self.worktree(team, role)?;
+        let (project, _, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
-        if self.ahead(&project, &base, expected) == 0 {
+        let base = self.goes_to(&project, &branch)?;
+        if self.ahead(&project, &base, &own_from(&project, &base, expected), expected) == 0 {
             return Err(err(format!("{role} has nothing new to merge.")));
         }
         if dirty(&path) {
             return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
         }
         let base = start_own_branch(&project, &base).map_err(err)?;
-        if let Some(found) = conflicts(&project, &base, expected).filter(|f| !f.is_empty()) {
+        let plan = self.plan(&project, &base, expected)?;
+        if let Some(found) =
+            conflicts(&project, plan.onto.as_ref().unwrap_or(&base), expected).filter(|f| !f.is_empty())
+        {
             return Err(err(format!(
                 "This conflicts with {base} in {}. Ask {role} to fix that first.",
                 found.join(", ")
             )));
         }
         // the person's own edits: never stashed, reset or merged over, whatever `force` says
-        let edits = self.base_edits(&project, &base, expected)?;
+        let Plan { onto, saved, edits, merging } = plan;
         if !edits.is_empty() {
-            let merging = merge_files(&project, &base, expected);
             let named = refused_files(&edits, &merging);
             let from_start = start_commit(&project, &base, expected).zip(checkout_of(&project, &base));
             if from_start.is_some_and(|(start, checkout)| same_as_commit(&checkout, &start, &named)) {
@@ -330,7 +379,16 @@ impl Review {
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
-        let (old, new) = self.do_merge(&project, &base, &branch, expected, role)?;
+        let before = onto.as_ref().map(|o| take_in(&project, &base, o)).transpose();
+        let before =
+            before.map_err(|e| err(format!("Couldn't commit your saved files, so nothing was merged: {e}")))?;
+        let (at, new) = self.do_merge(&project, &base, &branch, expected, role).inspect_err(|_| {
+            if let (Some(onto), Some(old)) = (&onto, &before) {
+                let _ = move_base(&project, &base, onto, old); // uncommitted again, as before
+            }
+        })?;
+        let old = before.unwrap_or(at);
+        let committed = onto.filter(|_| !saved.is_empty());
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
@@ -350,11 +408,15 @@ impl Review {
             archived: problem.is_none(),
             clone,
             kept,
+            saved: committed.clone(),
         };
+        let first = committed.map_or(String::new(), |_| {
+            format!("Your saved edits in {} were committed first. ", util::and_list(&saved, 3))
+        });
         let work = tasks::in_hand(team, role).map_or("work".into(), |t| format!("“{t}”"));
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
                               "title": format!("You merged {role}'s {work} into {base}"),
-                              "reason": problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
+                              "reason": first + problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
             json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests,
@@ -396,17 +458,22 @@ impl Review {
         if rec.archived && (has_branch(project, branch) || Path::new(path).exists()) {
             return Err(err(format!("{} has started again, so this can't be undone here.", rec.role)));
         }
-        let r = match checkout_of(project, base) {
-            Some(checkout) => git(&checkout, &["reset", "--keep", &rec.old]),
-            None => git(project, &["update-ref", &format!("refs/heads/{base}"), &rec.old, &rec.new]),
+        let checkout = checkout_of(project, base);
+        let back = rec.saved.as_ref().unwrap_or(&rec.old);
+        let r = match &checkout {
+            Some(checkout) => git(checkout, &["reset", "--keep", back]),
+            None => git(project, &["update-ref", &format!("refs/heads/{base}"), back, &rec.new]),
         };
         if !r.ok() {
             return Err(err(format!(
                 "Your {base} checkout has uncommitted changes in the same files. Commit or set them aside, then undo again."
             )));
         }
+        // the edits it committed are uncommitted again, unless no folder is there to hold them
+        let still =
+            rec.saved.as_ref().is_some_and(|s| checkout.is_none() || move_base(project, base, s, &rec.old).is_err());
         if !has_branch(project, branch) {
-            git(project, &["branch", branch, &rec.tip]);
+            restore_branch(project, branch, base, &rec.tip);
             if branch.starts_with("assieme/") {
                 worktree::set_started_from(project, branch, base); // it went with the branch
             }
@@ -430,7 +497,8 @@ impl Review {
         lock(&self.state).undos.remove(id);
         self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": rec.team, "agent": rec.role,
                               "action": "undo-merge", "of": id, "undo": false, "title": format!("You undid the merge of {}'s work", rec.role),
-                              "reason": "Its work is back, ready to review."}));
+                              "reason": if still { format!("Its work is back, ready to review. Your saved edits stay committed on {base}.") }
+                                        else { "Its work is back, ready to review.".into() }}));
         Ok((json!({"role": rec.role, "base": base}), rec.team))
     }
 
@@ -442,9 +510,12 @@ impl Review {
 
     pub(super) fn discarded(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let (project, base, branch, path) = self.worktree(team, role)?;
+        let (project, _, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
         self.agent(team, role)?;
+        // for an undo, which notes the branch again: never a guess, so it may be empty
+        let base = self.goes_to(&project, &branch).ok().or(worktree::started_from(&project, &branch));
+        let (base, made) = (base.unwrap_or_default(), made_from(&project, &branch));
         let (clone, kept_folder) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
@@ -467,6 +538,7 @@ impl Review {
             base,
             branch,
             path,
+            made,
             tip: tip_now.filter(|t| !t.is_empty()).unwrap_or_else(|| expected.to_string()),
             unsaved: kept.clone(),
             clone,
@@ -488,15 +560,15 @@ impl Review {
         let _op = lock(&self.lock);
         let rec: Discarded =
             serde_json::from_value(restore.clone()).map_err(|_| err("This can no longer be undone here."))?;
-        let Discarded { project, base, branch, path, tip, unsaved, clone, role, .. } = &rec;
+        let Discarded { project, base, branch, path, made, tip, unsaved, clone, role, .. } = &rec;
         if has_branch(project, branch) || (!path.is_empty() && Path::new(path).exists()) {
             return Err(err(format!("{role} has started again, so this can't be undone here.")));
         }
-        let r = git(project, &["branch", branch, tip]);
+        let r = restore_branch(project, branch, made.as_ref().unwrap_or(base), tip);
         if !r.ok() {
             return Err(err(format!("Couldn't bring back {role}'s branch: {}", r.err.trim())));
         }
-        if branch.starts_with("assieme/") {
+        if branch.starts_with("assieme/") && !base.is_empty() {
             worktree::set_started_from(project, branch, base);
         }
         if !path.is_empty() && !clone {
@@ -518,36 +590,65 @@ impl Review {
     }
 
     pub fn pull_request(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
-        let (project, base, branch, _) = self.worktree(team, role)?;
+        let (project, _, branch, _) = self.worktree(team, role)?;
+        let base = self.goes_to(&project, &branch)?;
         let origin = git(&project, &["remote", "get-url", "origin"]);
         if !origin.ok() {
             return Err(err("This project has no remote called origin, so there's nowhere to open a pull request."));
         }
-        // a branch that was never pushed can't take a pull request
-        let pushed = git(&project, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{base}")]).ok();
-        let base = if pushed { base } else { self.main_branch(&project)? };
-        // a password prompt would hang the brain
-        let env = crate::runtime::clean_env(&std::env::vars().collect())
-            .into_iter()
-            .chain([("GIT_TERMINAL_PROMPT".into(), "0".into())]);
-        let mut push = Command::new("git");
-        push.args(["-C", &project, "push", "-u", "origin", &branch]).env_clear().envs(env);
-        let pushed = setup::run(push, None, PUSH_TIMEOUT).map_err(|e| err(format!("Couldn't push the branch: {e}")))?;
-        let pushed = pushed.ok_or_else(|| err("Couldn't push the branch: it took over 2 minutes."))?;
-        if !pushed.status.success() {
-            return Err(err(format!("Couldn't push the branch: {}", String::from_utf8_lossy(&pushed.stderr).trim())));
+        let met = git(&project, &["merge-base", &base, &branch]);
+        if base == worktree::START || !met.ok() {
+            let own = own_branch(&project, &base);
+            return Err(err(format!(
+                "{role}'s work and {own} have no commit in common yet, so a pull request can't compare them. Merge it here instead."
+            )));
         }
+        // a password prompt would hang the brain
+        let env: Vec<(String, String)> = crate::runtime::clean_env(&std::env::vars().collect())
+            .into_iter()
+            .chain([("GIT_TERMINAL_PROMPT".into(), "0".into())])
+            .collect();
+        let remote = |args: &[&str], failed: &str| {
+            let mut cmd = Command::new("git");
+            cmd.args(["-C", &project]).args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+            let out = setup::run(cmd, None, PUSH_TIMEOUT).map_err(|e| err(format!("{failed}: {e}")))?;
+            out.ok_or_else(|| err(format!("{failed}: it took over 2 minutes.")))
+        };
+        let push = |args: &[&str], what: &str| {
+            let failed = format!("Couldn't push {what}");
+            let out = remote(&[&["push"], args].concat(), &failed)?;
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if out.status.success() { Ok(()) } else { Err(err(format!("{failed}: {said}"))) }
+        };
+        // The pull request goes into the branch the work started from. One that origin lacks is pushed first, up to
+        // the commit the work left it at: the agent's branch holds that already, so no later commit is published.
+        let there =
+            remote(&["ls-remote", "--exit-code", "origin", &format!("refs/heads/{base}")], "Couldn't ask origin")?;
+        let base_pushed = match there.status.code() {
+            Some(0) => false,
+            Some(2) => {
+                push(&["origin", &format!("{}:refs/heads/{base}", met.out.trim())], &base)?;
+                true
+            }
+            _ => {
+                let said = String::from_utf8_lossy(&there.stderr).trim().to_string();
+                return Err(err(format!("Couldn't ask origin for {base}: {said}")));
+            }
+        };
+        push(&["-u", "origin", &branch], "the branch")?;
+        let sent = if base_pushed { format!("{base} and {branch}") } else { branch.clone() };
+        let base_pushed = base_pushed.then_some(&base);
         let logged = |title: &str| {
             self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "undo": false,
-                                  "action": "pull-request", "title": title, "reason": format!("Pushed {branch} to origin.")}));
+                                  "action": "pull-request", "title": title, "reason": format!("Pushed {sent} to origin.")}));
         };
-        let elsewhere = json!({"url": null, "detail": "The branch is pushed. Open the pull request on your git host."});
+        let elsewhere = json!({"url": null, "base": base, "base_pushed": base_pushed, "detail": "The branch is pushed. Open the pull request on your git host."});
         let Some(gh) = setup::agent_path("gh") else {
             logged(&format!("Pushed {role}'s branch for a pull request"));
             let github = Regex::new(r"github\.com[:/](.+?)(?:\.git)?/?$").expect("a pattern");
             return Ok(github.captures(origin.out.trim()).map_or(
                 elsewhere,
-                |g| json!({"url": format!("https://github.com/{}/compare/{base}...{branch}?expand=1", &g[1])}),
+                |g| json!({"url": format!("https://github.com/{}/compare/{base}...{branch}?expand=1", &g[1]), "base": base, "base_pushed": base_pushed}),
             ));
         };
         let mut pr = Command::new(gh);
@@ -562,7 +663,7 @@ impl Review {
             .map(|m| m.as_str().to_string());
         if let Some(url) = url.filter(|_| r.status.success() || stderr.contains("already exists")) {
             logged(&format!("Opened a pull request for {role}"));
-            return Ok(json!({"url": url}));
+            return Ok(json!({"url": url, "base": base, "base_pushed": base_pushed}));
         }
         if stderr.contains("known GitHub host") {
             // a remote gh knows nothing about: nothing went wrong

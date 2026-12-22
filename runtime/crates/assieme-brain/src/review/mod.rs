@@ -209,12 +209,36 @@ impl Review {
         self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
     }
 
-    /// The branch the agent's work started from, while it exists. Comparing with another one would show the person's
-    /// own commits as the agent's, and merge them there.
+    /// What the agent's work is compared with: the branch it goes back to, or while Assieme can't tell which that is
+    /// (`goes_to`), the commit it was made from.
     fn base(&self, project: &str, branch: &str) -> Result<String, ReviewError> {
-        match worktree::started_from(project, branch).filter(|b| has_branch(project, b)) {
-            Some(b) => Ok(b),
-            None => self.main_branch(project),
+        self.goes_to(project, branch).or_else(|e| made_from(project, branch).ok_or(e))
+    }
+
+    /// The branch the agent's work started from, which a merge goes into. With none noted, or that one gone, only a
+    /// branch that holds the commit the work was made from will do: any other would get the person's own commits.
+    fn goes_to(&self, project: &str, branch: &str) -> Result<String, ReviewError> {
+        let noted = worktree::started_from(project, branch);
+        if let Some(b) = noted.as_ref().filter(|b| has_branch(project, b)) {
+            return Ok(b.clone());
+        }
+        let main = self.main_branch(project);
+        let Some(from) = made_from(project, branch) else { return main };
+        let listed = git(project, &["for-each-ref", "--format=%(refname)", "--contains", &from, "refs/heads"]).out;
+        let holding: Vec<&str> = listed
+            .lines()
+            .filter_map(|r| r.strip_prefix("refs/heads/"))
+            .filter(|b| *b != branch && !b.starts_with("assieme/"))
+            .collect();
+        match (main, &holding[..], noted) {
+            (Ok(main), _, _) if holding.contains(&main.as_str()) => Ok(main),
+            (_, [one], _) => Ok(one.to_string()),
+            (_, _, Some(b)) => Err(err(format!(
+                "This work started from {b}, which is no longer a branch in this project. Make {b} again, then merge."
+            ))),
+            _ => Err(err(format!(
+                "Assieme can't tell which of your branches this work started from. Merge {branch} into it with git."
+            ))),
         }
     }
 
@@ -256,8 +280,9 @@ impl Review {
         all
     }
 
-    fn ahead(&self, project: &str, base: &str, branch: &str) -> usize {
-        let r = git(project, &["rev-list", "--count", &format!("{base}..{branch}")]);
+    /// How many commits of its own the branch has, `from` being `own_from`.
+    fn ahead(&self, project: &str, base: &str, from: &str, branch: &str) -> usize {
+        let r = git(project, &["rev-list", "--count", branch, "--not", base, from, "--"]);
         if r.ok() { r.out.trim().parse().unwrap_or(0) } else { 0 }
     }
 
@@ -290,12 +315,13 @@ impl Review {
             let mut mine = vec![];
             for (role, branch) in self.team_branches(project, name) {
                 let Ok(base) = self.base(project, &branch) else { continue }; // no branch to compare with
-                let ahead = self.ahead(project, &base, &branch);
+                let from = own_from(project, &base, &branch);
+                let ahead = self.ahead(project, &base, &from, &branch);
                 let last = git(project, &["log", "-1", "--format=%H%n%ct%n%s", &format!("refs/heads/{branch}")]).out;
                 let mut f = last.lines();
                 let (tip, at, subject) = (f.next().unwrap_or(""), f.next().unwrap_or("0"), f.next().unwrap_or(""));
                 if ahead > 0 {
-                    let names = git(project, &["diff", "--name-only", "-z", &format!("{base}...{branch}")]).out;
+                    let names = git(project, &["diff", "--name-only", "-z", &format!("{from}...{branch}")]).out;
                     let files: Vec<&str> = names.split('\0').filter(|f| !f.is_empty()).collect();
                     mine.push(json!({"team": name, "project": util::file_name(project), "role": role, "branch": branch,
                                     "ahead": ahead, "tip": tip, "at": at.parse::<i64>().unwrap_or(0), "subject": subject,
@@ -322,8 +348,8 @@ impl Review {
         row
     }
 
-    fn files(&self, project: &str, base: &str, branch: &str) -> Vec<Value> {
-        numstat(&git(project, &["diff", "--numstat", "-z", "-M", &format!("{base}...{branch}")]).out)
+    fn files(&self, project: &str, from: &str, branch: &str) -> Vec<Value> {
+        numstat(&git(project, &["diff", "--numstat", "-z", "-M", &format!("{from}...{branch}")]).out)
     }
 
     /// The agent's state; an error when the core doesn't answer, which is not the same as "not running".
@@ -349,8 +375,9 @@ impl Review {
 
     pub fn get(&self, team: &str, role: &str, retest: bool, run_tests: bool) -> Result<Value, ReviewError> {
         let (project, base, branch, path) = self.worktree(team, role)?;
-        let (tip, mut files) = (tip(&project, &branch), self.files(&project, &base, &branch));
-        let diff = branch_diff(&project, &base, &branch);
+        let from = own_from(&project, &base, &branch);
+        let (tip, mut files) = (tip(&project, &branch), self.files(&project, &from, &branch));
+        let diff = branch_diff(&project, &from, &branch);
         let too_big = diff.len() > MAX_DIFF;
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
@@ -359,16 +386,29 @@ impl Review {
         let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
-        let own = own_branch(&project, &base);
-        let conflicts = match conflicts(&project, &base, &branch) {
-            None => ("none", "Couldn't check for conflicts".to_string()),
-            Some(f) if f.is_empty() => ("ok", format!("No conflicts with {own}")),
-            Some(f) => {
-                let more = if f.len() > 3 { format!(" and {} more", f.len() - 3) } else { String::new() };
-                ("bad", format!("Conflicts with {own} in {}{more}", f[..f.len().min(3)].join(", ")))
-            }
+        let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
+        let own = match &goes_to {
+            Ok(_) => own_branch(&project, &base),
+            Err(_) => noted.clone().unwrap_or("its branch".into()),
         };
-        checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
+        let plan = self.plan(&project, &base, &tip).unwrap_or_default();
+        if let Err(e) = &goes_to {
+            checks.push(json!({"id": "base", "state": "bad", "text": e.message, "detail": ""}));
+        } else {
+            let conflicts = match conflicts(&project, plan.onto.as_ref().unwrap_or(&base), &branch) {
+                None => ("none", "Couldn't check for conflicts".to_string()),
+                Some(f) if f.is_empty() => ("ok", format!("No conflicts with {own}")),
+                Some(f) => {
+                    let more = if f.len() > 3 { format!(" and {} more", f.len() - 3) } else { String::new() };
+                    ("bad", format!("Conflicts with {own} in {}{more}", f[..f.len().min(3)].join(", ")))
+                }
+            };
+            checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
+            if let Some(gone) = noted.filter(|b| *b != base) {
+                let text = format!("{gone} is no longer a branch, so this merges into {own}");
+                checks.push(json!({"id": "base", "state": "warn", "text": text, "detail": ""}));
+            }
+        }
         let overlaps: Vec<String> = self
             .overlaps(&project, team, role, &changed)
             .into_iter()
@@ -379,11 +419,17 @@ impl Review {
         if dirty(&path) {
             checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
         }
-        let uncommitted = self.base_edits(&project, &base, &tip).unwrap_or_default();
+        // the diff leaves the saved edits out, so they are named; with other edits in the folder the merge waits anyway
+        if !plan.saved.is_empty() && plan.edits.is_empty() {
+            let does = if plan.onto.is_some() { "first commits" } else { "also brings" };
+            let text =
+                format!("Merging {does} the edits you saved for this team in {}", util::and_list(&plan.saved, 3));
+            checks.push(json!({"id": "saved-edits", "state": "warn", "text": text, "detail": ""}));
+        }
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
-                  "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": uncommitted,
+                  "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
+                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits,
                   "claim_check": self.claim_check(team, role),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
@@ -392,8 +438,9 @@ impl Review {
     /// What a board card shows about this agent's branch, or None when it has none. The tests never start here.
     pub fn card(&self, team: &str, role: &str) -> Option<Value> {
         let (project, base, branch, path) = self.worktree(team, role).ok()?;
+        let from = own_from(&project, &base, &branch);
         let (tip, files, ahead) =
-            (tip(&project, &branch), self.files(&project, &base, &branch), self.ahead(&project, &base, &branch));
+            (tip(&project, &branch), self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
             .then(|| self.tests_check(team, &project, &path, &tip, &[], false, false))
