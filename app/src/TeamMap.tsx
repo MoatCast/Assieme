@@ -6,11 +6,14 @@ import "./TeamMap.css";
 
 export type Mark = { at: number; kind: "fixed" | "checking" };
 
-/** Fix marks per agent from the team map's done rows; other outcomes draw nothing. */
-export function marksFor(done: ActivityRow[], role: string): Mark[] {
+/** Fix marks per agent from the team map's done rows, from `midnight` on; other outcomes draw nothing. A row's times are
+ *  "14:22" on its `day`; an outcome earlier in the day than its fix came after midnight. */
+export function marksFor(done: ActivityRow[], role: string, midnight: number): Mark[] {
   return done.flatMap((r) => {
-    const at = Date.parse(r.outcome_at ?? r.at);
-    return r.agent === role && (r.outcome === "fixed" || r.outcome === "checking") && !Number.isNaN(at) ? [{ at, kind: r.outcome }] : [];
+    if (r.agent !== role || (r.outcome !== "fixed" && r.outcome !== "checking")) return [];
+    const at = new Date(`${r.day}T${r.outcome_at ?? r.at}`);
+    if (r.outcome_at && r.outcome_at < r.at) at.setDate(at.getDate() + 1);
+    return at.getTime() >= midnight ? [{ at: at.getTime(), kind: r.outcome }] : [];
   });
 }
 
@@ -77,13 +80,14 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
     return next;
   }, 15000, [team, states]);
 
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
   const strips = map.nodes.map((n) => {
     const spans = rows?.find((r) => r.role === n.role)?.spans ?? [];
-    return { role: n.role, spans, marks: marksFor(map.done, n.role) };
+    return { role: n.role, spans, marks: marksFor(map.done, n.role, midnight) };
   });
   const times = [...strips.flatMap((s) => s.spans.map((x) => Date.parse(x.from))), ...strips.flatMap((s) => s.marks.map((m) => m.at))].filter((t) => !Number.isNaN(t));
   // a team that has run since yesterday: the day still starts at midnight
-  const start = Math.max(new Date(now).setHours(0, 0, 0, 0),
+  const start = Math.max(midnight,
     times.length ? Math.min(...times) : map.started_ms ?? (map.running_min != null ? now - map.running_min * 60000 : now));
   const legend = legendItems(strips);
 

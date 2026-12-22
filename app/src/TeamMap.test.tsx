@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ActivityRow, Span, TeamMap } from "./bridge";
 import { b } from "./test/bridgeMock";
 
@@ -9,10 +9,12 @@ import TodayTimeline, { legendItems, marksFor, place } from "./TeamMap";
 
 const t = (h: number, m = 0) => new Date(2026, 10, 28, h, m).getTime();
 const iso = (h: number, m = 0) => new Date(t(h, m)).toISOString();
-const row = (agent: string, outcome: ActivityRow["outcome"], h: number): ActivityRow =>
-  ({ agent, outcome, outcome_at: iso(h), at: iso(h) } as ActivityRow);
+// as the service sends it: the row's day, and "12:00" for its times
+const row = (agent: string, outcome: ActivityRow["outcome"], at: string, outcome_at: string | null = at, day = "2026-11-28"): ActivityRow =>
+  ({ agent, outcome, outcome_at, at, day } as ActivityRow);
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => { vi.resetAllMocks(); });
+afterEach(() => { vi.useRealTimers(); });
 
 test("place maps spans onto the axis, runs open spans to now and clamps", () => {
   expect(place(t(11), t(12), t(10), t(14))).toEqual({ left: 25, width: 25 });
@@ -22,8 +24,13 @@ test("place maps spans onto the axis, runs open spans to now and clamps", () => 
 });
 
 test("marksFor keeps one agent's fixed and checking rows only", () => {
-  const done = [row("a", "fixed", 12), row("a", "still_stuck", 13), row("b", "checking", 13), row("a", "checking", 14)];
-  expect(marksFor(done, "a").map((m) => m.kind)).toEqual(["fixed", "checking"]);
+  const done = [row("a", "fixed", "11:50", "12:00"), row("a", "still_stuck", "13:00"), row("b", "checking", "13:00", null), row("a", "checking", "14:00", null)];
+  expect(marksFor(done, "a", t(0))).toEqual([{ at: t(12), kind: "fixed" }, { at: t(14), kind: "checking" }]);
+});
+
+test("marksFor leaves out earlier days, and a fix found working after midnight counts for the new day", () => {
+  const done = [row("a", "fixed", "12:00", "12:10", "2026-11-27"), row("a", "fixed", "23:55", "00:05", "2026-11-27")];
+  expect(marksFor(done, "a", t(0))).toEqual([{ at: t(0, 5), kind: "fixed" }]);
 });
 
 test("legend lists only the marks that are on the timeline", () => {
@@ -34,9 +41,10 @@ test("legend lists only the marks that are on the timeline", () => {
   expect(legendItems([{ spans: [], marks: [] }])).toEqual([]);
 });
 
-const map = { nodes: [{ role: "planner" }, { role: "builder" }], panes: [], done: [row("builder", "fixed", 12)] } as unknown as TeamMap;
+const map = { nodes: [{ role: "planner" }, { role: "builder" }], panes: [], done: [row("builder", "fixed", "11:50", "12:00")] } as unknown as TeamMap;
 
 test("renders strips with a text summary, the axis and per-agent lines", async () => {
+  vi.useFakeTimers({ now: t(15), toFake: ["Date"] });
   b.teamTimeline.mockResolvedValue({ roles: [{ role: "planner", spans: [{ from: iso(11, 30), to: iso(12, 40), state: "busy" }, { from: iso(14, 19), to: null, state: "waiting" }] }] });
   render(<TodayTimeline team="t" map={map} lines={{ planner: "Adding the limit", builder: "Waiting for planner" }} />);
   expect(await screen.findByRole("img", { name: /^planner: working 11:30 to 12:40; waiting for you since 14:19/ })).toBeTruthy();
