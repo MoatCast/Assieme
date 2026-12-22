@@ -68,7 +68,10 @@ pub struct Agent {
     pub started_in: Option<String>,
     /// The question its last reply ends with. In memory only: the person's card shows it.
     pub asked: Option<String>,
+    /// Who started its turn: "subagent" when its own background job ended.
     pub turn_by: Option<String>,
+    /// Who gave it the work it is on: its question at the end of a turn is for them.
+    pub work_for: Option<String>,
     pub ask_kind: String,
     pub ask_since: Option<Timestamp>,
     pub context: i64,
@@ -409,9 +412,9 @@ pub fn collect(
         }
     }
     for a in agents.iter_mut() {
-        // it ended its turn with a question, in a turn a person started: the person owes an answer. No known sender
-        // (the turn began before the part of the log that was read, as a long brief does) is the person too.
-        if a.state == IDLE && a.asked.is_some() && a.turn_by.as_deref().is_none_or(|t| t == HUMAN) {
+        // it ended its turn with a question, on work a person gave it: the person owes an answer. No known sender
+        // (the work began before the part of the log that was read, as a long brief does) is the person too.
+        if a.state == IDLE && a.asked.is_some() && a.work_for.as_deref().is_none_or(|t| t == HUMAN) {
             a.state = WAITING_ON_YOU.into();
             a.ask_kind = IN_REPLY.into();
             let since = a.ask_since.or(a.last).unwrap_or(now);
@@ -1016,14 +1019,31 @@ mod reader_tests {
                 "attachment": {"type": "queued_command", "origin": {"kind": kind}, "prompt": prompt}})
         };
         let from_builder = "<asm from=\"builder\">Please review my change.</asm>";
+        let held = crate::quiet::batch_text(&[json!({"from": "reviewer", "text": "Tests pass."})]);
+        let started = json!({"type": "user", "timestamp": "2026-12-22T12:35:00Z", "message": {"content": &held}});
+        assert_eq!(claude(&[started]).work_for.as_deref(), Some("reviewer"), "a held note is its sender's");
         for (row, by) in [
             (queued("human", "Should add.js stay as it is?"), HUMAN),
             (queued("human", from_builder), "builder"), // a teammate's, typed into the terminal
+            (queued("human", &held), "builder"),
             (queued("task-notification", "<task-id>b1</task-id>"), "builder"),
         ] {
             let started =
                 json!({"type": "user", "timestamp": "2026-12-22T12:35:00Z", "message": {"content": from_builder}});
-            assert_eq!(claude(&[started, row.clone()]).turn_by.as_deref(), Some(by), "{row}");
+            let a = claude(&[started, row.clone()]);
+            assert_eq!((a.turn_by.as_deref(), a.work_for.as_deref()), (Some(by), Some(by)), "{row}");
+        }
+    }
+
+    #[test]
+    fn a_finished_background_job_goes_on_with_the_work_of_whoever_gave_it() {
+        let user =
+            |text: &str| json!({"type": "user", "timestamp": "2026-12-22T12:55:41Z", "message": {"content": text}});
+        let done = user("<task-notification>\n<task-id>b1</task-id>");
+        for (text, by) in [("Ask me when it ends.", HUMAN), ("<asm from=\"reviewer\">Run it.</asm>", "reviewer")] {
+            let a = claude(&[user(text), done.clone()]);
+            assert_eq!(a.work_for.as_deref(), Some(by), "{text}");
+            assert_eq!(a.turn_by.as_deref(), Some("subagent"), "no person started it: a queued pause stays");
         }
     }
 

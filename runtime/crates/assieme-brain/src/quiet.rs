@@ -375,7 +375,7 @@ pub fn entry(text: &str) -> String {
     assieme_core::notes::untagged(text).replace("\r\n", "\n").replace(['\r', '\n'], "\n  ")
 }
 
-fn batch_text(notes: &[Value]) -> String {
+pub(crate) fn batch_text(notes: &[Value]) -> String {
     let local = jiff::tz::TimeZone::system();
     let mut text = format!(
         "assieme: {} quiet note{} held while you were busy:",

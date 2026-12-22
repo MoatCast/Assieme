@@ -106,10 +106,21 @@ pub(super) fn note_failure(agent: &mut Agent, text: &str, ts: Timestamp, label: 
     }
 }
 
+/// Whose message it is. Notes Assieme held and delivers as one batch carry no marker: they are their first sender's.
+fn giver(text: &str) -> String {
+    static HELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^assieme: \d+ quiet notes? held while you were busy:\n- from (.+?) at ").unwrap()
+    });
+    HELD.captures(text).map_or_else(|| wake_sender(text).0, |m| m[1].into())
+}
+
 pub(super) fn note_wake(agent: &mut Agent, ts: Timestamp, text: &str) {
-    let (sender, _) = wake_sender(text);
+    let (sender, channel) = wake_sender(text);
     if sender != HUMAN {
         agent.wakes.push((ts, sender.clone()));
+    }
+    if channel != "notify" {
+        agent.work_for = Some(giver(text)); // its own background job ending goes on with the same work
     }
     agent.turn_by = Some(sender);
 }
@@ -343,8 +354,8 @@ pub(super) fn read_claude(
             let text = prompt.as_str().map_or_else(|| prompt.to_string(), String::from);
             shells_ended(agent, &text);
             // the person wrote mid-turn: a question at its end is for them, whoever started the turn
-            if o["attachment"]["origin"]["kind"] == "human" && wake_sender(&text).0 == HUMAN {
-                agent.turn_by = Some(HUMAN.into());
+            if o["attachment"]["origin"]["kind"] == "human" && giver(&text) == HUMAN {
+                (agent.turn_by, agent.work_for) = (Some(HUMAN.into()), Some(HUMAN.into()));
             }
             continue;
         }
