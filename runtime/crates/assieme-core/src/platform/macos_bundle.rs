@@ -238,6 +238,10 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     let _ = reclaim(&versions, live);
     let mut entries = Vec::new();
     if bundle(dest).is_none() {
+        // A new Mac has no ~/.local/bin.
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         entries.push(dest.to_path_buf());
         let asm = dest.with_file_name("asm");
         let ours = asm.canonicalize().ok().is_some_and(|p| dest.canonicalize().ok().as_ref() == Some(&p));
