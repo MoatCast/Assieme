@@ -161,7 +161,7 @@
         "final/stagehand/throw-switches-14.png",
         "final/stagehand/throw-switches-15.png"
        ],
-       "x": 352,
+       "x": 358,
        "y": 318,
        "z": 1
       }
@@ -208,7 +208,7 @@
         "final/stagehand/check-watch-14.png",
         "final/stagehand/check-watch-15.png"
        ],
-       "x": 352,
+       "x": 358,
        "y": 318,
        "z": 1
       }
@@ -351,7 +351,7 @@
         "final/stagehand/lift-crate-14.png",
         "final/stagehand/lift-crate-15.png"
        ],
-       "x": 384,
+       "x": 372,
        "y": 318,
        "z": 3
       }
@@ -1750,9 +1750,9 @@
      ],
      "layers": [
       {
-       "prop": "podium-covered",
+       "prop": "podium",
        "frames": [
-        "props/podium-covered.png"
+        "props/podium.png"
        ],
        "x": 524,
        "y": 328,
@@ -1764,12 +1764,15 @@
        "motion": "uncover",
        "kind": "once",
        "fps": 8,
-       "hold": "final/stagehand/uncover-3.png",
+       "hold": "final/stagehand/uncover-6.png",
        "frames": [
         "final/stagehand/uncover-0.png",
         "final/stagehand/uncover-1.png",
         "final/stagehand/uncover-2.png",
-        "final/stagehand/uncover-3.png"
+        "final/stagehand/uncover-3.png",
+        "final/stagehand/uncover-4.png",
+        "final/stagehand/uncover-5.png",
+        "final/stagehand/uncover-6.png"
        ],
        "x": 470,
        "y": 344,

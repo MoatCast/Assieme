@@ -121,7 +121,8 @@ describe("setup stage", () => {
     expect(podium(false)).toBe("props/podium-covered");
     expect(podium(true)).toBe("props/podium");
     const hand = stageFor(scenes[11]).layers.find((l) => l.key === "stagehand")!;
-    expect(hand.frames.indexOf("stagehand/uncover-0")).toBe(UNCOVER_BEAT);  // the sheet leaves the podium on this frame
+    expect(hand.frames.indexOf("stagehand/pull-sheet-0")).toBe(UNCOVER_BEAT);  // the sheet leaves the podium on this frame
+    expect(hand.frames[hand.frames.length - 1]).toBe("stagehand/uncover-6");  // and he rests with it gathered, not in mid-swing
   });
 
   it("keeps twelve seats right of the text column", () => {
