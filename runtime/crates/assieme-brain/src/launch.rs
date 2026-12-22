@@ -74,8 +74,8 @@ pub fn check_model_effort(agent: &str, model: Option<&str>, effort: Option<&str>
 pub mod d2 {
     pub use crate::container::{problem as container_problem, run_argv as container_run_argv};
     pub use crate::permissions::{
-        antigravity, check_owns, check_rule, check_rules, claude, codex_args, cursor, levels, opencode, table,
-        write_codex_rules, write_gemini_policy,
+        antigravity, check_owns, check_rule, check_rules, claude, claude_read_only, codex_args, cursor, levels,
+        opencode, read_only, table, write_codex_rules, write_gemini_policy,
     };
     pub use crate::tools::{extension_servers, off as tools_off, skill_paths};
 }
@@ -188,6 +188,15 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
         settings["enabledPlugins"] =
             off_of(&off, "plugin").iter().map(|n| (n.clone(), json!(false))).collect::<Map<_, _>>().into();
     }
+    if d2::read_only(role) {
+        let (sandbox, set) = d2::claude_read_only(role, cwd.unwrap_or("."));
+        if let Some(start) = settings["hooks"]["SessionStart"].as_array_mut() {
+            start.push(json!({"hooks": [{"type": "command", "command": set}]}));
+        }
+        if let Some(sandbox) = sandbox {
+            settings["sandbox"] = sandbox;
+        }
+    }
     let mut a = strings(&["claude", "--settings"]);
     a.push(settings.to_string());
     a.push("--mcp-config".into());
@@ -201,7 +210,7 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
     // auto: its classifier answers what the allow and deny rules leave open (deny rules hold in every mode), so a
     // team doesn't stop at a question per command; an asking role sends each one to the person
     a.extend(strings(&["--permission-mode", if role.ask { "default" } else { "auto" }]));
-    if role.checkout == "read-only" || role.level.as_deref() == Some("read-only") {
+    if d2::read_only(role) {
         a.extend(strings(&["--disallowedTools", "Edit", "Write", "NotebookEdit"]));
     }
     if let Some(r) = resume(role) {
@@ -970,6 +979,51 @@ mod tests {
         assert!(is_ours(&json!({"command": "/A/asm hook gate claude"})));
         assert!(is_ours(&json!({"command": "/A/asm hook event"})));
         assert!(!is_ours(&json!({"command": "/A/asm hook eventually"})));
+    }
+
+    /// Its shell could still write files when only its edit tools were off (`touch probe.txt`, 22 December 2026).
+    #[test]
+    fn a_read_only_claude_agent_cannot_write_from_the_shell() {
+        let (_d, p) = repo();
+        let copy = format!("{p}/.assieme/worktrees/r");
+        assert!(run(&p, &["worktree", "add", "-q", "--detach", &copy]).ok);
+        let settings = |role: &Role| -> Value {
+            let a = claude(role, Some(&copy), None);
+            let at = a.iter().position(|x| x == "--settings").unwrap();
+            serde_json::from_str(&a[at + 1]).unwrap()
+        };
+        let exports =
+            |s: &Value| s["hooks"]["SessionStart"][1]["hooks"][0]["command"].as_str().unwrap_or("").to_string();
+        let role = |level: Option<&str>, checkout: &str| Role {
+            level: level.map(String::from),
+            checkout: checkout.into(),
+            ..Role::new("r", "claude")
+        };
+        for (level, checkout) in [(Some("read-only"), "read-only"), (Some("read-only"), "branch"), (None, "read-only")]
+        {
+            let s = settings(&role(level, checkout));
+            let sandbox = &s["sandbox"];
+            assert_eq!(sandbox["enabled"], true, "{level:?} {checkout}");
+            assert_eq!(sandbox["failIfUnavailable"], true, "never runs without it");
+            assert_eq!(sandbox["allowUnsandboxedCommands"], false, "no retry outside it");
+            assert_eq!(sandbox["filesystem"]["denyWrite"], json!([copy, format!("{p}/.git")]));
+            // its tests still run: their build output goes to a folder outside the project
+            let scratch = sandbox["filesystem"]["allowWrite"][0].as_str().unwrap();
+            assert!(!scratch.starts_with(&p) && Path::new(scratch).is_dir(), "the sandbox can't create it: {scratch}");
+            // Vite writes its settings there before Vitest runs a test, and a copy uses the project's node_modules
+            assert_eq!(sandbox["filesystem"]["allowWrite"][1], json!(format!("{p}/node_modules/.vite-temp")));
+            for name in ["CARGO_TARGET_DIR", "GOCACHE", "UV_CACHE_DIR", "UV_PROJECT_ENVIRONMENT"] {
+                assert!(exports(&s).contains(&format!("export {name}={scratch}/")), "{name}: {}", exports(&s));
+            }
+            assert!(s["env"].is_null(), "`env` would reach the person's own MCP servers, which uv may run");
+        }
+        for level in [None, Some("safe"), Some("trusted")] {
+            let s = settings(&role(level, "branch"));
+            assert!(s["sandbox"].is_null() && exports(&s).is_empty(), "{level:?}");
+        }
+        // in a container Docker holds it (`container::run_argv`)
+        let boxed = settings(&Role { container: true, ..role(Some("read-only"), "read-only") });
+        assert!(boxed["sandbox"].is_null() && exports(&boxed).contains("export CARGO_TARGET_DIR=/tmp/"));
     }
 
     fn repo() -> (tempfile::TempDir, String) {
