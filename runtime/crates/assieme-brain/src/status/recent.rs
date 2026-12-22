@@ -73,6 +73,13 @@ pub(super) fn test_counts(output: &str) -> Option<String> {
     Some(if failed > 0 { format!("{passed} passed, {failed} failed") } else { format!("{passed} passed") })
 }
 
+/// A step a person or a rule stopped before it ran: "Ran date" becomes "Not allowed to run date".
+fn not_allowed(step: &str) -> String {
+    let said = [("Ran ", "run "), ("Edited ", "edit "), ("Committed", "commit")];
+    let to = said.iter().find_map(|(did, what)| step.strip_prefix(did).map(|rest| format!("{what}{rest}")));
+    format!("Not allowed to {}", to.unwrap_or_else(|| step.into()))
+}
+
 /// Repeats in a row fold into one line: "Ran git 4 times", at the newest one's time.
 pub(super) fn fold(steps: Vec<(Timestamp, String)>) -> Vec<(Timestamp, String)> {
     let mut out: Vec<(Timestamp, String, usize)> = vec![];
@@ -180,8 +187,11 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize) -> V
                 };
                 match (out[i].1 == TESTS, test_counts(&text)) {
                     (true, Some(counts)) => out[i].1 = format!("{TESTS}: {counts}"),
-                    _ if get_true(Some(b), "is_error") => out[i].1.push_str(", failed"),
-                    _ => {}
+                    _ if !get_true(Some(b), "is_error") => {}
+                    _ if get_true(Some(o), "toolDenialBeforeRun") || crate::rules::REFUSED.is_match(&text) => {
+                        out[i].1 = not_allowed(&out[i].1);
+                    }
+                    _ => out[i].1.push_str(", failed"),
                 }
             }
         }

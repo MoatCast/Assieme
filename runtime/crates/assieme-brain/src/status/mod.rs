@@ -1073,6 +1073,42 @@ mod reader_tests {
         assert_eq!(actions("codex", &codex), ["Ran the tests: 41 passed, 1 failed"]);
     }
 
+    /// A step the person or a rule stopped never ran, so it doesn't say "Ran date, failed".
+    #[test]
+    fn a_refused_step_says_it_was_not_allowed() {
+        let ts = "2026-12-22T00:03:27Z";
+        let step = |name: &str, input: Value, said: &str, denied: bool| {
+            [
+                json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+                    {"type": "tool_use", "id": said, "name": name, "input": input}]}}),
+                json!({"type": "user", "timestamp": ts, "toolDenialBeforeRun": denied, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": said, "content": said, "is_error": true}]}}),
+            ]
+        };
+        let lines = [
+            step("Bash", json!({"command": "ls /none"}), "Exit code 1", false),
+            step("Bash", json!({"command": "date -u"}), "The user doesn't want to proceed with this tool use.", true),
+            step(
+                "Bash",
+                json!({"command": "curl x.org"}),
+                "Permission to use Bash with command curl x.org has been denied.",
+                false,
+            ),
+            step("Edit", json!({"file_path": "/w/b.rs"}), "The user doesn't want to proceed.", true),
+            step("Bash", json!({"command": "git commit -m x"}), "The user does not want to proceed.", true),
+        ];
+        assert_eq!(
+            actions("claude", &lines.concat()),
+            [
+                "Not allowed to commit",
+                "Not allowed to edit b.rs",
+                "Not allowed to run curl",
+                "Not allowed to run date",
+                "Ran ls, failed"
+            ]
+        );
+    }
+
     /// Row 45: Codex 0.174 logs each command inside a JavaScript `exec` script; the list shows those commands.
     #[test]
     fn a_codex_code_mode_script_lists_the_commands_it_ran() {

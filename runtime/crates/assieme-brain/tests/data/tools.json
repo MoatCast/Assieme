@@ -124,7 +124,7 @@
       "name": "s1",
       "description": "Deploy things",
       "locked": true,
-      "why": "Claude Code can turn skills off only all together, with \"All skills\"."
+      "why": "Claude Code can turn skills off only all together, with “All skills”."
      },
      {
       "id": "skill:s2",
@@ -132,7 +132,7 @@
       "name": "s2",
       "description": "Plain skill",
       "locked": true,
-      "why": "Claude Code can turn skills off only all together, with \"All skills\"."
+      "why": "Claude Code can turn skills off only all together, with “All skills”."
      }
     ],
     "notices": [
@@ -183,7 +183,7 @@
       "name": "s1",
       "description": "Deploy things",
       "locked": true,
-      "why": "Claude Code can turn skills off only all together, with \"All skills\"."
+      "why": "Claude Code can turn skills off only all together, with “All skills”."
      },
      {
       "id": "skill:s2",
@@ -191,7 +191,7 @@
       "name": "s2",
       "description": "Plain skill",
       "locked": true,
-      "why": "Claude Code can turn skills off only all together, with \"All skills\"."
+      "why": "Claude Code can turn skills off only all together, with “All skills”."
      }
     ],
     "notices": [

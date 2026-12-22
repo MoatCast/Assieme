@@ -14,7 +14,7 @@ import { usePoll } from "./usePoll";
 /** "Ran pytest, failed" with the program in the mono face, as on Paper. */
 function Recent({ text }: { text: string }) {
   // "Ran the tests: 708 passed" and "Committed" are plain; "Ran git 4 times" sets only `git` in code
-  const m = /^(Ran(?! the tests\b)|Edited|Took a note from) (.+?)((?:, failed)?(?: \d+ times)?)$/.exec(text);
+  const m = /^((?:Ran|Not allowed to run)(?! the tests\b)|Edited|Not allowed to edit|Took a note from) (.+?)((?:, failed)?(?: \d+ times)?)$/.exec(text);
   if (!m) return <>{text}</>;
   return <>{m[1]} <code>{m[2]}</code>{m[3]}</>;
 }
