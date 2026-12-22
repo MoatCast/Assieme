@@ -1,6 +1,7 @@
 // The list's rules (spec "The list", "Which state goes where"): which agent sits under Needs you, Working or Done, in
 // what words, and the three-line heading. Pure, so every rule is a unit test; AgentList only draws what this returns.
-import type { ActivityRow, Pane, ReviewWaiting, StartCause, Starting, TeamMap } from "./bridge";
+import type { ActivityRow, Pane, ReviewWaiting, StartCause, Starting, TeamMap, WaitFor } from "./bridge";
+import { kindName } from "./kinds";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
 import { clock, dayKey, lowerFirst, plural } from "./format";
 
@@ -51,6 +52,10 @@ export function ran(min: number) {
 /** A row is one plain line: an agent's own backticks are left out. */
 const plain = (s: string) => s.replace(/`/g, "");
 
+/** What an agent that hasn't started waits for, in the brain's words (`waits_for`). */
+export const startsOnce = (w: WaitFor) => w.kind === "docker" ? "Starts once Docker is running and its container is built"
+  : `Starts once ${kindName(w.agent)} is signed in`;
+
 /** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
 function short(q: string) {
   const all = plain(q).split(/(?<=[?.!])\s/);
@@ -65,6 +70,7 @@ function needsLine(p: Pane, review: boolean): string | null {
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");
   if (p.state === "waiting" && !review) return "Has work waiting"; // the brain counts it as needs you
+  if (p.asks_fix && p.fix) return plain(p.fix.text);
   return null;
 }
 
@@ -117,10 +123,14 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const whole = open.length || map.panes.some((p) => p.state !== "exited") ? undefined
     : here.find((s) => s.cause && (s.error || s.cause.kind === "project_missing"));
   const stopped = map.stopped && !open.length && !whole;
-  const startingRoles = new Set<string>();
+  // saved with the team but not started: each starts by itself, in a team that runs
+  const toStart = stopped || whole ? [] : (map.waiting ?? []).filter((w) => !map.panes.some((p) => p.role === w.role && p.state !== "exited"));
+  const waits = new Set(toStart.map((w) => w.role));
+  const startingRoles = new Set<string>(waits);
   // a stopped team's agents have all stopped: no failed start to show; a start under way replaces an earlier one's failure
   for (const s of stopped ? [] : open.length ? open : here) {
     for (const r of s.roles) {
+      if (waits.has(r.role)) continue;
       if (!s.done && !s.error) {
         startingRoles.add(r.role);
       } else if (s.error || UNSETTLED.includes(r.state)) {
@@ -188,7 +198,8 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const s of here) for (const r of s.roles)
-    if (!s.done && !s.error && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
+    if (!s.done && !s.error && !waits.has(r.role) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
+  for (const w of toStart) working.push(row(w.role, "working", startsOnce(w.for), "mute", "working", { pose: "idle" }));
   needs.sort((a, b) => b.waited - a.waited);
   // changes to review first, in the order they finished; the rest keep their places after them
   const finished = done.filter((r) => r.review).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -219,7 +230,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const at = clock(now);
   const watched = map.panes.filter((p) => p.state !== "exited").length;
   const assieme = teamFailed ? (teamFailed.cause.kind === "project_missing" ? "Assieme looked for the project folder" : null) : stopped ? null
-    : startingNow ? `Assieme is starting ${plural(working.length, "agent")}`
+    : startingNow ? `Assieme is starting ${plural(working.length - toStart.length, "agent")}`
     : map.found && !map.run_by_assieme ? `Watching ${plural(watched, "agent")} ›`
     : fixedToday ? `Assieme fixed ${plural(fixedToday, "problem")} today ›`
     : `Assieme is watching, checked at ${at} ›`;

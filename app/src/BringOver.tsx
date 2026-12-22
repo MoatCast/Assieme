@@ -28,7 +28,7 @@ const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
 type Picking = { id: string; w: BringOverWorkspaces; ticked: string[]; allow: ScriptKind[] };
-type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: boolean };
+type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: boolean; script?: boolean };
 
 /** Up and Down move between a list's rows (gap 3 A5): `pick` is what each row's tab stop matches. */
 const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
@@ -41,8 +41,11 @@ const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
 };
 
 /** Bring your team over (Paper 3), then what each part becomes (6 for workspaces, 6b for a herdr team), then Team and
- *  start filled in. Nothing is started, and the other tool's files stay as they are. `position`: the first-run label. */
-export default function BringOver({ onClose, onImported, position }: { onClose: () => void; onImported: (draft: TeamDraft) => void; position?: string }) {
+ *  start filled in. Nothing is started, and the other tool's files stay as they are. `position`: the first-run label.
+ *  `script`: a launch script already chosen on the task page. */
+export default function BringOver({ onClose, onImported, position, script: chosen }: {
+  onClose: () => void; onImported: (draft: TeamDraft) => void; position?: string; script?: string | null;
+}) {
   const [found, setFound] = useState<BringOverFound | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
   const [herdr, setHerdr] = useState<FromHerdr | null>(null);
@@ -83,10 +86,13 @@ export default function BringOver({ onClose, onImported, position }: { onClose: 
     const path = await pickFolder().catch(() => null);
     if (path) look(path);
   });
-  const script = () => run("script", async () => {
-    const path = await pickScript().catch(() => null);
-    if (path) onImported(await herdrImport(`script:${path}`));
+  const script = (given?: string) => run("script", async () => {
+    const path = given ?? await pickScript().catch(() => null);
+    if (!path) return;
+    const d = await herdrImport(`script:${path}`);
+    setHerdr({ draft: d, kept: d.roles.map((r) => r.name), list: false, script: true });
   });
+  useEffect(() => { if (chosen) void script(chosen); }, [chosen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[aria-modal='true']") || busy) return;
@@ -119,7 +125,7 @@ export default function BringOver({ onClose, onImported, position }: { onClose: 
   return (
     <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position={position} onBack={onClose} onCancel={onClose}
       footer={<>
-        <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", script)} if yours isn’t listed</span></span>
+        <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", () => void script())} if yours isn’t listed</span></span>
         <Key onClick={onClose}>Start a new team instead</Key>
       </>}>
       <div className="setup-body bring">
@@ -292,7 +298,7 @@ function Herdr({ h, position, onChange, onBack, onCancel, onCheck, onContinue }:
       <div className="setup-body becomes">
         <div className="setup-head">
           <h1>Bring over <code>{label}</code> from herdr</h1>
-          <p>{`herdr ran ${agentsCount(d.roles.length + (d.left_out?.length ?? 0))} here. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${was(lead) ?? lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
+          <p>{`${h.script ? "This script starts" : "herdr ran"} ${agentsCount(d.roles.length + (d.left_out?.length ?? 0))}${h.script ? "" : " here"}. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${was(lead) ?? lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
         </div>
         {d.running && (
           <div className="warn-note box" role="alert">

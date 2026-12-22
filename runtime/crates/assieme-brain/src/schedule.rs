@@ -511,11 +511,14 @@ impl Scheduler {
             id,
             json!({"running": true, "done": false, "skipped": null, "review_role": review, "last": {"at": iso(now), "result": "started"}}),
         );
-        if let Some(n) = s["inline"]["daily_limit"].as_f64().filter(|n| *n > 0.0) {
-            // its daily limit applies to every run
-            let limit = json!({crate::budget::TEAM: n as i64});
+        // the daily limits the schedule shows apply to every run; "No limit" is null
+        if s["inline"].is_object() {
+            let limit = json!({crate::budget::TEAM: s["inline"]["daily_limit"]});
             let _ = crate::budget::set_limits(team, &limit, "pause", &self.rt, &BTreeMap::new(), 0, None, None);
         } else {
+            if let Some(saved) = preset.strip_prefix("saved:") {
+                let _ = crate::budget::copy_limits(saved, team, &self.rt);
+            }
             update(id, described(&self.teams, preset));
         }
         let reason = format!(

@@ -1,6 +1,7 @@
 //! Quitting: ⌘Q, Quit Assieme… in the panel and the quits macOS asks for. With agents running the panel asks first;
 //! otherwise the service stops with the app.
 use crate::{SERVICE_LOCK, assieme_service, bridge, layout, menubar};
+use tauri::{Emitter, Manager};
 
 /// The team of each agent running on this Mac: the core's live terminals that belong to a team. None when the core
 /// doesn't answer while a holder (which keeps agents' terminals alive without the core) is still there: can't tell.
@@ -62,6 +63,14 @@ pub fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
     assieme_service::remove(&layout, "launchctl")
 }
 
+/// Agents run, or it can't tell: the panel shows "Stop agents and quit?".
+pub fn ask_first(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("menu") {
+        let _ = w.show();
+        let _ = w.emit("quit-ask", ());
+    }
+}
+
 /// A quit macOS asks for (the Dock, the app switcher, AppleScript, logout). tao answers none of these itself, so the
 /// app quits at once and leaves the service and its agents running; this answers `applicationShouldTerminate:` instead.
 /// With no agents running the service stops and the app quits, as ⌘Q does; otherwise, or when it can't tell, the quit
@@ -69,7 +78,6 @@ pub fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
 pub mod quit_hook {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use std::sync::OnceLock;
-    use tauri::{Emitter, Manager};
 
     static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
     const CANCEL: usize = 0; // NSTerminateCancel
@@ -83,10 +91,7 @@ pub mod quit_hook {
             }
             return NOW;
         }
-        if let Some(w) = app.get_webview_window("menu") {
-            let _ = w.show();
-            let _ = w.emit("quit-ask", ());
-        }
+        super::ask_first(app);
         CANCEL
     }
 

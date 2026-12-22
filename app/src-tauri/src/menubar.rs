@@ -404,14 +404,6 @@ pub fn run_event(app: &tauri::AppHandle, event: RunEvent) {
     }
 }
 
-/// ⌘Q while agents run: the windows and the Dock icon go, the menu bar icon stays.
-pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
-    SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-    hide_panel(app);
-    windows::to_background(app);
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-}
-
 /// The panel asks to fit what it's showing, up to a limit past which it scrolls.
 pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), String> {
     let w = app.get_webview_window("menu").ok_or("no panel")?;

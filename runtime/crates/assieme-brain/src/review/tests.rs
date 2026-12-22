@@ -779,7 +779,7 @@ fn a_pull_request_pushes_the_starting_branch_when_origin_lacks_it() {
     commit(&w.project, "later", "not for others yet\n");
     // gh answers by how it is signed in on this Mac; what reached origin does not depend on it
     let sent = || {
-        let _ = w.review.pull_request(&w.team, "two");
+        let _ = w.review.pull_request(&w.team, "two", false);
         let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
         serde_json::from_str::<Value>(logged.lines().last().unwrap()).unwrap()["reason"].clone()
     };
@@ -788,6 +788,25 @@ fn a_pull_request_pushes_the_starting_branch_when_origin_lacks_it() {
     assert_eq!(sh(&origin, &["show", &format!("assieme/{}/two:b", w.team)]), "b");
     assert_eq!(sent(), format!("Pushed assieme/{}/two to origin.", w.team), "feature is there now");
     assert_eq!(sh(&origin, &["rev-parse", "feature"]), at);
+}
+
+/// The agent's branch starts from edits the person saved for the team but never committed: they are published only once
+/// the person has agreed to it.
+#[test]
+fn a_pull_request_with_the_persons_saved_edits_asks_first() {
+    let w = saved_world("pr-saved");
+    let origin = w._tmp.0.join("origin.git");
+    sh(&w.project, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    sh(&w.project, &["push", "-q", "origin", "main"]);
+    let saved = json!(["README", "gone", "new"]);
+    assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["saved"], saved);
+    let there = || sh(&origin, &["for-each-ref", "--format=%(refname:short)"]);
+    let e = w.review.pull_request(&w.team, "dev", false).unwrap_err();
+    assert!(e.message.contains("README, gone and new"), "{}", e.message);
+    assert_eq!(there(), "main", "nothing was pushed");
+    let _ = w.review.pull_request(&w.team, "dev", true);
+    assert!(there().contains("/dev"), "{}", there());
 }
 
 /// A folder with no commit of its own: the work shows against the first version Assieme saved, also after a second
@@ -1078,7 +1097,8 @@ fn merge_refuses_when_tests_never_ran() {
 fn container_work_merges_after_review_opens() {
     let _env = lock(&testkit::ENV);
     let (w, _clone, _branch, _tip) = container_world("ct-merge");
-    w.review.get(&w.team, "box", false, true).unwrap();
+    let shown = w.review.get(&w.team, "box", false, true).unwrap();
+    assert_eq!(shown["container"], true, "Discard says its unsaved edits go");
     let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();
     assert!(w.review.merged(&w.team, "box", &tip, false).unwrap_err().message.starts_with("The tests did not run"));
     let out = w.review.merged(&w.team, "box", &tip, true).unwrap();

@@ -697,3 +697,25 @@ test("the budget pause shows the runtime's keys in order: Keep … paused until 
   await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
   expect(b.paneAct).not.toHaveBeenCalled();
 });
+
+test("an agent that waits for a sign-in says so and offers it; one that waits for Docker only says so", async () => {
+  const { rerender, props } = await show(pane("reviewer", { agent: "codex", address: "", live: false }), { waitsFor: { kind: "signin", agent: "codex" } });
+  const card = screen.getByTestId("card");
+  within(card).getByText("Waiting to start");
+  within(card).getByText("Starts once Codex is signed in.");
+  within(card).getByRole("button", { name: "Sign in to Codex" });
+  within(card).getByRole("button", { name: "Remove agent…" });
+  rerender(<AgentPanel {...props} waitsFor={{ kind: "docker" }} />);
+  within(screen.getByTestId("card")).getByText("Starts once Docker is running and its container is built.");
+  expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+});
+
+test("a fix that asks first names Assieme, not a stuck agent, and shows the problem", async () => {
+  await show(pane("dev", { state: "idle", since_s: 60, detail: "Finished", asks_fix: true, key: "idle|1",
+    fix: { id: "f", text: "dev’s messages to lead bring no new work", buttons: [{ id: "hold", label: "Hold them", kind: "action" }] } }));
+  const card = screen.getByTestId("card");
+  within(card).getByText("Assieme asks before it fixes this");
+  within(card).getByText("dev’s messages to lead bring no new work");
+  within(card).getByRole("button", { name: /Hold them/ });
+  within(card).getByRole("button", { name: "Not a problem" });
+});

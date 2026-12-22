@@ -575,6 +575,7 @@ pub(super) fn build(
     }
     fix_pauses(team_name, &mut pane_list, &mut nodes, &mut strip, now);
     limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits);
+    ask_first(team_name, &mut pane_list, &tips, st, now);
     let (title, sub) = headline(&pane_list, &map_groups, &bud);
     let (run, done) = run_summary(team_name, rows, now);
     let shares: Map<String, Value> = if total == 0 {

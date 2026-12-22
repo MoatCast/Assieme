@@ -592,7 +592,9 @@ impl Review {
         Ok(json!({"role": role, "base": base}))
     }
 
-    pub fn pull_request(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+    /// `include_saved`: the person agreed to publish the edits they saved for the team but never committed, which the
+    /// agent's branch starts from.
+    pub fn pull_request(&self, team: &str, role: &str, include_saved: bool) -> Result<Value, ReviewError> {
         let (project, _, branch, _) = self.worktree(team, role)?;
         let base = self.goes_to(&project, &branch)?;
         let origin = git(&project, &["remote", "get-url", "origin"]);
@@ -604,6 +606,13 @@ impl Review {
             let own = own_branch(&project, &base);
             return Err(err(format!(
                 "{role}'s work and {own} have no commit in common yet, so a pull request can't compare them. Merge it here instead."
+            )));
+        }
+        let saved = self.plan(&project, &base, &branch)?.saved;
+        if !include_saved && !saved.is_empty() {
+            return Err(err(format!(
+                "This pull request would publish the edits you saved for this team in {}, which you haven't committed. Agree to that first.",
+                util::and_list(&saved, 3)
             )));
         }
         // a password prompt would hang the brain

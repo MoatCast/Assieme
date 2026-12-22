@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { reviewMerge, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { Key, Spinner, StatusMark, TextAction } from "./ui";
 import "./FinishedCard.css";
 import { errorText, plural } from "./format";
+import { usePoll } from "./usePoll";
 
 /** About two lines of the card's words at its narrowest. */
 const TWO_LINES = 150;
@@ -111,14 +112,12 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
       setMerging(false);
     }
   };
-  useEffect(() => {
-    if (!ahead) return;
-    let stopped = false;
+  usePoll(async (live) => {
     // an older brain has no headline: the card keeps the agent's words alone
-    Promise.resolve().then(() => reviewerHeadline(team, role))
-      .then((h) => !stopped && setHeadline(h), () => !stopped && setHeadline(null));
-    return () => { stopped = true; };
-  }, [team, role, ahead, tip]);
+    const h = await reviewerHeadline(team, role).catch(() => null);
+    if (live()) setHeadline((was) => h ?? (was?.claim_check?.state === "pending" ? was : null)); // one failed read doesn't end the wait
+    return h?.claim_check?.state === "pending" ? undefined : false; // read again until the check on main ends
+  }, 3000, [team, role, ahead, tip], ahead > 0);
 
   const words = summary ?? (ahead ? `${plural(ahead, "change")} ${ahead === 1 ? "is" : "are"} ready to review.` : "Its preview is ready.");
   const short = cut(words);

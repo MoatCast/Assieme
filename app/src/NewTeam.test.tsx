@@ -653,3 +653,26 @@ test("switching an agent to Antigravity takes it out of its container, and no si
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles[0]).toMatchObject({ agent: "antigravity", container: false, share_signin: false });
 });
+
+test("a launch script chosen on the task page shows what it becomes first", async () => {
+  b.pickScript.mockResolvedValue("/p/start.sh");
+  b.bringOverFind.mockResolvedValue({ projects: [], unreadable: [], problems: [], looked_for: [] });
+  b.herdrImport.mockResolvedValue({ id: "d1", project: "/p", task: "", practices: {}, why: "", from: "herdr", roles: [], left_out: [{ name: "scout", why: "Gemini CLI can’t be brought over." }] });
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /Choose a project folder|shop/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Choose a launch script…" }));
+  await flush();
+  expect(b.herdrImport).toHaveBeenCalledWith("script:/p/start.sh");
+  screen.getByText("Gemini CLI can’t be brought over.");
+});
+
+test("a launch script that can't be read says why", async () => {
+  b.pickScript.mockResolvedValue("/p/start.sh");
+  b.bringOverFind.mockResolvedValue({ projects: [], unreadable: [], problems: [], looked_for: [] });
+  b.herdrImport.mockRejectedValue(new Error("That launch script couldn't be read."));
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /Choose a project folder|shop/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Choose a launch script…" }));
+  await flush();
+  screen.getByText("That launch script couldn't be read.");
+});

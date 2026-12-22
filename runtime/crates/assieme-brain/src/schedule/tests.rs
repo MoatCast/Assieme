@@ -119,3 +119,43 @@ fn a_schedule_can_run_one_agent_of_its_own() {
     let bad = json!({"role": "Reviewer!", "agent": "claude", "level": "safe"});
     assert!(sched.save("Bad", project.to_str().unwrap(), "", "t", &every, None, &bad).is_err());
 }
+
+/// Every run follows its own words: a saved team's daily limits, or the one-agent team's, "No limit" included.
+#[test]
+fn a_run_gets_the_limits_its_schedule_shows() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("night", vec![]);
+    let teams = tmp.0.join("teams");
+    std::fs::create_dir_all(teams.join("shop")).unwrap();
+    let toml =
+        "name = \"shop\"\nproject = \"/nowhere\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\nbrief = \"dev.md\"\n";
+    std::fs::write(teams.join("shop/team.toml"), toml).unwrap();
+    std::fs::write(teams.join("shop/dev.md"), "Build it.\n").unwrap();
+    let sched = Scheduler { teams, ..sched };
+    let limits = |team: &str, l: Value, at: &str| {
+        crate::budget::set_limits(team, &l, at, &sched.rt, &BTreeMap::new(), 0, None, None).unwrap();
+    };
+    limits("shop", json!({"*": 5_000_000, "dev": 3_000_000}), "tell");
+    crate::budget::set_warn_at("shop", Some(80)).unwrap();
+    let used = BTreeMap::from([("night-dev".to_string(), 0)]);
+    let shown = || crate::budget::view("night", &used, 0, Timestamp::now());
+
+    let mut s = load().remove(0);
+    s["preset"] = json!("saved:shop");
+    save_all(&[s.clone()]);
+    sched.run(&s, Timestamp::now());
+    let v = shown();
+    assert_eq!((&v["limit"], &v["agents"][0]["limit"]), (&json!(5_000_000), &json!(3_000_000)), "{v}");
+    assert_eq!((&v["at_limit"], &v["warn_at"]), (&json!("tell"), &json!(80)), "{v}");
+
+    // a one-agent team changed to No limit loses the limit of its earlier runs, and keeps its words
+    s["preset"] = json!("");
+    s["inline"] = json!({"role": "builder", "agent": "claude", "model": null, "level": "safe", "daily_limit": null});
+    let words = inline_described(&s["inline"]);
+    put(&mut s, words);
+    save_all(&[s.clone()]);
+    sched.run(&s, Timestamp::now());
+    assert_eq!(shown()["limit"], Value::Null);
+    let row = load().remove(0);
+    assert_eq!((&row["preset_label"], &row["who"]), (&json!("One agent"), &s["who"]), "{row}");
+}

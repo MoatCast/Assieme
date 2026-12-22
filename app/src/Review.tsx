@@ -13,7 +13,7 @@ import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
 import { AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
-import { clock, errorText, NOT_YET, plural } from "./format";
+import { andList, clock, errorText, NOT_YET, plural } from "./format";
 import { usePoll } from "./usePoll";
 
 const Refused = ({ text }: { text: string }) => {
@@ -63,7 +63,7 @@ const DAY_MS = 24 * 3600e3;
 /** Below this width the panel stacks, as Paper "Narrow window 750: review": a summary strip over the diff. */
 const NARROW = 640;
 
-type Dialog = "ask" | "discard" | "merge" | null;
+type Dialog = "ask" | "discard" | "merge" | "pull" | null;
 
 /** The brain's refusal when the project folder has the person's own uncommitted edits: "This merge changes …, which have
  *  uncommitted edits in your folder" or "Your project folder has uncommitted edits in …". The refusal about the edits a
@@ -231,8 +231,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     : `${testCheck?.text}. Please fix this and commit.`);
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
   const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
+  const saved = data.saved ?? [];
   const pullRequest = () => act(async () => {
-    const pr = await reviewPullRequest(team, role);
+    setDialog(null); // a refusal shows on the review
+    const pr = await reviewPullRequest(team, role, saved.length > 0);
     if (pr.url) await openLink(pr.url);
     const also = pr.base_pushed ? ` ${pr.base_pushed} was not on origin, so it was pushed too.` : "";
     setSent((pr.url ? `The pull request is open: ${pr.url}` : pr.detail ?? "") + also);
@@ -323,7 +325,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         {crumbs}
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes</MenuItem>
-          <MenuItem disabled={busy || data.ahead === 0} onSelect={() => void pullRequest()}>Open pull request</MenuItem>
+          <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
           {narrow && <MenuItem disabled={busy} onSelect={() => setDialog("discard")}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
@@ -424,7 +426,17 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             })}>Discard {plural(data.ahead, "change")}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>
-          <p>This stops <code>{role}</code> and removes its copy. Undo brings back its {plural(data.ahead, "change")} and its unsaved edits until {until}, from its row in Activity.</p>
+          <p>This stops <code>{role}</code> and removes its copy. Undo brings back its {plural(data.ahead, "change")}{data.container ? "" : " and its unsaved edits"} until {until}, from its row in Activity.
+            {data.container && " Its unsaved edits are deleted for good, because it works in a container."}</p>
+        </Sheet>
+      )}
+      {dialog === "pull" && (
+        <Sheet title="Publish your saved edits too?" onClose={() => !busy && setDialog(null)}
+          actions={<>
+            <Key disabled={busy} onClick={() => void pullRequest()}>Open pull request</Key>
+            <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Not now</Key>
+          </>}>
+          <p><code>{role}</code> started from edits you saved for this team and haven’t committed, in {andList(saved.length > 4 ? [...saved.slice(0, 3), `${saved.length - 3} more files`] : saved)}. The pull request pushes them to origin with its work.</p>
         </Sheet>
       )}
       {dialog === "merge" && (

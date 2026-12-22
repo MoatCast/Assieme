@@ -35,6 +35,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   onMerged?: (m: MergeResult) => void;
 }) {
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
+  const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
   const onSelectAgent = (role: string) => onSelect({ kind: "agent", role });
   return (
@@ -47,7 +48,8 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
         <TeamFailed team={team} agents={model.notStarted.length} failed={model.failed} onChanged={refresh} />
       )}
       {!review && !model.failed && selectedPane && (
-        <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={selectedPane} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull}
+        <AgentPanel key={`${team}/${selectedPane.role}`} team={team} pane={waitsFor?.kind === "signin" ? { ...selectedPane, agent: waitsFor.agent } : selectedPane}
+          waitsFor={waitsFor} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull}
           watchOnly={map.found && !map.run_by_assieme}
           fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === dayKey())}
           waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}

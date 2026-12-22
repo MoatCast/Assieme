@@ -22,7 +22,7 @@ export const ROLES: [string, string][] = [
 // Paper 5a: what each level allows and refuses, each line with its mark (MenuItem's allowed and refused).
 const LEVELS: { id: Level; title: string; allowed: string; refused: string }[] = [
   { id: "read-only", title: "Read only", allowed: "Reads the project, runs read-only commands", refused: "Can’t edit files" },
-  { id: "safe", title: "Safe", allowed: "Edits files in its own copy, runs tests", refused: "Other actions ask you first" },
+  { id: "safe", title: "Safe", allowed: "Edits files in its own copy, runs tests", refused: "Can’t install packages or use the network" },
   { id: "trusted", title: "Trusted", allowed: "Also installs packages, uses the network", refused: "Pushing stays blocked" },
 ];
 const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
@@ -54,9 +54,7 @@ function AgentChoices({ here, missing, agent, onPick, onInstall }: {
     ))}
     {missing.length > 0 && <>
       <MenuHeading>Not on this Mac yet</MenuHeading>
-      <MenuItem hint="Install…" onSelect={() => onInstall(missing[0].id)}>
-        <span className="soft">{missing.map((k) => k.name).join(", ")}</span>
-      </MenuItem>
+      {missing.map((k) => <MenuItem key={k.id} hint="Install…" onSelect={() => onInstall(k.id)}><span className="soft">{k.name}</span></MenuItem>)}
     </>}
   </div>;
 }

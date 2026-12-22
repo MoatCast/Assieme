@@ -4,7 +4,7 @@ import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, herdrImport, installTools, openLink, pickScript,
+  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickScript,
   setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
   type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
   type UsageToday, type WaitFor,
@@ -86,6 +86,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   haveNow.current = have;
   const setup = useSetupStatus(machine === null);
   const [page, setPage] = useState<Page>("task");
+  const [script, setScript] = useState<string | null>(null); // the launch script chosen on the task page
   const { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults } = useNewTeamOptions(retryMs, (p, s) => {
     setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
     if (draft) return apply(draft);
@@ -450,7 +451,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   enter.current = null;
   if (offline) body = <SetupPage onCancel={onClose}><div className="setup-body"><Offline afterMs={0} /></div></SetupPage>;
   else if (page === "bring") body = (
-    <BringOver position={onBack ? "3 of 3 · Bring your team over" : undefined} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
+    <BringOver script={script} position={onBack ? "3 of 3 · Bring your team over" : undefined} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
   );
   else if (page === "task") body = (
     <TaskStep first={!last} position={onBack ? "3 of 3 · First team" : undefined} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
@@ -460,8 +461,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           if (m === machine) return;
           changeMachine(m); touched();
         }}
-        onUse={(p) => { touched(); leaveLast(p); void use(p); }} onError={setFolderNote} onBringOver={() => setPage("bring")}
-        onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(errorText(e)))} />}
+        onUse={(p) => { touched(); leaveLast(p); void use(p); }} onError={setFolderNote} onBringOver={() => { setScript(null); setPage("bring"); }}
+        onScript={() => void pickScript().then((p) => { if (p) { setScript(p); setPage("bring"); } }, (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
         onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderMovesOn(c) && setPage("team")), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}

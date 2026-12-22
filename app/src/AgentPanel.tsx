@@ -3,7 +3,7 @@
 // card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome } from "./bridge";
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
@@ -11,6 +11,7 @@ import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } f
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
+import { startsOnce } from "./listModel";
 import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
@@ -173,7 +174,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -186,6 +187,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   waiters: string[];
   /** Its start failed: why. */
   failed: { reason: string } | null;
+  /** It hasn't started: what it waits for before it starts by itself. */
+  waitsFor?: WaitFor | null;
   review: ReviewWaiting | null;
   /** Started outside Assieme: Assieme only watches it. */
   watchOnly?: boolean;
@@ -326,6 +329,18 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           </div>
         </div>
       );
+    if (waitsFor)
+      return (
+        <div className="panel-card" data-testid="card" data-card>
+          <div className="card-who"><span>Waiting to start</span></div>
+          <div className="card-big">{startsOnce(waitsFor)}.</div>
+          <p className="card-sub"><code>{role}</code> starts by itself. The rest of the team keeps working.</p>
+          <div className="card-buttons">
+            {waitsFor.kind === "signin" && <SignIn team={team} pane={pane} onChanged={onChanged} />}
+            <Key onClick={() => setRemoving(true)}>Remove agent…</Key>
+          </div>
+        </div>
+      );
     if (pane.state === "exited" && !said?.startAgain) { // Paper "After stopping planner"
       const stopped = <p className="panel-said" role="status"><code>{role}</code> stopped. <TextAction onClick={() => void act(() => agentRestart(team, role))}>Start again</TextAction></p>;
       // its change stays to review after it stops, and after a merge is undone (bug 59)
@@ -348,9 +363,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       const time = mins(pane.since_s) ? ` · ${mins(pane.since_s)}` : "";
       const who = pane.fix.budget ? "Paused at the daily limit"
         : asking ? `${role} is asking you${time}` + (holding ? ` · ${holding}` : "")
+        : pane.state === "working" || pane.state === "idle" ? "Assieme asks before it fixes this" // Ask first: the agent itself carries on
         : `${role} ${pane.state === "stuck" ? "looks stuck" : "has work waiting"}${time}`;
       const recommended = pane.fix.buttons.find((b) => b.recommended)?.label;
-      const big = asking ? `“${pane.fix.text}”` : pane.fix.budget ? pane.fix.text : pane.detail ? sentence(pane.detail) : pane.fix.text;
+      const big = asking ? `“${pane.fix.text}”` : pane.fix.budget || pane.state === "working" || pane.state === "idle" ? pane.fix.text : pane.detail ? sentence(pane.detail) : pane.fix.text;
       return (
         <div className="panel-card needs" data-testid="card" data-card>
           <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>

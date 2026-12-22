@@ -660,7 +660,7 @@ pub fn run() {
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "quit" {
-                // ⌘Q while agents run, or when it can't tell: Assieme stays in the menu bar, so it never runs out of sight
+                // ⌘Q while agents run, or when it can't tell: the panel asks first, as Quit Assieme… does
                 if quit::live_agents().is_some_and(|a| a.is_empty()) {
                     let app = app.clone();
                     std::thread::spawn(move || {
@@ -670,7 +670,7 @@ pub fn run() {
                         app.exit(0);
                     });
                 } else {
-                    menubar::to_background(app);
+                    quit::ask_first(app);
                 }
                 return;
             }

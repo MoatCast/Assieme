@@ -79,7 +79,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const quietSoFar = !starting && !fixes.length;
   // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes. The brain's needs-you
   // (asking, stuck, waiting, or paused after a fix), and an agent held at a limit isn't making progress either.
-  const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix);
+  const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix || p.asks_fix);
   const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
     : quietSoFar && live.some((p) => p.detail) ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
   const heading = fixed || checking

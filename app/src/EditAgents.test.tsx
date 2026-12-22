@@ -56,6 +56,9 @@ test("coding agent, model and effort; an agent not on this Mac offers Install…
   fireEvent.click(screen.getByRole("menuitem", { name: /Codex/ }));
   expect(c.onInstall).toHaveBeenCalledWith("codex");
   open(/Coding agent for builder/);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Cursor/ })); // each missing agent has its own row
+  expect(c.onInstall).toHaveBeenLastCalledWith("cursor");
+  open(/Coding agent for builder/);
   fireEvent.click(screen.getByRole("menuitem", { name: "Set as default for new teams" }));
   expect(c.onDefaults).toHaveBeenCalledWith({ agent: "claude", model: null });
 });

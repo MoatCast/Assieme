@@ -121,6 +121,9 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert!(budget::check("w", &at(700), &rt, now, None, Some(&log)).is_empty(), "under 80 %");
     let warned = budget::check("w", &at(850), &rt, now, None, Some(&log));
     assert_eq!((warned.len(), &warned[0]["action"]), (1, &json!("budget_warn")));
+    // the app shows it from the view: nobody announces while the app is open
+    let shown = budget::view("w", &BTreeMap::new(), 850, now)["warned"][0].clone();
+    assert_eq!((&shown["title"], &shown["body"]), (&warned[0]["title"], &warned[0]["reason"]), "{shown}");
     assert!(budget::check("w", &at(900), &rt, now, None, Some(&log)).is_empty(), "once a day");
     assert_eq!(budget::view("w", &BTreeMap::new(), 0, now)["warn_at"], 80);
     assert!(budget::allow_more("w", "dev", 500, &rt, Some(now), Some(&log)).is_err(), "dev has no limit of its own");
@@ -145,6 +148,7 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
         "no agent here uses Claude's"
     );
     assert!(look(json!(90.0)).is_empty(), "once a day");
+    assert_eq!(budget::view("p", &BTreeMap::new(), 0, now)["warned"][0]["title"], "The Codex plan has reached 80 %");
     budget::set_warn_at("p", Some(100)).unwrap();
     assert_eq!(look(json!(100.0)).len(), 1, "the sheet takes 1 to 100");
 }

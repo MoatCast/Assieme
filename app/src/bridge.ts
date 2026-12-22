@@ -404,6 +404,8 @@ export type Pane = {
   detail: string;
   live: boolean;
   paused_by_fix?: boolean;
+  /** A fix set to Ask first (Settings › Fixes) for an agent that works or rests: it needs the person's answer. */
+  asks_fix?: boolean;
   /** false for a team agent that hasn't had its brief yet; absent for an agent outside a team. */
   briefed?: boolean;
   /** With briefed false: Assieme sends the brief once the agent is ready. Without it, a restart does. */
@@ -678,6 +680,10 @@ export type ReviewData = {
   /** B1: the project folder's uncommitted edits (and untracked files the merge would write); Merge is off while any
    *  remain. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
   uncommitted?: string[];
+  /** Files with edits the person saved for the team and has not committed on the base: a pull request publishes them. */
+  saved?: string[];
+  /** The agent works in a container: a discard can't keep its unsaved edits. */
+  container?: boolean;
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number };
@@ -703,9 +709,9 @@ export const reviewDiscard = (team: string, role: string, tip: string) =>
  *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
 export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
- *  from, when origin lacked it and it was pushed too. */
-export const reviewPullRequest = (team: string, role: string) =>
-  call<{ url: string | null; detail?: string; base?: string; base_pushed?: string | null }>("review.pull_request", { team, role }, 260);
+ *  from, when origin lacked it and it was pushed too. Refused without `includeSaved` when it publishes `saved` files. */
+export const reviewPullRequest = (team: string, role: string, includeSaved = false) =>
+  call<{ url: string | null; detail?: string; base?: string; base_pushed?: string | null }>("review.pull_request", { team, role, include_saved: includeSaved }, 260);
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
   call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, text }, 90);

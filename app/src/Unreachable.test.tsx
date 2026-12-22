@@ -13,7 +13,7 @@ beforeEach(() => vi.clearAllMocks());
 test("the team view while its machine is away: reconnecting, or a login in Terminal", async () => {
   const line = { name: "gpu-box", target: "gpu-box", state: "unreachable" as const, since_ms: Date.UTC(2026, 10, 13, 14, 2) };
   expect(awayTitle(line).title).toBe("Can’t reach gpu-box");
-  expect(awayTitle(line).subtitle).toMatch(/^Since \d\d:\d\d\. Assieme keeps trying and reconnects as soon as gpu-box is back\. Answers and other changes wait until then\.$/);
+  expect(awayTitle(line).subtitle).toMatch(/^Since \d\d:\d\d\. Assieme keeps trying and reconnects as soon as gpu-box is back\. You can answer and make changes when it is back\.$/);
   const retried = vi.fn();
   r.remoteConnect.mockResolvedValue(line);
   render(<Unreachable line={line} onRetried={retried} />);

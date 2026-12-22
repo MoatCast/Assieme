@@ -343,3 +343,32 @@ test("a held message keeps an agent that waits for its brief or its parent under
     pane("codex-2", { state: "idle", detail: "", waiting: WAITS })] }), [], [], {});
   expect(flat(m.working).map((r) => [r.role, r.line])).toEqual([["builder", "Working"], ["codex-1", HELD.line], ["codex-2", HELD.line]]);
 });
+
+const TO_START = [{ role: "reviewer", for: { kind: "signin" as const, agent: "codex" as const } }, { role: "tester", for: { kind: "docker" as const } }];
+
+test("an agent that waits for a sign-in or Docker has a row that says what it waits for", () => {
+  const m = model(MAP({ panes: [pane("builder")], waiting: TO_START }), [], [], {});
+  expect((m.working as Row[]).map((r) => [r.role, r.line, r.pose])).toEqual([
+    ["builder", "Working", "working"],
+    ["reviewer", "Starts once Codex is signed in", "idle"],
+    ["tester", "Starts once Docker is running and its container is built", "idle"],
+  ]);
+  expect(m.counts).toBe("1 working · 2 waiting");
+});
+
+test("a waiting agent isn't listed as starting, twice, or in a stopped team", () => {
+  const roles = [{ role: "builder", state: "starting" }, { role: "reviewer", state: "waiting" }];
+  const m = model(MAP({ waiting: [TO_START[0]] }), [], [starting(roles)], {});
+  expect((m.working as Row[]).map((r) => [r.role, r.line])).toEqual([["builder", "Starting…"], ["reviewer", "Starts once Codex is signed in"]]);
+  expect(m.verdict).toBe("Starting your team");
+  expect(m.assieme).toBe("Assieme is starting 1 agent");
+  expect(model(MAP({ panes: [pane("reviewer")], waiting: [TO_START[0]] }), [], [], {}).working).toHaveLength(1);
+  expect(model(MAP({ stopped: true, waiting: TO_START }), [], [], {}).working).toEqual([]);
+});
+
+test("a fix that asks first needs you, also while the agent works or rests", () => {
+  const fix = { id: "f", text: "dev: `git push` refused 2 times", buttons: [] };
+  const m = model(MAP({ panes: [pane("dev", { fix, asks_fix: true }), pane("lead", { fix })] }), [], [], {});
+  expect(m.needs.map((r) => [r.role, r.line])).toEqual([["dev", "dev: git push refused 2 times"]]);
+  expect(m.verdict).toBe("1 agent needs you");
+});

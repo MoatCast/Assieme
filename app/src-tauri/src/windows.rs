@@ -119,8 +119,6 @@ fn title(shows: &Shows) -> String {
 /// A label is never used twice: `main` once, then `team-<n>` and `agent-<n>`.
 static NEXT: AtomicU32 = AtomicU32::new(1);
 static MAIN_MADE: AtomicBool = AtomicBool::new(false);
-/// ⌘Q with agents running hid every window; opening Assieme shows them all again.
-static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 /// `--color-ground`: the window's colour before its page paints.
 const GROUND: tauri::window::Color = tauri::window::Color(0x17, 0x13, 0x0F, 255);
 
@@ -229,19 +227,11 @@ pub fn open_window<R: Runtime>(
     role: Option<&str>,
     view: Option<&str>,
 ) -> Option<String> {
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular); // the Dock icon is back with the window
     let (label, own) = {
         let all = app.state::<Windows>().inner().0.lock().unwrap();
         let t = target(&all, team, role, view);
         (t.map(|e| e.label.clone()), t.is_some_and(is_agent))
     };
-    if IN_BACKGROUND.swap(false, Ordering::SeqCst) {
-        for l in labels(app) {
-            if let Some(w) = app.get_webview_window(&l) {
-                let _ = w.show(); // in order, so the one used last comes up last
-            }
-        }
-    }
     let label = label?;
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.show();
@@ -274,16 +264,6 @@ pub fn target_label<R: Runtime>(
 pub fn send_to_team_window<R: Runtime>(app: &AppHandle<R>, event: &str) {
     if let Some(label) = open_window(app, None, None, None) {
         let _ = app.emit_to(label.as_str(), event, ());
-    }
-}
-
-/// ⌘Q while agents run: every window hides, the one used last at the end, so hiding moves no focus and the order stays.
-pub fn to_background<R: Runtime>(app: &AppHandle<R>) {
-    IN_BACKGROUND.store(true, Ordering::SeqCst);
-    for l in labels(app) {
-        if let Some(w) = app.get_webview_window(&l) {
-            let _ = w.hide();
-        }
     }
 }
 
@@ -742,9 +722,6 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if PENDING.lock().unwrap().is_empty() {
                 return;
-            }
-            if IN_BACKGROUND.load(Ordering::SeqCst) {
-                continue; // ⌘Q hid the windows: none appears until Assieme is opened again
             }
             let Ok(teams) =
                 crate::bridge::call_at(&crate::bridge::brain_socket(), "teams.list", json!({}))

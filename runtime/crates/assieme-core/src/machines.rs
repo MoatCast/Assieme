@@ -347,8 +347,10 @@ pub async fn dial(
                     format!("run `{}` in a terminal", to.add()),
                 ));
             }
-            let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("the connection closed");
-            return Err(unreachable(to, why.trim()));
+            // ssh boxes this warning in `@` and ends with a line that doesn't say what happened
+            let changed = err.lines().find(|l| l.contains("IDENTIFICATION HAS CHANGED"));
+            let why = changed.or(err.lines().rfind(|l| !l.trim().is_empty())).unwrap_or("the connection closed");
+            return Err(unreachable(to, why.trim_matches(['@', ' ', '\r'])));
         }
     };
     match reply.get("error") {

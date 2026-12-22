@@ -380,6 +380,13 @@ impl Menubar {
                     ));
                     continue;
                 }
+                if p["asks_fix"] == true {
+                    out.push((
+                        format!("need|{name}|{role}|fix|{}", self::text(p, "key")),
+                        mk(&format!("Assieme can fix a problem with {role}"), text),
+                    ));
+                    continue;
+                }
                 if state == panes::ASKING {
                     if !buttons.iter().any(|b| b["kind"] != "reply")
                         && p["since_s"].as_i64().filter(|s| *s != 0).unwrap_or(ANSWER_WAIT_S) < ANSWER_WAIT_S
@@ -426,12 +433,12 @@ impl Menubar {
                     ),
                 ));
             }
-            for t in built["budget"]["told"].as_array().into_iter().flatten() {
-                let key = format!("budget-told|{name}|{}|{}", text(t, "scope"), text(t, "day"));
-                out.push((
-                    key,
-                    event("needs_you", Some(name), None, None, &Value::Null, text(t, "title"), text(t, "body"), vec![]),
-                ));
+            for list in ["told", "warned"] {
+                for t in built["budget"][list].as_array().into_iter().flatten() {
+                    let key = format!("budget-{list}|{name}|{}|{}", text(t, "scope"), text(t, "day"));
+                    let (title, body) = (text(t, "title"), text(t, "body"));
+                    out.push((key, event("needs_you", Some(name), None, None, &Value::Null, title, body, vec![])));
+                }
             }
         }
         out
@@ -836,6 +843,30 @@ mod tests {
         ]});
         assert_eq!(to_review("flow", &built, &w), 2);
         assert_eq!(to_review("shop", &built, &w), 0);
+    }
+
+    /// Ask first: the question an agent that still runs has is a notification, one for each problem.
+    #[test]
+    fn a_fix_that_asks_first_is_a_notification() {
+        let pane = json!({"role": "dev", "state": "working", "since_s": 60, "key": "working|1", "asks_fix": true,
+                          "fix": {"id": "f", "text": "dev: `git push` refused 2 times", "buttons": []}});
+        let found = Menubar::needs(&vec![("shop".to_string(), json!({"panes": [pane]}), BTreeMap::new())]);
+        assert_eq!((found.len(), found[0].0.as_str()), (1, "need|shop|dev|fix|working|1"));
+        assert_eq!(found[0].1["title"], "Assieme can fix a problem with dev");
+        assert_eq!(found[0].1["body"], "dev: `git push` refused 2 times");
+    }
+
+    /// "Tell me at 80 %" is a notification of its own, once a day.
+    #[test]
+    fn an_early_warning_is_a_notification() {
+        let built = json!({"budget": {"warned": [{"scope": "*", "day": "2026-12-22", "title": "shop used 80 % of today’s limit",
+                                                  "body": "It used 1.6M of its 2M tokens today."}]}});
+        let found = Menubar::budgets(&vec![("shop".to_string(), built, BTreeMap::new())]);
+        assert_eq!((found.len(), found[0].0.as_str()), (1, "budget-warned|shop|*|2026-12-22"));
+        assert_eq!(
+            (&found[0].1["kind"], &found[0].1["title"]),
+            (&json!("needs_you"), &json!("shop used 80 % of today’s limit"))
+        );
     }
 
     /// The amount on a pause's button can move while the pause lasts: that is still one notification.

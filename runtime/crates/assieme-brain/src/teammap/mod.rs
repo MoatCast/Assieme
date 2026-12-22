@@ -36,9 +36,9 @@ const WORDS: [&str; 11] = ["No", "One", "Two", "Three", "Four", "Five", "Six", "
 pub const KIND_NAMES: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")]; // the kinds whose logs carry plan limits
 const DONE_ROWS: usize = 50; // fix rows sent with the map: Team overview shows 3, an agent's panel shows its own
 
-/// A pane waiting for the person: its state, or a pause after a fix (which usually reads idle).
+/// A pane waiting for the person: its state, a pause after a fix (which usually reads idle), or a fix that asks first.
 pub fn needs_you(p: &Value) -> bool {
-    NEEDS_YOU.iter().any(|s| p["state"] == *s) || p["paused_by_fix"] == true
+    NEEDS_YOU.iter().any(|s| p["state"] == *s) || p["paused_by_fix"] == true || p["asks_fix"] == true
 }
 
 /// `needs_you`, or stopped at a daily limit: every agent the window lists under "Needs you". The menu bar counts a
@@ -335,6 +335,9 @@ impl Brain {
     pub fn act(&self, team_name: &str, role: &str, fix: &str, button: &str, by: &str) -> Result<Value, BrainError> {
         if fix == format!("fixpause:{team_name}/{role}") && button == "resume" {
             return Ok(fixes::resume(team_name, role, &self.rt, None, None, by)); // it logs its own row; a second press does nothing
+        }
+        if let Some(tip) = fix.strip_prefix("tip:") {
+            return self.tip(team_name, tip); // Ask first for messages with no new work: hold them
         }
         // two prompts can look the same once folded: a press is checked against a fresh reading, never a kept one
         lock(&self.whole).clear();
@@ -734,6 +737,11 @@ impl Brain {
             return Err(BrainError::new(format!("No agent named {role} in {team_name}.")));
         };
         let opened = crate::setup::signin(&self.rt, &kind)?;
+        let waits =
+            newteam::team_folder(&newteam::teams_dir(), team_name).map(|f| newteam::waiting(&f)).unwrap_or_default();
+        if waits.iter().any(|w| w["role"] == role) {
+            return Ok(opened); // it hasn't started yet: the tick starts it once signed in, and a restart here would start it twice
+        }
         let address = opened["address"].as_str().unwrap_or("").to_string();
         let key = format!("{team_name}/{role}");
         if !lock(&SIGNIN_WATCHED).insert(key.clone()) {

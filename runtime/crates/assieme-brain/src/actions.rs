@@ -66,7 +66,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change"), ("conflicts", "optional, true instead of text to have it resolve its conflicts with the branch it started from")], true),
     ("review.discard", "Throws away an agent’s work on its branch; Undo in Activity brings it back for a day.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], true),
     ("review.note", "Acts on a reviewer’s note: asks the builder to fix it, or ignores it.", &[("team", "team name"), ("role", "agent name in the team"), ("note", "note id"), ("action", "fix or ignore")], true),
-    ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team")], true),
+    ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team"), ("include_saved", "optional, true once the person agreed to publish the uncommitted edits they saved for the team")], true),
     ("review.undo", "Undoes a merge made in the last day.", &[("id", "the merge id")], true),
     ("board.get", "Shows a team’s task board: to do, doing, review and done.", &[("team", "team name")], false),
     ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes")], true),

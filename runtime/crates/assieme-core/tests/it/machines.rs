@@ -137,6 +137,25 @@ fn an_ssh_connection_failure_is_dialed_once() {
 }
 
 #[test]
+fn a_changed_host_key_says_so() {
+    // ssh explains it first and ends with "Host key verification failed."
+    let mut s = Session::new();
+    let wrapper = s.root.join("changed-ssh");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\ncat >&2 <<'E'\n@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@\n\
+         Host key verification failed.\nE\nexit 255\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    s.env.push(("ASM_SSH".into(), wrapper.display().to_string()));
+    let (_, error) = s.err(&["--json", "machine", "add", "moved"]);
+    assert_eq!(error["error"]["kind"], "unreachable", "{error}");
+    let said = error["error"]["message"].as_str().unwrap();
+    assert!(said.ends_with("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!"), "{error}");
+}
+
+#[test]
 fn a_windows_machine_is_told_to_install_it_there() {
     for uname in ["MINGW64_NT-10.0 x86_64", "MSYS_NT-10.0 x86_64"] {
         let mut s = Session::new();

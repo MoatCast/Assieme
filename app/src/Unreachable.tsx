@@ -9,7 +9,7 @@ import { errorText } from "./format";
 export function awayTitle(line: Pick<Machine, "name" | "since_ms">) {
   return {
     title: `Can’t reach ${line.name}`,
-    subtitle: `${line.since_ms ? `Since ${since(line.since_ms)}. ` : ""}Assieme keeps trying and reconnects as soon as ${line.name} is back. Answers and other changes wait until then.`,
+    subtitle: `${line.since_ms ? `Since ${since(line.since_ms)}. ` : ""}Assieme keeps trying and reconnects as soon as ${line.name} is back. You can answer and make changes when it is back.`,
   };
 }
 

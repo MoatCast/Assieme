@@ -132,6 +132,8 @@ test("nothing found names the tools; a project folder is looked in", async () =>
 
 test("a launch script imports through herdr's reader, and a failure says why", async () => {
   b.pickScript.mockResolvedValue("/p/start.sh");
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", roles: [{ name: "lead", agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }],
+    left_out: [{ name: "scout", why: "Gemini CLI can’t be brought over." }], notes: [{ text: "The --verbose setting was left out.", agents: [] }] });
   b.herdrImport.mockRejectedValueOnce(new Error("That script starts no agents."));
   const { onImported } = await open();
   fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
@@ -140,6 +142,12 @@ test("a launch script imports through herdr's reader, and a failure says why", a
   fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
   await flush();
   expect(b.herdrImport).toHaveBeenLastCalledWith("script:/p/start.sh");
+  // what it becomes comes first, as for a saved workspace: who is left out and what is lost
+  expect(onImported).not.toHaveBeenCalled();
+  screen.getByText(/This script starts 2 agents\./);
+  screen.getByText("Gemini CLI can’t be brought over.");
+  screen.getByText("The --verbose setting was left out.");
+  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
   expect(onImported).toHaveBeenCalled();
 });
 

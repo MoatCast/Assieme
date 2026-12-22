@@ -1222,17 +1222,33 @@ fn returned_then_cut_off_again_is_offered_once_with_the_same_id() {
     assert_eq!(entry("lead")["session"], "id-lead");
 }
 
+/// The team's Start fresh keeps what an agent had not committed, as its own words and one agent's Start it fresh do.
 #[test]
-fn start_fresh_for_the_team_refuses_unsaved_changes_and_keeps_the_offer() {
+fn start_fresh_for_the_team_keeps_unsaved_changes() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "idle")]);
+    let work = Path::new(&copy_of(&k, "lead")).join("half-done.txt");
+    std::fs::write(&work, "work\n").unwrap();
+    let s = starter(&k, &rt);
+    s.start_again("shop", "").unwrap();
+    agent_start::wait_done(&s);
+    assert!(!started(&core).is_empty());
+    assert_eq!(std::fs::read_to_string(&work).unwrap(), "work\n");
+    assert!(s.cut_off().is_empty());
+}
+
+#[test]
+fn starting_a_team_that_was_not_cut_off_refuses_unsaved_changes() {
     let k = three();
     let (core, rt) = core(&k, vec![], "");
     cut_team(&k, &rt, &[("lead", "idle")]);
     std::fs::write(Path::new(&copy_of(&k, "lead")).join("half-done.txt"), "work\n").unwrap();
     let s = starter(&k, &rt);
+    comeback::withdraw("shop", None);
     let err = s.start_again("shop", "").unwrap_err();
     assert!(err.message.contains("lead's copy has changes that aren't saved yet"), "{err:?}");
     assert!(started(&core).is_empty());
-    assert_eq!(s.cut_off().len(), 1);
 }
 
 #[test]

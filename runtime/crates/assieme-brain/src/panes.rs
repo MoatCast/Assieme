@@ -384,13 +384,22 @@ fn read_dismissed(file: &Path) -> Map<String, Value> {
     std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+pub fn is_dismissed(team: &str, role: &str, key: &str) -> bool {
+    read_dismissed(&dismissed_file()).get(&format!("{team}/{role}")).is_some_and(|k| k == key)
+}
+
 /// A pane the owner closed with "Not a problem" loses its alert while the same problem lasts; a new one shows. A stuck
 /// agent reads as working again; one that asked has ended its turn, so it reads as idle and its work can be reviewed.
 fn apply_dismissed(p: &mut Value, team: &str, dismissed: &Map<String, Value>) {
     let key = format!("{team}/{}", p["role"].as_str().unwrap_or(""));
-    if NEEDS_YOU.contains(&p["state"].as_str().unwrap_or("")) && dismissed.get(&key) == Some(&p["key"]) {
+    if p["key"].is_null() || dismissed.get(&key) != Some(&p["key"]) {
+        return;
+    }
+    if NEEDS_YOU.contains(&p["state"].as_str().unwrap_or("")) {
         let state = if p["state"] == STUCK { WORKING } else { IDLE };
         (p["state"], p["fix"], p["dismissed"], p["detail"]) = (json!(state), Value::Null, json!(true), json!(""));
+    } else {
+        p["fix"] = Value::Null; // a fix that asked first; the agent carries on
     }
 }
 
@@ -600,7 +609,8 @@ pub fn view(
                     .map(|x| button(role, "answer", x, Some(x), ""))
                     .collect();
             }
-            let permission = !ours.is_empty();
+            // no number keys on these: a stray digit must never allow one
+            let permission = !ours.is_empty() || trust.is_some() || prompts::is_codex_approval(&menu);
             if !review {
                 // a reply goes before "Don't allow", which stands apart at the right
                 let reply = button(role, "reply", "Reply", None, "");
@@ -1026,6 +1036,7 @@ mod trust_tests {
                 fix["buttons"].as_array().unwrap().iter().filter_map(|b| b["label"].as_str()).collect();
             assert_eq!(labels, ["Trust this folder", "Reply"]);
             assert_eq!(fix["buttons"][0]["send"], keys);
+            assert_eq!(fix["ask"], "permission", "no number keys");
         }
     }
 
@@ -1122,6 +1133,17 @@ mod trust_tests {
             .collect();
         assert_eq!(keys, [("Behind a flag", true), ("To main", false), ("Reply", false)], "{fix}");
         assert_eq!(fix["ask"], "question");
+    }
+
+    #[test]
+    fn a_codex_tool_approval_is_a_permission_request() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder-1", team::KIND: "codex"}, "argv": ["codex"]});
+        let screen = "  Allow the shop MCP server to run tool \"send\"?\n\n› 1. Allow\n  2. Allow for this session\n  \
+            3. Always allow\n  4. Cancel\n";
+        let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let fix = &v["panes"][0]["fix"];
+        assert_eq!((&fix["buttons"][0]["label"], &fix["ask"]), (&json!("Allow"), &json!("permission")), "{v}");
     }
 
     /// Claude Code 2.1.354 draws a question behind a side bar, wrapped, with more text after it (screen recorded 21 Dec).

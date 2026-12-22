@@ -173,9 +173,38 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
         json!({"scope": s, "day": d, "title": format!("{} reached today’s limit", who(team, s)),
                "body": format!("It used {} of {} tokens. It was not paused.", words(used_by(s, used, total)), words(b.allowed(s, &today).unwrap_or(0)))})
     }).collect();
+    let warned: Vec<Value> = b
+        .warned
+        .iter()
+        .filter(|(_, d)| **d == today)
+        .filter_map(|(key, d)| {
+            let pct = b.warn_at?;
+            let (title, body) = match key.strip_prefix("plan ") {
+                Some(kind) => (format!("The {} plan has reached {pct} %", plan_name(kind)), plan_warning(team)),
+                None => scope_warning(who(team, key), pct, used_by(key, used, total), b.allowed(key, &today)?),
+            };
+            Some(json!({"scope": key, "day": d, "title": title, "body": body}))
+        })
+        .collect();
     json!({"limit": b.limits.get(TEAM), "allowed": b.allowed(TEAM, &today), "used": total, "at_limit": b.at_limit, "warn_at": b.warn_at,
            "agents": used.iter().map(|(r, n)| json!({"role": r, "used": n, "limit": b.limits.get(r)})).collect::<Vec<_>>(),
-           "asks": asks, "told": told})
+           "asks": asks, "told": told, "warned": warned})
+}
+
+fn plan_name(kind: &str) -> &str {
+    crate::teammap::KIND_NAMES.iter().find(|k| k.0 == kind).map_or(kind, |k| k.1)
+}
+
+/// The early warning's title and text, for a daily limit and (its text) for a plan.
+fn scope_warning(who: &str, pct: i64, used: i64, allowed: i64) -> (String, String) {
+    (
+        format!("{who} used {pct} % of today’s limit"),
+        format!("It used {} of its {} tokens today.", words(used), words(allowed)),
+    )
+}
+
+fn plan_warning(team: &str) -> String {
+    format!("Agents in {team} use this plan. They stop when it is used up, until it resets.")
 }
 
 /// A pause made on an earlier day.
@@ -281,13 +310,8 @@ pub fn check(
             continue;
         }
         b.warned.insert(key, today.clone());
-        let name = crate::teammap::KIND_NAMES.iter().find(|k| k.0 == kind).map_or(kind.as_str(), |k| k.1);
-        say(
-            "budget_warn",
-            team,
-            &format!("The {name} plan is at {} %", u.floor()),
-            &format!("Agents in {team} use this plan. They stop when it is used up, until it resets."),
-        );
+        let title = format!("The {} plan is at {} %", plan_name(kind), u.floor());
+        say("budget_warn", team, &title, &plan_warning(team));
     }
     for (scope, _) in b.limits.clone() {
         let (u, who) = (used_by(&scope, &used, total), who(team, &scope).to_string());
@@ -302,12 +326,8 @@ pub fn check(
             && b.warned.get(&scope) != Some(&today)
         {
             b.warned.insert(scope.clone(), today.clone());
-            say(
-                "budget_warn",
-                &who,
-                &format!("{who} used {pct} % of today’s limit"),
-                &format!("It used {} of its {} tokens today.", words(u), words(allowed)),
-            );
+            let (title, reason) = scope_warning(&who, pct, u, allowed);
+            say("budget_warn", &who, &title, &reason);
         }
         // an earlier day's pause is renewed only once someone carried on: until then the count may still be yesterday's
         let paused = b
@@ -476,6 +496,15 @@ pub fn apply_default(team: &str, rt: &Runtime) {
     if get(team).limits.is_empty() {
         let _ = set_limits(team, &json!({TEAM: n as i64}), "pause", rt, &BTreeMap::new(), 0, None, None);
     }
+}
+
+/// A scheduled run of `from` as `to`, its agents named `{to}-{role}`: the same limits, and what happens at them.
+pub fn copy_limits(from: &str, to: &str, rt: &Runtime) -> Result<(), BrainError> {
+    let b = get(from);
+    let name = |s: &str| if s == TEAM { s.to_string() } else { format!("{to}-{s}") };
+    let limits: Map<String, Value> = b.limits.iter().map(|(s, n)| (name(s), json!(n))).collect();
+    set_limits(to, &Value::Object(limits), &b.at_limit, rt, &BTreeMap::new(), 0, None, None)?;
+    set_warn_at(to, b.warn_at)
 }
 
 /// Save the limits (tokens a day; none or 0 removes one). A pause the new limits no longer call for carries on.

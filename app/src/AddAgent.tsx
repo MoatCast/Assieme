@@ -64,7 +64,7 @@ const toolsLine = (items: ToolItem[], v: ToolChoice) => {
 };
 /** What each permission level lets the agent do, under the Permissions dropdown (Paper words the Safe line). */
 const LEVEL_LINE: Record<Level, string> = {
-  safe: "Edits its copy; asks before network and installs.",
+  safe: "Edits its copy and runs tests; common install and network commands are blocked.",
   "read-only": "Reads and runs tests; never edits.",
   trusted: "Edits its copy; installs packages and goes online without asking. Never pushes.",
 };

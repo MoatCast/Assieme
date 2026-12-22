@@ -436,7 +436,8 @@ impl Review {
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits,
+                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
+                  "container": worktree::is_clone(&path),
                   "claim_check": self.claim_check(team, role),
                   "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
         )
@@ -653,6 +654,7 @@ impl Review {
             action: String,
             file: String,
             force: bool,
+            include_saved: bool,
             conflicts: bool,
             other: String,
             retest: bool,
@@ -682,7 +684,7 @@ impl Review {
             ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),
             ("review.undo", h(|r, p| r.undo(&p.id))),
             ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
-            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role))),
+            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, p.include_saved))),
             (
                 "review.ask",
                 h(|r, p| if p.conflicts { r.resolve(&p.team, &p.role) } else { r.ask(&p.team, &p.role, &p.text) }),

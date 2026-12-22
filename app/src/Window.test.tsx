@@ -507,7 +507,7 @@ test("an unreachable machine keeps the rows, hollow, and says when it went", asy
   expect(screen.getByText("Can’t reach Mac mini")).toBeInTheDocument();
   expect(document.querySelector(".agent-list.stale")).toBeTruthy(); // every row hollow
   expect(document.querySelectorAll(".agent-list .list-row.agent")).toHaveLength(2);
-  expect(screen.getByText("Since 14:02. Assieme keeps trying and reconnects as soon as Mac mini is back. Answers and other changes wait until then.")).toBeInTheDocument();
+  expect(screen.getByText("Since 14:02. Assieme keeps trying and reconnects as soon as Mac mini is back. You can answer and make changes when it is back.")).toBeInTheDocument();
 });
 
 test("offline: the last map stays at full strength, and the panel says so", async () => {

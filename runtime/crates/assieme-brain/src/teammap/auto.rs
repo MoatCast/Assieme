@@ -36,6 +36,56 @@ pub(super) fn apply_tip(team_name: &str, tip_id: &str, built: &Value) -> Value {
     }
 }
 
+/// "Ask first" for what an agent has while it runs or rests: its card waits for the person as a stuck agent's does
+/// (`asks_fix`). A stuck agent and one with work waiting need the person already, and Assieme can't act on an agent it
+/// can't reach.
+pub(super) fn ask_first(team: &str, panes: &mut [Value], tips: &[Value], st: &Value, now: Timestamp) {
+    let asks = |action: &str| st["fixes"][action] == "ask";
+    let mut rows: Option<Vec<Value>> = None; // the log is read only when a fix would ask
+    for p in panes {
+        if waits_for_you(p)
+            || [crate::panes::EXITED, crate::panes::AT_LIMIT].iter().any(|s| p["state"] == *s)
+            || p["reachable"] == false
+        {
+            continue;
+        }
+        let role = text(p, "role").to_string();
+        let action = p["fix"]["buttons"].as_array().into_iter().flatten().find_map(|b| b["action"].as_str());
+        if let Some(action) = action.map(String::from) {
+            // as `run_automatic`: a suggestion can come sooner, the question waits until memory really is full
+            if !asks(&action) || (action == "compact" && p["memory_full"] != true) {
+                continue;
+            }
+            let answered = rows.get_or_insert_with(|| live::recent_actions(None, 500)).iter().any(|e| {
+                e["team"] == team
+                    && e["agent"] == role.as_str()
+                    && e["action"] == action.as_str()
+                    && crate::model::parse_ts(&e["at"])
+                        .is_some_and(|t| (now - t).as_secs_f64() <= live::REFUSAL_WINDOW as f64)
+            });
+            p["asks_fix"] = json!(!answered);
+        } else if asks("quiet")
+            && p["fix"].is_null()
+            && let Some(t) = tips.iter().find(|t| t["from"] == role.as_str())
+        {
+            let key = format!("tip|{}", text(t, "id"));
+            if crate::panes::is_dismissed(team, &role, &key) {
+                continue;
+            }
+            let share = (t["share"].as_f64().unwrap_or(0.0) * 100.0).round();
+            let said = format!(
+                "{role}’s messages to {} bring no new work: {share}% of today’s tokens went on them",
+                text(t, "to")
+            );
+            let mut f =
+                crate::panes::fix(&role, vec![crate::panes::button(&role, "hold", "Hold them", None, "")], &said, None);
+            f["id"] = json!(format!("tip:{}", text(t, "id"))); // `Brain::act` holds the pair
+            f["ask"] = json!("assieme");
+            (p["fix"], p["key"], p["asks_fix"]) = (f, json!(key), json!(true));
+        }
+    }
+}
+
 /// The first tip of each team, held at once: it works from the next note, so it is judged fixed straight away.
 pub(super) fn hold_automatically(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<Value> {
     let mut out = vec![];
@@ -433,6 +483,55 @@ mod tests {
         core.answer("terminal.send", json!({}));
         assert_eq!(tick().len(), 1, "the next tick tries again");
         assert_eq!(core.calls("terminal.send").len(), 2);
+    }
+
+    /// Settings › Fixes › Ask first: "Assieme asks you before it acts". What an agent that still runs has is asked too,
+    /// until the person answered; a fix that runs by itself never asks.
+    #[test]
+    fn a_fix_that_asks_first_needs_the_person() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let now = status::now_utc();
+        let pane = |state: &str, action: &str, full: bool| {
+            let mut b = crate::panes::button("dev", "action", "Do it", Some("x"), "");
+            b["action"] = json!(action);
+            json!({"role": "dev", "state": state, "key": format!("{state}|1"), "memory_full": full,
+                   "fix": crate::panes::fix("dev", vec![b], "dev needs it", None)})
+        };
+        let quiet_one = json!({"role": "dev", "state": "idle", "key": "idle|1", "fix": null});
+        let tips =
+            [json!({"id": "dev>lead", "from": "dev", "to": "lead", "share": 0.4, "from_cwd": "/a", "to_cwd": "/b"})];
+        let ask = |p: Value, mode: &str| {
+            let st = json!({"fixes": {"compact": mode, "tell": mode, "quiet": mode}});
+            let mut panes = [p];
+            ask_first("shop", &mut panes, &tips, &st, now);
+            let [p] = panes;
+            (needs_you(&p), p)
+        };
+        assert!(ask(pane("working", "tell", false), "ask").0);
+        assert!(ask(pane("idle", "compact", true), "ask").0);
+        assert!(!ask(pane("idle", "compact", false), "ask").0, "its memory isn't full yet");
+        assert!(!ask(pane("working", "tell", false), "auto").0 && !ask(quiet_one.clone(), "auto").0);
+        let mut far = pane("working", "tell", false);
+        far["reachable"] = json!(false);
+        assert!(!ask(far, "ask").0, "Assieme can't act on it");
+
+        let (needs, held) = ask(quiet_one.clone(), "ask");
+        assert!(needs, "{held}");
+        assert_eq!(
+            (&held["fix"]["id"], &held["fix"]["buttons"][0]["label"]),
+            (&json!("tip:dev>lead"), &json!("Hold them"))
+        );
+        assert_eq!(held["fix"]["text"], "dev’s messages to lead bring no new work: 40% of today’s tokens went on them");
+
+        // "Not a problem" closes it, and so does the answer
+        crate::panes::dismiss("shop", "dev", text(&held, "key"), None, None);
+        assert!(!ask(quiet_one, "ask").0);
+        live::record(live::Record { action: "tell", agent: "dev", team: Some("shop"), ..Default::default() });
+        assert!(!ask(pane("working", "tell", false), "ask").0, "told a moment ago");
+        assert!(ask(pane("idle", "compact", true), "ask").0, "another problem");
     }
 
     /// Settings › Fixes › Off: "Assieme does not act; it lists the problem in Activity".

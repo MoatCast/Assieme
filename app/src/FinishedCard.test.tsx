@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
@@ -82,6 +82,25 @@ test("a run without counts reads tests pass or tests fail, and any other state i
   expect(text("passed")).toBe("Committed 7a43a7a9 · tests pass");
   expect(text("failed")).toBe("Committed 7a43a7a9 · tests fail");
   expect(text("running")).toBe("Committed 7a43a7a9");
+});
+
+test("a check on main that ends while the card is open shows its result, without choosing the agent again", async () => {
+  vi.useFakeTimers();
+  try {
+    const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null };
+    b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "pending", tests: ["t"], failing: 1 } });
+    render(<FinishedCard team="shop" role="builder-2" at="14:20" ahead={1} tip="7a43a7a9ff" summary={null} preview="" onReview={vi.fn()} onMerged={vi.fn()} keys={null} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("button", { name: "Checking on main…" })).toBeDisabled();
+    b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", tests: ["t"], failing: 1 } });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
+    const asked = b.reviewerHeadline.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(b.reviewerHeadline.mock.calls.length).toBe(asked); // the check has ended
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the claim check: Checking on main… while the tests run there, then Merge into main or Merge with the failing test", async () => {

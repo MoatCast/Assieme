@@ -226,6 +226,15 @@ test("Discard asks first and says what goes", async () => {
   expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work.", { role: "builder-1", problem: null });
 });
 
+test("Discard says that a container agent's unsaved edits don't come back", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ container: true }));
+  await open();
+  await click("Discard builder-1’s work…");
+  const sheet = screen.getByRole("dialog");
+  expect(sheet).toHaveTextContent("Undo brings back its 3 changes until");
+  expect(sheet).toHaveTextContent("Its unsaved edits are deleted for good, because it works in a container.");
+});
+
 test("Ask for changes sends the words and needs some", async () => {
   await open();
   await menu("Ask for changes");
@@ -285,6 +294,22 @@ test("Open pull request opens its address", async () => {
   await open();
   await menu("Open pull request");
   expect(b.openLink).toHaveBeenCalledWith("https://example.test/pull/7");
+});
+
+test("a pull request that would publish the person's saved edits names them and asks first", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ saved: ["README", "notes.md"] }));
+  await open();
+  await menu("Open pull request");
+  expect(b.reviewPullRequest).not.toHaveBeenCalled();
+  const sheet = screen.getByRole("dialog", { name: "Publish your saved edits too?" });
+  expect(sheet).toHaveTextContent("README and notes.md");
+  fireEvent.click(within(sheet).getByRole("button", { name: "Not now" }));
+  expect(b.reviewPullRequest).not.toHaveBeenCalled();
+  await menu("Open pull request");
+  await click("Open pull request");
+  expect(b.reviewPullRequest).toHaveBeenCalledWith("shop", "builder-1", true);
+  expect(b.openLink).toHaveBeenCalledWith("https://example.test/pull/7");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a pull request says when the branch it goes into was pushed too", async () => {

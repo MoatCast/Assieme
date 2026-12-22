@@ -168,12 +168,21 @@ impl Starter {
             .filter(|r| r["wait_for"].is_object())
             .map(|r| json!({"role": r["name"], "for": r["wait_for"]}))
             .collect();
+        let keeps: BTreeSet<String> = roles
+            .iter()
+            .filter(|r| r["keep_changes"] == true)
+            .filter_map(|r| str_of(r, "name"))
+            .map(String::from)
+            .collect();
         let built = (|| -> Result<(Team, BTreeMap<String, String>, usize), NewTeamError> {
             let folder =
                 save(&project, roles, practices.as_object().unwrap_or(&Map::new()), &name, &self.teams, scripts_)?;
             waiting::save_waiting(&folder, &waits)?;
             let mut tm = preset::load(&folder, true)?;
             tm.roles.retain(|r| !waits.iter().any(|w| w["role"] == r.name.as_str()));
+            for r in &mut tm.roles {
+                r.keep_changes = keeps.contains(&r.name);
+            }
             for which in allow_scripts {
                 if let Some(line) = tm.scripts.get(which) {
                     scripts::allow(&name, which, line)?;
@@ -266,7 +275,11 @@ impl Starter {
             // "Didn't start at 14:30": a record says why, and "Choose the folder…" (team.set_project) starts it
             return Ok(self.project_missing(&tm));
         }
-        let roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
+        let mut roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
+        if crate::comeback::offers().iter().any(|(t, _)| t == team_name) {
+            // "Start fresh" after a cut-off: what the agents had not committed stays
+            roles.iter_mut().for_each(|r| r["keep_changes"] = json!(true));
+        }
         let goal = crate::brief::load(team_name)["goal"].as_str().unwrap_or("").to_string();
         let task = if task.trim().is_empty() { goal.as_str() } else { task };
         let practices = Value::Object(tm.practices.clone());
