@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setMusicianMode } from "./musicianMode";
 import SetupStage from "./SetupStage";
-import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, UNCOVER_BEAT, walkMs, type SetupScene } from "./setupScene";
+import { frameMs, framesOf, sceneFromSlot, seatSpots, stageFor, UNCOVER_BEAT, walkIn, walkMs, type SetupScene } from "./setupScene";
 
 const scenes: SetupScene[] = [
   { at: "service", state: "working" }, { at: "service", state: "failed" }, { at: "service", state: "move" },
@@ -81,6 +81,24 @@ describe("setup stage", () => {
     expect(walks).toHaveLength(2);
     expect(walks.every((l) => l.play && l.arrive! > 0 && l.flip)).toBe(true);  // from the right wing, facing the way they walk
     expect(stageFor(scene, { arriving: ["claude", "gemini"] }).layers.find((l) => l.frames[0]?.includes("/open-case-"))?.play).toBe(true);
+  });
+
+  it("a player who has walked in stands facing that way for a beat, then turns to the podium", () => {
+    vi.useFakeTimers();
+    const scene = (state: "installing" | "ready"): SetupScene => ({ at: "ready", tools: [{ kind: "claude", state }] });
+    const { container, rerender } = render(<SetupStage scene={scene("installing")} />);
+    rerender(<SetupStage scene={scene("ready")} />);
+    const player = () => {
+      const img = [...container.querySelectorAll<HTMLImageElement>(".setup-figure")].find((i) => i.getAttribute("src")?.includes("claude-code"))!;
+      return `${/walk/.test(img.getAttribute("src")!) ? "walks" : "stands"} ${img.style.transform ? "left" : "right"}`;
+    };
+    expect(player()).toBe("walks left");
+    act(() => { vi.advanceTimersByTime(walkMs(walkIn(0)) - 10); });
+    expect(player()).toBe("walks left");
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(player()).toBe("stands left");
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(player()).toBe("stands right");
   });
 
   it("whoever walks in faces the way it walks, and covers a stride a step so the feet don't slide", () => {

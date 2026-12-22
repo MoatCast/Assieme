@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
 import { useInFront } from "./Stage";
-import { box, frameMs, lightAt, sceneFromSlot, stageFor, UNCOVER_BEAT, walkMs, WALK_IN, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
+import { box, frameMs, lightAt, sceneFromSlot, stageFor, UNCOVER_BEAT, walkIn, walkMs, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
 export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
@@ -14,7 +14,7 @@ const url = (frame: string) => frame.startsWith("band/")
   : FILES[`./assets/setup-stage/${frame}.png`];
 
 const WIN = 2;          // window px per stage art px
-const ARRIVE_MS = walkMs(WALK_IN); // a tool's player walking in from the right wing
+const TURN_MS = 300;    // a tool's player who has walked in stands before turning to the podium
 const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
 const BLINK_MS = 400;
 
@@ -63,7 +63,7 @@ function Figure({ layer, stage, still, paused }: { layer: Layer; stage: Stage; s
       src={src} alt="" draggable={false} width={w * s} height={h * s}
       style={{
         left: layer.x * WIN - cx * s, top: layer.y * WIN - bottom * s,
-        zIndex: layer.flat ? 0 : layer.onPodium ? 1000 + layer.y : layer.y,  // a floor mark lies under everyone's feet
+        zIndex: layer.flat ? 0 : layer.over !== undefined ? layer.over + 1 : layer.y,  // a floor mark lies under everyone's feet
         transform: layer.flip ? "scaleX(-1)" : undefined,
         filter: light < 1 ? `brightness(${light.toFixed(2)})` : undefined,
         ...(layer.arrive ? { ["--arrive-from" as string]: `${layer.arrive * WIN}px`, ["--arrive-ms" as string]: `${walkMs(layer.arrive)}ms`,
@@ -92,15 +92,24 @@ function Stage({ scene }: { scene: SetupScene }) {
   const readyNow = scene.at === "ready" ? scene.tools.filter((t) => t.state === "ready").map((t) => t.kind) : [];
   const wasReady = useRef<AgentKind[] | null>(null);
   const [arriving, setArriving] = useState<AgentKind[]>([]);
+  const [turning, setTurning] = useState<AgentKind[]>([]);
   const readyKey = readyNow.join(",");
   useEffect(() => {
     const before = wasReady.current;
     wasReady.current = readyNow;
     const fresh = before ? readyNow.filter((k) => !before.includes(k)) : [];  // none on the first draw: those were already there
     setArriving(fresh);
-    if (!fresh.length) return;
-    const t = setTimeout(() => setArriving([]), ARRIVE_MS);
-    return () => clearTimeout(t);
+    setTurning([]);
+    if (!fresh.length || scene.at !== "ready") return;
+    const timers = fresh.flatMap((k) => {
+      const ms = walkMs(walkIn(scene.tools.findIndex((t) => t.kind === k)));
+      const without = (all: AgentKind[]) => all.filter((x) => x !== k);
+      return [
+        setTimeout(() => { setArriving(without); setTurning((all) => [...all, k]); }, ms),
+        setTimeout(() => setTurning(without), ms + TURN_MS),
+      ];
+    });
+    return () => timers.forEach(clearTimeout);
   }, [readyKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Seats: entering step 5, or a new seating (5c), dips the lights; one seat added or changed blinks its light.
@@ -134,7 +143,7 @@ function Stage({ scene }: { scene: SetupScene }) {
   }, [covering]);
 
   if (mode === "off") return null;
-  const stage = stageFor(scene, { blink, arriving, uncovered: uncovered || still });
+  const stage = stageFor(scene, { blink, ...(still ? {} : { arriving, turning }), uncovered: uncovered || still });
   const backdrop = url(stage.backdrop);
   return (
     <div className={`setup-stage${paused ? " paused" : ""}`} aria-hidden="true">
