@@ -110,11 +110,10 @@ export default function ToolPicker({ items, value, suggested, roleName, roleKind
         </div>
         <div className="tools-new">
           <div>
-            <strong id="tools-new-label">Add newly installed ones</strong>
+            <strong>Add newly installed ones</strong>
             <span>A skill or server you install later is on for this agent.</span>
           </div>
-          <button type="button" role="switch" aria-checked={fresh} aria-labelledby="tools-new-label"
-            className={`tools-switch ${fresh ? "on" : ""}`} onClick={() => setFresh(!fresh)}><span /></button>
+          <Toggle label="Add newly installed ones" checked={fresh} onChange={setFresh} />
         </div>
         <div className="sheet-actions">
           <TextAction onClick={onClose}>Cancel</TextAction>

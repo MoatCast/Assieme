@@ -12,6 +12,7 @@
   color: var(--color-control-edge); border: 1px solid var(--color-border-strong); border-radius: var(--radius-row); }
 .modal.tools .tools-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: var(--text-sm);
   color: var(--color-text); }
+.modal.tools .tools-field:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .tools-count { width: 64px; flex-shrink: 0; text-align: right; font-weight: 600; color: var(--color-text); }
 .modal.tools .tools-groups { display: flex; flex-direction: column; gap: 18px; overflow-y: auto; min-height: 0; }
 .modal.tools .tools-group { display: flex; flex-direction: column; gap: 8px; }
@@ -34,9 +35,4 @@
 .modal.tools .tools-new div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .modal.tools .tools-new strong { font-size: var(--text-sm); font-weight: 500; line-height: 18px; color: var(--color-text); }
 .modal.tools .tools-new span { font-size: var(--text-sm); line-height: 16px; color: var(--color-text-soft); }
-.modal.tools .tools-switch { flex-shrink: 0; width: 36px; height: 22px; padding: 2px; display: flex; align-items: center;
-  border: 0; border-radius: 999px; background: var(--color-border-strong); cursor: pointer; }
-.modal.tools .tools-switch span { width: 18px; height: 18px; border-radius: 999px; background: var(--color-surface); }
-.modal.tools .tools-switch.on { justify-content: flex-end; background: var(--color-key); }
-.modal.tools .tools-switch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .modal.tools .sheet-actions { justify-content: flex-end; }

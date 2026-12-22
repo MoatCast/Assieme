@@ -206,10 +206,10 @@
 
 /* 5a's tools menu. */
 .tools-menu { display: flex; flex-direction: column; }
-.tools-search { margin: var(--spacing-1) var(--spacing-1) var(--spacing-1_5); padding: 7px var(--spacing-2_5); border: 0; outline: none;
+.tools-menu .tools-search { margin: var(--spacing-1) var(--spacing-1) var(--spacing-1_5); padding: 7px var(--spacing-2_5); border: 0; outline: none;
   border-radius: var(--radius-key-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.tools-search::placeholder { color: var(--color-text-mute); }
+.tools-menu .tools-search::placeholder { color: var(--color-text-mute); }
 .tools-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-2_5);
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .tools-two { display: flex; flex-direction: column; gap: var(--spacing-0_5); }

@@ -82,7 +82,9 @@ export default function TodayTimeline({ team, map, lines }: { team: string; map:
     return { role: n.role, spans, marks: marksFor(map.done, n.role) };
   });
   const times = [...strips.flatMap((s) => s.spans.map((x) => Date.parse(x.from))), ...strips.flatMap((s) => s.marks.map((m) => m.at))].filter((t) => !Number.isNaN(t));
-  const start = times.length ? Math.min(...times) : map.started_ms ?? (map.running_min != null ? now - map.running_min * 60000 : now);
+  // a team that has run since yesterday: the day still starts at midnight
+  const start = Math.max(new Date(now).setHours(0, 0, 0, 0),
+    times.length ? Math.min(...times) : map.started_ms ?? (map.running_min != null ? now - map.running_min * 60000 : now));
   const legend = legendItems(strips);
 
   return (

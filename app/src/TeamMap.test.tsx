@@ -96,3 +96,15 @@ test("while the service still reads today's logs the strips say so, and reload a
     vi.useRealTimers();
   }
 });
+
+test("a team that has run since yesterday starts its day at midnight", async () => {
+  vi.useFakeTimers({ now: t(9), toFake: ["Date"] });
+  try {
+    b.teamTimeline.mockResolvedValue({ roles: [] });
+    render(<TodayTimeline team="t" map={{ ...map, done: [], started_ms: new Date(2026, 10, 27, 22, 59).getTime() } as TeamMap} />);
+    expect(await screen.findByText("00:00")).toBeInTheDocument();
+    expect(screen.queryByText("22:59")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

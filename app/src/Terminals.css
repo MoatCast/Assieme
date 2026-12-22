@@ -6,8 +6,9 @@
 /* At most --tile-columns side by side, and never under 220 px: a narrow window gets fewer columns. */
 /* shortcut: more than six agents keep the grid scrolling (no design for it); rows hold a 240 px minimum. */
 .terminals .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - (var(--tile-columns, 3) - 1) * var(--spacing-0_5)) / var(--tile-columns, 3))), 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
-  background: var(--color-border); flex: 1; min-height: 0; overflow-y: auto; }
-.terminals .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
+  flex: 1; min-height: 0; overflow-y: auto; }
+/* The dividers are the tiles' own outlines, so an empty place in the last row stays the panel's colour. */
+.terminals .pane { outline: var(--spacing-0_5) solid var(--color-border); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
 .terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5); cursor: pointer;
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); }
