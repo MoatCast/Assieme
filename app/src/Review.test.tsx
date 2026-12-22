@@ -237,6 +237,42 @@ test("Ask for changes sends the words and needs some", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("asking for a failing test's fix starts from what failed, and never replaces the person's own words", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [
+    { id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "E boom", command: "npm test" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  await open();
+  const words = () => (screen.getByLabelText("Your request") as HTMLTextAreaElement).value;
+  const ask = () => fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[0]);
+  ask();
+  expect(words()).toBe("Tests fail, 3 of 212. Assieme ran `npm test`, and its output ends with:\n\nE boom\n\nPlease fix this and commit.");
+  await click("Cancel");
+  await menu("Ask for changes"); // another request starts empty
+  expect(words()).toBe("");
+  fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
+  await click("Cancel");
+  ask();
+  expect(words()).toBe("cap at 6s");
+});
+
+test("a conflict is sent to the agent to resolve", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "conflicts", state: "bad", text: "Conflicts with main in a.py", detail: "" }, OK[2]] as ReviewData["checks"] }));
+  b.reviewResolve.mockResolvedValue({ restarted: true });
+  await open();
+  await click("Ask builder-1 to resolve it");
+  expect(b.reviewResolve).toHaveBeenCalledWith("shop", "builder-1");
+  expect(screen.getByText("builder-1 started again with your request.")).toBeInTheDocument();
+});
+
+test("tests that did not run ask first", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ id: "tests", state: "none", text: "Couldn't run the tests", detail: "" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  await open();
+  await click("Merge into main");
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "The tests did not run" })).toBeInTheDocument();
+  await click("Merge anyway");
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+});
+
 test("Escape closes a question", async () => {
   await open();
   await menu("Ask for changes");

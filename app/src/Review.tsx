@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseDiff } from "react-diff-view";
 import {
-  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewFolderEdits, reviewGet,
+  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewFolderEdits, reviewGet,
   reviewMerge, reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
@@ -95,6 +95,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [sent, setSent] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [request, setRequest] = useState("");
+  const filled = useRef(""); // what the request was filled with: words the person did not write
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
   const [checkedAt, setCheckedAt] = useState("");
@@ -217,6 +218,17 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent(waiting ? HELD : open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
     refresh();
   });
+  const asked = (r: { restarted: boolean; waiting?: boolean }) => {
+    setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
+    refresh();
+  };
+  const askFor = (words: string) => {
+    if (!request.trim() || request === filled.current) setRequest(filled.current = words);
+    setDialog("ask");
+  };
+  const askTests = () => askFor(testCheck?.detail
+    ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
+    : `${testCheck?.text}. Please fix this and commit.`);
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
   const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
   const pullRequest = () => act(async () => {
@@ -228,8 +240,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const link = (text: string, onClick: () => void) => <TextAction size="sm" className="check-link" disabled={busy} onClick={onClick}>{text}</TextAction>;
   /** The follow-up beside a check that needs one. */
   const follow = (c: ReviewCheck): ReactNode => {
-    if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, () => setDialog("ask"));
-    if (c.id === "conflicts" && c.state === "bad") return link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)));
+    if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, askTests);
+    if (c.id === "conflicts" && c.state === "bad") return <>
+      {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
+      {link(`Ask ${role} to resolve it`, () => void act(async () => asked(await reviewResolve(team, role))))}
+    </>;
     if (c.id === "uncommitted") return link("Show unsaved edits ›", () => void show(() => reviewUnsaved(team, role)));
     return null;
   };
@@ -249,11 +264,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     : caption;
   const nextKey = open > 0
     ? <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>
-    : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={() => setDialog("ask")}>Ask {role} to fix it</Key>
+    : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={askTests}>Ask {role} to fix it</Key>
     : null;
   const mergeKey = (
     <Key kind={nextKey ? "secondary" : "primary"} disabled={busy || blocked || claim || edits.length > 0}
-      onClick={() => (tests === "bad" || tests === "running" || working ? setDialog("merge") : void merge())}>
+      onClick={() => (tests === "bad" || tests === "running" || tests === "none" || working ? setDialog("merge") : void merge())}>
       Merge into {data.base}
     </Key>
   );
@@ -307,7 +322,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       <div className="review-head">
         {crumbs}
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
-          <MenuItem onSelect={() => setDialog("ask")}>Ask for changes</MenuItem>
+          <MenuItem onSelect={() => askFor("")}>Ask for changes</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => void pullRequest()}>Open pull request</MenuItem>
           {narrow && <MenuItem disabled={busy} onSelect={() => setDialog("discard")}>{discardLabel}</MenuItem>}
         </MenuButton>
@@ -392,9 +407,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             <TextAction size="sm" disabled={busy} onClick={() => setDialog(null)}>Cancel</TextAction>
             <Key kind="primary" disabled={busy || !request.trim()} onClick={() => act(async () => {
               const r = await reviewAsk(team, role, request);
-              setRequest("");
-              setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
-              refresh();
+              setRequest(filled.current = "");
+              asked(r);
             })}>Send to {role}</Key>
           </>}>
           <TextField id="review-request" aria-label="Your request" lines={4} value={request} onChange={setRequest} />
@@ -414,7 +428,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         </Sheet>
       )}
       {dialog === "merge" && (
-        <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : <><code>{role}</code> is still working</>}
+        <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : tests === "none" ? "The tests did not run" : <><code>{role}</code> is still working</>}
           onClose={() => !busy && setDialog(null)}
           actions={<>
             <Key disabled={busy} onClick={() => void merge()}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>

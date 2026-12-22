@@ -1048,8 +1048,15 @@ mod trust_tests {
             "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
         let screen = " Bash command\n\n   python3 -c \"print(add(2, 3))\"\n   Check add\n\n Do you want to proceed?\n \
             ❯ 1. Yes\n   2. Yes, and don't ask again for python3 commands in /work\n   3. No";
-        let v =
-            view("shop", &[row.clone()], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
+        let v = view(
+            "shop",
+            std::slice::from_ref(&row),
+            &[],
+            status::now_utc(),
+            &|_: &str| screen.to_string(),
+            &Answers::new(),
+            false,
+        );
         let p = &v["panes"][0];
         assert_eq!(p["fix"]["text"], "Do you want to proceed?", "{v}");
         assert_eq!(p["command"], "Bash command\npython3 -c \"print(add(2, 3))\"\nCheck add", "{v}");

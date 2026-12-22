@@ -709,6 +709,9 @@ export const reviewPullRequest = (team: string, role: string) =>
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
   call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, text }, 90);
+/** Starts the merge of its base in the agent's copy and asks the agent to resolve the conflicts. */
+export const reviewResolve = (team: string, role: string) =>
+  call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, conflicts: true }, 90);
 export const reviewNote = (team: string, role: string, note: string, action: "fix" | "ignore") =>
   call<{ ok: boolean; waiting?: boolean }>("review.note", { team, role, note, action }, 90);
 /** The three views a check links to: a unified diff and the files it touches. */

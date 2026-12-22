@@ -119,6 +119,14 @@ test("Done with several changes: what each shares in the note colour, and Review
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });
 });
 
+test("Review in order shows when the only two changes share a file", () => {
+  const w = (role: string, at: number) => ({ ...waitingFor(role, 1), at, files: ["launch.rs"], tests: null });
+  const onSelect = show({ kind: "agent", role: "b4" }, listModel(
+    MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" })] }), [w("b4", 3), w("b2", 2)], [], {}));
+  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
+  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "b2" });
+});
+
 test("a view the brain hasn't renewed says how old it is, from 10 seconds, counting up", () => { // suggestion §6
   vi.useFakeTimers();
   render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} answeredAt={Date.now()} />);

@@ -660,6 +660,51 @@ fn a_persons_own_commit_of_the_saved_files_does_not_conflict() {
     assert!(w.merge().unwrap_err().message.starts_with("This conflicts with main in README"));
 }
 
+/// Assieme starts the merge in the agent's copy; the agent edits, adds and commits, and the work merges. The files
+/// saved for the team go with it.
+#[test]
+fn an_agent_resolves_a_conflict_without_running_git_merge() {
+    let plain = world("resolve", true);
+    commit(&plain.dev, "README", "dev\n");
+    let saved = saved_world("resolve-saved");
+    for w in [&plain, &saved] {
+        if w.team == "resolve-saved" {
+            sh(&w.project, &["checkout", "-q", "--", "."]);
+            sh(&w.project, &["clean", "-qfd"]);
+        }
+        commit(&w.project, "README", "another way\n");
+        assert_eq!(check_of(w, "conflicts").unwrap()["state"], "bad", "{}", w.team);
+        let (main, tip) = (w.main(), w.tip());
+        // its request can't be sent: the copy goes back to what it was
+        assert!(w.review.resolve(&w.team, "dev").is_err());
+        assert_eq!((sh(&w.dev, &["status", "--porcelain"]), w.tip()), ("".into(), tip));
+        w.review.start_resolving(&w.team, "dev").unwrap();
+        assert!(std::fs::read_to_string(w.dev.join("README")).unwrap().contains("<<<<<<<"));
+        assert!(!w.review.start_resolving(&w.team, "dev").unwrap().started, "asked again, it starts no second merge");
+        std::fs::write(w.dev.join("README"), "both\n").unwrap();
+        sh(&w.dev, &["add", "README"]);
+        sh(&w.dev, &["commit", "-q", "--no-edit"]);
+        assert_eq!((check_of(w, "conflicts").unwrap()["state"].clone(), w.main()), (json!("ok"), main));
+        w.merge().unwrap();
+        assert_eq!(sh(&w.project, &["show", "main:README"]), "both", "{}", w.team);
+    }
+}
+
+#[test]
+fn a_conflict_is_not_started_over_work_in_progress() {
+    let (busy, dirty) = (world_as("resolve-busy", Some("working")), world("resolve-dirty", true));
+    for (w, says) in [(&busy, "still working"), (&dirty, "uncommitted changes")] {
+        commit(&w.dev, "README", "dev\n");
+        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        assert!(e.message.contains("no longer conflicts"), "{}", e.message);
+        commit(&w.project, "README", "another way\n");
+        std::fs::write(w.dev.join("wip"), "unsaved").unwrap();
+        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        assert!(e.message.contains(says), "{}", e.message);
+        assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "?? wip");
+    }
+}
+
 /// A saved file the person changed again and committed is a later version, not a conflict, when the agent left it alone.
 #[test]
 fn a_later_version_of_a_saved_file_is_not_a_conflict() {
@@ -1035,7 +1080,8 @@ fn container_work_merges_after_review_opens() {
     let (w, _clone, _branch, _tip) = container_world("ct-merge");
     w.review.get(&w.team, "box", false, true).unwrap();
     let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();
-    let out = w.review.merged(&w.team, "box", &tip, false).unwrap();
+    assert!(w.review.merged(&w.team, "box", &tip, false).unwrap_err().message.starts_with("The tests did not run"));
+    let out = w.review.merged(&w.team, "box", &tip, true).unwrap();
     assert_eq!(out["tests"], "none", "{out}");
 }
 
@@ -1047,10 +1093,14 @@ fn merge_with_force_skips_missing_tests() {
 }
 
 #[test]
-fn merge_allows_tests_none() {
+fn merge_asks_first_when_the_tests_did_not_run() {
     let w = unrun_world("tests-none");
     lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), json!({"state": "none"}));
-    assert_eq!(w.merge().unwrap()["tests"], "none");
+    let main = w.main();
+    let e = w.merge().unwrap_err();
+    assert_eq!(e.message, "The tests did not run on this change. Open Review to see why, then merge.");
+    assert_eq!(w.main(), main);
+    assert_eq!(w.review.merged(&w.team, "dev", &w.tip(), true).unwrap()["tests"], "none");
 }
 
 /// Discarding keeps the work under refs/assieme before it removes anything, even from a dirty folder.

@@ -81,6 +81,13 @@ fn team_file(folder: &Path) -> Option<toml::Table> {
 
 type Kept = BTreeMap<String, (String, String)>;
 
+/// A merge left in the agent's copy for it to finish: what to ask it, and whether this call started the merge.
+struct Resolving {
+    path: String,
+    text: String,
+    started: bool,
+}
+
 #[derive(Default)]
 struct State {
     tests: BTreeMap<(String, String), Value>,
@@ -489,6 +496,59 @@ impl Review {
         Ok(out)
     }
 
+    /// Ask the agent to resolve its conflicts, in the merge `start_resolving` left in its copy.
+    pub fn resolve(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let Resolving { path, text, started } = self.start_resolving(team, role)?;
+        self.ask(team, role, &text).inspect_err(|_| {
+            if started {
+                git(&path, &["merge", "--abort"]);
+            }
+        })
+    }
+
+    /// An agent may not run `git merge`, so the merge of its base is started in its copy, and the agent edits the
+    /// files, adds them and commits. Asked again, a merge already started stands.
+    fn start_resolving(&self, team: &str, role: &str) -> Result<Resolving, ReviewError> {
+        let (project, _, branch, path) = self.worktree(team, role)?;
+        let base = self.goes_to(&project, &branch)?;
+        let own = own_branch(&project, &base);
+        if worktree::is_clone(&path) {
+            return Err(err(format!(
+                "{role} works in a container. Merge {own} into {branch} with git, then merge here."
+            )));
+        }
+        if !Path::new(&path).is_dir() {
+            return Err(err(format!("{role}'s copy is gone.")));
+        }
+        let onto = self.plan(&project, &base, &branch)?.onto.unwrap_or(base);
+        let files = conflicts(&project, &onto, &branch).unwrap_or_default();
+        if files.is_empty() {
+            return Err(err(format!("{role}'s work no longer conflicts with {own}.")));
+        }
+        let merging = || git(&path, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
+        let started = !merging();
+        if started {
+            if self.agent(team, role)?["working"] == true {
+                return Err(err(format!("{role} is still working. Ask it again when it has finished.")));
+            }
+            if dirty(&path) {
+                return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
+            }
+            let r = git_for(&path, &["merge", "--no-ff", "--no-commit", &onto], TESTS_TIMEOUT);
+            if !merging() {
+                return Err(err(format!("Couldn't start the merge in {role}'s copy: {}{}", r.err, r.out.trim())));
+            }
+        }
+        let text = format!(
+            "Your work conflicts with {own} in {}. Assieme has started merging {own} into your copy, so git status lists \
+             the files to resolve. Edit them so that both changes work, remove the conflict markers, and run the tests. \
+             Then git add those files and run git commit --no-edit. Don't run git merge: it is blocked for you.",
+            files.join(", ")
+        );
+        Ok(Resolving { path, text, started })
+    }
+
     pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {
         let (project, _, branch, _) = self.worktree(team, role)?;
         let n = self
@@ -593,6 +653,7 @@ impl Review {
             action: String,
             file: String,
             force: bool,
+            conflicts: bool,
             other: String,
             retest: bool,
             run_tests: bool,
@@ -622,7 +683,10 @@ impl Review {
             ("review.undo", h(|r, p| r.undo(&p.id))),
             ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
             ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role))),
-            ("review.ask", h(|r, p| r.ask(&p.team, &p.role, &p.text))),
+            (
+                "review.ask",
+                h(|r, p| if p.conflicts { r.resolve(&p.team, &p.role) } else { r.ask(&p.team, &p.role, &p.text) }),
+            ),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
             ("review.test_command", h(|r, p| r.test_command(&p.team))),

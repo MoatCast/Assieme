@@ -232,7 +232,7 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label={shown.toReview > 1 ? `To review · ${shown.toReview}` : shown.toReview ? "To review" : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
-            onSelect={onSelect} at={doneAt} action={shown.order.length > 1 && (
+            onSelect={onSelect} at={doneAt} action={shown.order.flatMap((s) => s.roles).length > 1 && (
               <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
             )} />
         </div>

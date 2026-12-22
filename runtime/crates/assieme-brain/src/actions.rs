@@ -63,7 +63,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.get", "Shows an agent’s changes and its checks: tests, conflicts with the branch it started from, files touched.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.merge", "Merges an agent’s work into the branch it started from.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("force", "optional, true to merge despite failing checks")], true),
     ("review.folder_edits", "Lists the uncommitted edits in the project folder that keep a merge from going ahead.", &[("team", "team name"), ("role", "agent name in the team")], false),
-    ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change")], true),
+    ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change"), ("conflicts", "optional, true instead of text to have it resolve its conflicts with the branch it started from")], true),
     ("review.discard", "Throws away an agent’s work on its branch; Undo in Activity brings it back for a day.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], true),
     ("review.note", "Acts on a reviewer’s note: asks the builder to fix it, or ignores it.", &[("team", "team name"), ("role", "agent name in the team"), ("note", "note id"), ("action", "fix or ignore")], true),
     ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team")], true),

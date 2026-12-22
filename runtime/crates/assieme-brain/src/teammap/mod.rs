@@ -1246,10 +1246,8 @@ mod briefed_tests {
         let row = json!({"address": "t1", "state": "live", "created_ms": 1, "cols": 80, "rows": 12, "cwd": tmp.0,
             "status": {"state": "blocked", "kind": "permission"}, "argv": ["claude"],
             "labels": {team::TEAM: "crew", team::ROLE: "builder", team::KIND: "claude", team::BRIEFED: "1"}});
-        let core = FakeCore::start(
-            &sock,
-            [("terminal.list", json!({"terminals": [row.clone()]})), ("terminal.get", row)].into(),
-        );
+        let core =
+            FakeCore::start(&sock, [("terminal.list", json!({"terminals": [row]})), ("terminal.get", row)].into());
         let tall = Arc::new(AtomicUsize::new(0));
         let t = tall.clone();
         core.answer_each("terminal.attach", move |_, _| {

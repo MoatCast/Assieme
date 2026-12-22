@@ -365,6 +365,9 @@ impl Review {
                 Some(s) if s == "bad" || s == "running" => {
                     return Err(err("The tests have not passed on this branch."));
                 }
+                Some(s) if s == "none" => {
+                    return Err(err("The tests did not run on this change. Open Review to see why, then merge."));
+                }
                 _ => {}
             }
         }
