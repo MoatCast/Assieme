@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
 import { useInFront } from "./Stage";
-import { box, frameMs, lightAt, sceneFromSlot, stageFor, UNCOVER_BEAT, walkIn, walkMs, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
+import { box, frameMs, lightAt, sceneFromSlot, sizeFor, stageFor, UNCOVER_BEAT, walkIn, walkMs, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
 export type { SetupScene, SeatOnStage, StageProps, ToolOnStage, ToolState } from "./setupScene";
@@ -102,7 +102,7 @@ function Stage({ scene }: { scene: SetupScene }) {
     setTurning([]);
     if (!fresh.length || scene.at !== "ready") return;
     const timers = fresh.flatMap((k) => {
-      const ms = walkMs(walkIn(scene.tools.findIndex((t) => t.kind === k)));
+      const ms = walkMs(walkIn(scene.tools.findIndex((t) => t.kind === k), scene.tools.length));
       const without = (all: AgentKind[]) => all.filter((x) => x !== k);
       return [
         setTimeout(() => { setArriving(without); setTurning((all) => [...all, k]); }, ms),
@@ -112,7 +112,7 @@ function Stage({ scene }: { scene: SetupScene }) {
     return () => timers.forEach(clearTimeout);
   }, [readyKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Seats: entering step 5, or a new seating (5c), dips the lights; one seat added or changed blinks its light.
+  // Seats: entering step 5, a new seating (5c) or a change of size dips the lights; one seat added or changed blinks its light.
   const seats = scene.at === "team" && !scene.imported && !scene.reading ? roster(scene.seats) : null;
   const seatKey = seats?.join("|") ?? "";
   const wasSeats = useRef<string[] | null>(null);
@@ -124,7 +124,7 @@ function Stage({ scene }: { scene: SetupScene }) {
     if (!seats) return;
     const changed = before ? seats.filter((s) => !before.includes(s)) : [];
     const gone = before ? before.filter((s) => !seats.includes(s)) : [];
-    if (!before || changed.length + gone.length > 2) setDip((d) => d + 1);
+    if (!before || changed.length + gone.length > 2 || sizeFor(before.length) !== sizeFor(seats.length)) setDip((d) => d + 1);
     else if (changed.length) {
       setBlink(new Set(changed.map((s) => s.split(":")[0])));
       const t = setTimeout(() => setBlink(new Set()), BLINK_MS);

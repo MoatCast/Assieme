@@ -101,46 +101,54 @@ const conductor = (motion: string, kind: Kind, extra: Partial<Layer> = {}) =>
 const ROW: Record<string, number> = { piano: 0, pianist: 0, violin: 0, cello: 0, bass: 0, harp: 0,
   reviewer: 1, flute: 1, clarinet: 1, trumpet: 2, horn: 2, tuba: 2, timpani: 2 };
 
-/** Seats between the text column (x >= 336) and the podium, the first nearest the podium. Neighbours stand one step
- *  apart; a step under a seated player's width (72 px) adds a row further back, so no two in one row overlap and the
- *  rows behind show heads and instruments over the front. Two fit side by side; feet stay clear of the floor's edge.
- *  shortcut: from eight seats the 110 px between the text column and the podium crowds one row; letting the band reach
- *  left of x 336 on wide windows would fix it. */
+/** From this many seats or chairs, everyone on the stage is drawn at 1x, the Team stage's size (Paper "crowded stage"). */
+const CROWD = 4;
+export const sizeFor = (n: number): 1 | 2 => (n >= CROWD ? 1 : 2);
+/** Seats between the agent list (its edge is at x 366) and the podium (486), the first nearest the podium. One to three
+ *  have their own spots; from four, rows of about three, each row back shifted half a head so its faces show between
+ *  those in front.
+ *  shortcut: rows stop at four, so past twelve seats a row gets tighter; give the band more width if teams grow. */
+const FEW = [[[430, 324]], [[454, 336], [398, 316]], [[456, 340], [400, 336], [430, 300]]];
 export function seatSpots(n: number): { x: number; y: number }[] {
-  const LEFT = 336, RIGHT = 446, WIDE = 72, BACK_Y = 280, FRONT_Y = 332;
-  const step = n > 1 ? Math.min(78, (RIGHT - LEFT) / (n - 1)) : 0;
-  const rows = n > 1 ? Math.min(4, Math.ceil(WIDE / step)) : 1;
-  return Array.from({ length: n }, (_, i) => ({
-    x: Math.round(RIGHT - step * i),
-    y: rows === 1 ? FRONT_Y - 8 : Math.round(BACK_Y + ((FRONT_Y - BACK_Y) * (i % rows)) / (rows - 1)),
-  }));
+  if (n < CROWD) return (FEW[n - 1] ?? []).map(([x, y]) => ({ x, y }));
+  const rows = Math.min(4, Math.max(2, Math.ceil(n / 3))), cols = Math.ceil(n / rows);
+  const step = Math.min(36, 78 / (cols - 1)), deep = [26, 22, 18][rows - 2];
+  return Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols);
+    return { x: Math.round((row % 2 ? 468 : 458) - step * (i % cols)), y: 340 - deep * row };
+  });
 }
 /** Where an empty chair stands at a seat. Its back legs are further back than a player's feet, so in the back row it
  *  comes forward until they are on the floor, not on the wall. */
-const chairY = (y: number) => Math.max(y + 2, 294);
+const chairY = (y: number, size: 1 | 2) => (size === 1 ? y + 1 : Math.max(y + 2, 294));
 const ordered = (seats: SeatOnStage[]) =>
   seats.map((s, i) => ({ s, i })).sort((a, b) => (ROW[a.s.instrument] ?? 1) - (ROW[b.s.instrument] ?? 1) || a.i - b.i).map((x) => x.s);
 const art = (instrument: string) => (instrument === "piano" ? "pianist" : BOXES[`band/${instrument}`] ? instrument : "violin");
 
 function band(seats: SeatOnStage[], blink: Set<string> = new Set()): Layer[] {
-  const spots = seatSpots(seats.length);
+  const spots = seatSpots(seats.length), size = sizeFor(seats.length);
   return ordered(seats).flatMap((s, i) => {
     const { x, y } = spots[i];
     if (s.blocked) return [  // an empty chair with its closed case on it, the seat's light down
-      prop("chair", x, chairY(y), 2, { key: `seat:${s.role}`, dim: 0.6 }),
-      prop("case-small", x + 2, chairY(y) - 30, 1, { key: `case:${s.role}`, dim: 0.6, over: chairY(y) }),
+      prop("chair", x, chairY(y, size), size, { key: `seat:${s.role}`, dim: 0.6 }),
+      prop(size === 1 ? "case-tiny" : "case-small", x + size, chairY(y, size) - (size === 1 ? 14 : 30), 1,
+        { key: `case:${s.role}`, dim: 0.6, over: chairY(y, size) }),
     ];
-    return [{ key: `seat:${s.role}`, frames: [`band/${art(s.instrument)}`], kind: "pose" as const, x, y, scale: 2 as const,
+    return [{ key: `seat:${s.role}`, frames: [`band/${art(s.instrument)}`], kind: "pose" as const, x, y, scale: size,
       blink: blink.has(s.role) }];
   });
 }
 
-const PLACES = [[448, FRONT], [392, BACK], [404, FRONT], [436, BACK], [360, FRONT], [480, BACK]] as const;
+const PLACES = 6;
+/** Where the coding agent at a place stands on Ready check: from the podium to the left, front row and back row in turn.
+ *  Up to four stand 56 px apart; five or six stand closer, clear of the text column. */
+const toolPlace = (i: number, n: number) =>
+  [Math.round(n > 4 ? 452 - (166 / (n - 1)) * i : 448 - 56 * i), i % 2 ? BACK : FRONT] as const;
 /** How far the player at a place walks in from the right wing, in art px: from past the window's edge, in whole walk
  *  cycles of eight frames, so the walk ends with the feet together. */
-export const walkIn = (place: number) => {
+export const walkIn = (place: number, n: number) => {
   const cycle = 8 * PACE;
-  return Math.ceil((STAGE_W + 28 - PLACES[place % PLACES.length][0]) / cycle) * cycle;
+  return Math.ceil((STAGE_W + 28 - toolPlace(place, Math.min(n, PLACES))[0]) / cycle) * cycle;
 };
 
 function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: AgentKind } | undefined, arriving: AgentKind[] = [], turning: AgentKind[] = []): Layer[] {
@@ -153,8 +161,8 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
     return layers;
   }
   let main = false;  // one moving layer: the first tool doing anything
-  tools.slice(0, PLACES.length).forEach((t, i) => {
-    const [x, y] = PLACES[i];
+  tools.slice(0, PLACES).forEach((t, i, { length: n }) => {
+    const [x, y] = toolPlace(i, n);
     const p = PLAYER[t.kind];
     if (!p) return;
     layers.push(prop("mark-flat", x, y + 1, 1, { key: `mark:${t.kind}`, dim: 0.55, flat: true }));  // lies flat on the boards
@@ -166,7 +174,7 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
     };
     const walks = arriving.includes(t.kind);
     // the walk faces right (the podium), so walking in from the right wing it is mirrored
-    if (t.state === "ready") at(walks ? "walk" : "stand-case", walks ? "loop" : "pose", walks ? { arrive: walkIn(i), flip: true } : { flip: turning.includes(t.kind) });
+    if (t.state === "ready") at(walks ? "walk" : "stand-case", walks ? "loop" : "pose", walks ? { arrive: walkIn(i, n), flip: true } : { flip: turning.includes(t.kind) });
     else if (t.state === "waiting") layers.push(who(t.kind, `${p}/wait`, "loop", x, y, { dim: 0.75 }));
     else if (t.state === "installing") at("open-case", "once");
     else if (t.state === "signing-in") { at("tune", "loop"); layers.push(prop("case-small", x + 34, y + 1)); }
@@ -178,11 +186,14 @@ function ready(tools: ToolOnStage[], offer: { kinds: AgentKind[]; highlight?: Ag
   return layers;
 }
 
-/** Chairs in two rows facing the podium, the back row running left into the dark (service.py's chairs()). */
-const chairs = (n: number) => [
-  ...Array.from({ length: Math.ceil(n / 2) }, (_, i) => prop("chair", 484 - 40 * i, BACK - 6)),
-  ...Array.from({ length: Math.floor(n / 2) }, (_, i) => prop("chair", 464 - 40 * i, FRONT + 2)),
-];
+/** The chairs of a team that is still to come: two or three at the larger size, a crowd where its seats will be. */
+const chairs = (n: number) => {
+  const size = sizeFor(n);
+  if (size === 1) return seatSpots(n).map(({ x, y }) => prop("chair", x, chairY(y, 1), 1));
+  return [[456, BACK - 6], [436, FRONT + 2], [416, BACK - 6]].slice(0, n).map(([x, y]) => prop("chair", x, y));
+};
+/** Where two players wait for those chairs: to the left of them, facing them, never on the podium (Paper 6b). */
+const WAIT = { 1: [[350, FRONT - 8], [320, BACK + 10]], 2: [[356, FRONT], [306, BACK]] };
 
 /** The stagehand carries the chairs in from the left: two strides of the walk (frame 0, feet together, is not part of
  *  it), then he stops with them on frame 0. */
@@ -220,37 +231,43 @@ export function stageFor(scene: SetupScene, opts: { blink?: Set<string>; arrivin
     }
     case "ready": return stage("work", ready(scene.tools, scene.offer, opts.arriving, opts.turning));
     case "bring": return stage("work", [
-      prop("chair", 450, BACK + 2),
-      ...scene.found.slice(0, 4).map((k, i) => who(k, `${PLAYER[k]}/wait`, "loop", [480, 524, 500, 548][i], [BACK, FRONT, BACK, FRONT][i], { dim: 0.8 })),
-      carry(392, FRONT),
+      // players found stand between the chairs and the podium, so the chairs come in further left (Paper 3)
+      ...(scene.found.length ? [prop("chair", 366, BACK - 4)] : [prop("chair", 450, BACK + 2)]),
+      ...scene.found.slice(0, 2).map((k, i) => who(k, `${PLAYER[k]}/wait`, "loop", [448, 398][i], [FRONT, BACK][i], { dim: 0.95 })),
+      carry(scene.found.length ? 316 : 392, FRONT),
     ]);
-    case "becomes": return stage("work", [
-      ...chairs(scene.chairs),
-      ...(scene.waiting ?? []).slice(0, 2).map((k, i) =>
-        who(k, `${PLAYER[k]}/wait`, "loop", 520 + 32 * i, FRONT, { dim: 0.75, flip: true, play: i === 0 })),
-    ]);
+    case "becomes": {
+      const size = sizeFor(scene.chairs);
+      return stage("work", [
+        ...chairs(scene.chairs),
+        ...(scene.waiting ?? []).slice(0, 2).map((k, i) =>
+          who(k, `${PLAYER[k]}/wait`, "loop", WAIT[size][i][0], WAIT[size][i][1], { dim: 0.95, scale: size, play: i === 0 })),
+      ]);
+    }
     case "task": return stage("spot-wide", scene.later
       ? [prop("score-stack", 474, FRONT - 8, 1), conductor("pick-score", "once", { play: true })]
       : [conductor("open-score", "once", { play: true })]);
-    case "team":
-      if (scene.imported) return stage("half", [conductor("score-shut", "pose"), ...chairs(scene.seats.length)], "team");
-      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true })], "team");  // while it works
-      return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose")], "team");
+    case "team": {
+      const scale = sizeFor(scene.seats.length);
+      if (scene.imported) return stage("half", [conductor("score-shut", "pose", { scale }), ...chairs(scene.seats.length)], "team");
+      if (scene.reading) return stage("spot-wide", [conductor("turn-page", "loop", { play: true, scale })], "team");  // while it works
+      return stage("full", [...band(scene.seats, opts.blink), conductor("score-open", "pose", { scale })], "team");
+    }
     case "kept": {
       if (!scene.seats.length) {
         const uncover = who("stagehand", "stagehand/uncover", "once", 470, FRONT, { play: true });
         return stage("half", [{ ...uncover, frames: [...Array(UNCOVER_BEAT).fill("stagehand/stand"), ...framesOf("stagehand/pull-sheet"), ...uncover.frames] }], "task", !opts.uncovered);
       }
-      const spots = seatSpots(scene.seats.length);
-      return stage("half", [...spots.map(({ x, y }) => prop("dust-sheet", x, chairY(y))),
-        who("stagehand", "stagehand/uncover", "once", 500, FRONT, { play: true })], "team");
+      const scale = sizeFor(scene.seats.length);
+      return stage("half", [...seatSpots(scene.seats.length).map(({ x, y }) => prop("dust-sheet", x, chairY(y, scale), scale)),
+        who("stagehand", "stagehand/uncover", "once", 500, FRONT, { play: true, scale })], "team");
     }
     case "discard": {
-      const spots = seatSpots(Math.max(1, scene.seats.length));
-      return stage("half", [...spots.map(({ x, y }, i) => prop(i === 0 ? "dust-sheet" : "chair", x, chairY(y))),
-        who("stagehand", "stagehand/uncover", "once", 498, FRONT, { flip: true, play: true, frames: framesOf("stagehand/uncover").slice(0, 2) })], "team");
+      const n = Math.max(1, scene.seats.length), scale = sizeFor(n);
+      return stage("half", [...seatSpots(n).map(({ x, y }, i) => prop(i === 0 ? "dust-sheet" : "chair", x, chairY(y, scale), scale)),
+        who("stagehand", "stagehand/uncover", "once", 498, FRONT, { flip: true, play: true, scale, frames: framesOf("stagehand/uncover").slice(0, 2) })], "team");
     }
-    case "start": return stage("full", [...band(scene.seats), conductor("downbeat", "once", { play: true })], "team");
+    case "start": return stage("full", [...band(scene.seats), conductor("downbeat", "once", { play: true, scale: sizeFor(scene.seats.length) })], "team");
   }
 }
 
