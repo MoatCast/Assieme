@@ -310,6 +310,47 @@ pub fn claude(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>
     (allow, deny) // a deny always wins in Claude Code, so a block rule beats the level's allow
 }
 
+/// The agent may not change files: its level or its checkout says so.
+pub fn read_only(role: &Role) -> bool {
+    role.checkout == "read-only" || role.level.as_deref() == Some("read-only")
+}
+
+/// Claude Code's `sandbox` settings for a read-only role, and the shell command that sets its tests' folders. Turning
+/// its edit tools off leaves the shell, where any program can write. macOS refuses writes to the agent's copy and the
+/// project's `.git`, and those anywhere else outside temporary folders. One of them, `scratch`, holds what Cargo, Go and
+/// uv write to run tests; a test command that must write inside the project fails.
+/// shortcut: commands the person's own settings exclude from the sandbox, and MCP servers, still run outside it.
+pub fn claude_read_only(role: &Role, cwd: &str) -> (Option<Value>, String) {
+    // a container has its own /tmp, and Docker mounts its copy read-only (`container::run_argv`)
+    let temp =
+        if role.container { "/tmp".into() } else { crate::worktree::real(&std::env::temp_dir().to_string_lossy()) };
+    let scratch = temp.join("assieme-tests");
+    let own = scratch.join(cwd.trim_start_matches('/')); // one per copy: environments differ
+    let quote = |s: &str| shlex::try_quote(s).map_or_else(|_| "''".into(), |q| q.into_owned());
+    let folders =
+        [("CARGO_TARGET_DIR", "cargo"), ("GOCACHE", "go"), ("UV_CACHE_DIR", "uv"), ("UV_PROJECT_ENVIRONMENT", "venv")];
+    let exports = folders.map(|(name, dir)| format!("export {name}={}", quote(&own.join(dir).to_string_lossy())));
+    // for a SessionStart hook: only shell commands read this file, where `env` would also reach the person's MCP servers
+    let set = format!("echo {} >> \"$CLAUDE_ENV_FILE\"", quote(&exports.join("; ")));
+    if role.container {
+        return (None, set);
+    }
+    let _ = std::fs::create_dir_all(&scratch); // the sandbox can't, and on Linux allows only a folder that exists
+    let mut closed = vec![crate::worktree::real(cwd)];
+    let git = crate::worktree::run(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if git.ok {
+        closed.push(crate::worktree::real(&git.out));
+    }
+    let sandbox = json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false, // no retry outside it, and a project's own settings can't widen it
+        "network": {"allowLocalBinding": true}, // tests start local servers
+        "filesystem": {"denyWrite": closed, "allowWrite": [scratch]}, // a deny wins over an allow
+    });
+    (Some(sandbox), set)
+}
+
 /// Codex's sandbox for the level; empty for a role without one.
 pub fn codex_args(role: &Role) -> Vec<String> {
     let Some(level) = &role.level else { return vec![] };

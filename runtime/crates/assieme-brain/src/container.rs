@@ -119,7 +119,8 @@ pub fn run_argv(
 ) -> Vec<String> {
     let docker = docker().map_or_else(|| "docker".into(), |d| d.to_string_lossy().into_owned());
     let mut a: Vec<String> = [&docker[..], "run", "--rm", "-it", "--init", "--name"].map(String::from).into();
-    a.extend([format!("assieme-{terminal}"), "-v".into(), format!("{path}:{path}"), "-w".into(), path.into()]);
+    let mode = if crate::permissions::read_only(role) { ":ro" } else { "" };
+    a.extend([format!("assieme-{terminal}"), "-v".into(), format!("{path}:{path}{mode}"), "-w".into(), path.into()]);
     // one per project: no agent reads another's
     a.extend(["-v".into(), format!("assieme-home-{}-{}:{HOME}", role.agent, project_key(path))]);
     if role.share_signin {
@@ -142,6 +143,18 @@ pub fn run_argv(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_only_agent_cannot_write_to_its_copy() {
+        let mount = |level: &str| {
+            let role = Role { level: Some(level.into()), ..Role::new("r", "claude") };
+            run_argv(&role, &[], &BTreeMap::new(), "/w/r", "t", None)[8].clone()
+        };
+        assert_eq!(mount("read-only"), "/w/r:/w/r:ro");
+        assert_eq!(mount("safe"), "/w/r:/w/r");
+    }
+
     #[test]
     fn dockerfile_has_asm_and_no_python() {
         let recipe = super::DOCKERFILE.to_lowercase();

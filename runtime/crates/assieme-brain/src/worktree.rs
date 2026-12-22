@@ -31,7 +31,7 @@ impl From<WorktreeError> for BrainError {
     }
 }
 
-fn real(path: &str) -> PathBuf {
+pub(crate) fn real(path: &str) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
