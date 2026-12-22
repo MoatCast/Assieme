@@ -32,23 +32,12 @@ def sprite(who, name):
         p = os.path.join(BAND, inst, f"{state}.png")
     else:
         p = os.path.join(HERE, "final", who, f"{name}.png")
-    im = Image.open(p).convert("RGBA")
-    if who == "conductor":  # his frames carry a small podium in their bottom rows; the stage has its own
-        im.paste((0, 0, 0, 0), (0, im.height - podium_rows(name), im.width, im.height))
-    return im
+    return Image.open(p).convert("RGBA")
 
 
-HELD = ("score-open", "score-shut", "baton-raised")  # the held poses stand on a taller podium (rows 51-55)
-
-
-# The conductor is drawn in place on the small podium in his frames (bottom row x 17-38), so one x anchor serves every
-# motion and pose: that podium's centre. Anchoring each motion on its own box slid him 2-6 window px between motions.
+# The conductor is drawn in place: his body's centre is at one x in every frame, so one anchor serves every motion and
+# pose. Anchoring each motion on its own box slid him 2-6 window px between motions.
 CONDUCTOR_X = 28.0
-
-
-def podium_rows(name):
-    """How many bottom rows of a conductor frame are his own small podium."""
-    return 5 if name in HELD else 2
 
 
 # Each scene: backdrop ("stage" | "backstage"), lights, and layers (who, frame name, feet x, feet y[, dim]).
@@ -84,7 +73,7 @@ SCENES = {
     "6b": ("stage", "work", [(P, "stage-door", 14, FLOOR), (P, "chair", 96, FLOOR + 2), (P, "chair", 130, FLOOR + 2),
                              ("codex", "wait-0", 40, FLOOR, 0.75), ("claude-code", "wait-0", 58, FLOOR - 2, 0.75)]),
     "4": ("stage", "spot", [("conductor", "open-score-8", *PODIUM)]),
-    "4d": ("stage", "spot", [(P, "score-stack", 150, 143), ("conductor", "pick-score-4", *PODIUM)]),
+    "4d": ("stage", "spot", [(P, "score-stack", 150, 143), ("conductor", "pick-score-8", *PODIUM)]),
     "5e": ("stage", "spot", [("conductor", "turn-page-15", *PODIUM)]),
     "8a": ("stage", "half", [(P, "dust-sheet", 84, FLOOR + 2), (P, "dust-sheet", 116, FLOOR + 2),
                              ("stagehand", "uncover-3", 50, FLOOR)]),

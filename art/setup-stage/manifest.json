@@ -1034,7 +1034,7 @@
         "final/conductor/open-score-7.png",
         "final/conductor/open-score-8.png"
        ],
-       "trim_bottom": 2,
+       "flip": true,
        "x": 522,
        "y": 304,
        "z": 1
@@ -1077,16 +1077,19 @@
        "motion": "pick-score",
        "kind": "once",
        "fps": 8,
-       "hold": "final/conductor/pick-score-4.png",
+       "hold": "final/conductor/pick-score-8.png",
        "frames": [
         "final/conductor/pick-score-0.png",
         "final/conductor/pick-score-1.png",
         "final/conductor/pick-score-2.png",
         "final/conductor/pick-score-3.png",
-        "final/conductor/pick-score-4.png"
+        "final/conductor/pick-score-4.png",
+        "final/conductor/pick-score-5.png",
+        "final/conductor/pick-score-6.png",
+        "final/conductor/pick-score-7.png",
+        "final/conductor/pick-score-8.png"
        ],
        "flip": true,
-       "trim_bottom": 2,
        "x": 522,
        "y": 304,
        "z": 2
@@ -1144,7 +1147,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 5,
+       "flip": true,
        "x": 522,
        "y": 304,
        "z": 3
@@ -1191,7 +1194,6 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 5,
        "x": 178,
        "y": 143,
        "sprite_scale": 1,
@@ -1256,7 +1258,6 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 5,
        "x": 178,
        "y": 143,
        "sprite_scale": 1,
@@ -1345,7 +1346,7 @@
        "frames": [
         "final/conductor/score-open.png"
        ],
-       "trim_bottom": 5,
+       "flip": true,
        "x": 522,
        "y": 304,
        "z": 6
@@ -1398,7 +1399,7 @@
         "final/conductor/turn-page-14.png",
         "final/conductor/turn-page-15.png"
        ],
-       "trim_bottom": 2,
+       "flip": true,
        "x": 522,
        "y": 304,
        "z": 1
@@ -1885,7 +1886,6 @@
         "final/conductor/downbeat-6.png",
         "final/conductor/downbeat-7.png"
        ],
-       "trim_bottom": 2,
        "x": 178,
        "y": 143,
        "sprite_scale": 1,

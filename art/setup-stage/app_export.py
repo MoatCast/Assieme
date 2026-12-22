@@ -89,7 +89,7 @@ def main():
         for f in sorted(os.listdir(src)):
             if not f.endswith(".png"):
                 continue
-            im = still.sprite(who, f[:-4])  # the conductor loses the small podium drawn into his frames
+            im = still.sprite(who, f[:-4])
             im.save(os.path.join(OUT, who, f))
             boxes[f"{who}/{f[:-4]}"] = [*im.size, *im.getbbox()]
     os.makedirs(os.path.join(OUT, "props"))

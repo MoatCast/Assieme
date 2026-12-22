@@ -92,9 +92,10 @@
   "stagehand-crate": "8c294094-02aa-4b74-8ea5-1edc3d58c79a",
   "stagehand-carry-chairs": "c73ce68c-866d-4aa0-ac15-59902db427cd",
   "stagehand-hold-sheet": "13fc7bd3-3e05-4e4f-b194-b3d3334b8739",
-  "conductor-score-shut": "90971350-355f-47c2-bae2-d6386a951700",
-  "conductor-score-open": "0dd03dc9-4acb-4371-9065-42b0ed8385af",
-  "conductor-baton-raised": "43218330-d779-4ed0-9884-90f4e03a1fa4",
+  "conductor-standing": "af8b0748-61c2-4234-ad20-880c9bb96f92 (cut to 48 px, baton redrawn by hand)",
+  "conductor-score-shut": "3ff167e6-8787-4f58-a2de-e59d947f448b",
+  "conductor-score-open": "50567d12-ab93-4373-b569-026baaabf21d",
+  "conductor-crouch": "ce30f83e-0eaa-4aed-b238-d8a25ae3cfa6",
   "claude-code-east-v2": "15165673-2e4a-405c-baa8-bcbb497591d3",
   "codex-east-v2": "c715fed7-760c-4084-b830-46cdf57787ab",
   "cursor-east-v2": "f2bcd7de-bba3-4eb3-ad58-002321effdc9"
@@ -106,7 +107,6 @@
  "balance_after_task3": 497.9,
  "hand_fixes": {
   "claude-code stand-case, tune; codex stand-case, tune": "heads were cut flat at the top by PixelLab (the pick itself was cropped); a rounded crown was added by hand with pixelart_workbench patch_pixels (93337e70, 206bd695, 4bd2ede4, 39f4d0c0). Motions for these two start from final/<who>/stand-case.png.",
-  "conductor-pick-score-2..7": "pixelart_workbench edit 78e118fe-a82a-4dbe-b40a-4a0a8429320d: the white collar beside the crouching face repainted jacket blue (15 px; it read as a second face)",
   "claude-code all 65 frames (P24)": "coat recoloured from the band reviewer's green (#2a5f2e, #3c7f3a) to rust (#a63a28, #d9533a) with pixelart_workbench map_colors (58f8fe29).",
   "codex all 65 frames (P9)": "1 px #2b2a28 outline outside the silhouette, an eye pixel and a lighter face plane (#e2b08e) with pixelart_workbench patch_pixels, map_colors and outline (99210e43). The outline row under the lowest point of 14 kneeling and sitting frames was erased again (c0730012), so every frame keeps its pre-outline floor line.",
   "claude-code check-watch 2-6, 10-14 (P18)": "the arm straight out with a fist redrawn as a forearm raised in front of the chest, wrist at chin height with a watch and a one-pixel glint, drawn on frame 4 and copied to the other arm-out frames with pixelart_workbench (a84c2a78, cf9ed09e).",
@@ -390,10 +390,10 @@
  },
  "handmade": "close-case, turn-away, step-forward, wait, sit-idle (players); idle (stagehand) \u2014 handmade.py, no generations",
  "conductor_motions": {
-  "open-score": "2ebd360d-66f2-4ffe-b6fa-b80b8aeab33f",
-  "turn-page": "fdb603e6-7894-46b7-ac3a-4a38734f1ea2",
-  "pick-score": "1f5996f1-ba5e-4e0e-ae5f-02559def864e",
-  "downbeat": "c50b2766-1e40-4826-ac53-f7ac897bd062 (last frame dropped: its podium is the thicker one from conductor-pick)"
+  "redraw (22 December 2026)": "one figure for the Team stage and Setup, 48 px tall, in profile. Head, jacket and legs are poses/conductor-standing.png in every standing frame",
+  "Team stage loop, downbeat, baton-raised": "the arms and baton of the 40 px loop over the new body, by hand, no generations",
+  "open-score, turn-page, score-open, score-shut": "arm, hand and score drawn by hand after poses/conductor-score-*.png",
+  "pick-score": "pixminimax 25b7e537-e08e-4d6b-93e3-61a8af97d247 (down) and c0f9159e-f207-4a66-8da0-4d6bbc554917 (up), the ends pinned"
  },
  "balance_end": 310.9,
  "generations_used": 462.0

@@ -1,6 +1,7 @@
 """Tests for check.py and clean.py. Run: python3 art/setup-stage/test_check.py"""
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -197,14 +198,6 @@ def _variants():
     return m, [(f, n, v) for f, mo in m["moments"].items() for n, v in mo["variants"].items()]
 
 
-def test_manifest_conductor_layers_trim_their_own_podium():
-    _, vs = _variants()
-    cond = [l for _, _, v in vs for l in v["layers"] if l.get("who") == "conductor"]
-    held = [l for l in cond if l.get("pose") in ("score-open", "score-shut", "baton-raised")]
-    assert held and all(l["trim_bottom"] == 5 for l in held)  # their small podium is 5 rows (CON-1)
-    assert all(l.get("trim_bottom") == 2 for l in cond if l not in held)
-
-
 def test_manifest_layers_are_in_draw_order():
     m, _ = _variants()
     six = [l.get("prop") or l.get("who") for l in m["moments"]["6"]["variants"]["default"]["layers"]]
@@ -249,13 +242,19 @@ def test_anchors_shared_per_character_and_animation():
     assert check.check_anchors({"a/walk-0": [56, 56, 10, 0, 30, 56]})  # no anchor
 
 
-def test_conductor_is_drawn_in_place_on_his_small_podium():
-    # CON-2: one anchor serves every conductor frame only if his own podium's bottom row sits at one x in all of them
+def test_conductor_is_one_figure_drawn_in_place():
+    # CON-2: one anchor serves every conductor frame only if he stands at one x in all of them. The Team stage's
+    # conductor is the same man: 48 px from hair to soles, the baton aside (owner, 22 December 2026).
     d = os.path.join(HERE, "final", "conductor")
-    for f in sorted(os.listdir(d)):
+    standing = [f for f in sorted(os.listdir(d)) if not re.match(r"pick-score-[0-7]", f)]  # bending, the score on the floor
+    legs = set()
+    for f in standing:
         im = Image.open(os.path.join(d, f)).convert("RGBA")
-        xs = [x for x in range(im.width) if im.getpixel((x, im.height - 1))[3]]
-        assert (min(xs) + max(xs) + 1) / 2 == check.still.CONDUCTOR_X, (f, min(xs), max(xs))
+        assert [x for x in range(56) if im.getpixel((x, 55))[3]] == list(range(22, 35)), f
+        legs.add(im.crop((20, 41, 40, 56)).tobytes())
+    assert len(standing) > 30 and len(legs) == 1
+    hold = Image.open(os.path.join(HERE, "..", "..", "app", "src", "assets", "stage", "conductor-hold.png"))
+    assert hold.getbbox()[3] - hold.getbbox()[1] == 48
 
 
 def test_props_anchor_on_their_own_centre():

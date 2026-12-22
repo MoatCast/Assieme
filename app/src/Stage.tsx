@@ -24,6 +24,7 @@ export const H = 100;
 const FRONT = 95;
 const BACK = 72;
 const COND = { x: 351, y: 84 }; // the podium: centre x, top surface y
+const COND_H = 53; // his frame: 48 px from hair to soles, and the raised baton
 const BAND = { from: 28, to: 312 }; // x the band sits across, clear of the left curtain (its edge is at 24) and the podium
 const BAR_MS = 150; // 8 conductor frames make a 1.2 s bar
 const FLIGHT_MS = 2500;
@@ -145,7 +146,7 @@ export function tagRoom(seats: Seat[], k: number, raised: ReadonlySet<string> = 
       if (t === s || Math.abs(tagY(t) - tagY(s)) >= TAG_H) continue;
       room = Math.min(room, Math.abs(t.x - s.x) * k - 4); // two tags each this wide meet halfway, 4 px apart
     }
-    if (Math.abs((COND.y - 45) * k - tagY(s)) < TAG_H) room = Math.min(room, 2 * ((COND.x - s.x - 20) * k - ASSIEME_TAG / 2 - 4));
+    if (Math.abs((COND.y - COND_H) * k - tagY(s)) < TAG_H) room = Math.min(room, 2 * ((COND.x - s.x - 20) * k - ASSIEME_TAG / 2 - 4));
     return Math.max(24, Math.floor(room));
   });
 }
@@ -245,7 +246,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
   const room = tagRoom(seats, k, raised);
   const head = (role: string) => {
     const s = at.get(role);
-    return s ? { x: s.x + 20, y: s.floor - 52 + 4 } : { x: COND.x, y: COND.y - 45 };
+    return s ? { x: s.x + 20, y: s.floor - 52 + 4 } : { x: COND.x, y: COND.y - COND_H };
   };
   const focus = hover ?? selected;
   const mates = focus ? partners(focus, edges) : null;
@@ -323,8 +324,8 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
             </span>
           );
         })}
-        <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={45}
-          style={{ left: COND.x - 19, top: COND.y - 45 }} draggable={false} />
+        <img className={`stage-conductor${focus || hoverGroup ? " dim" : ""}`} src={conductor(moving ? bar : playing ? 0 : "hold")} alt="" width={38} height={COND_H}
+          style={{ left: COND.x - 19, top: COND.y - COND_H }} draggable={false} />
       </div>
       {signs.map((g) => (g.name === hoverGroup ? null : (
         <button key={g.name} type="button" className="stage-sign" style={{ left: x0 + px(g.x), top: Math.max(0, px(BACK - 52) - 26) }}
@@ -351,7 +352,7 @@ export default function Stage({ team, nodes, edges = [], groups = [], checking =
           </span>
         );
       })}
-      {nodes.length > 0 && <span className="stage-tag-slot" style={{ left: x0 + px(COND.x), top: px(COND.y - 45) }}>
+      {nodes.length > 0 && <span className="stage-tag-slot" style={{ left: x0 + px(COND.x), top: px(COND.y - COND_H) }}>
         <span className="stage-tag assieme"><AssiemeBadge />Assieme</span>
       </span>}
       {/* Notes fly over the tags. Whole art pixels: the stage never smooths its art. */}

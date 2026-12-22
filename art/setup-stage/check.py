@@ -77,7 +77,7 @@ def check_manifest(path):
 
 def check_anchors(boxes):
     """Frames must not slide: a character with a standing pose (stand-case, stand) shares one x anchor across all its
-    poses, the centre of that pose's box; the conductor shares one, his small podium's centre; anything else shares one
+    poses, the centre of that pose's box; the conductor shares one, his body's centre; anything else shares one
     per animation (name-N), the centre of its union box."""
     ref = {"conductor": still.CONDUCTOR_X}
     for k, b in boxes.items():

@@ -29,10 +29,16 @@ test("figures dim with the scene they stand in: the dark backstage, and the veil
   expect(lightAt({ backdrop: "stage-work-task", lights: "work" }, 448, 344)).toBe(0.75);
 });
 
-test("the conductor faces the band at his left on every Team page", () => {
+test("the conductor faces the band at his left in every scene he is in", () => {
   const seats = [{ role: "a", instrument: "violin" }];
-  for (const scene of [{ at: "team", seats }, { at: "team", seats, reading: true }, { at: "team", seats, imported: true }] as const)
+  for (const scene of [{ at: "team", seats }, { at: "team", seats, reading: true }, { at: "team", seats, imported: true },
+    { at: "task" }, { at: "task", later: true }, { at: "start", seats }] as const)
     expect(stageFor(scene).layers.find((l) => l.key === "conductor")?.flip).toBe(true);  // the art faces right
+});
+
+test("a later team: the conductor bends for the score on the floor and stands up with it", () => {
+  const pick = stageFor({ at: "task", later: true }).layers.find((l) => l.key === "conductor");
+  expect(pick?.frames.slice(-1)[0]).toBe("conductor/pick-score-8");  // it stopped at his crouch
 });
 
 test("a tool's player walks in from past the window's edge, in whole walk cycles so the feet end together", () => {
